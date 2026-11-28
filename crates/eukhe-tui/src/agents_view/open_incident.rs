@@ -238,7 +238,12 @@ impl AgentsViewMode {
         let Some(scope) = self.options.scope.clone() else {
             return;
         };
-        let Some(active) = scope.active_session_id.clone().filter(|id| !id.is_empty()) else {
+        let Some(active) = scope
+            .active_session_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+        else {
             // No runtime to return to: the flow reopens the view (TS
             // scope_back without a return chat continues the loop).
             self.scope_popped = pop;

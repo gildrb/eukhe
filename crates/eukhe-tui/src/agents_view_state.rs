@@ -577,11 +577,13 @@ pub fn relative_age(value: Option<&str>, now_ms: u64) -> String {
 }
 
 /// The column layout of the list (TS `buildCompactAgentsViewLayout`).
-pub struct RowLayout {
+/// Borrowed from the rows it was built from: it lives one draw, and its
+/// detail keys ride the rows' identities without re-owning them.
+pub struct RowLayout<'a> {
     pub legend: String,
     pub name_width: usize,
     pub model_width: usize,
-    pub details: HashMap<String, String>,
+    pub details: HashMap<&'a str, String>,
 }
 
 fn table_cell(value: &str, width: usize) -> String {
@@ -622,7 +624,10 @@ fn pad_start(value: &str, width: usize) -> String {
 
 /// Compute the compact column layout for the rows at `width`.
 #[must_use]
-pub fn build_layout(rows: &[crate::agents_view_forest::AgentsViewRow], width: usize) -> RowLayout {
+pub fn build_layout(
+    rows: &[crate::agents_view_forest::AgentsViewRow],
+    width: usize,
+) -> RowLayout<'_> {
     // TS `buildCompactAgentsViewLayout` (:3078) excludes the program's
     // code rows: they contribute no columns and read no detail cell.
     let rows: Vec<_> = rows
@@ -667,7 +672,7 @@ pub fn build_layout(rows: &[crate::agents_view_forest::AgentsViewRow], width: us
         .iter()
         .map(|row| {
             (
-                row.identity.clone(),
+                row.identity.as_str(),
                 detail_line(&format!("${:.2}", row.cost), &row.age),
             )
         })

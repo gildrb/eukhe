@@ -5,6 +5,7 @@
 //! primitives).
 
 use eukhe_types::ai::{Model, ModelThinkingLevel};
+use std::borrow::Cow;
 use std::fmt::Write;
 
 use super::{EffortLayout, ModelPicker};
@@ -238,8 +239,8 @@ fn row_primary(
 
 /// The name cell of a row with the effort cluster and what the rest of
 /// the row keeps.
-struct RowName {
-    text: String,
+struct RowName<'a> {
+    text: Cow<'a, str>,
     trailing: Trailing,
     /// The row shows the level label after the squares.
     show_label: bool,
@@ -249,17 +250,22 @@ struct RowName {
 /// past the column into the trailing segments' columns, and gives up its
 /// level label (the squares still show the level) when that lets the
 /// whole label show. Any other label is cut to the column.
-fn cluster_row_name(row: &Row<'_>, layout: EffortLayout, inner: usize) -> RowName {
+fn cluster_row_name<'a>(row: &Row<'a>, layout: EffortLayout, inner: usize) -> RowName<'a> {
     let cut = |room: usize| labels::cut_label(row.label, row.shared, room);
     let label_width = str_width(row.label);
-    let in_column = |text: &str| RowName {
-        text: pad_to(text, layout.name_column),
-        trailing: Trailing::Shown,
-        show_label: layout.show_label,
+    let in_column = |text: Cow<'a, str>| -> RowName<'a> {
+        RowName {
+            text: match text {
+                Cow::Borrowed(text) => pad_to(text, layout.name_column),
+                Cow::Owned(mut text) => {
+                    pad_owned(&mut text, layout.name_column);
+                    Cow::Owned(text)
+                }
+            },
+            trailing: Trailing::Shown,
+            show_label: layout.show_label,
+        }
     };
-    if label_width <= layout.name_column {
-        return in_column(row.label);
-    }
     // The name's room beside the cluster, one space between them.
     let room = |with_level: bool| {
         let level = if with_level { layout.label_width } else { 0 };
@@ -273,7 +279,7 @@ fn cluster_row_name(row: &Row<'_>, layout: EffortLayout, inner: usize) -> RowNam
             show_label,
         };
     }
-    in_column(&cut(layout.name_column))
+    in_column(cut(layout.name_column))
 }
 
 /// The effort squares (TS `renderEffortSquares`): one slot per on-level,
@@ -440,10 +446,22 @@ fn hint_line(theme: &Theme, width: usize, kb: &KeybindingsManager) -> Line {
     hint_row(theme, width, &hint)
 }
 
-/// `text` padded with spaces to `width` columns (unchanged when wider).
-fn pad_to(text: &str, width: usize) -> String {
+/// `text` padded with spaces to `width` columns; a text that already
+/// fills or overflows the column borrows.
+fn pad_to(text: &str, width: usize) -> Cow<'_, str> {
     let pad = width.saturating_sub(str_width(text));
-    format!("{text}{}", " ".repeat(pad))
+    if pad == 0 {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(format!("{text}{}", " ".repeat(pad)))
+}
+
+/// Pad an already-owned text with spaces to `width` columns.
+fn pad_owned(text: &mut String, width: usize) {
+    let pad = width.saturating_sub(str_width(text));
+    for _ in 0..pad {
+        text.push(' ');
+    }
 }
 
 #[cfg(test)]

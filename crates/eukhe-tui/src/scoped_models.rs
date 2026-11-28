@@ -560,7 +560,7 @@ impl ScopedModelsSelector {
         } else if let Some(key) = self.selected_key() {
             lines.push(truncate(vec![
                 Span::raw("  "),
-                theme.fg_span(ThemeColor::Muted, key.to_string()),
+                theme.fg_span(ThemeColor::Muted, key),
             ]));
         }
         let hints = [

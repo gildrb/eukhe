@@ -82,8 +82,8 @@ fn names_path(cwd: &std::path::Path, token: &str) -> bool {
 impl SessionUi {
     /// The display name the family's `parent/child` paths use for this
     /// session: its roster row's name, else its own session name, else
-    /// its active id.
-    fn family_root_name(&self) -> String {
+    /// its active id. Borrowed: all three come from `&self`.
+    fn family_root_name(&self) -> std::borrow::Cow<'_, str> {
         let keys = self.family_identity().keys();
         self.roster
             .iter()
@@ -97,10 +97,12 @@ impl SessionUi {
                     .get("sessionName")
                     .and_then(serde_json::Value::as_str)
                     .filter(|name| !name.is_empty())
-                    .map(str::to_string)
             })
-            .or_else(|| self.session_name.clone().filter(|name| !name.is_empty()))
-            .unwrap_or_else(|| self.active_session_id.clone())
+            .or_else(|| self.session_name.as_deref().filter(|name| !name.is_empty()))
+            .map_or_else(
+                || std::borrow::Cow::Borrowed(self.active_session_id.as_str()),
+                std::borrow::Cow::Borrowed,
+            )
     }
 
     /// Route a prompt that starts with `@token` to the family agent it

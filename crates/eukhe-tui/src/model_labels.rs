@@ -3,6 +3,7 @@
 //! carries the same name, cut to its column so that the listed rows still
 //! differ on screen.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use eukhe_types::ai::Model;
@@ -62,15 +63,16 @@ pub(crate) fn shared_prefixes(labels: &[&str]) -> Vec<usize> {
 /// from the other rows (`shared` leading graphemes in common), the cut
 /// keeps that part instead (`Thinking Machines: Inkling 2 Fast Edition`
 /// beside `... 2 Preview Edition`, in 15 columns: `...Fast Edition`).
-pub(crate) fn cut_label(label: &str, shared: usize, width: usize) -> String {
+/// A label that fits borrows (the common whole-row case); a cut builds.
+pub(crate) fn cut_label(label: &str, shared: usize, width: usize) -> Cow<'_, str> {
     if str_width(label) <= width {
-        return label.to_string();
+        return Cow::Borrowed(label);
     }
     let middle = truncate_middle(label, width, ELLIPSIS);
     let graphemes: Vec<&str> = label.graphemes(true).collect();
     let ellipsis_width = str_width(ELLIPSIS);
     if shared == 0 || shared >= graphemes.len() || width < 2 * ellipsis_width + 1 {
-        return middle;
+        return Cow::Owned(middle);
     }
     let cut: Vec<&str> = middle.graphemes(true).collect();
     let head = cut
@@ -85,13 +87,16 @@ pub(crate) fn cut_label(label: &str, shared: usize, width: usize) -> String {
         .take_while(|(a, b)| a == b)
         .count();
     if head > shared || graphemes.len() - tail <= shared {
-        return middle;
+        return Cow::Owned(middle);
     }
     let rest = graphemes[shared..].concat();
     let room = width - ellipsis_width;
     let rest_width = str_width(&rest);
     if rest_width > room {
-        return format!("{ELLIPSIS}{}", truncate_to_width(&rest, room, ELLIPSIS));
+        return Cow::Owned(format!(
+            "{ELLIPSIS}{}",
+            truncate_to_width(&rest, room, ELLIPSIS)
+        ));
     }
     let mut lead = String::new();
     let mut used = 0;
@@ -103,7 +108,7 @@ pub(crate) fn cut_label(label: &str, shared: usize, width: usize) -> String {
         lead.push_str(grapheme);
         used += grapheme_columns;
     }
-    format!("{lead}{ELLIPSIS}{rest}")
+    Cow::Owned(format!("{lead}{ELLIPSIS}{rest}"))
 }
 
 #[cfg(test)]
@@ -132,7 +137,7 @@ mod tests {
         ];
         let shared = shared_prefixes(&labels);
         assert_eq!(shared, vec![29, 29, 0]);
-        let cuts: Vec<String> = labels
+        let cuts: Vec<Cow<str>> = labels
             .iter()
             .zip(&shared)
             .map(|(label, shared)| cut_label(label, *shared, 15))

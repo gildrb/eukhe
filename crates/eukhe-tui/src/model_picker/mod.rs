@@ -8,6 +8,7 @@
 
 mod render;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use eukhe_types::ai::{AccountOffer, CatalogModel, Model, ModelThinkingLevel};
@@ -842,22 +843,23 @@ impl ModelPicker {
 
     /// The trailing segments of one row (TS `getTrailingSegments`):
     /// `current`, `require sign in`, `unavailable` (the account is not
-    /// offered the model), then the provider.
-    pub(crate) fn trailing_segments(&self, model: &Model) -> Vec<String> {
-        let mut segments: Vec<String> = Vec::new();
+    /// offered the model), then the provider. Borrowed text: the static
+    /// markers and the model's own provider, rebuilt per frame.
+    pub(crate) fn trailing_segments<'a>(&'a self, model: &'a Model) -> Vec<Cow<'a, str>> {
+        let mut segments: Vec<Cow<'a, str>> = Vec::new();
         if self.is_current(model) {
-            segments.push("current".to_string());
+            segments.push(Cow::Borrowed("current"));
         }
         if !self.is_configured(model) {
-            segments.push("require sign in".to_string());
+            segments.push(Cow::Borrowed("require sign in"));
         }
         if self
             .not_offered
             .contains(&Self::model_key_provider(&model.provider, &model.id))
         {
-            segments.push("unavailable".to_string());
+            segments.push(Cow::Borrowed("unavailable"));
         }
-        segments.push(model.provider.clone());
+        segments.push(Cow::Borrowed(model.provider.as_str()));
         segments
     }
 }

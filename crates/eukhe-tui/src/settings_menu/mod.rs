@@ -858,32 +858,32 @@ impl SettingsMenu {
         width: usize,
         kb: &KeybindingsManager,
     ) -> Vec<crate::Line> {
-        let (title, description, options): (&str, &str, Vec<(String, Option<&'static str>)>) =
+        let (title, description, options): (&str, &str, Vec<(&str, Option<&'static str>)>) =
             match &sub.kind {
                 SettingsSubmenu::Thinking { levels } => (
                     "Thinking Level",
                     "Select reasoning depth for thinking-capable models",
                     levels
                         .iter()
-                        .map(|level| (level.clone(), Some(thinking_description(level))))
+                        .map(|level| (level.as_str(), Some(thinking_description(level))))
                         .collect(),
                 ),
                 SettingsSubmenu::Theme { themes } => (
                     "Theme",
                     "Select color theme",
-                    themes.iter().map(|name| (name.clone(), None)).collect(),
+                    themes.iter().map(|name| (name.as_str(), None)).collect(),
                 ),
                 SettingsSubmenu::Warnings => (
                     "Warnings",
                     "Enable or disable individual warnings",
-                    vec![(String::from("Anthropic extra usage"), None)],
+                    vec![("Anthropic extra usage", None)],
                 ),
                 SettingsSubmenu::ServiceTier => (
                     "Default Service Tier",
                     "Service tier for new sessions; applies to the current session when the model supports it",
                     SERVICE_TIER_CHOICES
                         .iter()
-                        .map(|tier| (tier.to_string(), Some(service_tier_description(tier))))
+                        .map(|tier| (*tier, Some(service_tier_description(tier))))
                         .collect(),
                 ),
             };
@@ -898,8 +898,8 @@ impl SettingsMenu {
         // detail block never loses its horizontal padding.
         lines.push(crate::width::truncate_line(
             &vec![
-                crate::Span::raw("  ".to_string()),
-                theme.fg_span(ThemeColor::Accent, title.to_string()),
+                crate::Span::raw("  "),
+                theme.fg_span(ThemeColor::Accent, title),
             ],
             width,
             "",
@@ -908,8 +908,8 @@ impl SettingsMenu {
             lines.push(Vec::new());
             lines.push(crate::width::truncate_line(
                 &vec![
-                    crate::Span::raw("  ".to_string()),
-                    theme.fg_span(ThemeColor::Muted, description.to_string()),
+                    crate::Span::raw("  "),
+                    theme.fg_span(ThemeColor::Muted, description),
                 ],
                 width,
                 "",
@@ -931,7 +931,7 @@ impl SettingsMenu {
             lines.push(crate::menu_panel::menu_row(
                 theme,
                 width,
-                vec![crate::Span::raw(value.clone())],
+                vec![crate::Span::raw(*value)],
                 &trailing,
                 selected,
             ));
@@ -948,10 +948,7 @@ impl SettingsMenu {
 /// padding-x -- the two-space inner column the detail block and the menu
 /// rows align on.
 fn hint_row(theme: &Theme, width: usize, hint: &str) -> crate::Line {
-    let line = vec![
-        crate::Span::raw("  ".to_string()),
-        theme.fg_span(ThemeColor::Dim, hint.to_string()),
-    ];
+    let line = vec![crate::Span::raw("  "), theme.fg_span(ThemeColor::Dim, hint)];
     crate::width::truncate_line(&line, width, "")
 }
 

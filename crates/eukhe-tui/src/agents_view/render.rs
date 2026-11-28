@@ -10,6 +10,7 @@ use super::{
 use crate::glyphs;
 use crate::inline_term::LiveCursor;
 use crate::screen_mode::{ScreenMode, SurfaceTerminal};
+use std::borrow::Cow;
 
 impl AgentsViewMode {
     /// Compose one frame (splash, search prompt, sectioned list, hints):
@@ -318,7 +319,7 @@ impl AgentsViewMode {
             };
             return vec![vec![self.theme.fg(ThemeColor::Dim, text.to_string())]];
         }
-        let layout = build_layout(&self.rows, width);
+        let mut layout = build_layout(&self.rows, width);
         // The display-item sequence (TS `displayItems`): each non-empty
         // section contributes a spacer (when not first), its heading, then
         // its rows.
@@ -394,7 +395,7 @@ impl AgentsViewMode {
         let mut lines: Vec<Line> = Vec::with_capacity(max_rows);
         if header_rows > 0 {
             lines.push(vec![crate::Span::styled(
-                layout.legend.clone(),
+                std::mem::take(&mut layout.legend),
                 self.theme
                     .fg_style(ThemeColor::Text)
                     .add_modifier(crate::style::Modifier::BOLD),
@@ -458,7 +459,10 @@ impl AgentsViewMode {
         if row.kind == RowKind::SubagentSummary {
             // TS: `formatTableCell(`${indent}${marker} ${title}`, width)`;
             // a live tree's `N not running` line draws its guide instead.
-            let indent = row.guide.clone().unwrap_or_else(|| "  ".repeat(row.depth));
+            let indent = row
+                .guide
+                .as_deref()
+                .map_or_else(|| Cow::Owned("  ".repeat(row.depth)), Cow::Borrowed);
             let marker = if row.expanded {
                 glyphs::EXPANDED
             } else {
@@ -486,7 +490,7 @@ impl AgentsViewMode {
                         ThemeColor::Dim,
                         layout
                             .details
-                            .get(&row.identity)
+                            .get(row.identity.as_str())
                             .cloned()
                             .unwrap_or_default(),
                     ),
@@ -526,7 +530,10 @@ impl AgentsViewMode {
         // the name column, then the model cell, then the dim
         // cost/age details. A live tree's row draws its tree guide in
         // place of the indent.
-        let indent = row.guide.clone().unwrap_or_else(|| "  ".repeat(row.depth));
+        let indent = row
+            .guide
+            .as_deref()
+            .map_or_else(|| Cow::Owned("  ".repeat(row.depth)), Cow::Borrowed);
         let indent_width = str_width(&indent);
         let mut line: Line = Vec::new();
         if indent_width > 0 {
@@ -609,7 +616,7 @@ impl AgentsViewMode {
         ));
         let details = layout
             .details
-            .get(&row.identity)
+            .get(row.identity.as_str())
             .cloned()
             .unwrap_or_default();
         line.push(theme.fg(ThemeColor::Dim, details));

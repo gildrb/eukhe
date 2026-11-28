@@ -298,13 +298,13 @@ impl AgentsViewMode {
     /// parentActiveSessionId, else the parent row's live session (the
     /// daemon scopes the child lookup by the parent's session -- the
     /// child's own activeSessionId is never the target).
-    fn child_parent_session_key(&self, row: &AgentsViewRow) -> Option<String> {
+    fn child_parent_session_key<'a>(&'a self, row: &'a AgentsViewRow) -> Option<&'a str> {
         if let Some(parent_id) = row
             .summary
             .get("parentActiveSessionId")
             .and_then(Value::as_str)
         {
-            return Some(parent_id.to_string());
+            return Some(parent_id);
         }
         row.parent_identity
             .as_deref()
@@ -315,7 +315,6 @@ impl AgentsViewMode {
                     .get("activeSessionId")
                     .and_then(Value::as_str)
             })
-            .map(str::to_string)
     }
 
     /// The arm's session key: the session the execution itself targets --
@@ -325,7 +324,7 @@ impl AgentsViewMode {
     /// the session the first press confirmed.
     pub(super) fn armed_session_key(&self, row: &AgentsViewRow) -> Option<String> {
         if row.kind == RowKind::Subagent || row.summary.get("rlmChildId").is_some() {
-            return self.child_parent_session_key(row);
+            return self.child_parent_session_key(row).map(str::to_string);
         }
         row.summary
             .get("activeSessionId")
@@ -366,11 +365,7 @@ impl AgentsViewMode {
             .get("rlmChildId")
             .and_then(Value::as_str)
             .map(str::to_string);
-        let active_session_id = row
-            .summary
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let active_session_id = row.summary.get("activeSessionId").and_then(Value::as_str);
         // Subagent rows (and promoted children) target the child through
         // the parent's live session.
         if let Some(child_id) = child_id {
@@ -381,7 +376,7 @@ impl AgentsViewMode {
             // scoped promoted child has no parent row in the list, so the
             // summary's own parentActiveSessionId carries the parent
             // session; the nested child walks its parent row.
-            let active_session_id = self.child_parent_session_key(row)?;
+            let active_session_id = self.child_parent_session_key(row)?.to_string();
             if Self::delete_arm_word(row) {
                 return Some(DeleteAction::StopSubagent {
                     active_session_id,
@@ -403,7 +398,7 @@ impl AgentsViewMode {
             RowKind::Agent => {
                 if let Some(active_session_id) = active_session_id {
                     Some(DeleteAction::StopAgent {
-                        active_session_id,
+                        active_session_id: active_session_id.to_string(),
                         name,
                     })
                 } else {
