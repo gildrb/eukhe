@@ -154,9 +154,9 @@ impl Scrubber {
     /// char before (in the output) is no word char, the first class whose
     /// grammar matches replaces the value with its token. One call to the
     /// core decides the string's IP addresses, one step asks the tokens
-    /// of its values.
+    /// of its values. A string with nothing to scrub is returned borrowed.
     #[must_use]
-    pub fn scrub_str(&self, input: &str) -> String {
+    pub fn scrub_cow<'a>(&self, input: &'a str) -> std::borrow::Cow<'a, str> {
         let mut tokens = self.tokens.lock();
         let ips = Ips::of(input);
         // Each value: where it starts, where it ends, its class.
@@ -177,7 +177,7 @@ impl Scrubber {
             at += c.len_utf8();
         }
         if found.is_empty() {
-            return input.to_owned();
+            return std::borrow::Cow::Borrowed(input);
         }
         let values: Vec<(Class, &str)> = found
             .iter()
@@ -203,105 +203,123 @@ impl Scrubber {
             copied = end;
         }
         out.push_str(&input[copied..]);
-        out
+        std::borrow::Cow::Owned(out)
+    }
+
+    /// Scrub one string, always owned.
+    #[must_use]
+    pub fn scrub_str(&self, input: &str) -> String {
+        self.scrub_cow(input).into_owned()
+    }
+
+    /// Scrub one string in place: strings with nothing to scrub keep the
+    /// already-owned text, so the borrowed scrub rewrites only changed text.
+    fn scrub_in_place(&self, text: &mut String) {
+        if let std::borrow::Cow::Owned(scrubbed) = self.scrub_cow(text) {
+            *text = scrubbed;
+        }
     }
 
     /// Scrub the text fields of one request's messages. Images are
     /// untouched; tool call arguments are scrubbed per string value.
+    /// Every message is cloned once into the owned result; text that
+    /// survives unchanged keeps its clone's copy untouched.
     #[must_use]
-    pub fn scrub_messages(&self, messages: Vec<Message>) -> Vec<Message> {
+    pub fn scrub_messages_ref(&self, messages: &[Message]) -> Vec<Message> {
         messages
-            .into_iter()
+            .iter()
             .map(|message| match message {
-                Message::System(mut system) => {
-                    system.content = match system.content {
-                        SystemContent::Text(text) => SystemContent::Text(self.scrub_str(&text)),
-                        SystemContent::Blocks(blocks) => SystemContent::Blocks(
-                            blocks
-                                .into_iter()
-                                .map(|mut block| {
-                                    block.text = self.scrub_str(&block.text);
-                                    block
-                                })
-                                .collect(),
-                        ),
-                    };
+                Message::System(system) => {
+                    let mut system = system.clone();
+                    match &mut system.content {
+                        SystemContent::Text(text) => self.scrub_in_place(text),
+                        SystemContent::Blocks(blocks) => {
+                            for block in blocks {
+                                self.scrub_in_place(&mut block.text);
+                            }
+                        }
+                    }
                     Message::System(system)
                 }
-                Message::User(mut user) => {
-                    user.content = match user.content {
-                        UserContent::Text(text) => UserContent::Text(self.scrub_str(&text)),
-                        UserContent::Blocks(blocks) => UserContent::Blocks(
-                            blocks
-                                .into_iter()
-                                .map(|block| match block {
-                                    UserContentBlock::Text(mut text) => {
-                                        text.text = self.scrub_str(&text.text);
-                                        UserContentBlock::Text(text)
-                                    }
-                                    other @ UserContentBlock::Image(_) => other,
-                                })
-                                .collect(),
-                        ),
-                    };
+                Message::User(user) => {
+                    let mut user = user.clone();
+                    match &mut user.content {
+                        UserContent::Text(text) => self.scrub_in_place(text),
+                        UserContent::Blocks(blocks) => {
+                            for block in blocks {
+                                if let UserContentBlock::Text(text) = block {
+                                    self.scrub_in_place(&mut text.text);
+                                }
+                            }
+                        }
+                    }
                     Message::User(user)
                 }
-                Message::Assistant(mut assistant) => {
+                Message::Assistant(assistant) => {
+                    let mut assistant = assistant.clone();
                     for block in &mut assistant.content {
                         match block {
                             AssistantContentBlock::Text(text) => {
-                                text.text = self.scrub_str(&text.text);
+                                self.scrub_in_place(&mut text.text);
                             }
                             AssistantContentBlock::Thinking(thinking) => {
-                                thinking.thinking = self.scrub_str(&thinking.thinking);
+                                self.scrub_in_place(&mut thinking.thinking);
                             }
                             AssistantContentBlock::ToolCall(call) => {
-                                call.arguments = std::mem::take(&mut call.arguments)
-                                    .into_iter()
-                                    .map(|(key, value)| (key, self.scrub_json(value)))
+                                call.arguments = call
+                                    .arguments
+                                    .iter()
+                                    .map(|(key, value)| (key.clone(), self.scrub_json(value)))
                                     .collect();
                             }
                         }
                     }
                     Message::Assistant(assistant)
                 }
-                Message::ToolResult(mut result) => {
-                    result.content = result
-                        .content
-                        .into_iter()
-                        .map(|block| match block {
-                            UserContentBlock::Text(mut text) => {
-                                text.text = self.scrub_str(&text.text);
-                                UserContentBlock::Text(text)
-                            }
-                            other @ UserContentBlock::Image(_) => other,
-                        })
-                        .collect();
-                    result.details = result.details.map(|details| self.scrub_json(details));
+                Message::ToolResult(result) => {
+                    let mut result = result.clone();
+                    for block in &mut result.content {
+                        if let UserContentBlock::Text(text) = block {
+                            self.scrub_in_place(&mut text.text);
+                        }
+                    }
+                    result.details = result
+                        .details
+                        .as_ref()
+                        .map(|details| self.scrub_json(details));
                     Message::ToolResult(result)
                 }
             })
             .collect()
     }
 
-    /// Scrub every string in a JSON tree (keys stay).
+    /// Scrub every string in a JSON tree (keys stay), read-only: strings
+    /// with nothing to scrub keep their clone's copy untouched.
     #[must_use]
-    pub fn scrub_json(&self, value: serde_json::Value) -> serde_json::Value {
+    pub fn scrub_json(&self, value: &serde_json::Value) -> serde_json::Value {
         match value {
-            serde_json::Value::String(text) => serde_json::Value::String(self.scrub_str(&text)),
-            serde_json::Value::Array(items) => serde_json::Value::Array(
-                items
-                    .into_iter()
-                    .map(|item| self.scrub_json(item))
-                    .collect(),
-            ),
+            serde_json::Value::String(text) => {
+                serde_json::Value::String(self.scrub_cow(text).into_owned())
+            }
+            serde_json::Value::Array(items) => {
+                serde_json::Value::Array(items.iter().map(|item| self.scrub_json(item)).collect())
+            }
             serde_json::Value::Object(map) => serde_json::Value::Object(
-                map.into_iter()
-                    .map(|(key, value)| (key, self.scrub_json(value)))
+                map.iter()
+                    .map(|(key, value)| (key.clone(), self.scrub_json(value)))
                     .collect(),
             ),
-            other => other,
+            other => other.clone(),
         }
+    }
+
+    /// Scrub the text fields of one request's messages, by value: the
+    /// owned copy the wire needs is built once, by the borrowed scrub.
+    /// Kept for the out-of-scope caller `eukhe-durable` `harness::generation`.
+    #[allow(clippy::needless_pass_by_value)]
+    #[must_use]
+    pub fn scrub_messages(&self, messages: Vec<Message>) -> Vec<Message> {
+        self.scrub_messages_ref(&messages)
     }
 }
 

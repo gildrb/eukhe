@@ -239,7 +239,7 @@ fn messages_of_every_role_are_scrubbed() {
           "timestamp": 0 },
     ]))
     .expect("the wire shapes");
-    let scrubbed = format!("{:?}", scrubber().scrub_messages(messages));
+    let scrubbed = format!("{:?}", scrubber().scrub_messages_ref(&messages));
     assert!(!scrubbed.contains(&secret));
     assert!(!scrubbed.contains("ops@example.org"));
     assert!(!scrubbed.contains("10.0.0.7"));

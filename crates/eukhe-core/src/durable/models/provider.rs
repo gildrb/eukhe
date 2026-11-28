@@ -178,7 +178,7 @@ fn send_private(
     }
     let scrubber = eukhe_ai::privacy::Scrubber::new(&manager.get_privacy_terms(), privacy.clone());
     let outbound = TranscriptContext::from_normalized_messages(
-        scrubber.scrub_messages(context.clone().into_messages()),
+        scrubber.scrub_messages_ref(context.messages()),
     );
     privacy.restore_stream(send(&outbound))
 }
