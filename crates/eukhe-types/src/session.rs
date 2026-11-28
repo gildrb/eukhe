@@ -6,7 +6,10 @@
 //! (session header), every following line is one [`FileEntry`] entry. Entry
 //! timestamps are ISO-8601 strings; message timestamps are Unix milliseconds.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
+
 use serde_json::Value;
 
 use crate::ai::{
@@ -51,7 +54,7 @@ pub struct SessionHeader {
     /// `session-artifacts/`, so a header id that names another path is a
     /// malformed header.
     #[serde(deserialize_with = "deserialize_session_id")]
-    pub id: String,
+    pub id: Arc<str>,
     /// ISO-8601 creation timestamp.
     pub timestamp: String,
     pub cwd: String,
@@ -75,7 +78,7 @@ pub fn is_valid_session_id(id: &str) -> bool {
 
 fn deserialize_session_id<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<String, D::Error> {
+) -> Result<Arc<str>, D::Error> {
     let id = String::deserialize(deserializer)?;
     if !is_valid_session_id(&id) {
         return Err(serde::de::Error::invalid_value(
@@ -83,7 +86,7 @@ fn deserialize_session_id<'de, D: serde::Deserializer<'de>>(
             &"a session id that is a single file name",
         ));
     }
-    Ok(id)
+    Ok(Arc::from(id))
 }
 
 // ---------------------------------------------------------------------------

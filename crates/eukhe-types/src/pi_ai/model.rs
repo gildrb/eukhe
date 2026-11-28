@@ -1,6 +1,9 @@
 //! Catalog entries: chat, image-generation, and classifier models.
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
+
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -157,8 +160,8 @@ string_enum! {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "ModelWire")]
 pub struct Model {
-    pub id: String,
-    pub name: String,
+    pub id: Arc<str>,
+    pub name: Arc<str>,
     pub api: Api,
     pub provider: ProviderId,
     pub base_url: String,
@@ -240,8 +243,8 @@ impl TryFrom<ModelWire> for Model {
             .map(|value| ModelCompat::from_json(wire.api.as_str(), value))
             .transpose()?;
         Ok(Self {
-            id: wire.id,
-            name: wire.name,
+            id: wire.id.into(),
+            name: wire.name.into(),
             api: wire.api,
             provider: wire.provider,
             base_url: wire.base_url,
@@ -267,8 +270,8 @@ impl TryFrom<ModelWire> for Model {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename = "image", rename_all = "camelCase")]
 pub struct ImageModel {
-    pub id: String,
-    pub name: String,
+    pub id: Arc<str>,
+    pub name: Arc<str>,
     pub api: ImageApi,
     pub provider: ProviderId,
     pub base_url: String,
@@ -286,8 +289,8 @@ pub struct ImageModel {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename = "classifier", rename_all = "camelCase")]
 pub struct ClassifierModel {
-    pub id: String,
-    pub name: String,
+    pub id: Arc<str>,
+    pub name: Arc<str>,
     pub api: ClassifierApi,
     pub provider: ProviderId,
     pub base_url: String,

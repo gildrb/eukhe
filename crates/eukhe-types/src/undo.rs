@@ -104,7 +104,7 @@ mod tests {
             command: "git push origin main".to_owned(),
             classes: vec![EffectClass::Net],
             agent: None,
-            session_id: "s1".to_owned(),
+            session_id: "s1".into(),
             at_ms: 7,
         }
     }

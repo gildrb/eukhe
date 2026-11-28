@@ -14,6 +14,8 @@
 //! `unknown_effects_update` and `ran_effects_update` session events carry
 //! the whole ledger after each change.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::shell::{ShellEffect, ShellEffects};
@@ -338,7 +340,7 @@ pub struct RanEffect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// The session that ran it.
-    pub session_id: String,
+    pub session_id: Arc<str>,
     /// When it was recorded, in ms since the epoch.
     pub at_ms: u64,
 }
@@ -384,7 +386,7 @@ pub struct RanEffectDraft {
     pub classes: Vec<EffectClass>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
-    pub session_id: String,
+    pub session_id: Arc<str>,
     pub at_ms: u64,
 }
 
@@ -619,7 +621,7 @@ mod tests {
             command: command.to_owned(),
             classes: classes.to_vec(),
             agent: agent.map(str::to_owned),
-            session_id: "s1".to_owned(),
+            session_id: "s1".into(),
             at_ms: 5,
         }
     }
