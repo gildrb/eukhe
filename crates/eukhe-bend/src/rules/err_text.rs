@@ -4,7 +4,7 @@
 //! gap char, a run of digits, whole-word edges) searched in the text
 //! folded for case (`bend/text_pat.bend` `fold_str`).
 
-use crate::wire::{Reader, Writer, STR_MAX};
+use crate::wire::{wire_text, Reader, Writer};
 use crate::{call, expect_core, Entry, Error};
 
 /// The rules of the entry, each one table of phrases.
@@ -56,14 +56,6 @@ fn holds_call(rule: Rule, texts: &[&str]) -> Result<bool, Error> {
     let verdict = reader.bool()?;
     reader.end()?;
     Ok(verdict)
-}
-
-/// A text as the wire carries it: its first [`STR_MAX`] chars (a phrase
-/// that starts past them is not searched for).
-fn wire_text(text: &str) -> &str {
-    text.char_indices()
-        .nth(STR_MAX)
-        .map_or(text, |(end, _)| &text[..end])
 }
 
 #[cfg(test)]

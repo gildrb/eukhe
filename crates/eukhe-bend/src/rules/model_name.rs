@@ -3,7 +3,7 @@
 //! name rules of the quirks rulebook (families, 1h cache-write prices)
 //! and the separator rule of its match candidates.
 
-use crate::wire::{Reader, Writer, STR_MAX};
+use crate::wire::{wire_text, Reader, Writer};
 use crate::{call, expect_core, Entry, Error};
 
 /// One rule over a name. Each rule is stated in plain words; a rule set
@@ -124,13 +124,6 @@ fn dash_call(texts: &[&str]) -> Result<Vec<String>, Error> {
         .collect::<Result<Vec<_>, _>>()?;
     reader.end()?;
     Ok(dashed)
-}
-
-/// A text as the wire carries it: its first [`STR_MAX`] chars.
-fn wire_text(text: &str) -> &str {
-    text.char_indices()
-        .nth(STR_MAX)
-        .map_or(text, |(end, _)| &text[..end])
 }
 
 #[cfg(test)]

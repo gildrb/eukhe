@@ -5,7 +5,7 @@
 //! string of the status, the body, the message and a provider's prefix;
 //! and the cut of a text to a cap.
 
-use crate::wire::{Reader, Writer, NAT_MAX, STR_MAX};
+use crate::wire::{wire_text, Reader, Writer, NAT_MAX};
 use crate::{call, expect_core, Entry, Error};
 
 /// What one place of a provider error holds, as the core reads it.
@@ -32,13 +32,6 @@ pub struct Shown<'a> {
     /// The provider's prefix (`OpenAI API error`).
     pub prefix: Option<&'a str>,
     pub message: &'a str,
-}
-
-/// A text as the wire carries it: its first [`STR_MAX`] chars.
-fn wire_text(text: &str) -> &str {
-    text.char_indices()
-        .nth(STR_MAX)
-        .map_or(text, |(end, _)| &text[..end])
 }
 
 fn put_text(writer: &mut Writer, text: Option<&str>) {

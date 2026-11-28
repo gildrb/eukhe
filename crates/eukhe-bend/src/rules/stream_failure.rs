@@ -8,7 +8,7 @@
 
 use eukhe_types::pi_ai::StreamFailureKind;
 
-use crate::wire::{Reader, WireError, Writer, NAT_MAX, STR_MAX};
+use crate::wire::{wire_text, Reader, WireError, Writer, NAT_MAX};
 use crate::{call, expect_core, Entry, Error};
 
 /// The content block a dropped stream was inside.
@@ -101,13 +101,6 @@ fn read_kind(reader: &mut Reader<'_>) -> Result<StreamFailureKind, Error> {
             expected: "a stream failure kind",
         })?],
     )
-}
-
-/// A text as the wire carries it: its first [`STR_MAX`] chars.
-fn wire_text(text: &str) -> &str {
-    text.char_indices()
-        .nth(STR_MAX)
-        .map_or(text, |(end, _)| &text[..end])
 }
 
 fn put_text(writer: &mut Writer, text: Option<&str>) {

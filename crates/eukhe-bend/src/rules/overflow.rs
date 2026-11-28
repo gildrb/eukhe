@@ -6,7 +6,7 @@
 //! length stop with no output that fills 99% of it; and whether a length
 //! stop is worth one compact-and-retry.
 
-use crate::wire::{Reader, Writer, NAT_MAX, STR_MAX};
+use crate::wire::{wire_text, Reader, Writer, NAT_MAX};
 use crate::{call, expect_core, Entry, Error};
 
 /// How a reply stopped, as the rule tells the cases apart.
@@ -87,14 +87,6 @@ fn answer(request: &str) -> Result<bool, Error> {
     let verdict = reader.bool()?;
     reader.end()?;
     Ok(verdict)
-}
-
-/// A text as the wire carries it: its first [`STR_MAX`] chars (a pattern
-/// that starts past them is not searched for).
-fn wire_text(text: &str) -> &str {
-    text.char_indices()
-        .nth(STR_MAX)
-        .map_or(text, |(end, _)| &text[..end])
 }
 
 #[cfg(test)]

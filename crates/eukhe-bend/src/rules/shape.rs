@@ -8,7 +8,7 @@
 //! one shape, with char spans and the text each capture took.
 //! [`INCIDENT_RULES`] hands the incident shapes to eukhe-types' classifier.
 
-use crate::wire::{Reader, Writer, STR_MAX};
+use crate::wire::{wire_text, Reader, Writer};
 use crate::{call, expect_core, Entry, Error, WireError};
 use eukhe_types::incident::{IncidentRules, IncidentShape, ShapeFit};
 
@@ -110,13 +110,6 @@ fn read_fit(reader: &mut Reader<'_>) -> Result<Fit, WireError> {
         end,
         captures,
     })
-}
-
-/// A text as the wire carries it: its first [`STR_MAX`] chars.
-fn wire_text(text: &str) -> &str {
-    text.char_indices()
-        .nth(STR_MAX)
-        .map_or(text, |(end, _)| &text[..end])
 }
 
 #[cfg(test)]

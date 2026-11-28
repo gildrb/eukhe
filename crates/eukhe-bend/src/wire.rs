@@ -16,6 +16,27 @@ pub const NAT_MAX: u64 = 99_999_999_999_999;
 /// than half of that.
 pub const STR_MAX: usize = 8 << 20;
 
+/// A text as the wire carries it: its first [`STR_MAX`] chars.
+pub(crate) fn wire_text(text: &str) -> &str {
+    text.char_indices()
+        .nth(STR_MAX)
+        .map_or(text, |(end, _)| &text[..end])
+}
+
+/// `text` cut into runs of at most [`STR_MAX`] chars, in order.
+pub(crate) fn chunks(text: &str) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while let Some((end, _)) = rest.char_indices().nth(STR_MAX) {
+        chunks.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    if !rest.is_empty() {
+        chunks.push(rest);
+    }
+    chunks
+}
+
 /// Why a value could not be written or read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireError {

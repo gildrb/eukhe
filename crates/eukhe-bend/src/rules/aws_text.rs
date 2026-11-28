@@ -5,7 +5,7 @@
 //! pseudo-region's real region. Each is an explicit rule stated in plain
 //! words in the laws.
 
-use crate::wire::{Reader, Writer, STR_MAX};
+use crate::wire::{chunks, wire_text, Reader, Writer};
 use crate::{call, expect_core, Entry, Error};
 
 /// The AWS partitions, in the order the rule tries them (the SDK's
@@ -138,27 +138,6 @@ fn str_answer(request: &mut Writer) -> Result<String, Error> {
     let text = reader.str()?.to_owned();
     reader.end()?;
     Ok(text)
-}
-
-/// `text` cut into runs of at most [`STR_MAX`] chars, in order.
-fn chunks(text: &str) -> Vec<&str> {
-    let mut chunks = Vec::new();
-    let mut rest = text;
-    while let Some((end, _)) = rest.char_indices().nth(STR_MAX) {
-        chunks.push(&rest[..end]);
-        rest = &rest[end..];
-    }
-    if !rest.is_empty() {
-        chunks.push(rest);
-    }
-    chunks
-}
-
-/// A text as the wire carries it: its first [`STR_MAX`] chars.
-fn wire_text(text: &str) -> &str {
-    text.char_indices()
-        .nth(STR_MAX)
-        .map_or(text, |(end, _)| &text[..end])
 }
 
 #[cfg(test)]
