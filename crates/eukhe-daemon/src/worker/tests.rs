@@ -1227,3 +1227,89 @@ async fn compact_sends_a_cut_loop_turn_again_and_abort_pauses_the_loop() {
     assert_eq!(status.state.iteration, 1);
     assert_eq!(sends, resent);
 }
+
+/// A worker without a script serves the agent dir's own collection, whose
+/// provider runtime wraps every request with image routing: an image
+/// prompt on a text-only session model whose `modelRoles.all` names the
+/// same text-only model fails the run at dispatch, and `prompt_and_wait`
+/// answers the refusal inside its budget -- never silence (the ACP
+/// client hung forever on the silent drop).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_routing_refused_image_prompt_answers_prompt_and_wait() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let agent = dir.path().join("agent");
+    std::fs::create_dir_all(&agent).expect("agent dir");
+    std::fs::create_dir_all(dir.path().join("work")).expect("cwd");
+    // A real-api provider on a dead loopback address: the refusal fires
+    // at image routing, before any request leaves for the provider.
+    std::fs::write(
+        agent.join("models.json"),
+        json!({
+            "providers": {
+                "mock": {
+                    "api": "anthropic-messages",
+                    "baseUrl": "http://127.0.0.1:1",
+                    "apiKey": "sk-mock",
+                    "models": [
+                        {
+                            "id": "text-only",
+                            "name": "Text Only",
+                            "input": ["text"],
+                            "contextWindow": 128_000,
+                            "maxTokens": 4_096,
+                        }
+                    ],
+                }
+            }
+        })
+        .to_string(),
+    )
+    .expect("models.json");
+    std::fs::write(
+        agent.join("settings.json"),
+        json!({
+            "defaultProvider": "mock",
+            "defaultModel": "text-only",
+            "modelRoles": { "all": "mock/text-only" },
+        })
+        .to_string(),
+    )
+    .expect("settings.json");
+    let config = WorkerConfig {
+        socket_path: dir.path().join("worker.sock"),
+        supervisor_socket_path: std::path::PathBuf::new(),
+        token: "token".to_owned(),
+        worker_instance_id: String::new(),
+        active_session_id: "worker-test".to_owned(),
+        agent_dir: agent,
+        recovery_journal_path: dir.path().join("recovery.jsonl"),
+        script: None,
+    };
+    let worker = Worker::new(config, None);
+    *worker.recovery.lock().unwrap() =
+        Some(WorkerRecoveryJournal::open(&dir.path().join("recovery.jsonl")).expect("journal"));
+    create(
+        &worker,
+        json!({ "noSession": true, "cwd": dir.path().join("work") }),
+    )
+    .await;
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let waited = tokio::time::timeout(
+        DEADLINE,
+        worker.dispatch(
+            "prompt_and_wait",
+            &json!({
+                "message": "look at this",
+                "images": [{ "type": "image", "data": png, "mimeType": "image/png" }],
+            }),
+        ),
+    )
+    .await;
+    let response = waited.expect("prompt_and_wait answers inside its budget -- never silence");
+    assert!(!response.success, "the refusal is the answer: {response:?}");
+    let error = response.error.as_deref().unwrap_or_default();
+    assert!(
+        error.contains("could not be resolved to an available, image-capable"),
+        "the routing refusal is the answer: {response:?}"
+    );
+}

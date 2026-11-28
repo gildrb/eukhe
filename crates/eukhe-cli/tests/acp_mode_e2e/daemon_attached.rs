@@ -4,6 +4,9 @@
 
 use super::*;
 
+#[path = "../support/provider_mock.rs"]
+mod provider_mock;
+
 #[test]
 fn acp_daemon_attached_default_session_persists_and_resumes() {
     // Without --no-session the daemon session is saved and resident: it
@@ -869,4 +872,217 @@ fn acp_daemon_attached_reports_autonomous_accounting_and_limit_stop_reason() {
     let (close_response, _) = client.wait_response(close, Duration::from_mins(1));
     assert_eq!(close_response["result"], json!({}));
     drop(client);
+}
+
+/// The routing refusal reaches the client: a prompt whose images the
+/// session's model cannot serve (the session model takes no image input,
+/// and `modelRoles.all` names a text-only model) fails the turn at
+/// dispatch, and the daemon-attached resident answers the ACP client
+/// with the typed failure -- never silence (the captured defect: the
+/// client hung forever on the silent drop). The worker runs its OWN
+/// collection (no faux script): only a wrapped collection routes images
+/// at all, so the scripted-seam fixtures of this suite bypass the
+/// defect's path.
+#[test]
+fn acp_daemon_attached_routing_refused_image_prompt_answers_the_client() {
+    let home = tempfile::TempDir::new().unwrap();
+    let home_path = home.path().to_path_buf();
+    let socket = home_path.join("daemon.sock");
+    let agent_dir = home_path.join("agent");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    // The catalog: one text-only loopback model (a real dialect api, so
+    // the worker's own collection wraps it with the provider runtime);
+    // the mock serves the turn's title request.
+    let mock = provider_mock::ProviderMock::start();
+    std::fs::write(
+        agent_dir.join("models.json"),
+        mock.models_json().to_string(),
+    )
+    .unwrap();
+    // The image role rides `modelRoles.all` to the same text-only model:
+    // an image turn is refused at routing, naming the setting.
+    std::fs::write(
+        agent_dir.join("settings.json"),
+        json!({
+            "defaultProvider": "mock-anthropic",
+            "defaultModel": "claude-mock",
+            "modelRoles": { "all": "mock-anthropic/claude-mock" },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let child = daemon_attached_command(
+        &home_path,
+        &socket,
+        &[
+            "--mode",
+            "acp",
+            "--no-session",
+            "--provider",
+            "mock-anthropic",
+            "--model",
+            "claude-mock",
+        ],
+    )
+    // No faux script: the worker opens its own (wrapped) collection.
+    .env_remove("EUKHE_FAUX_SCRIPT")
+    .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
+    .spawn()
+    .expect("binary present");
+    let mut client = AcpChild::wrap(child, Some(home), socket);
+    let init = client.request("initialize", &initialize_params());
+    let _ = client.wait_response(init, TIMEOUT);
+    let new = client.request("session/new", &json!({ "mcpServers": [] }));
+    let (new_response, _) = client.wait_response(new, TIMEOUT);
+    let session_id = new_response["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // The image prompt is the session's FIRST turn (the capture's shape:
+    // the generated title runs beside it); it is refused at routing; the
+    // client must get the typed failure (an internal error whose details
+    // carry the refusal) within the bounded timeout -- never silence.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let refused = client.request(
+        "session/prompt",
+        &json!({
+            "sessionId": session_id,
+            "prompt": [
+                { "type": "text", "text": "look at this" },
+                { "type": "image", "data": png, "mimeType": "image/png" },
+            ],
+        }),
+    );
+    let (response, updates) = client.wait_response(refused, TIMEOUT);
+    let details = response["error"]["data"]["details"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(
+        response["error"]["code"], -32603,
+        "the typed failure is the answer: {response:?} updates={updates:?}"
+    );
+    assert!(
+        details.contains("could not be resolved to an available, image-capable"),
+        "the routing refusal is the answer: {response:?} updates={updates:?}"
+    );
+    drop(client);
+}
+
+/// The same refusal on the LONG-LIVED daemon's resumed resident: the
+/// daemon (and its worker) outlived the first client's EOF, and a second
+/// client bound the live worker with `--resume`; its image prompt must
+/// answer the typed refusal too, never silence.
+#[test]
+fn acp_daemon_attached_routing_refusal_answers_on_a_resumed_resident() {
+    let home = tempfile::TempDir::new().unwrap();
+    let home_path = home.path().to_path_buf();
+    let socket = home_path.join("daemon.sock");
+    let agent_dir = home_path.join("agent");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let mock = provider_mock::ProviderMock::start();
+    std::fs::write(
+        agent_dir.join("models.json"),
+        mock.models_json().to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        agent_dir.join("settings.json"),
+        json!({
+            "defaultProvider": "mock-anthropic",
+            "defaultModel": "claude-mock",
+            "modelRoles": { "all": "mock-anthropic/claude-mock" },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    // A saved session: it stays resident past the first client's EOF.
+    let child = daemon_attached_command(
+        &home_path,
+        &socket,
+        &[
+            "--mode",
+            "acp",
+            "--provider",
+            "mock-anthropic",
+            "--model",
+            "claude-mock",
+        ],
+    )
+    .env_remove("EUKHE_FAUX_SCRIPT")
+    .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
+    .spawn()
+    .expect("binary present");
+    let mut first = AcpChild::wrap(child, Some(home), socket.clone());
+    let init = first.request("initialize", &initialize_params());
+    let _ = first.wait_response(init, TIMEOUT);
+    let new = first.request("session/new", &json!({ "mcpServers": [] }));
+    let (new_response, _) = first.wait_response(new, TIMEOUT);
+    let session_id = new_response["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_prompt_ends_turn(&mut first, &session_id, "plain text turn");
+    // The session file for the resume selector.
+    let sessions = live_sessions(&socket);
+    let session_file = sessions[0]["sessionFile"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a saved session: {sessions:?}"))
+        .to_string();
+    let file_name = std::path::Path::new(&session_file)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .expect("a session file name")
+        .to_string();
+    // The first client leaves; the resident worker stays.
+    first.close_stdin();
+    assert!(first.child.wait().expect("the ACP child exits").success());
+    // The second client binds the live worker and asks the image turn.
+    let child = daemon_attached_command(
+        &home_path,
+        &socket,
+        &[
+            "--mode",
+            "acp",
+            "--resume",
+            &format!("sessions/{file_name}"),
+        ],
+    )
+    .env_remove("EUKHE_FAUX_SCRIPT")
+    .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
+    .current_dir(&agent_dir)
+    .spawn()
+    .expect("binary present");
+    let mut second = AcpChild::wrap(child, None, socket);
+    let init = second.request("initialize", &initialize_params());
+    let _ = second.wait_response(init, TIMEOUT);
+    let new = second.request("session/new", &json!({ "mcpServers": [] }));
+    let (new_response, _) = second.wait_response(new, TIMEOUT);
+    let session_id = new_response["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let refused = second.request(
+        "session/prompt",
+        &json!({
+            "sessionId": session_id,
+            "prompt": [
+                { "type": "text", "text": "look at this" },
+                { "type": "image", "data": png, "mimeType": "image/png" },
+            ],
+        }),
+    );
+    let (response, updates) = second.wait_response(refused, TIMEOUT);
+    let details = response["error"]["data"]["details"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(
+        response["error"]["code"], -32603,
+        "the typed failure is the answer: {response:?} updates={updates:?}"
+    );
+    assert!(
+        details.contains("could not be resolved to an available, image-capable"),
+        "the routing refusal is the answer: {response:?} updates={updates:?}"
+    );
+    drop(second);
 }
