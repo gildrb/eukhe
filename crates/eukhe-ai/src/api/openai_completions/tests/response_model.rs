@@ -53,7 +53,7 @@ async fn surfaces_routed_chunk_model_on_response_model_without_changing_model() 
     ])
     .await;
 
-    assert_eq!(message.model, "openrouter/auto");
+    assert_eq!(message.model.as_ref(), "openrouter/auto");
     assert_eq!(
         message.response_model.as_deref(),
         Some("anthropic/claude-opus-4.8")
@@ -80,7 +80,7 @@ async fn leaves_response_model_undefined_when_chunks_echo_the_requested_id() {
     ])
     .await;
 
-    assert_eq!(message.model, "openrouter/auto");
+    assert_eq!(message.model.as_ref(), "openrouter/auto");
     assert_eq!(message.response_model, None);
 }
 
@@ -102,6 +102,6 @@ async fn ignores_empty_or_missing_chunk_model() {
     ])
     .await;
 
-    assert_eq!(message.model, "openrouter/auto");
+    assert_eq!(message.model.as_ref(), "openrouter/auto");
     assert_eq!(message.response_model, None);
 }

@@ -1,5 +1,7 @@
 //! Model-type narrowing and error results for image/classifier models.
 
+use std::sync::Arc;
+
 use eukhe_types::pi_ai::{
     AnyModel, AssistantImages, ClassifierContext, ClassifierModel, ClassifierResult,
     ClassifierStopReason, ImageModel, ImagesStopReason, IndexMap, Modality, Model, ModelType,
@@ -102,7 +104,7 @@ pub fn image_error_result(model: &ImageModel, error: &Thrown, aborted: bool) -> 
     AssistantImages {
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         output: Vec::new(),
         response_id: None,
         usage: None,
@@ -126,7 +128,7 @@ pub fn classifier_error_result(
     ClassifierResult {
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         answers: IndexMap::new(),
         usage: None,
         stop_reason: if aborted {
@@ -213,6 +215,6 @@ mod tests {
         );
         assert_eq!(result.stop_reason, ClassifierStopReason::Error);
         assert!(result.answers.is_empty());
-        assert_eq!((result.api.as_str(), result.model.as_str()), ("x", "m"));
+        assert_eq!((result.api.as_str(), result.model.as_ref()), ("x", "m"));
     }
 }

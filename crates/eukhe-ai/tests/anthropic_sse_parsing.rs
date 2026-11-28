@@ -136,7 +136,7 @@ async fn keeps_signed_thinking_replayable_when_a_proxy_relabels_the_model() {
     )
     .await;
 
-    assert_eq!(first.model, model.id.as_ref());
+    assert_eq!(first.model.as_ref(), model.id.as_ref());
     assert_eq!(first.response_model.as_deref(), Some(response_model));
 
     let mut messages = initial_context.messages().to_vec();
@@ -174,7 +174,7 @@ async fn uses_a_returned_fallback_model_for_cost_attribution() {
     )
     .await;
 
-    assert_eq!(result.model, model.id.as_ref());
+    assert_eq!(result.model.as_ref(), model.id.as_ref());
     assert_eq!(result.response_model.as_deref(), Some(fallback_model));
     assert!(
         (result.usage.cost.input - 0.0003).abs() < 5e-11,

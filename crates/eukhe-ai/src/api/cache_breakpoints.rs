@@ -22,6 +22,8 @@
 //! answer); tool-result content never does. `OpenAI` Responses sends marks
 //! only on user `input_text` items.
 
+use std::sync::Arc;
+
 use eukhe_bend::rules::cache_marks;
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, AssistantMessageEvent, ErrorReason, JsonValue,
@@ -87,7 +89,7 @@ pub fn excess_breakpoints_error(
         content: Vec::new(),
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

@@ -7,6 +7,8 @@
 //! Rust `String`; those cases sanitize the UTF-16 input first
 //! (`sanitize_surrogates_utf16`, what the TS `sanitizeSurrogates` yields).
 
+use std::sync::Arc;
+
 use eukhe_ai::api::bedrock_converse_stream::stream;
 use eukhe_ai::utils::sanitize_unicode::sanitize_surrogates_utf16;
 use eukhe_types::pi_ai::{
@@ -40,7 +42,7 @@ fn assistant(content: Vec<AssistantContentBlock>, stop_reason: StopReason) -> Me
         content,
         api: "bedrock-converse-stream".into(),
         provider: "amazon-bedrock".into(),
-        model: sonnet_45_model().id.as_ref().to_owned(),
+        model: Arc::clone(&sonnet_45_model().id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

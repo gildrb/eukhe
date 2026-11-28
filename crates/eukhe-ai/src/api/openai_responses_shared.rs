@@ -441,8 +441,9 @@ fn convert_assistant_message(
     let mut output: Vec<JsonValue> = Vec::new();
     let is_same_provider_and_api =
         assistant.provider == model.provider && assistant.api == model.api;
-    let is_same_model = is_same_provider_and_api && assistant.model == model.id.as_ref();
-    let is_different_model = is_same_provider_and_api && assistant.model != model.id.as_ref();
+    let is_same_model = is_same_provider_and_api && assistant.model.as_ref() == model.id.as_ref();
+    let is_different_model =
+        is_same_provider_and_api && assistant.model.as_ref() != model.id.as_ref();
     let mut text_block_index: usize = 0;
 
     for block in &assistant.content {

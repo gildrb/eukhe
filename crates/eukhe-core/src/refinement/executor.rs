@@ -419,7 +419,7 @@ mod tests {
             })],
             api: Api::parse("openai-completions"),
             provider: "test".to_string(),
-            model: "m".to_string(),
+            model: "m".into(),
             response_model: None,
             response_id: None,
             diagnostics: None,
@@ -653,8 +653,8 @@ mod tests {
 
     fn test_model() -> eukhe_types::ai::Model {
         eukhe_types::ai::Model {
-            id: "test".to_string(),
-            name: "test".to_string(),
+            id: "test".into(),
+            name: "test".into(),
             api: Api::parse("openai-completions"),
             provider: "test".to_string(),
             base_url: "https://example.invalid".to_string(),

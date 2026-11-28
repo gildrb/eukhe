@@ -386,7 +386,7 @@ fn create_output(model: &Model) -> AssistantMessage {
         content: Vec::new(),
         api: "bedrock-converse-stream".into(),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

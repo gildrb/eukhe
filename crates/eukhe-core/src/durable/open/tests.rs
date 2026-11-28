@@ -785,7 +785,7 @@ async fn open_settles_an_unset_thinking_level_on_the_clamped_default() {
     let thinker = faux_provider(RegisterFauxProviderOptions {
         provider: Some("thinker".to_owned()),
         models: Some(vec![FauxModelDefinition {
-            id: "deep".to_owned(),
+            id: "deep".into(),
             reasoning: Some(true),
             ..FauxModelDefinition::default()
         }]),
@@ -799,7 +799,7 @@ async fn open_settles_an_unset_thinking_level_on_the_clamped_default() {
     .expect("settings");
     let model = ModelRef {
         provider: "thinker".to_owned(),
-        model_id: "deep".to_owned(),
+        model_id: "deep".into(),
     };
     let mut config = fixture.config(fixture.jsonl());
     config.model = Some(model.clone().into());

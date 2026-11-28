@@ -49,8 +49,8 @@ const DEFAULT_MAX_TOKEN_SIZE: u64 = 5;
 /// One faux model: TS `FauxModelDefinition`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FauxModelDefinition {
-    pub id: String,
-    pub name: Option<String>,
+    pub id: Arc<str>,
+    pub name: Option<Arc<str>>,
     pub reasoning: Option<bool>,
     pub input: Option<Vec<Modality>>,
     pub input_limits: Option<ModelInputLimits>,
@@ -63,7 +63,7 @@ pub struct FauxModelDefinition {
 impl FauxModelDefinition {
     /// A definition with only an id.
     #[must_use]
-    pub fn new(id: impl Into<String>) -> Self {
+    pub fn new(id: impl Into<Arc<str>>) -> Self {
         Self {
             id: id.into(),
             ..Self::default()
@@ -169,7 +169,7 @@ pub fn faux_assistant_message(
         content: normalize_faux_assistant_content(content.into()),
         api: Api::parse(DEFAULT_API),
         provider: ProviderId::parse(DEFAULT_PROVIDER),
-        model: DEFAULT_MODEL_ID.to_owned(),
+        model: Arc::from(DEFAULT_MODEL_ID),
         response_model: None,
         response_id: options.response_id,
         provider_thinking_level: None,
@@ -488,7 +488,7 @@ fn clone_message(
     AssistantMessage {
         api: Api::parse(api),
         provider: ProviderId::parse(provider),
-        model: model_id.to_owned(),
+        model: Arc::from(model_id),
         ..message.clone()
     }
 }
@@ -503,7 +503,7 @@ fn base_message(
         content: Vec::new(),
         api: Api::parse(api),
         provider: ProviderId::parse(provider),
-        model: model_id.to_owned(),
+        model: Arc::from(model_id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,
@@ -844,8 +844,8 @@ impl FauxCore {
             .filter(|models| !models.is_empty())
             .unwrap_or_else(|| {
                 vec![FauxModelDefinition {
-                    id: DEFAULT_MODEL_ID.to_owned(),
-                    name: Some(DEFAULT_MODEL_NAME.to_owned()),
+                    id: Arc::from(DEFAULT_MODEL_ID),
+                    name: Some(Arc::from(DEFAULT_MODEL_NAME)),
                     reasoning: Some(false),
                     input: Some(vec![Modality::Text, Modality::Image]),
                     input_limits: None,
@@ -859,9 +859,8 @@ impl FauxCore {
             .map(|definition| Model {
                 name: definition
                     .name
-                    .unwrap_or_else(|| definition.id.clone())
-                    .into(),
-                id: definition.id.into(),
+                    .unwrap_or_else(|| Arc::clone(&definition.id)),
+                id: definition.id,
                 api: Api::parse(&api),
                 provider: ProviderId::parse(&provider),
                 base_url: DEFAULT_BASE_URL.to_owned(),

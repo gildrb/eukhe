@@ -51,7 +51,7 @@ async fn expect_missing_auth_throws(api: &str, stream: AssistantMessageEventStre
     assert!(result.content.is_empty(), "{api}: {:?}", result.content);
     assert_eq!(result.api.as_str(), api);
     assert_eq!(result.provider.as_str(), "test-provider", "{api}");
-    assert_eq!(result.model, "test-model", "{api}");
+    assert_eq!(result.model.as_ref(), "test-model", "{api}");
 
     let [AssistantMessageEvent::Error { reason, error }] = events.as_slice() else {
         panic!("{api}: expected a single error event, got {events:?}");

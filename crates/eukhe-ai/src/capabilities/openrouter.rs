@@ -1,11 +1,10 @@
 //! images of the `openrouter-images` API as generated images.
 
-use eukhe_types::pi_ai::{AssistantImages, JsonValue, UserContentBlock};
-
 use super::http::{api_key, header_source, send, unexpected, v1_root, Body, Call};
 use super::{AccountUsage, GeneratedImage};
 use crate::types::{Model, ProviderRequestOptions};
 use crate::utils::diagnostics::Thrown;
+use eukhe_types::pi_ai::{AssistantImages, JsonValue, UserContentBlock};
 
 const LABEL: &str = "OpenRouter";
 
@@ -67,6 +66,7 @@ pub(crate) async fn usage(
 mod tests {
     use eukhe_types::pi_ai::{ImageContent, ImagesStopReason, ProviderId, TextContent};
     use serde_json::json;
+    use std::sync::Arc;
 
     use super::*;
     use crate::capabilities::mock_server::{headers, model, options, serve, Recorded, Reply};
@@ -120,7 +120,7 @@ mod tests {
         let output = AssistantImages {
             api: "openrouter-images".to_owned(),
             provider: ProviderId::parse("openrouter"),
-            model: "google/gemini-2.5-flash-image".to_owned(),
+            model: Arc::from("google/gemini-2.5-flash-image"),
             output: vec![
                 UserContentBlock::Text(TextContent::new("here")),
                 UserContentBlock::Image(ImageContent {

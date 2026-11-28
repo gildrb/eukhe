@@ -2,7 +2,7 @@
 //! (port of `src/api/classifier-shared.ts`).
 
 use std::future::pending;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
@@ -382,7 +382,7 @@ pub(crate) fn empty_result(model: &ClassifierModel) -> ClassifierResult {
     ClassifierResult {
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         answers: IndexMap::new(),
         usage: None,
         stop_reason: ClassifierStopReason::Stop,

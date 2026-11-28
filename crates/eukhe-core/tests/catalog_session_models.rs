@@ -62,7 +62,7 @@ fn listed_models(package: &std::path::Path, agent: &std::path::Path) -> Vec<(Str
     ModelRegistry::create(AuthStorage::create(agent), agent.join("models.json"))
         .get_available()
         .into_iter()
-        .map(|model| (model.provider.clone(), model.id.clone()))
+        .map(|model| (model.provider.clone(), model.id.to_string()))
         .collect()
 }
 
@@ -117,7 +117,7 @@ async fn every_listed_model_resolves_in_a_session() {
         .filter_map(|(provider, id)| {
             let resolved = resolve_cli_model(Some(provider), id, &session_models);
             match resolved.model {
-                Some(model) if model.provider == *provider && model.id == *id => None,
+                Some(model) if model.provider == *provider && model.id.as_ref() == id => None,
                 Some(model) => Some(format!(
                     "{provider}/{id}: resolves to {}/{}",
                     model.provider, model.id

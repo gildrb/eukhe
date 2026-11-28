@@ -169,7 +169,7 @@ mod tests {
                 content: Vec::new(),
                 api: Api::parse("faux"),
                 provider: ProviderId::parse("faux"),
-                model: "faux-1".to_owned(),
+                model: "faux-1".into(),
                 response_model: None,
                 response_id: None,
                 provider_thinking_level: None,

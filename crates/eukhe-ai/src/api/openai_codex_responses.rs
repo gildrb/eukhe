@@ -265,7 +265,7 @@ pub fn stream(
             content: Vec::new(),
             api: Api::parse(API),
             provider: model.provider.clone(),
-            model: model.id.as_ref().to_owned(),
+            model: Arc::clone(&model.id),
             response_model: None,
             response_id: None,
             provider_thinking_level: None,

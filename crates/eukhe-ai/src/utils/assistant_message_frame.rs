@@ -6,6 +6,7 @@
 //! separately.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -168,7 +169,7 @@ fn clone_start_message(message: &AssistantMessage) -> AssistantMessage {
         content: Vec::new(),
         api: message.api.clone(),
         provider: message.provider.clone(),
-        model: message.model.clone(),
+        model: Arc::clone(&message.model),
         response_model: message.response_model.clone(),
         response_id: message.response_id.clone(),
         provider_thinking_level: message.provider_thinking_level.clone(),

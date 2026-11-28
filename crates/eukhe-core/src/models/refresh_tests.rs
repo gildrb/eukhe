@@ -17,15 +17,15 @@ fn now() -> SystemTime {
 fn haiku() -> Model {
     ModelRegistry::built_in_catalog_models()
         .iter()
-        .find(|model| model.provider == "anthropic" && model.id == "claude-haiku-5-5")
+        .find(|model| model.provider == "anthropic" && model.id.as_ref() == "claude-haiku-5-5")
         .cloned()
         .expect("claude-haiku-5-5 in the built-in catalog")
 }
 
 fn renamed(model: &Model, id: &str, name: &str) -> Model {
     Model {
-        id: id.to_owned(),
-        name: name.to_owned(),
+        id: id.into(),
+        name: name.into(),
         ..model.clone()
     }
 }
@@ -61,7 +61,7 @@ fn the_registry_and_the_session_add_the_overlay_and_keep_the_pinned_entries() {
     let find = |id: &str| -> Vec<Model> {
         registry
             .get_all()
-            .filter(|model| model.provider == "anthropic" && model.id == id)
+            .filter(|model| model.provider == "anthropic" && model.id.as_ref() == id)
             .cloned()
             .collect()
     };
@@ -84,7 +84,7 @@ fn the_registry_and_the_session_add_the_overlay_and_keep_the_pinned_entries() {
                 .get_model("anthropic", "claude-haiku-5-5")
                 .map(|model| model.name),
         ),
-        (Some("Refresh Test".into()), Some(haiku.name.into()))
+        (Some("Refresh Test".into()), Some(haiku.name))
     );
 }
 

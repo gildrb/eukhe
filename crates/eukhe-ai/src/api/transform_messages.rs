@@ -77,7 +77,7 @@ fn transform_assistant(
 ) -> AssistantMessage {
     let is_same_model = assistant.provider == model.provider
         && assistant.api == model.api
-        && assistant.model == model.id.as_ref();
+        && assistant.model.as_ref() == model.id.as_ref();
 
     let content = assistant
         .content

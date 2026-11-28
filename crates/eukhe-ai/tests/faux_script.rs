@@ -63,8 +63,8 @@ fn parses_the_model_keys_with_defaults() {
     assert_eq!(
         defaults.model,
         FauxModelDefinition {
-            id: "faux-1".to_owned(),
-            name: Some("Faux Model".to_owned()),
+            id: "faux-1".into(),
+            name: Some("Faux Model".into()),
             reasoning: Some(false),
             input: Some(vec![Modality::Text, Modality::Image]),
             input_limits: None,
@@ -89,8 +89,8 @@ fn parses_the_model_keys_with_defaults() {
     assert_eq!(
         custom.model,
         FauxModelDefinition {
-            id: "faux-custom".to_owned(),
-            name: Some("Custom".to_owned()),
+            id: "faux-custom".into(),
+            name: Some("Custom".into()),
             reasoning: Some(true),
             input: Some(vec![Modality::Text, Modality::Image]),
             input_limits: None,
@@ -224,7 +224,7 @@ async fn streams_each_entry_form_through_models() {
             (
                 message.api.as_str(),
                 message.provider.as_str(),
-                message.model.as_str()
+                message.model.as_ref()
             ),
             ("faux", "faux", "faux-1")
         );

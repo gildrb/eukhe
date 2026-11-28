@@ -35,7 +35,7 @@ fn models(agent_dir: &Path) -> Models {
             ClassifierResult {
                 api: model.api,
                 provider: model.provider,
-                model: model.id.to_string(),
+                model: model.id.clone(),
                 answers: IndexMap::new(),
                 usage: None,
                 stop_reason: ClassifierStopReason::Error,

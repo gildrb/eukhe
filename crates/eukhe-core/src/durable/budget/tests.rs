@@ -120,7 +120,7 @@ impl Fixture {
             Clock::Real,
             RegisterFauxProviderOptions {
                 models: Some(vec![FauxModelDefinition {
-                    id: "priced".to_owned(),
+                    id: "priced".into(),
                     cost: Some(cost),
                     context_window: Some(1_000_000),
                     max_tokens: Some(16_384),

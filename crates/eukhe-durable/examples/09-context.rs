@@ -62,7 +62,7 @@ fn assistant_message(text: &str, calls: &[&str], stop_reason: Option<StopReason>
         content,
         api: Api::parse("example"),
         provider: ProviderId::parse("example"),
-        model: "example".to_owned(),
+        model: "example".into(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

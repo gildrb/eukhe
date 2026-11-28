@@ -6,6 +6,7 @@
 use eukhe_types::pi_ai::Api;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
@@ -219,7 +220,7 @@ fn empty_output(kind: GoogleApiKind, model: &Model) -> AssistantMessage {
         content: Vec::new(),
         api: Api::parse(kind.api()),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

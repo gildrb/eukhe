@@ -425,7 +425,7 @@ mod tests {
             content: Vec::new(),
             api: Api::Known(KnownApi::OpenAICompletions),
             provider: ProviderId::parse("bench"),
-            model: "bench/bench-model".to_string(),
+            model: "bench/bench-model".into(),
             response_model: None,
             response_id: None,
             provider_thinking_level: None,

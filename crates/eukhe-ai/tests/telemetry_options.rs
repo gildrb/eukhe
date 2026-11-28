@@ -110,7 +110,7 @@ fn completed_stream(request_model: &Model) -> AssistantMessageEventStream {
         content: Vec::new(),
         api: request_model.api.clone(),
         provider: request_model.provider.clone(),
-        model: request_model.id.as_ref().to_owned(),
+        model: Arc::clone(&request_model.id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

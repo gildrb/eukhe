@@ -124,7 +124,8 @@ fn convert_user(user: &UserMessage) -> Option<JsonValue> {
 fn convert_assistant(model: &Model, assistant: &AssistantMessage) -> Vec<JsonValue> {
     // Only keep thinking blocks when the message is from the same provider
     // and model.
-    let same_model = assistant.provider == model.provider && assistant.model == model.id.as_ref();
+    let same_model =
+        assistant.provider == model.provider && assistant.model.as_ref() == model.id.as_ref();
     let mut parts = Vec::new();
     for block in &assistant.content {
         match block {

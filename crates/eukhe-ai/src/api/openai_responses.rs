@@ -549,7 +549,7 @@ fn new_output(model: &Model) -> AssistantMessage {
         content: Vec::new(),
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,
@@ -629,7 +629,7 @@ pub(crate) fn fail_stream(
     // eukhe addition: provider stream-failure diagnostics.
     let (provider, model_id, api) = (
         output.provider.clone(),
-        output.model.clone(),
+        Arc::clone(&output.model),
         output.api.clone(),
     );
     record_stream_failure(

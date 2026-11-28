@@ -1346,7 +1346,7 @@ fn refuted_message(model: &Model, text: &str) -> AssistantMessage {
         content: Vec::new(),
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.to_string(),
+        model: model.id.clone(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

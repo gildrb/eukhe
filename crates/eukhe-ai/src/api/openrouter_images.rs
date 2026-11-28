@@ -33,7 +33,7 @@ pub async fn generate_images(
     let mut output = AssistantImages {
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         output: Vec::new(),
         response_id: None,
         usage: None,

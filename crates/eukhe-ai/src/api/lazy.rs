@@ -23,7 +23,7 @@ fn create_error_message(model: &Model, error_message: String, timestamp: u64) ->
         content: Vec::new(),
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

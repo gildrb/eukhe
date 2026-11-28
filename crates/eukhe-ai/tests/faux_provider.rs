@@ -249,7 +249,7 @@ async fn rewrites_api_provider_and_model_on_returned_messages() {
 
     assert_eq!(response.api.as_str(), "faux:test");
     assert_eq!(response.provider.as_str(), "faux-provider");
-    assert_eq!(response.model, "faux-model");
+    assert_eq!(response.model.as_ref(), "faux-model");
 }
 
 #[tokio::test]

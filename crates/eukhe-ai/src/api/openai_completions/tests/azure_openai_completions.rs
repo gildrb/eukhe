@@ -385,7 +385,7 @@ async fn sends_the_model_id_as_the_request_model() {
         params(request).get("model"),
         Some(&json!("deepseek-v4-pro"))
     );
-    assert_eq!(result.model, "deepseek-v4-pro");
+    assert_eq!(result.model.as_ref(), "deepseek-v4-pro");
 }
 
 #[tokio::test]
@@ -403,7 +403,7 @@ async fn sends_the_mapped_deployment_name_while_keeping_the_catalog_id_on_the_me
     .await;
 
     assert_eq!(params(request).get("model"), Some(&json!("my-deepseek")));
-    assert_eq!(result.model, "deepseek-v4-pro");
+    assert_eq!(result.model.as_ref(), "deepseek-v4-pro");
 }
 
 #[tokio::test]

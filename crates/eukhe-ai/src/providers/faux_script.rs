@@ -154,13 +154,13 @@ pub fn parse_faux_script_value(script: &JsonValue) -> Result<FauxScript, FauxScr
             .get("modelId")
             .and_then(JsonValue::as_str)
             .unwrap_or(DEFAULT_MODEL_ID)
-            .to_owned(),
+            .into(),
         name: Some(
             object
                 .get("modelName")
                 .and_then(JsonValue::as_str)
                 .unwrap_or(DEFAULT_MODEL_NAME)
-                .to_owned(),
+                .into(),
         ),
         reasoning: Some(
             object

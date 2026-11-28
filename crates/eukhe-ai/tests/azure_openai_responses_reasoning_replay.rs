@@ -1,5 +1,7 @@
 //! Port of `test/azure-openai-responses-reasoning-replay.test.ts`.
 
+use std::sync::Arc;
+
 use eukhe_ai::api::openai_responses_shared::{
     convert_responses_messages, process_responses_stream, ConvertResponsesMessagesOptions,
     OpenAIResponsesStreamOptions,
@@ -41,7 +43,7 @@ fn create_output(model: &Model) -> AssistantMessage {
         content: Vec::new(),
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.as_ref().to_owned(),
+        model: Arc::clone(&model.id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

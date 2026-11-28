@@ -1,5 +1,7 @@
 //! Model resolution, scoping, and CLI selection. Port of model-resolver.ts.
 
+use std::sync::Arc;
+
 use eukhe_ai::quirks::provider_default_model;
 use eukhe_bend::rules::glob::{self, GlobOptions};
 use eukhe_bend::{expect_core, Entry};
@@ -59,7 +61,8 @@ fn aliased_model<'a>(
     mut models: impl Iterator<Item = &'a Model>,
 ) -> Option<&'a Model> {
     let target = model_id_alias(provider, id)?;
-    models.find(|model| model.provider.eq_ignore_ascii_case(provider) && model.id == target)
+    models
+        .find(|model| model.provider.eq_ignore_ascii_case(provider) && model.id.as_ref() == target)
 }
 
 /// Exact reference match: canonical provider/id, provider/id split (an
@@ -158,11 +161,11 @@ pub fn build_fallback_model(
     let template = provider_models
         .iter()
         .copied()
-        .find(|model| model.id == default_id)
+        .find(|model| model.id.as_ref() == default_id)
         .unwrap_or(provider_models[0]);
     let mut model = template.clone();
-    model.id = model_id.to_string();
-    model.name = model_id.to_string();
+    model.id = Arc::from(model_id);
+    model.name = Arc::from(model_id);
     Some(model)
 }
 
@@ -172,7 +175,7 @@ pub fn build_fallback_model(
 pub fn find_preferred_default_model(available_models: &[Model]) -> Option<&Model> {
     available_models
         .iter()
-        .find(|model| provider_default_model(&model.provider) == Some(model.id.as_str()))
+        .find(|model| provider_default_model(&model.provider) == Some(model.id.as_ref()))
 }
 
 pub(crate) fn is_valid_thinking_level(value: &str) -> bool {
@@ -305,7 +308,12 @@ fn glob_matching<'a>(pattern: &str, available_models: &'a [Model]) -> Vec<&'a Mo
     let patterns = [pattern.to_lowercase(), pattern.to_string()];
     let groups: Vec<Vec<String>> = available_models
         .iter()
-        .map(|model| vec![format!("{}/{}", model.provider, model.id), model.id.clone()])
+        .map(|model| {
+            vec![
+                format!("{}/{}", model.provider, model.id),
+                model.id.to_string(),
+            ]
+        })
         .collect();
     let hits = expect_core(
         Entry::Glob,
@@ -649,11 +657,11 @@ pub fn find_initial_model(options: &InitialModelOptions<'_>) -> Option<Model> {
                 .and_then(|model| provider_default_model(&model.provider));
             of_provider
                 .iter()
-                .find(|model| Some(model.id.as_str()) == saved_id)
+                .find(|model| Some(model.id.as_ref()) == saved_id)
                 .or_else(|| {
                     of_provider
                         .iter()
-                        .find(|model| Some(model.id.as_str()) == featured_id)
+                        .find(|model| Some(model.id.as_ref()) == featured_id)
                 })
                 .or_else(|| of_provider.first())
                 .map(|model| (*model).clone())
@@ -666,10 +674,9 @@ pub fn find_initial_model(options: &InitialModelOptions<'_>) -> Option<Model> {
             .default_provider
             .zip(options.default_model_id)
             .and_then(|(provider, id)| {
-                options
-                    .scoped_models
-                    .iter()
-                    .find(|scoped| scoped.model.provider == provider && scoped.model.id == id)
+                options.scoped_models.iter().find(|scoped| {
+                    scoped.model.provider == provider && scoped.model.id.as_ref() == id
+                })
             });
         return saved_in_scope
             .or_else(|| options.scoped_models.first())
@@ -679,7 +686,7 @@ pub fn find_initial_model(options: &InitialModelOptions<'_>) -> Option<Model> {
         if let Some(found) = options
             .available_models
             .iter()
-            .find(|model| model.provider == provider && model.id == id)
+            .find(|model| model.provider == provider && model.id.as_ref() == id)
         {
             return Some(found.clone());
         }
@@ -733,7 +740,7 @@ pub struct SavedDefaultFacts {
 #[must_use]
 pub fn saved_default_facts(options: &InitialModelOptions<'_>) -> Option<SavedDefaultFacts> {
     let (provider, id) = options.default_provider.zip(options.default_model_id)?;
-    let is_saved = |model: &Model| model.provider == provider && model.id == id;
+    let is_saved = |model: &Model| model.provider == provider && model.id.as_ref() == id;
     Some(SavedDefaultFacts {
         in_catalog: options.all_models.iter().any(is_saved),
         has_credentials: options.available_models.iter().any(is_saved),
@@ -940,15 +947,15 @@ mod tests {
     fn exact_and_fuzzy_matching() {
         let catalog = catalog();
         let exact = find_exact_model_reference_match("anthropic/claude-sonnet-4-5", &catalog);
-        assert_eq!(exact.map(|m| m.id.as_str()), Some("claude-sonnet-4-5"));
+        assert_eq!(exact.map(|m| m.id.as_ref()), Some("claude-sonnet-4-5"));
         // Bare id matches uniquely.
         assert_eq!(
-            fuzzy_exact("claude-sonnet", &catalog, None).map(|m| m.id.as_str()),
+            fuzzy_exact("claude-sonnet", &catalog, None).map(|m| m.id.as_ref()),
             Some("claude-sonnet-4-5")
         );
         // Aliases beat dated versions in fuzzy matching.
         let fuzzy = fuzzy_match_model("claude-sonnet", &catalog);
-        assert_eq!(fuzzy.map(|m| m.id.as_str()), Some("claude-sonnet-4-5"));
+        assert_eq!(fuzzy.map(|m| m.id.as_ref()), Some("claude-sonnet-4-5"));
     }
 
     #[test]
@@ -957,7 +964,7 @@ mod tests {
         let patterns = vec!["claude-sonnet".to_string(), "z-ai/glm-5.3:high".to_string()];
         let scoped = resolve_model_scope_from_models(&patterns, &catalog);
         assert_eq!(scoped.len(), 2);
-        assert_eq!(scoped[0].model.id, "claude-sonnet-4-5");
+        assert_eq!(scoped[0].model.id.as_ref(), "claude-sonnet-4-5");
         assert!(scoped[0].thinking_level.is_none());
         assert_eq!(scoped[1].thinking_level, Some(ModelThinkingLevel::High));
     }
@@ -968,7 +975,7 @@ mod tests {
         let resolved = resolve_cli_model(Some("anthropic"), "claude-sonnet-4-5", &catalog);
         assert!(resolved.error.is_none());
         assert_eq!(
-            resolved.model.as_ref().map(|m| m.id.as_str()),
+            resolved.model.as_ref().map(|m| m.id.as_ref()),
             Some("claude-sonnet-4-5")
         );
 
@@ -1051,7 +1058,7 @@ mod tests {
         ] {
             let resolved = resolve_cli_model(provider, selector, &catalog);
             assert_eq!(
-                (resolved.model.map(|model| model.id), resolved.error),
+                (resolved.model.map(|model| model.id.to_string()), resolved.error),
                 (
                     None,
                     Some(format!(
@@ -1064,7 +1071,10 @@ mod tests {
         // The ids the catalog has still resolve, a level suffix included.
         let resolved = |provider: Option<&str>, selector: &str| {
             let result = resolve_cli_model(provider, selector, &catalog);
-            (result.model.map(|model| model.id), result.thinking_level)
+            (
+                result.model.map(|model| model.id.to_string()),
+                result.thinking_level,
+            )
         };
         assert_eq!(
             resolved(Some("openrouter"), "anthropic/claude-opus-4.8:batch"),
@@ -1109,14 +1119,15 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         let catalog = eukhe_models::transports::compiled_models();
-        let named =
-            |model: Option<&Model>| model.map(|model| (model.provider.clone(), model.id.clone()));
+        let named = |model: Option<&Model>| {
+            model.map(|model| (model.provider.clone(), model.id.to_string()))
+        };
         for (dotted, dashed) in DOTTED {
             let want = Some((PROVIDER.to_owned(), dashed.to_owned()));
             assert!(
                 !catalog
                     .iter()
-                    .any(|model| model.provider == PROVIDER && model.id == dotted),
+                    .any(|model| model.provider == PROVIDER && model.id.as_ref() == dotted),
                 "{dotted} is no catalog id"
             );
             let flagged = resolve_cli_model(Some(PROVIDER), dotted, catalog);
@@ -1152,7 +1163,7 @@ mod tests {
         let resolved = |pattern: &str, catalog: &[Model]| {
             let result = resolve_cli_model(Some("vercel-ai-gateway"), pattern, catalog);
             (
-                result.model.map(|model| model.id),
+                result.model.map(|model| model.id.to_string()),
                 result.thinking_level,
                 result.warning,
             )
@@ -1208,7 +1219,7 @@ mod tests {
         };
         let model = find_initial_model(&options).expect("flagged model resolves");
         assert_eq!(model.provider, "anthropic");
-        assert_eq!(model.id, "claude-sonnet-4-5");
+        assert_eq!(model.id.as_ref(), "claude-sonnet-4-5");
     }
 
     #[test]
@@ -1226,7 +1237,7 @@ mod tests {
         };
         let model = find_initial_model(&options).expect("saved default resolves");
         assert_eq!(model.provider, "anthropic");
-        assert_eq!(model.id, "claude-sonnet-4-5");
+        assert_eq!(model.id.as_ref(), "claude-sonnet-4-5");
     }
 
     #[test]
@@ -1244,7 +1255,7 @@ mod tests {
         };
         let model = find_initial_model(&options).expect("template rebuild resolves");
         assert_eq!(model.provider, "anthropic");
-        assert_eq!(model.id, "claude-future-model");
+        assert_eq!(model.id.as_ref(), "claude-future-model");
     }
 
     #[test]
@@ -1264,7 +1275,7 @@ mod tests {
         };
         let model = find_initial_model(&options).expect("provider default resolves");
         assert_eq!(
-            (model.provider.as_str(), model.id.as_str()),
+            (model.provider.as_str(), model.id.as_ref()),
             ("zai", "glm-5.3")
         );
         // Without one, the first available model takes over.
@@ -1279,7 +1290,7 @@ mod tests {
         };
         let model = find_initial_model(&fallback).expect("first available resolves");
         assert_eq!(model.provider, "anthropic");
-        assert_eq!(model.id, "claude-sonnet-4-5");
+        assert_eq!(model.id.as_ref(), "claude-sonnet-4-5");
         // An empty available catalog resolves to nothing.
         let empty = InitialModelOptions {
             available_models: &[],
@@ -1308,7 +1319,7 @@ mod tests {
         let model = find_initial_model(&options).expect("scoped model resolves");
         assert_eq!(model.provider, "local-inference");
         // The saved default is in scope and wins over scoped order.
-        assert_eq!(model.id, "z-ai/glm-5.3");
+        assert_eq!(model.id.as_ref(), "z-ai/glm-5.3");
         // A continued session skips the scope entirely.
         let continued = InitialModelOptions {
             is_continuing: true,
@@ -1316,6 +1327,6 @@ mod tests {
         };
         let model = find_initial_model(&continued).expect("saved default resolves");
         assert_eq!(model.provider, "local-inference");
-        assert_eq!(model.id, "z-ai/glm-5.3");
+        assert_eq!(model.id.as_ref(), "z-ai/glm-5.3");
     }
 }

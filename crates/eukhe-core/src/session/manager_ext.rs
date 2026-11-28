@@ -188,7 +188,7 @@ mod tests {
             content: vec![],
             api: Api::parse("openai-completions"),
             provider: "openai".to_string(),
-            model: "m".to_string(),
+            model: "m".into(),
             response_model: None,
             response_id: None,
             diagnostics: None,

@@ -757,7 +757,7 @@ impl<O: GatedOptions> Request<O> {
                 content: Vec::new(),
                 api: model.api.clone(),
                 provider: model.provider.clone(),
-                model: model.id.to_string(),
+                model: model.id.clone(),
                 response_model: None,
                 response_id: None,
                 provider_thinking_level: None,

@@ -327,7 +327,7 @@ async fn classify(
     ClassifierResult {
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.to_string(),
+        model: model.id.clone(),
         answers,
         usage: None,
         stop_reason,

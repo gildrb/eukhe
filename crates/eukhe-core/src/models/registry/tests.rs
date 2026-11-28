@@ -111,12 +111,15 @@ fn models_json_custom_models_and_auth_header() {
     assert_eq!(registry.diagnostics(), [] as [String; 0]);
     let custom = registry
         .get_all()
-        .find(|m| m.provider == "custom" && m.id == "my-model")
+        .find(|m| m.provider == "custom" && m.id.as_ref() == "my-model")
         .expect("custom model merged")
         .clone();
     assert_eq!(custom.base_url, "https://custom.example");
     // models.json apiKey makes the provider available.
-    assert!(registry.get_available().iter().any(|m| m.id == "my-model"));
+    assert!(registry
+        .get_available()
+        .iter()
+        .any(|m| m.id.as_ref() == "my-model"));
     let auth_result = registry.get_api_key_and_headers(&custom);
     assert!(auth_result.ok);
     assert_eq!(auth_result.api_key.as_deref(), Some("custom-key"));
@@ -230,7 +233,9 @@ fn registry_with_completions_grok(auth: AuthStorage, dir: &tempfile::TempDir) ->
 fn completions_grok(registry: &ModelRegistry) -> &Model {
     registry
         .get_all()
-        .find(|model| model.provider == "xai" && model.id == "grok-4.20-0309-non-reasoning")
+        .find(|model| {
+            model.provider == "xai" && model.id.as_ref() == "grok-4.20-0309-non-reasoning"
+        })
         .expect("the xai model renders")
 }
 
@@ -328,7 +333,7 @@ fn a_subscription_model_without_a_map_gets_the_former_map() {
     let ids: std::collections::BTreeSet<String> = registry
         .get_all()
         .filter(|model| model.provider == "xai")
-        .map(|model| model.id.clone())
+        .map(|model| model.id.to_string())
         .chain(
             [
                 "grok-4.3",

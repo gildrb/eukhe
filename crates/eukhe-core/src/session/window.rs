@@ -1082,7 +1082,8 @@ pub(super) fn update_snapshot(snapshot: &mut Snapshot, entry: &FileEntry) {
         FileEntry::Message { message, .. } => {
             snapshot.message_count += 1;
             if let eukhe_types::session::AgentMessage::Assistant(message) = message {
-                snapshot.model = Some((message.provider.clone(), message.model.clone()));
+                snapshot.model =
+                    Some((message.provider.clone(), message.model.as_ref().to_owned()));
             }
             if snapshot.first_user.is_none()
                 && matches!(message, eukhe_types::session::AgentMessage::User(_))

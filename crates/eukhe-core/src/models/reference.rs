@@ -86,7 +86,7 @@ static INDEX: LazyLock<ReferenceIndex> = LazyLock::new(|| {
             .iter()
             .map(|model| {
                 (
-                    model.id.as_str(),
+                    model.id.as_ref(),
                     limits_of(model.context_window, model.max_tokens),
                 )
             }),

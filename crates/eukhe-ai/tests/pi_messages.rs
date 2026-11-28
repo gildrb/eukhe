@@ -237,7 +237,7 @@ async fn streams_text_and_tool_calls_and_resolves_the_terminal_message() {
     assert_eq!(message.usage, usage());
     assert_eq!(message.response_id.as_deref(), Some("resp_1"));
     assert_eq!(message.provider_thinking_level.as_deref(), Some("high"));
-    assert_eq!(message.model, "auto");
+    assert_eq!(message.model.as_ref(), "auto");
     assert_eq!(message.provider.as_str(), "radius");
     assert_eq!(
         serde_json::to_value(&message.content).expect("content"),

@@ -129,8 +129,8 @@ mod tests {
 
     fn model(id: &str, image: bool) -> Model {
         Model {
-            id: id.to_string(),
-            name: id.to_string(),
+            id: id.into(),
+            name: id.into(),
             api: Api::parse("anthropic-messages"),
             provider: "anthropic".to_string(),
             base_url: "https://x".to_string(),
@@ -183,7 +183,7 @@ mod tests {
         let available = vec![session.clone(), image_model];
         let inputs = inputs(&session, Some("claude-haiku-4-5"), &available, false);
         let resolved = resolve_image_model_override(&inputs).unwrap().unwrap();
-        assert_eq!(resolved.model.id, "claude-haiku-4-5");
+        assert_eq!(resolved.model.id.as_ref(), "claude-haiku-4-5");
         // Thinking level and tier clamp to what the routed model supports.
         assert_eq!(resolved.thinking_level, ModelThinkingLevel::High);
         assert_eq!(resolved.service_tier, Some(ServiceTier::Default));
@@ -251,7 +251,7 @@ mod tests {
         let image_model = model("claude-haiku-4-5", true);
         let available = vec![session.clone(), image_model];
         let mut inputs = inputs(&session, Some("claude-haiku-4-5"), &available, false);
-        inputs.has_configured_auth = &|model| model.id != "claude-haiku-4-5";
+        inputs.has_configured_auth = &|model| model.id.as_ref() != "claude-haiku-4-5";
         let error = resolve_image_model_override(&inputs)
             .unwrap_err()
             .to_string();

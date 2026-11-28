@@ -138,7 +138,7 @@ pub(crate) fn assistant(text: &str, options: AssistantOptions<'_>) -> AssistantM
         content,
         api: Api::parse("faux"),
         provider: ProviderId::parse("faux"),
-        model: "faux".to_owned(),
+        model: "faux".into(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

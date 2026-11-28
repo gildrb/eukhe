@@ -190,8 +190,8 @@ fn outcome(asked: &Asked) -> RefreshOutcome {
                 .iter()
                 .flat_map(|listing| &listing.added)
                 .map(|model| AddedModel {
-                    id: model.id.clone(),
-                    name: model.name.clone(),
+                    id: model.id.to_string(),
+                    name: model.name.to_string(),
                 })
                 .collect(),
             known: listing.as_ref().map_or(0, |listing| listing.known),

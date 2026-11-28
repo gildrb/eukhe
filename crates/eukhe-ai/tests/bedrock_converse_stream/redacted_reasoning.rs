@@ -1,6 +1,8 @@
 //! Port of `test/bedrock-redacted-reasoning.test.ts`. Blobs travel as base64
 //! (the wire form) where TS compares `Uint8Array`s.
 
+use std::sync::Arc;
+
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use eukhe_ai::api::bedrock_converse_stream::stream;
@@ -77,7 +79,7 @@ fn assistant(content: Vec<AssistantContentBlock>, stop_reason: StopReason) -> Me
         content,
         api: "bedrock-converse-stream".into(),
         provider: "amazon-bedrock".into(),
-        model: gpt_model().id.as_ref().to_owned(),
+        model: Arc::clone(&gpt_model().id),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

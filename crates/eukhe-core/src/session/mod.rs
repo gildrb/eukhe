@@ -320,7 +320,10 @@ pub fn build_session_context(entries: &[FileEntry], leaf_id: Option<&str>) -> Se
                 message: AgentMessage::Assistant(assistant),
                 ..
             } => {
-                model = Some((assistant.provider.clone(), assistant.model.clone()));
+                model = Some((
+                    assistant.provider.clone(),
+                    assistant.model.as_ref().to_owned(),
+                ));
             }
             FileEntry::Compaction { .. } => compaction = Some(index),
             _ => {}

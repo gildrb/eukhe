@@ -623,11 +623,13 @@ fn legacy_models(models: &[Model]) -> Result<Vec<eukhe_types::ai::Model>, Models
 
 fn catalog_model(all: &[Model], model: &eukhe_types::ai::Model) -> Result<Model, ModelsError> {
     all.iter()
-        .find(|entry| entry.provider.as_str() == model.provider && entry.id.as_ref() == model.id)
+        .find(|entry| {
+            entry.provider.as_str() == model.provider && entry.id.as_ref() == model.id.as_ref()
+        })
         .cloned()
         .ok_or_else(|| ModelsError::ModelNotFound {
             provider: model.provider.clone(),
-            model_id: model.id.clone(),
+            model_id: model.id.to_string(),
         })
 }
 
@@ -759,10 +761,10 @@ mod tests {
 
         let renamed = registry
             .get_all()
-            .find(|model| model.id.as_str() == anthropic.id.as_ref())
+            .find(|model| model.id.as_ref() == anthropic.id.as_ref())
             .unwrap();
         assert_eq!(
-            (renamed.name.as_str(), renamed.max_tokens),
+            (renamed.name.as_ref(), renamed.max_tokens),
             ("Renamed", 1234)
         );
         assert!(renamed.max_tokens_explicit);
@@ -770,7 +772,7 @@ mod tests {
         let compat = registry
             .get_all()
             .find(|model| {
-                model.id.as_str() == compat_model.id.as_ref() && model.provider == compat_provider
+                model.id.as_ref() == compat_model.id.as_ref() && model.provider == compat_provider
             })
             .unwrap();
         assert!(
@@ -1126,7 +1128,7 @@ mod tests {
             let mut listed: Vec<String> = registry
                 .get_all()
                 .filter(|model| model.provider == provider)
-                .map(|model| model.id.clone())
+                .map(|model| model.id.to_string())
                 .collect();
             let mut served: Vec<String> = session
                 .models

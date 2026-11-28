@@ -82,7 +82,7 @@ pub fn configured_references(
             let (provider, id) = row.provider_model()?;
             available
                 .iter()
-                .find(|model| model.provider == provider && model.id == id)
+                .find(|model| model.provider == provider && model.id.as_ref() == id)
                 .map(reference)
         });
     let mut references: Vec<String> = Vec::new();
