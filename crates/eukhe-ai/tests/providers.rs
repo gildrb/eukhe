@@ -853,7 +853,7 @@ fn keyless_auth() -> ProviderAuth {
 fn handle_for(model: &Model) -> DeferredHandle {
     DeferredHandle {
         provider: model.provider.as_str().to_owned(),
-        model_id: model.id.clone(),
+        model_id: model.id.as_ref().to_owned(),
         api: model.api.as_str().to_owned(),
         id: "response-1".into(),
         expires_at: None,
@@ -1412,7 +1412,7 @@ async fn submits_polls_and_redeems_deferred_responses() {
         ),
         (
             model.provider.as_str(),
-            model.id.as_str(),
+            model.id.as_ref(),
             model.api.as_str(),
             Some(25.0)
         )

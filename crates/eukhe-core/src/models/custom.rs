@@ -795,7 +795,7 @@ mod tests {
             } } }"#,
         );
         let models = config.custom_models("ollama", None).unwrap();
-        assert_eq!(models[0].id, "house-chat");
+        assert_eq!(models[0].id.as_ref(), "house-chat");
         assert_eq!(models[0].base_url, "http://localhost:11434");
         assert_eq!(
             (models[1].context_window, models[1].max_tokens),
@@ -938,7 +938,7 @@ mod tests {
             "compat": { "supportsStore": false }
         });
         let merged = config.rewrite_built_in(&base).unwrap();
-        assert_eq!(merged.name, "Renamed");
+        assert_eq!(merged.name.as_ref(), "Renamed");
         assert_eq!(merged.context_window, 2000);
         assert_eq!((merged.cost.input, merged.cost.output), (1.0, 9.0));
         // A map merges in even when the built-in model has none.

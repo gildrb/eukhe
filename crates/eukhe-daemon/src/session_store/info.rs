@@ -637,7 +637,7 @@ impl SessionScanState {
             .unwrap_or_default();
         Some(SessionInfo {
             path: path.to_path_buf(),
-            id: header.id.clone(),
+            id: header.id.as_ref().to_owned(),
             cwd: header.cwd.clone(),
             name: acc.name.clone(),
             state: acc.state.clone(),

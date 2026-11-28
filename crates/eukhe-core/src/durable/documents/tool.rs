@@ -254,8 +254,8 @@ mod tests {
 
     fn model(input: Vec<Modality>, resize: Option<ModelImageResizeOptions>) -> Model {
         Model {
-            id: "m".to_owned(),
-            name: "m".to_owned(),
+            id: "m".into(),
+            name: "m".into(),
             api: Api::parse("faux"),
             provider: ProviderId::parse("p"),
             base_url: String::new(),

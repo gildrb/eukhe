@@ -69,7 +69,7 @@ impl SessionManager {
                 return Ok(manager);
             };
             manager.session_id = match window.entries().first() {
-                Some(FileEntry::Header { header }) => header.id.clone(),
+                Some(FileEntry::Header { header }) => header.id.to_string(),
                 _ => unreachable!("window validates header"),
             };
             manager.session_file = Some(path);
@@ -121,7 +121,7 @@ impl SessionManager {
             return;
         }
         let header_id = entries.iter().find_map(|entry| match entry {
-            FileEntry::Header { header } => Some(header.id.clone()),
+            FileEntry::Header { header } => Some(header.id.to_string()),
             _ => None,
         });
         self.session_id = header_id.unwrap_or_else(create_session_id);
@@ -150,7 +150,7 @@ impl SessionManager {
         };
         let header = FileEntry::Header {
             header: SessionHeader {
-                id: self.session_id.clone(),
+                id: self.session_id.clone().into(),
                 version: Some(CURRENT_SESSION_VERSION),
                 timestamp: format_iso_now(),
                 cwd: self.cwd.display().to_string(),

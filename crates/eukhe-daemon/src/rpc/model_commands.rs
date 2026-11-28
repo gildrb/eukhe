@@ -53,7 +53,9 @@ pub(crate) async fn set_model(
     let model = available_models(session)
         .await?
         .into_iter()
-        .find(|candidate| candidate.provider.as_str() == provider && candidate.id == model_id)
+        .find(|candidate| {
+            candidate.provider.as_str() == provider && candidate.id.as_ref() == model_id
+        })
         .ok_or_else(|| RpcCommandError::ModelNotFound {
             provider: provider.to_string(),
             model_id: model_id.to_string(),
@@ -88,7 +90,7 @@ async fn apply_model_selection(
             AgentChange {
                 model: FieldChange::Set(ModelRef {
                     provider: model.provider.as_str().to_owned(),
-                    model_id: model.id.clone(),
+                    model_id: model.id.as_ref().to_owned(),
                 }),
                 thinking_level: FieldChange::Set(level),
                 ..AgentChange::default()
@@ -127,7 +129,7 @@ pub(crate) async fn cycle_model(state: &Arc<RpcState>) -> Result<ResponseData, R
     let index = current
         .and_then(|current| {
             available.iter().position(|model| {
-                model.provider.as_str() == current.provider && model.id == current.model_id
+                model.provider.as_str() == current.provider && model.id.as_ref() == current.model_id
             })
         })
         .map_or(0, |index| (index + 1) % available.len());

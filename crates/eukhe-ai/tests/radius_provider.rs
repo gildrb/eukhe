@@ -90,9 +90,11 @@ fn ships_a_static_public_catalog_for_the_default_gateway() {
     let provider = radius_provider(RadiusProviderOptions::default());
     let models = (provider.get_models)().expect("models");
     assert!(!models.is_empty());
-    assert!(chat_models(&models).any(|model| model.id == "balanced"
-        && model.provider.as_str() == "radius"
-        && model.api.as_str() == "pi-messages"));
+    assert!(
+        chat_models(&models).any(|model| model.id.as_ref() == "balanced"
+            && model.provider.as_str() == "radius"
+            && model.api.as_str() == "pi-messages")
+    );
 }
 
 #[test]
@@ -137,7 +139,7 @@ async fn replaces_the_static_public_catalog_with_refreshed_models() {
 
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     let balanced = models.get_model("radius", "balanced").expect("balanced");
-    assert_eq!(balanced.name, "Fresh Balanced");
+    assert_eq!(balanced.name.as_ref(), "Fresh Balanced");
     assert_eq!(balanced.base_url, "https://radius.example/v1");
     assert_eq!(balanced.context_window, 424_242);
     assert!(models.get_model("radius", "organization-only").is_some());
@@ -146,7 +148,7 @@ async fn replaces_the_static_public_catalog_with_refreshed_models() {
         models
             .get_models(Some("radius"))
             .iter()
-            .map(|model| model.id.as_str())
+            .map(|model| model.id.as_ref())
             .collect::<Vec<_>>(),
         ["balanced", "organization-only"]
     );
@@ -188,14 +190,14 @@ async fn replaces_the_static_public_catalog_with_a_cached_catalog_without_networ
         models
             .get_model("radius", "balanced")
             .map(|model| model.name),
-        Some("Fresh Balanced".to_owned())
+        Some("Fresh Balanced".into())
     );
     assert!(models.get_model("radius", "organization-only").is_some());
     assert_eq!(
         models
             .get_models(Some("radius"))
             .iter()
-            .map(|model| model.id.as_str())
+            .map(|model| model.id.as_ref())
             .collect::<Vec<_>>(),
         ["balanced", "organization-only"]
     );

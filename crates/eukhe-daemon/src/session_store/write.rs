@@ -25,7 +25,7 @@ impl SessionFile {
     pub fn create(cwd: &str, parent_session: Option<&str>, rlm_depth: u32) -> Self {
         let header = SessionHeader {
             version: Some(CURRENT_SESSION_VERSION),
-            id: uuid::Uuid::now_v7().to_string(),
+            id: uuid::Uuid::now_v7().to_string().into(),
             timestamp: crate::util::now_iso(),
             cwd: cwd.to_string(),
             parent_session: parent_session.map(str::to_string),

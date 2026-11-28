@@ -120,7 +120,7 @@ fn catalog_rows<'a>(
         for model in crate::providers::all::get_builtin_models(provider) {
             if keep(&model) {
                 for level_name in levels {
-                    rows.push((*provider, model.id.clone(), *level_name));
+                    rows.push((*provider, model.id.as_ref().to_owned(), *level_name));
                 }
             }
         }

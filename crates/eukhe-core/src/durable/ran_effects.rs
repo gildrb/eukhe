@@ -123,7 +123,7 @@ pub(crate) fn draft(
         command,
         classes,
         agent: None,
-        session_id: deps.session_id.clone(),
+        session_id: deps.session_id.clone().into(),
         at_ms,
     }
 }

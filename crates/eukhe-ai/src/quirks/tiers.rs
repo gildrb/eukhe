@@ -114,7 +114,13 @@ mod tests {
                     *tier,
                 ) != supports_service_tier((*model).into(), *tier)
             })
-            .map(|(model, tier)| (model.provider.as_str().to_owned(), model.id.clone(), tier))
+            .map(|(model, tier)| {
+                (
+                    model.provider.as_str().to_owned(),
+                    (*model.id).to_owned(),
+                    tier,
+                )
+            })
             .collect();
         assert_eq!(differences, Vec::new());
     }

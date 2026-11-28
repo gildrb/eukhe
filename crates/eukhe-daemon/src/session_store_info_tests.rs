@@ -163,7 +163,7 @@ fn legacy_read_session_info(path: &Path) -> Option<SessionInfo> {
         .unwrap_or_default();
     Some(SessionInfo {
         path: path.to_path_buf(),
-        id: header.id,
+        id: header.id.as_ref().to_owned(),
         cwd: header.cwd,
         name,
         state,
@@ -1121,7 +1121,7 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
                         .and_then(Value::as_u64)
                 };
                 assert_eq!(entry.type_, full.type_, "type: {row}");
-                assert_eq!(entry.id.as_ref(), full.id.as_str(), "id: {row}");
+                assert_eq!(entry.id, full.id, "id: {row}");
                 assert_eq!(
                     entry._timestamp.as_ref(),
                     full.timestamp.as_str(),

@@ -77,7 +77,7 @@ fn assistant(content: Vec<AssistantContentBlock>, stop_reason: StopReason) -> Me
         content,
         api: "bedrock-converse-stream".into(),
         provider: "amazon-bedrock".into(),
-        model: gpt_model().id,
+        model: gpt_model().id.as_ref().to_owned(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

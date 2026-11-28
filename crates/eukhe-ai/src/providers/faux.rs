@@ -857,8 +857,11 @@ impl FauxCore {
         let models = definitions
             .into_iter()
             .map(|definition| Model {
-                name: definition.name.unwrap_or_else(|| definition.id.clone()),
-                id: definition.id,
+                name: definition
+                    .name
+                    .unwrap_or_else(|| definition.id.clone())
+                    .into(),
+                id: definition.id.into(),
                 api: Api::parse(&api),
                 provider: ProviderId::parse(&provider),
                 base_url: DEFAULT_BASE_URL.to_owned(),
@@ -933,7 +936,7 @@ impl FauxCore {
         self.inner
             .models
             .iter()
-            .find(|candidate| candidate.id == model_id)
+            .find(|candidate| candidate.id.as_ref() == model_id)
             .cloned()
     }
 
@@ -1021,7 +1024,7 @@ impl FauxCore {
             let deferred_options = self.inner.deferred.clone().unwrap_or_default();
             let handle = DeferredHandle {
                 provider: request_model.provider.as_str().to_owned(),
-                model_id: request_model.id.clone(),
+                model_id: request_model.id.as_ref().to_owned(),
                 api: request_model.api.as_str().to_owned(),
                 id: random_id("deferred"),
                 expires_at: None,

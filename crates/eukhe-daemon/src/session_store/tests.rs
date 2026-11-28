@@ -789,7 +789,7 @@ fn search_text_counter_lockstep_names_every_corpus_mutation_path() {
     // file (generation mismatch re-folds from a fresh accumulator).
     let header_line = session_header_line(&SessionHeader {
         version: None,
-        id: "s1".to_string(),
+        id: "s1".into(),
         timestamp: "2026-09-26T00:00:00.000Z".to_string(),
         cwd: "/repo".to_string(),
         parent_session: None,
@@ -1125,7 +1125,7 @@ fn resume_tail_window_matches_the_rolling_reference() {
 fn session_header_line_leads_with_the_type_tag() {
     let header = SessionHeader {
         version: Some(3),
-        id: "abc".to_string(),
+        id: "abc".into(),
         timestamp: "t".to_string(),
         cwd: "/x".to_string(),
         parent_session: None,

@@ -92,8 +92,8 @@ fn recording_sink() -> (AdmissionStateSink, Arc<Mutex<Vec<Option<ModelAdmission>
 
 fn model(provider: &str) -> Model {
     Model {
-        id: "m".to_string(),
-        name: "m".to_string(),
+        id: "m".into(),
+        name: "m".into(),
         api: Api::parse("test"),
         provider: ProviderId::parse(provider),
         base_url: "http://localhost:0".to_string(),

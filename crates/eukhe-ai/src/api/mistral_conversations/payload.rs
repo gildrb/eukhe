@@ -30,7 +30,10 @@ pub(super) fn build_chat_payload(
     options: &MistralOptions,
 ) -> Result<JsonObject, Thrown> {
     let mut payload = JsonObject::new();
-    payload.insert("model".into(), JsonValue::String(model.id.clone()));
+    payload.insert(
+        "model".into(),
+        JsonValue::String(model.id.as_ref().to_owned()),
+    );
     payload.insert("stream".into(), JsonValue::Bool(true));
     payload.insert(
         "messages".into(),

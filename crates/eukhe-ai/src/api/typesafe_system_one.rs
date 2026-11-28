@@ -21,7 +21,7 @@ fn url(model: &ClassifierModel) -> Result<url::Url, Thrown> {
 /// `{ model: model.id, ...request }`.
 fn payload(model: &ClassifierModel, request: JsonObject) -> JsonValue {
     let mut body = JsonObject::new();
-    body.insert("model".to_owned(), JsonValue::from(model.id.clone()));
+    body.insert("model".to_owned(), JsonValue::from(model.id.as_ref()));
     body.extend(request);
     JsonValue::Object(body)
 }

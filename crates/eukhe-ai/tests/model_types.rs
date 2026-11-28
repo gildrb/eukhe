@@ -77,8 +77,8 @@ async fn work_through_a_handwritten_provider() {
     let faux_models = faux.models().to_vec();
     let listed: Arc<[AnyModel]> = faux_models.iter().cloned().map(AnyModel::Chat).collect();
     let handwritten = Provider {
-        id: "handwritten".to_owned(),
-        name: "Handwritten".to_owned(),
+        id: "handwritten".into(),
+        name: "Handwritten".into(),
         base_url: None,
         headers: None,
         dedups_requests: false,
@@ -174,7 +174,7 @@ fn return_model_shapes_that_can_be_reassigned_within_one_api() {
     assert!(model.is_some());
     model = get_builtin_model("openai", "gpt-4o");
 
-    assert_eq!(model.expect("model").id, "gpt-4o");
+    assert_eq!(model.expect("model").id.as_ref(), "gpt-4o");
 }
 
 /// Rust deviation: `FetchModelsFn` returns typed `AnyModel`s, so a fetched

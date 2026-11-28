@@ -221,12 +221,17 @@ fn ids(models: &[AnyModel]) -> Vec<String> {
 }
 
 fn chat_ids(models: &[Model]) -> Vec<String> {
-    models.iter().map(|model| model.id.clone()).collect()
+    models
+        .iter()
+        .map(|model| model.id.as_ref().to_owned())
+        .collect()
 }
 
 /// The chat model ids of a provider listing.
 fn listed_chat_ids(models: &[AnyModel]) -> Vec<String> {
-    chat_models(models).map(|model| model.id.clone()).collect()
+    chat_models(models)
+        .map(|model| model.id.as_ref().to_owned())
+        .collect()
 }
 
 fn image_of(models: &Models, provider: &str, id: &str) -> ImageModel {

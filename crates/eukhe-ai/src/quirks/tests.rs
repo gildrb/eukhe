@@ -768,7 +768,7 @@ fn the_shipped_host_rules_give_the_former_provider_checks() {
             .map(|(directive, _)| {
                 (
                     model.provider.as_str().to_owned(),
-                    model.id.clone(),
+                    (*model.id).to_owned(),
                     directive,
                 )
             })

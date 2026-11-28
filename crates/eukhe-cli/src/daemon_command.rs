@@ -1503,7 +1503,7 @@ mod tests {
             command: "git push origin main".to_owned(),
             classes: vec![eukhe_types::effects::EffectClass::Net],
             agent: Some("fix-tests".to_owned()),
-            session_id: "s2".to_owned(),
+            session_id: "s2".into(),
             at_ms: 0,
         };
         let cut = UnknownEffect {

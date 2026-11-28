@@ -287,7 +287,7 @@ fn gate_classify(gate: Arc<BudgetGate>, inner: ClassifyFn) -> ClassifyFn {
             let refused = |text: String| ClassifierResult {
                 api: model.api.clone(),
                 provider: model.provider.clone(),
-                model: model.id.clone(),
+                model: model.id.to_string(),
                 answers: IndexMap::new(),
                 usage: None,
                 stop_reason: ClassifierStopReason::Error,
@@ -342,7 +342,7 @@ fn gate_generate_images(gate: Arc<BudgetGate>, inner: GenerateImagesFn) -> Gener
             let refused = |text: String| AssistantImages {
                 api: model.api.clone(),
                 provider: model.provider.clone(),
-                model: model.id.clone(),
+                model: model.id.to_string(),
                 output: Vec::new(),
                 response_id: None,
                 usage: None,

@@ -76,7 +76,7 @@ pub(super) fn plan_import(content: &str) -> Result<ImportPlan, ImportError> {
     }
     migrate_to_current_version(&mut entries);
     let (session_id, cwd) = match entries.first() {
-        Some(FileEntry::Header { header }) => (header.id.clone(), header.cwd.clone()),
+        Some(FileEntry::Header { header }) => (header.id.to_string(), header.cwd.clone()),
         _ => return Err(ImportError::MissingHeader),
     };
     // A header-only file has no entries, so no leaf (the header is not one).

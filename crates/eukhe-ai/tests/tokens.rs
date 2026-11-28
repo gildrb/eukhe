@@ -279,7 +279,7 @@ async fn cerebras_should_include_token_stats_when_aborted_mid_stream() {
     let cerebras_models = get_builtin_models("cerebras");
     let llm = cerebras_models
         .iter()
-        .find(|model| preferred_cerebras_model_ids.contains(&model.id.as_str()))
+        .find(|model| preferred_cerebras_model_ids.contains(&model.id.as_ref()))
         .or_else(|| cerebras_models.first())
         .expect("No Cerebras models available")
         .clone();

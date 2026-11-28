@@ -20,12 +20,12 @@ fn copilot(id: &str) -> &'static Model {
 #[test]
 fn derives_model_api_id_and_provider_literals_from_grouped_model_data() {
     assert_eq!(xai("grok-4.5").api.as_str(), "openai-responses");
-    assert_eq!(xai("grok-4.5").id, "grok-4.5");
+    assert_eq!(xai("grok-4.5").id.as_ref(), "grok-4.5");
     assert_eq!(xai("grok-4.5").provider.as_str(), "xai");
     assert_eq!(xai("grok-4.6").api.as_str(), "openai-responses");
-    assert_eq!(xai("grok-4.6").id, "grok-4.6");
+    assert_eq!(xai("grok-4.6").id.as_ref(), "grok-4.6");
     assert_eq!(xai("grok-4.7").api.as_str(), "openai-responses");
-    assert_eq!(xai("grok-4.7").id, "grok-4.7");
+    assert_eq!(xai("grok-4.7").id.as_ref(), "grok-4.7");
     assert_eq!(xai("grok-4.3").api.as_str(), "openai-responses");
 }
 

@@ -181,12 +181,12 @@ async fn find_models(children: Arc<Children>, call: HostCall) -> anyhow::Result<
         .into_iter()
         .map(|model| RlmModelInfo {
             name: if model.name.is_empty() {
-                model.id.clone()
+                model.id.to_string()
             } else {
-                model.name.clone()
+                model.name.to_string()
             },
             provider: model.provider.as_str().to_owned(),
-            id: model.id,
+            id: model.id.to_string(),
         })
         .collect();
     let limit = usize::try_from(limit)?;

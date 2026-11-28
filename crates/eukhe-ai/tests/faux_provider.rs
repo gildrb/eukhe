@@ -203,7 +203,7 @@ async fn supports_multiple_models_with_per_model_reasoning_and_model_aware_facto
     let ids: Vec<String> = registration
         .models()
         .iter()
-        .map(|model| model.id.clone())
+        .map(|model| model.id.as_ref().to_owned())
         .collect();
     assert_eq!(ids, ["faux-fast", "faux-thinker"]);
     assert_eq!(registration.get_model(), registration.models()[0]);

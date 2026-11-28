@@ -382,7 +382,7 @@ pub(crate) fn empty_result(model: &ClassifierModel) -> ClassifierResult {
     ClassifierResult {
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.as_ref().to_owned(),
         answers: IndexMap::new(),
         usage: None,
         stop_reason: ClassifierStopReason::Stop,

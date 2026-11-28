@@ -118,8 +118,8 @@ mod tests {
 
     fn catalog_model(provider: &str, id: &str) -> Model {
         Model {
-            id: id.to_owned(),
-            name: format!("{provider} {id}"),
+            id: id.into(),
+            name: format!("{provider} {id}").into(),
             api: Api::parse("faux"),
             provider: ProviderId::parse(provider),
             base_url: String::new(),
@@ -167,7 +167,7 @@ mod tests {
         assert_eq!(
             candidates
                 .iter()
-                .map(|model| (model.provider.as_str(), model.id.as_str()))
+                .map(|model| (model.provider.as_str(), model.id.as_ref()))
                 .collect::<Vec<_>>(),
             [("beta", "shared-1"), ("gamma", "shared-1")]
         );

@@ -220,7 +220,7 @@ fn create_pi_messages_response_error(
     let mut details = JsonObject::new();
     details.insert("version".into(), 1.into());
     details.insert("provider".into(), model.provider.as_str().into());
-    details.insert("model".into(), model.id.clone().into());
+    details.insert("model".into(), model.id.as_ref().into());
     details.insert("url".into(), url.to_string().into());
     details.insert("status".into(), status.into());
     details.insert("statusText".into(), status_text.into());
@@ -260,7 +260,7 @@ fn create_empty_message(model: &Model, stop_reason: StopReason) -> AssistantMess
         content: Vec::new(),
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.as_ref().to_owned(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,
@@ -707,7 +707,7 @@ fn build_payload(
         request_options.insert("toolChoice".into(), tool_choice.clone());
     }
     let mut payload = JsonObject::new();
-    payload.insert("model".into(), model.id.clone().into());
+    payload.insert("model".into(), model.id.as_ref().into());
     payload.insert(
         "context".into(),
         serde_json::to_value(context).map_err(thrown)?,

@@ -11,8 +11,8 @@ const SESSION: &str = "acme/chat-1";
 /// `acme`'s classifier model.
 fn sorter() -> ClassifierModel {
     ClassifierModel {
-        id: "sorter".to_owned(),
-        name: "Sorter".to_owned(),
+        id: "sorter".into(),
+        name: "Sorter".into(),
         api: "acme-classify".to_owned(),
         provider: ProviderId::parse("acme"),
         base_url: String::new(),
@@ -35,7 +35,7 @@ fn models(agent_dir: &Path) -> Models {
             ClassifierResult {
                 api: model.api,
                 provider: model.provider,
-                model: model.id,
+                model: model.id.to_string(),
                 answers: IndexMap::new(),
                 usage: None,
                 stop_reason: ClassifierStopReason::Error,

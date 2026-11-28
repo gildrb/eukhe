@@ -92,7 +92,7 @@ async fn first_system_prompt(place: TreePlace, host: Arc<FakeHost>) -> String {
     config.model = Some(
         ModelRef {
             provider: model.provider.as_str().to_owned(),
-            model_id: model.id,
+            model_id: model.id.to_string(),
         }
         .into(),
     );

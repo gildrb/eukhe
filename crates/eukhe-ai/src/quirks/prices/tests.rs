@@ -115,7 +115,7 @@ fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
     ];
     let openai = |id: &str| {
         catalog()
-            .find(|model| model.provider.as_str() == "openai" && model.id == id)
+            .find(|model| model.provider.as_str() == "openai" && model.id.as_ref() == id)
             .unwrap_or_else(|| panic!("the catalog has openai {id}"))
     };
     let crafted = [

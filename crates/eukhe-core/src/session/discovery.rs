@@ -139,7 +139,7 @@ pub fn scan_session_headers(session_dir: &Path) -> Vec<SessionHeaderInfo> {
             }
             headers.push(SessionHeaderInfo {
                 path,
-                id: header.id,
+                id: header.id.to_string(),
                 cwd: header.cwd,
             });
         }
@@ -256,7 +256,7 @@ pub fn resolve_session_path(
     let matched = match_saved_session(
         selector,
         &headers,
-        |header| header.id.as_str(),
+        |header| header.id.as_ref(),
         |header| session_cwd_matches(&header.cwd, cwd),
     )?;
     Ok(match matched {
@@ -341,7 +341,7 @@ mod tests {
         let path = dir.join(format!("{id}.jsonl"));
         let header = FileEntry::Header {
             header: eukhe_types::session::SessionHeader {
-                id: id.to_string(),
+                id: id.into(),
                 version: Some(3),
                 timestamp: "2026-01-01T00:00:00.000Z".to_string(),
                 cwd: cwd.to_string(),

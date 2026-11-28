@@ -172,8 +172,8 @@ mod tests {
 
     fn model(api: &str, id: &str, vision: bool, resize: Option<ModelImageResizeOptions>) -> Model {
         Model {
-            id: id.to_owned(),
-            name: id.to_owned(),
+            id: id.into(),
+            name: id.into(),
             api: Api::parse(api),
             provider: ProviderId::parse("p"),
             base_url: String::new(),

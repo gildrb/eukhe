@@ -205,7 +205,7 @@ fn empty_output(model: &Model) -> AssistantMessage {
         content: Vec::new(),
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.as_ref().to_owned(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

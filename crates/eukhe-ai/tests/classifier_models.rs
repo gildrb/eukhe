@@ -300,7 +300,7 @@ async fn lists_openai_decisions_models_only_for_api_key_credentials() {
         .await
         .expect("available")
         .iter()
-        .any(|model| model.id == "gpt-6-luna"));
+        .any(|model| model.id.as_ref() == "gpt-6-luna"));
 }
 
 /// Closest Rust equivalent: `Models::classify` narrows with

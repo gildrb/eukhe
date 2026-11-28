@@ -18,7 +18,7 @@ fn draft(key: &str, command: &str, agent: Option<&str>) -> RanEffectDraft {
         command: command.to_owned(),
         classes: vec![EffectClass::Exec, EffectClass::Net],
         agent: agent.map(str::to_owned),
-        session_id: "s1".to_owned(),
+        session_id: "s1".into(),
         at_ms: 7,
     }
 }

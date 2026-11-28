@@ -91,7 +91,7 @@ fn with_models(base: Provider, models: Vec<Model>) -> Provider {
         }
         let list: Arc<[AnyModel]> = {
             let ids: HashSet<&str> = chat_models(&current)
-                .map(|model| model.id.as_str())
+                .map(|model| model.id.as_ref())
                 .collect();
             current
                 .iter()
@@ -99,7 +99,7 @@ fn with_models(base: Provider, models: Vec<Model>) -> Provider {
                 .chain(
                     models
                         .iter()
-                        .filter(|model| !ids.contains(model.id.as_str()))
+                        .filter(|model| !ids.contains(model.id.as_ref()))
                         .cloned()
                         .map(AnyModel::Chat),
                 )

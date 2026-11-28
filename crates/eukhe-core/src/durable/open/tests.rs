@@ -82,7 +82,7 @@ impl Fixture {
         let model = self.faux.get_model();
         ModelRef {
             provider: model.provider.as_str().to_owned(),
-            model_id: model.id,
+            model_id: model.id.to_string(),
         }
     }
 

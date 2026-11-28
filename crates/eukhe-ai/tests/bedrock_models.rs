@@ -27,10 +27,10 @@ fn exposes_claude_opus_5_through_an_inference_profile_only() {
     let models = models();
     assert!(models
         .iter()
-        .any(|model| model.id == "global.anthropic.claude-opus-5"));
+        .any(|model| model.id.as_ref() == "global.anthropic.claude-opus-5"));
     assert!(!models
         .iter()
-        .any(|model| model.id == "anthropic.claude-opus-5"));
+        .any(|model| model.id.as_ref() == "anthropic.claude-opus-5"));
 }
 
 #[tokio::test]

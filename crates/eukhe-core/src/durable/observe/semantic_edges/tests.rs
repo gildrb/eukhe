@@ -244,8 +244,8 @@ fn bound_request_id(captured: &Mutex<Vec<ProviderStreamOptions>>) -> String {
 /// identity fields).
 fn test_model() -> Model {
     Model {
-        id: "m".to_string(),
-        name: "m".to_string(),
+        id: "m".into(),
+        name: "m".into(),
         api: Api::parse("test"),
         provider: ProviderId::parse("test"),
         base_url: "http://localhost:0".to_string(),

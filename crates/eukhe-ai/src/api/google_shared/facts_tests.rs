@@ -106,8 +106,8 @@ fn catalog() -> Vec<Model> {
 fn renamed(template: &Model, ids: &[&str]) -> Vec<Model> {
     ids.iter()
         .map(|id| Model {
-            id: (*id).to_owned(),
-            name: (*id).to_owned(),
+            id: (*id).to_owned().into(),
+            name: (*id).to_owned().into(),
             ..template.clone()
         })
         .collect()
@@ -136,7 +136,12 @@ fn the_thinking_format_is_the_rulebook_answer_of_the_old_rule_up_to_gemini_3() {
         .iter()
         .chain(&crafted)
         .filter(|model| old_uses_level(model) != uses_google_thinking_level(model))
-        .map(|model| (model.id.clone(), uses_google_thinking_level(model)))
+        .map(|model| {
+            (
+                model.id.as_ref().to_owned(),
+                uses_google_thinking_level(model),
+            )
+        })
         .collect();
     differences.sort();
     differences.dedup();
@@ -203,7 +208,7 @@ fn vertex_flash_lite_takes_the_flash_lite_minimum() {
         })
         .map(|(model, level)| {
             (
-                model.id.clone(),
+                model.id.as_ref().to_owned(),
                 old_vertex_budget(model, level),
                 google_thinking_budget(model, level, None).unwrap(),
             )
@@ -215,7 +220,7 @@ fn vertex_flash_lite_takes_the_flash_lite_minimum() {
         .iter()
         .chain(&crafted)
         .filter(|model| model.id.contains("2.5-flash-lite"))
-        .map(|model| (model.id.clone(), 128, 512))
+        .map(|model| (model.id.as_ref().to_owned(), 128, 512))
         .collect();
     assert_eq!(differences, lite);
 }
@@ -302,7 +307,7 @@ fn the_tool_call_id_and_image_routing_are_the_rulebook_answers_of_the_old_rules(
         })
         .map(|model| {
             (
-                model.id.clone(),
+                model.id.as_ref().to_owned(),
                 requires_tool_call_id(model),
                 supports_multimodal_function_response(model),
             )

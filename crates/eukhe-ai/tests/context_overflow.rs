@@ -97,7 +97,7 @@ async fn test_context_overflow(model: &Model, api_key: &str) -> OverflowResult {
 
     OverflowResult {
         provider: model.provider.as_str().to_owned(),
-        model: model.id.clone(),
+        model: model.id.as_ref().to_owned(),
         context_window: model.context_window,
         stop_reason: response.stop_reason,
         error_message: response.error_message.clone(),
@@ -363,7 +363,7 @@ async fn cerebras_available_model_should_detect_overflow_via_is_context_overflow
     let cerebras_models = get_builtin_models("cerebras");
     let model = cerebras_models
         .iter()
-        .find(|candidate| preferred_cerebras_model_ids.contains(&candidate.id.as_str()))
+        .find(|candidate| preferred_cerebras_model_ids.contains(&candidate.id.as_ref()))
         .or_else(|| cerebras_models.first())
         .cloned()
         .expect("No Cerebras models available");

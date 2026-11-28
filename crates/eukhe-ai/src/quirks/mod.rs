@@ -1479,7 +1479,7 @@ impl Rulebook {
         let models: Vec<&Model> = models.into_iter().collect();
         let keys: Vec<(&str, &str)> = models
             .iter()
-            .map(|model| (model.id.as_str(), model.name.as_str()))
+            .map(|model| (model.id.as_ref(), model.name.as_ref()))
             .collect();
         let errors: Vec<QuirksError> = self
             .families(&keys)

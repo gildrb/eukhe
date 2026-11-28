@@ -159,7 +159,7 @@ pub(super) fn script(setup: &ChatSetup) -> Script {
                 let request = Request {
                     messages: transcript.messages().to_vec(),
                     options: options.cloned(),
-                    model: model.id.clone(),
+                    model: model.id.to_string(),
                 };
                 let summary = is_summary_request(&request.messages);
                 let next = {

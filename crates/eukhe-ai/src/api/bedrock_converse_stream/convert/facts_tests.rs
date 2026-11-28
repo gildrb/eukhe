@@ -123,8 +123,8 @@ fn bedrock() -> Vec<Model> {
 fn renamed(template: &Model, ids: &[&str]) -> Vec<Model> {
     ids.iter()
         .map(|id| Model {
-            id: (*id).to_owned(),
-            name: String::new(),
+            id: (*id).to_owned().into(),
+            name: String::new().into(),
             ..template.clone()
         })
         .collect()
@@ -147,7 +147,7 @@ fn the_effort_is_the_thinking_level_map_answer_of_the_old_id_list() {
 fn a_row_without_native_xhigh_in_its_map_is_sent_high() {
     let template = bedrock()
         .into_iter()
-        .find(|model| model.id == "anthropic.claude-opus-4-7")
+        .find(|model| model.id.as_ref() == "anthropic.claude-opus-4-7")
         .unwrap();
     let mut map = template.thinking_level_map.clone().unwrap();
     map.insert(ModelThinkingLevel::Xhigh, None);
@@ -300,13 +300,13 @@ fn the_claude_shape_is_the_rulebook_answer_of_the_old_name_check() {
         ],
     );
     crafted.push(Model {
-        id: "arn:aws:bedrock:us-east-1:1:application-inference-profile/abc".to_owned(),
-        name: "Claude Sonnet 4.5".to_owned(),
+        id: "arn:aws:bedrock:us-east-1:1:application-inference-profile/abc".into(),
+        name: "Claude Sonnet 4.5".into(),
         ..template.clone()
     });
     crafted.push(Model {
-        id: "arn:aws:bedrock:us-east-1:1:application-inference-profile/def".to_owned(),
-        name: "gpt-oss-120b".to_owned(),
+        id: "arn:aws:bedrock:us-east-1:1:application-inference-profile/def".into(),
+        name: "gpt-oss-120b".into(),
         ..template
     });
     let differences: Vec<String> = catalog()

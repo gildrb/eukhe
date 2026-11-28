@@ -102,7 +102,7 @@ pub fn image_error_result(model: &ImageModel, error: &Thrown, aborted: bool) -> 
     AssistantImages {
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.as_ref().to_owned(),
         output: Vec::new(),
         response_id: None,
         usage: None,
@@ -126,7 +126,7 @@ pub fn classifier_error_result(
     ClassifierResult {
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.as_ref().to_owned(),
         answers: IndexMap::new(),
         usage: None,
         stop_reason: if aborted {

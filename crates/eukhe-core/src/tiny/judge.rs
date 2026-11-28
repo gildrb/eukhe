@@ -67,8 +67,8 @@ impl ApiKeyAuth for LocalAuth {
 #[must_use]
 pub fn classifier_model(model: &CatalogModel) -> ClassifierModel {
     ClassifierModel {
-        id: model.id.to_owned(),
-        name: model.title.to_owned(),
+        id: model.id.into(),
+        name: model.title.into(),
         api: LOCAL_CLASSIFIER_API.to_owned(),
         provider: ProviderId::parse(LOCAL_PROVIDER),
         base_url: String::new(),
@@ -312,7 +312,7 @@ async fn classify(
             Err(error) => Err(JudgeError::UnknownExecutable(error)),
         },
         None => Err(JudgeError::NotInCatalog {
-            model: model.id.clone(),
+            model: model.id.to_string(),
         }),
     };
     // The result's error message is where the failure becomes text.
@@ -327,7 +327,7 @@ async fn classify(
     ClassifierResult {
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.to_string(),
         answers,
         usage: None,
         stop_reason,

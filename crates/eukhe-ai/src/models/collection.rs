@@ -231,7 +231,7 @@ impl Models {
     pub fn get_model(&self, provider: &str, id: &str) -> Option<Model> {
         let models = (self.get_provider(provider)?.get_models)().ok()?;
         let mut chat = chat_models(&models);
-        chat.find(|model| model.id == id).cloned()
+        chat.find(|model| model.id.as_ref() == id).cloned()
     }
 
     /// Sync runtime lookup of a model of one type against last-known lists.
@@ -538,7 +538,7 @@ impl Models {
                         available.extend(models.iter().cloned());
                         continue;
                     };
-                    let available_chat_ids: HashSet<String> =
+                    let available_chat_ids: HashSet<Arc<str>> =
                         filter(chat_models(&models).cloned().collect(), credential.as_ref())
                             .into_iter()
                             .map(|model| model.id)

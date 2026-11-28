@@ -110,7 +110,7 @@ fn completed_stream(request_model: &Model) -> AssistantMessageEventStream {
         content: Vec::new(),
         api: request_model.api.clone(),
         provider: request_model.provider.clone(),
-        model: request_model.id.clone(),
+        model: request_model.id.as_ref().to_owned(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,
@@ -192,7 +192,7 @@ async fn survives_provider_and_models_stream_deferred_dispatch() {
     let model = model();
     let handle = DeferredHandle {
         provider: model.provider.as_str().to_owned(),
-        model_id: model.id.clone(),
+        model_id: model.id.as_ref().to_owned(),
         api: model.api.as_str().to_owned(),
         id: "response".to_owned(),
         expires_at: None,

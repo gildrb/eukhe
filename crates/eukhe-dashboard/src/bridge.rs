@@ -1070,7 +1070,7 @@ mod tests {
                     command: "git push origin main".to_string(),
                     classes: vec![EffectClass::Net],
                     agent: None,
-                    session_id: active_session_id.to_string(),
+                    session_id: Arc::from(active_session_id),
                     at_ms: 1,
                 }],
                 unknown: Vec::new(),

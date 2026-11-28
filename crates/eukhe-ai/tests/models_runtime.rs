@@ -30,8 +30,8 @@ use futures::future::BoxFuture;
 use futures::StreamExt;
 use tokio::sync::{oneshot, Notify};
 
-fn ids(models: &[eukhe_types::pi_ai::Model]) -> Vec<String> {
-    models.iter().map(|model| model.id.clone()).collect()
+fn ids(models: &[eukhe_types::pi_ai::Model]) -> Vec<&str> {
+    models.iter().map(|model| model.id.as_ref()).collect()
 }
 
 #[tokio::test]
@@ -156,7 +156,7 @@ fn lists_and_finds_models_per_provider() {
     assert!(models.get_models(Some("nope")).is_empty());
     assert_eq!(
         models.get_model("p2", "m3").map(|m| m.id),
-        Some("m3".to_owned())
+        Some("m3".into())
     );
     assert!(models.get_model("p2", "missing").is_none());
 

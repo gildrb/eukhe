@@ -498,7 +498,7 @@ impl<'a> StreamState<'a> {
         }
         if let Some(chunk_model) = chunk.get("model").and_then(JsonValue::as_str) {
             if !chunk_model.is_empty()
-                && chunk_model != self.model.id
+                && chunk_model != self.model.id.as_ref()
                 && self
                     .output
                     .response_model

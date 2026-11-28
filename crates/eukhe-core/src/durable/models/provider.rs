@@ -1346,7 +1346,7 @@ fn refuted_message(model: &Model, text: &str) -> AssistantMessage {
         content: Vec::new(),
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.to_string(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,
@@ -1627,7 +1627,7 @@ async fn backup_move(
     let (references, diagnostics) = super::resolve_model_backup_references(
         settings,
         &all,
-        Some((failing.provider.as_str(), failing.id.as_str())),
+        Some((failing.provider.as_str(), failing.id.as_ref())),
     );
     for diagnostic in diagnostics {
         // The session open reported each on the settings-error row; a

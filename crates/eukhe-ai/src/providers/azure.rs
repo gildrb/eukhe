@@ -38,7 +38,7 @@ fn with_deployment_name(
     request: &mut ProviderRequestOptions<Model>,
 ) {
     let deployment_name = resolve_deployment_name(&model.id, endpoint, request.env.as_ref());
-    if deployment_name == model.id {
+    if deployment_name == model.id.as_ref() {
         return;
     }
     let previous = request.on_payload.take();

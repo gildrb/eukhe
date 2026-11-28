@@ -386,7 +386,7 @@ fn create_output(model: &Model) -> AssistantMessage {
         content: Vec::new(),
         api: "bedrock-converse-stream".into(),
         provider: model.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.as_ref().to_owned(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,
@@ -495,7 +495,7 @@ fn build_command_input(
     }
 
     let mut input = JsonObject::new();
-    input.insert("modelId".to_owned(), model.id.clone().into());
+    input.insert("modelId".to_owned(), model.id.as_ref().into());
     input.insert("messages".to_owned(), JsonValue::Array(converted));
     if let Some(system) = system {
         input.insert("system".to_owned(), JsonValue::Array(system));

@@ -143,7 +143,7 @@ pub fn resolve_model_backup_references(
         let id = crate::models::resolver::model_id_alias(provider, id).unwrap_or(id);
         let named = all
             .iter()
-            .find(|model| model.provider.as_str() == provider && model.id == id);
+            .find(|model| model.provider.as_str() == provider && model.id.as_ref() == id);
         let dropped = if named.is_none() {
             Some(format!("no model \"{selector}\" in the catalog"))
         } else if primary.is_some_and(|primary| primary == (provider, id)) {
@@ -535,7 +535,7 @@ pub async fn resolve_session_model(
         thinking: clamp_thinking_level(&model, thinking),
         model: ModelRef {
             provider: model.provider.as_str().to_owned(),
-            model_id: model.id,
+            model_id: model.id.to_string(),
         },
         substituted,
     }))
@@ -623,7 +623,7 @@ fn legacy_models(models: &[Model]) -> Result<Vec<eukhe_types::ai::Model>, Models
 
 fn catalog_model(all: &[Model], model: &eukhe_types::ai::Model) -> Result<Model, ModelsError> {
     all.iter()
-        .find(|entry| entry.provider.as_str() == model.provider && entry.id == model.id)
+        .find(|entry| entry.provider.as_str() == model.provider && entry.id.as_ref() == model.id)
         .cloned()
         .ok_or_else(|| ModelsError::ModelNotFound {
             provider: model.provider.clone(),
@@ -759,7 +759,7 @@ mod tests {
 
         let renamed = registry
             .get_all()
-            .find(|model| model.id == anthropic.id)
+            .find(|model| model.id.as_str() == anthropic.id.as_ref())
             .unwrap();
         assert_eq!(
             (renamed.name.as_str(), renamed.max_tokens),
@@ -769,7 +769,9 @@ mod tests {
         assert!(renamed.thinking_level_map.is_some());
         let compat = registry
             .get_all()
-            .find(|model| model.id == compat_model.id && model.provider == compat_provider)
+            .find(|model| {
+                model.id.as_str() == compat_model.id.as_ref() && model.provider == compat_provider
+            })
             .unwrap();
         assert!(
             compat.compat.is_some(),
@@ -907,7 +909,7 @@ mod tests {
         assert_eq!((plain.context_window, plain.max_tokens), (128_000, 16_384));
 
         let overridden = models.get_model("anthropic", &anthropic.id).unwrap();
-        assert_eq!(overridden.name, "Renamed");
+        assert_eq!(overridden.name.as_ref(), "Renamed");
         assert_eq!(overridden.max_tokens, 1234);
         assert_eq!(overridden.cost, anthropic.cost);
 
@@ -919,7 +921,7 @@ mod tests {
             .unwrap();
         let available: Vec<(&str, &str)> = available
             .iter()
-            .map(|model| (model.provider.as_str(), model.id.as_str()))
+            .map(|model| (model.provider.as_str(), model.id.as_ref()))
             .collect();
         assert_eq!(
             available,
@@ -1023,9 +1025,12 @@ mod tests {
         let mut ids: Vec<String> = models
             .get_models(Some("faux"))
             .into_iter()
-            .map(|model| model.id)
+            .map(|model| model.id.to_string())
             .collect();
-        let mut expected = vec![provider.get_model().id, "plain-model".to_owned()];
+        let mut expected = vec![
+            provider.get_model().id.to_string(),
+            "plain-model".to_owned(),
+        ];
         ids.sort();
         expected.sort();
         assert_eq!(ids, expected);
@@ -1127,7 +1132,7 @@ mod tests {
                 .models
                 .get_models(Some(provider))
                 .into_iter()
-                .map(|model| model.id)
+                .map(|model| model.id.to_string())
                 .collect();
             listed.sort();
             served.sort();

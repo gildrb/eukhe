@@ -62,8 +62,8 @@ fn models() -> Vec<Model> {
         "my-gpt-6",
     ]
     .map(|id| Model {
-        id: id.to_owned(),
-        name: id.to_owned(),
+        id: id.to_owned().into(),
+        name: id.to_owned().into(),
         ..template.clone()
     });
     catalog.into_iter().chain(crafted).collect()

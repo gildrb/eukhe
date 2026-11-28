@@ -988,7 +988,7 @@ pub(crate) fn build_params(
     );
 
     let mut params = JsonObject::new();
-    params.insert("model".into(), model.id.clone().into());
+    params.insert("model".into(), model.id.as_ref().into());
     params.insert("messages".into(), JsonValue::Array(wire_messages));
     params.insert(
         "max_tokens".into(),

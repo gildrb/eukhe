@@ -295,7 +295,7 @@ fn collect_candidates(
             };
             SweepCandidate {
                 protected: protected.contains(&canonical_session_path(&path)),
-                session_id: header.id,
+                session_id: header.id.as_ref().to_owned(),
                 path,
                 modified,
             }

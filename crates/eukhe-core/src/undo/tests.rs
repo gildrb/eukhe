@@ -299,7 +299,7 @@ async fn undo_names_the_irreversible_effects_of_the_undone_run() {
         command: command.to_owned(),
         classes: vec![EffectClass::Net],
         agent: None,
-        session_id: "s1".to_owned(),
+        session_id: "s1".into(),
         at_ms: 0,
     };
     let ran = vec![

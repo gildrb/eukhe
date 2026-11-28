@@ -98,14 +98,14 @@ fn qwen38_model_cases() -> Vec<(&'static str, &'static str)> {
 fn model_ids(provider: &str) -> Vec<String> {
     get_builtin_models(provider)
         .into_iter()
-        .map(|model| model.id)
+        .map(|model| model.id.as_ref().to_owned())
         .collect()
 }
 
 fn find(provider: &str, model_id: &str) -> Model {
     get_builtin_models(provider)
         .into_iter()
-        .find(|candidate| candidate.id == model_id)
+        .find(|candidate| candidate.id.as_ref() == model_id)
         .unwrap_or_else(|| panic!("Missing model: {provider}/{model_id}"))
 }
 

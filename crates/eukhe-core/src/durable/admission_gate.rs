@@ -298,7 +298,7 @@ fn failure(model: &Model, stop_reason: StopReason, error_message: String) -> Ass
         content: Vec::new(),
         api: model.api.clone(),
         provider: model.provider.clone(),
-        model: model.id.clone(),
+        model: model.id.to_string(),
         response_model: None,
         response_id: None,
         provider_thinking_level: None,

@@ -30,7 +30,7 @@ fn filter_models(models: Vec<Model>, credential: Option<&Credential>) -> Vec<Mod
     };
     models
         .into_iter()
-        .filter(|model| available.contains(&model.id.as_str()))
+        .filter(|model| available.contains(&model.id.as_ref()))
         .collect()
 }
 

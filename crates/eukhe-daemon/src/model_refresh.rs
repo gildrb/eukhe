@@ -198,7 +198,7 @@ mod tests {
                     "  anthropic/claude-haiku-5-5-daemon  Daemon Listed".to_owned(),
                 ]),
                 true,
-                Some("Daemon Listed".to_owned()),
+                Some(Arc::from("Daemon Listed")),
             )
         );
     }

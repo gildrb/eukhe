@@ -400,8 +400,8 @@ pub(crate) fn legacy_model(model: &eukhe_types::pi_ai::Model) -> eukhe_types::ai
         cache_write: model.cost.cache_write.into(),
     };
     eukhe_types::ai::Model {
-        id: model.id.clone(),
-        name: model.name.clone(),
+        id: model.id.to_string(),
+        name: model.name.to_string(),
         api: model.api.clone(),
         provider: model.provider.as_str().to_owned(),
         base_url: model.base_url.clone(),

@@ -44,8 +44,8 @@ pub enum ConversionError {
 /// (the registry keeps it as the raw map).
 pub fn registry_model(model: &pi_ai::Model) -> Result<Model, ConversionError> {
     Ok(Model {
-        id: model.id.clone(),
-        name: model.name.clone(),
+        id: model.id.as_ref().to_owned(),
+        name: model.name.as_ref().to_owned(),
         api: model.api.clone(),
         provider: model.provider.as_str().to_owned(),
         base_url: model.base_url.clone(),

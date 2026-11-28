@@ -158,7 +158,7 @@ async fn posts_openrouter_system_one_requests_to_its_typesafe_compatible_endpoin
         )
     });
     let mut open_router_model = model();
-    open_router_model.id = "typesafe/jev-1.13".to_owned();
+    open_router_model.id = "typesafe/jev-1.13".into();
     open_router_model.provider = ProviderId::parse("openrouter");
     open_router_model.base_url = "https://openrouter.ai/api/v1".to_owned();
     open_router_model.cost.input = 0.042;

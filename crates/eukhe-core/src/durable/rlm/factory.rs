@@ -314,8 +314,8 @@ impl FactoryHost {
 /// (the #3184 `provider_adapter::agent_model_to_ai_model` field mapping).
 fn session_model_to_ai_model(model: &eukhe_types::pi_ai::Model) -> AiModel {
     AiModel {
-        id: model.id.clone(),
-        name: model.name.clone(),
+        id: model.id.to_string(),
+        name: model.name.to_string(),
         api: model.api.clone(),
         provider: model.provider.as_str().to_owned(),
         base_url: model.base_url.clone(),

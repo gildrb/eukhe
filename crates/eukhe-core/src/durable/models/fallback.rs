@@ -126,7 +126,7 @@ pub fn signed_in_defaults(available: &[Model]) -> Vec<Model> {
         .filter_map(|(provider, id)| {
             available
                 .iter()
-                .find(|model| model.provider.as_str() == provider && model.id == id)
+                .find(|model| model.provider.as_str() == provider && model.id.as_ref() == id)
                 .cloned()
         })
         .collect()
@@ -219,8 +219,8 @@ mod tests {
 
     fn model(provider: &str, id: &str) -> Model {
         Model {
-            id: id.to_owned(),
-            name: format!("{provider} {id}"),
+            id: id.into(),
+            name: format!("{provider} {id}").into(),
             api: Api::parse("faux"),
             provider: ProviderId::parse(provider),
             base_url: String::new(),

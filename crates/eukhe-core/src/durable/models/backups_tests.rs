@@ -14,8 +14,8 @@ use eukhe_types::quota::{QuotaSource, QuotaWindow};
 
 fn model(provider: &str, id: &str) -> Model {
     Model {
-        id: id.to_owned(),
-        name: format!("{provider} {id}"),
+        id: id.into(),
+        name: format!("{provider} {id}").into(),
         api: Api::parse("faux"),
         provider: ProviderId::parse(provider),
         base_url: String::new(),

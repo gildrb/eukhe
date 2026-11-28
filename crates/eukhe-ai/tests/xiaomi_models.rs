@@ -8,7 +8,7 @@ const REPLACEMENT_MODEL_IDS: [&str; 2] = ["mimo-v2.5", "mimo-v2.5-pro"];
 fn model_ids(provider: &str) -> Vec<String> {
     get_builtin_models(provider)
         .into_iter()
-        .map(|model| model.id)
+        .map(|model| model.id.as_ref().to_owned())
         .collect()
 }
 

@@ -252,7 +252,10 @@ pub(crate) async fn resolve_available_model(
         .get_available(Some(provider), AuthOperationOptions::default())
         .await
         .map_err(ModelResolutionError::Models)?;
-    if let Some(model) = available.into_iter().find(|model| model.id == model_id) {
+    if let Some(model) = available
+        .into_iter()
+        .find(|model| model.id.as_ref() == model_id)
+    {
         return Ok(model);
     }
     let not_found = || {
@@ -312,7 +315,7 @@ pub(crate) async fn apply_model(
         AgentChange {
             model: FieldChange::Set(ModelRef {
                 provider: model.provider.as_str().to_owned(),
-                model_id: model.id.clone(),
+                model_id: model.id.as_ref().to_owned(),
             }),
             thinking_level: FieldChange::Set(level),
             ..AgentChange::default()

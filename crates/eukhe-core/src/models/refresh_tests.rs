@@ -84,7 +84,7 @@ fn the_registry_and_the_session_add_the_overlay_and_keep_the_pinned_entries() {
                 .get_model("anthropic", "claude-haiku-5-5")
                 .map(|model| model.name),
         ),
-        (Some("Refresh Test".to_owned()), Some(haiku.name))
+        (Some("Refresh Test".into()), Some(haiku.name.into()))
     );
 }
 
@@ -106,7 +106,7 @@ fn a_running_session_joins_the_refreshed_models() {
             .models
             .get_model("anthropic", "claude-joined-test")
             .map(|model| model.name),
-        Some("Joined".to_owned())
+        Some("Joined".into())
     );
 }
 

@@ -16,7 +16,7 @@ use crate::types::{Model, ModelCompat, OpenAIResponsesCompat};
 /// rides the gateway's
 /// Responses endpoint, whatever API its catalog entry names.
 fn responses_route(model: &Model) -> Option<Model> {
-    if model.id != "deepseek-v4-flash" {
+    if model.id.as_ref() != "deepseek-v4-flash" {
         return None;
     }
     let mut routed = model.clone();

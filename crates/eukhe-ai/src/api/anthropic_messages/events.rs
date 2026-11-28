@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent,
@@ -335,7 +335,7 @@ impl WireUsage {
 /// requested model.
 fn billed_model<'a>(model: &'a Model, response_model: Option<&str>) -> Cow<'a, Model> {
     response_model
-        .filter(|response_model| *response_model != model.id)
+        .filter(|response_model| *response_model != model.id.as_ref())
         .and_then(|response_model| {
             let fallback = model_compat(model)?
                 .allowed_fallback_models
@@ -345,7 +345,7 @@ fn billed_model<'a>(model: &'a Model, response_model: Option<&str>) -> Cow<'a, M
                     fallback.provider == model.provider && fallback.model == response_model
                 })?;
             Some(Cow::Owned(Model {
-                id: response_model.to_owned(),
+                id: Arc::from(response_model),
                 cost: fallback.cost.clone(),
                 ..model.clone()
             }))
@@ -412,7 +412,7 @@ impl EventFold<'_> {
         }
         self.note_input_transformations(message);
         let response_model = message.get("model").and_then(JsonValue::as_str);
-        if response_model != Some(self.model.id.as_str()) {
+        if response_model != Some(self.model.id.as_ref()) {
             self.output.response_model = response_model.map(str::to_owned);
         }
         self.usage_model = billed_model(self.model, response_model);

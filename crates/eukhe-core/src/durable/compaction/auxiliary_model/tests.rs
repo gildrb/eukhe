@@ -70,7 +70,7 @@ impl Setup {
 /// The model id, key and notice of a resolution.
 fn summary(resolution: &AuxiliaryResolution) -> (&str, Option<&str>, Option<&str>) {
     (
-        resolution.model.id.as_str(),
+        resolution.model.id.as_ref(),
         resolution.api_key.as_deref(),
         resolution.notice.as_deref(),
     )
