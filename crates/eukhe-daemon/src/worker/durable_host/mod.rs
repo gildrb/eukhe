@@ -80,7 +80,7 @@ impl ScriptedModels {
             .get("chatMemory")
             .and_then(serde_json::Value::as_bool);
         let parsed = parse_faux_script_value(script)?;
-        let pattern = parsed.model.id.clone();
+        let pattern = parsed.model.id.to_string();
         let (models, provider) = create_faux_script_models(parsed);
         let model = provider.get_model();
         Ok(Self {

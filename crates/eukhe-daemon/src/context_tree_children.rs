@@ -301,7 +301,7 @@ fn context_meter_of(
 ) -> Option<ContextMeter> {
     registry
         .get_all()
-        .find(|model| model.provider == provider && model.id == model_id)
+        .find(|model| model.provider == provider && &*model.id == model_id)
         .filter(|model| model.context_window > 0)
         .map(|model| ContextMeter {
             window: model.context_window,

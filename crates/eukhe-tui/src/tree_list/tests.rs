@@ -30,7 +30,7 @@ fn assistant_node(id: &str, parent: Option<&str>, timestamp: &str) -> TreeNodeDa
                     content: vec![],
                     api: eukhe_types::pi_ai::Api::parse("openai-completions"),
                     provider: "openai".to_string(),
-                    model: "m".to_string(),
+                    model: "m".into(),
                     response_model: None,
                     response_id: None,
                     diagnostics: None,

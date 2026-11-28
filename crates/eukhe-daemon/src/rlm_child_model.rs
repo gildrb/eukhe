@@ -34,11 +34,11 @@ pub fn catalog_models(agent_dir: &Path) -> Vec<RlmModelInfo> {
         .into_iter()
         .map(|model| RlmModelInfo {
             provider: model.provider.clone(),
-            id: model.id.clone(),
+            id: model.id.to_string(),
             name: if model.name.is_empty() {
-                model.id.clone()
+                model.id.to_string()
             } else {
-                model.name.clone()
+                model.name.to_string()
             },
         })
         .collect()
@@ -221,7 +221,7 @@ pub fn assert_thinking_supported(
     let Some(model) = registry
         .get_rlm_searchable_models()
         .into_iter()
-        .find(|model| model.provider == provider && model.id == id)
+        .find(|model| model.provider == provider && &*model.id == id)
     else {
         return Ok(());
     };

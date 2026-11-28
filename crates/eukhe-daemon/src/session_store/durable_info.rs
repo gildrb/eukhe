@@ -306,7 +306,7 @@ impl TranscriptFold {
             Message::Assistant(assistant) => {
                 self.model = Some((
                     assistant.provider.as_str().to_owned(),
-                    assistant.model.clone(),
+                    assistant.model.to_string(),
                 ));
                 let usage = &assistant.usage;
                 self.input_tokens = self

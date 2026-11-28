@@ -313,7 +313,7 @@ fn renders_the_ts_inline_panel_shape() {
 fn the_current_model_leads_and_matches_only_by_provider_and_id() {
     let picker = ModelPicker::new(picker_options(battery_catalog()));
     let model = picker.selected_model().expect("selection");
-    assert_eq!(model.id, "mock-1");
+    assert_eq!(&*model.id, "mock-1");
     assert_eq!(picker.selected_index(), 0);
 }
 
@@ -531,7 +531,7 @@ fn update_state_keeps_the_selection_on_the_surviving_model() {
     ));
     picker.update_state(Some(current()), catalog, configured());
     let selected = picker.selected_model().expect("selection").clone();
-    assert_eq!(selected.id, "anthropic/claude-fable-5");
+    assert_eq!(&*selected.id, "anthropic/claude-fable-5");
 }
 
 #[test]
@@ -604,11 +604,7 @@ fn the_sorted_order_matches_the_ts_chain() {
     let mut options = picker_options(catalog);
     options.current = Some(current());
     let picker = ModelPicker::new(options);
-    let ids: Vec<&str> = picker
-        .all_models
-        .iter()
-        .map(|model| model.id.as_str())
-        .collect();
+    let ids: Vec<&str> = picker.all_models.iter().map(|model| &*model.id).collect();
     assert_eq!(ids, vec!["mock-1", "z-model-2", "z-model-10", "b-model",]);
 }
 
@@ -650,7 +646,7 @@ fn filtered_ids(picker: &ModelPicker) -> Vec<String> {
     picker
         .filtered
         .iter()
-        .map(|&index| picker.all_models[index].id.clone())
+        .map(|&index| picker.all_models[index].id.to_string())
         .collect()
 }
 

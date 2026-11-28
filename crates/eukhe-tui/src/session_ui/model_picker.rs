@@ -181,7 +181,7 @@ impl SessionUi {
                 self.model_configured_providers
                     .contains(&entry.model.provider)
             })
-            .map(|entry| (entry.model.provider.clone(), entry.model.id.clone()))
+            .map(|entry| (entry.model.provider.clone(), entry.model.id.to_string()))
             .collect();
         let items = local_choice_items(&settings.local_role_choices(role), &remote);
         let current = settings
@@ -469,7 +469,7 @@ impl SessionUi {
         let entry = self.current_model_entry(view)?;
         Some(CurrentModel {
             provider: entry.model.provider.clone(),
-            model_id: entry.model.id.clone(),
+            model_id: entry.model.id.to_string(),
         })
     }
 
@@ -558,7 +558,7 @@ impl SessionUi {
             self.model_catalog
                 .iter()
                 .find(|entry| {
-                    entry.model.provider == current.provider && entry.model.id == current.model_id
+                    entry.model.provider == current.provider && *entry.model.id == current.model_id
                 })
                 .map(|entry| entry.model.reasoning)
         });
@@ -928,8 +928,8 @@ fn find_current_model_entry<'a>(
     match provider {
         Some(provider) => catalog
             .iter()
-            .find(|entry| entry.model.provider == provider && entry.model.id == model_id),
-        None => catalog.iter().find(|entry| entry.model.id == model_id),
+            .find(|entry| entry.model.provider == provider && &*entry.model.id == model_id),
+        None => catalog.iter().find(|entry| &*entry.model.id == model_id),
     }
 }
 

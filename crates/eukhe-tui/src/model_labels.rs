@@ -18,19 +18,19 @@ pub(crate) fn row_labels(models: &[Model]) -> Vec<String> {
     let mut counts: HashMap<(&str, &str), usize> = HashMap::new();
     for model in models {
         *counts
-            .entry((model.provider.as_str(), model.name.as_str()))
+            .entry((model.provider.as_str(), model.name.as_ref()))
             .or_default() += 1;
     }
     models
         .iter()
         .map(|model| {
             let shared = counts
-                .get(&(model.provider.as_str(), model.name.as_str()))
+                .get(&(model.provider.as_str(), model.name.as_ref()))
                 .is_some_and(|count| *count > 1);
             if shared && model.name != model.id {
                 format!("{} ({})", model.name, model.id)
             } else {
-                model.name.clone()
+                model.name.to_string()
             }
         })
         .collect()

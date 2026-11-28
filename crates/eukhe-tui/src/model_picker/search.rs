@@ -37,13 +37,14 @@ pub(super) struct SearchFields {
 
 impl SearchFields {
     pub(super) fn new(model: &Model) -> Self {
-        let short_id = model.id.rsplit('/').next().unwrap_or(&model.id);
-        let full_id = format!("{}/{}", model.provider, model.id);
+        let id: &str = &model.id;
+        let short_id = id.rsplit('/').next().unwrap_or(id);
+        let full_id = format!("{}/{}", model.provider, id);
         let raw = [
             short_id,
-            model.id.as_str(),
+            id,
             full_id.as_str(),
-            model.name.as_str(),
+            &model.name,
             model.provider.as_str(),
         ];
         SearchFields {

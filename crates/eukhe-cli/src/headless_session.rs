@@ -707,7 +707,7 @@ async fn session_config(
         let script = parse_faux_script(&script).map_err(HeadlessSessionError::FauxScript)?;
         session.model = Some(ModelRequest {
             provider: Some("faux".to_owned()),
-            pattern: script.model.id.clone(),
+            pattern: script.model.id.to_string(),
         });
         let (models, _provider) = create_faux_script_models(script);
         session.models = Some(models);
@@ -792,7 +792,7 @@ async fn apply_flag_model(
         _ => match std::env::var("EUKHE_FAUX_SCRIPT") {
             Ok(script) => parse_faux_script(&script).ok().map(|script| ModelRequest {
                 provider: Some("faux".to_owned()),
-                pattern: script.model.id,
+                pattern: script.model.id.to_string(),
             }),
             Err(_) => flag_model(options),
         },

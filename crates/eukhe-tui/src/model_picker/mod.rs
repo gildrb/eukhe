@@ -613,7 +613,7 @@ impl ModelPicker {
         };
         ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
             provider: model.provider.clone(),
-            model_id: model.id.clone(),
+            model_id: model.id.to_string(),
             effort,
         }))
     }
@@ -694,7 +694,7 @@ impl ModelPicker {
 
     fn is_current(&self, model: &Model) -> bool {
         self.current.as_ref().is_some_and(|current| {
-            current.provider == model.provider && current.model_id == model.id
+            current.provider == model.provider && current.model_id == *model.id
         })
     }
 

@@ -59,8 +59,8 @@ pub struct PickerModel {
 impl PickerModel {
     pub fn from_model(model: &Model) -> PickerModel {
         PickerModel {
-            id: model.id.clone(),
-            name: model.name.clone(),
+            id: model.id.to_string(),
+            name: model.name.to_string(),
             provider: model.provider.clone(),
             reasoning: model.reasoning,
         }
@@ -204,8 +204,8 @@ mod tests {
 
     fn model(provider: &str, id: &str, name: &str, reasoning: bool) -> Model {
         Model {
-            id: id.to_string(),
-            name: name.to_string(),
+            id: id.into(),
+            name: name.into(),
             api: Api::parse("faux"),
             provider: provider.to_string(),
             base_url: "http://localhost:0".to_string(),

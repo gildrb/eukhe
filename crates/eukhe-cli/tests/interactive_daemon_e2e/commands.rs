@@ -495,7 +495,8 @@ async fn tui_model_picker_applies_and_effort_reports() {
         .collect();
     assert_eq!(catalog.len(), 1, "the models.json model resolves available");
     assert_eq!(
-        catalog[0].model.id, "mock-1",
+        catalog[0].model.id.as_ref(),
+        "mock-1",
         "the one available model is the models.json mock"
     );
 
@@ -656,7 +657,7 @@ async fn tui_effort_applies_on_a_map_addressable_model_without_the_reasoning_fla
         })
         .collect();
     assert_eq!(catalog.len(), 1, "the models.json model resolves available");
-    assert_eq!(catalog[0].model.id, "chat-plus");
+    assert_eq!(catalog[0].model.id.as_ref(), "chat-plus");
 
     let options = eukhe_tui::interactive::InteractiveOptions {
         budget: None,

@@ -19,7 +19,7 @@ async fn faux_session(
     storage: SessionStorage,
 ) -> (EukheSession, FauxScriptProvider) {
     let script = parse_faux_script(&script.to_string()).expect("faux script");
-    let model = script.model.id.clone();
+    let model = script.model.id.to_string();
     let (models, provider) = create_faux_script_models(script);
     let mut config = SessionConfig::new(
         dir.join("agent"),

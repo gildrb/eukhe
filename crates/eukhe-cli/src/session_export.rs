@@ -162,7 +162,7 @@ mod tests {
 
         let script = parse_faux_script(&serde_json::json!({ "responses": [answer] }).to_string())
             .expect("faux script");
-        let model = script.model.id.clone();
+        let model = script.model.id.to_string();
         let (models, _provider) = create_faux_script_models(script);
         let session_id = dir
             .file_name()

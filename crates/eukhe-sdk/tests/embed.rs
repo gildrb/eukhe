@@ -27,7 +27,7 @@ async fn a_host_opens_a_session_prompts_it_and_reads_its_events() {
     let script =
         parse_faux_script(&serde_json::json!({ "responses": ["hello from faux"] }).to_string())
             .unwrap();
-    let model_id = script.model.id.clone();
+    let model_id = script.model.id.to_string();
     let (models, _provider) = create_faux_script_models(script);
     let listed: Vec<(String, String)> = available_models(&models)
         .await
@@ -103,7 +103,7 @@ async fn a_host_sets_watches_adds_to_reads_and_audits_a_sessions_budget() {
     let dir = tempfile::TempDir::new().unwrap();
     let script =
         parse_faux_script(&serde_json::json!({ "responses": ["unused"] }).to_string()).unwrap();
-    let model_id = script.model.id.clone();
+    let model_id = script.model.id.to_string();
     let (models, _provider) = create_faux_script_models(script);
     let session_id = new_session_id();
     let mut config = SessionConfig::new(
@@ -189,7 +189,7 @@ async fn a_run_budget_set_while_idle_caps_the_next_prompt_and_a_standing_one_eve
         &serde_json::json!({ "responses": ["ok"], "repeatLastResponse": true }).to_string(),
     )
     .unwrap();
-    let model_id = script.model.id.clone();
+    let model_id = script.model.id.to_string();
     let (models, _provider) = create_faux_script_models(script);
     let mut config = SessionConfig::new(
         dir.path().join("agent"),
@@ -261,7 +261,7 @@ async fn undo_turn_is_refused_while_a_run_is_going() {
     std::fs::write(workspace.join("a.txt"), "one\n").unwrap();
     let script =
         parse_faux_script(&serde_json::json!({ "responses": ["unused"] }).to_string()).unwrap();
-    let model_id = script.model.id.clone();
+    let model_id = script.model.id.to_string();
     let (models, provider) = create_faux_script_models(script);
     // A model request that only a cancel ends: the run stays going.
     let (reached, mut reached_rx) = tokio::sync::watch::channel(false);

@@ -237,7 +237,7 @@ async fn apply_wire_config(
                     id: None,
                     active_session_id: daemon_session_id.to_string(),
                     provider: model.provider.clone(),
-                    model_id: model.id.clone(),
+                    model_id: model.id.to_string(),
                     rest: Map::default(),
                 })
                 .await?;

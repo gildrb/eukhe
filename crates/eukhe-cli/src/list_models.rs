@@ -96,7 +96,7 @@ impl Row {
     fn from_model(model: &eukhe_types::ai::Model, offer: AccountOffer) -> Self {
         Row {
             provider: model.provider.clone(),
-            model: model.id.clone(),
+            model: model.id.to_string(),
             context: format_token_count(model.context_window),
             max_out: format_token_count(model.max_tokens),
             thinking: yes_no(model.reasoning),
