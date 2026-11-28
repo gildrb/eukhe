@@ -76,12 +76,12 @@ fn the_bundle_carries_no_compiled_model() {
     let parsed = parse_model_catalog(&fixture(), InvalidEntries::Reject).unwrap();
     let compiled: HashSet<(&str, &str)> = transports::compiled_models()
         .iter()
-        .map(|m| (m.provider.as_str(), m.id.as_str()))
+        .map(|m| (m.provider.as_str(), m.id.as_ref()))
         .collect();
     let overlap: Vec<(&str, &str)> = parsed
         .models
         .iter()
-        .map(|m| (m.provider.as_str(), m.id.as_str()))
+        .map(|m| (m.provider.as_str(), m.id.as_ref()))
         .filter(|key| compiled.contains(key))
         .collect();
     assert_eq!(overlap, Vec::<(&str, &str)>::new());

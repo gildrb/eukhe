@@ -168,7 +168,7 @@ mod tests {
             load_bundled_models(&asset, &PinnedTemplates::from_compiled()).expect("loaded");
         let keys: Vec<(&str, &str)> = models
             .iter()
-            .map(|model| (model.provider.as_str(), model.id.as_str()))
+            .map(|model| (model.provider.as_str(), model.id.as_ref()))
             .collect();
         assert_eq!(keys, [("anthropic", "m1"), ("openai", "m2")]);
     }

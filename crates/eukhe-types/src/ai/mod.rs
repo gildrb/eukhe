@@ -3,6 +3,8 @@
 //! Field names and JSON shapes match the TypeScript wire format exactly
 //! (camelCase keys, `type`-tagged content blocks, `role`-tagged messages).
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -502,7 +504,7 @@ pub struct AssistantMessage {
     pub content: Vec<AssistantContentBlock>,
     pub api: Api,
     pub provider: Provider,
-    pub model: String,
+    pub model: Arc<str>,
     /// Concrete `chunk.model` when different from the requested model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_model: Option<String>,
@@ -606,8 +608,8 @@ fn is_false(value: &bool) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
-    pub id: String,
-    pub name: String,
+    pub id: Arc<str>,
+    pub name: Arc<str>,
     pub api: Api,
     pub provider: Provider,
     #[serde(rename = "baseUrl")]

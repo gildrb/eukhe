@@ -28,7 +28,7 @@ fn default_is_in_catalog() {
         .chain(
             transports::compiled_models()
                 .iter()
-                .map(|model| (model.provider.as_str(), model.id.as_str())),
+                .map(|model| (model.provider.as_str(), model.id.as_ref())),
         )
         .collect();
     let missing: Vec<(&str, &str)> = eukhe_ai::quirks::provider_defaults()

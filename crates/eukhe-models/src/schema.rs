@@ -15,6 +15,7 @@
 //!   the rest of the payload survives.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use serde::Deserialize;
 
@@ -46,8 +47,8 @@ pub enum InvalidEntries {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CatalogModelSchema {
-    id: String,
-    name: String,
+    id: Arc<str>,
+    name: Arc<str>,
     api: String,
     provider: String,
     #[serde(rename = "baseUrl")]
@@ -90,7 +91,7 @@ pub enum ModelCatalogError {
     InvalidEntry(#[source] EntryDefect),
     /// Two entries share a `(provider, id)` pair.
     #[error("Duplicate model catalog entry [\"{provider}\",\"{id}\"]")]
-    DuplicateEntry { provider: String, id: String },
+    DuplicateEntry { provider: String, id: Arc<str> },
     /// No entry survives validation.
     #[error("Model catalog has no compatible entries")]
     NoCompatibleEntries,
@@ -317,7 +318,7 @@ mod tests {
         let parsed = parse_model_catalog(&catalog(vec![entry(&json!({}))]), InvalidEntries::Reject)
             .expect("valid");
         assert_eq!(parsed.models.len(), 1);
-        assert_eq!(parsed.models[0].id, "model-a");
+        assert_eq!(parsed.models[0].id.as_ref(), "model-a");
         assert_eq!(parsed.models[0].cost.cache_write.as_f64(), 1.25);
     }
 
@@ -344,7 +345,7 @@ mod tests {
         ]);
         assert!(parse_model_catalog(&payload, InvalidEntries::Reject).is_err());
         let parsed = parse_model_catalog(&payload, InvalidEntries::SkipInvalid).expect("kept rest");
-        let ids: Vec<&str> = parsed.models.iter().map(|m| m.id.as_str()).collect();
+        let ids: Vec<&str> = parsed.models.iter().map(|m| m.id.as_ref()).collect();
         assert_eq!(ids, ["good"], "the headers-carrying entry drops");
     }
 
@@ -414,7 +415,7 @@ mod tests {
             entry(&json!({"id": "good-2"})),
         ]);
         let parsed = parse_model_catalog(&payload, InvalidEntries::SkipInvalid).expect("kept rest");
-        let ids: Vec<&str> = parsed.models.iter().map(|m| m.id.as_str()).collect();
+        let ids: Vec<&str> = parsed.models.iter().map(|m| m.id.as_ref()).collect();
         assert_eq!(ids, ["good-1", "good-2"]);
     }
 

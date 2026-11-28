@@ -70,7 +70,7 @@ impl PinnedTemplates {
                     .exact
                     .entry(model.provider.clone())
                     .or_default()
-                    .insert(model.id.clone(), model.headers.clone());
+                    .insert(model.id.to_string(), model.headers.clone());
                 pinned
             })
     }
@@ -136,7 +136,7 @@ pub fn pin_catalog_models(
         let exact = templates
             .exact
             .get(model.provider.as_str())
-            .and_then(|models| models.get(model.id.as_str()));
+            .and_then(|models| models.get(model.id.as_ref()));
         let mut pinned = model;
         pinned.headers = exact.and_then(Clone::clone).or_else(|| transport.clone());
         models.push(pinned);
@@ -149,6 +149,8 @@ pub fn pin_catalog_models(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -228,7 +230,7 @@ mod tests {
         ]});
         let models = parse_provider_model_catalog(&payload, &templates).expect("pinned");
         assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, "known");
+        assert_eq!(models[0].id.as_ref(), "known");
         assert_eq!(
             models[0]
                 .headers
@@ -285,7 +287,7 @@ mod tests {
         ]});
         let models = parse_provider_model_catalog(&payload, &templates).expect("pinned");
         assert_eq!(models.len(), 1, "the headers-carrying entry is dropped");
-        assert_eq!(models[0].id, "exact");
+        assert_eq!(models[0].id.as_ref(), "exact");
         assert!(!models[0]
             .headers
             .as_ref()
@@ -305,7 +307,7 @@ mod tests {
         ]});
         let models = parse_provider_model_catalog(&payload, &PinnedTemplates::from_compiled())
             .expect("pinned");
-        let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        let ids: Vec<&str> = models.iter().map(|model| model.id.as_ref()).collect();
         assert_eq!(ids, vec!["gpt-x"]);
         assert!(models.iter().all(|model| model.headers.is_none()));
     }
@@ -317,10 +319,10 @@ mod tests {
             .find(|model| model.provider == "openai")
             .expect("compiled provider");
         let mut exact = source.clone();
-        exact.id = "selected".to_owned();
+        exact.id = Arc::from("selected");
         exact.headers = None;
         let mut transport = source.clone();
-        transport.id = "other".to_owned();
+        transport.id = Arc::from("other");
         let expected_headers = transport.headers.clone();
         let templates = PinnedTemplates::from_models([exact.clone(), transport]);
 
@@ -343,7 +345,7 @@ mod tests {
         assert_eq!(
             models
                 .iter()
-                .map(|model| model.id.as_str())
+                .map(|model| model.id.as_ref())
                 .collect::<Vec<_>>(),
             ["exact", "known"]
         );
@@ -356,7 +358,7 @@ mod tests {
             .find(|model| model.provider == "openai")
             .expect("compiled provider");
         let mut first = source.clone();
-        first.id = "duplicate".to_owned();
+        first.id = Arc::from("duplicate");
         first.headers = Some(BTreeMap::from([(
             "User-Agent".to_owned(),
             "first".to_owned(),

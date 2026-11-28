@@ -166,7 +166,7 @@ mod tests {
         .unwrap();
         let catalog = ModelCatalog::with_bundled_dir(dir.path().into());
         let models = catalog.models();
-        assert_eq!(models[0].id, "bundled-a");
+        assert_eq!(models[0].id.as_ref(), "bundled-a");
         assert_eq!(&models[1..], transports::compiled_models());
     }
 
@@ -184,7 +184,9 @@ mod tests {
         let haiku = |models: &[Model]| -> Option<Model> {
             models
                 .iter()
-                .find(|model| model.provider == "anthropic" && model.id == "claude-haiku-5-5")
+                .find(|model| {
+                    model.provider == "anthropic" && model.id.as_ref() == "claude-haiku-5-5"
+                })
                 .cloned()
         };
         let catalog = ModelCatalog::with_bundled_dir(dir.path().into());

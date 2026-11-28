@@ -11,6 +11,7 @@
 //! never explicit configuration.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use eukhe_types::ai::{ModelCompat, ModelCost, ModelInput, ModelThinkingLevel, ThinkingLevelMap};
 use eukhe_types::pi_ai;
@@ -44,8 +45,8 @@ pub enum ConversionError {
 /// (the registry keeps it as the raw map).
 pub fn registry_model(model: &pi_ai::Model) -> Result<Model, ConversionError> {
     Ok(Model {
-        id: model.id.as_ref().to_owned(),
-        name: model.name.as_ref().to_owned(),
+        id: Arc::clone(&model.id),
+        name: Arc::clone(&model.name),
         api: model.api.clone(),
         provider: model.provider.as_str().to_owned(),
         base_url: model.base_url.clone(),

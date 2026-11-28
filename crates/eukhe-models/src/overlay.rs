@@ -17,6 +17,7 @@
 //! listed provider missing from that set is one the account cannot use.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 
 use eukhe_ai::capabilities::ListedModel;
 use eukhe_types::ai::{AccountOffer, ModelInput};
@@ -116,8 +117,11 @@ pub fn model_from_listing(template: &Model, listed: &ListedModel) -> Model {
     let reasoning = listed.reasoning.unwrap_or(template.reasoning);
     let context_window = listed.context_window.unwrap_or(template.context_window);
     Model {
-        id: listed.id.clone(),
-        name: listed.name.clone().unwrap_or_else(|| listed.id.clone()),
+        id: Arc::from(listed.id.as_str()),
+        name: listed
+            .name
+            .as_deref()
+            .map_or_else(|| Arc::from(listed.id.as_str()), Arc::from),
         reasoning,
         thinking_level_map: template
             .thinking_level_map
@@ -155,7 +159,7 @@ pub fn provider_listing(
     if siblings.is_empty() {
         return None;
     }
-    let known_ids: HashSet<&str> = siblings.iter().map(|model| model.id.as_str()).collect();
+    let known_ids: HashSet<&str> = siblings.iter().map(|model| model.id.as_ref()).collect();
     let mut seen: HashSet<&str> = HashSet::new();
     let chat = listed
         .iter()
@@ -221,13 +225,13 @@ impl RefreshOverlay {
 pub fn overlay_models(pinned: &[Model], overlay: &RefreshOverlay) -> Vec<Model> {
     let mut taken: HashSet<(&str, &str)> = pinned
         .iter()
-        .map(|model| (model.provider.as_str(), model.id.as_str()))
+        .map(|model| (model.provider.as_str(), model.id.as_ref()))
         .collect();
     overlay
         .providers
         .values()
         .flatten()
-        .filter(|model| taken.insert((model.provider.as_str(), model.id.as_str())))
+        .filter(|model| taken.insert((model.provider.as_str(), model.id.as_ref())))
         .cloned()
         .collect()
 }
@@ -344,7 +348,7 @@ mod tests {
                 listing
                     .added
                     .iter()
-                    .map(|model| model.id.as_str())
+                    .map(|model| model.id.as_ref())
                     .collect::<Vec<_>>(),
                 listing.known
             ),

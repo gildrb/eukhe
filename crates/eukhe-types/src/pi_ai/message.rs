@@ -4,6 +4,8 @@
 //! Each message struct serializes its own `role` tag first; [`Message`]
 //! serializes untagged and deserializes by dispatching on `role`.
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -183,7 +185,7 @@ pub struct AssistantMessage {
     pub content: Vec<AssistantContentBlock>,
     pub api: Api,
     pub provider: ProviderId,
-    pub model: String,
+    pub model: Arc<str>,
     /// Concrete model reported by the provider when different from the requested `model`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_model: Option<String>,

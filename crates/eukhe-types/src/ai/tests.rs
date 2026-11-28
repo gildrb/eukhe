@@ -47,7 +47,7 @@ fn catalog_model_carries_the_served_lists_beside_the_model_keys() {
     let entry: CatalogModel = serde_json::from_str(json).unwrap();
     assert_eq!(
         (
-            entry.model.id.as_str(),
+            entry.model.id.as_ref(),
             entry.thinking_levels,
             entry.service_tiers
         ),

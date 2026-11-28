@@ -92,7 +92,7 @@ fn project_all<'a>(bundled: &'a [Model], compiled: &'a [Model]) -> (Vec<Ent>, Ve
     let mut keys: HashMap<(&'a str, &'a str), usize> = HashMap::new();
     let mut apis: HashMap<&'a str, usize> = HashMap::new();
     let mut project = |model: &'a Model, place| {
-        let key = (model.provider.as_str(), model.id.as_str());
+        let key = (model.provider.as_str(), model.id.as_ref());
         let next_key = keys.len();
         let key = *keys.entry(key).or_insert(next_key);
         let api = model.api.as_str();
@@ -189,6 +189,8 @@ fn assemble(bundled: Vec<Model>, compiled: &[Model]) -> Result<Vec<Model>, Error
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use eukhe_types::ai::Api;
 
@@ -196,7 +198,7 @@ mod tests {
     fn repeated_keys_with_different_apis_keep_the_bundled_entry() {
         let mut bundled = crate::transports::compiled_models()[0].clone();
         bundled.provider = "shared-provider".to_owned();
-        bundled.id = "shared-model".to_owned();
+        bundled.id = Arc::from("shared-model");
         bundled.api = Api::parse("bundled-api");
         bundled.thinking_level_map = None;
         bundled.compat = None;

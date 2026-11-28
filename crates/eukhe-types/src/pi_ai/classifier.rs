@@ -1,5 +1,7 @@
 //! Structured classifier request and result types.
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
@@ -111,7 +113,7 @@ string_enum! {
 pub struct ClassifierResult {
     pub api: ClassifierApi,
     pub provider: ProviderId,
-    pub model: String,
+    pub model: Arc<str>,
     pub answers: IndexMap<String, ClassifierAnswer>,
     /// Token usage and its cost at the model's catalog price, when the service reports token counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
