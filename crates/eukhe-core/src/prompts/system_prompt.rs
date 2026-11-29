@@ -316,7 +316,7 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
                 .join(", "),
             appended
                 .iter()
-                .map(|extra| extra.text.as_str())
+                .map(|extra| extra.text.as_ref())
                 .collect::<Vec<_>>()
                 .join("\n\n"),
         ));
@@ -344,7 +344,7 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
 
     let assembled = segments
         .iter()
-        .map(|segment| segment.text.as_str())
+        .map(|segment| segment.text.as_ref())
         .collect::<Vec<_>>()
         .join("\n\n");
     SystemPromptBreakdown {

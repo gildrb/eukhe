@@ -433,14 +433,14 @@ impl EventFold<'_> {
             )),
             Some(BlockType::Thinking) => {
                 BlockStart::Block(AssistantContentBlock::Thinking(ThinkingContent {
-                    thinking: text("thinking").unwrap_or("").to_owned(),
+                    thinking: text("thinking").unwrap_or("").into(),
                     thinking_signature: Some(text("signature").unwrap_or("").to_owned()),
                     redacted: None,
                 }))
             }
             Some(BlockType::RedactedThinking) => {
                 BlockStart::Block(AssistantContentBlock::Thinking(ThinkingContent {
-                    thinking: "[Reasoning redacted]".to_owned(),
+                    thinking: Arc::from("[Reasoning redacted]"),
                     thinking_signature: text("data").map(str::to_owned),
                     redacted: Some(true),
                 }))
@@ -502,12 +502,12 @@ impl EventFold<'_> {
         match (delta_type, &mut self.output.content[position]) {
             (Some(DeltaType::Text), AssistantContentBlock::Text(block)) => {
                 let text = field("text");
-                block.text.push_str(&text);
+                block.text = format!("{}{text}", block.text).into();
                 Some(Emission::Delta(position, text))
             }
             (Some(DeltaType::Thinking), AssistantContentBlock::Thinking(block)) => {
                 let text = field("thinking");
-                block.thinking.push_str(&text);
+                block.thinking = format!("{}{text}", block.thinking).into();
                 Some(Emission::Delta(position, text))
             }
             (Some(DeltaType::InputJson), AssistantContentBlock::ToolCall(block)) => {
@@ -598,12 +598,12 @@ fn emit(stream: &AssistantMessageEventStream, output: &AssistantMessage, emissio
         Emission::End(content_index) => match &output.content[content_index] {
             AssistantContentBlock::Text(block) => AssistantMessageEvent::TextEnd {
                 content_index,
-                content: block.text.clone(),
+                content: block.text.to_string(),
                 partial,
             },
             AssistantContentBlock::Thinking(block) => AssistantMessageEvent::ThinkingEnd {
                 content_index,
-                content: block.thinking.clone(),
+                content: block.thinking.to_string(),
                 partial,
             },
             AssistantContentBlock::ToolCall(block) => AssistantMessageEvent::ToolCallEnd {

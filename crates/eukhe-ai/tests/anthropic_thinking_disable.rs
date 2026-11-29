@@ -81,7 +81,7 @@ async fn run_without_reasoning(model: &Model) -> RunResult {
         .content
         .iter()
         .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         })
         .collect::<String>()

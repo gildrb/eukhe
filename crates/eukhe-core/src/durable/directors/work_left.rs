@@ -456,7 +456,7 @@ fn answer_text(answer: &AssistantMessage) -> Option<String> {
         .content
         .iter()
         .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         })
         .collect::<Vec<_>>()

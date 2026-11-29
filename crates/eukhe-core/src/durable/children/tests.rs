@@ -823,7 +823,7 @@ async fn user_texts(root: &Conversation, prefix: &str) -> Vec<String> {
             Message::User(user) => match &user.content {
                 UserContent::Text(text) => Some(text.clone()),
                 UserContent::Blocks(blocks) => blocks.iter().find_map(|block| match block {
-                    UserContentBlock::Text(text) => Some(text.text.clone()),
+                    UserContentBlock::Text(text) => Some(text.text.to_string()),
                     UserContentBlock::Image(_) => None,
                 }),
             },

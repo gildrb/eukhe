@@ -410,7 +410,7 @@ fn blocks_text(blocks: &[UserContentBlock]) -> String {
     blocks
         .iter()
         .map(|block| match block {
-            UserContentBlock::Text(text) => text.text.clone(),
+            UserContentBlock::Text(text) => text.text.to_string(),
             UserContentBlock::Image(image) => format!("[image: {}]", image.mime_type),
         })
         .collect::<Vec<_>>()

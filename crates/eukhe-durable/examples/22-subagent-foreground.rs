@@ -97,7 +97,7 @@ fn text_of(message: &AssistantMessage) -> String {
         .content
         .iter()
         .filter_map(|content| match content {
-            AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         })
         .collect()

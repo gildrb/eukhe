@@ -377,7 +377,7 @@ mod tests {
         let summary: Vec<(Kind, &str)> = session
             .items
             .iter()
-            .map(|item| (item.kind, item.text.as_str()))
+            .map(|item| (item.kind, item.text.as_ref()))
             .collect();
         assert_eq!(
             summary,

@@ -192,7 +192,7 @@ pub(crate) fn result_text(message: &ToolResultMessage) -> String {
         .content
         .iter()
         .map(|item| match item {
-            UserContentBlock::Text(text) => text.text.as_str(),
+            UserContentBlock::Text(text) => text.text.as_ref(),
             UserContentBlock::Image(_) => "[image]",
         })
         .collect::<Vec<_>>()
@@ -949,7 +949,7 @@ async fn a_prewarmed_root_boots_at_open_and_its_compaction_lands_the_state_notic
         UserContent::Blocks(blocks) => blocks
             .iter()
             .filter_map(|block| match block {
-                UserContentBlock::Text(text) => Some(text.text.as_str()),
+                UserContentBlock::Text(text) => Some(text.text.as_ref()),
                 UserContentBlock::Image(_) => None,
             })
             .collect(),

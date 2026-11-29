@@ -433,7 +433,7 @@ async fn expect_vertex_thinking_disabled(model: &Model) {
         .content
         .iter()
         .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.clone()),
+            AssistantContentBlock::Text(text) => Some(text.text.to_string()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         })
         .collect::<String>()

@@ -142,7 +142,7 @@ pub enum CacheBreakpoint {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextContent {
-    pub text: String,
+    pub text: Arc<str>,
     /// `OpenAI` Responses message metadata: a legacy id string or a
     /// `TextSignatureV1` JSON payload (TS wire key `textSignature`; the
     /// camelCase rename keeps the provider signature attached to the block
@@ -162,7 +162,7 @@ pub struct TextContent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThinkingContent {
-    pub thinking: String,
+    pub thinking: Arc<str>,
     /// Provider reasoning item id (e.g. `OpenAI` Responses), or the encoded
     /// reasoning-details payload for redacted blocks. TS wire key
     /// `thinkingSignature`; the camelCase rename keeps the provider
@@ -302,7 +302,7 @@ impl UserContentBlock {
     /// tag-strict ([`UserContent::text`] does not use this helper).
     pub fn text(&self) -> Option<&str> {
         match self {
-            Self::Text(content) => Some(content.text.as_str()),
+            Self::Text(content) => Some(&*content.text),
             Self::Image(_) => None,
             Self::Raw(raw) => raw.get("text").and_then(Value::as_str),
         }

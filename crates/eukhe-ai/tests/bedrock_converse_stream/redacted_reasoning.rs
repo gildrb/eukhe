@@ -99,7 +99,7 @@ fn assistant(content: Vec<AssistantContentBlock>, stop_reason: StopReason) -> Me
 
 fn redacted_thinking() -> AssistantContentBlock {
     AssistantContentBlock::Thinking(ThinkingContent {
-        thinking: String::new(),
+        thinking: std::sync::Arc::from(""),
         thinking_signature: Some(REDACTED_BASE64.into()),
         redacted: Some(true),
     })
@@ -180,7 +180,7 @@ async fn joins_encrypted_reasoning_split_across_deltas() {
         Some(REDACTED_BASE64)
     );
     // The placeholder marks the block once, not once per delta.
-    assert_eq!(thinking.thinking, "[Reasoning redacted]");
+    assert_eq!(&*thinking.thinking, "[Reasoning redacted]");
 }
 
 #[tokio::test]

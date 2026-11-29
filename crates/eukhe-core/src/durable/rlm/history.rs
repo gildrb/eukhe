@@ -226,7 +226,7 @@ fn user_text(content: &UserContent, out: &mut Vec<String>) {
 fn blocks_text(blocks: &[UserContentBlock], out: &mut Vec<String>) {
     for block in blocks {
         match block {
-            UserContentBlock::Text(text) => out.push(text.text.clone()),
+            UserContentBlock::Text(text) => out.push(text.text.to_string()),
             UserContentBlock::Image(image) => out.push(format!("[image: {}]", image.mime_type)),
         }
     }
@@ -248,7 +248,7 @@ fn project(entry: &EntryRecord) -> anyhow::Result<Value> {
             Message::Assistant(assistant) => {
                 for block in &assistant.content {
                     match block {
-                        AssistantContentBlock::Text(text) => texts.push(text.text.clone()),
+                        AssistantContentBlock::Text(text) => texts.push(text.text.to_string()),
                         AssistantContentBlock::Thinking(_) => {}
                         AssistantContentBlock::ToolCall(tool_call) => tool_calls.push(json!({
                             "id": tool_call.id,

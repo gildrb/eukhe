@@ -450,7 +450,7 @@ fn user_text(content: &UserContent) -> String {
         UserContent::Blocks(blocks) => blocks
             .iter()
             .map(|block| match block {
-                UserContentBlock::Text(text) => text.text.clone(),
+                UserContentBlock::Text(text) => text.text.to_string(),
                 UserContentBlock::Image(_) => "[image]".to_owned(),
             })
             .collect::<Vec<_>>()

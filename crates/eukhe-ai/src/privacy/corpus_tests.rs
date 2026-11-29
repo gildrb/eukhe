@@ -364,7 +364,7 @@ fn the_core_finds_exactly_the_personal_addresses() {
             };
             (*text, ips)
         }))
-        .chain(secrets.iter().map(|(text, _)| (text.as_str(), Vec::new())))
+        .chain(secrets.iter().map(|(text, _)| (text.as_ref(), Vec::new())))
         .collect();
     let seen: Vec<(&str, Vec<&str>, Vec<&str>)> = texts
         .iter()

@@ -105,7 +105,7 @@ fn describe(message: &Message) -> String {
                     .map(|block| match block {
                         UserContentBlock::Text(text) => match text.cache_breakpoint {
                             Some(CacheBreakpoint::Ephemeral) => format!("{}[cache]", text.text),
-                            None => text.text.clone(),
+                            None => text.text.to_string(),
                         },
                         UserContentBlock::Image(image) => format!("[image {}]", image.mime_type),
                     })
@@ -118,8 +118,8 @@ fn describe(message: &Message) -> String {
                 .content
                 .iter()
                 .map(|block| match block {
-                    AssistantContentBlock::Text(text) => text.text.clone(),
-                    AssistantContentBlock::Thinking(thinking) => thinking.thinking.clone(),
+                    AssistantContentBlock::Text(text) => text.text.to_string(),
+                    AssistantContentBlock::Thinking(thinking) => thinking.thinking.to_string(),
                     AssistantContentBlock::ToolCall(call) => format!("call {}", call.name),
                 })
                 .collect();
@@ -130,7 +130,7 @@ fn describe(message: &Message) -> String {
                 .content
                 .iter()
                 .map(|block| match block {
-                    UserContentBlock::Text(text) => text.text.clone(),
+                    UserContentBlock::Text(text) => text.text.to_string(),
                     UserContentBlock::Image(image) => format!("[image {}]", image.mime_type),
                 })
                 .collect();

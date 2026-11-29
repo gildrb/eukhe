@@ -188,7 +188,7 @@ fn user_text(content: &eukhe_types::ai::UserContent) -> String {
         eukhe_types::ai::UserContent::Blocks(blocks) => blocks
             .iter()
             .filter_map(|block| match block {
-                eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.clone()),
+                eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.to_string()),
                 _ => None,
             })
             .collect::<String>(),
@@ -226,7 +226,7 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
                 for block in &assistant.content {
                     match block {
                         eukhe_types::ai::AssistantContentBlock::Text(text) => {
-                            text_parts.push(text.text.clone());
+                            text_parts.push(text.text.to_string());
                         }
                         // Replayed thinking is often not in the live
                         // context, so it could make the request larger
@@ -262,7 +262,9 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
                     .content
                     .iter()
                     .filter_map(|block| match block {
-                        eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.clone()),
+                        eukhe_types::ai::UserContentBlock::Text(text) => {
+                            Some(text.text.to_string())
+                        }
                         _ => None,
                     })
                     .collect::<String>();
@@ -334,7 +336,7 @@ mod tests {
         AgentMessage::Assistant(eukhe_types::ai::AssistantMessage {
             content: vec![
                 eukhe_types::ai::AssistantContentBlock::Text(eukhe_types::ai::TextContent {
-                    text: "doing it".to_string(),
+                    text: "doing it".into(),
                     text_signature: None,
                     rest: serde_json::Map::default(),
                     cache_breakpoint: None,
@@ -414,7 +416,7 @@ mod tests {
             tool_name: tool_name.to_string(),
             content: vec![eukhe_types::ai::UserContentBlock::Text(
                 eukhe_types::ai::TextContent {
-                    text: text.to_string(),
+                    text: text.into(),
                     text_signature: None,
                     rest: serde_json::Map::default(),
                     cache_breakpoint: None,
@@ -632,7 +634,7 @@ mod tests {
             tool_name: "bash".to_string(),
             content: vec![eukhe_types::ai::UserContentBlock::Text(
                 eukhe_types::ai::TextContent {
-                    text: long,
+                    text: long.into(),
                     text_signature: None,
                     rest: serde_json::Map::default(),
                     cache_breakpoint: None,

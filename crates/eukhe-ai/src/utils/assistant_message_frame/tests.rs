@@ -557,7 +557,7 @@ fn treats_end_signature_metadata_including_absence_as_authoritative() {
         AssistantMessageFrame::ThinkingStart {
             content_index: 1,
             content: ThinkingContent {
-                thinking: String::new(),
+                thinking: Arc::from(""),
                 thinking_signature: Some("stale-thinking".into()),
                 redacted: Some(true),
             },
@@ -590,7 +590,7 @@ fn treats_end_signature_metadata_including_absence_as_authoritative() {
         vec![
             text(""),
             AssistantContentBlock::Thinking(ThinkingContent {
-                thinking: String::new(),
+                thinking: Arc::from(""),
                 thinking_signature: Some(String::new()),
                 redacted: Some(false),
             }),

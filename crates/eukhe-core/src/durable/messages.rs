@@ -9,6 +9,7 @@ use eukhe_types::job::JobSettled;
 use eukhe_types::output::{bound_notice, OmittedOutput};
 use eukhe_types::session::AgentMessage;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 pub const COMPACTION_SUMMARY_PREFIX: &str = "[compaction-summary]\n\nThe conversation history before this point was compacted into the following summary.\nThe retained messages below are authoritative; this summary may lag behind them.\n\n<summary>\n";
 pub const COMPACTION_SUMMARY_SUFFIX: &str = "\n</summary>";
@@ -366,9 +367,9 @@ pub fn bash_execution_to_text(message: &eukhe_types::session::BashExecutionMessa
     )
 }
 
-fn text_block(text: String) -> UserContentBlock {
+fn text_block(text: impl Into<Arc<str>>) -> UserContentBlock {
     UserContentBlock::Text(TextContent {
-        text,
+        text: text.into(),
         text_signature: None,
         rest: serde_json::Map::default(),
         cache_breakpoint: None,

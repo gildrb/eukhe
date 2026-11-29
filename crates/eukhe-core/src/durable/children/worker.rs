@@ -299,7 +299,7 @@ async fn hand_over(
     let messages = user_messages(harness, conversation_id, state.cursor, cx).await?;
     let pairs: Vec<(u64, &str)> = messages
         .iter()
-        .map(|words| (words.entry, words.text.as_str()))
+        .map(|words| (words.entry, words.text.as_ref()))
         .collect();
     let pick = forward_pick(state.cursor, &pairs, note.as_deref())
         .map_err(|error| SessionError::error(format!("{error:#}")))?;

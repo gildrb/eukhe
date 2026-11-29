@@ -562,7 +562,7 @@ impl Processor<'_> {
             return;
         };
         if let Some(block) = self.thinking_mut(slot.content_index) {
-            block.thinking.push_str(&delta);
+            block.thinking = format!("{}{delta}", block.thinking).into();
         }
         self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
             content_index: slot.content_index,
@@ -576,7 +576,7 @@ impl Processor<'_> {
             return;
         };
         if let Some(block) = self.text_mut(slot.content_index) {
-            block.text.push_str(&delta);
+            block.text = format!("{}{delta}", block.text).into();
         }
         self.emit(|partial| AssistantMessageEvent::TextDelta {
             content_index: slot.content_index,
@@ -744,9 +744,9 @@ impl Processor<'_> {
                         return Ok(());
                     };
                     if !summary_text.is_empty() {
-                        block.thinking = summary_text;
+                        block.thinking = summary_text.into();
                     } else if !content_text.is_empty() {
-                        block.thinking = content_text;
+                        block.thinking = content_text.into();
                     }
                     block.thinking_signature = Some(signature);
                     block.thinking.clone()
@@ -755,7 +755,7 @@ impl Processor<'_> {
                     .insert(template(item.get("id")), slot.content_index);
                 self.emit(|partial| AssistantMessageEvent::ThinkingEnd {
                     content_index: slot.content_index,
-                    content: thinking,
+                    content: thinking.to_string(),
                     partial,
                 });
                 self.output_slots.remove(key);
@@ -783,7 +783,7 @@ impl Processor<'_> {
                 let Some(block) = self.text_mut(slot.content_index) else {
                     return Ok(());
                 };
-                block.text.clone_from(&text);
+                block.text.clone_from(&Arc::from(text.as_str()));
                 block.text_signature = Some(signature);
                 self.emit(|partial| AssistantMessageEvent::TextEnd {
                     content_index: slot.content_index,

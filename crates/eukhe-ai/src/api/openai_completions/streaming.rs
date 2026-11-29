@@ -5,6 +5,7 @@
 mod leaked_thinking;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::types::IndexMap;
 use eukhe_bend::rules::model_facts;
@@ -297,7 +298,7 @@ impl<'a> StreamState<'a> {
         self.output
             .content
             .push(AssistantContentBlock::Thinking(ThinkingContent {
-                thinking: String::new(),
+                thinking: Arc::from(""),
                 thinking_signature: thinking_signature.map(str::to_owned),
                 redacted: None,
             }));
@@ -313,7 +314,7 @@ impl<'a> StreamState<'a> {
     fn append_text(&mut self, delta: &str) {
         let index = self.ensure_text_block();
         if let AssistantContentBlock::Text(text) = &mut self.output.content[index] {
-            text.text.push_str(delta);
+            text.text = format!("{}{delta}", text.text).into();
         }
         self.emit(|partial| AssistantMessageEvent::TextDelta {
             content_index: index,
@@ -325,7 +326,7 @@ impl<'a> StreamState<'a> {
     fn append_thinking(&mut self, thinking_signature: Option<&str>, delta: &str) {
         let index = self.ensure_thinking_block(thinking_signature);
         if let AssistantContentBlock::Thinking(thinking) = &mut self.output.content[index] {
-            thinking.thinking.push_str(delta);
+            thinking.thinking = format!("{}{delta}", thinking.thinking).into();
         }
         self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
             content_index: index,
@@ -701,7 +702,7 @@ impl<'a> StreamState<'a> {
                     let content = text.text.clone();
                     self.emit(|partial| AssistantMessageEvent::TextEnd {
                         content_index: index,
-                        content,
+                        content: content.to_string(),
                         partial,
                     });
                 }
@@ -714,7 +715,7 @@ impl<'a> StreamState<'a> {
                     let content = thinking.thinking.clone();
                     self.emit(|partial| AssistantMessageEvent::ThinkingEnd {
                         content_index: index,
-                        content,
+                        content: content.to_string(),
                         partial,
                     });
                 }

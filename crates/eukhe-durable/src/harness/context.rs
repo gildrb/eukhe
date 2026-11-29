@@ -565,7 +565,7 @@ fn missing_result(call: &ToolCall, timestamp: u64) -> Message {
         tool_call_id: call.id.clone(),
         tool_name: call.name.clone(),
         content: vec![UserContentBlock::Text(TextContent {
-            text: MISSING_RESULT_TEXT.to_owned(),
+            text: std::sync::Arc::from(MISSING_RESULT_TEXT),
             ..TextContent::default()
         })],
         details: Some(details.into()),

@@ -93,6 +93,7 @@ fn calling(content: &str, calls: &[&str]) -> Message {
 }
 
 fn tool_result(call_id: &str, content: impl Into<String>) -> Message {
+    let content: String = content.into();
     Message::ToolResult(ToolResultMessage {
         tool_call_id: call_id.to_owned(),
         tool_name: "read".to_owned(),

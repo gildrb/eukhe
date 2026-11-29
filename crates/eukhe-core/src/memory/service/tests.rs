@@ -293,7 +293,7 @@ fn request_shape(context: &Context) -> RequestShape {
                     .iter()
                     .map(|block| match block {
                         UserContentBlock::Text(text) => {
-                            (text.text.clone(), text.cache_breakpoint.is_some())
+                            (text.text.to_string(), text.cache_breakpoint.is_some())
                         }
                         UserContentBlock::Image(_) => {
                             panic!("a compactor request holds text only")

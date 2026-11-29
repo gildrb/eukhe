@@ -138,7 +138,7 @@ async fn run_to_end(OpenChat { harness, root }: OpenChat) -> (Settled, Vec<Strin
                     .content
                     .iter()
                     .map(|content| match content {
-                        UserContentBlock::Text(text) => text.text.as_str(),
+                        UserContentBlock::Text(text) => text.text.as_ref(),
                         UserContentBlock::Image(_) => "[image]",
                     })
                     .collect::<String>()

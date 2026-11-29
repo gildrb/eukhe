@@ -159,7 +159,7 @@ fn convert_content_blocks<B: Borrow<UserContentBlock>>(content: &[B]) -> JsonVal
         let text: Vec<&str> = content
             .iter()
             .map(|block| match block.borrow() {
-                UserContentBlock::Text(text) => text.text.as_str(),
+                UserContentBlock::Text(text) => text.text.as_ref(),
                 UserContentBlock::Image(_) => "",
             })
             .collect();

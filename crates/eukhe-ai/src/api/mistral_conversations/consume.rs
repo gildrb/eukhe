@@ -146,7 +146,7 @@ impl ChatStreamState<'_> {
                 let content = block.text.clone();
                 self.emit(|partial| AssistantMessageEvent::TextEnd {
                     content_index,
-                    content,
+                    content: content.to_string(),
                     partial,
                 });
             }
@@ -154,7 +154,7 @@ impl ChatStreamState<'_> {
                 let content = block.thinking.clone();
                 self.emit(|partial| AssistantMessageEvent::ThinkingEnd {
                     content_index,
-                    content,
+                    content: content.to_string(),
                     partial,
                 });
             }
@@ -176,7 +176,7 @@ impl ChatStreamState<'_> {
         }
         let content_index = self.block_index();
         if let Some(AssistantContentBlock::Text(block)) = self.output.content.last_mut() {
-            block.text.push_str(&delta);
+            block.text = format!("{}{delta}", block.text).into();
         }
         self.emit(|partial| AssistantMessageEvent::TextDelta {
             content_index,
@@ -199,7 +199,7 @@ impl ChatStreamState<'_> {
         }
         let content_index = self.block_index();
         if let Some(AssistantContentBlock::Thinking(block)) = self.output.content.last_mut() {
-            block.thinking.push_str(&delta);
+            block.thinking = format!("{}{delta}", block.thinking).into();
         }
         self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
             content_index,

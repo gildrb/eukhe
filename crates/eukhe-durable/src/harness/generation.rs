@@ -1577,7 +1577,7 @@ async fn classify(
                 for (index, _, leaked_calls, text) in leaked {
                     if let Some(AssistantContentBlock::Text(block)) = message.content.get_mut(index)
                     {
-                        block.text = text;
+                        block.text = text.into();
                     }
                     for call in leaked_calls {
                         calls.push(ToolCall {

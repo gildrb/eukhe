@@ -214,7 +214,7 @@ async fn the_roster_stays_fixed_while_a_late_tool_is_reached_through_dyn() {
                 if let Message::ToolResult(result) = message {
                     for item in &result.content {
                         if let UserContentBlock::Text(text) = item {
-                            results.push(text.text.clone());
+                            results.push(text.text.to_string());
                         }
                     }
                 }

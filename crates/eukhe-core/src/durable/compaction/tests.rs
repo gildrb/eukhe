@@ -151,7 +151,7 @@ async fn newest_summary_text(session: &EukheSession) -> Option<String> {
                                     .iter()
                                     .filter_map(|block| match block {
                                         eukhe_types::pi_ai::UserContentBlock::Text(text) => {
-                                            Some(text.text.as_str())
+                                            Some(text.text.as_ref())
                                         }
                                         eukhe_types::pi_ai::UserContentBlock::Image(_) => None,
                                     })
@@ -619,7 +619,7 @@ async fn the_review_continues_the_sessions_request() {
             .iter()
             .map(|block| match block {
                 eukhe_types::pi_ai::AssistantContentBlock::Text(text) => {
-                    (text.text.as_str(), text.cache_breakpoint)
+                    (text.text.as_ref(), text.cache_breakpoint)
                 }
                 eukhe_types::pi_ai::AssistantContentBlock::Thinking(_)
                 | eukhe_types::pi_ai::AssistantContentBlock::ToolCall(_) => ("", None),

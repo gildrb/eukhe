@@ -30,7 +30,7 @@ fn replace_images_with_placeholder(
                 previous_was_placeholder = true;
             }
             UserContentBlock::Text(text) => {
-                previous_was_placeholder = text.text == placeholder;
+                previous_was_placeholder = &*text.text == placeholder;
                 result.push(block.clone());
             }
         }

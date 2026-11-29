@@ -128,7 +128,7 @@ fn red_circle_base64() -> String {
 /// The first text block of an assistant message.
 fn first_text(content: &[AssistantContentBlock]) -> Option<&str> {
     content.iter().find_map(|block| match block {
-        AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+        AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
         AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
     })
 }

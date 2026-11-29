@@ -149,12 +149,12 @@ fn text_of(message: &Message) -> Option<String> {
         Message::User(message) => match &message.content {
             UserContent::Text(text) => Some(text.clone()),
             UserContent::Blocks(blocks) => blocks.iter().find_map(|block| match block {
-                UserContentBlock::Text(text) => Some(text.text.clone()),
+                UserContentBlock::Text(text) => Some(text.text.to_string()),
                 UserContentBlock::Image(_) => None,
             }),
         },
         Message::Assistant(message) => message.content.iter().find_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.clone()),
+            AssistantContentBlock::Text(text) => Some(text.text.to_string()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         }),
         Message::System(_) | Message::ToolResult(_) => None,

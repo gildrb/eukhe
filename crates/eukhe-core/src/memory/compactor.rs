@@ -17,6 +17,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use eukhe_bend::rules::compactor::{open, Fin, Next, Reply};
 use eukhe_types::pi_ai::{
@@ -175,9 +176,12 @@ fn ended(fin: Fin, said: &str, input: &str) -> Option<String> {
     }
 }
 
-fn text_block(text: String, cache_breakpoint: Option<CacheBreakpoint>) -> UserContentBlock {
+fn text_block(
+    text: impl Into<Arc<str>>,
+    cache_breakpoint: Option<CacheBreakpoint>,
+) -> UserContentBlock {
     UserContentBlock::Text(TextContent {
-        text,
+        text: text.into(),
         text_signature: None,
         cache_breakpoint,
     })
@@ -189,7 +193,7 @@ fn reply_text(reply: &AssistantMessage) -> String {
         .content
         .iter()
         .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         })
         .collect()

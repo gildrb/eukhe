@@ -251,7 +251,7 @@ pub(super) fn nested_result(
 pub(super) fn output_value(output: &[UserContentBlock]) -> SessionResult<JsonValue> {
     Ok(match output {
         [] => JsonValue::from(""),
-        [UserContentBlock::Text(text)] => JsonValue::from(text.text.as_str()),
+        [UserContentBlock::Text(text)] => JsonValue::from(text.text.as_ref()),
         [only @ UserContentBlock::Image(_)] => to_json(only)?,
         list => to_json(&list)?,
     })
@@ -346,7 +346,7 @@ fn error_text_of(result: &NestedToolExecutionResult, output: &[UserContentBlock]
     output
         .iter()
         .filter_map(|item| match item {
-            UserContentBlock::Text(text) => Some(text.text.as_str()),
+            UserContentBlock::Text(text) => Some(text.text.as_ref()),
             UserContentBlock::Image(_) => None,
         })
         .collect::<Vec<_>>()

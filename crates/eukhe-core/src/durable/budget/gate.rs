@@ -510,13 +510,13 @@ impl Streamed {
             let end = match shown.content.get(content_index) {
                 Some(AssistantContentBlock::Text(text)) => AssistantMessageEvent::TextEnd {
                     content_index,
-                    content: text.text.clone(),
+                    content: text.text.to_string(),
                     partial: partial.clone(),
                 },
                 Some(AssistantContentBlock::Thinking(thinking)) => {
                     AssistantMessageEvent::ThinkingEnd {
                         content_index,
-                        content: thinking.thinking.clone(),
+                        content: thinking.thinking.to_string(),
                         partial: partial.clone(),
                     }
                 }
@@ -722,13 +722,11 @@ fn follow_all(shown: &mut AssistantMessage, answer: &AssistantMessage, offset: u
     follow_fields(shown, answer);
 }
 
-/// Append the part of `source` past `target`; copy it whole when `target`
-/// is not a prefix of it.
-fn grow(target: &mut String, source: &str) {
-    match source.strip_prefix(target.as_str()) {
-        Some(suffix) => target.push_str(suffix),
-        None => source.clone_into(target),
-    }
+/// The grown block's text is `source` itself: it carries the shared head as
+/// its prefix (a provider that rewrote the block changes the head, and the
+/// copy is the same assignment).
+fn grow(target: &mut Arc<str>, source: &str) {
+    *target = Arc::from(source);
 }
 
 /// A work turn stopped at its granted time, on its way to be sent again as

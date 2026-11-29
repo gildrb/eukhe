@@ -61,7 +61,7 @@ pub(super) fn summary_text(message: &AssistantMessage) -> Option<String> {
         .content
         .iter()
         .filter_map(|content| match content {
-            AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         })
         .collect::<Vec<_>>()
@@ -131,7 +131,7 @@ pub fn serialize_conversation(messages: &[Message]) -> String {
                 for content in &assistant.content {
                     match content {
                         AssistantContentBlock::Thinking(_) => {}
-                        AssistantContentBlock::Text(block) => text.push(block.text.as_str()),
+                        AssistantContentBlock::Text(block) => text.push(block.text.as_ref()),
                         AssistantContentBlock::ToolCall(call) => {
                             // `Object.entries()` enumerates in JS own-key order.
                             let arguments = JsonObject::from_iter(
@@ -181,7 +181,7 @@ fn block_text(blocks: &[UserContentBlock]) -> String {
     blocks
         .iter()
         .filter_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.as_str()),
+            UserContentBlock::Text(text) => Some(text.text.as_ref()),
             UserContentBlock::Image(_) => None,
         })
         .collect::<Vec<_>>()

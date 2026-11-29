@@ -5,6 +5,8 @@
 //! literals. The unions serialize untagged (the member carries the tag) and
 //! deserialize by dispatching on `type`.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::string_enum::string_enum;
@@ -45,7 +47,7 @@ pub struct TextSignatureV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "type", rename = "text", rename_all = "camelCase")]
 pub struct TextContent {
-    pub text: String,
+    pub text: Arc<str>,
     /// Provider message metadata, e.g. the `OpenAI` Responses legacy id string
     /// or a [`TextSignatureV1`] JSON payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,7 +61,7 @@ pub struct TextContent {
 impl TextContent {
     /// A plain text block.
     #[must_use]
-    pub fn new(text: impl Into<String>) -> Self {
+    pub fn new(text: impl Into<Arc<str>>) -> Self {
         Self {
             text: text.into(),
             text_signature: None,
@@ -72,7 +74,7 @@ impl TextContent {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "type", rename = "thinking", rename_all = "camelCase")]
 pub struct ThinkingContent {
-    pub thinking: String,
+    pub thinking: Arc<str>,
     /// Provider-specific opaque or serialized reasoning replay data.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_signature: Option<String>,

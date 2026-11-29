@@ -220,6 +220,12 @@ impl Scrubber {
         }
     }
 
+    fn scrub_arc_in_place(&self, text: &mut Arc<str>) {
+        if let std::borrow::Cow::Owned(scrubbed) = self.scrub_cow(text) {
+            *text = Arc::from(scrubbed);
+        }
+    }
+
     /// Scrub the text fields of one request's messages. Images are
     /// untouched; tool call arguments are scrubbed per string value.
     /// Every message is cloned once into the owned result; text that
@@ -235,7 +241,7 @@ impl Scrubber {
                         SystemContent::Text(text) => self.scrub_in_place(text),
                         SystemContent::Blocks(blocks) => {
                             for block in blocks {
-                                self.scrub_in_place(&mut block.text);
+                                self.scrub_arc_in_place(&mut block.text);
                             }
                         }
                     }
@@ -248,7 +254,7 @@ impl Scrubber {
                         UserContent::Blocks(blocks) => {
                             for block in blocks {
                                 if let UserContentBlock::Text(text) = block {
-                                    self.scrub_in_place(&mut text.text);
+                                    self.scrub_arc_in_place(&mut text.text);
                                 }
                             }
                         }
@@ -260,10 +266,10 @@ impl Scrubber {
                     for block in &mut assistant.content {
                         match block {
                             AssistantContentBlock::Text(text) => {
-                                self.scrub_in_place(&mut text.text);
+                                self.scrub_arc_in_place(&mut text.text);
                             }
                             AssistantContentBlock::Thinking(thinking) => {
-                                self.scrub_in_place(&mut thinking.thinking);
+                                self.scrub_arc_in_place(&mut thinking.thinking);
                             }
                             AssistantContentBlock::ToolCall(call) => {
                                 call.arguments = call
@@ -280,7 +286,7 @@ impl Scrubber {
                     let mut result = result.clone();
                     for block in &mut result.content {
                         if let UserContentBlock::Text(text) = block {
-                            self.scrub_in_place(&mut text.text);
+                            self.scrub_arc_in_place(&mut text.text);
                         }
                     }
                     result.details = result
@@ -408,9 +414,9 @@ impl TokenMap {
     pub fn restore_message(&self, mut message: AssistantMessage) -> AssistantMessage {
         for block in &mut message.content {
             match block {
-                AssistantContentBlock::Text(text) => text.text = self.restore(&text.text),
+                AssistantContentBlock::Text(text) => text.text = self.restore(&text.text).into(),
                 AssistantContentBlock::Thinking(thinking) => {
-                    thinking.thinking = self.restore(&thinking.thinking);
+                    thinking.thinking = self.restore(&thinking.thinking).into();
                 }
                 AssistantContentBlock::ToolCall(call) => {
                     call.arguments = std::mem::take(&mut call.arguments)

@@ -403,7 +403,7 @@ mod tests {
     fn final_message() -> AssistantMessage {
         let mut message = empty_partial();
         message.content = vec![AssistantContentBlock::Thinking(ThinkingContent {
-            thinking: "hm".to_string(),
+            thinking: "hm".into(),
             thinking_signature: None,
             redacted: None,
         })];

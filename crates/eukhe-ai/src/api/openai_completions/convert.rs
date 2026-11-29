@@ -385,7 +385,7 @@ pub(crate) fn convert_messages(
                         .content
                         .iter()
                         .filter_map(|block| match block {
-                            UserContentBlock::Text(text) => Some(text.text.as_str()),
+                            UserContentBlock::Text(text) => Some(text.text.as_ref()),
                             UserContentBlock::Image(_) => None,
                         })
                         .collect::<Vec<_>>()
@@ -578,7 +578,7 @@ fn convert_assistant(
                 {
                     let joined = non_empty_thinking_blocks
                         .iter()
-                        .map(|block| block.thinking.as_str())
+                        .map(|block| block.thinking.as_ref())
                         .collect::<Vec<_>>()
                         .join("\n");
                     assistant_msg.insert(field.to_owned(), json!(joined));

@@ -286,7 +286,7 @@ fn assistant_text(reply: &AssistantMessage) -> String {
         .content
         .iter()
         .filter_map(|block| match block {
-            eukhe_types::ai::AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            eukhe_types::ai::AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -412,7 +412,7 @@ mod tests {
     fn text_message(text: &str) -> AssistantMessage {
         AssistantMessage {
             content: vec![AssistantContentBlock::Text(TextContent {
-                text: text.to_string(),
+                text: text.into(),
                 text_signature: None,
                 rest: serde_json::Map::default(),
                 cache_breakpoint: None,

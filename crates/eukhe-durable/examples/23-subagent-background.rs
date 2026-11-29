@@ -368,7 +368,7 @@ fn text_of(message: &AssistantMessage) -> String {
         .content
         .iter()
         .filter_map(|content| match content {
-            AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         })
         .collect()
@@ -642,7 +642,7 @@ fn blocks_text(blocks: &[UserContentBlock]) -> String {
     blocks
         .iter()
         .filter_map(|part| match part {
-            UserContentBlock::Text(text) => Some(text.text.as_str()),
+            UserContentBlock::Text(text) => Some(text.text.as_ref()),
             UserContentBlock::Image(_) => None,
         })
         .collect()

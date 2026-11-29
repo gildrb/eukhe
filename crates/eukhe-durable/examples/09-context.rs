@@ -116,7 +116,7 @@ fn show(message: &Message) -> Result<String, BoxError> {
                 .content
                 .iter()
                 .map(|part| match part {
-                    AssistantContentBlock::Text(text) => text.text.clone(),
+                    AssistantContentBlock::Text(text) => text.text.as_ref().to_owned(),
                     AssistantContentBlock::ToolCall(call) => format!("call({})", call.id),
                     AssistantContentBlock::Thinking(_) => String::new(),
                 })

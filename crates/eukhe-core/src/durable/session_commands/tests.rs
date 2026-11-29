@@ -407,7 +407,7 @@ async fn autonomous_status_on_and_off_append_status_rows() {
             Message::User(message) => match &message.content {
                 UserContent::Text(text) => Some(text.clone()),
                 UserContent::Blocks(blocks) => blocks.iter().find_map(|block| match block {
-                    eukhe_types::pi_ai::UserContentBlock::Text(text) => Some(text.text.clone()),
+                    eukhe_types::pi_ai::UserContentBlock::Text(text) => Some(text.text.to_string()),
                     eukhe_types::pi_ai::UserContentBlock::Image(_) => None,
                 }),
             },

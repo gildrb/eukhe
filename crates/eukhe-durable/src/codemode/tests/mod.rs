@@ -186,7 +186,7 @@ pub(super) fn text(message: &ToolResultMessage) -> String {
         .content
         .iter()
         .map(|item| match item {
-            UserContentBlock::Text(text) => text.text.clone(),
+            UserContentBlock::Text(text) => text.text.to_string(),
             UserContentBlock::Image(image) => format!("[image {}]", image.mime_type),
         })
         .collect::<String>()

@@ -296,5 +296,5 @@ async fn provider_events_without_content_hold_a_stream_open_past_the_deadline() 
     let [AssistantContentBlock::Text(text)] = message.content.as_slice() else {
         panic!("one text block, got {:?}", message.content);
     };
-    assert_eq!(text.text, "Hello");
+    assert_eq!(&*text.text, "Hello");
 }

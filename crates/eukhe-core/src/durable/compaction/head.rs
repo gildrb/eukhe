@@ -104,7 +104,7 @@ pub fn recent_state_anchor(messages: &[&Message]) -> Option<String> {
             .content
             .iter()
             .filter_map(|block| match block {
-                AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+                AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -135,7 +135,7 @@ pub fn user_text(messages: &[Message]) -> Option<&str> {
             eukhe_types::pi_ai::UserContent::Text(text) => Some(text.as_str()),
             eukhe_types::pi_ai::UserContent::Blocks(blocks) => {
                 blocks.iter().find_map(|block| match block {
-                    eukhe_types::pi_ai::UserContentBlock::Text(text) => Some(text.text.as_str()),
+                    eukhe_types::pi_ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
                     eukhe_types::pi_ai::UserContentBlock::Image(_) => None,
                 })
             }

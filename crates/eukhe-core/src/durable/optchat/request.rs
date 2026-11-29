@@ -357,7 +357,7 @@ pub(crate) fn root_request(call: &CallState, mut messages: Vec<Arc<Message>>) ->
         .enumerate()
         .map(|(at, text)| {
             UserContentBlock::Text(TextContent {
-                text: text.clone(),
+                text: text.clone().into(),
                 text_signature: None,
                 cache_breakpoint: (at == last).then_some(CacheBreakpoint::Ephemeral),
             })
@@ -456,7 +456,7 @@ pub(crate) fn request_messages(
         .enumerate()
         .map(|(at, text)| {
             UserContentBlock::Text(TextContent {
-                text: text.clone(),
+                text: text.clone().into(),
                 text_signature: None,
                 cache_breakpoint: (at < marked).then_some(CacheBreakpoint::Ephemeral),
             })

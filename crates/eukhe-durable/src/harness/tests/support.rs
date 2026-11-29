@@ -189,7 +189,7 @@ fn first_text(blocks: &[UserContentBlock]) -> &str {
     blocks
         .iter()
         .find_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.as_str()),
+            UserContentBlock::Text(text) => Some(text.text.as_ref()),
             UserContentBlock::Image(_) => None,
         })
         .unwrap_or("")
@@ -208,7 +208,7 @@ pub(crate) fn describe_message(message: &Message) -> String {
                 .content
                 .iter()
                 .find_map(|block| match block {
-                    AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+                    AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
                     AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
                 })
                 .unwrap_or("");

@@ -121,7 +121,7 @@ async fn last_result(root: &Conversation, cx: &Context) -> Result<String, BoxErr
         .content
         .iter()
         .map(|part| match part {
-            UserContentBlock::Text(text) => text.text.as_str(),
+            UserContentBlock::Text(text) => text.text.as_ref(),
             UserContentBlock::Image(_) => "",
         })
         .collect())

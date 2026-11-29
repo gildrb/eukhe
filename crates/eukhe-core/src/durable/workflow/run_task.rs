@@ -204,7 +204,7 @@ fn output_text(result: &ToolExecutionResult) -> String {
         .iter()
         .flatten()
         .filter_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.as_str()),
+            UserContentBlock::Text(text) => Some(text.text.as_ref()),
             UserContentBlock::Image(_) => None,
         })
         .collect::<Vec<_>>()

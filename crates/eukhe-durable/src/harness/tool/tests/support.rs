@@ -165,7 +165,7 @@ pub(crate) fn content_text(content: &[UserContentBlock]) -> String {
     content
         .iter()
         .map(|item| match item {
-            UserContentBlock::Text(text) => text.text.clone(),
+            UserContentBlock::Text(text) => text.text.to_string(),
             UserContentBlock::Image(_) => "[image]".to_owned(),
         })
         .collect::<Vec<_>>()

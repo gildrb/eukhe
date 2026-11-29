@@ -203,7 +203,7 @@ fn notice(message: eukhe_types::session::CustomMessage) -> CustomNotice {
         eukhe_types::ai::UserContent::Blocks(blocks) => blocks
             .iter()
             .filter_map(|block| match block {
-                eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.as_str()),
+                eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
                 eukhe_types::ai::UserContentBlock::Image(_)
                 | eukhe_types::ai::UserContentBlock::Raw(_) => None,
             })

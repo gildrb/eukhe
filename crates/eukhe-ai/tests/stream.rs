@@ -212,7 +212,7 @@ fn text_of(response: &AssistantMessage) -> String {
         .content
         .iter()
         .map(|block| match block {
-            AssistantContentBlock::Text(text) => text.text.as_str(),
+            AssistantContentBlock::Text(text) => text.text.as_ref(),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => "",
         })
         .collect()

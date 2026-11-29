@@ -409,7 +409,8 @@ impl EventConverter {
                 content_index,
                 delta,
             } => {
-                self.text_block(content_index)?.text.push_str(&delta);
+                let block = self.text_block(content_index)?;
+                block.text = format!("{}{delta}", block.text).into();
                 AssistantMessageEvent::TextDelta {
                     content_index,
                     delta,
@@ -422,7 +423,7 @@ impl EventConverter {
                 content_signature,
             } => {
                 let block = self.text_block(content_index)?;
-                block.text.clone_from(&content);
+                block.text.clone_from(&Arc::from(content.as_str()));
                 block.text_signature = content_signature;
                 AssistantMessageEvent::TextEnd {
                     content_index,
@@ -444,9 +445,8 @@ impl EventConverter {
                 content_index,
                 delta,
             } => {
-                self.thinking_block(content_index)?
-                    .thinking
-                    .push_str(&delta);
+                let block = self.thinking_block(content_index)?;
+                block.thinking = format!("{}{delta}", block.thinking).into();
                 AssistantMessageEvent::ThinkingDelta {
                     content_index,
                     delta,
@@ -460,7 +460,7 @@ impl EventConverter {
                 redacted,
             } => {
                 let block = self.thinking_block(content_index)?;
-                block.thinking.clone_from(&content);
+                block.thinking.clone_from(&Arc::from(content.as_str()));
                 block.thinking_signature = content_signature;
                 block.redacted = redacted;
                 AssistantMessageEvent::ThinkingEnd {

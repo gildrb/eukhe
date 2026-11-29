@@ -96,7 +96,7 @@ pub(crate) fn build_summarization_request_for_text(
     ));
     vec![AgentMessage::User(UserMessage {
         content: UserContent::Blocks(vec![UserContentBlock::Text(TextContent {
-            text: prompt_text,
+            text: prompt_text.into(),
             text_signature: None,
             rest: serde_json::Map::default(),
             cache_breakpoint: None,
@@ -118,7 +118,7 @@ pub fn build_turn_prefix_request(messages: &[AgentMessage]) -> Vec<AgentMessage>
     );
     vec![AgentMessage::User(UserMessage {
         content: UserContent::Blocks(vec![UserContentBlock::Text(TextContent {
-            text: prompt_text,
+            text: prompt_text.into(),
             text_signature: None,
             rest: serde_json::Map::default(),
             cache_breakpoint: None,

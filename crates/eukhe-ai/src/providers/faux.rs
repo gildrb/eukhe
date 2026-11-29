@@ -77,12 +77,14 @@ pub type FauxContentBlock = AssistantContentBlock;
 /// TS `fauxText()`.
 #[must_use]
 pub fn faux_text(text: impl Into<String>) -> FauxContentBlock {
+    let text: String = text.into();
     AssistantContentBlock::Text(TextContent::new(text))
 }
 
 /// TS `fauxThinking()`.
 #[must_use]
 pub fn faux_thinking(thinking: impl Into<String>) -> FauxContentBlock {
+    let thinking: String = thinking.into();
     AssistantContentBlock::Thinking(ThinkingContent {
         thinking: thinking.into(),
         thinking_signature: None,
@@ -342,8 +344,8 @@ fn content_to_text(content: &UserContent) -> String {
 
 fn assistant_content_to_text(content: &[AssistantContentBlock]) -> String {
     join_lines(content.iter().map(|block| match block {
-        AssistantContentBlock::Text(text) => Cow::Borrowed(text.text.as_str()),
-        AssistantContentBlock::Thinking(thinking) => Cow::Borrowed(thinking.thinking.as_str()),
+        AssistantContentBlock::Text(text) => Cow::Borrowed(text.text.as_ref()),
+        AssistantContentBlock::Thinking(thinking) => Cow::Borrowed(thinking.thinking.as_ref()),
         AssistantContentBlock::ToolCall(call) => {
             Cow::Owned(format!("{}:{}", call.name, json_stringify(&call.arguments)))
         }
@@ -638,7 +640,7 @@ async fn stream_with_deltas(
                     if let Some(AssistantContentBlock::Thinking(current)) =
                         partial.content.get_mut(index)
                     {
-                        current.thinking.push_str(&chunk);
+                        current.thinking = format!("{}{chunk}", current.thinking).into();
                     }
                     stream.push_partial(&partial, |partial| AssistantMessageEvent::ThinkingDelta {
                         content_index: index,
@@ -648,7 +650,7 @@ async fn stream_with_deltas(
                 }
                 stream.push_partial(&partial, |partial| AssistantMessageEvent::ThinkingEnd {
                     content_index: index,
-                    content: thinking.thinking.clone(),
+                    content: thinking.thinking.to_string(),
                     partial,
                 });
             }
@@ -671,7 +673,7 @@ async fn stream_with_deltas(
                     if let Some(AssistantContentBlock::Text(current)) =
                         partial.content.get_mut(index)
                     {
-                        current.text.push_str(&chunk);
+                        current.text = format!("{}{chunk}", current.text).into();
                     }
                     stream.push_partial(&partial, |partial| AssistantMessageEvent::TextDelta {
                         content_index: index,
@@ -681,7 +683,7 @@ async fn stream_with_deltas(
                 }
                 stream.push_partial(&partial, |partial| AssistantMessageEvent::TextEnd {
                     content_index: index,
-                    content: text.text.clone(),
+                    content: text.text.to_string(),
                     partial,
                 });
             }

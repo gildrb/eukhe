@@ -167,7 +167,7 @@ async fn adopts_a_call_whose_change_landed_without_running_it_again() {
             (
                 cut.runs,
                 cut.is_error,
-                cut.text.as_str(),
+                cut.text.as_ref(),
                 cut.ledger,
                 cut.asked
             ),
@@ -190,7 +190,7 @@ async fn runs_a_call_whose_change_never_landed_once_more() {
         (
             cut.runs,
             cut.is_error,
-            cut.text.as_str(),
+            cut.text.as_ref(),
             cut.ledger,
             cut.asked
         ),
@@ -211,7 +211,7 @@ async fn treats_as_not_run_a_call_nobody_can_tell_of() {
         let cut = cut(record, seen, ToolReplay::Unsafe).await;
         let at = cut.ledger.first().map_or(0.0, |effect| effect.at);
         assert_eq!(
-            (cut.runs, cut.is_error, cut.text.as_str(), cut.ledger, cut.asked),
+            (cut.runs, cut.is_error, cut.text.as_ref(), cut.ledger, cut.asked),
             (
                 1,
                 true,
@@ -246,7 +246,7 @@ async fn runs_again_a_repeat_safe_call_nobody_can_tell_of() {
             (
                 cut.runs,
                 cut.is_error,
-                cut.text.as_str(),
+                cut.text.as_ref(),
                 cut.ledger,
                 cut.asked
             ),

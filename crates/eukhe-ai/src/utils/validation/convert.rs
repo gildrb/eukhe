@@ -280,7 +280,7 @@ fn try_boolean(value: &JsValue) -> Option<bool> {
         JsValue::String(text) => match text.to_lowercase().as_str() {
             "false" => Some(false),
             "true" => Some(true),
-            _ => match text.as_str() {
+            _ => match text.as_ref() {
                 "0" => Some(false),
                 "1" => Some(true),
                 _ => None,

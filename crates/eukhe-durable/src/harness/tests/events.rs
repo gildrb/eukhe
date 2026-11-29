@@ -173,7 +173,7 @@ fn streamed_text(events: &[AgentEvent]) -> String {
                 message: Message::Assistant(message),
             } => {
                 text = match message.content.first() {
-                    Some(AssistantContentBlock::Text(block)) => block.text.clone(),
+                    Some(AssistantContentBlock::Text(block)) => block.text.to_string(),
                     _ => String::new(),
                 };
             }
@@ -183,7 +183,7 @@ fn streamed_text(events: &[AgentEvent]) -> String {
                         MessageChange::TextStart {
                             content_index: 0,
                             block: AssistantContentBlock::Text(block),
-                        } => text.clone_from(&block.text),
+                        } => text = block.text.to_string(),
                         MessageChange::TextDelta {
                             content_index: 0,
                             delta,
@@ -225,7 +225,7 @@ fn apply_changes(message: &AssistantMessage, changes: &[MessageChange]) -> Assis
                 delta,
             } => {
                 if let AssistantContentBlock::Text(block) = &mut next.content[*content_index] {
-                    block.text.push_str(delta);
+                    block.text = format!("{}{delta}", block.text).into();
                 }
             }
             MessageChange::ThinkingDelta {
@@ -233,7 +233,7 @@ fn apply_changes(message: &AssistantMessage, changes: &[MessageChange]) -> Assis
                 delta,
             } => {
                 if let AssistantContentBlock::Thinking(block) = &mut next.content[*content_index] {
-                    block.thinking.push_str(delta);
+                    block.thinking = format!("{}{delta}", block.thinking).into();
                 }
             }
             MessageChange::ToolcallDelta {

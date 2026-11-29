@@ -69,7 +69,7 @@ fn string_array(value: &JsValue) -> Option<&[JsValue]> {
 /// The strings of a [`string_array`].
 pub(crate) fn strings(items: &[JsValue]) -> impl Iterator<Item = &str> {
     items.iter().filter_map(|item| match item {
-        JsValue::String(text) => Some(text.as_str()),
+        JsValue::String(text) => Some(text.as_ref()),
         _ => None,
     })
 }

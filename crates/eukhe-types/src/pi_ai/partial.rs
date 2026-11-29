@@ -156,13 +156,11 @@ fn grow(shared: &mut AssistantMessage, output: &AssistantMessage, index: usize) 
     true
 }
 
-/// Append the part of `source` past `target`; copy it whole when `target`
-/// is not a prefix of it (a provider that rewrote the block).
-fn append(target: &mut String, source: &str) {
-    match source.strip_prefix(target.as_str()) {
-        Some(suffix) => target.push_str(suffix),
-        None => source.clone_into(target),
-    }
+/// The grown block's text is `source` itself: it carries the shared head as
+/// its prefix (a provider that rewrote the block changes the head, and the
+/// copy is the same assignment).
+fn append(target: &mut Arc<str>, source: &str) {
+    *target = Arc::from(source);
 }
 
 fn assign<T: PartialEq + Clone>(target: &mut T, source: &T) {
@@ -208,17 +206,18 @@ impl<'de> Deserialize<'de> for Partial {
 #[cfg(test)]
 mod tests {
     use super::append;
+    use std::sync::Arc;
 
     #[test]
     fn a_delta_that_is_not_an_append_replaces_the_text() {
-        let mut target = "hello".to_owned();
+        let mut target = Arc::from("hello");
         append(&mut target, "hello world");
-        assert_eq!(target, "hello world");
+        assert_eq!(&*target, "hello world");
         // Same length prefix, other content: release builds must not keep
         // the stale head.
         append(&mut target, "HELLO world!");
-        assert_eq!(target, "HELLO world!");
+        assert_eq!(&*target, "HELLO world!");
         append(&mut target, "short");
-        assert_eq!(target, "short");
+        assert_eq!(&*target, "short");
     }
 }

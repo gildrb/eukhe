@@ -8,6 +8,7 @@ use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonObject, JsonValue, Model,
     TextContent, ThinkingContent, ToolCall,
 };
+use std::sync::Arc;
 
 use crate::models::calculate_cost;
 use crate::utils::event_stream::AssistantMessageEventStream;
@@ -178,7 +179,7 @@ impl StreamBlocks {
             if let Some(content_index) = index {
                 if let AssistantContentBlock::Text(block) = &mut output.content[content_index] {
                     let text = js_to_string(text);
-                    block.text.push_str(&text);
+                    block.text = format!("{}{text}", block.text).into();
                     stream.push_partial(output, |partial| AssistantMessageEvent::TextDelta {
                         content_index,
                         delta: text,
@@ -226,7 +227,7 @@ impl StreamBlocks {
             let content_index = self.push(
                 output,
                 AssistantContentBlock::Thinking(ThinkingContent {
-                    thinking: String::new(),
+                    thinking: Arc::from(""),
                     thinking_signature: Some(String::new()),
                     redacted: None,
                 }),
@@ -250,7 +251,7 @@ impl StreamBlocks {
         if truthy(reasoning.get("text")) {
             let text = string_or_empty(reasoning.get("text"));
             if let AssistantContentBlock::Thinking(block) = &mut output.content[thinking_index] {
-                block.thinking.push_str(&text);
+                block.thinking = format!("{}{text}", block.thinking).into();
             }
             stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingDelta {
                 content_index: thinking_index,
@@ -280,7 +281,8 @@ impl StreamBlocks {
                 if block.redacted != Some(true) {
                     block.redacted = Some(true);
                     block.thinking_signature = Some(String::new());
-                    block.thinking.push_str(REDACTED_THINKING_PLACEHOLDER);
+                    block.thinking =
+                        format!("{}{REDACTED_THINKING_PLACEHOLDER}", block.thinking).into();
                     placeholder_added = true;
                 }
             }
@@ -334,7 +336,7 @@ impl StreamBlocks {
                 let content = block.text.clone();
                 stream.push_partial(output, |partial| AssistantMessageEvent::TextEnd {
                     content_index,
-                    content,
+                    content: content.to_string(),
                     partial,
                 });
             }
@@ -346,7 +348,7 @@ impl StreamBlocks {
                 let content = block.thinking.clone();
                 stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingEnd {
                     content_index,
-                    content,
+                    content: content.to_string(),
                     partial,
                 });
             }

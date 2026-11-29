@@ -119,12 +119,12 @@ fn text_of(message: &Message) -> Option<String> {
         Message::User(message) => match &message.content {
             UserContent::Text(text) => Some(text.clone()),
             UserContent::Blocks(blocks) => blocks.iter().find_map(|block| match block {
-                UserContentBlock::Text(text) => Some(text.text.clone()),
+                UserContentBlock::Text(text) => Some(text.text.to_string()),
                 UserContentBlock::Image(_) => None,
             }),
         },
         Message::Assistant(message) => message.content.iter().find_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.clone()),
+            AssistantContentBlock::Text(text) => Some(text.text.to_string()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         }),
         Message::System(_) | Message::ToolResult(_) => None,
@@ -308,7 +308,7 @@ fn tool_results(entries: &[EntryRecord]) -> Vec<(String, bool, String)> {
                     .content
                     .iter()
                     .filter_map(|block| match block {
-                        UserContentBlock::Text(text) => Some(text.text.as_str()),
+                        UserContentBlock::Text(text) => Some(text.text.as_ref()),
                         UserContentBlock::Image(_) => None,
                     })
                     .collect::<Vec<_>>()
@@ -541,7 +541,7 @@ async fn a_remote_model_edits_a_stylesheet_through_the_scrub_without_corrupting_
                 .find_map(|message| match message {
                     Message::ToolResult(result) => {
                         result.content.iter().find_map(|block| match block {
-                            UserContentBlock::Text(text) => Some(text.text.clone()),
+                            UserContentBlock::Text(text) => Some(text.text.to_string()),
                             UserContentBlock::Image(_) => None,
                         })
                     }

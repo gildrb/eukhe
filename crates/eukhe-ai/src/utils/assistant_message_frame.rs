@@ -802,7 +802,7 @@ pub fn reduce_assistant_message_frames<'a>(
                     frame_type,
                 )?;
                 if let AssistantContentBlock::Text(text) = block {
-                    text.text.push_str(delta);
+                    text.text = format!("{}{delta}", text.text).into();
                 }
             }
             AssistantMessageFrame::TextEnd {
@@ -818,7 +818,7 @@ pub fn reduce_assistant_message_frames<'a>(
                     frame_type,
                 )?;
                 if let AssistantContentBlock::Text(text) = block {
-                    text.text.clone_from(content);
+                    text.text.clone_from(&Arc::from(&**content));
                     text.text_signature.clone_from(text_signature);
                 }
                 state.ended = true;
@@ -846,7 +846,7 @@ pub fn reduce_assistant_message_frames<'a>(
                     frame_type,
                 )?;
                 if let AssistantContentBlock::Thinking(thinking) = block {
-                    thinking.thinking.push_str(delta);
+                    thinking.thinking = format!("{}{delta}", thinking.thinking).into();
                 }
             }
             AssistantMessageFrame::ThinkingEnd {
@@ -863,7 +863,7 @@ pub fn reduce_assistant_message_frames<'a>(
                     frame_type,
                 )?;
                 if let AssistantContentBlock::Thinking(thinking) = block {
-                    thinking.thinking.clone_from(content);
+                    thinking.thinking.clone_from(&Arc::from(&**content));
                     thinking.thinking_signature.clone_from(thinking_signature);
                     thinking.redacted = *redacted;
                 }

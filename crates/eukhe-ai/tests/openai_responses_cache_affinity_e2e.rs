@@ -41,7 +41,7 @@ async fn handles_direct_openai_responses_requests_with_aligned_cache_affinity_id
             .content
             .iter()
             .map(|block| match block {
-                AssistantContentBlock::Text(text) => text.text.as_str(),
+                AssistantContentBlock::Text(text) => text.text.as_ref(),
                 _ => "",
             })
             .collect();

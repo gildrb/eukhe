@@ -312,7 +312,7 @@ pub(super) fn bound_content(
     let joined: String = content
         .iter()
         .filter_map(|item| match item {
-            UserContentBlock::Text(text) => Some(text.text.as_str()),
+            UserContentBlock::Text(text) => Some(text.text.as_ref()),
             UserContentBlock::Image(_) => None,
         })
         .collect();
@@ -336,7 +336,7 @@ pub(super) fn bound_content(
             UserContentBlock::Image(_) => result.push(item),
             UserContentBlock::Text(mut item) => {
                 if Some(index) == keep {
-                    item.text = text.take().unwrap_or_default();
+                    item.text = text.take().unwrap_or_default().into();
                     result.push(UserContentBlock::Text(item));
                 }
             }

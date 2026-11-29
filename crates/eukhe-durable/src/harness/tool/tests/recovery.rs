@@ -111,7 +111,7 @@ fn text(message: Option<&ToolResultMessage>) -> String {
                 .content
                 .iter()
                 .map(|item| match item {
-                    UserContentBlock::Text(text) => text.text.as_str(),
+                    UserContentBlock::Text(text) => text.text.as_ref(),
                     UserContentBlock::Image(_) => "",
                 })
                 .collect::<Vec<_>>()

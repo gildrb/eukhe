@@ -386,7 +386,7 @@ fn coerce_primitive_by_type(value: &JsValue, type_: &str) -> Option<JsValue> {
             Some(JsValue::Number(if *flag { 1.0 } else { 0.0 }))
         }
         ("boolean", JsValue::Null) => Some(JsValue::Bool(false)),
-        ("boolean", JsValue::String(text)) => match text.as_str() {
+        ("boolean", JsValue::String(text)) => match text.as_ref() {
             "true" => Some(JsValue::Bool(true)),
             "false" => Some(JsValue::Bool(false)),
             _ => None,

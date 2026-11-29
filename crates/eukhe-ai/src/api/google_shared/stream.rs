@@ -448,7 +448,7 @@ fn close_block(
             let content = text.text.clone();
             stream.push_partial(output, |partial| AssistantMessageEvent::TextEnd {
                 content_index: index,
-                content,
+                content: content.to_string(),
                 partial,
             });
         }
@@ -456,7 +456,7 @@ fn close_block(
             let content = thinking.thinking.clone();
             stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingEnd {
                 content_index: index,
-                content,
+                content: content.to_string(),
                 partial,
             });
         }
@@ -597,7 +597,7 @@ fn handle_part(
         let index = output.content.len() - 1;
         match &mut output.content[index] {
             AssistantContentBlock::Thinking(thinking) => {
-                thinking.thinking.push_str(&text);
+                thinking.thinking = format!("{}{text}", thinking.thinking).into();
                 thinking.thinking_signature =
                     retain_thought_signature(thinking.thinking_signature.take(), signature);
                 stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingDelta {
@@ -607,7 +607,7 @@ fn handle_part(
                 });
             }
             AssistantContentBlock::Text(block) => {
-                block.text.push_str(&text);
+                block.text = format!("{}{text}", block.text).into();
                 block.text_signature =
                     retain_thought_signature(block.text_signature.take(), signature);
                 stream.push_partial(output, |partial| AssistantMessageEvent::TextDelta {

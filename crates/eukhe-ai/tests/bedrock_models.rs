@@ -75,7 +75,7 @@ async fn should_make_a_simple_request_with_each_model() {
             .content
             .iter()
             .filter_map(|block| match block {
-                AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+                AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
                 _ => None,
             })
             .collect::<String>()

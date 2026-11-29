@@ -185,7 +185,7 @@ fn echo(seen: &Arc<Mutex<Vec<String>>>) -> FauxResponseStep {
                         UserContent::Text(text) => Some(text.clone()),
                         UserContent::Blocks(blocks) => {
                             blocks.iter().find_map(|block| match block {
-                                UserContentBlock::Text(text) => Some(text.text.clone()),
+                                UserContentBlock::Text(text) => Some(text.text.to_string()),
                                 UserContentBlock::Image(_) => None,
                             })
                         }
@@ -208,7 +208,7 @@ fn answer_text(message: &AssistantMessage) -> String {
         .content
         .iter()
         .filter_map(|block| match block {
-            eukhe_types::pi_ai::AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            eukhe_types::pi_ai::AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             eukhe_types::pi_ai::AssistantContentBlock::Thinking(_)
             | eukhe_types::pi_ai::AssistantContentBlock::ToolCall(_) => None,
         })
@@ -315,7 +315,7 @@ async fn failover_switches_to_the_sibling_provider_and_restores_the_primary() {
             message
                 .content
                 .iter()
-                .any(|block| matches!(block, eukhe_types::pi_ai::AssistantContentBlock::Text(text) if text.text == "backup answer")),
+                .any(|block| matches!(block, eukhe_types::pi_ai::AssistantContentBlock::Text(text) if &*text.text == "backup answer")),
             "the sibling provider served the turn: {message:?}"
         );
     let start = events.try_recv().expect("the switch event");

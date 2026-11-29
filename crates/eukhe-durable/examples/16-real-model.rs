@@ -199,7 +199,7 @@ async fn real_model(print: UnboundedSender<String>) -> Result<(), BoxError> {
             .and_then(|model| model.first())
         {
             let text = message.content.iter().find_map(|content| match content {
-                AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+                AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
                 AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
             });
             if let Some(text) = text {
