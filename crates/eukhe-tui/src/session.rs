@@ -198,12 +198,13 @@ fn message_to_items(message: &AgentMessage) -> Vec<TranscriptItem> {
                 match block {
                     eukhe_types::ai::AssistantContentBlock::Text(t) => {
                         if !t.text.trim().is_empty() {
-                            blocks.push(crate::chat::MessageBlock::Text(t.text.clone()));
+                            blocks.push(crate::chat::MessageBlock::Text(t.text.to_string()));
                         }
                     }
                     eukhe_types::ai::AssistantContentBlock::Thinking(t) => {
                         if !t.thinking.trim().is_empty() {
-                            blocks.push(crate::chat::MessageBlock::Thinking(t.thinking.clone()));
+                            blocks
+                                .push(crate::chat::MessageBlock::Thinking(t.thinking.to_string()));
                         }
                     }
                     eukhe_types::ai::AssistantContentBlock::ToolCall(tc) => {
@@ -262,9 +263,9 @@ fn tool_result_text(content: &[eukhe_types::ai::UserContentBlock]) -> String {
     content
         .iter()
         .map(|block| match block {
-            eukhe_types::ai::UserContentBlock::Text(text) => text.text.clone(),
+            eukhe_types::ai::UserContentBlock::Text(text) => text.text.as_ref(),
             eukhe_types::ai::UserContentBlock::Image(_)
-            | eukhe_types::ai::UserContentBlock::Raw(_) => String::new(),
+            | eukhe_types::ai::UserContentBlock::Raw(_) => "",
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -451,7 +452,7 @@ mod tests {
                 _ => None,
             })
             .expect("thinking block survives the round-trip");
-        assert_eq!(thinking.thinking, "keep my signature");
+        assert_eq!(thinking.thinking.as_ref(), "keep my signature");
         assert_eq!(thinking.thinking_signature.as_deref(), Some("sig-abc"));
         // The re-serialized wire keeps the signature key (computed before
         // the destructure moves the entry): the replay feeds the provider

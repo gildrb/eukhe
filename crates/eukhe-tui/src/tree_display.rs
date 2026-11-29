@@ -59,7 +59,7 @@ fn extract_content(content: &eukhe_types::ai::UserContent) -> String {
         eukhe_types::ai::UserContent::Blocks(blocks) => blocks
             .iter()
             .filter_map(|block| match block {
-                eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.clone()),
+                eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
                 _ => None,
             })
             .collect(),
@@ -74,7 +74,7 @@ pub fn assistant_text(message: &eukhe_types::ai::AssistantMessage) -> String {
         .content
         .iter()
         .filter_map(|block| match block {
-            eukhe_types::ai::AssistantContentBlock::Text(text) => Some(text.text.clone()),
+            eukhe_types::ai::AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             _ => None,
         })
         .collect::<String>()
@@ -99,7 +99,7 @@ pub fn user_entry_text(entry: &FileEntry) -> Option<String> {
                 eukhe_types::ai::UserContent::Blocks(blocks) => blocks
                     .iter()
                     .filter_map(|block| match block {
-                        eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.clone()),
+                        eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
                         _ => None,
                     })
                     .collect::<String>(),

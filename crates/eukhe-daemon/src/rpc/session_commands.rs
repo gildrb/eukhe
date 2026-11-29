@@ -142,7 +142,7 @@ fn user_entry_text(entry: &EntryRecord) -> Option<String> {
                 UserContent::Blocks(blocks) => blocks
                     .iter()
                     .filter_map(|block| match block {
-                        UserContentBlock::Text(text) => Some(text.text.as_str()),
+                        UserContentBlock::Text(text) => Some(text.text.as_ref()),
                         UserContentBlock::Image(_) => None,
                     })
                     .collect(),

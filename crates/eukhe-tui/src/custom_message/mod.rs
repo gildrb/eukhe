@@ -499,8 +499,8 @@ pub(crate) fn custom_content_text(content: &UserContent) -> String {
         UserContent::Blocks(blocks) => blocks
             .iter()
             .map(|block| match block {
-                UserContentBlock::Text(text) => text.text.clone(),
-                UserContentBlock::Image(_) | UserContentBlock::Raw(_) => "[image]".to_string(),
+                UserContentBlock::Text(text) => text.text.as_ref(),
+                UserContentBlock::Image(_) | UserContentBlock::Raw(_) => "[image]",
             })
             .collect::<Vec<_>>()
             .join("\n"),

@@ -405,7 +405,7 @@ fn assistant_text(message: &AssistantMessage) -> String {
         .content
         .iter()
         .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         })
         .collect()
@@ -987,7 +987,7 @@ mod tests {
                     && result.tool_call_id == "call-1"
                     && result.content.first().is_some_and(|block|
                         matches!(block, UserContentBlock::Text(text)
-                            if text.text == SIDE_QUESTION_TOOL_BLOCKED)))
+                            if text.text.as_ref() == SIDE_QUESTION_TOOL_BLOCKED)))
             });
             assert!(blocked, "the block error must answer the call");
             Ok(faux_assistant_message(

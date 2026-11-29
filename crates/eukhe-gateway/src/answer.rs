@@ -61,7 +61,7 @@ pub(crate) fn answer(event: &SessionEvent) -> Option<Answer> {
                 .content
                 .iter()
                 .filter_map(|block| match block {
-                    AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+                    AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
                     AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
                 })
                 .collect();

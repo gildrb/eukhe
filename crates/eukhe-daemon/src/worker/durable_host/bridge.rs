@@ -918,7 +918,7 @@ pub(crate) fn content_preview(content: &UserContent) -> String {
                 .iter()
                 .filter_map(|block| match block {
                     UserContentBlock::Text(text) => {
-                        Some(text.text.as_str()).filter(|text| !text.is_empty())
+                        Some(text.text.as_ref()).filter(|text| !text.is_empty())
                     }
                     UserContentBlock::Image(_) => None,
                 })

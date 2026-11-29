@@ -58,7 +58,7 @@ impl HeadlessPrimary {
                 .content
                 .iter()
                 .filter_map(|block| match block {
-                    AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+                    AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
                     AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
                 })
                 .collect(),
@@ -347,7 +347,7 @@ fn user_content_text(content: &UserContent) -> String {
         UserContent::Blocks(blocks) => blocks
             .iter()
             .filter_map(|block| match block {
-                eukhe_types::pi_ai::UserContentBlock::Text(text) => Some(text.text.as_str()),
+                eukhe_types::pi_ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
                 eukhe_types::pi_ai::UserContentBlock::Image(_) => None,
             })
             .collect(),

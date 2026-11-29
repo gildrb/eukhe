@@ -69,7 +69,7 @@ fn assistant_text_node(
     {
         assistant.content = vec![eukhe_types::ai::AssistantContentBlock::Text(
             eukhe_types::ai::TextContent {
-                text: text.to_string(),
+                text: text.into(),
                 text_signature: None,
                 rest: Map::default(),
                 cache_breakpoint: None,

@@ -1592,7 +1592,7 @@ fn partial_output_tokens(partial: &AssistantMessage) -> u64 {
 /// One text content block.
 fn text_block(text: &str) -> UserContentBlock {
     UserContentBlock::Text(TextContent {
-        text: text.to_owned(),
+        text: text.into(),
         text_signature: None,
         cache_breakpoint: None,
         rest: Map::new(),
@@ -1676,8 +1676,8 @@ fn completion_changes(
             None => {
                 let mut started = block.clone();
                 match &mut started {
-                    AssistantContentBlock::Text(text) => text.text.clear(),
-                    AssistantContentBlock::Thinking(thinking) => thinking.thinking.clear(),
+                    AssistantContentBlock::Text(text) => text.text = "".into(),
+                    AssistantContentBlock::Thinking(thinking) => thinking.thinking = "".into(),
                     AssistantContentBlock::ToolCall(call) => call.arguments.clear(),
                 }
                 changes.push(match block {
@@ -1699,12 +1699,12 @@ fn completion_changes(
         };
         let rest = match (&streamed, block) {
             (AssistantContentBlock::Text(streamed), AssistantContentBlock::Text(settled)) => {
-                settled.text.strip_prefix(streamed.text.as_str())
+                settled.text.strip_prefix(streamed.text.as_ref())
             }
             (
                 AssistantContentBlock::Thinking(streamed),
                 AssistantContentBlock::Thinking(settled),
-            ) => settled.thinking.strip_prefix(streamed.thinking.as_str()),
+            ) => settled.thinking.strip_prefix(streamed.thinking.as_ref()),
             // A call's arguments arrive whole with its end.
             (AssistantContentBlock::ToolCall(_), AssistantContentBlock::ToolCall(_)) => Some(""),
             _ => None,
@@ -1763,7 +1763,7 @@ fn apply_change(partial: &mut Option<AssistantMessage>, change: &MessageChange) 
             delta,
         } => {
             if let Some(AssistantContentBlock::Text(text)) = content.get_mut(*content_index) {
-                text.text.push_str(delta);
+                text.text = format!("{}{delta}", text.text).into();
             }
         }
         MessageChange::ThinkingDelta {
@@ -1772,7 +1772,7 @@ fn apply_change(partial: &mut Option<AssistantMessage>, change: &MessageChange) 
         } => {
             if let Some(AssistantContentBlock::Thinking(thinking)) = content.get_mut(*content_index)
             {
-                thinking.thinking.push_str(delta);
+                thinking.thinking = format!("{}{delta}", thinking.thinking).into();
             }
         }
         MessageChange::ToolcallDelta {

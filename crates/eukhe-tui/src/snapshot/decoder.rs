@@ -510,7 +510,7 @@ pub fn working_message_from_update(partial: &ToolOutput) -> Option<String> {
         .content
         .iter()
         .find_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.clone()),
+            UserContentBlock::Text(text) => Some(text.text.to_string()),
             UserContentBlock::Image(_) | UserContentBlock::Raw(_) => None,
         })
         .filter(|text| !text.is_empty())

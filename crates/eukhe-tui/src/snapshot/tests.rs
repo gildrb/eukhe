@@ -1111,7 +1111,7 @@ fn assistant_text(message: &eukhe_types::ai::AssistantMessage) -> String {
         .content
         .iter()
         .filter_map(|block| match block {
-            eukhe_types::ai::AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            eukhe_types::ai::AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             _ => None,
         })
         .collect()

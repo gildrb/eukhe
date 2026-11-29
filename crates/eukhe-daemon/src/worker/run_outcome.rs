@@ -145,7 +145,7 @@ fn full_answer(message: &AssistantMessage) -> Option<String> {
         .content
         .iter()
         .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_str()),
+            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
             AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
         })
         .collect::<Vec<_>>()
@@ -183,7 +183,7 @@ fn run_outcome(busy: bool, pending_jobs: u32, last: Option<&AssistantMessage>) -
                             let AssistantContentBlock::Text(text) = block else {
                                 return None;
                             };
-                            Some(text.text.as_str())
+                            Some(text.text.as_ref())
                         })
                         .collect::<Vec<_>>()
                         .join(" ")

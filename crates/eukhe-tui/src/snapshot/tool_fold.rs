@@ -235,12 +235,12 @@ pub fn assistant_message_parts(
         match block {
             AssistantContentBlock::Thinking(thinking) => {
                 if !thinking.thinking.trim().is_empty() {
-                    blocks.push(MessageBlock::Thinking(thinking.thinking.clone()));
+                    blocks.push(MessageBlock::Thinking(thinking.thinking.to_string()));
                 }
             }
             AssistantContentBlock::Text(text) => {
                 if !text.text.trim().is_empty() {
-                    blocks.push(MessageBlock::Text(text.text.clone()));
+                    blocks.push(MessageBlock::Text(text.text.to_string()));
                 }
             }
             AssistantContentBlock::ToolCall(call) => tool_calls.push((
