@@ -40,11 +40,29 @@ pub(crate) enum RowWrap {
 /// single row.
 pub(crate) fn rows(indent: &str, text: &str, style: Style, width: usize) -> Vec<Line> {
     let width = width.max(1);
+    // The indent itself is clipped to the width: a row wider than the
+    // screen wraps on the terminal under autowrap and desyncs the row
+    // count the writer tracks, which fails every later frame's check.
+    let mut clipped = String::new();
+    let mut used = 0usize;
+    for grapheme in indent.graphemes(true) {
+        let cells = crate::width::grapheme_width(grapheme);
+        if used + cells > width {
+            break;
+        }
+        clipped.push_str(grapheme);
+        used += cells;
+    }
     let mut pieces: Vec<String> = Vec::new();
     let mut piece = String::new();
-    let mut used = crate::width::str_width(indent).min(width);
     for grapheme in text.graphemes(true) {
         let cells = crate::width::grapheme_width(grapheme);
+        // A grapheme wider than a whole row cannot sit on any row;
+        // dropping it (the way the width budget's truncation does)
+        // keeps every row at or under the width.
+        if cells > width {
+            continue;
+        }
         if used + cells > width && used > 0 {
             pieces.push(std::mem::take(&mut piece));
             used = 0;
@@ -65,8 +83,8 @@ pub(crate) fn rows(indent: &str, text: &str, style: Style, width: usize) -> Vec<
         .into_iter()
         .enumerate()
         .map(|(index, piece)| match (index, single) {
-            (0, true) => vec![Span::raw(indent), styled(piece)],
-            (0, false) => vec![Span::raw(HEAD), Span::raw(indent), styled(piece)],
+            (0, true) => vec![Span::raw(clipped.clone()), styled(piece)],
+            (0, false) => vec![Span::raw(HEAD), Span::raw(clipped.clone()), styled(piece)],
             (_, _) => vec![Span::raw(CONTINUATION), styled(piece)],
         })
         .collect()
@@ -130,12 +148,48 @@ mod tests {
         assert_eq!(row_wrap(&rows[0]), RowWrap::Single);
     }
 
-    /// A wide grapheme that would straddle the edge starts the next row,
-    /// where the terminal's autowrap puts it.
+    /// No row of a block is wider than the screen, at any width: the
+    /// rows are written back to back under autowrap, and one row wider
+    /// than the screen would wrap on the terminal and desync the row
+    /// count the writer tracks (every later frame fails its check).
     #[test]
-    fn a_wide_grapheme_never_straddles_the_edge() {
-        let rows = rows("", "ab\u{4e16}c", Style::default(), 3);
-        assert_eq!(plain(&rows), ["ab", "\u{4e16}c"]);
+    fn no_row_is_wider_than_the_screen() {
+        for width in [1usize, 2, 3, 4, 7] {
+            for indent in ["", " ", "  ", "│ "] {
+                let block = rows(
+                    indent,
+                    "ab\u{4e2d}\u{4e2d}c\u{1f680}de",
+                    Style::default(),
+                    width,
+                );
+                assert!(!block.is_empty());
+                for row in &block {
+                    assert!(
+                        crate::width::line_width(crate::soft_wrap::content(row)) <= width,
+                        "width {width} indent {indent:?}: {:?}",
+                        crate::app::plain_row(row)
+                    );
+                }
+            }
+        }
+    }
+
+    /// A grapheme wider than a whole row is dropped, not laid out past
+    /// the edge; a text with only such graphemes is one empty row.
+    #[test]
+    fn a_grapheme_wider_than_the_row_is_dropped() {
+        let block = rows("", "ab\u{4e2d}\u{4e2d}", Style::default(), 1);
+        assert_eq!(plain(&block), ["a", "b"]);
+        let block = rows("", "\u{4e2d}\u{4e2d}", Style::default(), 1);
+        assert_eq!(plain(&block), [""]);
+    }
+
+    /// An indent wider than the screen is clipped to the screen's own
+    /// first row instead of overflowing it.
+    #[test]
+    fn a_wide_indent_is_clipped_to_the_screen() {
+        let block = rows("    ", "abcdef", Style::default(), 2);
+        assert_eq!(plain(&block), ["  ", "ab", "cd", "ef"]);
     }
 
     #[test]

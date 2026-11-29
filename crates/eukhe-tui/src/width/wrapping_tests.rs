@@ -80,7 +80,7 @@ fn reference_wrap_line(line: &Line, width: usize) -> Vec<Line> {
             for span in token {
                 for c in span.content.chars() {
                     let w = char_width(c);
-                    if chunk_width + w > width {
+                    if chunk_width > 0 && chunk_width + w > width {
                         wrapped.push(std::mem::take(&mut chunk));
                         chunk_width = 0;
                     }
@@ -152,4 +152,17 @@ fn tokenize(line: &Line) -> Vec<Line> {
         }
     }
     tokens
+}
+
+#[test]
+fn a_wide_character_opens_the_row_instead_of_leaving_it_empty() {
+    // A token wider than the whole row breaks per character: at width 1 a
+    // 2-cell wide character lands on the row instead of leaving an empty
+    // first row (the phone-SSH narrow-width gap).
+    let rows = wrap_text("好", 1);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].first().map(|span| span.content.as_str()),
+        Some("好")
+    );
 }

@@ -44,7 +44,7 @@ fn traverse<'a>(
                 current_width = 0;
                 for c in token.chars() {
                     let w = char_width(c);
-                    if current_width + w > width {
+                    if current_width > 0 && current_width + w > width {
                         emit(Event::End(Ending::Keep));
                         rows += 1;
                         current_width = 0;

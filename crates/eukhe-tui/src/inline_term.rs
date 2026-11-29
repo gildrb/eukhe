@@ -1138,6 +1138,75 @@ mod tests {
             .map(|t| vec![Span::raw((*t).to_string())])
             .collect()
     }
+    /// Every frame the writer emits is a sequence-complete byte stream:
+    /// each ESC in it starts a sequence that ends within the same
+    /// frame, so a slow or primitive client can never be left with a
+    /// half-received escape or OSC string waiting for a terminator the
+    /// next frame brings (rows carrying raw or unterminated sequences
+    /// are cleaned or rejected before they reach the wire).
+    #[test]
+    fn painted_frames_carry_no_unterminated_sequence() {
+        let _global = live_area_lock();
+        let mut term = InlineTerminal::new(40, 6);
+        let mut link: Line = vec![Span::raw("see ")];
+        link.push(Span::raw(format!(
+            "{}page{}",
+            crate::hyperlinks::osc8_open("https://x.example"),
+            OSC8_CLOSE
+        )));
+        // An unterminated CSI, an OSC 133 zone prefix, and a raw OSC 8
+        // open with no close in the row text itself.
+        let mut marked: Line = vec![Span::raw("\x1b[9 tail ")];
+        crate::osc133::mark_start(&mut marked);
+        let live = vec![link, marked, rows(&["plain"])[0].clone()];
+        let mut out = Vec::new();
+        let painted = term
+            .paint(
+                &mut out,
+                InlineFrame {
+                    history: &[],
+                    live: &live,
+                    cursor: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(painted, Painted::Drawn);
+        let bytes = String::from_utf8(out).unwrap();
+        let mut rest = bytes.as_str();
+        while let Some(at) = rest.find('\x1b') {
+            let len = crate::width::escape_len(&rest[at..])
+                .unwrap_or_else(|| panic!("unterminated sequence at {at:?} in {bytes:?}"));
+            rest = &rest[at + len..];
+        }
+    }
+
+    /// OSC 133 zone markers never reach the wire: a phone or gateway
+    /// client that half-parses shell-integration strings cannot turn
+    /// them into garbage, because `cells_only` strips every sequence
+    /// but SGR and OSC 8 before a frame is written.
+    #[test]
+    fn painted_frames_carry_no_zone_markers() {
+        let _global = live_area_lock();
+        let mut term = InlineTerminal::new(40, 6);
+        let mut first: Line = vec![Span::raw("> hi")];
+        crate::osc133::mark_start(&mut first);
+        let mut last: Line = vec![Span::raw("done")];
+        crate::osc133::mark_end(&mut last);
+        let mut out = Vec::new();
+        let painted = term
+            .paint(
+                &mut out,
+                InlineFrame {
+                    history: &[first],
+                    live: &[last],
+                    cursor: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(painted, Painted::Drawn);
+        let bytes = String::from_utf8(out).unwrap();
+        assert!(!bytes.contains("\x1b]133"), "{bytes:?}");
+    }
 
     /// A tab would jump the terminal's cursor to its next tab stop and
     /// desync the measured row: the writer expands it to three spaces.
