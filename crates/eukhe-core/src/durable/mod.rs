@@ -45,6 +45,7 @@ mod runner;
 pub(crate) mod session_commands;
 mod settings;
 pub(crate) mod shell;
+mod skill_expand;
 mod staging;
 mod state_tree;
 mod tool_contract;

@@ -1066,17 +1066,16 @@ async fn drive_prompts(
     if let Some(acceptance) = &config.acceptance {
         seed_acceptance(harness, conversation.id(), acceptance, &opened.cwd, cx).await?;
     }
-    let resources = &session.deps().resources;
     for (prompt, images) in prompts(options) {
         let prompt = match first.take() {
             Some(rest) => rest,
             None => begin_message(session.budget(), true, prompt).await?,
         };
-        // TS `_finishSubmissionNormalization` order: skill commands expand
-        // first (`/skill:<name>` into its `<skill>` block), prompt
-        // templates second.
-        let (prompt, _) = eukhe_core::skills::expand_skill_command(&prompt, &resources.skills);
-        let prompt = eukhe_core::skills::expand_prompt_template(&prompt, &resources.prompts);
+        // Prompt templates expand at submit; `/skill:` commands expand on
+        // the request (`durable::skill_expand`), like every surface, so
+        // the session record keeps the text as typed.
+        let prompt =
+            eukhe_core::skills::expand_prompt_template(&prompt, &session.deps().resources.prompts);
         // Session commands never reach the model loop.
         if let Some(command) = classify_session_command(&prompt) {
             let outcome = execute_session_command(session, conversation, &command, cx).await;

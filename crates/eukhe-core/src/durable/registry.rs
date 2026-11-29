@@ -28,7 +28,8 @@ use eukhe_types::daemon::agent_tree::TreeRole;
 use super::deps::{HostDeps, SessionShape};
 use super::{
     acceptance, autonomous, budget, children, codemode, compaction, computer, directors, documents,
-    optchat, prompt, retry_outcome, rlm, settings, shell, tool_contract, tool_surface, workflow,
+    optchat, prompt, retry_outcome, rlm, settings, shell, skill_expand, tool_contract,
+    tool_surface, workflow,
 };
 
 /// A registry with every eukhe extension of the session installed and its
@@ -97,6 +98,9 @@ pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
     let [prompt_extension, closing_extension] = prompt::extensions(deps);
     install(prompt_extension)?;
     install(settings::extension(deps))?;
+    // First of the `before_request` hooks: the `/skill:` tokens of the
+    // user messages expand before the run-shaping hooks read the request.
+    install(skill_expand::extension(deps))?;
     // A top-level session's turn snapshots start at the first request
     // preparation and hold its tools until taken.
     if let Some(snapshots) = &deps.turn_snapshots {

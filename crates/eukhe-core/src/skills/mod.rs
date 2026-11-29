@@ -182,6 +182,23 @@ pub fn format_skills_for_prompt(skills: &[Skill]) -> String {
     format!("<skills>\n{}\n</skills>", text.trim_start_matches('\n'))
 }
 
+/// The `<skill ...>` message block of one skill: the file read and the
+/// frontmatter strip behind [`expand_skill_command`], shared with the
+/// server-side request expansion (`durable::skill_expand`). `None` when
+/// the skill file fails to read.
+#[must_use]
+pub(crate) fn skill_block(skill: &Skill) -> Option<String> {
+    let content = std::fs::read_to_string(&skill.file_path).ok()?;
+    let body = frontmatter::strip_frontmatter(&content).trim().to_string();
+    Some(format!(
+        "<skill name=\"{}\" location=\"{}\">\nReferences are relative to {}.\n\n{}\n</skill>",
+        skill.name,
+        skill.file_path.display(),
+        skill.base_dir.display(),
+        body
+    ))
+}
+
 /// Expand skill commands (`/skill:<name> [args]`) into the `<skill ...>`
 /// message block. Port of `AgentSession._expandSkillCommand`: a non-skill
 /// input passes through unchanged; an unknown skill name passes through
@@ -199,17 +216,9 @@ pub fn expand_skill_command<'a>(text: &str, skills: &'a [Skill]) -> (String, Opt
     let Some(skill) = skills.iter().find(|skill| skill.name == skill_name) else {
         return (text.to_string(), None);
     };
-    let Ok(content) = std::fs::read_to_string(&skill.file_path) else {
+    let Some(block) = skill_block(skill) else {
         return (text.to_string(), None);
     };
-    let body = frontmatter::strip_frontmatter(&content).trim().to_string();
-    let block = format!(
-        "<skill name=\"{}\" location=\"{}\">\nReferences are relative to {}.\n\n{}\n</skill>",
-        skill.name,
-        skill.file_path.display(),
-        skill.base_dir.display(),
-        body
-    );
     let expanded = if args.is_empty() {
         block
     } else {
