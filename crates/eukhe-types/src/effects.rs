@@ -346,29 +346,56 @@ pub struct RanEffect {
 }
 
 impl RanEffect {
+    /// The report cap: a command's shown excerpt is at most this many
+    /// characters of its first line.
+    const COMMAND_CAP: usize = 100;
+
+    /// The command as a report shows it: its first non-empty line, cut at
+    /// [`Self::COMMAND_CAP`], plus ` ... (+N more lines)` when the command
+    /// has more lines or the line ran past the cap. The ledger keeps the
+    /// full command.
+    #[must_use]
+    fn command_excerpt(&self) -> String {
+        let mut lines = self.command.lines().map(str::trim);
+        let head = lines.find(|line| !line.is_empty()).unwrap_or_default();
+        let mut more = lines.count();
+        let mut excerpt = head.to_owned();
+        if head.chars().count() > Self::COMMAND_CAP {
+            excerpt = head.chars().take(Self::COMMAND_CAP).collect();
+            more += 1;
+        }
+        match more {
+            0 => excerpt,
+            n => format!("{excerpt} ... (+{n} more lines)"),
+        }
+    }
+
     /// The effect's line in the end-of-run message: `- e3 git push origin
     /// main (net)`, `- e4 curl -X POST https://x (exec+net; subagent
-    /// fix-tests)`.
+    /// fix-tests)`; a long command by its excerpt
+    /// ([`Self::command_excerpt`]).
     #[must_use]
     pub fn report_line(&self) -> String {
         let classes = EffectClass::names(&self.classes);
         match &self.agent {
             Some(agent) => format!(
                 "- {} {} ({classes}; subagent {agent})",
-                self.id, self.command
+                self.id,
+                self.command_excerpt()
             ),
-            None => format!("- {} {} ({classes})", self.id, self.command),
+            None => format!("- {} {} ({classes})", self.id, self.command_excerpt()),
         }
     }
 
     /// What the model reads in the tool result that caused it:
-    /// `[irreversible: e3 git push origin main (net)]`.
+    /// `[irreversible: e3 git push origin main (net)]`; a long command by
+    /// its excerpt ([`Self::command_excerpt`]).
     #[must_use]
     pub fn tool_note(&self) -> String {
         format!(
             "[irreversible: {} {} ({})]",
             self.id,
-            self.command,
+            self.command_excerpt(),
             EffectClass::names(&self.classes)
         )
     }
@@ -770,6 +797,55 @@ mod tests {
         assert_eq!(
             EffectClass::of_shell(ShellEffects::of(&ShellEffect::ALL)),
             EffectClass::ALL[..7].to_vec()
+        );
+    }
+
+    /// A multi-line command shows its first non-empty line and the count
+    /// of the lines that follow; the ledger keeps the full command.
+    #[test]
+    fn a_multi_line_command_reports_its_first_non_empty_line() {
+        let command = "\nline one is setup\nline two runs the deploy\nline three cleans up";
+        let effect = ran("e5", command, &[EffectClass::Exec, EffectClass::Net], None);
+        assert_eq!(
+            effect.report_line(),
+            "- e5 line one is setup ... (+2 more lines) (exec+net)"
+        );
+        assert_eq!(effect.command, command);
+    }
+
+    /// A first line past the cap is cut at the cap and counted as one
+    /// more line, alone or with following lines.
+    #[test]
+    fn a_long_command_is_cut_at_the_cap() {
+        let long = "curl -X POST ".to_owned() + &"a".repeat(120);
+        let effect = ran("e6", &long, &[EffectClass::Net], None);
+        assert_eq!(
+            effect.report_line(),
+            format!("- e6 {} ... (+1 more lines) (net)", &long[..100])
+        );
+        let effect = ran(
+            "e7",
+            &format!("{long}\necho done"),
+            &[EffectClass::Net],
+            None,
+        );
+        assert_eq!(
+            effect.tool_note(),
+            format!(
+                "[irreversible: e7 {} ... (+2 more lines) (net)]",
+                &long[..100]
+            )
+        );
+    }
+
+    /// A short single-line command shows whole, with no suffix.
+    #[test]
+    fn a_short_command_reports_whole() {
+        let effect = ran("e3", "git push origin main", &[EffectClass::Net], None);
+        assert_eq!(effect.report_line(), "- e3 git push origin main (net)");
+        assert_eq!(
+            effect.tool_note(),
+            "[irreversible: e3 git push origin main (net)]"
         );
     }
 }
