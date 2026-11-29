@@ -828,8 +828,9 @@ async fn tui_model_pick_refreshes_the_label_and_the_next_turn_resolves() {
         "the switched model must resolve for the next turn:\n{rendered}"
     );
     assert!(
-        rendered.contains("Error: Connection error."),
-        "the post-switch turn reached the dead provider (not a resolution failure):\n{rendered}"
+        rendered.contains("last failure: Connection error."),
+        "the post-switch turn reached the dead provider (not a resolution \
+         failure); the failure renders as the honest stream-cut line:\n{rendered}"
     );
     let last = outcome.frames.last().expect("a final frame");
     assert!(
