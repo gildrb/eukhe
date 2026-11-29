@@ -468,8 +468,8 @@ pub struct UserMessage {
 pub struct AssistantMessageDiagnostic {
     #[serde(rename = "type")]
     pub type_: crate::pi_ai::DiagnosticKind,
-    pub timestamp: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<u64>,
     pub error: Option<DiagnosticErrorInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<JsonMap>,
