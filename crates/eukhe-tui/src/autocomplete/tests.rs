@@ -525,6 +525,38 @@ fn skill_commands_suggest_for_the_typed_prefix_and_inline_references() {
     );
 }
 
+/// The submit-side contract the mid-line menu feeds: every `/skill:` token
+/// the provider knows expands (the engine's `<skill>` protocol, resolver
+/// supplied by the submit path), unknown and non-skill tokens stay
+/// literal. The token scan itself is eukhe-types'
+/// `slash_commands::skill_invocations`, tested there; this pins the
+/// provider-listed names as the resolver.
+#[test]
+fn provider_skill_names_resolve_the_mid_text_expansion() {
+    let provider = provider_with_skill("/tmp");
+    let known: std::collections::HashSet<String> = provider
+        .slash_suggestions("/")
+        .iter()
+        .map(|entry| entry.value.clone())
+        .collect();
+    let expand = |text: &str| {
+        eukhe_types::slash_commands::expand_skill_invocations(text, |name| {
+            known
+                .contains(&format!("skill:{name}"))
+                .then(|| format!("<skill name=\"{name}\" location=\"/tmp/skills/{name}/SKILL.md\">\nBrainstorm approaches\n</skill>"))
+        })
+    };
+    let expanded = expand("please /skill:brainstorm this for me").expect("expands");
+    assert!(
+        expanded.starts_with("<skill name=\"brainstorm\""),
+        "{expanded}"
+    );
+    assert!(expanded.ends_with("please this for me"), "{expanded}");
+    // Unknown skills and builtin commands mid-text never expand.
+    assert_eq!(expand("please /skill:gone this"), None);
+    assert_eq!(expand("run /model then /compact"), None);
+}
+
 #[test]
 fn skill_command_completes_into_the_argument_position() {
     // A skill invocation always wants the user's request text (a bare

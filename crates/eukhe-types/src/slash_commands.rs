@@ -352,6 +352,141 @@ pub fn parse_slash_command(text: &str) -> Option<(String, String)> {
         None => Some((rest.to_string(), String::new())),
     }
 }
+/// One `/skill:<name>` token found in a draft (the token without its
+/// leading slash, as `skill:<name>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillInvocation<'a> {
+    pub name: &'a str,
+    /// Byte range of the whole `/skill:<name>` token in the scanned text.
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The `/skill:<name>` tokens of a draft, in order. A token counts only
+/// at the top level of the text: inside a double-quoted string or a
+/// fenced code block it stays literal (the user quoted it, not invoked
+/// it). Non-skill slash tokens (`/model`, `/compact`) never match.
+#[must_use]
+pub fn skill_invocations(text: &str) -> Vec<SkillInvocation<'_>> {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut fence: Option<&str> = None;
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if fence.is_none() && !quoted && bytes[i] == b'`' {
+            let run = fence_run(bytes, i);
+            // An opening run keeps its length; a lone run of 1 or 2 is
+            // inline text, not a fence.
+            if run >= 3 {
+                fence = Some(&text[i..i + run]);
+                i += run;
+                continue;
+            }
+        } else if let Some(open) = fence {
+            if bytes[i] == b'`' && text[i..].starts_with(open) {
+                fence = None;
+                i += open.len();
+                continue;
+            }
+        } else if quoted {
+            if escaped {
+                escaped = false;
+            } else if bytes[i] == b'\\' {
+                escaped = true;
+            } else if bytes[i] == b'"' {
+                quoted = false;
+            }
+        } else {
+            match bytes[i] {
+                b'"' => quoted = true,
+                b'/' if starts_skill_token(text, i) => {
+                    let name_end = invocation_name_end(text, i + "skill:".len() + 1);
+                    spans.push(SkillInvocation {
+                        name: &text[i + "/skill:".len()..name_end],
+                        start: i,
+                        end: name_end,
+                    });
+                    i = name_end;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    spans
+}
+
+/// The run of backticks starting at `at` (a fence opens only with a run
+/// of three or more).
+fn fence_run(bytes: &[u8], at: usize) -> usize {
+    bytes[at..].iter().take_while(|&&b| b == b'`').count()
+}
+
+fn starts_skill_token(text: &str, at: usize) -> bool {
+    text[at..].starts_with("/skill:")
+        && !text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+}
+
+fn invocation_name_end(text: &str, from: usize) -> usize {
+    let rest = &text[from..];
+    from + rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '"' | ')' | '`'))
+        .unwrap_or(rest.len())
+}
+
+/// Expand every [`skill_invocations`] token `resolve` knows: each known
+/// name becomes the protocol string the resolver returns (the engine's
+/// `<skill>` block, `eukhe_core::skills::expand_skill_command`'s output
+/// shape); unknown names stay literal. The blocks join the residual
+/// surrounding text (its token spans removed, whitespace collapsed) as
+/// the request, `None` when no token resolved.
+pub fn expand_skill_invocations(
+    text: &str,
+    mut resolve: impl FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    let invocations = skill_invocations(text);
+    let mut blocks = Vec::new();
+    let mut resolved = Vec::new();
+    for invocation in &invocations {
+        if let Some(block) = resolve(invocation.name) {
+            blocks.push(block);
+            resolved.push(invocation.clone());
+        }
+    }
+    if resolved.is_empty() {
+        return None;
+    }
+    let mut request = String::new();
+    let mut cursor = 0usize;
+    for invocation in &resolved {
+        push_words(&mut request, &text[cursor..invocation.start]);
+        cursor = invocation.end;
+    }
+    push_words(&mut request, &text[cursor..]);
+    let mut out = blocks.join("\n\n");
+    if !request.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&request);
+    }
+    Some(out)
+}
+
+/// Append `text`'s words to `out`, single-spaced (the request keeps the
+/// surrounding words, never the holes a token left).
+fn push_words(out: &mut String, text: &str) {
+    for word in text.split_ascii_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+}
 
 /// Levenshtein edit distance, in characters (`slashCommandEditDistance`).
 /// The slash-command suggestion is the compiled core's; this one serves
@@ -468,5 +603,64 @@ mod tests {
         assert_eq!(edit_distance("abc", "abc"), 0);
         assert_eq!(edit_distance("ab", "ac"), 1);
         assert_eq!(edit_distance("", "abc"), 3);
+    }
+
+    fn block(name: &str) -> String {
+        format!("<skill name=\"{name}\" location=\"/{name}/SKILL.md\">\nDo it.\n</skill>")
+    }
+
+    /// A mid-text `/skill:<name>` token expands: the block replaces the
+    /// token and the surrounding words become the request.
+    #[test]
+    fn a_mid_text_skill_token_expands() {
+        let text = "please use /skill:brainstorm to plan this";
+        let expanded = expand_skill_invocations(text, |name| Some(block(name))).expect("expands");
+        assert!(expanded.starts_with("<skill name=\"brainstorm\""));
+        let request = expanded
+            .rsplit_once("</skill>")
+            .map(|(_, rest)| rest.trim())
+            .expect("block then request");
+        assert_eq!(request, "please use to plan this");
+    }
+
+    /// Every skill token in one draft expands, in order.
+    #[test]
+    fn multiple_skill_tokens_expand() {
+        let spans = skill_invocations("a /skill:one b /skill:two c");
+        assert_eq!(
+            spans.iter().map(|s| s.name).collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        let expanded =
+            expand_skill_invocations("a /skill:one b /skill:two c", |name| Some(block(name)))
+                .expect("expands");
+        assert_eq!(
+            expanded.matches("<skill name=").count(),
+            2,
+            "both blocks: {expanded}"
+        );
+        assert!(expanded.ends_with("a b c"));
+    }
+
+    /// A token inside a quoted string or a fenced code block stays
+    /// literal; an unknown skill name stays literal too.
+    #[test]
+    fn quoted_fenced_and_unknown_tokens_stay_literal() {
+        let text = "say \"/skill:quoted\" then\n```sh\n/skill:fenced\n```\nend /skill:known";
+        let spans = skill_invocations(text);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].name, "known");
+        let expanded =
+            expand_skill_invocations("talk to /skill:gone about it", |name| match name {
+                "gone" => None,
+                other => Some(block(other)),
+            });
+        assert_eq!(expanded, None, "an unknown token never expands");
+    }
+
+    /// Non-skill slash commands mid-text stay literal.
+    #[test]
+    fn non_skill_slash_commands_mid_text_stay_literal() {
+        assert!(skill_invocations("run /model then /compact it").is_empty());
     }
 }
