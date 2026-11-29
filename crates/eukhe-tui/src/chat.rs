@@ -473,7 +473,14 @@ pub fn render_assistant(
                 ));
             }
             MessageBlock::Thinking(text) if detail.show_thinking() => {
-                out.extend(render_thinking_block(text, theme, &md, width, cache));
+                let stream = if message.streaming {
+                    ThinkingStream::Live
+                } else {
+                    ThinkingStream::Settled
+                };
+                out.extend(render_thinking_block(
+                    text, stream, theme, &md, width, cache,
+                ));
             }
             MessageBlock::Thinking(text) => {
                 let summary = crate::rows::thinking_summary(text, width);
@@ -644,13 +651,25 @@ fn render_text_block(
     gutter.place(None, rendered, theme, width)
 }
 
+/// Whether a thinking block is still streaming or has settled: the
+/// streaming one renders as a ticker (the head row counts the dropped
+/// earlier lines), the settled one in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThinkingStream {
+    Live,
+    Settled,
+}
+
 /// The expanded thinking block: a dim `- thinking` header in the step
 /// column, then markdown with every style collapsed to the thinking style
 /// (`thinkingText`, italic) behind the dim bar, dense -- the blank rows
 /// markdown puts between its blocks are dropped, so each paragraph starts
-/// on the row after the previous one.
+/// on the row after the previous one. A still-streaming block renders as
+/// a ticker: the header counts the dropped earlier lines and only the
+/// last [`THINKING_TICKER_LINES`] wrapped lines show.
 fn render_thinking_block(
     text: &str,
+    stream: ThinkingStream,
     theme: &Theme,
     md: &crate::markdown::MarkdownStyle,
     width: usize,
@@ -659,26 +678,50 @@ fn render_thinking_block(
     let dim = theme.fg_style(ThemeColor::Dim);
     let md = geometry::thinking_style(md, theme);
     let quote = crate::rows::Gutter::StepQuote;
+    let cache_tag = match stream {
+        ThinkingStream::Settled => geometry::THINKING_CACHE_TAG,
+        ThinkingStream::Live => THINKING_STREAM_CACHE_TAG,
+    };
     let rendered = crate::markdown::render_markdown_tagged(
         text.trim(),
         quote.body_width(width),
         &md,
-        geometry::THINKING_CACHE_TAG,
+        cache_tag,
         cache,
     );
+    let mut body: Vec<Line> = rendered
+        .into_iter()
+        .filter(|line| !geometry::is_blank_row(line))
+        .collect();
+    let label = match stream {
+        ThinkingStream::Settled => crate::rows::THINKING_LABEL.to_string(),
+        ThinkingStream::Live if body.len() <= THINKING_TICKER_LINES => {
+            crate::rows::THINKING_LABEL.to_string()
+        }
+        ThinkingStream::Live => {
+            let earlier = body.len() - THINKING_TICKER_LINES;
+            body = body.split_off(body.len() - THINKING_TICKER_LINES);
+            format!("{} (+{earlier} earlier lines)", crate::rows::THINKING_LABEL)
+        }
+    };
     let mut header = crate::rows::Gutter::Step.lead(
         Some(Span::styled(crate::glyphs::MARK_THINKING_EXPANDED, dim)),
         theme,
     );
-    header.push(Span::styled(crate::rows::THINKING_LABEL, dim));
+    header.push(Span::styled(label, dim));
     let mut out = vec![pad_to(header, width, Style::default())];
-    let body: Vec<Line> = rendered
-        .into_iter()
-        .filter(|line| !geometry::is_blank_row(line))
-        .collect();
     out.extend(quote.place(None, body, theme, width));
     out
 }
+
+/// The markdown cache tag a streaming thinking block renders under,
+/// distinct from [`geometry::THINKING_CACHE_TAG`] so the capped ticker
+/// and the full settled render never share an entry.
+const THINKING_STREAM_CACHE_TAG: &str = "thinking-stream";
+
+/// The wrapped lines a streaming thinking block keeps (the ticker drops
+/// the oldest).
+const THINKING_TICKER_LINES: usize = 4;
 
 /// The working loader rows (TS `Loader.render`: `["", spinner + message]`).
 #[must_use]
@@ -790,3 +833,113 @@ pub fn render_retry(
 // glob resolves through this facade's bindings and re-exports.
 #[cfg(test)]
 mod tests;
+
+// The streaming-ticker tests live inline: the shared battery file is
+// outside this change's scope.
+#[cfg(test)]
+mod streaming_ticker {
+    use super::*;
+    use crate::theme::ColorMode;
+
+    fn theme() -> Theme {
+        Theme::builtin("forge", ColorMode::TrueColor)
+    }
+
+    fn text_of(rows: &[Line]) -> Vec<String> {
+        rows.iter()
+            .map(|row| {
+                let text: String = row.iter().map(|span| span.content.as_str()).collect();
+                crate::ansi::strip_ansi(&text).trim_end().to_string()
+            })
+            .collect()
+    }
+
+    fn assistant(streaming: bool, thinking: &str) -> AssistantMessage {
+        AssistantMessage {
+            blocks: vec![MessageBlock::Thinking(thinking.into())],
+            has_tool_calls: false,
+            streaming,
+            error: None,
+            aborted: false,
+        }
+    }
+
+    fn render(message: &AssistantMessage, detail: Detail) -> Vec<String> {
+        text_of(&render_assistant(
+            message,
+            detail,
+            &theme(),
+            "  ",
+            80,
+            &mut crate::markdown::MarkdownBlockCache::default(),
+        ))
+    }
+
+    /// Six one-line paragraphs: the streaming ticker keeps the last 4
+    /// wrapped lines and its head row counts the 2 it dropped.
+    #[test]
+    fn the_streaming_ticker_keeps_the_last_four_lines() {
+        let thinking = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix";
+        let rows = render(&assistant(true, thinking), Detail::Details);
+        assert_eq!(
+            rows,
+            [
+                "",
+                "   - thinking (+2 earlier lines)",
+                "   | three",
+                "   | four",
+                "   | five",
+                "   | six",
+            ]
+        );
+    }
+
+    /// A streaming block at or under the cap shows whole, header plain.
+    #[test]
+    fn a_short_streaming_block_shows_whole() {
+        let rows = render(&assistant(true, "one\n\ntwo"), Detail::Details);
+        assert_eq!(rows, ["", "   - thinking", "   | one", "   | two"]);
+    }
+
+    /// A settled block keeps today's behavior: full text, plain header.
+    #[test]
+    fn a_settled_block_shows_in_full() {
+        let thinking = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix";
+        let rows = render(&assistant(false, thinking), Detail::Details);
+        assert_eq!(
+            rows,
+            [
+                "",
+                "   - thinking",
+                "   | one",
+                "   | two",
+                "   | three",
+                "   | four",
+                "   | five",
+                "   | six",
+            ]
+        );
+    }
+
+    /// The overview summary row is the same for a streaming and a
+    /// settled thinking block.
+    #[test]
+    fn the_overview_summary_row_ignores_streaming() {
+        let thinking = "Plan the edit\n\nthen run it";
+        assert_eq!(
+            render(&assistant(true, thinking), Detail::Overview),
+            render(&assistant(false, thinking), Detail::Overview),
+        );
+        assert_eq!(
+            render(&assistant(true, thinking), Detail::Overview)[1],
+            "   + thinking: Plan the edit"
+        );
+    }
+
+    /// The streaming render carries its own cache tag, so it never
+    /// reuses the settled block's cached rows.
+    #[test]
+    fn the_streaming_block_uses_a_distinct_cache_tag() {
+        assert_ne!(THINKING_STREAM_CACHE_TAG, geometry::THINKING_CACHE_TAG);
+    }
+}
