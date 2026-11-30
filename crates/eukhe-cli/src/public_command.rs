@@ -224,6 +224,8 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
         "state" => run_internal_agent_command("state", &rest),
         "effects" => run_internal_agent_command("effects", &rest),
         "send" => run_internal_agent_command("send", &rest),
+        "messages" => handled_with_exit(crate::session_reads::run_messages_command(&rest)),
+        "events" => handled_with_exit(crate::session_reads::run_events_command(&rest)),
         "schedule" => run_nested_agent_command("schedule", "cron", &rest),
         "status" => run_status(&rest),
         "doctor" => run_doctor(&rest),

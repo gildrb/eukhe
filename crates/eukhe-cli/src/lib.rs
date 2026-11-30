@@ -66,6 +66,7 @@ pub(crate) mod provider_login;
 pub(crate) mod public_command;
 pub(crate) mod sanitize;
 pub(crate) mod session_export;
+pub(crate) mod session_reads;
 pub(crate) mod sessions_table_format;
 pub(crate) mod shell_completion;
 pub(crate) mod styling;

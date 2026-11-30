@@ -410,8 +410,10 @@ fn list_command(all: bool) -> DaemonCommand {
 // sessions
 // ---------------------------------------------------------------------------
 
-/// The same list RPC as `eukhe list`, rendered as the
-/// one-line-per-agent operator table (TS `runSessions`).
+/// The same list RPC as `eukhe list`, rendered as the one-line-per-agent
+/// operator table (TS `runSessions`). `--json` emits one compact jsonl
+/// row per session (identity, status, model, timestamps, branch) instead
+/// of a wrapping document.
 fn run_sessions(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     let mut all = false;
     for arg in args {
@@ -424,7 +426,16 @@ fn run_sessions(client: &mut Daemon, args: &[String], json: bool) -> Result<()> 
     let response = client.request(list_command(all))?;
     let data = require_success(response)?.unwrap_or(Value::Null);
     if json {
-        print_json(&data)?;
+        let sessions = data
+            .get("sessions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| anyhow!("Daemon returned an invalid list response"))?;
+        for summary in sessions {
+            crate::json_out::print_json_line(&crate::daemon_session_list::session_jsonl_row(
+                summary,
+            ))
+            .map_err(anyhow::Error::msg)?;
+        }
         return Ok(());
     }
     let Some(sessions) = crate::daemon_session_list::validated_session_values(&data) else {

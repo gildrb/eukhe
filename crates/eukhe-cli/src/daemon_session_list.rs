@@ -2,7 +2,7 @@
 //! ids, and the fixed-column table, ported from `cli/daemon-list-format.ts`,
 //! `core/session-id.ts`, and the summary guards in `cli/daemon-command.ts`.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 12-char display id, mirroring `DISPLAY_ID_LENGTH`.
@@ -141,6 +141,47 @@ pub(crate) fn get_session_summaries(data: &Value) -> Option<Vec<SessionSummary<'
 /// `isLiveSessionSummary` as a public guard for create/rename output paths.
 pub(crate) fn live_session_summary(data: &Value) -> Option<&Value> {
     is_live_session_summary(data).then_some(data)
+}
+
+/// One session of `sessions --json` as a jsonl row: the identity, status,
+/// model, timestamps, and tree (branch) fields the list summary tracks.
+/// Fields the summary omits stay absent; the id falls back to the roster
+/// id when the row names no session id.
+pub(crate) fn session_jsonl_row(summary: &Value) -> Value {
+    let mut row = serde_json::Map::new();
+    if let Some(id) = summary
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .or_else(|| string_field(summary, "id"))
+    {
+        row.insert("id".to_owned(), Value::from(id));
+    }
+    for (key, source) in [
+        ("activeId", "activeSessionId"),
+        ("name", "sessionName"),
+        ("lifecycle", "lifecycle"),
+        ("activity", "activity"),
+        ("created", "created"),
+        ("modified", "modified"),
+        ("parentSessionPath", "parentSessionPath"),
+        ("parentSessionId", "parentSessionId"),
+    ] {
+        if let Some(text) = string_field(summary, source) {
+            row.insert(key.to_owned(), Value::from(text));
+        }
+    }
+    if let Some(model) = summary.get("model").and_then(|model| {
+        Some(json!({
+            "provider": model.get("provider")?.as_str()?,
+            "id": model.get("id")?.as_str()?,
+        }))
+    }) {
+        row.insert("model".to_owned(), model);
+    }
+    if let Some(depth) = number_field(summary, "rlmDepth") {
+        row.insert("rlmDepth".to_owned(), json!(depth as u64));
+    }
+    Value::Object(row)
 }
 
 /// The shared CLI table renderer (TS `formatTable`): every column pads to
@@ -405,6 +446,80 @@ mod tests {
             "model": { "id": "z-ai/glm-5.3", "provider": "local-inference" },
             "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
         })
+    }
+
+    /// The saved-session shape of the same summary: the branch fields the
+    /// scan rows carry and a creation stamp.
+    fn saved_summary() -> Value {
+        let mut saved = summary();
+        saved["rlmDepth"] = json!(2);
+        saved["parentSessionPath"] = json!("/tmp/pa-golden/parent.jsonl");
+        saved["parentSessionId"] = json!("01a0ab7c-0239-74b8-97ba-000000000001");
+        saved["created"] = json!("2026-09-16T18:00:00.000Z");
+        saved
+    }
+
+    #[test]
+    fn sessions_jsonl_row_carries_identity_status_model_timestamps_branch() {
+        let row = session_jsonl_row(&saved_summary());
+        assert_eq!(row["id"], "01a0ab7c-0239-74b8-97ba-5db0e6ff35ae");
+        assert_eq!(row["activeId"], "b72ad7009b11");
+        assert_eq!(row["name"], "research");
+        assert_eq!(row["lifecycle"], "resident");
+        assert_eq!(row["activity"], "idle");
+        assert_eq!(row["model"]["provider"], "local-inference");
+        assert_eq!(row["model"]["id"], "z-ai/glm-5.3");
+        assert_eq!(row["created"], "2026-09-16T18:00:00.000Z");
+        assert_eq!(row["modified"], "2026-09-16T18:30:26.272Z");
+        assert_eq!(row["rlmDepth"], 2);
+        assert_eq!(row["parentSessionPath"], "/tmp/pa-golden/parent.jsonl");
+        assert_eq!(
+            row["parentSessionId"],
+            "01a0ab7c-0239-74b8-97ba-000000000001"
+        );
+        // The row is exactly these fields, nothing of the wire summary
+        // the table reads.
+        let mut keys: Vec<&str> = row
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "activeId",
+                "activity",
+                "created",
+                "id",
+                "lifecycle",
+                "model",
+                "modified",
+                "name",
+                "parentSessionId",
+                "parentSessionPath",
+                "rlmDepth",
+            ]
+        );
+    }
+
+    #[test]
+    fn sessions_jsonl_row_omits_absent_fields_and_falls_back_for_the_id() {
+        // The live summary carries no branch fields: they stay absent.
+        let row = session_jsonl_row(&summary());
+        assert!(row.get("rlmDepth").is_none());
+        assert!(row.get("parentSessionPath").is_none());
+        assert!(row.get("created").is_none());
+        // A row without a session id keeps the roster id.
+        let mut anonymous = summary();
+        anonymous.as_object_mut().unwrap().remove("sessionId");
+        let row = session_jsonl_row(&anonymous);
+        assert_eq!(row["id"], "b72ad7009b11");
+        // A model without both halves projects nothing.
+        let mut half = summary();
+        half["model"] = json!({ "provider": "local-inference" });
+        assert!(session_jsonl_row(&half).get("model").is_none());
     }
 
     #[test]

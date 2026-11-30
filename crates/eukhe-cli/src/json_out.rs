@@ -26,6 +26,30 @@ pub(crate) fn print_json_document<T: serde::Serialize>(value: &T) -> Result<(), 
     Ok(())
 }
 
+/// Print one compact JSON object as one stdout line: the jsonl contract.
+/// Every line parses alone, a TTY gets the same lines as a pipe, and
+/// serialization never passes silently.
+///
+/// # Errors
+///
+/// The value does not serialize (a contract bug, reported to the caller).
+pub(crate) fn print_json_line<T: serde::Serialize>(value: &T) -> Result<(), String> {
+    println!(
+        "{}",
+        serde_json::to_string(value).map_err(|error| error.to_string())?
+    );
+    Ok(())
+}
+
+/// Serialize `value` as one compact jsonl line without printing it.
+///
+/// # Errors
+///
+/// The value does not serialize (a contract bug, reported to the caller).
+pub(crate) fn json_line<T: serde::Serialize>(value: &T) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|error| error.to_string())
+}
+
 /// The single-line JSON error document a `--json` run prints on stderr
 /// when it fails: `status` (`error` or `action_required` when only a
 /// human step is missing), a stable `snake_case` `reason`, and the human

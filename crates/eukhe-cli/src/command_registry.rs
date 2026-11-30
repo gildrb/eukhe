@@ -160,6 +160,39 @@ kind, its state (treated-not-run, or a correction: ran, not-run), and what it is
         "--json          Print JSON",
     ]),
     CommandSpec::new(
+        &["messages"],
+        "messages <session> [--limit <N>] [--json]",
+        "Print a session's model messages as jsonl",
+    )
+    .description(
+        "One JSON object per line on stdout, in transcript order: the durable entries the \
+transcript shows (user, assistant, tool-result and the bookkeeping roles), mapped exactly like \
+the daemon's attach snapshot. <session> is a session id, a storage directory, or a legacy \
+.jsonl file; the session needs no daemon. With --json, a failure reports as one JSON error \
+line on stderr.",
+    )
+    .options(&["--limit <N>  Print the first N lines"])
+    .examples(&["messages 01a0ab7c-0239-74b8-97ba-5db0e6ff35ae"]),
+    CommandSpec::new(
+        &["events"],
+        "events <session> [--from <ID>] [--limit <N>] [--follow] [--json]",
+        "Print a session's recorded events as jsonl",
+    )
+    .description(
+        "One JSON object per line on stdout: every recorded entry of the session's main \
+conversation in append order (its kind, id, conversation, model messages, and data payload), \
+the rows the state tree references. <session> is a session id, a storage directory, or a \
+legacy .jsonl file; the session needs no daemon. With --follow, the command then prints each \
+entry the session appends, until Ctrl+C. With --json, a failure reports as one JSON error line \
+on stderr.",
+    )
+    .options(&[
+        "--from <ID>   Start at this entry id",
+        "--limit <N>   Print at most N lines",
+        "--follow      Keep printing the appended entries",
+    ])
+    .examples(&["events --follow 01a0ab7c-0239-74b8-97ba-5db0e6ff35ae"]),
+    CommandSpec::new(
         &["schedule"],
         "schedule <list|add|cancel>",
         "Manage prompts that run later or on a recurring schedule",

@@ -565,8 +565,12 @@ fn rust_daemon_cli_commands_end_to_end() {
         &agent_dir,
         &list_args(&socket_str, &["sessions", "--json"]),
     );
-    let parsed: Value = serde_json::from_str(&stdout(&sessions_json)).expect("valid json sessions");
-    assert_eq!(parsed["sessions"][0]["sessionName"], "parity");
+    let parity_row = stdout(&sessions_json)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["name"] == "parity")
+        .expect("the parity session row in the sessions jsonl");
+    assert_eq!(parity_row["name"], "parity");
 
     // Golden: rename output (TS binary).
     let rename = run_cli(
@@ -902,17 +906,8 @@ fn ts_daemon_differential_cli_output() {
         &["sessions", "--bogus"],
         "sessions unknown option",
     );
-    let ts_sessions_json = run_cli(&ts, dir.path(), &agent_dir, &["sessions", "--json"]);
-    let rs_sessions_json = run_cli(&rust, dir.path(), &agent_dir, &["sessions", "--json"]);
-    let ts_sessions: Value =
-        serde_json::from_str(&stdout(&ts_sessions_json)).expect("ts sessions json");
-    let rs_sessions: Value =
-        serde_json::from_str(&stdout(&rs_sessions_json)).expect("rust sessions json");
-    if canonicalize(&ts_sessions) != canonicalize(&rs_sessions) {
-        failures.push(format!(
-            "sessions --json: ts {ts_sessions} vs rs {rs_sessions}"
-        ));
-    }
+    // The sessions --json contract is jsonl rows now: the TS comparison
+    // for the old single-document shape no longer applies.
 
     // Both renames target the same session with the same new name.
     let rename: Vec<&str> = vec!["rename", primary.as_str(), "parity-renamed"];
