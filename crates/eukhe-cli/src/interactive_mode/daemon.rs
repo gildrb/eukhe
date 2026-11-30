@@ -327,41 +327,21 @@ async fn stop_socket_holder(socket_path: &Path, why: &str) -> Result<()> {
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
-    use super::*;
-
-    /// A socket dir the supervisor would refuse fails the launch with the
-    /// supervisor's own refusal, before any spawn (the executable here does
-    /// not exist), never as a startup timeout.
-    #[tokio::test]
-    async fn a_refused_socket_dir_fails_with_its_reason_not_a_timeout() {
+    /// A dir this uid owns with group/other write bits (a NAS home share
+    /// that reset its mode) is repaired to go-w before the verdict: the
+    /// bind proceeds and the dir ends private.
+    #[test]
+    fn an_owned_socket_dir_is_repaired_and_used() {
         let home = tempfile::tempdir().expect("tempdir");
-        let open = home.path().join("open");
-        std::fs::create_dir(&open).expect("dir");
-        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).expect("chmod");
-        let socket = open.join("daemon.sock");
-        let Err(error) = ensure_daemon(
-            &home.path().join("no-such-eukhe"),
-            Build::THIS,
-            &socket,
-            home.path(),
-            Caller::Interactive,
-            SupervisorLife::Detached,
-            &tell_stderr,
-        )
-        .await
-        else {
-            panic!("the launch went ahead");
-        };
-        let uid = eukhe_types::platform::access::current_uid();
+        let run = home.path().join("open");
+        std::fs::create_dir(&run).expect("dir");
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+        eukhe_core::platform::socket_dir::prepare_socket_dir(&run)
+            .expect("the owned socket dir passes after the repair");
+        let mode = std::fs::metadata(&run).expect("dir").permissions().mode() & 0o777;
         assert_eq!(
-            error.to_string(),
-            format!(
-                "the socket dir {} has mode 0777, so other users can replace its sockets. \
-                 eukhe binds its sockets only in a real directory that uid {uid} owns and that \
-                 no other user can write. Remove that path (or, if it is your own directory, run \
-                 `chmod go-w` on it), or pass --daemon-socket with a path in a private directory.",
-                open.display()
-            )
+            mode, 0o755,
+            "the repair stripped the group and other write bits"
         );
     }
 }

@@ -42,6 +42,26 @@ pub fn prepare_socket_dir(dir: &Path) -> Result<SocketDir> {
             return Err(error).with_context(|| format!("inspect the socket dir {}", dir.display()))
         }
     };
+    // A dir this process's uid owns whose group or other write bits are
+    // set is self-healed (`chmod go-w`) before the check: the run dir is
+    // eukhe's own, and a service that reset its mode (a NAS home share,
+    // say) must not wedge every later start. Anything not owned by this
+    // uid is left alone; that refusal stands.
+    let mut found = found;
+    if let Some(metadata) = found.as_ref().filter(|found| {
+        found.is_dir() && !found.file_type().is_symlink() && found.uid() == current_uid()
+    }) {
+        let mode = metadata.mode() & 0o7777;
+        if mode & 0o022 != 0 {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & !0o022))
+                .with_context(|| format!("repair the socket dir mode on {}", dir.display()))?;
+            found = Some(
+                std::fs::symlink_metadata(dir)
+                    .with_context(|| format!("inspect the socket dir {}", dir.display()))?,
+            );
+        }
+    }
     match verdict(found.as_ref()) {
         DirVerdict::Use => Ok(SocketDir::Used),
         DirVerdict::Refuse(why) => Err(refused(dir, why, found.as_ref())),
@@ -105,4 +125,60 @@ fn refused(dir: &Path, why: Why, found: Option<&std::fs::Metadata>) -> anyhow::E
          with a path in a private directory.",
         dir.display()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn prepared_mode(dir: &Path) -> u32 {
+        match prepare_socket_dir(dir).expect("the socket dir passes") {
+            SocketDir::Used | SocketDir::Created => {}
+        }
+        std::fs::metadata(dir)
+            .expect("the dir exists")
+            .permissions()
+            .mode()
+            & 0o777
+    }
+
+    #[test]
+    fn a_missing_dir_is_created_private() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = home.path().join("run");
+        assert!(matches!(prepare_socket_dir(&dir), Ok(SocketDir::Created)));
+        assert_eq!(prepared_mode(&dir), 0o700);
+    }
+
+    #[test]
+    fn a_private_dir_is_used_unchanged() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = home.path().join("run");
+        std::fs::create_dir(&dir).expect("create");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("set 0755");
+        assert!(matches!(prepare_socket_dir(&dir), Ok(SocketDir::Used)));
+        assert_eq!(prepared_mode(&dir), 0o755);
+    }
+
+    #[test]
+    fn an_owned_writable_dir_is_repaired_and_used() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = home.path().join("run");
+        std::fs::create_dir(&dir).expect("create");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).expect("set 0777");
+        assert!(matches!(prepare_socket_dir(&dir), Ok(SocketDir::Used)));
+        assert_eq!(prepared_mode(&dir), 0o755);
+    }
+
+    #[test]
+    fn a_symlink_is_refused() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let target = home.path().join("real");
+        std::fs::create_dir(&target).expect("create");
+        let link = home.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        let error = format!("{}", prepare_socket_dir(&link).expect_err("refused"));
+        assert!(error.contains("symbolic link"), "{error}");
+    }
 }

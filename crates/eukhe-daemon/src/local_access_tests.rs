@@ -41,7 +41,16 @@ fn the_socket_dir_check_reads_the_dir_it_judges() {
         ),
         (SocketDir::Created, 0o700, SocketDir::Used)
     );
-    assert!(refusal(&writable).contains("has mode 0720"));
+    // A dir this uid owns with a group write bit is repaired (`chmod
+    // go-w`) and used, not refused: the run dir is eukhe's own (a NAS
+    // home share may have reset its mode). What eukhe does not own is
+    // still refused.
+    assert!(prepare_socket_dir(&writable).is_ok());
+    assert_eq!(
+        std::fs::metadata(&writable).unwrap().mode() & 0o777,
+        0o700,
+        "the repair stripped the group write bit"
+    );
     assert!(refusal(&link).contains("is a symbolic link"));
     assert!(refusal(&file).contains("is not a directory"));
     // `/` is root's: a dir another uid owns (unless the tests run as root).
@@ -64,10 +73,15 @@ fn a_group_readable_socket_dir_is_used_and_a_group_writable_one_refused() {
     let readable = dir("readable", 0o750);
     let writable = dir("writable", 0o770);
     assert!(crate::platform::check_daemon_socket_dir(&readable).is_ok());
-    assert!(crate::platform::check_daemon_socket_dir(&writable)
-        .unwrap_err()
-        .to_string()
-        .contains("has mode 0770"));
+    // A group-writable dir this uid owns is repaired (`chmod go-w`) and
+    // used: the socket ends safe, and the group read/search stays.
+    assert!(crate::platform::check_daemon_socket_dir(&writable).is_ok());
+    let dir_mode = std::fs::metadata(writable.parent().expect("the dir"))
+        .expect("the dir")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(dir_mode, 0o750, "the repair stripped the group write bit");
 }
 
 /// The cwd check on real paths: none, an empty one, a missing path, a
