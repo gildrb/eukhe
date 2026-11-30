@@ -241,6 +241,29 @@ pub fn create_heartbeat_prompt_message(
     }
 }
 
+/// The job-settled notice's output preview bounds: a settled job's
+/// transcript renders its first lines (the script's head) and its last
+/// lines (where the outcome lives), never the whole wall.
+const JOB_OUTPUT_PREVIEW_LINES: usize = 12;
+const JOB_OUTPUT_PREVIEW_BYTES: usize = 1200;
+
+/// The bounded transcript of a settled job: the first two lines and the
+/// last eight, with one marker between; unchanged when it already fits.
+#[must_use]
+fn preview_job_output(output: &str) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    if lines.len() <= JOB_OUTPUT_PREVIEW_LINES && output.len() <= JOB_OUTPUT_PREVIEW_BYTES {
+        return output.to_owned();
+    }
+    let earlier = lines.len().saturating_sub(8).saturating_sub(2);
+    let head = lines[..2].join("\n");
+    let tail = lines[lines.len().saturating_sub(8)..].join("\n");
+    format!(
+        "{head}\n... (+{earlier} earlier lines, {} bytes total)\n{tail}",
+        output.len()
+    )
+}
+
 /// The row a settled job admits as the woken turn's injected prompt (the
 /// daemon's one job-settled wake; ADR 0010):
 /// - a background kernel `bash()` command (TS
@@ -291,11 +314,22 @@ pub fn create_job_settled_message(
             job,
             status,
             output,
-        } => (
-            JOB_SETTLED_CUSTOM_TYPE,
-            report.render(output),
-            serde_json::json!({ "job": job.as_str(), "status": status.label() }),
-        ),
+        } => {
+            let lines = output.lines().count();
+            let bytes = output.len();
+            let truncated = lines > JOB_OUTPUT_PREVIEW_LINES || bytes > JOB_OUTPUT_PREVIEW_BYTES;
+            (
+                JOB_SETTLED_CUSTOM_TYPE,
+                report.render(&preview_job_output(output)),
+                serde_json::json!({
+                    "job": job.as_str(),
+                    "status": status.label(),
+                    "outputBytes": bytes,
+                    "outputLines": lines,
+                    "outputTruncated": truncated,
+                }),
+            )
+        }
     };
     eukhe_types::session::CustomMessage {
         custom_type: custom_type.to_string(),
@@ -737,7 +771,45 @@ mod tests {
         );
         assert_eq!(
             message.details,
-            Some(serde_json::json!({ "job": "cell-1", "status": "ok" }))
+            Some(serde_json::json!({
+                "job": "cell-1",
+                "status": "ok",
+                "outputBytes": 8,
+                "outputLines": 2,
+                "outputTruncated": false,
+            }))
+        );
+    }
+
+    #[test]
+    fn a_long_settled_output_is_previewed_not_dumped() {
+        let settled = JobSettled::Cell {
+            job: eukhe_types::job::JobId::new("cell-2").expect("id"),
+            status: eukhe_types::job::CellStatus::Ok,
+            output: (0..40)
+                .map(|turn| format!("turn {turn} output line"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        let message = create_job_settled_message(&settled, 4_000);
+        let text = match &message.content {
+            UserContent::Text(text) => text.clone(),
+            UserContent::Blocks(_) => panic!("text content"),
+        };
+        assert!(text.starts_with("[job-settled job:cell-2 status:ok]"));
+        assert!(text.contains("turn 0 output line"), "the head is kept");
+        assert!(text.contains("turn 39 output line"), "the tail is kept");
+        assert!(
+            !text.contains("turn 20 output line"),
+            "the middle is elided"
+        );
+        assert!(text.contains("earlier lines"));
+        assert_eq!(
+            message
+                .details
+                .as_ref()
+                .and_then(|details| details["outputTruncated"].as_bool()),
+            Some(true)
         );
     }
 
