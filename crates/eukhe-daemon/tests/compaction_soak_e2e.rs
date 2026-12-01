@@ -396,20 +396,24 @@ fn compaction_soak_300_turns() {
     assert!(outcome_rows.is_empty(), "failure rows: {outcome_rows:#?}");
     // A race's lost compaction discloses on the wire only: its summary
     // went stale behind a later compaction's ("Already compacted", or the
-    // bare end when the stale settlement itself was lost to a snapshot),
-    // and it commits no entry. Every end that carried a summary commits
-    // one.
+    // bare end when the stale settlement itself was lost to a snapshot).
+    // Every end that carried a summary commits one entry; a lost end MAY
+    // also have committed one (its summary landed in the record before its
+    // settlement was lost), so the entries count is bounded, not equal:
+    // every placed end has its entry, and an entry only exists for a
+    // compaction that ran.
     let total = ends.len();
     let placed = ends
         .iter()
         .filter(|end| end.get("result").is_some_and(|result| !result.is_null()))
         .count();
     let lost = total - placed;
-    assert_eq!(
-        compactions.len(),
-        placed,
-        "every compaction_end that placed a summary committed one entry \
-         ({lost} of {total} lost a race): {reasons:?}"
+    assert!(
+        (placed..=total).contains(&compactions.len()),
+        "compaction entries ({}) must cover every placed end ({placed}) \
+         and never exceed the compactions that ran ({total}) \
+         ({lost} of {total} lost a race): {reasons:?}",
+        compactions.len()
     );
     assert!(
         compactions.len() > 20,
