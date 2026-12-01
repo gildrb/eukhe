@@ -247,6 +247,26 @@ pub fn create_heartbeat_prompt_message(
 const JOB_OUTPUT_PREVIEW_LINES: usize = 12;
 const JOB_OUTPUT_PREVIEW_BYTES: usize = 1200;
 
+/// The head line a settled command renders: its first non-empty line,
+/// capped, plus a more-lines count; the ledger (`details.command`) keeps
+/// the whole script. Mirrors the effects report's excerpt.
+#[must_use]
+fn preview_command(command: &str) -> String {
+    const CAP: usize = 100;
+    let mut lines = command.lines().map(str::trim);
+    let head = lines.find(|line| !line.is_empty()).unwrap_or_default();
+    let mut more = lines.count();
+    let mut excerpt = head.to_owned();
+    if head.chars().count() > CAP {
+        excerpt = head.chars().take(CAP).collect();
+        more += 1;
+    }
+    match more {
+        0 => excerpt,
+        n => format!("{excerpt} ... (+{n} more lines)"),
+    }
+}
+
 /// The bounded transcript of a settled job: the first two lines and the
 /// last eight, with one marker between; unchanged when it already fits.
 #[must_use]
@@ -290,7 +310,6 @@ pub fn create_job_settled_message(
             stopped_by,
         } => {
             // TS `JSON.stringify(details.command)`: the quoted, escaped command.
-            let encoded_command = serde_json::to_string(command).unwrap_or_default();
             let mut details = serde_json::json!({
                 "pid": pid,
                 "command": command,
@@ -299,9 +318,12 @@ pub fn create_job_settled_message(
             if let Some(stopper) = stopped_by {
                 details["stoppedBy"] = serde_json::Value::from(stopper.label());
             }
+            // The row is one line even for a script: the quoted excerpt.
+            // The ledger (details.command) keeps the whole script.
+            let excerpt = serde_json::to_string(&preview_command(command)).unwrap_or_default();
             (
                 ASYNC_BASH_COMPLETION_CUSTOM_TYPE,
-                report.render(&format!("Command: {encoded_command}")),
+                report.render(&format!("Command: {excerpt}")),
                 details,
             )
         }
@@ -753,6 +775,35 @@ mod tests {
                     "stoppedBy": "agent",
                 })),
             )
+        );
+    }
+
+    #[test]
+    fn a_settled_bash_row_previews_a_long_command() {
+        let settled = JobSettled::Bash {
+            pid: 99,
+            command: "echo hi\necho there\necho again\necho more".to_owned(),
+            exit_code: 0,
+            stopped_by: None,
+        };
+        let message = create_job_settled_message(&settled, 3_000);
+        assert_eq!(
+            message.content,
+            UserContent::Text(
+                "[bash-done pid:99 exit:0]\n\nResume your work using the result below.\n\nCommand: \"echo hi ... (+3 more lines)\""
+                    .to_string()
+            )
+        );
+        // The ledger keeps the whole script for undo, /effects and checks.
+        assert_eq!(
+            message
+                .details
+                .as_ref()
+                .and_then(|d| d.get("command"))
+                .cloned(),
+            Some(serde_json::json!(
+                "echo hi\necho there\necho again\necho more"
+            ))
         );
     }
 
