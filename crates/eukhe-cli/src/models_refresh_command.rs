@@ -8,6 +8,7 @@ use std::io::IsTerminal;
 use std::time::SystemTime;
 
 use eukhe_core::models::refresh::{local_clock, refresh_models, report_lines, ProviderSelection};
+use eukhe_types::models_refresh::RefreshOutcome;
 
 /// How the command prints its report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,27 +101,78 @@ pub fn run_models_refresh_command(args: &[String]) -> i32 {
             return 1;
         }
     };
-    match command.output {
-        Output::Json => match crate::json_out::print_json_document(&refreshed.report) {
-            Ok(()) => 0,
-            Err(error) => {
-                eprintln!("Error: {error}");
-                1
-            }
-        },
+    // A partial failure is a failed command: the report still prints (the
+    // document and the lines carry each provider's outcome), and the exit
+    // says so, like `usage` does. `Skipped` is a no-op, not a failure.
+    let failed = any_provider_failed(&refreshed.report);
+    let printed = match command.output {
+        Output::Json => crate::json_out::print_json_document(&refreshed.report),
         Output::Lines => {
             let clock = local_clock(&refreshed.report.refreshed_at);
             for line in report_lines(&refreshed.report, &clock) {
                 println!("{line}");
             }
-            0
+            Ok(())
         }
+    };
+    if let Err(error) = printed {
+        eprintln!("Error: {error}");
+        return 1;
     }
+    i32::from(failed)
+}
+
+/// Whether any provider's listing request failed: the command's exit is
+/// nonzero when it did, whatever the format printed.
+#[must_use]
+fn any_provider_failed(report: &eukhe_types::models_refresh::ModelsRefreshReport) -> bool {
+    report
+        .providers
+        .iter()
+        .any(|provider| matches!(provider.outcome, RefreshOutcome::Failed { .. }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eukhe_types::models_refresh::{AddedModel, ProviderRefresh, SkipReason};
+
+    #[test]
+    fn a_failed_provider_listing_fails_the_command() {
+        let report = eukhe_types::models_refresh::ModelsRefreshReport {
+            refreshed_at: "2026-01-01T00:00:00Z".to_owned(),
+            providers: vec![
+                ProviderRefresh {
+                    provider: "anthropic".to_owned(),
+                    outcome: RefreshOutcome::Refreshed {
+                        added: Vec::<AddedModel>::new(),
+                        known: 3,
+                    },
+                },
+                ProviderRefresh {
+                    provider: "openai".to_owned(),
+                    outcome: RefreshOutcome::Failed {
+                        error: "connection refused".to_owned(),
+                    },
+                },
+            ],
+        };
+        assert!(any_provider_failed(&report));
+    }
+
+    #[test]
+    fn skips_are_not_failures() {
+        let report = eukhe_types::models_refresh::ModelsRefreshReport {
+            refreshed_at: "2026-01-01T00:00:00Z".to_owned(),
+            providers: vec![ProviderRefresh {
+                provider: "faux".to_owned(),
+                outcome: RefreshOutcome::Skipped {
+                    reason: SkipReason::NoListingEndpoint,
+                },
+            }],
+        };
+        assert!(!any_provider_failed(&report));
+    }
 
     fn arg(words: &[&str]) -> Vec<String> {
         words.iter().map(ToString::to_string).collect()
