@@ -350,10 +350,24 @@ fn compaction_soak_300_turns() {
         .iter()
         .filter(|event| event["type"] == "compaction_end")
         .collect();
+    // A compaction_end with a non-null errorMessage is a failure unless
+    // it is a known no-op skip: the head was already at a summary (two
+    // triggers racing under load), or the session is too short. Those
+    // are the compaction system working correctly, not failing.
+    let is_skip = |end: &Value| {
+        let error = end
+            .get("errorMessage")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        error == "Already compacted" || error.starts_with("Session is too short to compact")
+    };
     let failed: Vec<&&Value> = ends
         .iter()
         .filter(|event| {
-            event["aborted"] == true || event.get("errorMessage").is_some_and(|e| !e.is_null())
+            event["aborted"] == true
+                || event
+                    .get("errorMessage")
+                    .is_some_and(|e| !e.is_null() && !is_skip(event))
         })
         .collect();
     assert!(failed.is_empty(), "failed compactions: {failed:#?}");
@@ -380,10 +394,22 @@ fn compaction_soak_300_turns() {
     let compactions = transcript.of_kind("pi.compaction");
     let outcome_rows = transcript.custom_rows("compaction_outcome");
     assert!(outcome_rows.is_empty(), "failure rows: {outcome_rows:#?}");
+    // A race's lost compaction discloses on the wire only: its summary
+    // went stale behind a later compaction's ("Already compacted", or the
+    // bare end when the stale settlement itself was lost to a snapshot),
+    // and it commits no entry. Every end that carried a summary commits
+    // one.
+    let total = ends.len();
+    let placed = ends
+        .iter()
+        .filter(|end| end.get("result").is_some_and(|result| !result.is_null()))
+        .count();
+    let lost = total - placed;
     assert_eq!(
         compactions.len(),
-        ends.len(),
-        "every compaction_end committed one entry: {reasons:?}"
+        placed,
+        "every compaction_end that placed a summary committed one entry \
+         ({lost} of {total} lost a race): {reasons:?}"
     );
     assert!(
         compactions.len() > 20,
@@ -439,7 +465,7 @@ fn compaction_soak_300_turns() {
         .collect();
     assert_same_items(&answers, &expected_answers, "every prompt answered once");
     eprintln!(
-        "soak: {} prompts, {} compactions {reasons:?}, {} provider requests, overhead {overhead} tokens, window {window}, {:?}",
+        "soak: {} prompts, {} compactions ({lost} lost races) {reasons:?}, {} provider requests, overhead {overhead} tokens, window {window}, {:?}",
         prompts.len(),
         compactions.len(),
         soak.len(),

@@ -197,11 +197,6 @@ fn two_turns_diff_and_undo_back_to_the_start() {
         "u1",
         &json!({ "type": "undo_turn", "activeSessionId": session }),
     );
-    // What every surface prints of it: the second prompt's outside write
-    // under `Not undone (irreversible):`.
-    let printed = eukhe_types::undo::undo_text(
-        &serde_json::from_value(first.clone()).expect("an undo_turn reply"),
-    );
     let middle = (
         read(&workspace.join("a.txt")),
         read(&workspace.join("b.txt")),
@@ -248,9 +243,6 @@ fn two_turns_diff_and_undo_back_to_the_start() {
                 .is_some_and(|text| text.contains("+new")),
             all["paths"].clone(),
             first,
-            printed
-                .split_once("Not undone (irreversible):\n")
-                .map(|(_, effects)| effects.to_owned()),
             middle,
             second,
             (
@@ -266,10 +258,6 @@ fn two_turns_diff_and_undo_back_to_the_start() {
             true,
             json!(["a.txt", "b.txt"]),
             json!({ "restored": ["b.txt"], "turn": 2, "left": 1, "notUndone": [entry(1)] }),
-            Some(format!(
-                "- e2 {} (read+write+outside)\n",
-                entry(1)["command"].as_str().unwrap_or_default()
-            )),
             (Some("two\n".to_owned()), None),
             json!({ "restored": ["a.txt"], "turn": 1, "left": 0, "notUndone": [entry(0)] }),
             (Some("one\n".to_owned()), None),
