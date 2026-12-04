@@ -59,8 +59,8 @@ const CHILD_ROOT_ENV: &str = "EUKHE_IRREVERSIBLE_PTY_CHILD_ROOT";
 /// The model's one step: commit an edit, then push it.
 const STEP: &str = "echo two >> notes.txt && git -c user.name=t -c user.email=t@e commit -qam two && git push -q origin main";
 
-/// The end-of-run message's first line.
-const REPORT: &str = "Irreversible effects ran this run:";
+/// The end-of-run notice row (the ledger keeps the per-effect lines).
+const REPORT: &str = "1 irreversible effect ran this run";
 
 /// `/effects`' first line.
 const LEDGER: &str = "Irreversible effects ran in this session:";
@@ -205,17 +205,18 @@ fn an_irreversible_step_runs_unasked_and_the_tui_reports_lists_and_names_it() {
     );
 
     // On the rendered screen and its scrollback (redraws land on the same
-    // cells): the end-of-run message once, from the first run only, with
-    // exactly that run's line; the ledger and the second undo name the same
-    // effect.
+    // cells): the end-of-run notice once, from the first run only; the
+    // ledger and the second undo name the push itself.
     let lines = tty.lines();
     assert_eq!(
-        [REPORT, LEDGER, NOT_UNDONE].map(|header| headed(&lines, header)),
-        [
-            vec![PUSH_LINE.to_owned()],
-            vec![PUSH_LINE.to_owned()],
-            vec![PUSH_LINE.to_owned()],
-        ],
+        lines.iter().filter(|line| line.contains(REPORT)).count(),
+        1,
+        "rendered:\n{}",
+        lines.join("\n")
+    );
+    assert_eq!(
+        [LEDGER, NOT_UNDONE].map(|header| headed(&lines, header)),
+        [vec![PUSH_LINE.to_owned()], vec![PUSH_LINE.to_owned()],],
         "rendered:\n{}",
         lines.join("\n")
     );
@@ -339,6 +340,7 @@ fn child_options(root: &Path) -> InteractiveOptions {
         initial_message: None,
         show_images: true,
         screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+        layout: eukhe_tui::studio::Layout::Terminal,
         theme: "eukhe".to_string(),
         code_block_indent: "  ".to_string(),
         tree_filter_mode: String::new(),

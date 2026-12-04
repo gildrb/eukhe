@@ -182,6 +182,9 @@ pub struct InteractiveOptions {
     /// Inline or fullscreen (`terminal.fullscreen`), resolved by the
     /// composition root; `/settings` can switch it while the chat runs.
     pub screen_mode: crate::screen_mode::ScreenMode,
+    /// The chat's layout: the studio layout (`--rex`) mounts fullscreen
+    /// whatever `terminal.fullscreen` says.
+    pub layout: crate::studio::Layout,
     pub theme: String,
     /// The chat markdown fenced-code indent, resolved by the composition
     /// root from `markdown.codeBlockIndent` (TS `getCodeBlockIndent`;
@@ -267,6 +270,7 @@ impl std::fmt::Debug for InteractiveOptions {
             .field("initial_message", &self.initial_message)
             .field("theme", &self.theme)
             .field("screen_mode", &self.screen_mode)
+            .field("layout", &self.layout)
             .field("code_block_indent", &self.code_block_indent)
             .field("version", &self.version)
             .field("client_auth", &self.client_auth)

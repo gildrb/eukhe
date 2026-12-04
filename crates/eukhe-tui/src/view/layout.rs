@@ -114,10 +114,15 @@ impl AgentView {
         out
     }
 
-    /// The brand splash rows: none under `quietStartup` or while the chat
-    /// opened straight into content.
+    /// The brand splash rows: none under `quietStartup`, while the chat
+    /// opened straight into content, or in the studio layout (its title
+    /// bar names the session).
     pub(super) fn splash_rows(&self, width: usize) -> Vec<Line> {
-        if self.splash_suppressed || self.quiet_startup {
+        let shown = match self.layout {
+            crate::studio::Layout::Terminal => !self.splash_suppressed && !self.quiet_startup,
+            crate::studio::Layout::Studio => false,
+        };
+        if !shown {
             return Vec::new();
         }
         render_splash(&self.chrome, &self.theme, width)

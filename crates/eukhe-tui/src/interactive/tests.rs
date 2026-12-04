@@ -156,6 +156,7 @@ fn options(selection: ModelSelection) -> InteractiveOptions {
         initial_message: None,
         show_images: true,
         screen_mode: crate::screen_mode::ScreenMode::Inline,
+        layout: crate::studio::Layout::Terminal,
         theme: "forge".to_string(),
         code_block_indent: "  ".to_string(),
         tree_filter_mode: String::new(),

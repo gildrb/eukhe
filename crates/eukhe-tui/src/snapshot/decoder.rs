@@ -10,7 +10,7 @@ use eukhe_types::daemon::{
     BashRun, CompactionReason, CompactionResult, ErrorSeverity, Failover, MemoryUpdate,
     SessionActionSnapshot, SessionEvent, StreamUpdate, ToolOutput, TurnAnswer,
 };
-use eukhe_types::effects::{run_report_text, RunReport, UnknownEffect};
+use eukhe_types::effects::{run_notice_text, UnknownEffect};
 use eukhe_types::loop_mode::LoopStatus;
 use eukhe_types::session::{AgentMessage, CompactionSummaryMessage};
 
@@ -373,7 +373,7 @@ pub fn event_to_update(event: SessionEvent) -> TurnUpdate {
             TurnUpdate::QueueUpdated(queued_messages(&actions))
         }
         SessionEvent::UnknownEffectsUpdate { effects } => TurnUpdate::UnknownEffectsUpdate(effects),
-        SessionEvent::RunReport { ran, unknown } => run_report_text(&RunReport { ran, unknown })
+        SessionEvent::RunReport { ran, unknown } => run_notice_text(ran.len(), unknown.len())
             .map_or(TurnUpdate::StatusUpdate, TurnUpdate::RunReport),
         SessionEvent::LoopUpdate { r#loop } => TurnUpdate::LoopUpdate(r#loop),
         SessionEvent::BudgetUpdate { budget } => TurnUpdate::BudgetUpdate(budget.map(Box::new)),

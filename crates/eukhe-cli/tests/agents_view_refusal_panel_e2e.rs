@@ -136,6 +136,7 @@ async fn the_refused_open_renders_both_ways_out_as_the_notice_panel() {
         initial_message: None,
         show_images: true,
         screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+        layout: eukhe_tui::studio::Layout::Terminal,
         theme: "forge".to_string(),
         code_block_indent: "  ".to_string(),
         tree_filter_mode: String::new(),

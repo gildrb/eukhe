@@ -596,6 +596,12 @@ fn build_tui_options(
         initial_message: options.initial_message.clone(),
         show_images,
         screen_mode,
+        layout: if options.rex {
+            eukhe_tui::studio::Layout::Studio
+        } else {
+            eukhe_tui::studio::Layout::Terminal
+        },
+        // TS startup reads the settings theme (`getTheme() || "eukhe"`).
         // An unset theme setting is the empty name: the default theme.
         theme: settings.get_theme().unwrap_or_default(),
         // The client-settings seam the interactive commands persist

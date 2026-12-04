@@ -630,8 +630,9 @@ fn decodes_the_user_bash_event_triple() {
     );
 }
 
-/// A root run's `run_report` becomes the end-of-run message's text (the
-/// words every surface shows); a report with nothing in it shows nothing.
+/// A root run's `run_report` becomes the end-of-run notice row (the
+/// counts; `/effects` lists the lines); a report with nothing in it shows
+/// nothing.
 #[test]
 fn decodes_run_report_as_the_end_of_run_message() {
     let ran = json!([{
@@ -650,7 +651,7 @@ fn decodes_run_report_as_the_end_of_run_message() {
         ],
         [
             TurnUpdate::RunReport(
-                "Irreversible effects ran this run:\n- e1 git push origin main (net)".to_string()
+                "1 irreversible effect ran this run - /effects lists it".to_string()
             ),
             TurnUpdate::StatusUpdate,
         ]

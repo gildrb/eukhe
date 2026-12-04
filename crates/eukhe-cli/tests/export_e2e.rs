@@ -155,6 +155,7 @@ async fn tui_export_surface() {
         session: eukhe_tui::interactive::SessionSelection::Attach(session_id.clone()),
         show_images: false,
         screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+        layout: eukhe_tui::studio::Layout::Terminal,
         initial_message: None,
         theme: "forge".to_string(),
         code_block_indent: "  ".to_string(),

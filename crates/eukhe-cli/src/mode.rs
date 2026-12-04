@@ -165,6 +165,7 @@ pub struct SessionOptions {
 /// Everything the CLI hands to the runtime, mirroring what `main.ts` computes
 /// before entering the mode runners.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // the TS run-options surface mirrored verbatim
 pub struct RunOptions {
     pub app_mode: AppMode,
     pub config: RuntimeConfig,
@@ -181,6 +182,8 @@ pub struct RunOptions {
     pub initial_images: Vec<eukhe_types::pi_ai::ImageContent>,
     pub verbose: bool,
     pub offline: bool,
+    /// `--rex`: the chat mounts in the studio layout.
+    pub rex: bool,
     pub agents_view_requested: bool,
     pub attach_agent: Option<String>,
 }

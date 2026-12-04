@@ -464,6 +464,38 @@ pub fn run_report_text(report: &RunReport) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// The one notice row a transcript shows for `report` (the terminal UI):
+/// the counts and where the full ledger lists them. `None` when nothing
+/// ran; the line-per-effect text stays in [`run_report_text`].
+#[must_use]
+pub fn run_notice_text(ran: usize, unknown: usize) -> Option<String> {
+    fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
+        if n == 1 {
+            one
+        } else {
+            many
+        }
+    }
+    match (ran, unknown) {
+        (0, 0) => None,
+        (ran, 0) => Some(format!(
+            "{ran} irreversible {} ran this run{}",
+            plural(ran, "effect", "effects"),
+            plural(ran, " - /effects lists it", " - /effects lists them")
+        )),
+        (0, unknown) => Some(format!(
+            "{unknown} {} unknown after a crash, treated as not run{}",
+            plural(unknown, "step", "steps"),
+            plural(unknown, " - /effects lists it", " - /effects lists them")
+        )),
+        (ran, unknown) => Some(format!(
+            "{ran} irreversible {} and {unknown} unknown {} ran this run - /effects lists them",
+            plural(ran, "effect", "effects"),
+            plural(unknown, "step", "steps")
+        )),
+    }
+}
+
 /// The whole ledger for people (`/effects`, `eukhe effects`, spec I7): one
 /// [`RanEffect::report_line`] per effect, by id.
 #[must_use]
@@ -735,6 +767,34 @@ mod tests {
                     "Irreversible effects ran this run:\n- e1 git push (net)\nUnknown after a \
                      crash, treated as not run:\n- background job: cargo build (cut by a crash; \
                      not safe to repeat)"
+                        .to_owned()
+                ),
+            ]
+        );
+    }
+    /// The notice row: the counts, singular and plural; nothing for an
+    /// empty report.
+    #[test]
+    fn the_run_notice_counts() {
+        assert_eq!(
+            [
+                run_notice_text(0, 0),
+                run_notice_text(1, 0),
+                run_notice_text(2, 0),
+                run_notice_text(0, 1),
+                run_notice_text(2, 3),
+            ],
+            [
+                None,
+                Some("1 irreversible effect ran this run - /effects lists it".to_owned()),
+                Some("2 irreversible effects ran this run - /effects lists them".to_owned()),
+                Some(
+                    "1 step unknown after a crash, treated as not run - /effects lists it"
+                        .to_owned()
+                ),
+                Some(
+                    "2 irreversible effects and 3 unknown steps ran this run - /effects lists \
+                     them"
                         .to_owned()
                 ),
             ]

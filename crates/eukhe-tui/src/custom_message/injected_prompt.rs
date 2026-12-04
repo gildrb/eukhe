@@ -201,6 +201,7 @@ pub(crate) fn injected_prompt_row(
         | CustomType::RlmChildFailure
         | CustomType::RlmChildTerminalNotice
         | CustomType::AsyncBashCompletion
+        | CustomType::JobSettled
         | CustomType::CompactionOutcome
         | CustomType::RefinementOutcome
         | CustomType::ProviderRetryOutcome

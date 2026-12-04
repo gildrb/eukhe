@@ -406,6 +406,7 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
         list_models: parsed.list_models,
         verbose: parsed.verbose,
         offline: parsed.offline,
+        rex: parsed.rex,
         agents_view_requested: public_command.explicit_agents_view,
         attach_agent: public_command.attach_agent,
     };

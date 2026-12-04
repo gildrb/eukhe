@@ -55,7 +55,7 @@ pub const PROMPT_RUN_FLAGS: [&str; 6] = [
 ];
 
 /// parseArgs-known long flags that take no separate value.
-const GLOBAL_BOOLEAN_FLAGS: [&str; 12] = [
+const GLOBAL_BOOLEAN_FLAGS: [&str; 13] = [
     "--help",
     "--version",
     "--continue",
@@ -68,6 +68,7 @@ const GLOBAL_BOOLEAN_FLAGS: [&str; 12] = [
     "--autonomous",
     "--verbose",
     "--offline",
+    "--rex",
 ];
 
 /// True when parseArgs consumes the token after `args[index]` as part of the

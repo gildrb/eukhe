@@ -174,6 +174,7 @@ fn headless_options(socket: &Path, dir: &Path) -> eukhe_tui::interactive::Intera
         session: eukhe_tui::interactive::SessionSelection::New,
         show_images: true,
         screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+        layout: eukhe_tui::studio::Layout::Terminal,
         client_settings: None,
         initial_message: None,
         theme: "forge".to_string(),

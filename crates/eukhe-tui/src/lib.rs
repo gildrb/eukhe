@@ -121,6 +121,7 @@ pub mod side_question;
 pub mod snapshot;
 mod soft_wrap;
 pub mod status_line;
+pub mod studio;
 pub mod style;
 pub mod subagents;
 mod suspend;

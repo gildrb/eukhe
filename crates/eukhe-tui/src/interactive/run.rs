@@ -306,7 +306,11 @@ async fn run_interactive_surface(
     // The `terminal.showImages` setting rides the startup options (TS
     // `getShowImages`), resolved by the composition root.
     view.show_images = options.show_images;
-    view.screen_mode = options.screen_mode;
+    view.layout = options.layout;
+    view.screen_mode = match options.layout {
+        crate::studio::Layout::Terminal => options.screen_mode,
+        crate::studio::Layout::Studio => crate::screen_mode::ScreenMode::Fullscreen,
+    };
     if let Some(settings) = &options.client_settings {
         // TS constructs the chat TUI with the live `showHardwareCursor`
         // value (interactive-mode.ts `new TUI(..., getShowHardwareCursor())`);

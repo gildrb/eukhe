@@ -161,7 +161,7 @@ impl Backend {
 
     /// Stop one handle: closing its descriptor drops the registration. No
     /// event is read for the handle afterwards.
-    pub(super) fn remove(&mut self, handle: HandleId) {
+    pub(super) fn remove(&self, handle: HandleId) {
         let Some(instance) = &self.instance else {
             return;
         };

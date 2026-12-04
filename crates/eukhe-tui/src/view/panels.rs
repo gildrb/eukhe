@@ -28,17 +28,48 @@ impl AgentView {
             &browse_key,
             width,
         ));
-        lines.extend(self.render_autocomplete_overlay(width));
+        // The autocomplete overlay anchors on the editor; in the studio
+        // layout it renders at the composer's inner width, one panel pad
+        // column in.
+        let overlay_width = match self.layout {
+            crate::studio::Layout::Terminal => width,
+            crate::studio::Layout::Studio => crate::studio::composer_inner(width),
+        };
+        let mut overlay = self.render_autocomplete_overlay(overlay_width);
+        if self.layout == crate::studio::Layout::Studio {
+            for row in &mut overlay {
+                row.insert(0, Span::raw(" ".to_string()));
+            }
+        }
+        lines.extend(overlay);
         let editor_row = lines.len();
-        let (editor_rows, cursor) = self.render_editor_surface(width);
-        self.dock_cursor = cursor.map(|(row, col)| (editor_row + row, col));
-        lines.extend(editor_rows);
-        lines.push(crate::status_line::render_status_line(
-            &self.chrome,
-            self.detail,
-            &self.theme,
-            width,
-        ));
+        match self.layout {
+            crate::studio::Layout::Terminal => {
+                let (editor_rows, cursor) = self.render_editor_surface(width);
+                self.dock_cursor = cursor.map(|(row, col)| (editor_row + row, col));
+                lines.extend(editor_rows);
+                lines.push(crate::status_line::render_status_line(
+                    &self.chrome,
+                    self.detail,
+                    &self.theme,
+                    width,
+                ));
+            }
+            crate::studio::Layout::Studio => {
+                let inner = crate::studio::composer_inner(width);
+                let (editor_rows, cursor) = self.render_editor_surface(inner);
+                let status = crate::status_line::render_status_line(
+                    &self.chrome,
+                    self.detail,
+                    &self.theme,
+                    inner,
+                );
+                let (rows, cursor) =
+                    crate::studio::composer(editor_rows, cursor, status, &self.theme, width);
+                self.dock_cursor = cursor.map(|(row, col)| (editor_row + row, col));
+                lines.extend(rows);
+            }
+        }
         // The `/speed` footer (TS `footerSlot`, the main container's last
         // child): a dim row only while the display is on with a sample.
         if let Some(speed) = &self.chrome.speed_text {
@@ -135,7 +166,10 @@ impl AgentView {
             width,
             self.terminal_rows,
             header,
-            None,
+            match self.layout {
+                crate::studio::Layout::Terminal => None,
+                crate::studio::Layout::Studio => Some(crate::studio::PLACEHOLDER),
+            },
         );
         (surface.rows, surface.cursor)
     }

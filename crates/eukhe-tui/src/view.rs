@@ -207,6 +207,8 @@ pub struct AgentView {
     /// Inline or fullscreen: the surface paints [`AgentView::compose`] or
     /// [`AgentView::compose_fullscreen`] frames.
     pub screen_mode: crate::screen_mode::ScreenMode,
+    /// Where the fullscreen frame puts the transcript and the dock.
+    pub layout: crate::studio::Layout,
     /// The fullscreen transcript window.
     viewport: viewport::Viewport,
 }
@@ -381,6 +383,7 @@ impl AgentView {
             md_caches: std::cell::RefCell::new(std::collections::HashMap::new()),
             toasts: crate::toast::Toasts::default(),
             screen_mode: crate::screen_mode::ScreenMode::Inline,
+            layout: crate::studio::Layout::Terminal,
             viewport: viewport::Viewport::default(),
         }
     }

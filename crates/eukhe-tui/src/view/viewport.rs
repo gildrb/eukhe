@@ -86,6 +86,9 @@ pub(crate) struct Viewport {
     shown: Option<select::Shown>,
     /// The in-app text selection (`viewport_select.rs`).
     select: select::Select,
+    /// The screen cell the frame's column starts at (columns, rows): the
+    /// studio layout's title bar and margin move it off (0, 0).
+    origin: (usize, usize),
 }
 
 impl Viewport {
@@ -253,10 +256,42 @@ impl AgentView {
     }
 
     /// Compose the fullscreen frame for a `width` x `height` terminal:
-    /// exactly `height` live rows and no history. The dock is laid out
+    /// exactly `height` live rows and no history. The terminal layout
+    /// gives the window the whole pane; the studio layout puts its title
+    /// bar on top and the window in the centered column under it.
+    pub fn compose_fullscreen(&mut self, width: usize, height: usize) -> ChatFrame {
+        match self.layout {
+            crate::studio::Layout::Terminal => {
+                self.viewport.origin = (0, 0);
+                self.compose_window(width, height)
+            }
+            crate::studio::Layout::Studio => {
+                let column = crate::studio::column(width);
+                let mut live = vec![
+                    crate::studio::title_bar(&self.chrome, &self.theme, width),
+                    Vec::new(),
+                ];
+                live.truncate(height);
+                let top = live.len();
+                let frame = self.compose_window(column.width, height - top);
+                self.viewport.origin = (column.margin, top);
+                live.extend(crate::studio::shift(frame.live, column.margin));
+                ChatFrame {
+                    live,
+                    cursor: frame.cursor.map(|cursor| LiveCursor {
+                        row: cursor.row + top,
+                        col: cursor.col + column.margin,
+                    }),
+                    ..frame
+                }
+            }
+        }
+    }
+
+    /// The frame's column, `width` x `height`: the dock is laid out
     /// first; the toasts sit above it; the transcript window takes the
     /// rest. A reshaped frame asks the terminal for a full repaint.
-    pub fn compose_fullscreen(&mut self, width: usize, height: usize) -> ChatFrame {
+    fn compose_window(&mut self, width: usize, height: usize) -> ChatFrame {
         self.refresh_loader();
         // The transcript's own width: the worker pane's right split
         // takes its columns (and a separator) off it.

@@ -359,6 +359,7 @@ impl SessionUi {
             // Only the create config reads these options; it carries no
             // screen mode.
             screen_mode: crate::screen_mode::ScreenMode::default(),
+            layout: crate::studio::Layout::default(),
             tree_filter_mode: self.tree_filter_mode.wire_name().to_string(),
             branch_summary_skip_prompt: self.branch_summary_skip_prompt,
             version: String::new(),

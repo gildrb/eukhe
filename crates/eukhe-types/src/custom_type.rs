@@ -41,6 +41,8 @@ pub enum CustomType {
     RlmChildTerminalNotice,
     /// A detached kernel bash command finished.
     AsyncBashCompletion,
+    /// A detached python cell or bash script finished in the background.
+    JobSettled,
     CompactionOutcome,
     RefinementOutcome,
     /// The one outcome row of a provider retry episode.
@@ -78,6 +80,7 @@ impl CustomType {
             "rlm_child_failure" => Self::RlmChildFailure,
             "rlm_child_terminal_notice" => Self::RlmChildTerminalNotice,
             "async_bash_completion" => Self::AsyncBashCompletion,
+            "job_settled" => Self::JobSettled,
             "compaction_outcome" => Self::CompactionOutcome,
             "refinement_outcome" => Self::RefinementOutcome,
             "provider_retry_outcome" => Self::ProviderRetryOutcome,
@@ -99,6 +102,7 @@ impl CustomType {
             Self::AgentMessage => "agent_message",
             Self::AgentReply => "agent_reply",
             Self::HeartbeatPrompt => "heartbeat_prompt",
+            Self::JobSettled => "job_settled",
             Self::GoalContext => "goal_context",
             Self::IpythonStateRestored => "ipython_state_restored",
             Self::PythonSkillsUnavailable => "python_skills_unavailable",
@@ -136,6 +140,7 @@ mod tests {
             CustomType::RlmChildFailure,
             CustomType::RlmChildTerminalNotice,
             CustomType::AsyncBashCompletion,
+            CustomType::JobSettled,
             CustomType::CompactionOutcome,
             CustomType::RefinementOutcome,
             CustomType::ProviderRetryOutcome,

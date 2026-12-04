@@ -64,6 +64,7 @@ fn run_options_for_continue(dir: &std::path::Path) -> RunOptions {
         initial_images: Vec::new(),
         verbose: false,
         offline: false,
+        rex: false,
         agents_view_requested: false,
         attach_agent: None,
     }
@@ -222,6 +223,7 @@ fn build_tui_options_reads_code_block_indent_settings() {
             initial_images: Vec::new(),
             verbose: false,
             offline: false,
+            rex: false,
             agents_view_requested: false,
             attach_agent: None,
         }

@@ -8,6 +8,7 @@
 
 use super::AgentView;
 use crate::chat::{render_assistant, render_text_rows, render_user_block, ChatEntry};
+use crate::studio::Layout;
 use crate::theme::ThemeColor;
 use crate::Line;
 
@@ -70,12 +71,17 @@ impl AgentView {
                 if !first && !follows_skill_card {
                     rows.push(Vec::new());
                 }
-                rows.extend(render_user_block(
-                    text,
-                    &self.theme,
-                    &self.code_block_indent,
-                    width,
-                ));
+                rows.extend(match self.layout {
+                    Layout::Terminal => {
+                        render_user_block(text, &self.theme, &self.code_block_indent, width)
+                    }
+                    Layout::Studio => crate::studio::user_bubble(
+                        text,
+                        &self.theme,
+                        &self.code_block_indent,
+                        width,
+                    ),
+                });
                 rows
             }
             ChatEntry::SlashCommand { text } => {
@@ -162,14 +168,22 @@ impl AgentView {
                 if self.conversation_leading(index) {
                     rows.push(Vec::new());
                 }
-                rows.extend(crate::tool_card::render_tool_card(
+                let card_width = match self.layout {
+                    Layout::Terminal => width,
+                    Layout::Studio => width.saturating_sub(crate::studio::WORK_LOG_INDENT),
+                };
+                let card_rows = crate::tool_card::render_tool_card(
                     card,
                     self.pulse_frame,
                     detail,
                     &self.theme,
-                    width,
+                    card_width,
                     self.show_images,
-                ));
+                );
+                rows.extend(match self.layout {
+                    Layout::Terminal => card_rows,
+                    Layout::Studio => crate::studio::work_log(card_rows, &self.theme),
+                });
                 rows
             }
             ChatEntry::BashExecution(card) => {

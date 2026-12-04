@@ -254,6 +254,13 @@ pub fn custom_message_entries(
         CustomType::AsyncBashCompletion => vec![ChatEntry::ShellCompletion(Box::new(
             shell_completion_row(content, details),
         ))],
+        // A detached job settled: the one notice line (its id and status);
+        // the output rode to the model, the transcript keeps the row the
+        // person can read at a glance.
+        CustomType::JobSettled => vec![ChatEntry::Status {
+            text: text.lines().next().unwrap_or_default().to_owned(),
+            kind: crate::chat::StatusKind::Info,
+        }],
         CustomType::HeartbeatPrompt
         | CustomType::GoalContext
         | CustomType::IpythonStateRestored

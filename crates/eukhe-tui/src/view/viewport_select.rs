@@ -357,16 +357,20 @@ impl AgentView {
         }
         let shown = self.viewport.shown?;
         let follow = self.viewport.position == Position::Follow;
+        let (left, top) = self.viewport.origin;
+        let col = usize::from(column).saturating_sub(left);
+        // A press above the window (the studio title bar) is off the
+        // transcript like one on the dock; a drag there pans to its top.
+        let y = usize::from(row).checked_sub(top).unwrap_or(
+            if matches!(kind, MouseEventKind::Down(_)) {
+                shown.rows
+            } else {
+                0
+            },
+        );
         let mut select = std::mem::take(&mut self.viewport.select);
         let out = self.with_blocks(shown.width, |blocks| {
-            let out = select.mouse(
-                blocks,
-                shown,
-                follow,
-                kind,
-                usize::from(column),
-                usize::from(row),
-            );
+            let out = select.mouse(blocks, shown, follow, kind, col, y);
             if let Some((reply, _)) = &out {
                 select.pan_hold(blocks, reply.pan);
             }

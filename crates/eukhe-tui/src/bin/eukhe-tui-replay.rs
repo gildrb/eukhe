@@ -61,6 +61,10 @@ struct Args {
     /// panic-path driver: a real unwind on the live surface).
     #[arg(long, default_value_t = false)]
     panic_exit: bool,
+    /// Dump the fullscreen frame in the studio layout (`eukhe --rex`;
+    /// only with --frame).
+    #[arg(long, default_value_t = false)]
+    studio: bool,
 }
 
 fn newest_session() -> Result<std::path::PathBuf> {
@@ -116,6 +120,20 @@ fn main() -> Result<()> {
                 view.chrome.model_provider = Some(provider.clone());
             }
             view.push(item);
+        }
+        if args.studio {
+            view.layout = eukhe_tui::studio::Layout::Studio;
+            view.screen_mode = eukhe_tui::screen_mode::ScreenMode::Fullscreen;
+            let frame = view.compose_fullscreen(usize::from(w), usize::from(h));
+            for row in &frame.live {
+                let ansi = eukhe_tui::ansi::line_to_ansi(row);
+                if args.color {
+                    println!("{ansi}\x1b[0m");
+                } else {
+                    println!("{}", eukhe_tui::ansi::strip_ansi(&ansi));
+                }
+            }
+            return Ok(());
         }
         for line in render_frame_text(&mut view, w, h) {
             println!("{line}");

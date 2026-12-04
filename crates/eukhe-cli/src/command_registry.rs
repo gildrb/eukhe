@@ -820,6 +820,7 @@ const TOP_LEVEL_OPTION_GROUPS: &[OptionGroup] = &[
             ),
             ("--cwd <DIR>", "Use a specific working directory"),
             ("--offline", "Disable startup network operations"),
+            ("--rex", "Use the app layout for a Rex pane"),
             ("--verbose", "Force verbose startup"),
             ("--daemon-socket <PATH>", "Use a specific daemon socket"),
         ],

@@ -260,6 +260,7 @@ fn command_options(
         session: eukhe_tui::interactive::SessionSelection::Attach(session_id.to_string()),
         show_images: false,
         screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+        layout: eukhe_tui::studio::Layout::Terminal,
         client_settings: None,
         initial_message: None,
         theme: "forge".to_string(),
