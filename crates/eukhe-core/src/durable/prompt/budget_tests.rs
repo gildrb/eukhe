@@ -44,9 +44,11 @@ use crate::packages::get_bundled_skills_dir;
 /// or confirmation, or offer to do the rest; ask only when the goal is
 /// ambiguous in a way no evidence can settle) and the critical layer's
 /// stop rule (a question is no stopping point; a refusal, missing
-/// credential or protected file blocks only its own step). No headroom:
-/// the prompt does not grow further unless a change decides it.
-const PROMPT_BUDGET_BYTES: usize = 22_536;
+/// credential or protected file blocks only its own step). The job and
+/// cell notices previewing their command and bounded output in the
+/// `bash` and `python` schemas raised it by 28 to 22,564 (system prompt
+/// 10,276, tool schemas 12,288).
+const PROMPT_BUDGET_BYTES: usize = 22_564;
 
 fn cx() -> &'static Context {
     &BACKGROUND_CONTEXT

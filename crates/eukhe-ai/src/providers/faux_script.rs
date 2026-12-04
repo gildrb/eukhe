@@ -381,17 +381,40 @@ async fn held_until_released(gate: &Path) -> Result<(), Thrown> {
             gate.display()
         )))
     };
-    let stream = connect_transport(gate, eukhe_bend::rules::server_peer::PEER_RULES)
-        .await
-        .map_err(|error| failed(&error))?;
+    // The contract is the peer's close: a connection the listener took and
+    // then dropped (a reset racing the hold's own connect or read, under
+    // load) has released the request, not aborted it. Only a gate with no
+    // listener (refused, absent) fails the request.
+    let released: fn(&std::io::Error) -> bool = |error| {
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::NotConnected
+                | std::io::ErrorKind::UnexpectedEof
+                | std::io::ErrorKind::BrokenPipe
+        )
+    };
+    let stream = match connect_transport(gate, eukhe_bend::rules::server_peer::PEER_RULES).await {
+        Ok(stream) => stream,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(&released) =>
+        {
+            return Ok(())
+        }
+        Err(error) => return Err(failed(&error)),
+    };
     let (mut reader, _writer) = stream.split();
     let mut sink = [0_u8; 64];
-    while reader
-        .read(&mut sink)
-        .await
-        .map_err(|error| failed(&error))?
-        > 0
-    {}
+    loop {
+        match reader.read(&mut sink).await {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) if released(&error) => break,
+            Err(error) => return Err(failed(&error)),
+        }
+    }
     Ok(())
 }
 
