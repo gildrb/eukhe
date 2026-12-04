@@ -226,13 +226,17 @@ mod tests {
     /// launcher `bin/eukhe`.
     fn installer_layout(dir: &Path) -> (PathBuf, PathBuf) {
         let root = dir.join("root");
-        let payload = root.join("eukhe-0.10.69");
-        std::fs::create_dir_all(&payload).unwrap();
-        std::fs::write(payload.join("eukhe"), "binary").unwrap();
         let bin = dir.join("bin");
+        std::fs::create_dir_all(root.join("eukhe-0.10.69")).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
+        // Canonical first: the launcher embeds the payload path it execs,
+        // so the script and the asserted installer must share one root.
+        let root = root.canonicalize().unwrap();
+        let bin = bin.canonicalize().unwrap();
+        let payload = root.join("eukhe-0.10.69");
+        std::fs::write(payload.join("eukhe"), "binary").unwrap();
         std::fs::write(bin.join("eukhe"), launcher_script(&payload)).unwrap();
-        (root.canonicalize().unwrap(), bin.canonicalize().unwrap())
+        (root, bin)
     }
 
     #[test]

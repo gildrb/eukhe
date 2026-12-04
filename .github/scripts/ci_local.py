@@ -431,6 +431,12 @@ def clean_env() -> dict[str, str]:
         "USER": os.environ.get("USER", ""),
         "LANG": os.environ.get("LANG") or "C.UTF-8",
         "BEND_NO_TELEMETRY": "1",
+        # The tests' fixture repos are their own: ambient git config (a
+        # global commit signature whose signing agent a clean env has no
+        # socket for) must not turn every fixture commit into a failure.
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
     }
     env.update(
         (name, value)
