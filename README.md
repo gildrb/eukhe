@@ -50,6 +50,15 @@ Each step reserves its maximum cost before it starts. The report gives the work 
 
 When a model cannot continue because its retries are used up, its login expired or its usage limit is reached, the run continues with another model that the user configured, then with the default model of each other provider that the user is logged in to. The `model.backups` setting lists the models the session tries first, in the order listed; the run stays there until `/model` chooses again. Only `/model` switches the model: the agent cannot. Eukhe shows each change. When no model is left and the provider reports when its usage limit resets, the run waits for the reset; a script run stops at its wait limit and leaves the session waiting. A run that ends because no login can be used ends with the fix: `/login <provider>`. Any other failure ends the run with its report.
 
+Models a provider publishes after a release arrive only with a new eukhe
+release for `zai` and other `openai-completions` providers that have no model
+listing. To use one, add it to `~/.eukhe/models.json`: a built-in provider
+entry needs only `models` — no `apiKey` or `baseUrl` — and merges into the
+built-in list. A `list_models` quirk that fetches the provider's `/models`
+endpoint and merges the roster into the built-in list is wanted upstream;
+until then, `models.json` is the only way to add a new model, and
+`eukhe model refresh` never picks one up for those providers.
+
 ## Crash recovery
 
 <p align="center"><img src=".github/media/sort-crash.webp" width="640" alt="The run stops in the middle of a round; it starts again with the completed rounds in place; the interrupted round runs again; the check passes"><br><i>After a crash, completed steps stay complete. An interrupted step runs again when that is safe.</i></p>
