@@ -364,8 +364,9 @@ mod tests {
             flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),
             vec![
                 "   x  bash  rm -rf / - 1 line - denied - 120ms",
-                "      | [stopped at step 1 (write): `rm -rf /` and the steps after it did not run: the user denied it. Do not try it",
-                "      | again unless the user asks for it.]",
+                // The default detail keeps this to one row: the line caps at
+                // the quote column, the rest hangs at the expanded detail.
+                "      | [stopped at step 1 (write): `rm -rf /` and the steps after it did not run: the user denied it. Do not try it...",
             ]
         );
     }

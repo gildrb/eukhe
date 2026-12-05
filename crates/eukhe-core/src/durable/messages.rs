@@ -275,12 +275,27 @@ fn preview_job_output(output: &str) -> String {
     if lines.len() <= JOB_OUTPUT_PREVIEW_LINES && output.len() <= JOB_OUTPUT_PREVIEW_BYTES {
         return output.to_owned();
     }
+    // A `$ <command>` echo is the job's own command again, not its outcome:
+    // cap it as `preview_command` caps one, keep the outcome lines whole.
+    let cap = |line: &str| {
+        if line.starts_with("$ ") {
+            preview_command(line)
+        } else {
+            line.to_owned()
+        }
+    };
     let earlier = lines.len().saturating_sub(8).saturating_sub(2);
-    let head = lines[..2].join("\n");
-    let tail = lines[lines.len().saturating_sub(8)..].join("\n");
+    let head: Vec<String> = lines[..2].iter().copied().map(cap).collect();
+    let tail: Vec<String> = lines[lines.len().saturating_sub(8)..]
+        .iter()
+        .copied()
+        .map(cap)
+        .collect();
     format!(
-        "{head}\n... (+{earlier} earlier lines, {} bytes total)\n{tail}",
-        output.len()
+        "{}\n... (+{earlier} earlier lines, {} bytes total)\n{}",
+        head.join("\n"),
+        output.len(),
+        tail.join("\n")
     )
 }
 

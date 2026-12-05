@@ -249,23 +249,42 @@ pub(super) fn output_rows(
 /// [`FAILED_HEAD_LINES`] and last [`FAILED_TAIL_LINES`] lines, with a
 /// `... +N lines (Ctrl+O)` row between them for the lines left out.
 pub(super) fn failed_output_rows(rows: &mut Vec<Element>, text: &str, theme: &Theme, width: usize) {
-    let count = text.split('\n').count();
-    let shown = FAILED_HEAD_LINES + FAILED_TAIL_LINES;
-    if count <= shown {
-        quote(rows, text.split('\n'), ThemeColor::Muted, theme, width);
+    // One output line stays one row at the default detail: an overlong line
+    // (a `$ <command>` echo of a multi-kilobyte script) shows capped here;
+    // its full text hangs below the row at the expanded detail.
+    let body_width = Gutter::ToolQuote.body_width(width);
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            if str_width(line) <= body_width {
+                line.to_string()
+            } else {
+                truncate_to_width(line, body_width, crate::glyphs::ELLIPSIS)
+            }
+        })
+        .collect();
+    let count = lines.len();
+    if count <= FAILED_HEAD_LINES + FAILED_TAIL_LINES {
+        quote(
+            rows,
+            lines.iter().map(String::as_str),
+            ThemeColor::Muted,
+            theme,
+            width,
+        );
         return;
     }
-    quote(
-        rows,
-        text.split('\n').take(FAILED_HEAD_LINES),
-        ThemeColor::Muted,
-        theme,
-        width,
-    );
     let hidden = format!(
         "{} +{} lines (Ctrl+O)",
         crate::glyphs::ELLIPSIS,
-        count - shown
+        count - FAILED_HEAD_LINES - FAILED_TAIL_LINES
+    );
+    quote(
+        rows,
+        lines.iter().take(FAILED_HEAD_LINES).map(String::as_str),
+        ThemeColor::Muted,
+        theme,
+        width,
     );
     quote(
         rows,
@@ -276,7 +295,10 @@ pub(super) fn failed_output_rows(rows: &mut Vec<Element>, text: &str, theme: &Th
     );
     quote(
         rows,
-        text.split('\n').skip(count - FAILED_TAIL_LINES),
+        lines
+            .iter()
+            .skip(count - FAILED_TAIL_LINES)
+            .map(String::as_str),
         ThemeColor::Muted,
         theme,
         width,
