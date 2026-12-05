@@ -206,8 +206,19 @@ impl Lab {
     }
 
     /// The user entries, oldest first: each text with the loop iteration
-    /// that sent it (`None`: the user's own).
+    /// that sent it (`None`: the user's own). An iteration's text minus
+    /// its loop frame ([`bare`]): the protocol tests assert the prompt
+    /// they armed the loop with.
     async fn sent(&self) -> Vec<(String, Option<u64>)> {
+        self.sent_raw()
+            .await
+            .into_iter()
+            .map(|(text, iteration)| (bare(&text).to_owned(), iteration))
+            .collect()
+    }
+
+    /// The user entries as their transcript carries them, frames included.
+    async fn sent_raw(&self) -> Vec<(String, Option<u64>)> {
         let page = self
             .session
             .main()
@@ -301,6 +312,15 @@ fn sends(text: &str, iterations: &[u64]) -> Vec<(String, Option<u64>)> {
         .iter()
         .map(|iteration| (text.to_owned(), Some(*iteration)))
         .collect()
+}
+
+/// An iteration's text minus its loop frame (`drive::LOOP_FRAME_END`
+/// closes it). The user's own entries carry no frame and pass through.
+fn bare(text: &str) -> &str {
+    match text.split_once("\n[/loop]\n") {
+        Some((_, prompt)) => prompt,
+        None => text,
+    }
 }
 
 /// Loop `t` in the turn of iteration `iteration`, prompt `go`, with
@@ -1101,6 +1121,61 @@ async fn a_duration_past_the_wire_keeps_the_loop_going() {
     );
     lab.idle().await;
     assert_eq!(lab.sent().await, sends("go", &[1, 2, 3, 4, 5]));
+    lab.close().await;
+}
+
+/// An iteration's submitted text carries the loop's frame: which
+/// iteration, the condition that ends the loop, the last check's
+/// outcome, and the never-a-new-message instruction. A bare repetition
+/// reads as a fresh message from the user, and the model answers the
+/// repetition instead of the condition.
+#[tokio::test]
+async fn an_iterations_prompt_carries_the_loop_frame() {
+    let lab = open(vec![
+        answer("one"),
+        answer("two"),
+        answer("three"),
+        answer("no"),
+    ])
+    .await;
+    lab.run("/loop 2 --until 'false' fix it").await;
+    lab.idle().await;
+    let sent = lab.sent_raw().await;
+    assert_eq!(
+        sent.iter()
+            .map(|(_, iteration)| *iteration)
+            .collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3)]
+    );
+    let first = &sent[0].0;
+    assert!(first.starts_with("[loop iteration 1"), "{first}");
+    assert!(
+        first.contains(
+            "--until: false — the loop ends when it holds; the command runs after every turn"
+        ),
+        "{first}"
+    );
+    assert!(
+        first.contains(
+            "This repetition is the loop, never a new message from the user: work toward the state that ends the loop",
+        ),
+        "{first}"
+    );
+    assert!(first.ends_with("[/loop]\nfix it"), "{first}");
+    let second = &sent[1].0;
+    assert!(second.starts_with("[loop iteration 2"), "{second}");
+    assert!(
+        second.contains("Last check at iteration 1: the command exited 1."),
+        "{second}"
+    );
+    assert!(second.ends_with("[/loop]\nfix it"), "{second}");
+    let status = lab.status().await;
+    assert_eq!(
+        status.state.phase,
+        LoopPhase::Ended {
+            end: LoopEnd::OutOfTurns
+        }
+    );
     lab.close().await;
 }
 

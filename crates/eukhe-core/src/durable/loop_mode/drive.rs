@@ -24,7 +24,9 @@ use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness, LIVE
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, SubmissionStatus, TaskId};
 use eukhe_types::input_origin::InputOrigin;
-use eukhe_types::loop_mode::{LoopCondition, LoopEnd, LoopEvidence, LoopLimit, LoopPhase};
+use eukhe_types::loop_mode::{
+    LoopCondition, LoopEnd, LoopEvidence, LoopLimit, LoopPhase, LoopState,
+};
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, Message, StopReason, UserContent,
 };
@@ -149,6 +151,79 @@ pub(crate) struct Facts {
 
 pub(crate) fn core_error(error: &eukhe_bend::Error) -> SessionError {
     SessionError::error(format!("the loop's decision failed: {error}"))
+}
+
+/// The marker line that closes an iteration's loop frame.
+pub(crate) const LOOP_FRAME_END: &str = "[/loop]";
+
+/// The text an iteration submits: the loop's prompt framed as the loop it
+/// is. A bare repetition reads as a fresh message from the user, and the
+/// model answers the repetition — that it is repeated, that the user
+/// seems stuck — instead of working toward the condition. The frame names
+/// the iteration, the condition that ends the loop, and the last check's
+/// outcome, so each turn starts from the loop's state;
+/// [`LOOP_FRAME_END`] closes it. Pure presentation at the boundary: the
+/// compiled core's `Submit` text is carried unchanged inside the frame.
+#[must_use]
+pub(crate) fn iteration_prompt(
+    state: &LoopState,
+    check_output: Option<&str>,
+    iteration: u64,
+    prompt: &str,
+) -> String {
+    let left = state
+        .remaining
+        .map(|left| format!(", {left} turns left"))
+        .unwrap_or_default();
+    let condition = match &state.condition {
+        Some(condition) => {
+            let (flag, ends) = if condition.until {
+                ("--until", "the loop ends when it holds")
+            } else {
+                ("--while", "the loop ends when it no longer holds")
+            };
+            let checked = if condition.stated {
+                "a judge checks it against each reply"
+            } else {
+                "the command runs after every turn"
+            };
+            format!(" {flag}: {} — {ends}; {checked}", condition.command)
+        }
+        None => String::new(),
+    };
+    let last = match state.last_check {
+        Some(check) => {
+            let shown = match check.evidence {
+                LoopEvidence::Exited { code } => format!("the command exited {code}"),
+                LoopEvidence::NoStatus => "the command ended with no exit status".to_owned(),
+                LoopEvidence::TimedOut => "the check timed out".to_owned(),
+                LoopEvidence::SpawnFailed => "the command could not start".to_owned(),
+                LoopEvidence::Cancelled => "the check was cancelled".to_owned(),
+                LoopEvidence::Ruled { met: true } => {
+                    "the judge ruled the condition holds".to_owned()
+                }
+                LoopEvidence::Ruled { met: false } => {
+                    "the judge ruled the condition does not hold yet".to_owned()
+                }
+                LoopEvidence::Unruled => "the judge could not rule".to_owned(),
+            };
+            match check_output.filter(|output| !output.trim().is_empty()) {
+                Some(output) => {
+                    format!(
+                        "Last check at iteration {}: {shown}: {output}\n",
+                        check.iteration
+                    )
+                }
+                None => format!("Last check at iteration {}: {shown}.\n", check.iteration),
+            }
+        }
+        None => String::new(),
+    };
+    format!(
+        "[loop iteration {iteration}{left}{condition}]\n{last}This repetition is the loop, \
+         never a new message from the user: work toward the state that ends the loop, and end \
+         the reply by saying plainly whether the condition holds now.\n{LOOP_FRAME_END}\n{prompt}"
+    )
 }
 
 /// The display row of a loop's end.
@@ -492,7 +567,12 @@ impl LoopHost {
             .submit(
                 InputSubmissionDraft {
                     request_id: Some(request_id),
-                    content: UserContent::Text(text),
+                    content: UserContent::Text(iteration_prompt(
+                        &doc.state,
+                        doc.check_output.as_deref(),
+                        iteration,
+                        &text,
+                    )),
                     when_busy: Some(WhenBusy::FollowUp),
                     origin: InputOrigin::Loop { iteration },
                     entry: None,
@@ -545,7 +625,17 @@ impl LoopHost {
                     };
                 }
                 LoopAct::Submit { iteration, text } => match mode {
-                    Mode::Yield(_) => return Ok(Some((text, InputOrigin::Loop { iteration }))),
+                    Mode::Yield(_) => {
+                        return Ok(Some((
+                            iteration_prompt(
+                                &doc.state,
+                                doc.check_output.as_deref(),
+                                iteration,
+                                &text,
+                            ),
+                            InputOrigin::Loop { iteration },
+                        )))
+                    }
                     Mode::Idle => match self.send(conversation, &doc, iteration, text, cx).await {
                         // A fresh submission that settles tells the loop
                         // through the run-end observer.

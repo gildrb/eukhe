@@ -30,7 +30,7 @@ use eukhe_types::pi_ai::{AssistantMessage, Message, UserContent, UserContentBloc
 use futures::FutureExt;
 
 use super::docs::LOOP_MODE_DOC;
-use super::drive::{core_error, decide, Facts, Input, LoopHost, Mode};
+use super::drive::{core_error, decide, iteration_prompt, Facts, Input, LoopHost, Mode};
 use crate::durable::autonomous::read_doc;
 
 /// How many of the newest entries the adoption reads to find the prompt
@@ -172,7 +172,12 @@ impl LoopHost {
                 step(&doc.state, &LoopEvent::Restart).map_err(|error| core_error(&error))?;
             return Ok(match act {
                 LoopAct::Resume { iteration, text } if iteration == record.iteration => {
-                    Some((text, InputOrigin::Loop { iteration }))
+                    // The frame the original continuation carried: a rerun
+                    // repeats it byte for byte, nothing is decided again.
+                    Some((
+                        iteration_prompt(&doc.state, doc.check_output.as_deref(), iteration, &text),
+                        InputOrigin::Loop { iteration },
+                    ))
                 }
                 LoopAct::Resume { .. }
                 | LoopAct::Rest
