@@ -441,7 +441,7 @@ law run_ffi_malformed_unless_request:
 # the codec round-trips above; the byte strings of the reply asks, the
 # caps, and the error forms are pinned in the same Rust test.
 
-# LAW run_ffi_errors_example: the error bytes the Rust test pins:
-# unknown request, reply, threshold, compaction, stuck reply or recovery
-# tag, and no input are malformed; a request with input left over is
-# refused as such (crates/eukhe-bend/tests/run_entry_anchors.rs)
+# The error bytes the Rust test pins: unknown request, reply, threshold,
+# compaction, stuck reply or recovery tag, and no input are malformed; a
+# request with input left over is refused as such
+# (crates/eukhe-bend/tests/run_entry_anchors.rs)
