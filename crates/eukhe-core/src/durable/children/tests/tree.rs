@@ -275,6 +275,30 @@ async fn a_split_whose_children_cannot_start_fails_and_shows_it_once() {
             && notices[0].contains("the worker socket cannot be bound"),
         "{notices:?}"
     );
+    // The failed admission rolled back: the node splits again with the
+    // same names and scopes, and this time the children start.
+    lock(&host.state).spawn_error = None;
+    let spawns_before_retry = host.spawn_keys().len();
+    let retry = request_turn(
+        &opened,
+        &setup,
+        "rlm.split",
+        json!({
+            "left": { "scope": ["a"], "task": "l", "name": "left" },
+            "right": { "scope": ["b"], "task": "r", "name": "right" },
+        }),
+    )
+    .await;
+    assert!(
+        !retry.starts_with("error: "),
+        "the node splits again after the rolled-back attempt: {retry}"
+    );
+    opened.root.wait_for_idle(cx()).await.unwrap();
+    assert_eq!(
+        host.spawn_keys().len(),
+        spawns_before_retry + 2,
+        "the retry spawned both children"
+    );
     opened.harness.close(cx()).await.unwrap();
 }
 

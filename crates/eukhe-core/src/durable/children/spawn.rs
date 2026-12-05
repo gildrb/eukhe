@@ -45,8 +45,8 @@ use super::depth::read_max_depth_override;
 use super::host::{ChildMessageKind, RlmChildVerdict};
 use super::notice::rlm_child_label;
 use super::registry::{
-    child_identity, read_children, tx_children, tx_put_row, ChildRow, ChildStatus, ChildrenState,
-    CHILDREN_DOC,
+    child_identity, read_children, tx_children, tx_put_row, tx_update_row, ChildDeletion, ChildRow,
+    ChildStatus, ChildrenState, CHILDREN_DOC,
 };
 use super::requests::{commit, conversation_of, cx, now_ms, session_error};
 use super::task::{ChildTaskInput, ReportMode, TreeSpawn};
@@ -436,6 +436,10 @@ pub(super) async fn admit_spawns(
     // What the commit carved out of this session's budget: it returns
     // when the commit does not land.
     let carved = Arc::new(Mutex::new(Vec::new()));
+    // The crown as it stood before the commit placed the children: an
+    // admission whose every child failed to start writes it back.
+    let previous_local = Arc::new(Mutex::new(None));
+    let previous_in_commit = Arc::clone(&previous_local);
     let taken = Arc::clone(&carved);
     let committed = api
         .commit(
@@ -459,6 +463,10 @@ pub(super) async fn admit_spawns(
                 let named: Vec<Option<BudgetLimits>> =
                     specs.iter().map(|spec| spec.kwargs.budget).collect();
                 let local = tree::tx_local(&tx, conversation_id).await?;
+                previous_in_commit
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone_from(&local);
                 let placed = place_children(&admission, local.as_ref(), &facts, &state, &named)
                     .map_err(SessionError::error)?;
                 let mut local = placed.local;
@@ -600,8 +608,8 @@ pub(super) async fn admit_spawns(
     // admitted and listed), never a success with fewer children.
     let mut handles = Vec::with_capacity(task_ids.len());
     let mut failures = Vec::new();
-    for task_id in task_ids {
-        match wait_for_admission(&harness, conversation_id, task_id).await {
+    for task_id in &task_ids {
+        match wait_for_admission(&harness, conversation_id, *task_id).await {
             Ok(row) => handles.push(RlmSpawnHandle {
                 rlm_child_id: row.rlm_child_id,
                 name: row.session_name,
@@ -616,6 +624,25 @@ pub(super) async fn admit_spawns(
     }
     let failed = failures.join("; ");
     if handles.is_empty() {
+        // No child started: the admission never happened. Roll it back —
+        // the rows to tombstones, the crown to its pre-admission state,
+        // the carves back to this session — or a split whose children all
+        // failed would hold the node split forever: never splittable
+        // again, its node bound spent on ghosts, its carves never
+        // returned.
+        let previous = previous_local
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        rollback_admission(
+            &harness,
+            children,
+            conversation_id,
+            &task_ids,
+            &carved,
+            previous,
+        )
+        .await;
         return Err(anyhow!(failed));
     }
     let started: Vec<&str> = handles.iter().map(|handle| handle.name.as_str()).collect();
@@ -623,6 +650,63 @@ pub(super) async fn admit_spawns(
         "{failed}; started anyway: {} (rlm.list_subagents lists them)",
         started.join(", ")
     ))
+}
+
+/// Roll an admission whose every child failed to start: the rows become
+/// tombstones, the crown returns to its pre-admission state, and the
+/// carves return to the session's budget. Best effort: a failure here is
+/// logged, never surfaced over the spawn failures the model already
+/// reads.
+async fn rollback_admission(
+    harness: &Harness,
+    children: &Children,
+    conversation_id: ConversationId,
+    task_ids: &[TaskId],
+    carved: &Mutex<Vec<String>>,
+    previous: Option<Local>,
+) {
+    let tasks = task_ids.to_vec();
+
+    let rollback = commit(harness, conversation_id, move |tx| async move {
+        // The crown first: it is what the next split reads. A row may
+        // already be gone (the spawn failure removed it); its tombstone
+        // is best effort and never fails the crown's restore.
+        match previous {
+            Some(local) => tree::tx_put_local(&tx, conversation_id, &local).await?,
+            None => {
+                tx.doc(&tree::TREE_DOC, conversation_id)
+                    .await?
+                    .set("local", Value::Null)?;
+            }
+        }
+        for task_id in &tasks {
+            if let Err(error) = tx_update_row(&tx, conversation_id, *task_id, |row| {
+                row.deletion = Some(ChildDeletion::Deleted);
+                if row.error.is_none() {
+                    row.error = Some("the child never started: its spawn failed".to_owned());
+                }
+            })
+            .await
+            {
+                tracing::warn!(%error, "a rolled-back spawn's row was already gone");
+            }
+        }
+        Ok(())
+    })
+    .await;
+    if let Err(error) = rollback {
+        tracing::warn!(%error, "rolling back a spawn whose children never started");
+    }
+    let carved = std::mem::take(&mut *carved.lock().unwrap_or_else(PoisonError::into_inner));
+    for child in carved {
+        if let Err(failure) = give_back(&children.services.budget, &child).await {
+            tracing::warn!(
+                %child,
+                error = %failure,
+                "returning the allotment of a spawn whose children never started"
+            );
+        }
+    }
 }
 
 /// The wall clock in Unix milliseconds.
