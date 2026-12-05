@@ -13,3 +13,10 @@ crates/eukhe-dashboard/web/** linguist-generated
 # The export template's third-party markdown and syntax-highlight libraries, as
 # shipped (crates/eukhe-core/assets/export-html/NOTICE.md).
 crates/eukhe-core/assets/export-html/vendor/** linguist-vendored
+# Bend: the extension maps in linguist master, but production's classifier
+# misses it for this tree; name the language explicitly.
+*.bend linguist-language=Bend
+# The compiled Bend core (make bend-core) and its C output: generated, not
+# hand-written.
+bend/core.bend linguist-generated
+crates/eukhe-bend/c/core.c linguist-generated
