@@ -142,6 +142,7 @@ pub async fn run(
         keep_recent_tokens: Some(400.0),
         background: Some(BackgroundMargin::Tokens(background_tokens)),
         token_count: None,
+        max_request_ms: None,
     };
     let settings = Arc::new(LiveSettings::new(HarnessSettings {
         compaction: Some(compaction(800.0)),

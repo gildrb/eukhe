@@ -296,6 +296,13 @@ impl SettingsManager {
         self.cvars().bool(&table::COMPACTION_PROVIDER_TOKEN_COUNT)
     }
 
+    /// `compaction.maxRequestMs`: the wall-clock deadline of one
+    /// compaction summarize request; `0` sends none.
+    #[must_use]
+    pub fn get_compaction_max_request_ms(&self) -> u64 {
+        self.cvars().nat(&table::COMPACTION_MAX_REQUEST_MS)
+    }
+
     /// `modelRoles.all`: the `provider/model` every role but speech and
     /// dictation uses when its own setting is unset (whitespace reads as
     /// unset; `crate::models::roles`).

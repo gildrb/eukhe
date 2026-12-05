@@ -419,6 +419,18 @@ pub const COMPACTION_PROVIDER_TOKEN_COUNT: Decl = Decl {
     init: Init::Bool(false),
 };
 
+/// The wall-clock deadline of one compaction summarize request, in
+/// milliseconds; `0` sends none. A stream that keeps sending events never
+/// trips the stream-idle deadline, so the request needs its own bound.
+pub const COMPACTION_MAX_REQUEST_MS: Decl = Decl {
+    id: "compaction.maxRequestMs",
+    ty: CvarType::Nat,
+    scope: CvarScope::Local,
+    persist: true,
+    replicate: false,
+    init: Init::Nat(300_000),
+};
+
 /// Chat memory for root sessions: each session logs to its own chat and
 /// carries the older history that scrolled out of its transcript as the
 /// view; `false` sends the plain transcript, compacted when it fills.
@@ -1513,6 +1525,7 @@ pub const DECLS: &[Decl] = &[
     COMPACTION_KEEP_RECENT_TOKENS,
     COMPACTION_AGENT_CALLABLE,
     COMPACTION_PROVIDER_TOKEN_COUNT,
+    COMPACTION_MAX_REQUEST_MS,
     MEMORY_CHAT,
     MEMORY_MODEL,
     MEMORY_THINKING,

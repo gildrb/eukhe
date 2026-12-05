@@ -203,6 +203,17 @@ pub struct CompactionPolicy {
     /// locally.
     #[serde(default)]
     pub token_count: ThresholdTokens,
+    /// The wall-clock deadline of one summarization request, in
+    /// milliseconds; `0` sends none. A provider stream that keeps sending
+    /// events never trips the stream-idle deadline, so the summarize
+    /// request needs its own bound; the generation waiting on a blocking
+    /// compaction stays stopped while it runs. Stored policies without
+    /// the field use [`DEFAULT_MAX_REQUEST_MS`].
+    #[serde(
+        default = "default_max_request_ms",
+        serialize_with = "eukhe_types::pi_ai::js_number::serialize"
+    )]
+    pub max_request_ms: f64,
 }
 
 /// Where the compaction check gets the input tokens of a request (the
@@ -254,6 +265,19 @@ pub struct PartialCompactionPolicy {
     pub keep_recent_tokens: Option<f64>,
     pub background: Option<BackgroundMargin>,
     pub token_count: Option<ThresholdTokens>,
+    pub max_request_ms: Option<f64>,
+}
+
+/// Default of `CompactionPolicy::max_request_ms`: five minutes, the
+/// stream-idle default; a summarization request may think silently and
+/// then summarize slowly, and it stays inside one hold of the budget's
+/// side requests.
+pub const DEFAULT_MAX_REQUEST_MS: f64 = 300_000.0;
+
+/// The `serde(default)` of `CompactionPolicy::max_request_ms`.
+#[must_use]
+pub fn default_max_request_ms() -> f64 {
+    DEFAULT_MAX_REQUEST_MS
 }
 
 /// How often running progress is committed. Each progress commit is a

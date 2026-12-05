@@ -38,7 +38,7 @@ use crate::harness::types::{
     ConversationRetryPolicy, ConversationStreamOptions, Extension, FieldChange, HarnessOptions,
     HarnessSettings, HarnessSettingsSource, InputSubmissionDraft, ModelRef,
     PartialCompactionPolicy, PartialProgressPolicy, PartialRetryPolicy, ProgressPolicy, QueueMode,
-    ThresholdTokens, ToolExecutionMode, WhenBusy,
+    ThresholdTokens, ToolExecutionMode, WhenBusy, DEFAULT_MAX_REQUEST_MS,
 };
 use crate::harness::{Conversation, Harness, RootOptions, TaskAbortResult};
 use crate::session::tests::support::ControlledStorage;
@@ -1257,6 +1257,7 @@ fn resolves_settings_over_the_built_in_defaults() {
             keep_recent_tokens: 20000.0,
             background: BackgroundMargin::Tokens(32768.0),
             token_count: ThresholdTokens::Local,
+            max_request_ms: DEFAULT_MAX_REQUEST_MS,
         }
     );
     assert_eq!(

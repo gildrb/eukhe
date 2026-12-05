@@ -529,7 +529,7 @@ fn serializes_checkpoints_like_the_ts_object_literals() {
     use eukhe_types::pi_ai::ModelThinkingLevel;
 
     use super::{CompactionCheckpoint, RetryRequest, SummaryRequest};
-    use crate::harness::types::{ConversationStreamOptions, ModelRef};
+    use crate::harness::types::{default_max_request_ms, ConversationStreamOptions, ModelRef};
 
     let request = SummaryRequest {
         attempt: 1,
@@ -542,19 +542,20 @@ fn serializes_checkpoints_like_the_ts_object_literals() {
         max_tokens: 800.0,
         tail: EntryId::from_number(7),
         first_kept: EntryId::from_number(5),
+        max_request_ms: default_max_request_ms(),
     };
     let cases = [
         (CompactionCheckpoint::Select, r#"{"phase":"select"}"#),
         (
             CompactionCheckpoint::Summarize(request.clone()),
-            r#"{"phase":"summarize","attempt":1,"model":{"provider":"faux","modelId":"faux-1"},"thinkingLevel":"off","streamOptions":{},"maxTokens":800,"tail":7,"firstKept":5}"#,
+            r#"{"phase":"summarize","attempt":1,"model":{"provider":"faux","modelId":"faux-1"},"thinkingLevel":"off","streamOptions":{},"maxTokens":800,"tail":7,"firstKept":5,"maxRequestMs":300000}"#,
         ),
         (
             CompactionCheckpoint::Retry(RetryRequest {
                 request,
                 until: 1234.5,
             }),
-            r#"{"phase":"retry","attempt":1,"model":{"provider":"faux","modelId":"faux-1"},"thinkingLevel":"off","streamOptions":{},"maxTokens":800,"tail":7,"firstKept":5,"until":1234.5}"#,
+            r#"{"phase":"retry","attempt":1,"model":{"provider":"faux","modelId":"faux-1"},"thinkingLevel":"off","streamOptions":{},"maxTokens":800,"tail":7,"firstKept":5,"maxRequestMs":300000,"until":1234.5}"#,
         ),
     ];
     for (checkpoint, json) in cases {

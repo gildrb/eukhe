@@ -618,6 +618,7 @@ pub fn harness_settings(manager: &SettingsManager) -> HarnessSettings {
             } else {
                 ThresholdTokens::Local
             }),
+            max_request_ms: Some(u64_to_f64(manager.get_compaction_max_request_ms())),
         }),
         progress: None,
         tool_execution: None,
@@ -698,7 +699,9 @@ pub fn carried_thinking_level(
 #[cfg(test)]
 mod tests {
     use eukhe_durable::harness::agent::resolve_settings;
-    use eukhe_durable::harness::types::{CompactionPolicy, ConversationRetryPolicy, QueueMode};
+    use eukhe_durable::harness::types::{
+        CompactionPolicy, ConversationRetryPolicy, QueueMode, DEFAULT_MAX_REQUEST_MS,
+    };
 
     use super::*;
 
@@ -775,6 +778,7 @@ mod tests {
                 keep_recent_tokens: 2000.0,
                 background: BackgroundMargin::WindowPercent(10.0),
                 token_count: ThresholdTokens::Provider,
+                max_request_ms: DEFAULT_MAX_REQUEST_MS,
             }
         );
         assert_eq!(resolved.steering_mode, QueueMode::OneAtATime);

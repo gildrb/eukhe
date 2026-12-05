@@ -42,11 +42,11 @@ pub use hooks::{
 pub(crate) use registry::BuiltinTasks;
 pub use registry::{InstalledSection, InstalledTool, RegistryReader, RegistrySnapshot};
 pub use settings::{
-    BackgroundMargin, Clock, CompactionPolicy, ConversationCreated, ConversationRetryPolicy,
-    ConversationStreamOptions, EnvFactory, ForcedTool, HarnessOptions, HarnessSettings,
-    HarnessSettingsSource, LiveSettings, LostRequestCost, PartialCompactionPolicy,
+    default_max_request_ms, BackgroundMargin, Clock, CompactionPolicy, ConversationCreated,
+    ConversationRetryPolicy, ConversationStreamOptions, EnvFactory, ForcedTool, HarnessOptions,
+    HarnessSettings, HarnessSettingsSource, LiveSettings, LostRequestCost, PartialCompactionPolicy,
     PartialProgressPolicy, PartialRetryPolicy, ProgressPolicy, QueueMode, ReportFn, Settings,
-    ThresholdTokens, ToolExecutionMode,
+    ThresholdTokens, ToolExecutionMode, DEFAULT_MAX_REQUEST_MS,
 };
 pub use tools::{
     ExecuteToolOptions, InvocationTaskOptions, NestedToolExecutionResult, OutputRetain,

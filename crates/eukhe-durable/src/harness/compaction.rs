@@ -16,7 +16,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use eukhe_ai::utils::context_tokens::model_tokenizer;
 use eukhe_ai::utils::retry::{is_retryable_assistant_error, retry_wait, RetryDelay, RetryWait};
-use eukhe_chord::context::Context;
+use eukhe_chord::context::{AbortController, AbortSignal, Context};
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::to_json;
 use eukhe_types::pi_ai::{
@@ -40,8 +40,9 @@ use crate::harness::live::{compaction_status, remove_compaction_status, LiveRetr
 use crate::harness::provider::ensure_provider_session_id;
 use crate::harness::submissions::admit_submission;
 use crate::harness::types::{
-    CompactionDecision, CompactionHooks, CompactionRequest, CompactionResult, ContextOptions,
-    ConversationStreamOptions, ModelRef, SubmissionDraft, WriteSubmissionDraft,
+    default_max_request_ms, CompactionDecision, CompactionHooks, CompactionRequest,
+    CompactionResult, ContextOptions, ConversationStreamOptions, ModelRef, SubmissionDraft,
+    WriteSubmissionDraft,
 };
 use crate::harness::usage::{record_usage, UsageBucket};
 use crate::session::{SessionError, SessionResult, Tx};
@@ -61,6 +62,13 @@ pub struct SummaryRequest {
     pub tail: EntryId,
     /// First entry kept verbatim; the summary's `head`.
     pub first_kept: EntryId,
+    /// Wall-clock deadline of the request, in milliseconds; `0` sends
+    /// none. Stored requests without the field read the default.
+    #[serde(
+        default = "default_max_request_ms",
+        serialize_with = "eukhe_types::pi_ai::js_number::serialize"
+    )]
+    pub max_request_ms: f64,
 }
 
 /// The pinned request of a durable backoff and when it ends.
@@ -218,6 +226,7 @@ async fn select(task: Current, runtime: Runtime, cx: Context) -> SessionResult<(
         max_tokens: max_tokens(policy.reserve_tokens, model.max_tokens),
         tail,
         first_kept,
+        max_request_ms: policy.max_request_ms,
     };
     runtime
         .commit(
@@ -336,43 +345,74 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
     .simple_stream_options();
     options.stream.cache_retention = Some(CacheRetention::None);
     options.stream.max_tokens = Some(request_max_tokens(request.max_tokens)?);
-    options.stream.request.signal = Some(runtime.signal());
+    // The deadline aborts this one request, not the task: a summarization
+    // stream that keeps sending events never trips the stream-idle
+    // deadline, and the generation waiting on a blocking compaction must
+    // not wait on the provider's pace (`maxRequestMs`). The combined
+    // signal stays alive here: `any` registers its follower weakly on
+    // each source, so the deadline controller's abort reaches the shared
+    // state only while a caller holds it.
+    let deadline_controller = AbortController::new();
+    let signal = AbortSignal::any(&[runtime.signal(), deadline_controller.signal()]);
+    options.stream.request.signal = Some(signal.clone());
     options.stream.session_id = Some(ensure_provider_session_id(&runtime, &cx).await?);
     options.reasoning = reasoning(request.thinking_level);
-    let message = runtime
-        .models()
-        .complete_simple(
-            &model,
-            PiContext {
-                system_prompt: None,
-                messages,
-                tools: None,
-            },
-            options.into(),
-        )
-        .await;
+    let models = runtime.models();
+    let context = PiContext {
+        system_prompt: None,
+        messages,
+        tools: None,
+    };
+    // `sleep` returns a `'static` future, so building it before the race
+    // keeps the select's arms from borrowing `runtime`.
+    let timer = match (request.max_request_ms > 0.0).then_some(request.max_request_ms) {
+        Some(ms) => {
+            let until = runtime.now()? + ms;
+            Some(runtime.sleep(until, &cx))
+        }
+        None => None,
+    };
+    let mut completion = std::pin::pin!(models.complete_simple(&model, context, options.into()));
+    let (message, breached) = match timer {
+        Some(mut timer) => {
+            tokio::select! {
+                message = completion.as_mut() => (message, None),
+                outcome = &mut timer => {
+                    outcome?;
+                    deadline_controller.abort(None);
+                    (completion.as_mut().await, Some(request.max_request_ms))
+                }
+            }
+        }
+        None => (completion.as_mut().await, None),
+    };
     // An abort mark or close: the abort invocation or the reopened task
     // handles the committed state.
     runtime
         .signal()
         .throw_if_aborted()
         .map_err(SessionError::Aborted)?;
-    classify(runtime, request, message, &cx).await
+    classify(runtime, request, message, breached, &cx).await
 }
 
 /// Classify a summarization response in one commit that adds its usage to
 /// `pi.usage`: place a summary, back off for a retryable error the retry
-/// policy allows, or fail with `model_error`.
+/// policy allows, or fail with `model_error`. `breached` carries the
+/// deadline in milliseconds the request ran past: the response of a
+/// request its deadline aborted never places a summary and never retries,
+/// because the same request would spend the same time again.
 async fn classify(
     runtime: Runtime,
     request: SummaryRequest,
     mut message: AssistantMessage,
+    breached: Option<f64>,
     cx: &Context,
 ) -> SessionResult<()> {
     let conversation_id = runtime.conversation_id();
     let summary = summary_text(&message);
     let policy = runtime.settings().retry;
-    let retryable = message.stop_reason == StopReason::Error
+    let retryable = breached.is_none()
+        && message.stop_reason == StopReason::Error
         && is_retryable_assistant_error(&message)
         && policy.enabled
         && request.attempt <= u64::from(policy.max_retries);
@@ -412,6 +452,13 @@ async fn classify(
                 )
                 .await?;
                 let live = tx.doc(&LIVE_DOC, conversation_id).await?;
+                if let Some(ms) = breached {
+                    remove_compaction_status(&live, runtime.task_id().erase())?;
+                    return Ok(Some(failed(
+                        format!("Summarization exceeded its {}s deadline", ms / 1000.0),
+                        "summary_deadline",
+                    )?));
+                }
                 if let Some(summary) = summary {
                     return place_summary(
                         &tx,

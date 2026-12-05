@@ -30,6 +30,7 @@ use crate::harness::tests::task_support::deferred;
 use crate::harness::types::{
     AgentChange, BackgroundMargin, CompactionDecision, CompactionHooks, CompactionPolicy,
     CompactionReason, CompactionResult, ContextOptions, FieldChange, ModelRef, ThresholdTokens,
+    DEFAULT_MAX_REQUEST_MS,
 };
 use crate::harness::usage::{UsageState, USAGE_DOC};
 use crate::session::tests::support::ControlledStorage;
@@ -922,6 +923,7 @@ async fn treats_silent_overflow_as_an_ordinary_answer(responses: Vec<AssistantMe
         keep_recent_tokens: 150.0,
         background: BackgroundMargin::Tokens(0.0),
         token_count: ThresholdTokens::Local,
+        max_request_ms: DEFAULT_MAX_REQUEST_MS,
     });
     for response in responses {
         chat.faux.agent(response);
@@ -970,6 +972,7 @@ async fn a_length_stop_that_fills_a_window_too_small_to_compact_fails_with_its_r
         keep_recent_tokens: 150.0,
         background: BackgroundMargin::Tokens(0.0),
         token_count: ThresholdTokens::Local,
+        max_request_ms: DEFAULT_MAX_REQUEST_MS,
     });
     chat.faux.agent(with_stop("", StopReason::Length));
     let input = submit(&chat, "go").await;

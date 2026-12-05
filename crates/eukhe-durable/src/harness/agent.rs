@@ -14,7 +14,7 @@ use super::types::{
     Agent, AgentChange, AgentState, BackgroundMargin, CompactionPolicy, ConversationRetryPolicy,
     Extension, ExtensionsChange, FieldChange, HarnessSettings, HookHandlers, ProgressPolicy,
     PromptSection, QueueMode, RegistrySnapshot, Settings, ThresholdTokens, ToolCaller,
-    ToolExecutionMode, ToolRegistration, ToolsChange,
+    ToolExecutionMode, ToolRegistration, ToolsChange, DEFAULT_MAX_REQUEST_MS,
 };
 use crate::documents::{DocDefinition, RewindableConversationDoc};
 use crate::session::{document_retention, SessionError, SessionResult, Tx};
@@ -33,6 +33,7 @@ pub const DEFAULT_COMPACTION_POLICY: CompactionPolicy = CompactionPolicy {
     keep_recent_tokens: 20000.0,
     background: BackgroundMargin::Tokens(32768.0),
     token_count: ThresholdTokens::Local,
+    max_request_ms: DEFAULT_MAX_REQUEST_MS,
 };
 
 pub const DEFAULT_PROGRESS_POLICY: ProgressPolicy = ProgressPolicy {
@@ -122,6 +123,9 @@ pub fn resolve_settings(settings: Option<&HarnessSettings>) -> Settings {
             token_count: compaction
                 .and_then(|compaction| compaction.token_count)
                 .unwrap_or(DEFAULT_COMPACTION_POLICY.token_count),
+            max_request_ms: compaction
+                .and_then(|compaction| compaction.max_request_ms)
+                .unwrap_or(DEFAULT_COMPACTION_POLICY.max_request_ms),
         },
         // Field by field, so an unset interval keeps its default.
         progress: ProgressPolicy {

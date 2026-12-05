@@ -86,6 +86,9 @@ pub struct CompactionSettings {
     pub keep_recent_tokens: Option<u64>,
     pub agent_callable: Option<bool>,
     pub provider_token_count: Option<bool>,
+    /// The wall-clock deadline of one compaction summarize request, in
+    /// milliseconds; `0` sends none. Unset: the built-in default.
+    pub max_request_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

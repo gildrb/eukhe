@@ -4,6 +4,7 @@
 
 mod automatic;
 mod continuation;
+mod deadline;
 mod edge_cases;
 mod inbox;
 mod interactions;
@@ -41,7 +42,7 @@ use crate::harness::live::{LiveState, LIVE_DOC};
 use crate::harness::types::{
     BackgroundMargin, CompactionPolicy, CompactionResult, ConversationStreamOptions,
     InputSubmissionDraft, PartialCompactionPolicy, PartialRetryPolicy, ThresholdTokens,
-    ToolExecutionResult, ToolRegistration,
+    ToolExecutionResult, ToolRegistration, DEFAULT_MAX_REQUEST_MS,
 };
 use crate::harness::usage::{UsageState, USAGE_DOC};
 use crate::harness::{Conversation, Harness};
@@ -264,6 +265,7 @@ pub(super) const MANUAL: CompactionPolicy = CompactionPolicy {
     keep_recent_tokens: 250.0,
     background: BackgroundMargin::Tokens(0.0),
     token_count: ThresholdTokens::Local,
+    max_request_ms: DEFAULT_MAX_REQUEST_MS,
 };
 
 /// Background threshold at 500 and blocking threshold at 1500 tokens of a
@@ -274,6 +276,7 @@ pub(super) const BACKGROUND: CompactionPolicy = CompactionPolicy {
     keep_recent_tokens: 250.0,
     background: BackgroundMargin::Tokens(1000.0),
     token_count: ThresholdTokens::Local,
+    max_request_ms: DEFAULT_MAX_REQUEST_MS,
 };
 
 /// Blocking threshold at 600 tokens of a 1000-token window, no background
@@ -285,6 +288,7 @@ pub(super) const BLOCKING: CompactionPolicy = CompactionPolicy {
     keep_recent_tokens: 250.0,
     background: BackgroundMargin::Tokens(0.0),
     token_count: ThresholdTokens::Local,
+    max_request_ms: DEFAULT_MAX_REQUEST_MS,
 };
 
 /// A chat over the scripted model.
@@ -326,6 +330,7 @@ pub(super) fn set_policy(setup: &ChatSetup, policy: CompactionPolicy) {
             keep_recent_tokens: Some(policy.keep_recent_tokens),
             background: Some(policy.background),
             token_count: Some(policy.token_count),
+            max_request_ms: Some(policy.max_request_ms),
         });
     });
 }

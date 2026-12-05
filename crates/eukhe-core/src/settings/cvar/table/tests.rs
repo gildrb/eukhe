@@ -55,6 +55,7 @@ fn populated() -> Settings {
             keep_recent_tokens: Some(1),
             agent_callable: Some(true),
             provider_token_count: Some(true),
+            max_request_ms: Some(1),
         }),
         memory: Some(MemorySettings {
             chat: Some(false),
