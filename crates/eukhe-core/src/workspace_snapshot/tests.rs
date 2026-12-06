@@ -33,10 +33,9 @@ fn init_repo(dir: &Path) {
     git(dir, &["init", "-q"]);
     git(dir, &["config", "user.email", "t@example.com"]);
     git(dir, &["config", "user.name", "t"]);
-    // The snapshot's own git calls read the host's global config: a
-    // global excludes file (often listing `.env`) would hide fixture files
-    // from `git status`. The repo-local value overrides it; signing is
-    // disabled per call in `git`.
+    // The snapshot's git calls read the host's global config: a global
+    // excludes file would hide fixture files from `git status`. The
+    // repo-local value overrides it; signing is disabled per call in `git`.
     git(dir, &["config", "core.excludesFile", "/dev/null"]);
 }
 
