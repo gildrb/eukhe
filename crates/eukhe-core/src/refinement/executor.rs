@@ -8,8 +8,8 @@ use super::planner::{
     REFINEMENT_SYSTEM_PROMPT,
 };
 use super::{
-    infer_refinement_result_scope, HarnessMemory, HarnessScope, HarnessState, RefinementKind,
-    RefinementResult, REFINEMENT_KINDS,
+    action_name, infer_refinement_result_scope, kind_name, HarnessMemory, HarnessScope,
+    HarnessState, RefinementKind, RefinementResult, REFINEMENT_KINDS,
 };
 use eukhe_types::ai::AssistantMessage;
 use eukhe_types::session::AgentMessage;
@@ -147,24 +147,6 @@ pub type RefinerFn = Box<
             Box<dyn std::future::Future<Output = anyhow::Result<AssistantMessage>> + Send>,
         > + Send,
 >;
-
-fn action_name(action: super::RefinementAction) -> &'static str {
-    match action {
-        super::RefinementAction::Create => "create",
-        super::RefinementAction::Update => "update",
-        super::RefinementAction::Delete => "delete",
-    }
-}
-
-fn kind_name(kind: RefinementKind) -> &'static str {
-    match kind {
-        RefinementKind::Prompt => "prompt",
-        RefinementKind::Memory => "memory",
-        RefinementKind::Skill => "skill",
-        RefinementKind::Subagent => "subagent",
-        RefinementKind::Factory => "factory",
-    }
-}
 
 fn kind_value(name: &str) -> RefinementKind {
     match name {
