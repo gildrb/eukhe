@@ -31,8 +31,11 @@ fn init_repo(dir: &Path) {
     git(dir, &["config", "user.name", "t"]);
     // The snapshot's own git calls read the host's global config: a
     // global excludes file (often listing `.env`) would hide fixture files
-    // from `git status`. The repo-local value overrides it.
+    // from `git status`, and `commit.gpgsign` would sign through an agent
+    // the clean test env cannot reach. The repo-local values override
+    // both.
     git(dir, &["config", "core.excludesFile", "/dev/null"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
 }
 
 fn write(dir: &Path, rel: &str, content: &str) {
