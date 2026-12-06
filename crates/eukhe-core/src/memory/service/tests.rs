@@ -239,9 +239,7 @@ async fn a_settled_view_never_shows_a_placeholder_while_another_client_appends()
 #[test]
 fn a_commit_keeps_runtime_files_and_the_view_cache_out() {
     let dir = tempfile::tempdir().unwrap();
-    // The throwaway repository signs no commits: the host's global
-    // `commit.gpgsign` would sign through an agent the clean test env
-    // cannot reach.
+    // The throwaway repo signs no commits: the clean env cannot reach the signing agent.
     let git = |args: &[&str]| {
         let output = std::process::Command::new("git")
             .arg("-C")
