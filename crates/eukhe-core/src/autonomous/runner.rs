@@ -338,7 +338,11 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let run = |args: &[&str]| {
             let mut command = std::process::Command::new("git");
-            command.args(args).current_dir(dir.path());
+            command
+                .arg("-c")
+                .arg("commit.gpgsign=false")
+                .args(args)
+                .current_dir(dir.path());
             command
                 .output()
                 .map(|output| {

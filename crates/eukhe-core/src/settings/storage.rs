@@ -140,6 +140,7 @@ fn plain_cfg_name(name: &str) -> bool {
             .all(|component| matches!(component, std::path::Component::Normal(_)))
 }
 
+use crate::platform::fs::{stat_identity, FileIdentity};
 use crate::platform::lock_dir::LockDir as LockGuard;
 
 /// Staleness for the sync settings lock (TS proper-lockfile default: 10s).
@@ -245,28 +246,8 @@ fn process_lock(path: &Path) -> MutexGuard<'static, ()> {
 /// mtime (nanoseconds), and length. Every writer the protocol knows either
 /// replaces the document by atomic rename (a new inode) or rewrites it in
 /// place (a new mtime), so a matching identity means the cached content is
-/// byte-identical to what a locked read would return right now.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FileIdentity {
-    dev: u64,
-    ino: u64,
-    mtime_sec: i64,
-    mtime_nsec: i64,
-    len: u64,
-}
-
-fn stat_identity(metadata: &fs::Metadata) -> FileIdentity {
-    use std::os::unix::fs::MetadataExt;
-    FileIdentity {
-        dev: metadata.dev(),
-        ino: metadata.ino(),
-        mtime_sec: metadata.mtime(),
-        mtime_nsec: metadata.mtime_nsec(),
-        len: metadata.len(),
-    }
-}
-
-/// One validated document read held in the process-wide read-through cache.
+/// byte-identical to what a locked read would return right now. One
+/// validated document read held in the process-wide read-through cache.
 struct CachedRead {
     identity: FileIdentity,
     content: String,

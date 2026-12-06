@@ -45,3 +45,27 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     )
     .map_err(io::Error::from)
 }
+
+/// The stat identity of one file: dev/ino/mtime/len. Content rewrites
+/// change the mtime or the inode, so a match means the content is unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileIdentity {
+    pub dev: u64,
+    pub ino: u64,
+    pub mtime_sec: i64,
+    pub mtime_nsec: i64,
+    pub len: u64,
+}
+
+/// Read [`FileIdentity`] off a file's metadata.
+#[must_use]
+pub fn stat_identity(metadata: &std::fs::Metadata) -> FileIdentity {
+    use std::os::unix::fs::MetadataExt;
+    FileIdentity {
+        dev: metadata.dev(),
+        ino: metadata.ino(),
+        mtime_sec: metadata.mtime(),
+        mtime_nsec: metadata.mtime_nsec(),
+        len: metadata.len(),
+    }
+}
