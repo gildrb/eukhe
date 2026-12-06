@@ -248,23 +248,11 @@ const JOB_OUTPUT_PREVIEW_LINES: usize = 12;
 const JOB_OUTPUT_PREVIEW_BYTES: usize = 1200;
 
 /// The head line a settled command renders: its first non-empty line,
-/// capped, plus a more-lines count; the ledger (`details.command`) keeps
-/// the whole script. Mirrors the effects report's excerpt.
+/// capped, plus a more-lines count ([`eukhe_types::effects::text_excerpt`]);
+/// the ledger (`details.command`) keeps the whole script.
 #[must_use]
 fn preview_command(command: &str) -> String {
-    const CAP: usize = 100;
-    let mut lines = command.lines().map(str::trim);
-    let head = lines.find(|line| !line.is_empty()).unwrap_or_default();
-    let mut more = lines.count();
-    let mut excerpt = head.to_owned();
-    if head.chars().count() > CAP {
-        excerpt = head.chars().take(CAP).collect();
-        more += 1;
-    }
-    match more {
-        0 => excerpt,
-        n => format!("{excerpt} ... (+{n} more lines)"),
-    }
+    eukhe_types::effects::text_excerpt(command)
 }
 
 /// The bounded transcript of a settled job: the first two lines and the

@@ -346,28 +346,13 @@ pub struct RanEffect {
 }
 
 impl RanEffect {
-    /// The report cap: a command's shown excerpt is at most this many
-    /// characters of its first line.
-    const COMMAND_CAP: usize = 100;
-
     /// The command as a report shows it: its first non-empty line, cut at
-    /// [`Self::COMMAND_CAP`], plus ` ... (+N more lines)` when the command
-    /// has more lines or the line ran past the cap. The ledger keeps the
-    /// full command.
+    /// [`text_excerpt`]'s cap, plus ` ... (+N more lines)` when the
+    /// command has more lines or the line ran past the cap. The ledger
+    /// keeps the full command.
     #[must_use]
     fn command_excerpt(&self) -> String {
-        let mut lines = self.command.lines().map(str::trim);
-        let head = lines.find(|line| !line.is_empty()).unwrap_or_default();
-        let mut more = lines.count();
-        let mut excerpt = head.to_owned();
-        if head.chars().count() > Self::COMMAND_CAP {
-            excerpt = head.chars().take(Self::COMMAND_CAP).collect();
-            more += 1;
-        }
-        match more {
-            0 => excerpt,
-            n => format!("{excerpt} ... (+{n} more lines)"),
-        }
+        text_excerpt(&self.command)
     }
 
     /// The effect's line in the end-of-run message: `- e3 git push origin
@@ -398,6 +383,27 @@ impl RanEffect {
             self.command_excerpt(),
             EffectClass::names(&self.classes)
         )
+    }
+}
+
+/// The excerpt a report or notice shows of a multi-line command: its
+/// first non-empty line, at most 100 characters, plus
+/// ` ... (+N more lines)` when the command has more lines or the line ran
+/// past the cap. The callers keep the full text beside it.
+#[must_use]
+pub fn text_excerpt(text: &str) -> String {
+    const COMMAND_CAP: usize = 100;
+    let mut lines = text.lines().map(str::trim);
+    let head = lines.find(|line| !line.is_empty()).unwrap_or_default();
+    let mut more = lines.count();
+    let mut excerpt = head.to_owned();
+    if head.chars().count() > COMMAND_CAP {
+        excerpt = head.chars().take(COMMAND_CAP).collect();
+        more += 1;
+    }
+    match more {
+        0 => excerpt,
+        n => format!("{excerpt} ... (+{n} more lines)"),
     }
 }
 
