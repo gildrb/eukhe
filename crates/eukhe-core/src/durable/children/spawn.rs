@@ -624,12 +624,8 @@ pub(super) async fn admit_spawns(
     }
     let failed = failures.join("; ");
     if handles.is_empty() {
-        // No child started: the admission never happened. Roll it back —
-        // the rows to tombstones, the crown to its pre-admission state,
-        // the carves back to this session — or a split whose children all
-        // failed would hold the node split forever: never splittable
-        // again, its node bound spent on ghosts, its carves never
-        // returned.
+        // No child started: the admission never happened (see
+        // `rollback_admission`) — or the node would stay split forever.
         let previous = previous_local
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
