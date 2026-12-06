@@ -58,7 +58,7 @@ use futures::StreamExt as _;
 use super::notices::{self, NoticeKind};
 use super::runs::{Checked, SeenModel};
 use super::{BudgetGate, Held};
-use crate::durable::rlm::now_millis;
+use crate::autonomous::now_millis;
 
 /// Chat-template framing charged per locally counted message (as
 /// `output_cap_prompt_tokens` charges it): a tokenizer counts a message's

@@ -114,12 +114,7 @@ pub struct AgentCronJobStore {
     owner: Arc<owner::ClaimOwner>,
 }
 
-pub(crate) fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or_default()
-}
+pub(crate) use crate::autonomous::now_millis;
 
 pub(crate) fn iso_from_millis(millis: u64) -> String {
     crate::session::manager::format_iso(millis as i64)

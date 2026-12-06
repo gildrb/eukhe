@@ -290,7 +290,7 @@ async fn call(
             UserContent::Text(format!("Tool issue reported for {tool}: {description}")),
             true,
             Some(json!({ "tool": tool, "description": description })),
-            super::rlm::now_millis(),
+            crate::autonomous::now_millis(),
         )?;
         let harness = deps
             .harness

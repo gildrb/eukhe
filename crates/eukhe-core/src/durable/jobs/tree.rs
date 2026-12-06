@@ -49,11 +49,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::{JobEnd, JobKind, Wait};
+use crate::autonomous::now_millis;
 use crate::durable::deps::SessionClosing;
 use crate::durable::entries::input_entry;
 use crate::durable::main_conversation::main_conversation_id;
 use crate::durable::messages::JOB_SETTLED_CUSTOM_TYPE;
-use crate::durable::rlm::{now_millis, submit_notice, CustomNotice};
+use crate::durable::rlm::{submit_notice, CustomNotice};
 use crate::durable::{EukheSession, HostDeps, OpenedSession, ServiceStop, StoredWork};
 
 /// The document kind of a job node.

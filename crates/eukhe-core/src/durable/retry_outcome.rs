@@ -458,7 +458,7 @@ async fn record_row(
             "finalError": row.error,
             "provider": provider,
         })),
-        crate::durable::rlm::now_millis(),
+        crate::autonomous::now_millis(),
     )?;
     let key = entry_id.to_string();
     let conversation_id = conversation.id();

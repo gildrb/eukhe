@@ -49,6 +49,7 @@ pub(crate) async fn kernel_test_lock() -> tokio::sync::MutexGuard<'static, ()> {
 
 use std::sync::Arc;
 
+use crate::autonomous::now_millis;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::JsonError;
 use eukhe_durable::harness::define::define_extension;
@@ -112,17 +113,6 @@ impl CustomNotice {
             self.timestamp,
         )
     }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "milliseconds since the epoch fit in u64 for the next 500 million years"
-)]
-pub(crate) fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or_default()
 }
 
 /// What the RLM extension shares between its tool, hooks, and host

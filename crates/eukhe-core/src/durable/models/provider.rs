@@ -95,12 +95,12 @@ use super::park::{
 };
 use super::timing::{self, RequestTiming};
 use super::MODEL_BACKUP_SWITCH_CUSTOM_TYPE;
+use crate::autonomous::now_millis;
 use crate::cron::rlm_heartbeat::{RlmHeartbeatMutation, SessionBinding};
 use crate::cron::store::{AgentCronJobStore, CreateAgentCronJobInput};
 use crate::cron::JobStatus;
 use crate::durable::compaction::auxiliary_model::show_notice_row;
 use crate::durable::entries::{CustomStateData, CUSTOM_STATE_ENTRY};
-use crate::durable::rlm::now_millis;
 use crate::durable::HostDeps;
 use crate::settings::SettingsManager;
 

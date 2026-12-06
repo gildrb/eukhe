@@ -20,7 +20,7 @@ use eukhe_types::pi_ai::AssistantMessage;
 use serde_json::{Map, Value};
 
 use super::park::{is_quota_block_failure, quota_failure_reset_ms};
-use crate::durable::rlm::now_millis;
+use crate::autonomous::now_millis;
 
 use crate::auth::accounts::{accounts_of, entry_of, keeps_accounts, with_limit, Account};
 use crate::auth::{
@@ -319,7 +319,7 @@ pub(super) fn read_credential(
             .map(|object| (String::new(), object.clone()));
     }
     let accounts = accounts_of(provider, entry);
-    book.stick(provider, &accounts, crate::durable::rlm::now_millis());
+    book.stick(provider, &accounts, now_millis());
     book.current(provider, &accounts)
         .map(|account| (account.identity, account.credential))
 }

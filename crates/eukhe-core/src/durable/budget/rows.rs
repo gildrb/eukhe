@@ -26,7 +26,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use super::gate::{deferred_key, failed_spend, GatedOptions, Request, Row, DEFAULT_DEADLINE_MS};
 use super::notices;
 use super::BudgetGate;
-use crate::durable::rlm::now_millis;
+use crate::autonomous::now_millis;
 
 /// The output a classifier answer is bounded by: its answers are labels
 /// and scores.

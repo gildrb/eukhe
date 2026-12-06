@@ -2,6 +2,7 @@
 //! presentation constants in core/messages.ts.
 
 use crate::agent_messaging::sanitize_message_header_value;
+use crate::autonomous::now_millis;
 use crate::cron::AgentCronJob;
 use eukhe_types::ai::{TextContent, UserContent, UserContentBlock, UserMessage};
 use eukhe_types::input_origin::Report;
@@ -103,12 +104,6 @@ impl CompactionOutcomeKind {
             Self::Failed => "failed",
         }
     }
-}
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_millis() as u64)
 }
 
 /// The resolved-line text of a retry episode that recovered: the last
