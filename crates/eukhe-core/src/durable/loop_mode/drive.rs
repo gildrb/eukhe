@@ -157,13 +157,10 @@ pub(crate) fn core_error(error: &eukhe_bend::Error) -> SessionError {
 pub(crate) const LOOP_FRAME_END: &str = "[/loop]";
 
 /// The text an iteration submits: the loop's prompt framed as the loop it
-/// is. A bare repetition reads as a fresh message from the user, and the
-/// model answers the repetition — that it is repeated, that the user
-/// seems stuck — instead of working toward the condition. The frame names
-/// the iteration, the condition that ends the loop, and the last check's
-/// outcome, so each turn starts from the loop's state;
-/// [`LOOP_FRAME_END`] closes it. Pure presentation at the boundary: the
-/// compiled core's `Submit` text is carried unchanged inside the frame.
+/// is — the iteration, the condition that ends the loop, the last check's
+/// outcome — so a bare repetition is answered as the loop, not as a fresh
+/// message from the user. [`LOOP_FRAME_END`] closes it. Pure presentation:
+/// the compiled core's `Submit` text is carried unchanged inside the frame.
 #[must_use]
 pub(crate) fn iteration_prompt(
     state: &LoopState,
