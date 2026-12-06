@@ -247,14 +247,6 @@ pub fn create_heartbeat_prompt_message(
 const JOB_OUTPUT_PREVIEW_LINES: usize = 12;
 const JOB_OUTPUT_PREVIEW_BYTES: usize = 1200;
 
-/// The head line a settled command renders: its first non-empty line,
-/// capped, plus a more-lines count ([`eukhe_types::effects::text_excerpt`]);
-/// the ledger (`details.command`) keeps the whole script.
-#[must_use]
-fn preview_command(command: &str) -> String {
-    eukhe_types::effects::text_excerpt(command)
-}
-
 /// The bounded transcript of a settled job: the first two lines and the
 /// last eight, with one marker between; unchanged when it already fits.
 #[must_use]
@@ -264,10 +256,10 @@ fn preview_job_output(output: &str) -> String {
         return output.to_owned();
     }
     // A `$ <command>` echo is the job's own command again, not its outcome:
-    // cap it as `preview_command` caps one, keep the outcome lines whole.
+    // cap it as `text_excerpt` caps one, keep the outcome lines whole.
     let cap = |line: &str| {
         if line.starts_with("$ ") {
-            preview_command(line)
+            eukhe_types::effects::text_excerpt(line)
         } else {
             line.to_owned()
         }
@@ -323,7 +315,8 @@ pub fn create_job_settled_message(
             }
             // The row is one line even for a script: the quoted excerpt.
             // The ledger (details.command) keeps the whole script.
-            let excerpt = serde_json::to_string(&preview_command(command)).unwrap_or_default();
+            let excerpt = serde_json::to_string(&eukhe_types::effects::text_excerpt(command))
+                .unwrap_or_default();
             (
                 ASYNC_BASH_COMPLETION_CUSTOM_TYPE,
                 report.render(&format!("Command: {excerpt}")),
