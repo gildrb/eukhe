@@ -538,6 +538,8 @@ mod tests {
         let root = dir.path();
         let run = |args: &[&str]| {
             let status = Command::new("git")
+                .arg("-c")
+                .arg("commit.gpgsign=false")
                 .args(args)
                 .current_dir(root)
                 .env("GIT_AUTHOR_NAME", "t")
