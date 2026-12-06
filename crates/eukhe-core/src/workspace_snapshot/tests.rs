@@ -17,7 +17,11 @@ use super::{
 use super::{open_leaf, OpenLeaf};
 
 fn git(dir: &Path, args: &[&str]) {
-    let output = git_command(args, dir).into_std().output().unwrap();
+    // The host's global config signs commits through an agent the clean
+    // test env cannot reach; the fixture repos sign none.
+    let mut unsigned = vec!["-c", "commit.gpgsign=false"];
+    unsigned.extend_from_slice(args);
+    let output = git_command(&unsigned, dir).into_std().output().unwrap();
     assert!(
         output.status.success(),
         "git {args:?} failed: {}",
