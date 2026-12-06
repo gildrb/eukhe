@@ -247,8 +247,8 @@ pub fn create_heartbeat_prompt_message(
 const JOB_OUTPUT_PREVIEW_LINES: usize = 12;
 const JOB_OUTPUT_PREVIEW_BYTES: usize = 1200;
 
-/// The bounded transcript of a settled job: the first two lines and the
-/// last eight, with one marker between; unchanged when it already fits.
+/// The bounded transcript of a settled job: the first two and last eight
+/// lines, one marker between; unchanged when it already fits.
 #[must_use]
 fn preview_job_output(output: &str) -> String {
     let lines: Vec<&str> = output.lines().collect();
