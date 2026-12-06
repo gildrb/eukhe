@@ -624,8 +624,7 @@ pub(super) async fn admit_spawns(
     }
     let failed = failures.join("; ");
     if handles.is_empty() {
-        // No child started: the admission never happened (see
-        // `rollback_admission`) — or the node would stay split forever.
+        // No child started: roll it back (see `rollback_admission`) or the node stays split forever.
         let previous = previous_local
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -648,11 +647,9 @@ pub(super) async fn admit_spawns(
     ))
 }
 
-/// Roll an admission whose every child failed to start: the rows become
-/// tombstones, the crown returns to its pre-admission state, and the
-/// carves return to the session's budget. Best effort: a failure here is
-/// logged, never surfaced over the spawn failures the model already
-/// reads.
+/// Roll an admission whose every child failed to start: rows to
+/// tombstones, crown to pre-admission, carves back. Failures are logged,
+/// never surfaced over the spawn failures the model already reads.
 async fn rollback_admission(
     harness: &Harness,
     children: &Children,
