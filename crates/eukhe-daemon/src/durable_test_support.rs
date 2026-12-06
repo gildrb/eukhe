@@ -161,7 +161,17 @@ pub(crate) async fn loop_sends(conversation: &Conversation) -> Vec<(String, Opti
             };
             match entry.model.as_ref()?.first()? {
                 Message::User(message) => match &message.content {
-                    UserContent::Text(text) => Some((text.clone(), iteration)),
+                    UserContent::Text(text) => {
+                        // An iteration's text carries the loop's frame
+                        // (`loop_mode::drive::LOOP_FRAME_END` closes it);
+                        // these tests assert the prompt they armed the
+                        // loop with.
+                        let text = match text.split_once("\n[/loop]\n") {
+                            Some((_, prompt)) => prompt.to_owned(),
+                            None => text.clone(),
+                        };
+                        Some((text, iteration))
+                    }
                     UserContent::Blocks(_) => None,
                 },
                 _ => None,
