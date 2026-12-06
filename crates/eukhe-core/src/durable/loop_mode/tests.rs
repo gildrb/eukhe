@@ -1124,11 +1124,10 @@ async fn a_duration_past_the_wire_keeps_the_loop_going() {
     lab.close().await;
 }
 
-/// An iteration's submitted text carries the loop's frame: which
-/// iteration, the condition that ends the loop, the last check's
-/// outcome, and the never-a-new-message instruction. A bare repetition
-/// reads as a fresh message from the user, and the model answers the
-/// repetition instead of the condition.
+/// An iteration's submitted text carries the loop's frame — which
+/// iteration, the condition, the last check, the never-a-new-message
+/// instruction — so the repetition is answered as the loop, not as a
+/// fresh message from the user.
 #[tokio::test]
 async fn an_iterations_prompt_carries_the_loop_frame() {
     let lab = open(vec![
