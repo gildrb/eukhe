@@ -23,6 +23,7 @@ use futures::future::BoxFuture;
 use super::scratch::Scratch;
 use super::{changes, check_file, copy_of, run_check, verdict, Pass, Probe};
 use crate::autonomous::now_millis;
+use crate::durable::acceptance::evidence::cut;
 use crate::durable::acceptance::evidence::{read_text_answer, Ran};
 use crate::durable::acceptance::{Judge, JudgeQuestion, JudgeReply, JudgeRequest};
 use crate::durable::budget::BudgetGate;
@@ -132,15 +133,6 @@ pub(crate) fn read_attack(reply: &str) -> Result<Attack, String> {
         required: field("required")?,
     })
 }
-
-fn cut(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let prefix: String = text.chars().take(max).collect();
-    format!("{prefix}\n... [truncated]")
-}
-
 /// The attacker's evidence: the checks, then each changed file of the
 /// code under test, whole.
 fn attack_evidence(probe: &AttackProbe, files: &[(String, String)]) -> String {
