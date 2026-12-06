@@ -18,13 +18,11 @@ mod tests;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eukhe_ai::models::{create_models, CreateModelsOptions};
 use eukhe_chord::context::{without_abort_signal, Context};
 use eukhe_chord::json::JsonError;
 use eukhe_durable::entries::ASSISTANT_ENTRY;
 use eukhe_durable::errors::StorageError;
-use eukhe_durable::harness::registry::create_registry;
-use eukhe_durable::harness::types::{AgentChange, FieldChange, HarnessOptions, ModelRef};
+use eukhe_durable::harness::types::{AgentChange, FieldChange, ModelRef};
 use eukhe_durable::harness::usage::{record_usage, UsageBucket};
 use eukhe_durable::harness::{Harness, RootOptions};
 use eukhe_durable::session::{SessionError, SessionResult, Tx};
@@ -35,6 +33,7 @@ use eukhe_types::platform::access::PRIVATE_DIR_MODE;
 use futures::FutureExt;
 
 use self::plan::{plan_import, ImportPlan, PlannedHead};
+use super::fork::harness_options;
 use super::staging::{lock_staging, publish, staging_dir, PublishError, StagingKind};
 
 /// What [`import_legacy_session`] wrote.
@@ -258,15 +257,6 @@ async fn write_storage(
     created?;
     closed?;
     Ok(())
-}
-
-/// The Harness options of the import: nothing runs, so no models and only
-/// the built-in tasks.
-fn harness_options() -> HarnessOptions {
-    HarnessOptions::new(
-        create_models(CreateModelsOptions::default()),
-        Arc::new(create_registry()),
-    )
 }
 
 /// Append every planned entry.

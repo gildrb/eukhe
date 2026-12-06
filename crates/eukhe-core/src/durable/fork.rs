@@ -482,9 +482,9 @@ async fn fork_storage(
     Ok(fork.id())
 }
 
-/// The Harness options of the fork: nothing runs, so no models and only the
-/// built-in tasks (forks copy documents without their definitions).
-fn harness_options() -> HarnessOptions {
+/// The Harness options of a copy operation (a fork or an import): nothing
+/// runs, so no models and only the built-in tasks.
+pub(super) fn harness_options() -> HarnessOptions {
     HarnessOptions::new(
         create_models(CreateModelsOptions::default()),
         Arc::new(create_registry()),
