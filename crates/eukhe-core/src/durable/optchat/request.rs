@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use crate::autonomous::now_millis;
 use eukhe_ai::utils::transcript::get_current_system_message;
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::types::{HookApi, HookResult, RequestMessages};
@@ -486,12 +487,4 @@ pub(crate) fn request_messages(
     out.extend(state_rows);
     out.extend(rest);
     out
-}
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
 }

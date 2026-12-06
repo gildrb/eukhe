@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::autonomous::now_millis;
 use eukhe_bend::rules::compactor::{self, Pend};
 use eukhe_bend::rules::optchat::Demand;
 use eukhe_types::daemon::{MemoryLine, MemoryUpdate};
@@ -1105,10 +1106,4 @@ pub(super) fn display_date(date: &str) -> String {
     } else {
         format!("{day} {clock} {offset}")
     }
-}
-
-fn now_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_millis() as u64)
 }
