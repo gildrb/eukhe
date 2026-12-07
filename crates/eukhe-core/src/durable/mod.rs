@@ -103,3 +103,14 @@ pub use settings::{
 };
 pub use staging::{sweep_stale_staging_dirs, StagingSweep};
 pub use state_tree::{LiveStateTree, TreeCursor};
+
+/// A user message test helper shared by the per-file test modules: the
+/// constructor is identical in each, so the crate defines it once.
+#[cfg(test)]
+pub(crate) fn user_message(text: &str) -> eukhe_types::session::AgentMessage {
+    eukhe_types::session::AgentMessage::User(eukhe_types::ai::UserMessage {
+        content: eukhe_types::ai::UserContent::Text(text.to_string()),
+        timestamp: 0,
+        rest: serde_json::Map::default(),
+    })
+}

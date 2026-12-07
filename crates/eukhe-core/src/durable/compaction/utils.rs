@@ -317,15 +317,8 @@ pub const SUMMARIZATION_SYSTEM_PROMPT: &str = "You are a context summarization a
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::durable::user_message as user;
     use eukhe_types::pi_ai::{Api, KnownApi};
-
-    fn user(text: &str) -> AgentMessage {
-        AgentMessage::User(eukhe_types::ai::UserMessage {
-            content: eukhe_types::ai::UserContent::Text(text.to_string()),
-            timestamp: 0,
-            rest: serde_json::Map::default(),
-        })
-    }
 
     fn assistant_with_tool_call() -> AgentMessage {
         let mut arguments = serde_json::Map::new();

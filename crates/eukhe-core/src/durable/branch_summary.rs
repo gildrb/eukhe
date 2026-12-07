@@ -326,6 +326,7 @@ pub fn branch_summary_presentation(summary: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::durable::user_message as user;
     use eukhe_types::session::EntryBase;
 
     fn entry(id: &str, parent: Option<&str>, message: AgentMessage) -> FileEntry {
@@ -338,14 +339,6 @@ mod tests {
                 rest: serde_json::Map::default(),
             },
         }
-    }
-
-    fn user(text: &str) -> AgentMessage {
-        AgentMessage::User(eukhe_types::ai::UserMessage {
-            content: eukhe_types::ai::UserContent::Text(text.to_string()),
-            timestamp: 0,
-            rest: serde_json::Map::default(),
-        })
     }
 
     #[test]
