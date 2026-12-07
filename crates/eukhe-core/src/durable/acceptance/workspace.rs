@@ -19,6 +19,7 @@
 //! ([`StateParts::moved_in_workspace_only`]), so such a check still
 //! settles a claim.
 
+use super::evidence::cut;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -492,8 +493,7 @@ pub(crate) async fn user_messages(
             };
             let text = user_text(&message.content);
             messages.push(if text.chars().count() > max_chars {
-                let prefix: String = text.chars().take(max_chars).collect();
-                format!("{prefix}\n... [truncated]")
+                cut(&text, max_chars)
             } else {
                 text
             });
