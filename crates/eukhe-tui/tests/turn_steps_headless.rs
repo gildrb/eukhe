@@ -1,7 +1,8 @@
 //! Headless e2e for the turn's step layout (the role gutter): the user
 //! header's `>` mark, thinking collapsed to one row at `overview` and
-//! expanded behind its bar at `details`, agent text at the text column,
-//! one blank row between steps and before the reply, none inside a step.
+//! `details`, expanded behind its bar at `all`, agent text at the text
+//! column, one blank row between steps and before the reply, none inside
+//! a step.
 //! A run that stops at its tool round cap says so instead of the no-reply
 //! report.
 #![cfg(unix)]
@@ -259,7 +260,7 @@ fn ctrl_o() -> HeadlessStep {
 }
 
 /// The fullscreen frames of the scripted turn at `overview`, then one
-/// Ctrl+O (`details`).
+/// Ctrl+O per level (`details`, `all`).
 fn run_turn(ending: Ending, needle: &str) -> Vec<String> {
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -278,6 +279,8 @@ fn run_turn(ending: Ending, needle: &str) -> Vec<String> {
             needle: needle.to_string(),
             timeout_ms: 10_000,
         },
+        HeadlessStep::WaitMs(300),
+        ctrl_o(),
         HeadlessStep::WaitMs(300),
         ctrl_o(),
         HeadlessStep::WaitMs(300),
@@ -363,8 +366,8 @@ const OVERVIEW: &str = " > fix the greeting in hello.rs
 
        fn greet() { println!(\"Hello, world!\"); }";
 
-/// The rows `details` shows: each thinking expanded behind its bar.
-const DETAILS: [&str; 4] = [
+/// The rows `all` shows: each settled thinking expanded behind its bar.
+const ALL: [&str; 4] = [
     "   - thinking",
     "   | The user wants the greeting fixed. First read src/hello.rs to see what it prints.",
     "   | The compile error is in a different file, unrelated to my patch. Report it.",
@@ -375,21 +378,27 @@ const DETAILS: [&str; 4] = [
 fn a_turn_reads_as_steps_in_the_role_gutter() {
     let frames = run_turn(Ending::Answer, "Fixed the greeting");
     assert_ascii(&frames);
+    // One Ctrl+O per level: `overview` folds thinking to its summary row,
+    // `details` folds the settled block too (the expanded block was the
+    // transcript's wall), `all` expands it behind its bar.
     let overview = frames
         .iter()
-        .rev()
         .find(|frame| frame.contains("+ thinking:") && frame.contains("Fixed the greeting"))
         .expect("an overview frame with the answer");
-    let details = frames.last().expect("frames");
+    let details = frames
+        .iter()
+        .rev()
+        .find(|frame| frame.contains("+ thinking:"))
+        .expect("a details frame");
+    let all = frames.last().expect("frames");
     assert_eq!(transcript(overview), OVERVIEW);
     let details = transcript(details);
-    for row in DETAILS {
-        assert!(
-            details.lines().any(|line| line == row),
-            "{row:?} in:\n{details}"
-        );
+    assert!(details.contains("+ thinking:"), "{details}");
+    assert!(!details.contains("- thinking"), "{details}");
+    let all = transcript(all);
+    for want in ALL {
+        assert!(all.lines().any(|row| row == want), "{want:?} in:\n{all}");
     }
-    assert!(!details.contains("+ thinking"), "{details}");
 }
 
 #[test]

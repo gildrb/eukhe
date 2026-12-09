@@ -375,14 +375,14 @@ fn a_selection_keeps_its_text_while_rows_around_it_change() {
 }
 
 /// Rows above the selection inside its own entry: the expanded thinking
-/// above an answer grows (`details`), and the selection moves with the
+/// above an answer grows (`all`), and the selection moves with the
 /// answer's text.
 #[test]
 fn a_selection_moves_with_its_text_inside_its_entry() {
     use crate::chat::MessageBlock::{Text, Thinking};
     let mut view = view_with_messages(0);
     view.splash_suppressed = true;
-    view.detail = crate::chat::Detail::Details;
+    view.detail = crate::chat::Detail::All;
     push_message(&mut view, 0);
     let message = |thinking: &str| {
         assistant(

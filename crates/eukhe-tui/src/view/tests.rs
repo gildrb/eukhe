@@ -530,7 +530,7 @@ fn running_card_is_not_cached_and_settled_card_is() {
 }
 
 /// A conversation-detail change re-flows every cached row (thinking
-/// blocks and tool output expand).
+/// blocks expand at `all`, tool output expands there too).
 #[test]
 fn detail_change_invalidates_cached_rows() {
     let mut view = view_with(vec![ChatEntry::Assistant(Box::new(AssistantMessage {
@@ -544,14 +544,19 @@ fn detail_change_invalidates_cached_rows() {
         aborted: false,
     }))]);
     // The collapsed thinking sits at the overview level (the startup
-    // level since the 2026-09-28 directive).
+    // level since the 2026-09-28 directive) -- and at `details`, which
+    // folds settled thinking too; `all` expands it.
     view.detail = Detail::Overview;
     let overview = transcript_text(&mut view, 80);
     view.detail = view.detail.next();
     let details = transcript_text(&mut view, 80);
     assert!(overview.contains("+ thinking: thinking body"));
     assert!(!overview.contains("| thinking body"));
-    assert!(details.contains("| thinking body"));
+    assert!(details.contains("+ thinking: thinking body"));
+    assert!(!details.contains("| thinking body"));
+    view.detail = view.detail.next();
+    let all = transcript_text(&mut view, 80);
+    assert!(all.contains("| thinking body"));
 }
 
 /// The compaction summary is a collapsible block (TS
@@ -816,10 +821,7 @@ fn a_turn_renders_as_steps_in_the_gutter() {
         [
             " > hello",
             "",
-            "   - thinking",
-            "   | First thought about the task.",
-            "   | Second thought follows.",
-            "   | Third one closes.",
+            "   + thinking: First thought about the task.",
             "     Looking at the reference first.",
         ],
         "{plain:?}"
@@ -828,28 +830,25 @@ fn a_turn_renders_as_steps_in_the_gutter() {
         plain[card + 1..],
         [
             "",
-            "   - thinking",
-            "   | It is a client-rendered page.",
+            "   + thinking: It is a client-rendered page.",
             "",
             "     The page is client-rendered."
         ],
         "{plain:?}"
     );
-    // The thinking body is in the thinking style (inline code included)
-    // behind the dim bar; the reply keeps its markdown rendering (the
-    // inline code in the code color, the body upright in the text color).
+    // The folded summary rows are dim; the reply keeps its markdown
+    // rendering (the inline code in the code color, the body upright in
+    // the text color).
     let dim = theme.fg_style(ThemeColor::Dim);
-    for index in [prompt + 3, prompt + 4, prompt + 5, card + 3] {
+    for index in [prompt + 2, card + 2] {
         let body: Vec<&crate::Span> = rows[index]
             .iter()
             .filter(|span| !span.content.trim().is_empty())
             .filter(|span| !span.content.starts_with('\u{1b}'))
             .collect();
-        assert_eq!(body[0].content, "| ");
-        assert_eq!(body[0].style, dim);
         assert!(
-            body[1..].iter().all(|span| span.style == thinking),
-            "thinking-styled row {index}: {:?}",
+            body.iter().all(|span| span.style == dim),
+            "summary row {index}: {:?}",
             rows[index]
         );
     }
@@ -1214,9 +1213,9 @@ fn the_collapsed_view_renders_every_activity_item_as_details_does() {
         text.contains("   + thinking: hmm") && !text.contains("- thinking"),
         "the collapsed view shows the thinking as its summary row: {text}"
     );
-    // The ONLY difference from `details` is the thinking: the
-    // Ctrl+O cycle from the collapsed startup is the
-    // thinking-visibility toggle (details-with-thinking).
+    // Settled thinking folds at `details` too (the expanded block was
+    // the transcript's wall): for this fixture the two levels render
+    // the same rows.
     view.detail = view.detail.next();
     assert_eq!(view.detail, Detail::Details);
     let details = transcript_text(&mut view, 80);
@@ -1229,8 +1228,8 @@ fn the_collapsed_view_renders_every_activity_item_as_details_does() {
         "the notice keeps its own row at details: {details}"
     );
     assert!(
-        details.contains("   - thinking") && details.contains("   | hmm"),
-        "the thinking expands at details: {details}"
+        details.contains("   + thinking: hmm") && !details.contains("- thinking"),
+        "the thinking stays folded at details: {details}"
     );
 }
 

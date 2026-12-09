@@ -61,8 +61,9 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
     };
 
     // The healthy row renders the thinking block collapsible and
-    // detail-gated: one summary row at the collapsed default level, the
-    // body under its header once the detail cycle reveals thinking.
+    // detail-gated: one summary row at the collapsed levels (`overview`,
+    // and settled blocks at `details`), the body under its header at
+    // `all`.
     let mut view = test_view();
     for entry in assistant_value_to_entries(&healthy_row) {
         view.push_entry(entry);
@@ -85,7 +86,7 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
             .any(|row| row.contains("nightly cron exists for three reasons")),
         "the text block renders at every level: {collapsed:?}"
     );
-    view.detail = crate::chat::Detail::Details;
+    view.detail = crate::chat::Detail::All;
     let expanded = frame_text(&mut view);
     assert!(
         expanded
@@ -94,7 +95,7 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
             && expanded.iter().any(|row| row
                 .trim_end()
                 .ends_with("   | The operator asks: why do we need the nightly cron again?")),
-        "the thinking body renders under its header once the detail level reveals it: {expanded:?}"
+        "the thinking body renders under its header at the all level: {expanded:?}"
     );
     assert!(
         expanded

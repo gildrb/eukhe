@@ -21,8 +21,10 @@ pub enum Detail {
     /// `overview`: thinking collapsed to one row, tool output and edit
     /// diffs collapsed.
     Overview,
-    /// `details`: thinking expanded, edit diffs expanded, tool output
-    /// collapsed.
+    /// `details`: the live thinking ticker and edit diffs expanded;
+    /// settled thinking and tool output collapsed. A sanctioned divergence
+    /// from the TS product (whose `details` expands settled thinking): the
+    /// expanded block was the transcript's wall (operator, 2026-12-09).
     Details,
     /// `all`: thinking expanded, edit diffs and tool output expanded.
     All,
@@ -40,8 +42,8 @@ impl Detail {
         }
     }
 
-    /// Thinking blocks expand; `overview` collapses each to its summary
-    /// row.
+    /// The live thinking ticker expands; `overview` collapses every block
+    /// to its summary row, and `details` folds settled blocks to it too.
     #[must_use]
     pub fn show_thinking(self) -> bool {
         !matches!(self, Detail::Overview)
@@ -471,7 +473,9 @@ pub fn render_assistant(
                     crate::rows::Gutter::Text.body_col(),
                 ));
             }
-            MessageBlock::Thinking(text) if detail.show_thinking() => {
+            // Settled thinking folds to its summary at `details` too: the
+            // expanded block was the transcript's wall (operator, 2026-12-09).
+            MessageBlock::Thinking(text) if detail == Detail::All => {
                 let stream = if message.streaming {
                     ThinkingStream::Live
                 } else {
@@ -479,6 +483,16 @@ pub fn render_assistant(
                 };
                 out.extend(render_thinking_block(
                     text, stream, theme, &md, width, cache,
+                ));
+            }
+            MessageBlock::Thinking(text) if detail.show_thinking() && message.streaming => {
+                out.extend(render_thinking_block(
+                    text,
+                    ThinkingStream::Live,
+                    theme,
+                    &md,
+                    width,
+                    cache,
                 ));
             }
             MessageBlock::Thinking(text) => {
@@ -900,11 +914,12 @@ mod streaming_ticker {
         assert_eq!(rows, ["", "   - thinking", "   | one", "   | two"]);
     }
 
-    /// A settled block keeps today's behavior: full text, plain header.
+    /// A settled block shows its full text at `all`; settled blocks fold
+    /// to their summary row at `details`.
     #[test]
     fn a_settled_block_shows_in_full() {
         let thinking = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix";
-        let rows = render(&assistant(false, thinking), Detail::Details);
+        let rows = render(&assistant(false, thinking), Detail::All);
         assert_eq!(
             rows,
             [

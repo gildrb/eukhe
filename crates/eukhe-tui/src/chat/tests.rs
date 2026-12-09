@@ -1011,21 +1011,35 @@ fn overview_collapses_thinking_to_one_dim_row() {
     assert_eq!(text, ["", summary, "     Reading the file."]);
 }
 
-/// `details` expands thinking under a dim `- thinking` header, its
-/// paragraphs dense behind the dim `| ` bar.
+/// `details` folds the settled thinking to its one dim summary row (the
+/// expanded block was the transcript's wall); `all` keeps it expanded
+/// under a dim `- thinking` header, its paragraphs dense behind the dim
+/// `| ` bar.
 #[test]
-fn details_expands_thinking_behind_the_bar() {
+fn details_folds_settled_thinking_and_all_expands_it() {
     let theme = theme();
     let dim = theme.fg_style(ThemeColor::Dim);
-    let rows = render_assistant(
-        &thinking_message(),
-        Detail::Details,
-        &theme,
-        "  ",
-        60,
-        &mut crate::markdown::MarkdownBlockCache::default(),
+    let render = |detail| {
+        render_assistant(
+            &thinking_message(),
+            detail,
+            &theme,
+            "  ",
+            80,
+            &mut crate::markdown::MarkdownBlockCache::default(),
+        )
+    };
+    let summary = "   + thinking: First read src/hello.rs to see what it prints.";
+    let details = render(Detail::Details);
+    assert_eq!(
+        details[1],
+        vec![
+            Span::styled(summary, dim),
+            Span::raw(" ".repeat(80 - summary.len())),
+        ]
     );
-    let text: Vec<String> = rows
+    let all = render(Detail::All);
+    let text: Vec<String> = all
         .iter()
         .map(|row| row.iter().map(|s| s.content.as_str()).collect::<String>())
         .map(|row| row.trim_end().to_string())
@@ -1040,11 +1054,7 @@ fn details_expands_thinking_behind_the_bar() {
             "     Reading the file.",
         ]
     );
-    assert!(rows[1]
-        .iter()
-        .filter(|span| !span.content.trim().is_empty())
-        .all(|span| span.style == dim));
-    assert!(rows[2]
+    assert!(all[2]
         .iter()
         .any(|span| span.content == "| " && span.style == dim));
 }
