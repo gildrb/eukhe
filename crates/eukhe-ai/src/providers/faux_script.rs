@@ -396,13 +396,7 @@ async fn held_until_released(gate: &Path) -> Result<(), Thrown> {
     };
     let stream = match connect_transport(gate, eukhe_bend::rules::server_peer::PEER_RULES).await {
         Ok(stream) => stream,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(&released) =>
-        {
-            return Ok(())
-        }
+        Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(released) => return Ok(()),
         Err(error) => return Err(failed(&error)),
     };
     let (mut reader, _writer) = stream.split();
