@@ -1,4 +1,9 @@
 //! JSON objects with JS own-property order.
+//!
+//! The pinned 1.98.1 clippy asks `#[must_use]` on these getters
+//! (`must_use_candidate`); 1.100's `double_must_use` rejects it once their
+//! iterator types are `must_use`.
+#![allow(clippy::double_must_use)]
 
 use std::sync::Arc;
 

@@ -200,7 +200,7 @@ fn shape(n: usize) -> Vec<Vec<Dir>> {
 
 /// The levels below the root that `n` leaves of a balanced tree need.
 fn levels(n: usize) -> u64 {
-    u64::from(usize::BITS - n.saturating_sub(1).leading_zeros())
+    u64::from(n.saturating_sub(1).bit_width())
 }
 
 /// `path` normalized: relative, inside the workspace, `""` for all of it.

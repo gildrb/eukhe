@@ -1,5 +1,9 @@
 //! Loaded facet generations (port of `facets/loader.ts` and the loader
 //! contracts of `types.ts`). The `node:vm` bundle loader is not ported.
+//!
+//! 1.98.1's clippy asks `#[must_use]` on `dispose` (`must_use_candidate`);
+//! 1.100's `double_must_use` rejects it once `BoxFuture` is already `must_use`.
+#![allow(clippy::double_must_use)]
 
 use std::fmt;
 use std::sync::Arc;

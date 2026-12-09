@@ -661,6 +661,6 @@ mod tests {
     /// Non-skill slash commands mid-text stay literal.
     #[test]
     fn non_skill_slash_commands_mid_text_stay_literal() {
-        assert!(skill_invocations("run /model then /compact it").is_empty());
+        assert_eq!(skill_invocations("run /model then /compact it").len(), 0);
     }
 }

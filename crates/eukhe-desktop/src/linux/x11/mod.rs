@@ -329,8 +329,7 @@ impl X11 {
             .or_else(|| {
                 pid.and_then(|pid| std::fs::read_to_string(format!("/proc/{}/comm", pid.0)).ok())
             })
-            .map(|name| name.trim().to_owned())
-            .unwrap_or_default()
+            .map_or_default(|name| name.trim().to_owned())
     }
 
     fn kind(&self, window: XWindow) -> Kind {

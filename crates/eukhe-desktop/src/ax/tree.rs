@@ -1076,7 +1076,7 @@ mod tests {
             .map(|action| action.name)
             .collect();
         assert_eq!(names, ["increment", "decrement"]);
-        assert!(shown_actions(&slider, ActionNames::Hidden).is_empty());
+        assert_eq!(shown_actions(&slider, ActionNames::Hidden).len(), 0);
     }
 
     #[test]
