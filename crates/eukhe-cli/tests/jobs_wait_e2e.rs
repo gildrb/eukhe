@@ -67,6 +67,9 @@ fn run_watching(
         .env_remove("EUKHE_SESSION_DIR")
         .env_remove("EUKHE_CODING_AGENT_SESSION_DIR")
         .env_remove("RLM_DEPTH")
+        // The isolated HOME keeps the host's git config out -- unless it
+        // sits under XDG_CONFIG_HOME (its commit.gpgsign would sign).
+        .env_remove("XDG_CONFIG_HOME")
         .current_dir(home)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
