@@ -157,7 +157,7 @@ impl RawTheme {
             })
             .collect();
         let export = [file.export.page, file.export.card, file.export.info]
-            .map(|value| value.map(&raw_value));
+            .map(|value| value.map(raw_value));
         Ok(RawTheme {
             vars: names.into_iter().zip(var_values).collect(),
             colors,
