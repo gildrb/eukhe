@@ -5,7 +5,8 @@
 #   apps, the overlay, the Home Manager module on Linux and macOS, the
 #   NixOS module), and what each promises holds: the module installs the
 #   package, the daemon is a systemd user service on Linux and a launchd
-#   agent on macOS, nixpkgs' rustc is the release rust-toolchain.toml pins.
+#   agent on macOS, nixpkgs' rustc is at most one minor behind the release
+#   rust-toolchain.toml pins (nixpkgs trails rustup's stable).
 #   Built on one system, it covers all of them.
 # - home-manager: this system's Home Manager generation built with every
 #   option set (a stand-in eukhe and signal-cli, so nothing heavy is
@@ -126,9 +127,18 @@ let
 in
 {
   eval =
-    assert lib.assertMsg (
-      pkgs.rustc.version == rustChannel
-    ) "nixpkgs' rustc is ${pkgs.rustc.version}; rust-toolchain.toml pins ${rustChannel}";
+    let
+      # nixpkgs updates rust weeks after a rustup release: it carried 1.99.1
+      # while rust-toolchain.toml pinned 1.100.1. The check holds nixpkgs to
+      # at most one minor behind the pin -- never ahead, never further behind;
+      # when nixpkgs catches up, restore the exact match.
+      minor = version:
+        let parts = lib.splitVersion version;
+        in lib.toInt (builtins.elemAt parts 0) * 100 + lib.toInt (builtins.elemAt parts 1);
+      behind = builtins.sub (minor rustChannel) (minor pkgs.rustc.version);
+    in
+    assert lib.assertMsg (behind >= 0 && behind <= 1)
+      "nixpkgs' rustc is ${pkgs.rustc.version}; rust-toolchain.toml pins ${rustChannel} (at most one minor behind)";
     pkgs.writeText "eukhe-eval.json" (builtins.toJSON (lib.genAttrs systems evalSystem));
 
   home-manager =

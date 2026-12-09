@@ -73,8 +73,9 @@
 
       # The build inputs of the source package plus the tools the gates
       # (.github/scripts/ci_local.py) and the tiny-model worker need at run time.
-      # Rust is nixpkgs' rustc, which checks.eval holds to the version
-      # rust-toolchain.toml pins. Lean (bend --verdict) is not here:
+      # Rust is nixpkgs' rustc, which checks.eval holds to at most one minor
+      # behind the version rust-toolchain.toml pins (nixpkgs trails rustup's
+      # stable). Lean (bend --verdict) is not here:
       # .github/scripts/toolchain.env pins a Lean release nixpkgs does not carry.
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
