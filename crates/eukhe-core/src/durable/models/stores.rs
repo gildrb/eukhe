@@ -181,9 +181,7 @@ fn entry_with(provider_id: &str, entry: Option<&Value>, identity: &str, next: Va
         Value::Object(object) if keeps_accounts(provider_id) => object,
         other => return other,
     };
-    let accounts = entry
-        .map(|entry| accounts_of(provider_id, entry))
-        .unwrap_or_default();
+    let accounts = entry.map_or_default(|entry| accounts_of(provider_id, entry));
     if accounts.iter().any(|account| account.identity == identity) {
         entry_of(&with_credential(accounts, identity, object))
     } else {
@@ -405,8 +403,7 @@ impl CredentialStore for AuthJsonCredentialStore {
                     let now = session_credential(&write_book, &write_id, document.get(&write_id));
                     let identity = previous
                         .as_ref()
-                        .map(|(identity, _)| identity.clone())
-                        .unwrap_or_default();
+                        .map_or_default(|(identity, _)| identity.clone());
                     let unchanged = match (&now, &previous) {
                         (Some((_, now)), Some((_, previous))) => now == previous,
                         (None, None) => true,

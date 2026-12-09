@@ -188,7 +188,7 @@ fn git_cut_at(point: &str, tag: &str) -> Cut {
     assert_eq!(listed["success"], true, "get_unknown_effects: {listed}");
     let noted = listed["data"]["effects"]
         .as_array()
-        .map(|effects| {
+        .map_or_default(|effects| {
             effects
                 .iter()
                 .map(|effect| {
@@ -199,8 +199,7 @@ fn git_cut_at(point: &str, tag: &str) -> Cut {
                     )
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let commits = git(repo, &["rev-list", "--count", "main"])
         .parse()
         .expect("a count");

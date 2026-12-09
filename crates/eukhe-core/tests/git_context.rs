@@ -311,5 +311,8 @@ fn git_state_entries_stay_out_of_llm_context() {
     manager.record_git_state_if_changed(capture_git_context(repo.path()).unwrap());
     let context =
         eukhe_core::session::build_session_context(&manager.get_entries(), manager.get_leaf_id());
-    assert!(context.messages.is_empty());
+    assert_eq!(
+        context.messages,
+        [] as [eukhe_types::session::AgentMessage; 0]
+    );
 }

@@ -951,6 +951,6 @@ mod connection_view_tests {
         let records: HashMap<String, McpConnectionRecord> = HashMap::new();
         let credentials = empty_credentials();
         let view_inputs = inputs(&services, Some(&user_servers), &credentials, &records);
-        assert!(build_connection_views(&view_inputs, &[]).is_empty());
+        assert_eq!(build_connection_views(&view_inputs, &[]).len(), 0);
     }
 }

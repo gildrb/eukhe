@@ -74,8 +74,7 @@ fn flag(head: &'static str, description: &'static str) -> Option<Flag> {
     let choices = value
         .and_then(|value| value.strip_prefix('<')?.strip_suffix('>'))
         .filter(|inner| inner.contains('|'))
-        .map(|inner| inner.split('|').collect())
-        .unwrap_or_default();
+        .map_or_default(|inner| inner.split('|').collect());
     (!names.is_empty()).then(|| Flag {
         names,
         value: value.is_some(),
@@ -387,7 +386,7 @@ fn nu_flag(flag: &Flag) -> Option<String> {
         .map(|name| name.trim_start_matches('-'));
     // nushell gives every extern its own --help.
     let name = long.filter(|long| *long != "help")?;
-    let short = short.map(|short| format!("(-{short})")).unwrap_or_default();
+    let short = short.map_or_default(|short| format!("(-{short})"));
     let kind = match (flag.value, flag.choices.is_empty()) {
         (false, _) => String::new(),
         (true, true) => ": string".to_string(),

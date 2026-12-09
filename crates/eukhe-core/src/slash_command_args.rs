@@ -114,8 +114,7 @@ pub fn format_autonomous_status(status: &AgentAutonomousStatus) -> String {
     let state = if status.enabled { "on" } else { "off" };
     let stop = status
         .last_stop
-        .map(|stop| format!(" Last stop: {}.", stop.describe(status.budget.as_ref())))
-        .unwrap_or_default();
+        .map_or_default(|stop| format!(" Last stop: {}.", stop.describe(status.budget.as_ref())));
     format!(
         "[autonomous-status: {state}]\n\nContinuations: {}.{stop} Limits: /budget. Checks: /accept status.",
         format_count(status.continuations_used),

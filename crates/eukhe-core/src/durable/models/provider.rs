@@ -1466,8 +1466,7 @@ fn account_turn(
     let from = inner
         .accounts
         .current(provider, &accounts)
-        .map(|account| account.identity)
-        .unwrap_or_default();
+        .map_or_default(|account| account.identity);
     let now = now_millis();
     let error = final_error_of(message);
     let cause = match failure {
@@ -2275,8 +2274,7 @@ fn fallback_session_file(inner: &Inner) -> String {
         .deps
         .storage_dir
         .as_ref()
-        .map(|dir| dir.display().to_string())
-        .unwrap_or_default()
+        .map_or_default(|dir| dir.display().to_string())
 }
 
 #[cfg(test)]

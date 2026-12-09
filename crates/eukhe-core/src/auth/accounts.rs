@@ -126,14 +126,12 @@ pub fn identity_of(provider: &str, credential: &Map<String, Value>) -> String {
     match credential_kind(credential) {
         Some(CredentialKind::Oauth) => {
             <OAuthCredential as serde::Deserialize>::deserialize(credential)
-                .map(|credential| oauth_identity(provider, &credential))
-                .unwrap_or_default()
+                .map_or_default(|credential| oauth_identity(provider, &credential))
         }
         Some(CredentialKind::ApiKey) => credential
             .get("key")
             .and_then(Value::as_str)
-            .map(key_identity)
-            .unwrap_or_default(),
+            .map_or_default(key_identity),
         Some(CredentialKind::Other) | None => String::new(),
     }
 }

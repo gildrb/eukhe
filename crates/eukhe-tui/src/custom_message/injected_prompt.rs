@@ -187,14 +187,13 @@ pub(crate) fn injected_prompt_row(
             skills: details
                 .get("skills")
                 .and_then(Value::as_array)
-                .map(|names| {
+                .map_or_default(|names| {
                     names
                         .iter()
                         .filter_map(Value::as_str)
                         .map(str::to_string)
                         .collect()
-                })
-                .unwrap_or_default(),
+                }),
         },
         CustomType::AgentMessage
         | CustomType::AgentReply
@@ -470,7 +469,7 @@ mod tests {
         };
         let rows = render_injected_prompt(&row, Detail::Overview, &theme(), 60, true);
         assert_eq!(rows.len(), 2, "{rows:?}");
-        assert!(rows[0].is_empty());
+        assert_eq!(rows[0].len(), 0);
         assert_eq!(flat(&rows[1]).trim_end(), " @ Heartbeat prompt - every 10m");
         assert_eq!(
             rows[1][1],

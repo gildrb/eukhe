@@ -419,8 +419,11 @@ mod tests {
                 "`3` to `4` =>       Nat.is_le(a, 4n) => True{}",
             ]
         );
-        assert!(changes("src/lib.rs", "// a < b").is_empty());
-        assert!(changes("src/lib.rs", "fn f<'a>(x: &'a str) -> Vec<u8> {").is_empty());
+        assert_eq!(changes("src/lib.rs", "// a < b").len(), 0);
+        assert_eq!(
+            changes("src/lib.rs", "fn f<'a>(x: &'a str) -> Vec<u8> {").len(),
+            0
+        );
     }
 
     #[test]

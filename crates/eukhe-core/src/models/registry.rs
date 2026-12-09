@@ -380,12 +380,9 @@ fn compose(models_json: &Path) -> (ModelsConfig, Vec<Cow<'static, Model>>, Vec<S
     } = ModelsConfig::load(models_json, &|provider| {
         compiled.iter().any(|model| model.provider == provider)
     });
-    let refreshed = models_json
-        .parent()
-        .map(|agent_dir| {
-            super::refresh::overlay_catalog_models(agent_dir, BUILT_IN_CATALOG.models())
-        })
-        .unwrap_or_default();
+    let refreshed = models_json.parent().map_or_default(|agent_dir| {
+        super::refresh::overlay_catalog_models(agent_dir, BUILT_IN_CATALOG.models())
+    });
     let built_in_count = BUILT_IN_CATALOG.models().len() + refreshed.len();
     let mut models = built_in_models(refreshed);
     let mut dropped = Vec::new();

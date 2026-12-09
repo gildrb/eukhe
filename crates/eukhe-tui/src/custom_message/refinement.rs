@@ -157,9 +157,7 @@ pub(crate) fn refinement_outcome_entries(
             .get("refinementId")
             .and_then(Value::as_str)
             .unwrap_or(""),
-        rollback_of
-            .map(|id| format!(" - rollback of {id}"))
-            .unwrap_or_default()
+        rollback_of.map_or_default(|id| format!(" - rollback of {id}"))
     );
     let header = if outcome.starts_with("Harness refined -") {
         "Harness refined".to_string()
@@ -273,8 +271,7 @@ fn refinement_edit_row(edit: &Edit<'_>, fallback_scope: &str) -> RefinementEditR
         let error = raw
             .get("error")
             .and_then(Value::as_str)
-            .map(|error| format!(": {error}"))
-            .unwrap_or_default();
+            .map_or_default(|error| format!(": {error}"));
         vec![LabelPart {
             text: format!("Failed to {action} {scope} {kind} `{id}`{error}"),
             color: Some(ThemeColor::Error),
@@ -622,7 +619,7 @@ mod tests {
         };
         let rows = render_refinement_outcome(&row, Detail::Overview, &theme(), 60);
         // Blank, diamond header, summary row.
-        assert!(rows[0].is_empty());
+        assert_eq!(rows[0].len(), 0);
         assert_eq!(flat(&rows[1]).trim_end(), " * Harness refined");
         assert_eq!(
             rows[1][1],

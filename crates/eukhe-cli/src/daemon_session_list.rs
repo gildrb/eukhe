@@ -241,8 +241,7 @@ pub(crate) fn format_session_list_table(sessions: &[SessionSummary<'_>]) -> Stri
                 format_session_age(session.modified, now),
                 session
                     .model
-                    .map(|(provider, id)| format!("{provider}/{id}"))
-                    .unwrap_or_default(),
+                    .map_or_default(|(provider, id)| format!("{provider}/{id}")),
                 session.message_count.to_string(),
                 session.attached_clients.to_string(),
             ]

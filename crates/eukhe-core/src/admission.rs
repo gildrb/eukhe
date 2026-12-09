@@ -664,7 +664,10 @@ impl AdmissionHandle {
         }
     }
 
+    // 1.98/1.99's clippy asks `#[must_use]` here (`must_use_candidate`); 1.100's
+    // `double_must_use` rejects it once `BoxFuture` is already `must_use`.
     /// See [`ProviderAdmission::acquire`].
+    #[allow(clippy::double_must_use)]
     #[must_use]
     pub fn acquire(
         &self,

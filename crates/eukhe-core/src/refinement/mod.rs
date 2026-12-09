@@ -580,9 +580,7 @@ pub fn format_refinement_notice_body(result: &RefinementResult) -> String {
             .or(result.scope)
             .unwrap_or(HarnessScope::Local);
         let title = entry.map_or(edit.id.as_str(), |entry| entry.title.as_str());
-        let content = entry
-            .map(|entry| entry.content.as_str())
-            .unwrap_or_default();
+        let content = entry.map_or_default(|entry| entry.content.as_str());
         lines.push(format!(
             "- {} {} [{}] {}: {}",
             action_name(edit.action),
@@ -698,7 +696,7 @@ mod tests {
         let dir = get_global_harness_state_dir(tmp.path());
         // Missing dir loads empty.
         let state = load_harness_state(&dir, HarnessScope::Global);
-        assert!(state.refinements.is_empty());
+        assert_eq!(state.refinements.len(), 0);
         // Save + reload preserves entries.
         let mut state = empty_harness_state();
         state

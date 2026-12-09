@@ -34,7 +34,7 @@ fn session_scope(state: Option<&Value>) -> (Scope, HashMap<String, String>) {
     let entries: Vec<(String, Option<String>)> = state
         .and_then(|state| state.get("scopedModels"))
         .and_then(Value::as_array)
-        .map(|entries| {
+        .map_or_default(|entries| {
             entries
                 .iter()
                 .filter_map(|entry| {
@@ -51,8 +51,7 @@ fn session_scope(state: Option<&Value>) -> (Scope, HashMap<String, String>) {
                     Some((key, level))
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let levels = entries
         .iter()
         .filter_map(|(key, level)| Some((key.clone(), level.clone()?)))
@@ -241,6 +240,6 @@ mod tests {
             vec!["anthropic/claude-haiku-5-5:low", "openai-codex/gpt-6-sol"]
         );
         assert_eq!(session_scope(Some(&json!({}))).0, Scope::All);
-        assert!(setting_patterns(&Scope::All, &levels).is_empty());
+        assert_eq!(setting_patterns(&Scope::All, &levels).len(), 0);
     }
 }

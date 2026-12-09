@@ -147,21 +147,21 @@ fn cut_at(kind: &str, point: &str, tag: &str, tool: &str) -> (World, Said, Strin
         WAIT,
     );
     assert_eq!(listed["success"], true, "get_unknown_effects: {listed}");
-    let noted: Vec<(Value, Value, bool)> = listed["data"]["effects"]
-        .as_array()
-        .map(|effects| {
-            effects
-                .iter()
-                .map(|effect| {
-                    (
-                        effect["id"].clone(),
-                        effect["cause"].clone(),
-                        effect["settledRun"].is_u64(),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let noted: Vec<(Value, Value, bool)> =
+        listed["data"]["effects"]
+            .as_array()
+            .map_or_default(|effects| {
+                effects
+                    .iter()
+                    .map(|effect| {
+                        (
+                            effect["id"].clone(),
+                            effect["cause"].clone(),
+                            effect["settledRun"].is_u64(),
+                        )
+                    })
+                    .collect()
+            });
     let expected = match said {
         Said::Interrupted => vec![(
             json!(format!("{kind}:call-t1")),

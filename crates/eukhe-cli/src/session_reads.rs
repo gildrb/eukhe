@@ -479,7 +479,7 @@ mod tests {
         assert_eq!(head, all[..2]);
         let (none, last) =
             event_lines(&runtime, &location, Some(ids[2] + 1), None).expect("past the end");
-        assert!(none.is_empty());
+        assert_eq!(none, [] as [std::string::String; 0]);
         assert_eq!(last, 0);
     }
 

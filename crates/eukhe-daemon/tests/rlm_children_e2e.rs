@@ -246,14 +246,13 @@ fn subagent_rows(client: &mut Client, id: &str) -> Vec<Value> {
     let list = client.read_response(id);
     list["data"]["sessions"]
         .as_array()
-        .map(|sessions| {
+        .map_or_default(|sessions| {
             sessions
                 .iter()
                 .filter(|summary| summary["runtimeKind"] == "subagent")
                 .cloned()
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// Spawn a child through the supervisor, observe it in the supervisor
@@ -401,7 +400,10 @@ async fn rlm_children_spawn_prompt_settle_delete_end_to_end() {
             .map(|_| ())
     });
     children.delete(delete).await.expect("repeated delete");
-    assert!(children.list().await.expect("listings").is_empty());
+    assert_eq!(
+        children.list().await.expect("listings"),
+        [] as [eukhe_core::durable::children::RlmChildListing; 0]
+    );
 }
 
 /// TS #2396's daemon-wide half (`createRlmSubagentRuntime`): the

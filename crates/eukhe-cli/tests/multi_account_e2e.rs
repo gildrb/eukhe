@@ -88,8 +88,7 @@ fn serve(mut stream: TcpStream, keys: &Arc<Mutex<Vec<String>>>) -> std::io::Resu
         if lower.starts_with("authorization:") {
             key = line
                 .split_once("Bearer ")
-                .map(|(_, key)| key.trim().to_owned())
-                .unwrap_or_default();
+                .map_or_default(|(_, key)| key.trim().to_owned());
         }
     }
     let mut body = vec![0u8; content_length];

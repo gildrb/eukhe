@@ -971,9 +971,7 @@ fn run_stop(opened: &HeadlessSession, now_ms: u64) -> RunStop {
 /// text saying how the session continues; `None` when the failed primary
 /// already printed it).
 fn unanswered_line(stop: &RunStop, detail: Option<&str>) -> Option<String> {
-    let reason = detail
-        .map(|detail| format!(": {detail}"))
-        .unwrap_or_default();
+    let reason = detail.map_or_default(|detail| format!(": {detail}"));
     match stop {
         RunStop::Ended => detail.map(|_| format!("eukhe: the run ended without an answer{reason}")),
         RunStop::Parked { until_ms } => Some(format!(

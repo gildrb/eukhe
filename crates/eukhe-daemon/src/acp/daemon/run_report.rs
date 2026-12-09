@@ -107,7 +107,7 @@ pub(super) async fn report(link: &DaemonLink, turn: Turn<'_>) -> Value {
         "answer": turn.answer,
         "label": acceptance.as_ref().map(|state| state.label.slug()),
         "certified": acceptance.as_ref().is_some_and(|state| state.label.passed()),
-        "checks": acceptance.as_ref().map(|state| state.checks.iter().map(check_row).collect::<Vec<_>>()).unwrap_or_default(),
+        "checks": acceptance.as_ref().map_or_default(|state| state.checks.iter().map(check_row).collect::<Vec<_>>()),
         "ran": ran,
         "unknown": unknown,
         "left": left.flatten().unwrap_or_default(),

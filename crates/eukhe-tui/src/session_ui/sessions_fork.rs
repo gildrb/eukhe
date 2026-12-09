@@ -195,7 +195,7 @@ impl SessionUi {
         let messages: Vec<crate::user_message_selector::UserMessageItem> = data
             .get("messages")
             .and_then(Value::as_array)
-            .map(|messages| {
+            .map_or_default(|messages| {
                 messages
                     .iter()
                     .filter_map(|message| {
@@ -205,8 +205,7 @@ impl SessionUi {
                         })
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         if messages.is_empty() {
             self.note("No messages to fork from", view);
             return Ok(());

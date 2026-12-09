@@ -393,8 +393,7 @@ pub(crate) fn found_left(
         (None, Reading::Finished | Reading::Unjudged) => Vec::new(),
         (None, Reading::Unread) => last
             .filter(|last| last.input == input)
-            .map(|last| last.items.clone())
-            .unwrap_or_default(),
+            .map_or_default(|last| last.items.clone()),
     };
     (!items.is_empty()).then_some(FoundLeft {
         input,

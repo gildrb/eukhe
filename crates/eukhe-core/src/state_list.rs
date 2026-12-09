@@ -132,9 +132,7 @@ fn auto_start_dirs(install: &Install<'_>) -> Vec<PathBuf> {
     let config = install
         .env_path("XDG_CONFIG_HOME")
         .or_else(|| install.home.map(|home| home.join(".config")));
-    config
-        .map(|config| vec![config.join("systemd/user"), config.join("autostart")])
-        .unwrap_or_default()
+    config.map_or_default(|config| vec![config.join("systemd/user"), config.join("autostart")])
 }
 
 /// [`state_list`] of the running install with agent dir `agent_dir`: the

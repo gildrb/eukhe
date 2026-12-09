@@ -139,8 +139,7 @@ fn live_session(listed: &Value, session: Option<&str>, cwd: &str) -> Result<Stri
     let sessions = listed
         .get("sessions")
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+        .map_or_default(Vec::as_slice);
     let field = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
     let live: Vec<(String, String)> = sessions
         .iter()

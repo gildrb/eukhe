@@ -71,8 +71,7 @@ pub fn configured_references(
     let reference = |model: &RegistryModel| format!("{}/{}", model.provider, model.id);
     let scoped = settings
         .get_enabled_models()
-        .map(|patterns| scope_matches(&patterns, available).models)
-        .unwrap_or_default()
+        .map_or_default(|patterns| scope_matches(&patterns, available).models)
         .into_iter()
         .map(|scoped| reference(&scoped.model));
     let roles = role_table(settings.cvars())

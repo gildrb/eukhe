@@ -54,13 +54,12 @@ fn assistant_updates(index: usize, message: &Value, cwd: &Path) -> Vec<AcpSessio
     message
         .get("content")
         .and_then(Value::as_array)
-        .map(|blocks| {
+        .map_or_default(|blocks| {
             blocks
                 .iter()
                 .filter_map(|block| assistant_block(&message_id, block, cwd))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn assistant_block(message_id: &str, block: &Value, cwd: &Path) -> Option<AcpSessionUpdate> {

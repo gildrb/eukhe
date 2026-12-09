@@ -460,8 +460,7 @@ pub(crate) fn enabled_message(doc: &LoopDoc) -> String {
         .state
         .condition
         .as_ref()
-        .map(|condition| format!(" Continuing {}.", describe_condition(condition)))
-        .unwrap_or_default();
+        .map_or_default(|condition| format!(" Continuing {}.", describe_condition(condition)));
     let tail = if doc.state.prompt.is_empty() {
         "Your next prompt will repeat after each turn."
     } else {
@@ -475,8 +474,7 @@ fn in_parens(output: Option<&str>) -> String {
     output
         .map(preview)
         .filter(|line| !line.is_empty())
-        .map(|line| format!(" ({line})"))
-        .unwrap_or_default()
+        .map_or_default(|line| format!(" ({line})"))
 }
 
 /// The line of a loop that ended: why it ended (stopped, satisfied, broken
@@ -484,9 +482,7 @@ fn in_parens(output: Option<&str>) -> String {
 pub(crate) fn end_message(doc: &LoopDoc, end: LoopEnd) -> String {
     let condition = doc.state.condition.as_ref();
     let stated = condition.is_some_and(|c| c.stated);
-    let command = condition
-        .map(|condition| quote_command(&condition.command))
-        .unwrap_or_default();
+    let command = condition.map_or_default(|condition| quote_command(&condition.command));
     match end {
         LoopEnd::Stopped => "Loop mode disabled.".to_owned(),
         LoopEnd::OutOfTurns => "Loop limit reached. Loop mode disabled.".to_owned(),
@@ -521,8 +517,7 @@ pub(crate) fn end_message(doc: &LoopDoc, end: LoopEnd) -> String {
                 .as_deref()
                 .map(preview)
                 .filter(|line| !line.is_empty())
-                .map(|line| format!(": {line}"))
-                .unwrap_or_default();
+                .map_or_default(|line| format!(": {line}"));
             let head = format!("Loop stopped: the condition command {command}");
             match doc.state.last_check.map(|check| check.evidence) {
                 Some(LoopEvidence::TimedOut) => {

@@ -182,13 +182,9 @@ fn mark(
     AttackMark {
         outcome,
         at: probe.at,
-        path: attack.map(|attack| attack.path.clone()).unwrap_or_default(),
-        witness: attack
-            .map(|attack| attack.witness.clone())
-            .unwrap_or_default(),
-        required: attack
-            .map(|attack| attack.required.clone())
-            .unwrap_or_default(),
+        path: attack.map_or_default(|attack| attack.path.clone()),
+        witness: attack.map_or_default(|attack| attack.witness.clone()),
+        required: attack.map_or_default(|attack| attack.required.clone()),
         got: cut(got, MAX_GOT_CHARS),
         note,
         attacked_at: now_millis(),

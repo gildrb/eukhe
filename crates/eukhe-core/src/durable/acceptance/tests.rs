@@ -1202,8 +1202,8 @@ async fn no_checks_is_unverified_and_nothing_runs() {
             .expect("read"),
         None
     );
-    assert!(setup.runner.commands().is_empty());
-    assert!(verdict_rows(&entries(&root).await).is_empty());
+    assert_eq!(setup.runner.commands().len(), 0);
+    assert_eq!(verdict_rows(&entries(&root).await).len(), 0);
     harness.close(cx()).await.expect("close");
 }
 

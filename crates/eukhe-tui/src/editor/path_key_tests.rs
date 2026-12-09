@@ -29,8 +29,7 @@ fn submitted(e: &mut Editor) -> Vec<String> {
 
 fn menu_values(e: &Editor) -> Vec<String> {
     e.autocomplete_state()
-        .map(|state| state.items.iter().map(|item| item.value.clone()).collect())
-        .unwrap_or_default()
+        .map_or_default(|state| state.items.iter().map(|item| item.value.clone()).collect())
 }
 
 fn chars(text: &str) -> Vec<&str> {
@@ -95,7 +94,7 @@ fn enter_on_a_row_completes_then_descends_or_runs() {
     type_slowly(&mut e, &chars("/mem"));
     e.handle_input("enter");
     e.materialize_autocomplete();
-    assert!(submitted(&mut e).is_empty());
+    assert_eq!(submitted(&mut e).len(), 0);
     assert_eq!(e.get_text(), "/memory ");
     assert_eq!(menu_values(&e), ["view", "model"]);
 }
@@ -113,7 +112,7 @@ fn enter_runs_a_full_path_and_completes_a_partial_one() {
     let mut e = ed();
     type_slowly(&mut e, &chars("/remi"));
     e.handle_input("enter");
-    assert!(submitted(&mut e).is_empty());
+    assert_eq!(submitted(&mut e).len(), 0);
     assert_eq!(e.get_text(), "/remind ");
 }
 
@@ -147,7 +146,7 @@ fn enter_submits_only_a_complete_path() {
     }
     e.handle_input("enter");
     e.materialize_autocomplete();
-    assert!(submitted(&mut e).is_empty());
+    assert_eq!(submitted(&mut e).len(), 0);
     assert_eq!(e.get_text(), "/dynamic-workflow --size ");
     assert_eq!(menu_values(&e), ["small", "medium", "large"]);
 }

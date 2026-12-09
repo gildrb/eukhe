@@ -162,8 +162,7 @@ impl AccountBook {
     /// ([`read_credential`]); empty for a provider with no stored account.
     pub(super) fn current_identity(&self, provider: &str, accounts: &[Account]) -> String {
         self.current(provider, accounts)
-            .map(|account| account.identity)
-            .unwrap_or_default()
+            .map_or_default(|account| account.identity)
     }
 
     /// Whether this session found the login of the provider's account

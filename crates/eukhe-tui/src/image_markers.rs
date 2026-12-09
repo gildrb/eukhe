@@ -97,9 +97,9 @@ mod tests {
             image_marker_ids("a [image #1] b [image #2] [image #1]"),
             vec![1, 2, 1]
         );
-        assert!(image_marker_ids("no markers").is_empty());
+        assert_eq!(image_marker_ids("no markers").len(), 0);
         // Non-numeric and unsafe-integer ids are not markers.
-        assert!(image_marker_ids("[image #x] [image #1.5]").is_empty());
+        assert_eq!(image_marker_ids("[image #x] [image #1.5]").len(), 0);
     }
 
     #[test]
@@ -111,7 +111,7 @@ mod tests {
         let collected =
             collect_marked_images(&pending, "text [image #1] more [image #2] [image #1]");
         assert_eq!(collected, vec![(1, &"first"), (2, &"second")]);
-        assert!(collect_marked_images(&pending, "").is_empty());
+        assert_eq!(collect_marked_images(&pending, "").len(), 0);
     }
 
     #[test]

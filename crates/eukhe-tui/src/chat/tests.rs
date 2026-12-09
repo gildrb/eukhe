@@ -499,7 +499,7 @@ fn assistant_error_row_and_spacers() {
         &mut crate::markdown::MarkdownBlockCache::default(),
     );
     assert_eq!(rows.len(), 2, "one blank row, one body row: {rows:?}");
-    assert!(rows[0].is_empty());
+    assert_eq!(rows[0].len(), 0);
     let body: String = rows[1].iter().map(|s| s.content.as_str()).collect();
     assert!(
         body.starts_with("     body"),

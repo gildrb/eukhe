@@ -1353,9 +1353,7 @@ impl Worker {
         // partial, later `message_update`s continue it.
         let mirror = core.view.as_ref().map(|view| view.translator.mirror());
         let transcript = AttachTranscript {
-            entries: mirror
-                .map(|mirror| mirror.entries.clone())
-                .unwrap_or_default(),
+            entries: mirror.map_or_default(|mirror| mirror.entries.clone()),
             partial: mirror.and_then(|mirror| mirror.partial.clone()),
             images,
         };
@@ -1400,8 +1398,7 @@ impl Worker {
                 .get("env")
                 .cloned()
                 .and_then(|env| serde_json::from_value(env).ok())
-                .map(|env| crate::herdr::filter_client_env(&env))
-                .unwrap_or_default();
+                .map_or_default(|env| crate::herdr::filter_client_env(&env));
             if let Some(config) = crate::herdr::HerdrConfig::from_env(&client_env) {
                 let (active, session_ref, rlm_depth) = {
                     let core = self.core.lock().unwrap();

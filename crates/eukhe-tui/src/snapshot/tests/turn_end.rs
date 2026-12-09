@@ -315,6 +315,6 @@ fn the_open_turn_hands_its_usage_to_the_live_tally() {
         &msgs([user("list"), used(call, 100, 0), result, partial]),
         TurnTail::Running,
     );
-    assert!(footers(&entries).is_empty());
+    assert_eq!(footers(&entries).len(), 0);
     assert_eq!(open.row_text(), "-- 1 tool - in 100 - out 10");
 }

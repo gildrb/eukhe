@@ -413,7 +413,6 @@ impl Tx {
 
     // ─── Table reads ────────────────────────────────────────────────────────
 
-    #[must_use]
     pub fn conversation(&self, id: ConversationId) -> TxFuture<Option<ConversationRecord>> {
         let (storage, cx) = (self.storage(), self.context().clone());
         self.read("conversation", async move {
@@ -421,7 +420,6 @@ impl Tx {
         })
     }
 
-    #[must_use]
     pub fn entry(&self, id: EntryId) -> TxFuture<Option<EntryRecord>> {
         let (storage, cx) = (self.storage(), self.context().clone());
         self.read("entry", async move {
@@ -444,13 +442,11 @@ impl Tx {
         })
     }
 
-    #[must_use]
     pub fn task(&self, id: TaskId) -> TxFuture<Option<AnyTaskRecord>> {
         let tx = self.clone();
         self.read("task", async move { tx.committed_task(id).await })
     }
 
-    #[must_use]
     pub fn scan_conversations(
         &self,
         query: ConversationQuery,
@@ -465,7 +461,6 @@ impl Tx {
         })
     }
 
-    #[must_use]
     pub fn scan_entries(
         &self,
         query: EntryQuery,
@@ -494,7 +489,6 @@ impl Tx {
         })
     }
 
-    #[must_use]
     pub fn scan_tasks(
         &self,
         query: TaskQuery,

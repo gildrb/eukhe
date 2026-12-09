@@ -297,7 +297,7 @@ async fn a_restarted_parent_finds_its_resident_child() {
     let sessions = host(&shared, dir.path()).await;
     let child = sessions.spawn(spawn_request()).await.unwrap();
     assert_eq!(child.active_session_id, "child-still-live");
-    assert!(commands_of(&shared, "create").is_empty());
+    assert_eq!(commands_of(&shared, "create").len(), 0);
 }
 
 #[tokio::test]
@@ -672,7 +672,7 @@ async fn a_prompt_waits_out_a_supervisor_restart() {
         futures::poll!(prompt.as_mut()).is_pending(),
         "a prompt against a down supervisor waits for it"
     );
-    assert!(commands_of(&shared, "prompt").is_empty());
+    assert_eq!(commands_of(&shared, "prompt").len(), 0);
     // The restarted supervisor binds the same path.
     std::fs::remove_file(&socket).unwrap();
     serve_fake_supervisor(Arc::clone(&shared), &socket).await;

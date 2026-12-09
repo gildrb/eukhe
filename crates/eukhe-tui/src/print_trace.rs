@@ -295,6 +295,6 @@ mod tests {
             .flat_map(|event| trace.push(event))
             .collect();
         assert!(lines.is_empty(), "{lines:#?}");
-        assert!(trace.finish().is_empty());
+        assert_eq!(trace.finish().len(), 0);
     }
 }

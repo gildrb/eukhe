@@ -98,8 +98,7 @@ impl SessionUi {
             provider: view.chrome.model_provider.clone().unwrap_or_default(),
             api: self
                 .current_model_entry(view)
-                .map(|entry| entry.model.api.as_str().to_owned())
-                .unwrap_or_default(),
+                .map_or_default(|entry| entry.model.api.as_str().to_owned()),
         }
     }
 

@@ -220,15 +220,13 @@ impl ProgramStatus {
             ProgramStatus::Blocked => "blocked:kind=permission",
             ProgramStatus::Done => "done",
         };
-        let title = title
-            .map(|title| {
-                let clean: String = title.chars().filter(|c| !c.is_control()).collect();
-                format!(
-                    ":title={}",
-                    base64::engine::general_purpose::STANDARD.encode(clean)
-                )
-            })
-            .unwrap_or_default();
+        let title = title.map_or_default(|title| {
+            let clean: String = title.chars().filter(|c| !c.is_control()).collect();
+            format!(
+                ":title={}",
+                base64::engine::general_purpose::STANDARD.encode(clean)
+            )
+        });
         format!("\x1b]7501;state={state}:app=eukhe{title}\x1b\\")
     }
 }

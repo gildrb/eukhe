@@ -202,7 +202,7 @@ fn draw(row: &Row<'_>, number_width: usize, theme: &Theme, width: usize, out: &m
             ThemeColor::ToolDiffContext,
         ),
     };
-    let number = number.map(|number| number.to_string()).unwrap_or_default();
+    let number = number.map_or_default(|number| number.to_string());
     let gutter = format!("{number:>number_width$} {mark} ");
     let gutter_width = str_width(&gutter);
     let text_width = width.saturating_sub(COLUMN + gutter_width + 1).max(1);

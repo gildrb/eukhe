@@ -173,8 +173,7 @@ pub(crate) fn iteration_prompt(
 ) -> String {
     let left = state
         .remaining
-        .map(|left| format!(", {left} turns left"))
-        .unwrap_or_default();
+        .map_or_default(|left| format!(", {left} turns left"));
     let condition = match &state.condition {
         Some(condition) => {
             let (flag, ends) = if condition.until {

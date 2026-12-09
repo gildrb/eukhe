@@ -89,13 +89,12 @@ mod tests {
         let ids = |params: Value| {
             auth_methods(TerminalLogin::of_initialize(&params))
                 .as_array()
-                .map(|methods| {
+                .map_or_default(|methods| {
                     methods
                         .iter()
                         .map(|method| method["id"].as_str().unwrap_or_default().to_string())
                         .collect::<Vec<_>>()
                 })
-                .unwrap_or_default()
         };
         assert_eq!(
             [

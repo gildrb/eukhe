@@ -277,8 +277,8 @@ fn the_references_resolve_against_the_catalog() {
 
     let (references, diagnostics) =
         resolve_model_backup_references(&settings, &all, Some(("p", "primary")));
-    assert!(references.is_empty());
-    assert!(diagnostics.is_empty());
+    assert_eq!(references.len(), 0);
+    assert_eq!(diagnostics.len(), 0);
 
     settings
         .run_global(&[Command::Set {

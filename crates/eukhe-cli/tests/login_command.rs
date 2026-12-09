@@ -178,7 +178,7 @@ fn a_key_from_stdin_logs_in_and_logout_removes_it() {
 
     let logout = world.run(&["logout", "openai"], "");
     assert_eq!(logout.status.code(), Some(0), "{}", text(&logout.stderr));
-    assert!(world.accounts("openai").is_empty());
+    assert_eq!(world.accounts("openai"), [] as [serde_json::Value; 0]);
 }
 
 /// The same key again replaces its account; another key adds one (an

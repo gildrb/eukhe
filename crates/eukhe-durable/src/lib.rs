@@ -4,6 +4,11 @@
 //! Conversations, model turns, tool calls, and application state are
 //! committed to storage before anything is shown. If the process dies
 //! mid-turn, reopening the storage picks the work up where it stopped.
+//!
+//! The crate's future-returning APIs keep `#[must_use]`: 1.98/1.99's clippy
+//! asks for it (`must_use_candidate`); 1.100's `double_must_use` rejects it
+//! once `BoxFuture` is already `must_use`.
+#![allow(clippy::double_must_use)]
 
 pub mod codemode;
 pub mod documents;

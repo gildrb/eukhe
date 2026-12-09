@@ -306,13 +306,12 @@ pub fn parse_event(line: &str) -> Result<Event, ProtocolLineError> {
             traceback: obj
                 .get("traceback")
                 .and_then(Value::as_array)
-                .map(|a| {
+                .map_or_default(|a| {
                     a.iter()
                         .filter_map(Value::as_str)
                         .map(str::to_string)
                         .collect()
-                })
-                .unwrap_or_default(),
+                }),
         }),
         EventKind::Done => {
             let id =

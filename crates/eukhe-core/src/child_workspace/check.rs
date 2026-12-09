@@ -281,8 +281,7 @@ fn is_python_test(path: &Path) -> bool {
     let is_python = path.extension().is_some_and(|extension| extension == "py");
     let name = path
         .file_name()
-        .map(|name| name.to_string_lossy())
-        .unwrap_or_default();
+        .map_or_default(|name| name.to_string_lossy());
     is_python
         && (name.starts_with("test_")
             || name.ends_with("_test.py")

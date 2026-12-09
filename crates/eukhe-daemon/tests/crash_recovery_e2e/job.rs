@@ -107,7 +107,7 @@ fn job_killed_at(point: &str) -> Outcome {
     assert_eq!(listed["success"], true, "get_unknown_effects: {listed}");
     let noted = listed["data"]["effects"]
         .as_array()
-        .map(|effects| {
+        .map_or_default(|effects| {
             effects
                 .iter()
                 .map(|effect| {
@@ -120,8 +120,7 @@ fn job_killed_at(point: &str) -> Outcome {
                     (id, effect["cause"].clone())
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let runs = std::fs::read_to_string(&runs).map_or(0, |runs| runs.lines().count());
     Outcome {
         interrupted: status_rows("interrupted"),

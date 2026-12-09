@@ -162,7 +162,7 @@ mod tests {
                     Style::default(),
                     width,
                 );
-                assert!(!block.is_empty());
+                assert_ne!(block.len(), 0);
                 for row in &block {
                     assert!(
                         crate::width::line_width(crate::soft_wrap::content(row)) <= width,
