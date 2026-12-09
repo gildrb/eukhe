@@ -1,8 +1,9 @@
 //! The `get_chat_view` reply (Rust-native, advertised by the
-//! [`CHAT_VIEW_CAPABILITY`] server capability): the chat memory's view as
-//! the session's next fresh turn sees it, for the interactive client's
-//! startup block (`OptChat` spec §10: "On start, print the view, so you see what
-//! the agent sees").
+//! [`CHAT_VIEW_CAPABILITY`] server capability): the view the session's
+//! next fresh turn starts from -- its pinned call's pieces, the settled
+//! history that scrolled out of the transcript, never the raw view's
+//! placeholders -- for the interactive client's startup block (`OptChat`
+//! spec §10: "On start, print the view, so you see what the agent sees").
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +15,9 @@ pub const CHAT_VIEW_CAPABILITY: &str = "chat_view";
 #[serde(rename_all = "camelCase")]
 pub struct ChatViewReply {
     /// `None` when the session keeps no chat memory: a subagent (its view
-    /// rides its own first message) or the faux verification harness.
+    /// rides its own first message) or the faux verification harness; or
+    /// when nothing is pinned: a fresh conversation, or one whose
+    /// transcript still holds every message (the agent sees no view).
     #[serde(default)]
     pub view: Option<ChatViewSnapshot>,
 }

@@ -468,9 +468,12 @@ fn open_session() -> OpenSession {
     }
 }
 
-/// `get_chat_view` answers the root session's chat view — the block the
-/// interactive client prints on open (`OptChat` spec §10) — read from the chat
-/// memory without waiting on any turn. A fresh agent dir's chat is empty.
+/// `get_chat_view` answers the block the interactive client prints on
+/// open (`OptChat` spec §10): the view the session's next fresh turn
+/// starts from, read from the pinned call without waiting on any turn.
+/// A fresh session pins nothing -- its transcript holds every message,
+/// so the agent sees no view and the block shows none (never the raw
+/// view's placeholders).
 #[test]
 fn get_chat_view_answers_the_root_sessions_view() {
     let mut session = open_session();
@@ -483,17 +486,7 @@ fn get_chat_view_answers_the_root_sessions_view() {
     );
     let reply: eukhe_types::daemon::ChatViewReply =
         serde_json::from_value(response["data"].clone()).expect("the reply decodes");
-    assert_eq!(
-        reply,
-        eukhe_types::daemon::ChatViewReply {
-            view: Some(eukhe_types::daemon::ChatViewSnapshot {
-                text: "<chat>\n</chat>".to_string(),
-                messages: 0,
-                lines: 0,
-                bytes: 14,
-            }),
-        }
-    );
+    assert_eq!(reply, eukhe_types::daemon::ChatViewReply { view: None });
 }
 
 /// `get_memory` answers the root session's chat memory — the `/memory`

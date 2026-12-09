@@ -42,6 +42,22 @@ use super::{EukheSettings, HarnessCell, HostDeps};
 use crate::memory::{Memory, MemoryRole};
 use logger::{LoggerLink, LoggerRequest};
 
+/// The call pinned for `conversation` (`eukhe.optchat.call`): the view
+/// its requests lead the transcript with. `None` before the session
+/// commits one -- a fresh conversation; the pin's `pieces` are empty
+/// while the transcript holds every message, so a caller showing "what
+/// the agent sees" shows nothing then.
+///
+/// # Errors
+/// The harness cannot read the document.
+pub async fn pinned_call(
+    harness: &eukhe_durable::harness::Harness,
+    conversation: eukhe_durable::types::ConversationId,
+    cx: &eukhe_chord::context::Context,
+) -> SessionResult<Option<CallState>> {
+    request::call_state(harness, conversation, cx).await
+}
+
 /// The extension name.
 pub const EXTENSION_NAME: &str = "eukhe.optchat";
 

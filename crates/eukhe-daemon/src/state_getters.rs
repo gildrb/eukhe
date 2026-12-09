@@ -20,7 +20,8 @@ use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::EntryRecord;
 use eukhe_tokens::{ModelRef, Tokenizer};
 use eukhe_types::daemon::{
-    MemoryReply, MemorySnapshot, MemoryStatusSnapshot, MemoryTree, MemoryTreeReply, MemoryZoom,
+    ChatViewSnapshot, MemoryReply, MemorySnapshot, MemoryStatusSnapshot, MemoryTree,
+    MemoryTreeReply, MemoryZoom,
 };
 use eukhe_types::pi_ai::{IndexMap, Model};
 use serde_json::{json, Value};
@@ -251,9 +252,14 @@ impl Worker {
     }
 
     /// `get_chat_view` (Rust-native, advertised by the `chat_view`
-    /// capability): the chat memory's current view for the interactive
-    /// client's startup block, `{ "view": null }` when the session keeps
-    /// no chat memory (a subagent, or a scripted session).
+    /// capability): the view the session's next fresh turn starts from --
+    /// the pinned call's pieces (the settled history that scrolled out of
+    /// its transcript), not the raw view: an unbuilt line is a placeholder
+    /// for a message the transcript still holds whole, and the startup
+    /// block shows the user what the agent sees. `{ "view": null }` when
+    /// the session keeps no chat memory (a subagent, or a scripted
+    /// session), or when nothing is pinned (a fresh conversation, or one
+    /// whose transcript holds every message).
     pub(crate) async fn handle_get_chat_view(&self) -> DaemonResponse {
         const COMMAND: &str = "get_chat_view";
         let hosted = match self.hosted(COMMAND) {
@@ -261,16 +267,9 @@ impl Worker {
             Err(response) => return response,
         };
         let view = match hosted.deps().memory.as_ref() {
-            Some(memory) => match memory.render().await {
-                Ok(view) => Some(eukhe_types::daemon::ChatViewSnapshot {
-                    // Every line but the `<chat>`/`</chat>` frame is one part.
-                    lines: u64::try_from(view.text.lines().count().saturating_sub(2))
-                        .unwrap_or(u64::MAX),
-                    bytes: u64::try_from(view.text.len()).unwrap_or(u64::MAX),
-                    messages: view.messages,
-                    text: view.text,
-                }),
-                Err(error) => return response_failure(None, COMMAND, &format!("{error:#}"), None),
+            Some(_) => match pinned_chat_view(&hosted).await {
+                Ok(view) => view,
+                Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
             },
             None => None,
         };
@@ -404,6 +403,29 @@ impl Worker {
             Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
         }
     }
+}
+
+/// The view the session's next fresh turn starts from: the pinned call's
+/// pieces joined into one text, `None` when nothing is pinned or the pin
+/// holds no lines (a fresh conversation, or a transcript that still holds
+/// every message).
+async fn pinned_chat_view(hosted: &HostedSession) -> SessionResult<Option<ChatViewSnapshot>> {
+    let main = hosted.main()?;
+    let Some(call) =
+        eukhe_core::durable::optchat::pinned_call(hosted.harness(), main.id(), &BACKGROUND_CONTEXT)
+            .await?
+            .filter(|call| !call.pieces.is_empty())
+    else {
+        return Ok(None);
+    };
+    let text = call.pieces.concat();
+    Ok(Some(ChatViewSnapshot {
+        // Every line but the `<chat>`/`</chat>` frame is one part.
+        lines: u64::try_from(text.lines().count().saturating_sub(2)).unwrap_or(u64::MAX),
+        bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
+        messages: call.through,
+        text,
+    }))
 }
 
 /// The active context of `conversation` as wire `AgentMessage` rows (TS

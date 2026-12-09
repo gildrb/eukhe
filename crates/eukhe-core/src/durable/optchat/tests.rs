@@ -33,7 +33,7 @@ use super::docs::{decode, write, CallState, LoggedState, LOGGED_DOC};
 use super::lines::LogLine;
 use super::logger::LoggerHandle;
 use super::request::{request_messages, root_request};
-use super::OptChat;
+use super::{pinned_call, OptChat};
 use crate::durable::HarnessCell;
 use crate::memory::{
     AppendKey, Kind, Memory, MemoryRole, Summarizer, SummarizerFuture, CAP, DATE_TOOL_DESCRIPTION,
@@ -855,6 +855,74 @@ async fn a_side_request_pins_the_view_the_next_run_sends() {
         describe(&side[1]),
         "user:<chat>\n0+1|user: hello\n</chat>[cache]|The conversation history before this point was compacted into the following summary:\n\n<summary>\nSUMMARY\n</summary>"
     );
+    session.close(&setup).await;
+}
+
+/// `pinned_call` reads the call the conversation's requests lead with:
+/// no lines before a compaction (the transcript holds every message, so
+/// the agent sees no view and a client shows it none), then the settled
+/// view of the history that scrolled out -- built lines only, never a
+/// placeholder.
+#[tokio::test]
+async fn the_pinned_call_reads_the_view_the_requests_lead_with() {
+    let setup = Setup::new(MemoryRole::Root).await;
+    setup.settings.update(|settings| {
+        settings.compaction = Some(PartialCompactionPolicy {
+            keep_recent_tokens: Some(1.0),
+            ..PartialCompactionPolicy::default()
+        });
+    });
+    let script = Arc::new(Mutex::new(std::collections::VecDeque::from([
+        answer("done"),
+        answer("ok"),
+    ])));
+    let requests = Requests::default();
+    setup.faux.set_responses(
+        (0..4)
+            .map(|_| {
+                let (script, requests) = (Arc::clone(&script), Arc::clone(&requests.0));
+                FauxResponseStep::factory(move |request, _, _, _| {
+                    let messages = request.messages();
+                    let summarizer = matches!(
+                        messages.first(),
+                        Some(Message::System(SystemMessage { content: SystemContent::Text(text), .. }))
+                            if text.starts_with("You are a context summarization assistant")
+                    );
+                    if summarizer {
+                        return Ok(answer("SUMMARY"));
+                    }
+                    lock(&requests).push(messages.to_vec());
+                    Ok(lock(&script).pop_front().expect("a scripted answer"))
+                })
+            })
+            .collect(),
+    );
+    let session = setup.open(setup.jsonl().await, Logging::On).await;
+    session.run(&setup.chat, "hello").await;
+    let pinned = pinned_call(&session.harness, session.root.id(), cx())
+        .await
+        .unwrap();
+    assert!(
+        pinned.as_ref().is_some_and(|call| call.pieces.is_empty()),
+        "the transcript holds every message: {pinned:?}"
+    );
+    let compaction = session.root.compact(None, cx()).await.unwrap();
+    session
+        .harness
+        .wait_for_task(compaction, cx())
+        .await
+        .unwrap();
+    session.run(&setup.chat, "more").await;
+    let call = pinned_call(&session.harness, session.root.id(), cx())
+        .await
+        .unwrap()
+        .expect("the run pinned a call");
+    let text = call.pieces.concat();
+    assert!(text.starts_with("<chat>\n"), "{text}");
+    assert!(text.ends_with("</chat>"), "{text}");
+    assert!(!text.contains(crate::memory::PLACEHOLDER), "{text}");
+    assert!(text.contains("0+1|user: hello"), "{text}");
+    assert!(call.through > 0);
     session.close(&setup).await;
 }
 

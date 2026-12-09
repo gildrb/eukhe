@@ -1530,8 +1530,9 @@ pub enum DaemonCommand {
         rest: JsonMap,
     },
     /// Rust-native extension, advertised by the `chat_view` capability:
-    /// the chat memory's current view, for the interactive client's
-    /// startup block (reply: [`super::ChatViewReply`]).
+    /// the view the session's next turn starts from (its pinned call),
+    /// for the interactive client's startup block (reply:
+    /// [`super::ChatViewReply`]).
     GetChatView {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
