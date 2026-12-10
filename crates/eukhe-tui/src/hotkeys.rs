@@ -145,7 +145,7 @@ pub fn hotkeys_guide(kb: &KeybindingsManager) -> String {
 | `{select_model}` | Open model selector |
 | `{cycle_model}` / `{cycle_model_back}` | Next / previous scoped model (/scoped-models) |
 | `{cycle_thinking}` / `{cycle_thinking_back}` | Next / previous thinking level |
-| `{expand_tools}` | Cycle overview -> thinking + diffs -> all output |"
+| `{expand_tools}` | Cycle overview -> diffs -> all output |"
     );
     let _ = writeln!(
         hotkeys,

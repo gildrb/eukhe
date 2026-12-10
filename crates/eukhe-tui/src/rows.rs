@@ -139,17 +139,47 @@ impl Gutter {
 /// The word after the thinking mark.
 pub const THINKING_LABEL: &str = "thinking";
 
-/// The collapsed thinking row as plain text, gutter included:
-/// `   + thinking: <first paragraph>`, the paragraph's lines joined and
-/// cut with `...` where it runs past `width` less the right margin.
+/// The most columns a thinking summary keeps before its ellipsis: the row
+/// stays one short line on any terminal, however wide.
+pub const THINKING_SUMMARY_MAX: usize = 96;
+
+/// The thinking row as plain text, gutter included:
+/// `   + thinking: <first sentence>`, cut with `...` past
+/// [`THINKING_SUMMARY_MAX`] columns or the row's own width.
+///
+/// Every thinking block renders as this one row, live and settled, at
+/// every detail level: the block is never a wall of text.
 #[must_use]
 pub fn thinking_summary(thinking: &str, width: usize) -> String {
-    let mut lines = thinking
+    let lead = format!(
+        "{}{THINKING_LABEL}:",
+        Gutter::Step.plain_lead(glyphs::MARK_THINKING)
+    );
+    let room = width
+        .saturating_sub(str_width(&lead) + 2)
+        .min(THINKING_SUMMARY_MAX);
+    let sentence = first_sentence(thinking);
+    if sentence.is_empty() || room == 0 {
+        return lead;
+    }
+    format!(
+        "{lead} {}",
+        truncate_to_width(&sentence, room, glyphs::ELLIPSIS)
+    )
+}
+
+/// The first sentence of the thinking's first paragraph, its markdown
+/// emphasis and code ticks stripped and its whitespace collapsed.
+fn first_sentence(thinking: &str) -> String {
+    let mut text = String::new();
+    for line in thinking
         .lines()
         .map(str::trim)
-        .skip_while(|line| line.is_empty());
-    let mut text = String::new();
-    for line in lines.by_ref().take_while(|line| !line.is_empty()) {
+        .skip_while(|line| line.is_empty())
+    {
+        if line.is_empty() {
+            break;
+        }
         for word in line.split_whitespace() {
             let word = word.replace("**", "").replace('`', "");
             if word.is_empty() {
@@ -159,18 +189,21 @@ pub fn thinking_summary(thinking: &str, width: usize) -> String {
                 text.push(' ');
             }
             text.push_str(&word);
+            if ends_sentence(&word) {
+                return text;
+            }
         }
     }
-    let lead = format!(
-        "{}{THINKING_LABEL}:",
-        Gutter::Step.plain_lead(glyphs::MARK_THINKING_COLLAPSED)
-    );
-    let room = width.saturating_sub(str_width(&lead) + 2);
-    if text.is_empty() || room == 0 {
-        return lead;
-    }
-    format!(
-        "{lead} {}",
-        truncate_to_width(&text, room, glyphs::ELLIPSIS)
+    text
+}
+
+/// Whether `word` closes a sentence: a full stop, bang or question mark,
+/// past the closing quotes and brackets a sentence may carry.
+fn ends_sentence(word: &str) -> bool {
+    matches!(
+        word.trim_end_matches(['"', '\'', ')', ']', '\u{201d}', '\u{2019}'])
+            .chars()
+            .next_back(),
+        Some('.' | '!' | '?')
     )
 }

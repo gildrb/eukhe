@@ -315,8 +315,19 @@ fn transcript(frame: &str) -> String {
         .rposition(|row| row.starts_with('>'))
         .unwrap_or(rows.len());
     let body = &rows[start..end];
-    let last = body.iter().rposition(|row| !row.is_empty()).unwrap_or(0);
+    // The working loader row may still sit under the turn while the
+    // answer paces out: it is no transcript row.
+    let last = body
+        .iter()
+        .rposition(|row| !row.is_empty() && !is_loader_row(row))
+        .unwrap_or(0);
     body[..=last].join("\n")
+}
+
+/// Whether a row is the working loader (` | <spinner> Waiting - 0s`).
+fn is_loader_row(row: &str) -> bool {
+    let row = row.trim_start();
+    row.starts_with("| Waiting") || row.starts_with("| Working")
 }
 
 fn elapsed_free(row: &str) -> String {
@@ -348,7 +359,7 @@ fn assert_ascii(frames: &[String]) {
 
 const OVERVIEW: &str = " > fix the greeting in hello.rs
 
-   + thinking: The user wants the greeting fixed. First read src/hello.rs to see what it prints.
+   + thinking: The user wants the greeting fixed.
      Reading the file, then patching it.
    ok read  src/hello.rs - 6 lines - Nms
    ok edit  src/hello.rs - +1 -1 - Nms
@@ -357,7 +368,7 @@ const OVERVIEW: &str = " > fix the greeting in hello.rs
       |  --> src/main.rs:9:5
       | error: could not compile `demo` (bin \"demo\") due to 1 previous error
 
-   + thinking: The compile error is in a different file, unrelated to my patch. Report it.
+   + thinking: The compile error is in a different file, unrelated to my patch.
 
      Fixed the greeting in src/hello.rs.
 
@@ -366,21 +377,19 @@ const OVERVIEW: &str = " > fix the greeting in hello.rs
 
        fn greet() { println!(\"Hello, world!\"); }";
 
-/// The rows `all` shows: each settled thinking expanded behind its bar.
-const ALL: [&str; 4] = [
-    "   - thinking",
-    "   | The user wants the greeting fixed. First read src/hello.rs to see what it prints.",
-    "   | The compile error is in a different file, unrelated to my patch. Report it.",
-    "     Reading the file, then patching it.",
+/// The thinking rows: one summary row per block, the same at every
+/// detail level.
+const THINKING_ROWS: [&str; 2] = [
+    "   + thinking: The user wants the greeting fixed.",
+    "   + thinking: The compile error is in a different file, unrelated to my patch.",
 ];
 
 #[test]
 fn a_turn_reads_as_steps_in_the_role_gutter() {
     let frames = run_turn(Ending::Answer, "Fixed the greeting");
     assert_ascii(&frames);
-    // One Ctrl+O per level: `overview` folds thinking to its summary row,
-    // `details` folds the settled block too (the expanded block was the
-    // transcript's wall), `all` expands it behind its bar.
+    // One Ctrl+O per level: thinking stays its one summary row at every
+    // level; the levels only expand the tool output.
     let overview = frames
         .iter()
         .find(|frame| frame.contains("+ thinking:") && frame.contains("Fixed the greeting"))
@@ -392,12 +401,15 @@ fn a_turn_reads_as_steps_in_the_role_gutter() {
         .expect("a details frame");
     let all = frames.last().expect("frames");
     assert_eq!(transcript(overview), OVERVIEW);
-    let details = transcript(details);
-    assert!(details.contains("+ thinking:"), "{details}");
-    assert!(!details.contains("- thinking"), "{details}");
-    let all = transcript(all);
-    for want in ALL {
-        assert!(all.lines().any(|row| row == want), "{want:?} in:\n{all}");
+    for frame in [details, all] {
+        let frame = transcript(frame);
+        for want in THINKING_ROWS {
+            assert!(
+                frame.lines().any(|row| row == want),
+                "{want:?} in:\n{frame}"
+            );
+        }
+        assert!(!frame.contains("- thinking"), "{frame}");
     }
 }
 

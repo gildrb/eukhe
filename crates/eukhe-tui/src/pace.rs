@@ -111,15 +111,6 @@ impl Pace {
         self.recv = recv;
         self.shown = self.shown.min(recv);
     }
-
-    /// The characters that render changed (the detail level shows or
-    /// hides thinking): `recv` and `shown` each move to `at` of their
-    /// count, the same place in the message counted the new way. Outside
-    /// the model, where the visible text only grows.
-    pub fn recount(&mut self, at: impl Fn(usize) -> usize) {
-        self.recv = at(self.recv);
-        self.shown = at(self.shown);
-    }
 }
 
 #[cfg(test)]

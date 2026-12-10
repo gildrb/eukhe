@@ -384,21 +384,25 @@ fn a_selection_moves_with_its_text_inside_its_entry() {
     view.splash_suppressed = true;
     view.detail = crate::chat::Detail::All;
     push_message(&mut view, 0);
-    let message = |thinking: &str| {
+    let message = |preamble: &str| {
         assistant(
-            vec![Thinking(thinking.to_string()), Text(ANSWER.to_string())],
+            vec![
+                Thinking("Short.".to_string()),
+                Text(preamble.to_string()),
+                Text(ANSWER.to_string()),
+            ],
             false,
         )
     };
-    view.push_entry(message("Short."));
+    view.push_entry(message("A preamble."));
     let copied = select(&mut view, "answer", "two");
     let (_, lit) = tall(&mut view);
     let before = row_of(&mut view, "forty");
 
-    view.chat[1] = message("Short.\n\nA second thought.\n\nAnd a third one.");
+    view.chat[1] = message("A preamble.\n\nA second line.\n\nAnd a third one.");
     view.mark_entry_stale(1);
 
-    assert!(row_of(&mut view, "forty") > before, "the thinking grew");
+    assert!(row_of(&mut view, "forty") > before, "the preamble grew");
     assert_eq!(tall(&mut view).1, lit);
     assert_eq!(copy_key(&mut view), SelectionKey::Copy(copied));
 }

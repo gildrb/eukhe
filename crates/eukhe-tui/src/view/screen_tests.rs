@@ -295,9 +295,9 @@ fn a_failed_reply_stays_live_until_an_entry_follows_it() {
     assert_eq!((start, committed), (FrameStart::Continue, retired));
 }
 
-/// Ctrl+O while a message streams is no arrival: thinking that turns
-/// visible counts as shown, so the text already on screen stays, and
-/// thinking that turns hidden leaves the text where it was.
+/// Ctrl+O while a message streams is no arrival: the pace keeps its
+/// place, so the text already on screen stays. The thinking block shows
+/// whole from its first frame and never paces.
 #[test]
 fn a_detail_change_while_streaming_keeps_the_shown_text() {
     let text = "word ".repeat(20);
@@ -309,21 +309,31 @@ fn a_detail_change_while_streaming_keeps_the_shown_text() {
     view.push_entry(ChatEntry::Assistant(Box::new(message.clone())));
     let counts = |view: &AgentView| view.paces.get(&1).map(|pace| (pace.recv(), pace.shown()));
     history(&mut view, 120);
-    assert_eq!(counts(&view), Some((100, 25)));
+    let (recv, shown) = counts(&view).expect("the message paces");
+    assert_eq!(recv, 100, "only the text paces");
 
     view.detail = Detail::Details;
     history(&mut view, 120);
-    assert_eq!(counts(&view), Some((600, 543)));
-    let mut cut = message.clone();
-    cut.blocks = vec![
-        MessageBlock::Thinking("t".repeat(500)),
-        MessageBlock::Text("word ".repeat(9).chars().take(43).collect()),
-    ];
-    assert_eq!(view.paced_message(1, &message), Some(cut));
+    let (recv_after, shown_after) = counts(&view).expect("the message paces");
+    assert_eq!(recv_after, 100, "the detail change is no arrival");
+    assert!(shown_after > shown, "the reveal goes on from where it was");
+    let paced = view.paced_message(1, &message).expect("a paced cut");
+    assert!(
+        matches!(
+            paced.blocks.as_slice(),
+            [MessageBlock::Thinking(whole), MessageBlock::Text(_)] if whole.chars().count() == 500
+        ),
+        "the thinking shows whole, the text is cut: {:?}",
+        paced.blocks
+    );
 
     view.detail = Detail::Overview;
     history(&mut view, 120);
-    assert_eq!(counts(&view), Some((100, 57)));
+    assert_eq!(
+        counts(&view).map(|(recv, _)| recv),
+        Some(100),
+        "the thinking never paces at any level"
+    );
 }
 
 /// The live stack keeps the newest rows when the entries overflow it:

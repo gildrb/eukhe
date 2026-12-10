@@ -30,14 +30,14 @@ struct LastRender {
     rows: Vec<Line>,
 }
 
-/// The characters of `message` that render at `detail`: its text, and
-/// its thinking when the detail level shows it.
-fn visible_chars(message: &AssistantMessage, detail: Detail) -> usize {
+/// The characters of `message` that pace: its text. A thinking block is
+/// one summary row, so it shows whole the frame it arrives and never
+/// holds the answer back.
+fn paced_chars(message: &AssistantMessage) -> usize {
     message
         .blocks
         .iter()
         .map(|block| match block {
-            MessageBlock::Thinking(text) if detail.show_thinking() => text.chars().count(),
             MessageBlock::Thinking(_) => 0,
             MessageBlock::Text(text) => text.chars().count(),
         })
@@ -48,19 +48,15 @@ impl AgentView {
     /// One frame of every pace (model `pace.step`): each assistant entry
     /// not in scrollback that streams (or did and still has a backlog)
     /// takes the characters that arrived since the last frame, then
-    /// reveals one paced step. A detail change (Ctrl+O) that shows or
-    /// hides thinking is no arrival: each pace keeps its place in the
-    /// message, so the text on screen stays. The loader row a reveal
-    /// held up after the turn ended goes down with the frame that shows
-    /// the last of the text.
+    /// reveals one paced step. The loader row a reveal held up after the
+    /// turn ended goes down with the frame that shows the last of the
+    /// text.
     pub(super) fn advance_paces(&mut self) {
-        let (from, to) = (self.pace_detail, self.detail);
-        self.pace_detail = to;
         for index in self.ledger.committed()..self.chat.len() {
             let ChatEntry::Assistant(message) = &self.chat[index] else {
                 continue;
             };
-            let arrived = visible_chars(message, to);
+            let arrived = paced_chars(message);
             let pace = match self.paces.entry(index) {
                 std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
                 std::collections::hash_map::Entry::Vacant(slot) if message.streaming => {
@@ -68,42 +64,6 @@ impl AgentView {
                 }
                 std::collections::hash_map::Entry::Vacant(_) => continue,
             };
-            if from != to {
-                // The count of `chars` characters visible at `from`, in
-                // characters visible at `to`: a block hidden at `from`
-                // and shown at `to` counts whole when it sits before the
-                // place, and a block shown at `from` only counts at `to`
-                // when `to` shows it.
-                pace.recount(|chars| {
-                    let mut left = chars;
-                    let mut count = 0;
-                    for block in &message.blocks {
-                        if left == 0 {
-                            break;
-                        }
-                        let (len, shows_from, shows_to) = match block {
-                            MessageBlock::Thinking(text) => (
-                                text.chars().count(),
-                                from.show_thinking(),
-                                to.show_thinking(),
-                            ),
-                            MessageBlock::Text(text) => (text.chars().count(), true, true),
-                        };
-                        match (shows_from, shows_to) {
-                            (true, shows_to) => {
-                                let take = len.min(left);
-                                left -= take;
-                                if shows_to {
-                                    count += take;
-                                }
-                            }
-                            (false, true) => count += len,
-                            (false, false) => {}
-                        }
-                    }
-                    count
-                });
-            }
             let more = if let Some(more) = arrived.checked_sub(pace.recv()) {
                 more
             } else {
@@ -128,7 +88,7 @@ impl AgentView {
             return false;
         };
         message.streaming = true;
-        let shown = visible_chars(message, self.pace_detail);
+        let shown = paced_chars(message);
         self.paces
             .insert(index, crate::pace::Pace::caught_up(shown));
         self.mark_entry_stale(index);
@@ -154,8 +114,9 @@ impl AgentView {
     }
 
     /// The part of `message` (the entry at `index`) its pace shows:
-    /// `None` when it shows all of it. The cut keeps the blocks in order
-    /// and holds the error row back until the text is all on screen.
+    /// `None` when it shows all of it. The cut keeps the blocks in order,
+    /// shows every thinking block whole, and holds the error row back
+    /// until the text is all on screen.
     pub(super) fn paced_message(
         &self,
         index: usize,
@@ -165,23 +126,16 @@ impl AgentView {
         let mut left = pace.shown();
         let mut blocks = Vec::with_capacity(message.blocks.len());
         for block in &message.blocks {
-            let (text, shows) = match block {
-                MessageBlock::Thinking(text) => (text, self.detail.show_thinking()),
-                MessageBlock::Text(text) => (text, true),
-            };
-            if !shows {
+            let MessageBlock::Text(text) = block else {
                 blocks.push(block.clone());
                 continue;
-            }
+            };
             if left == 0 {
                 break;
             }
             let cut: String = text.chars().take(left).collect();
             left -= cut.chars().count();
-            blocks.push(match block {
-                MessageBlock::Thinking(_) => MessageBlock::Thinking(cut),
-                MessageBlock::Text(_) => MessageBlock::Text(cut),
-            });
+            blocks.push(MessageBlock::Text(cut));
         }
         Some(AssistantMessage {
             blocks,

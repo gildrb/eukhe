@@ -86,15 +86,12 @@ fn retry_loader_spans_carry_the_ts_sgr_boundaries() {
 fn detail_cycle_visits_all_three_levels() {
     // TS `toggleToolOutputExpansion`: overview -> details -> all -> overview.
     let mut detail = Detail::Overview;
-    assert!(!detail.show_thinking());
     assert!(!detail.tool_output_expanded());
     detail = detail.next();
     assert_eq!(detail, Detail::Details);
-    assert!(detail.show_thinking());
     assert!(!detail.tool_output_expanded());
     detail = detail.next();
     assert_eq!(detail, Detail::All);
-    assert!(detail.show_thinking());
     assert!(detail.tool_output_expanded());
     detail = detail.next();
     assert_eq!(detail, Detail::Overview);
@@ -981,82 +978,38 @@ fn thinking_message() -> AssistantMessage {
     }
 }
 
-/// `overview` collapses thinking to its one dim summary row in the step
-/// column, the text under it at the agent text column, no blank row
-/// between them (one step).
+/// Every detail level collapses thinking to its one dim summary row in
+/// the step column, the text under it at the agent text column, no blank
+/// row between them (one step).
 #[test]
-fn overview_collapses_thinking_to_one_dim_row() {
+fn thinking_is_one_thinking_text_summary_row_at_every_level() {
     let theme = theme();
-    let rows = render_assistant(
-        &thinking_message(),
-        Detail::Overview,
-        &theme,
-        "  ",
-        80,
-        &mut crate::markdown::MarkdownBlockCache::default(),
-    );
+    let dim = theme.fg_style(ThemeColor::ThinkingText);
     let summary = "   + thinking: First read src/hello.rs to see what it prints.";
-    assert_eq!(
-        rows[1],
-        vec![
-            Span::styled(summary, theme.fg_style(ThemeColor::Dim)),
-            Span::raw(" ".repeat(80 - summary.len())),
-        ]
-    );
-    let text: Vec<String> = rows
-        .iter()
-        .map(|row| row.iter().map(|s| s.content.as_str()).collect::<String>())
-        .map(|row| row.trim_end().to_string())
-        .collect();
-    assert_eq!(text, ["", summary, "     Reading the file."]);
-}
-
-/// `details` folds the settled thinking to its one dim summary row (the
-/// expanded block was the transcript's wall); `all` keeps it expanded
-/// under a dim `- thinking` header, its paragraphs dense behind the dim
-/// `| ` bar.
-#[test]
-fn details_folds_settled_thinking_and_all_expands_it() {
-    let theme = theme();
-    let dim = theme.fg_style(ThemeColor::Dim);
-    let render = |detail| {
-        render_assistant(
+    for detail in [Detail::Overview, Detail::Details, Detail::All] {
+        let rows = render_assistant(
             &thinking_message(),
             detail,
             &theme,
             "  ",
             80,
             &mut crate::markdown::MarkdownBlockCache::default(),
-        )
-    };
-    let summary = "   + thinking: First read src/hello.rs to see what it prints.";
-    let details = render(Detail::Details);
-    assert_eq!(
-        details[1],
-        vec![
-            Span::styled(summary, dim),
-            Span::raw(" ".repeat(80 - summary.len())),
-        ]
-    );
-    let all = render(Detail::All);
-    let text: Vec<String> = all
-        .iter()
-        .map(|row| row.iter().map(|s| s.content.as_str()).collect::<String>())
-        .map(|row| row.trim_end().to_string())
-        .collect();
-    assert_eq!(
-        text,
-        [
-            "",
-            "   - thinking",
-            "   | First read src/hello.rs to see what it prints.",
-            "   | Then patch it.",
-            "     Reading the file.",
-        ]
-    );
-    assert!(all[2]
-        .iter()
-        .any(|span| span.content == "| " && span.style == dim));
+        );
+        assert_eq!(
+            rows[1],
+            vec![
+                Span::styled(summary, dim),
+                Span::raw(" ".repeat(80 - summary.len())),
+            ],
+            "{detail:?}"
+        );
+        let text: Vec<String> = rows
+            .iter()
+            .map(|row| row.iter().map(|s| s.content.as_str()).collect::<String>())
+            .map(|row| row.trim_end().to_string())
+            .collect();
+        assert_eq!(text, ["", summary, "     Reading the file."], "{detail:?}");
+    }
 }
 
 /// Step commentary (the text of a message with tool calls) reads in the
@@ -1100,19 +1053,24 @@ fn the_user_mark_is_the_accent() {
     assert_eq!(mark.style, accent);
 }
 
-/// The summary joins the first paragraph's lines and cuts it with the
-/// ASCII ellipsis at the row's width less the right margin.
+/// The summary is the first sentence of the first paragraph, its markdown
+/// stripped, cut with the ASCII ellipsis at the row's width less the
+/// right margin.
 #[test]
-fn the_thinking_summary_cuts_with_the_ascii_ellipsis() {
-    let summary = crate::rows::thinking_summary("**Plan**: read\nthe `file` then\n\npatch", 30);
-    assert!(
-        summary.starts_with("   + thinking: Plan: read"),
-        "{summary}"
+fn the_thinking_summary_is_one_sentence_cut_with_the_ascii_ellipsis() {
+    let summary = crate::rows::thinking_summary(
+        "**Plan**: read `src/hello.rs` then patch it. Then run the tests.",
+        30,
     );
+    assert_eq!(summary, "   + thinking: Plan: read ...");
     assert!(summary.ends_with("..."), "{summary}");
     assert!(crate::width::str_width(&summary) <= 29, "{summary}");
     assert_eq!(
-        crate::rows::thinking_summary("short\nline", 40),
-        "   + thinking: short line"
+        crate::rows::thinking_summary("short line. Second one.", 40),
+        "   + thinking: short line."
+    );
+    assert_eq!(
+        crate::rows::thinking_summary("no terminator here\n\nnext paragraph", 40),
+        "   + thinking: no terminator here"
     );
 }

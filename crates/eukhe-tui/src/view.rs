@@ -182,9 +182,6 @@ pub struct AgentView {
     /// scrollback: the characters of its text that arrived and that
     /// show (`crate::pace`).
     paces: std::collections::HashMap<usize, crate::pace::Pace>,
-    /// The detail level the paces last counted at: a change shows or
-    /// hides thinking, and the paces recount (`advance_paces`).
-    pace_detail: Detail,
     /// How fast a frame reveals streamed text (`terminal.streamPace`).
     pub pace_rate: crate::pace::PaceRate,
     /// The loader row kept up after the work ended while the answer's
@@ -325,11 +322,9 @@ impl AgentView {
             queue_selected: None,
             chat: Vec::new(),
             pending_bash: Vec::new(),
-            // A chat starts at the collapsed conversation-detail level
-            // (operator directive 2026-09-28): every activity item
-            // renders exactly as `details` does, with only the thinking
-            // blocks hidden; Ctrl+O keeps cycling overview -> details
-            // -> all, so the first press reveals the thinking.
+            // A chat starts at the most collapsed conversation-detail
+            // level (operator directive 2026-09-28): tool output and
+            // diffs collapsed; Ctrl+O cycles overview -> details -> all.
             detail: Detail::Overview,
             working: None,
             compaction: None,
@@ -373,7 +368,6 @@ impl AgentView {
             scrollback: frame::Scrollback::Empty,
             fullscreen_shape: None,
             paces: std::collections::HashMap::new(),
-            pace_detail: Detail::Overview,
             pace_rate: crate::pace::PaceRate::DEFAULT,
             loader_held_by_pace: None,
             md_caches: std::cell::RefCell::new(std::collections::HashMap::new()),

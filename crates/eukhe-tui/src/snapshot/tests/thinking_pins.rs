@@ -60,49 +60,36 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
         view.render_transcript(80).iter().map(line_text).collect()
     };
 
-    // The healthy row renders the thinking block collapsible and
-    // detail-gated: one summary row at the collapsed levels (`overview`,
-    // and settled blocks at `details`), the body under its header at
-    // `all`.
+    // The healthy row renders the thinking block as its one summary row
+    // at every detail level: the block never expands.
     let mut view = test_view();
     for entry in assistant_value_to_entries(&healthy_row) {
         view.push_entry(entry);
     }
-    view.detail = crate::chat::Detail::Overview;
-    let collapsed = frame_text(&mut view);
     let summary = "   + thinking: The operator asks: why do we need the nightly cron again?";
-    assert_eq!(
-        collapsed
-            .iter()
-            .filter(|row| row.contains("nightly cron again"))
-            .map(|row| row.trim_end())
-            .collect::<Vec<_>>(),
-        vec![summary],
-        "the thinking is one summary row at the collapsed level: {collapsed:?}"
-    );
-    assert!(
-        collapsed
-            .iter()
-            .any(|row| row.contains("nightly cron exists for three reasons")),
-        "the text block renders at every level: {collapsed:?}"
-    );
-    view.detail = crate::chat::Detail::All;
-    let expanded = frame_text(&mut view);
-    assert!(
-        expanded
-            .iter()
-            .any(|row| row.trim_end().ends_with("   - thinking"))
-            && expanded.iter().any(|row| row
-                .trim_end()
-                .ends_with("   | The operator asks: why do we need the nightly cron again?")),
-        "the thinking body renders under its header at the all level: {expanded:?}"
-    );
-    assert!(
-        expanded
-            .iter()
-            .any(|row| row.contains("nightly cron exists for three reasons")),
-        "the text block stays rendered at the revealed level: {expanded:?}"
-    );
+    for detail in [
+        crate::chat::Detail::Overview,
+        crate::chat::Detail::Details,
+        crate::chat::Detail::All,
+    ] {
+        view.detail = detail;
+        let frame = frame_text(&mut view);
+        assert_eq!(
+            frame
+                .iter()
+                .filter(|row| row.contains("nightly cron again"))
+                .map(|row| row.trim_end())
+                .collect::<Vec<_>>(),
+            vec![summary],
+            "the thinking is one summary row at {detail:?}: {frame:?}"
+        );
+        assert!(
+            frame
+                .iter()
+                .any(|row| row.contains("nightly cron exists for three reasons")),
+            "the text block renders at every level: {frame:?}"
+        );
+    }
 
     // The content-only row renders as plain assistant text at EVERY
     // detail level: there is no thinking block to gate, so the frames

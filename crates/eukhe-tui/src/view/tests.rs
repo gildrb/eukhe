@@ -131,17 +131,13 @@ fn text_of(line: &Line) -> String {
     line.iter().map(|s| s.content.as_str()).collect::<String>()
 }
 
-/// A fresh chat starts at the collapsed conversation-detail level
-/// (operator directive 2026-09-28): the collapse mode renders every
-/// activity item exactly as `details` does, with only the thinking
-/// blocks hidden - so thinking is hidden BY DEFAULT, and the
-/// Ctrl+O cycle from there is unchanged (overview -> details ->
-/// all -> overview; the first press reveals the thinking).
+/// A fresh chat starts at the most collapsed conversation-detail level
+/// (operator directive 2026-09-28): every activity item renders as
+/// `details` does, with tool output and diffs collapsed too.
 #[test]
 fn a_chat_starts_at_the_collapsed_detail_level() {
     let mut v = view();
     assert_eq!(v.detail, Detail::Overview, "the startup level is overview");
-    assert!(!v.detail.show_thinking());
     assert!(!v.detail.tool_output_expanded());
     assert_eq!(v.detail.next(), Detail::Details);
     v.detail = v.detail.next();
@@ -529,34 +525,36 @@ fn running_card_is_not_cached_and_settled_card_is() {
     assert_eq!(s0, s7);
 }
 
-/// A conversation-detail change re-flows every cached row (thinking
-/// blocks expand at `all`, tool output expands there too).
+/// A conversation-detail change re-flows every cached row: the tool
+/// output expands at `all`, and the thinking summary row reads the same
+/// at every level.
 #[test]
 fn detail_change_invalidates_cached_rows() {
-    let mut view = view_with(vec![ChatEntry::Assistant(Box::new(AssistantMessage {
-        blocks: vec![
-            MessageBlock::Thinking("thinking body".to_string()),
-            MessageBlock::Text("answer".to_string()),
-        ],
-        has_tool_calls: false,
-        streaming: false,
-        error: None,
-        aborted: false,
-    }))]);
-    // The collapsed thinking sits at the overview level (the startup
-    // level since the 2026-09-28 directive) -- and at `details`, which
-    // folds settled thinking too; `all` expands it.
+    let mut view = view_with(vec![
+        ChatEntry::Assistant(Box::new(AssistantMessage {
+            blocks: vec![
+                MessageBlock::Thinking("thinking body".to_string()),
+                MessageBlock::Text("answer".to_string()),
+            ],
+            has_tool_calls: true,
+            streaming: false,
+            error: None,
+            aborted: false,
+        })),
+        settled_tool_card("c1"),
+    ]);
     view.detail = Detail::Overview;
     let overview = transcript_text(&mut view, 80);
     view.detail = view.detail.next();
     let details = transcript_text(&mut view, 80);
     assert!(overview.contains("+ thinking: thinking body"));
-    assert!(!overview.contains("| thinking body"));
     assert!(details.contains("+ thinking: thinking body"));
-    assert!(!details.contains("| thinking body"));
+    assert!(!overview.contains("| done"), "{overview}");
+    assert!(!details.contains("| done"), "{details}");
     view.detail = view.detail.next();
     let all = transcript_text(&mut view, 80);
-    assert!(all.contains("| thinking body"));
+    assert!(all.contains("+ thinking: thinking body"));
+    assert!(all.contains("| done"), "{all}");
 }
 
 /// The compaction summary is a collapsible block (TS
@@ -836,10 +834,10 @@ fn a_turn_renders_as_steps_in_the_gutter() {
         ],
         "{plain:?}"
     );
-    // The folded summary rows are dim; the reply keeps its markdown
-    // rendering (the inline code in the code color, the body upright in
-    // the text color).
-    let dim = theme.fg_style(ThemeColor::Dim);
+    // The summary rows keep the thinking tier; the reply keeps its
+    // markdown rendering (the inline code in the code color, the body
+    // upright in the text color).
+    let dim = theme.fg_style(ThemeColor::ThinkingText);
     for index in [prompt + 2, card + 2] {
         let body: Vec<&crate::Span> = rows[index]
             .iter()

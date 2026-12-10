@@ -54,9 +54,9 @@ struct Args {
     /// Print the frame with ANSI colors (only with --frame).
     #[arg(long, default_value_t = false)]
     color: bool,
-    /// Show thinking blocks in the transcript dump.
-    #[arg(long, default_value_t = false)]
-    show_thinking: bool,
+    /// Transcript detail level: overview | details | all.
+    #[arg(long, default_value = "overview")]
+    detail: String,
     /// Panic mid-loop after the first paint (the exit-restore verifier's
     /// panic-path driver: a real unwind on the live surface).
     #[arg(long, default_value_t = false)]
@@ -94,7 +94,7 @@ fn main() -> Result<()> {
         None => newest_session()?,
     };
     let stream = JsonlSessionStream::from_path(&path)?;
-    let _ = args.show_thinking;
+    let detail = eukhe_tui::chat::Detail::from_wire_name(&args.detail);
     // A builtin theme: an unknown name is a usage error here, not a
     // fallback (the verifier must render what it was asked to).
     let builtin_theme = |mode: ColorMode| -> Result<Theme> {
@@ -113,6 +113,7 @@ fn main() -> Result<()> {
             .context("--frame expects WxH, e.g. 80x24")?;
         let theme = builtin_theme(ColorMode::TrueColor)?;
         let mut view = AgentView::new(theme);
+        view.detail = detail;
         let mut stream: Box<dyn SessionStream> = Box::new(stream);
         while let eukhe_tui::session::SessionEvent::Item(item) = stream.poll()? {
             if let TranscriptItem::ModelChange { provider, model_id } = &item {

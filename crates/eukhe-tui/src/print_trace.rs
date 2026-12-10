@@ -265,11 +265,11 @@ mod tests {
         assert!(order.is_sorted(), "{order:?} in {lines:#?}");
         assert_eq!(
             lines[order[0]],
-            "   + thinking: The user wants the greeting fixed. First read src/hello.rs to see what it prints."
+            "   + thinking: The user wants the greeting fixed."
         );
         assert_eq!(
             lines[order[4]],
-            "   + thinking: The compile error is in a different file, unrelated to my patch. Report it."
+            "   + thinking: The compile error is in a different file, unrelated to my patch."
         );
         assert_eq!(
             lines[order[5]..],
