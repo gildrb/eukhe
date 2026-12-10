@@ -572,6 +572,11 @@ mod tests {
         assert_eq!(settings.tree_filter_mode(), "user-only");
         assert!(settings.warnings_anthropic_extra_usage());
         assert_eq!(settings.stream_pace(), eukhe_tui::pace::PaceRate::DEFAULT);
+        // The transcript opens compact and the surface is fullscreen: the
+        // operator's ruling (2026-12-10) that a fresh session shows the
+        // one-sentence thinking summaries in the alternate screen.
+        assert_eq!(settings.chat_detail(), "overview");
+        assert!(settings.fullscreen());
 
         // Writes persist (the settings file lands in the agent dir).
         settings.set_theme("dark").expect("theme");
