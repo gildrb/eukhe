@@ -2248,10 +2248,24 @@
 ## generic edit width=120 detail=All frame=7 images=false = generic edit width=120 detail=All frame=0 images=true
 ## generic edit diff width=40 detail=Overview frame=0 images=true
 "   \u{1b}[38;2;142;193;132mok\u{1b}[0m \u{1b}[38;2;169;160;152medit\u{1b}[0m  \u{1b}[38;2;169;160;152msrc/hello.rs - +1 -2 - 1.2s\u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m 1   \u{1b}[0m\u{1b}[38;2;158;135;115mfn greet() {\u{1b}[0m"
+"      \u{1b}[38;2;246;156;142;48;2;42;21;18m 2 -     println!(\"Helo world\");\u{1b}[0m\u{1b}[48;2;42;21;18m  \u{1b}[0m"
+"      \u{1b}[38;2;142;193;132;48;2;19;31;16m 2 +     println!(\"Hello,\u{1b}[0m\u{1b}[48;2;19;31;16m         \u{1b}[0m"
+"      \u{1b}[48;2;19;31;16m     \u{1b}[0m\u{1b}[38;2;142;193;132;48;2;19;31;16mworld!\");\u{1b}[0m\u{1b}[48;2;19;31;16m                    \u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m 3   \u{1b}[0m\u{1b}[38;2;158;135;115m}\u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m... 5 unchanged lines\u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m 9   \u{1b}[0m\u{1b}[38;2;158;135;115mfn main() { greet(); }\u{1b}[0m"
+"      \u{1b}[38;2;246;156;142;48;2;42;21;18m10 - // a very long removed line\u{1b}[0m\u{1b}[48;2;42;21;18m  \u{1b}[0m"
+"      \u{1b}[48;2;42;21;18m     \u{1b}[0m\u{1b}[38;2;246;156;142;48;2;42;21;18mthat wraps at the narrow\u{1b}[0m\u{1b}[48;2;42;21;18m     \u{1b}[0m"
+"      \u{1b}[48;2;42;21;18m     \u{1b}[0m\u{1b}[38;2;246;156;142;48;2;42;21;18mwidth of the pinned fixture\u{1b}[0m\u{1b}[48;2;42;21;18m  \u{1b}[0m"
 ## generic edit diff width=40 detail=Overview frame=0 images=false = generic edit diff width=40 detail=Overview frame=0 images=true
 ## generic edit diff width=40 detail=Overview frame=7 images=true = generic edit diff width=40 detail=Overview frame=0 images=true
 ## generic edit diff width=40 detail=Overview frame=7 images=false = generic edit diff width=40 detail=Overview frame=0 images=true
-## generic edit diff width=40 detail=Details frame=0 images=true
+## generic edit diff width=40 detail=Details frame=0 images=true = generic edit diff width=40 detail=Overview frame=0 images=true
+## generic edit diff width=40 detail=Details frame=0 images=false = generic edit diff width=40 detail=Overview frame=0 images=true
+## generic edit diff width=40 detail=Details frame=7 images=true = generic edit diff width=40 detail=Overview frame=0 images=true
+## generic edit diff width=40 detail=Details frame=7 images=false = generic edit diff width=40 detail=Overview frame=0 images=true
+## generic edit diff width=40 detail=All frame=0 images=true
 "   \u{1b}[38;2;142;193;132mok\u{1b}[0m \u{1b}[38;2;169;160;152medit\u{1b}[0m  \u{1b}[38;2;169;160;152msrc/hello.rs - +1 -2 - 1.2s\u{1b}[0m"
 "      \u{1b}[38;2;169;160;152m 1   \u{1b}[0m\u{1b}[38;2;158;135;115mfn greet() {\u{1b}[0m"
 "      \u{1b}[38;2;246;156;142;48;2;42;21;18m 2 -     println!(\"Helo world\");\u{1b}[0m\u{1b}[48;2;42;21;18m  \u{1b}[0m"
@@ -2263,34 +2277,31 @@
 "      \u{1b}[38;2;246;156;142;48;2;42;21;18m10 - // a very long removed line\u{1b}[0m\u{1b}[48;2;42;21;18m  \u{1b}[0m"
 "      \u{1b}[48;2;42;21;18m     \u{1b}[0m\u{1b}[38;2;246;156;142;48;2;42;21;18mthat wraps at the narrow\u{1b}[0m\u{1b}[48;2;42;21;18m     \u{1b}[0m"
 "      \u{1b}[48;2;42;21;18m     \u{1b}[0m\u{1b}[38;2;246;156;142;48;2;42;21;18mwidth of the pinned fixture\u{1b}[0m\u{1b}[48;2;42;21;18m  \u{1b}[0m"
-## generic edit diff width=40 detail=Details frame=0 images=false = generic edit diff width=40 detail=Details frame=0 images=true
-## generic edit diff width=40 detail=Details frame=7 images=true = generic edit diff width=40 detail=Details frame=0 images=true
-## generic edit diff width=40 detail=Details frame=7 images=false = generic edit diff width=40 detail=Details frame=0 images=true
-## generic edit diff width=40 detail=All frame=0 images=true
-"   \u{1b}[38;2;142;193;132mok\u{1b}[0m \u{1b}[38;2;169;160;152medit\u{1b}[0m  \u{1b}[38;2;169;160;152msrc/hello.rs - +1 -2 - 1.2s\u{1b}[0m"
 "      \u{1b}[38;2;169;160;152minput: [src/hello.rs#AB12]\u{1b}[0m"
 "             \u{1b}[38;2;169;160;152mPUT 2.=2:\u{1b}[0m"
 "             \u{1b}[38;2;169;160;152m+    println!(\"Hello,\u{1b}[0m"
 "             \u{1b}[38;2;169;160;152mworld!\");\u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m 1   \u{1b}[0m\u{1b}[38;2;158;135;115mfn greet() {\u{1b}[0m"
-"      \u{1b}[38;2;246;156;142;48;2;42;21;18m 2 -     println!(\"Helo world\");\u{1b}[0m\u{1b}[48;2;42;21;18m  \u{1b}[0m"
-"      \u{1b}[38;2;142;193;132;48;2;19;31;16m 2 +     println!(\"Hello,\u{1b}[0m\u{1b}[48;2;19;31;16m         \u{1b}[0m"
-"      \u{1b}[48;2;19;31;16m     \u{1b}[0m\u{1b}[38;2;142;193;132;48;2;19;31;16mworld!\");\u{1b}[0m\u{1b}[48;2;19;31;16m                    \u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m 3   \u{1b}[0m\u{1b}[38;2;158;135;115m}\u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m... 5 unchanged lines\u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m 9   \u{1b}[0m\u{1b}[38;2;158;135;115mfn main() { greet(); }\u{1b}[0m"
-"      \u{1b}[38;2;246;156;142;48;2;42;21;18m10 - // a very long removed line\u{1b}[0m\u{1b}[48;2;42;21;18m  \u{1b}[0m"
-"      \u{1b}[48;2;42;21;18m     \u{1b}[0m\u{1b}[38;2;246;156;142;48;2;42;21;18mthat wraps at the narrow\u{1b}[0m\u{1b}[48;2;42;21;18m     \u{1b}[0m"
-"      \u{1b}[48;2;42;21;18m     \u{1b}[0m\u{1b}[38;2;246;156;142;48;2;42;21;18mwidth of the pinned fixture\u{1b}[0m\u{1b}[48;2;42;21;18m  \u{1b}[0m"
 ## generic edit diff width=40 detail=All frame=0 images=false = generic edit diff width=40 detail=All frame=0 images=true
 ## generic edit diff width=40 detail=All frame=7 images=true = generic edit diff width=40 detail=All frame=0 images=true
 ## generic edit diff width=40 detail=All frame=7 images=false = generic edit diff width=40 detail=All frame=0 images=true
 ## generic edit diff width=80 detail=Overview frame=0 images=true
 "   \u{1b}[38;2;142;193;132mok\u{1b}[0m \u{1b}[38;2;169;160;152medit\u{1b}[0m  \u{1b}[38;2;169;160;152msrc/hello.rs - +1 -2 - 1.2s\u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m 1   \u{1b}[0m\u{1b}[38;2;158;135;115mfn greet() {\u{1b}[0m"
+"      \u{1b}[38;2;246;156;142;48;2;42;21;18m 2 -     println!(\"Helo world\");\u{1b}[0m\u{1b}[48;2;42;21;18m                                          \u{1b}[0m"
+"      \u{1b}[38;2;142;193;132;48;2;19;31;16m 2 +     println!(\"Hello, world!\");\u{1b}[0m\u{1b}[48;2;19;31;16m                                       \u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m 3   \u{1b}[0m\u{1b}[38;2;158;135;115m}\u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m... 5 unchanged lines\u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m 9   \u{1b}[0m\u{1b}[38;2;158;135;115mfn main() { greet(); }\u{1b}[0m"
+"      \u{1b}[38;2;246;156;142;48;2;42;21;18m10 - // a very long removed line that wraps at the narrow width of the\u{1b}[0m\u{1b}[48;2;42;21;18m    \u{1b}[0m"
+"      \u{1b}[48;2;42;21;18m     \u{1b}[0m\u{1b}[38;2;246;156;142;48;2;42;21;18mpinned fixture\u{1b}[0m\u{1b}[48;2;42;21;18m                                                       \u{1b}[0m"
 ## generic edit diff width=80 detail=Overview frame=0 images=false = generic edit diff width=80 detail=Overview frame=0 images=true
 ## generic edit diff width=80 detail=Overview frame=7 images=true = generic edit diff width=80 detail=Overview frame=0 images=true
 ## generic edit diff width=80 detail=Overview frame=7 images=false = generic edit diff width=80 detail=Overview frame=0 images=true
-## generic edit diff width=80 detail=Details frame=0 images=true
+## generic edit diff width=80 detail=Details frame=0 images=true = generic edit diff width=80 detail=Overview frame=0 images=true
+## generic edit diff width=80 detail=Details frame=0 images=false = generic edit diff width=80 detail=Overview frame=0 images=true
+## generic edit diff width=80 detail=Details frame=7 images=true = generic edit diff width=80 detail=Overview frame=0 images=true
+## generic edit diff width=80 detail=Details frame=7 images=false = generic edit diff width=80 detail=Overview frame=0 images=true
+## generic edit diff width=80 detail=All frame=0 images=true
 "   \u{1b}[38;2;142;193;132mok\u{1b}[0m \u{1b}[38;2;169;160;152medit\u{1b}[0m  \u{1b}[38;2;169;160;152msrc/hello.rs - +1 -2 - 1.2s\u{1b}[0m"
 "      \u{1b}[38;2;169;160;152m 1   \u{1b}[0m\u{1b}[38;2;158;135;115mfn greet() {\u{1b}[0m"
 "      \u{1b}[38;2;246;156;142;48;2;42;21;18m 2 -     println!(\"Helo world\");\u{1b}[0m\u{1b}[48;2;42;21;18m                                          \u{1b}[0m"
@@ -2300,31 +2311,29 @@
 "      \u{1b}[38;2;169;160;152m 9   \u{1b}[0m\u{1b}[38;2;158;135;115mfn main() { greet(); }\u{1b}[0m"
 "      \u{1b}[38;2;246;156;142;48;2;42;21;18m10 - // a very long removed line that wraps at the narrow width of the\u{1b}[0m\u{1b}[48;2;42;21;18m    \u{1b}[0m"
 "      \u{1b}[48;2;42;21;18m     \u{1b}[0m\u{1b}[38;2;246;156;142;48;2;42;21;18mpinned fixture\u{1b}[0m\u{1b}[48;2;42;21;18m                                                       \u{1b}[0m"
-## generic edit diff width=80 detail=Details frame=0 images=false = generic edit diff width=80 detail=Details frame=0 images=true
-## generic edit diff width=80 detail=Details frame=7 images=true = generic edit diff width=80 detail=Details frame=0 images=true
-## generic edit diff width=80 detail=Details frame=7 images=false = generic edit diff width=80 detail=Details frame=0 images=true
-## generic edit diff width=80 detail=All frame=0 images=true
-"   \u{1b}[38;2;142;193;132mok\u{1b}[0m \u{1b}[38;2;169;160;152medit\u{1b}[0m  \u{1b}[38;2;169;160;152msrc/hello.rs - +1 -2 - 1.2s\u{1b}[0m"
 "      \u{1b}[38;2;169;160;152minput: [src/hello.rs#AB12]\u{1b}[0m"
 "             \u{1b}[38;2;169;160;152mPUT 2.=2:\u{1b}[0m"
 "             \u{1b}[38;2;169;160;152m+    println!(\"Hello, world!\");\u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m 1   \u{1b}[0m\u{1b}[38;2;158;135;115mfn greet() {\u{1b}[0m"
-"      \u{1b}[38;2;246;156;142;48;2;42;21;18m 2 -     println!(\"Helo world\");\u{1b}[0m\u{1b}[48;2;42;21;18m                                          \u{1b}[0m"
-"      \u{1b}[38;2;142;193;132;48;2;19;31;16m 2 +     println!(\"Hello, world!\");\u{1b}[0m\u{1b}[48;2;19;31;16m                                       \u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m 3   \u{1b}[0m\u{1b}[38;2;158;135;115m}\u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m... 5 unchanged lines\u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m 9   \u{1b}[0m\u{1b}[38;2;158;135;115mfn main() { greet(); }\u{1b}[0m"
-"      \u{1b}[38;2;246;156;142;48;2;42;21;18m10 - // a very long removed line that wraps at the narrow width of the\u{1b}[0m\u{1b}[48;2;42;21;18m    \u{1b}[0m"
-"      \u{1b}[48;2;42;21;18m     \u{1b}[0m\u{1b}[38;2;246;156;142;48;2;42;21;18mpinned fixture\u{1b}[0m\u{1b}[48;2;42;21;18m                                                       \u{1b}[0m"
 ## generic edit diff width=80 detail=All frame=0 images=false = generic edit diff width=80 detail=All frame=0 images=true
 ## generic edit diff width=80 detail=All frame=7 images=true = generic edit diff width=80 detail=All frame=0 images=true
 ## generic edit diff width=80 detail=All frame=7 images=false = generic edit diff width=80 detail=All frame=0 images=true
 ## generic edit diff width=120 detail=Overview frame=0 images=true
 "   \u{1b}[38;2;142;193;132mok\u{1b}[0m \u{1b}[38;2;169;160;152medit\u{1b}[0m  \u{1b}[38;2;169;160;152msrc/hello.rs - +1 -2 - 1.2s\u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m 1   \u{1b}[0m\u{1b}[38;2;158;135;115mfn greet() {\u{1b}[0m"
+"      \u{1b}[38;2;246;156;142;48;2;42;21;18m 2 -     println!(\"Helo world\");\u{1b}[0m\u{1b}[48;2;42;21;18m                                                                                  \u{1b}[0m"
+"      \u{1b}[38;2;142;193;132;48;2;19;31;16m 2 +     println!(\"Hello, world!\");\u{1b}[0m\u{1b}[48;2;19;31;16m                                                                               \u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m 3   \u{1b}[0m\u{1b}[38;2;158;135;115m}\u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m... 5 unchanged lines\u{1b}[0m"
+"      \u{1b}[38;2;169;160;152m 9   \u{1b}[0m\u{1b}[38;2;158;135;115mfn main() { greet(); }\u{1b}[0m"
+"      \u{1b}[38;2;246;156;142;48;2;42;21;18m10 - // a very long removed line that wraps at the narrow width of the pinned fixture\u{1b}[0m\u{1b}[48;2;42;21;18m                             \u{1b}[0m"
 ## generic edit diff width=120 detail=Overview frame=0 images=false = generic edit diff width=120 detail=Overview frame=0 images=true
 ## generic edit diff width=120 detail=Overview frame=7 images=true = generic edit diff width=120 detail=Overview frame=0 images=true
 ## generic edit diff width=120 detail=Overview frame=7 images=false = generic edit diff width=120 detail=Overview frame=0 images=true
-## generic edit diff width=120 detail=Details frame=0 images=true
+## generic edit diff width=120 detail=Details frame=0 images=true = generic edit diff width=120 detail=Overview frame=0 images=true
+## generic edit diff width=120 detail=Details frame=0 images=false = generic edit diff width=120 detail=Overview frame=0 images=true
+## generic edit diff width=120 detail=Details frame=7 images=true = generic edit diff width=120 detail=Overview frame=0 images=true
+## generic edit diff width=120 detail=Details frame=7 images=false = generic edit diff width=120 detail=Overview frame=0 images=true
+## generic edit diff width=120 detail=All frame=0 images=true
 "   \u{1b}[38;2;142;193;132mok\u{1b}[0m \u{1b}[38;2;169;160;152medit\u{1b}[0m  \u{1b}[38;2;169;160;152msrc/hello.rs - +1 -2 - 1.2s\u{1b}[0m"
 "      \u{1b}[38;2;169;160;152m 1   \u{1b}[0m\u{1b}[38;2;158;135;115mfn greet() {\u{1b}[0m"
 "      \u{1b}[38;2;246;156;142;48;2;42;21;18m 2 -     println!(\"Helo world\");\u{1b}[0m\u{1b}[48;2;42;21;18m                                                                                  \u{1b}[0m"
@@ -2333,21 +2342,9 @@
 "      \u{1b}[38;2;169;160;152m... 5 unchanged lines\u{1b}[0m"
 "      \u{1b}[38;2;169;160;152m 9   \u{1b}[0m\u{1b}[38;2;158;135;115mfn main() { greet(); }\u{1b}[0m"
 "      \u{1b}[38;2;246;156;142;48;2;42;21;18m10 - // a very long removed line that wraps at the narrow width of the pinned fixture\u{1b}[0m\u{1b}[48;2;42;21;18m                             \u{1b}[0m"
-## generic edit diff width=120 detail=Details frame=0 images=false = generic edit diff width=120 detail=Details frame=0 images=true
-## generic edit diff width=120 detail=Details frame=7 images=true = generic edit diff width=120 detail=Details frame=0 images=true
-## generic edit diff width=120 detail=Details frame=7 images=false = generic edit diff width=120 detail=Details frame=0 images=true
-## generic edit diff width=120 detail=All frame=0 images=true
-"   \u{1b}[38;2;142;193;132mok\u{1b}[0m \u{1b}[38;2;169;160;152medit\u{1b}[0m  \u{1b}[38;2;169;160;152msrc/hello.rs - +1 -2 - 1.2s\u{1b}[0m"
 "      \u{1b}[38;2;169;160;152minput: [src/hello.rs#AB12]\u{1b}[0m"
 "             \u{1b}[38;2;169;160;152mPUT 2.=2:\u{1b}[0m"
 "             \u{1b}[38;2;169;160;152m+    println!(\"Hello, world!\");\u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m 1   \u{1b}[0m\u{1b}[38;2;158;135;115mfn greet() {\u{1b}[0m"
-"      \u{1b}[38;2;246;156;142;48;2;42;21;18m 2 -     println!(\"Helo world\");\u{1b}[0m\u{1b}[48;2;42;21;18m                                                                                  \u{1b}[0m"
-"      \u{1b}[38;2;142;193;132;48;2;19;31;16m 2 +     println!(\"Hello, world!\");\u{1b}[0m\u{1b}[48;2;19;31;16m                                                                               \u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m 3   \u{1b}[0m\u{1b}[38;2;158;135;115m}\u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m... 5 unchanged lines\u{1b}[0m"
-"      \u{1b}[38;2;169;160;152m 9   \u{1b}[0m\u{1b}[38;2;158;135;115mfn main() { greet(); }\u{1b}[0m"
-"      \u{1b}[38;2;246;156;142;48;2;42;21;18m10 - // a very long removed line that wraps at the narrow width of the pinned fixture\u{1b}[0m\u{1b}[48;2;42;21;18m                             \u{1b}[0m"
 ## generic edit diff width=120 detail=All frame=0 images=false = generic edit diff width=120 detail=All frame=0 images=true
 ## generic edit diff width=120 detail=All frame=7 images=true = generic edit diff width=120 detail=All frame=0 images=true
 ## generic edit diff width=120 detail=All frame=7 images=false = generic edit diff width=120 detail=All frame=0 images=true

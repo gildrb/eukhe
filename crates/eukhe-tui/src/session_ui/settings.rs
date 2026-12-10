@@ -242,6 +242,7 @@ impl SessionUi {
             values.terminal_progress = settings.show_terminal_progress();
             values.idle_eviction_minutes = settings.idle_eviction_minutes();
             values.mermaid = settings.mermaid_rendering_mode();
+            values.chat_detail = settings.chat_detail();
             values.workflow_size = settings.workflow_size();
             values.quiet_startup = settings.quiet_startup();
             values.tree_filter_mode = settings.tree_filter_mode();
@@ -260,6 +261,7 @@ impl SessionUi {
             values.builtin_skills = true;
             values.idle_eviction_minutes = "90".to_string();
             values.mermaid = "streaming".to_string();
+            values.chat_detail = "overview".to_string();
             values.workflow_size = "medium".to_string();
             values.tree_filter_mode = "user-only".to_string();
             values.warnings_anthropic_extra_usage = true;
@@ -593,6 +595,10 @@ impl SessionUi {
                         self.error_row(&format!("{error:#}"), view);
                     }
                 }
+            }
+            "chat-detail" => {
+                view.detail = crate::chat::Detail::from_wire_name(value);
+                self.save_chat_detail(view);
             }
             "quiet-startup" => {
                 self.persist_bool_setting(

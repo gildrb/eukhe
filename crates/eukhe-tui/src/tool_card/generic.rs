@@ -23,10 +23,6 @@ use crate::Line;
 /// The result details an edit card reads: the per-file diffs.
 pub(super) const EDIT_DETAIL_KEYS: &[&str] = &["files"];
 
-/// The diff rows an edit card shows at the `details` level; `all` shows
-/// every row.
-const DETAILS_DIFF_ROWS: usize = 20;
-
 #[must_use]
 pub fn render(
     card: &ToolCallCard,
@@ -53,11 +49,14 @@ pub fn render(
     let summary = summary_row(card, output, diff.as_ref());
     let failed = summary.status == Status::Error;
     let mut rows = vec![summary.element(width)];
+    // An edit's diff is the change itself: it renders whole at every
+    // detail level, never behind the tool output's expansion.
+    if let Some(diff) = &diff {
+        rows.extend(diff.elements(None, theme, width));
+    }
     if detail.tool_output_expanded() {
         argument_rows(&mut rows, &card.args, &[]);
-        if let Some(diff) = &diff {
-            rows.extend(diff.elements(None, theme, width));
-        } else if !output.is_empty() {
+        if diff.is_none() && !output.is_empty() {
             let role = if failed {
                 ThemeColor::Muted
             } else {
@@ -67,10 +66,8 @@ pub fn render(
         }
         rows.extend(images(card.result.as_ref(), show_images, theme));
     } else {
-        if failed && !output.is_empty() {
+        if failed && diff.is_none() && !output.is_empty() {
             failed_output_rows(&mut rows, output, theme, width);
-        } else if let Some(diff) = diff.as_ref().filter(|_| detail == Detail::Details) {
-            rows.extend(diff.elements(Some(DETAILS_DIFF_ROWS), theme, width));
         }
         rows.extend(collapsed_images(card.result.as_ref(), show_images, theme));
     }
@@ -354,28 +351,39 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_with_a_diff_shows_it_from_the_details_level() {
+    fn an_edit_shows_its_diff_at_every_level() {
         let card = edit_card(hello_diff());
-        assert_eq!(
-            flat(&render(&card, 0, Detail::Overview, &theme(), 100, true)),
-            vec!["   ok edit  src/hello.rs - +1 -1 - 3ms"]
-        );
-        assert_eq!(
-            flat(&render(&card, 0, Detail::Details, &theme(), 100, true)),
-            vec![
-                "   ok edit  src/hello.rs - +1 -1 - 3ms",
-                "       1   fn greet() {",
-                "       2 -     println!(\"Helo world\");",
-                "       2 +     println!(\"Hello, world!\");",
-                "       3   }",
-            ]
-        );
+        let diff = vec![
+            "   ok edit  src/hello.rs - +1 -1 - 3ms",
+            "       1   fn greet() {",
+            "       2 -     println!(\"Helo world\");",
+            "       2 +     println!(\"Hello, world!\");",
+            "       3   }",
+        ];
+        for detail in [Detail::Overview, Detail::Details] {
+            assert_eq!(
+                flat(&render(&card, 0, detail, &theme(), 100, true)),
+                diff,
+                "{detail:?}"
+            );
+        }
+        // `all` adds the arguments and the output around the diff, which
+        // stays where it always is: right under the summary.
         let all = flat(&render(&card, 0, Detail::All, &theme(), 100, true));
-        assert_eq!(all[1], "      input: [src/hello.rs#AB12]");
-        assert!(all.ends_with(&[
-            "       2 +     println!(\"Hello, world!\");".to_string(),
-            "       3   }".to_string(),
-        ]));
+        assert_eq!(all[0], "   ok edit  src/hello.rs - +1 -1 - 3ms");
+        assert_eq!(all[1], "       1   fn greet() {");
+        assert!(
+            all.windows(2)
+                .any(|pair| pair[0] == "      input: [src/hello.rs#AB12]"
+                    && pair[1] == "             PUT 2.=2:"),
+            "{all:?}"
+        );
+        assert!(
+            all.iter()
+                .any(|row| row == "       2 +     println!(\"Hello, world!\");"),
+            "{all:?}"
+        );
+        assert!(all.iter().any(|row| row == "       3   }"), "{all:?}");
         assert!(!all.iter().any(|row| row.contains("CD34")), "{all:?}");
     }
 
@@ -394,18 +402,23 @@ mod tests {
         }
     }
 
+    /// A long diff renders whole at every detail level: the change is
+    /// never behind the tool output's expansion.
     #[test]
-    fn a_long_diff_is_cut_at_the_details_level() {
+    fn a_long_diff_renders_whole_at_every_level() {
         let diff: Vec<String> = (1..=30).map(|n| format!("+{n}|line {n}")).collect();
         let card = edit_card(json!({ "files": [{ "path": "a.txt", "diff": diff.join("\n") }] }));
-        let details = flat(&render(&card, 0, Detail::Details, &theme(), 100, true));
-        assert_eq!(details.len(), 1 + DETAILS_DIFF_ROWS + 1, "{details:?}");
-        assert_eq!(
-            details.last().map(String::as_str),
-            Some("      ... +10 lines (Ctrl+O)")
-        );
-        let all = flat(&render(&card, 0, Detail::All, &theme(), 100, true));
-        assert!(all.iter().any(|row| row == "      30 + line 30"), "{all:?}");
+        for detail in [Detail::Overview, Detail::Details, Detail::All] {
+            let rows = flat(&render(&card, 0, detail, &theme(), 100, true));
+            assert!(
+                rows.iter().any(|row| row == "      30 + line 30"),
+                "{detail:?} cut the diff: {rows:?}"
+            );
+            assert!(
+                !rows.iter().any(|row| row.contains("Ctrl+O")),
+                "{detail:?} capped the diff: {rows:?}"
+            );
+        }
     }
 
     #[test]

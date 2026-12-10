@@ -307,6 +307,18 @@ pub fn settings_menu_rows(current: &SettingsCurrentValues) -> Vec<SettingsMenuRo
             submenu: None,
         },
         SettingsMenuRow {
+            id: "chat-detail",
+            label: "Transcript detail",
+            description: "How much the transcript shows: overview keeps thinking to a one-sentence summary and collapses tool output, details expands the output, all opens the thinking blocks too",
+            current: current.chat_detail.clone(),
+            values: Some(vec![
+                "overview".into(),
+                "details".into(),
+                "all".into(),
+            ]),
+            submenu: None,
+        },
+        SettingsMenuRow {
             id: "quiet-startup",
             label: "Quiet startup",
             description: "Disable verbose printing at startup",
@@ -375,6 +387,7 @@ pub struct SettingsCurrentValues {
     pub transport: String,
     pub default_service_tier: String,
     pub mermaid: String,
+    pub chat_detail: String,
     pub workflow_size: String,
     pub quiet_startup: bool,
     pub tree_filter_mode: String,

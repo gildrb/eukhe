@@ -60,6 +60,8 @@ pub(super) struct Actor {
     subscribers: Vec<tokio::sync::mpsc::UnboundedSender<MemoryUpdate>>,
     /// Nodes built in the current step, published when it ends.
     built_lines: Vec<MemoryLine>,
+    /// Whether the quiet stretch is already announced (`Quiesced`).
+    quiesced: bool,
     /// Why the last save of `view.json` failed; cleared by the next
     /// successful one (every change saves the whole view again).
     save_error: Option<String>,
@@ -176,6 +178,7 @@ impl Actor {
             next_build: 0,
             subscribers: Vec::new(),
             built_lines: Vec::new(),
+            quiesced: false,
             save_error: None,
             gate: PrefixGate::default(),
             persisting: false,
@@ -296,9 +299,14 @@ impl Actor {
                 .append(kind, text, &images, date, dedupe, None)
                 .map(|id| Reply::Appended { id }),
             Request::Import { items } => self.import(items),
-            Request::Render => Ok(Reply::Rendered {
-                view: self.rendered(),
-            }),
+            Request::Render => {
+                let view = self.rendered();
+                self.publish(&MemoryUpdate::Retrieved {
+                    messages: view.messages,
+                    view_bytes: self.chat.view().size() as u64,
+                });
+                Ok(Reply::Rendered { view })
+            }
             Request::Zoom { id, count } => {
                 self.zoom(id, count).map(|zoomed| Reply::Zoomed { zoomed })
             }
@@ -490,6 +498,8 @@ impl Actor {
 
     /// Send `update` to every subscriber still listening.
     fn publish(&mut self, update: &MemoryUpdate) {
+        // Any update but the quiet one starts a new stretch to announce.
+        self.quiesced = matches!(update, MemoryUpdate::Quiesced);
         self.subscribers
             .retain(|subscriber| subscriber.send(update.clone()).is_ok());
     }
@@ -552,6 +562,11 @@ impl Actor {
             if !built && !self.wake_view_waiters() {
                 break;
             }
+        }
+        // Nothing in flight and nothing left to do: announce the quiet
+        // stretch once, so a client can clear its working marker.
+        if !self.quiesced && self.chat.busy_count() == 0 {
+            self.publish(&MemoryUpdate::Quiesced);
         }
     }
 

@@ -553,7 +553,8 @@ fn detail_change_invalidates_cached_rows() {
     assert!(!details.contains("| done"), "{details}");
     view.detail = view.detail.next();
     let all = transcript_text(&mut view, 80);
-    assert!(all.contains("+ thinking: thinking body"));
+    assert!(all.contains("- thinking"), "{all}");
+    assert!(all.contains("| thinking body"), "{all}");
     assert!(all.contains("| done"), "{all}");
 }
 

@@ -8,7 +8,8 @@ use eukhe_types::daemon::{MemoryTreeReply, MemoryUpdate, MemoryZoom, MEMORY_TREE
 
 use super::chat_view::fetch;
 use super::{key_event_to_id, AgentView, DaemonCommand, KeyEvent, Map, Result, SessionUi};
-use crate::memory_block::{MemoryGauge, UpdateTiming};
+use crate::chat::{ChatEntry, StatusKind};
+use crate::memory_block::{memory_row, MemoryGauge};
 use crate::memory_tree::{MemoryTreeAction, MemoryTreeFetch, MemoryTreeView};
 
 /// One landed `get_memory_tree` level for the tree opened under `epoch`.
@@ -119,15 +120,18 @@ impl SessionUi {
         Ok(())
     }
 
-    /// One live `memory_update`: never a transcript row, only the gauge's
-    /// new view size, with the working marker when a request is open.
+    /// One live `memory_update`: the gauge's view size and state, plus one
+    /// compact transcript row -- the memory is never a black box.
     pub(super) fn apply_memory_update(&mut self, update: &MemoryUpdate, view: &mut AgentView) {
-        let timing = if self.turn_active {
-            UpdateTiming::InRequest
-        } else {
-            UpdateTiming::Idle
-        };
-        self.set_memory_gauge(MemoryGauge::after(update, timing), view);
+        let before = self.memory.unwrap_or_else(|| MemoryGauge::seeded(0));
+        self.set_memory_gauge(before.after(update), view);
+        if let Some(row) = memory_row(update) {
+            view.push_entry(ChatEntry::Status {
+                text: row,
+                kind: StatusKind::Info,
+            });
+            self.dirty = true;
+        }
     }
 
     /// The gauge's reading for this session, mirrored into the chrome.
@@ -137,7 +141,7 @@ impl SessionUi {
         self.dirty = true;
     }
 
-    /// A request began or ended: the gauge's working marker clears.
+    /// A request ended: the gauge is back at rest.
     pub(super) fn settle_memory_gauge(&mut self, view: &mut AgentView) {
         if let Some(mut gauge) = self.memory {
             gauge.settle();

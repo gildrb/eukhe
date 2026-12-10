@@ -299,7 +299,7 @@ fn rows_from(frame: &str, first: &str, count: usize) -> Vec<String> {
 }
 
 #[test]
-fn failed_output_shows_by_default_and_the_edit_diff_at_details() {
+fn failed_output_shows_by_default_and_the_edit_diff_at_every_level() {
     let (overview, details) = run_turn();
     assert_eq!(
         rows_from(&overview, "   x  bash", 4),
@@ -311,23 +311,15 @@ fn failed_output_shows_by_default_and_the_edit_diff_at_details() {
         ],
         "{overview}"
     );
-    assert_eq!(
-        rows_from(&overview, "   ok edit", 2),
-        [
-            "   ok edit  src/hello.rs - +1 -1",
-            "   x  bash  cargo test -q - 3 lines",
-        ],
-        "{overview}"
-    );
-    assert_eq!(
-        rows_from(&details, "   ok edit", 5),
-        [
-            "   ok edit  src/hello.rs - +1 -1",
-            "       1   fn greet() {",
-            "       2 -     println!(\"Helo world\");",
-            "       2 +     println!(\"Hello, world!\");",
-            "       3   }",
-        ],
-        "{details}"
-    );
+    // The edit's diff renders whole at every level: the change is never
+    // behind the tool output's expansion.
+    let diff = [
+        "   ok edit  src/hello.rs - +1 -1",
+        "       1   fn greet() {",
+        "       2 -     println!(\"Helo world\");",
+        "       2 +     println!(\"Hello, world!\");",
+        "       3   }",
+    ];
+    assert_eq!(rows_from(&overview, "   ok edit", 5), diff, "{overview}");
+    assert_eq!(rows_from(&details, "   ok edit", 5), diff, "{details}");
 }

@@ -1,9 +1,8 @@
 //! Headless e2e for the chat memory's live updates in the inline client:
-//! the compactor's `memory_update`s never make a transcript row. A turn
-//! with three summaries around one tool run leaves the transcript holding
-//! the tool row alone, while the status line's `mem` gauge moves from the
-//! open-time size to the newest one with the working marker, which the
-//! request's end drops.
+//! each `memory_update` leaves one compact transcript row -- the memory is
+//! never a black box -- and moves the status line's `mem` gauge from the
+//! open-time size to the newest one, its `compacting` marker dropped at
+//! the request's end.
 #![cfg(unix)]
 // - the futures are bounded by the surface's lifetime; boxing them would
 //   add an allocation to the steady-state loop.
@@ -27,7 +26,7 @@ const SEEDED_GAUGE: &str = "mem 87K/128K";
 
 /// The gauge after the turn's three summaries, the request still open:
 /// the newest view size and the compactor's working marker.
-const WORKING_GAUGE: &str = "mem 91K/128K ~";
+const WORKING_GAUGE: &str = "mem 91K/128K compacting";
 
 /// The gauge after the request's end: the size alone.
 const SETTLED_GAUGE: &str = "mem 91K/128K";
@@ -309,7 +308,7 @@ fn turn_rows(frame: &str) -> Vec<String> {
 }
 
 #[test]
-fn memory_updates_move_the_gauge_and_never_the_transcript() {
+fn memory_updates_move_the_gauge_and_leave_one_compact_row_each() {
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("tui.sock");
@@ -360,20 +359,31 @@ fn memory_updates_move_the_gauge_and_never_the_transcript() {
         "the gauge reads the newest view size, the marker dropped at the request's end: {status:?}"
     );
     let rows = turn_rows(last);
-    assert_eq!(
-        rows.len(),
-        1,
-        "the turn's transcript holds the tool row alone:\n{rows:#?}\n{last}"
-    );
     assert!(
-        rows[0].contains("bash") && rows[0].contains("echo hi"),
-        "the one row is the tool's: {:?}",
-        rows[0]
+        rows.iter()
+            .any(|row| row.contains("bash") && row.contains("echo hi")),
+        "the tool row is there:\n{rows:#?}\n{last}"
     );
+    let memory: Vec<&String> = rows
+        .iter()
+        .filter(|row| row.trim_start().starts_with("mem "))
+        .collect();
+    assert!(
+        !memory.is_empty(),
+        "every update leaves a row:\n{rows:#?}\n{last}"
+    );
+    for row in &memory {
+        assert!(
+            row.trim_start().starts_with("mem +")
+                || row.trim_start().starts_with("mem merged ")
+                || row.trim_start().starts_with("mem read "),
+            "the row is one compact form: {row:?}"
+        );
+    }
     for needle in ["memory:", "summarized", "41+1", "42+1", "43+1", "40+4"] {
         assert!(
             frames.iter().all(|frame| !frame.contains(needle)),
-            "a memory update never reaches the transcript ({needle:?}):\n{}",
+            "a memory update never leaks its nodes or ids ({needle:?}):\n{}",
             all()
         );
     }

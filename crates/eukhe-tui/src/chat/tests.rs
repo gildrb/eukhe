@@ -978,15 +978,15 @@ fn thinking_message() -> AssistantMessage {
     }
 }
 
-/// Every detail level collapses thinking to its one dim summary row in
-/// the step column, the text under it at the agent text column, no blank
-/// row between them (one step).
+/// The collapsed levels render thinking as its one summary row in the
+/// step column, the text under it at the agent text column, no blank row
+/// between them (one step).
 #[test]
-fn thinking_is_one_thinking_text_summary_row_at_every_level() {
+fn thinking_is_one_summary_row_at_the_collapsed_levels() {
     let theme = theme();
     let dim = theme.fg_style(ThemeColor::ThinkingText);
     let summary = "   + thinking: First read src/hello.rs to see what it prints.";
-    for detail in [Detail::Overview, Detail::Details, Detail::All] {
+    for detail in [Detail::Overview, Detail::Details] {
         let rows = render_assistant(
             &thinking_message(),
             detail,

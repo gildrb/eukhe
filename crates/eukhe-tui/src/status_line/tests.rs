@@ -207,7 +207,7 @@ fn optional_segments_show_only_while_they_carry_something() {
         session_name: Some("refactor".to_string()),
         cost_usd: Some(0.126),
         tray_depth: Some(1),
-        memory: Some(crate::memory_block::MemoryGauge::after(
+        memory: Some(crate::memory_block::MemoryGauge::seeded(0).after(
             &eukhe_types::daemon::MemoryUpdate::Summarized {
                 lines: vec![eukhe_types::daemon::MemoryLine {
                     id: 41,
@@ -216,7 +216,6 @@ fn optional_segments_show_only_while_they_carry_something() {
                 }],
                 view_bytes: 90_100,
             },
-            crate::memory_block::UpdateTiming::InRequest,
         )),
         context: None,
         ..base()
@@ -224,7 +223,7 @@ fn optional_segments_show_only_while_they_carry_something() {
     let line = render_status_line(&state, Detail::All, &theme(), 120);
     assert_eq!(
         text(&line),
-        " Press Ctrl+C again to exit - [M] mock - [D] eukhe - @ main - refactor - $0.13 - depth 1 - mem 90K/128K ~ - expanded"
+        " Press Ctrl+C again to exit - [M] mock - [D] eukhe - @ main - $0.13 - depth 1 - mem 90K/128K compacting - expanded"
     );
     let quiet = ChromeState {
         session_name: Some(String::new()),

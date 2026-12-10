@@ -15,24 +15,28 @@ use crate::theme::{Theme, ThemeBg, ThemeColor};
 use crate::width::str_width;
 use crate::{Line, Span};
 
-/// How much detail the conversation shows (TS `setChatDetail` levels).
+/// How much the transcript shows (TS `setChatDetail` levels).
 ///
-/// Thinking is one summary row at every level: the expanded block was the
-/// transcript's wall (operator, 2026-12-09). The levels differ only in the
-/// tool output and the edit diffs they expand.
+/// The ladder is one thing at a time, and the default is the compact one:
+/// thinking is a one-sentence summary row unless the level is `all`, the
+/// explicit show-everything toggle (the expanded block was the
+/// transcript's wall, operator 2026-12-09). An edit's diff renders whole
+/// at every level -- the change is never behind an expansion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Detail {
-    /// `overview`: tool output and edit diffs collapsed.
+    /// `overview`: thinking collapsed, tool output collapsed.
     Overview,
-    /// `details`: edit diffs expanded, tool output collapsed.
+    /// `details`: thinking collapsed, tool output collapsed (kept as the
+    /// stored middle level; the output opens at `all`).
     Details,
-    /// `all`: edit diffs and tool output expanded.
+    /// `all`: thinking expanded, tool output expanded.
     All,
 }
 
 impl Detail {
     /// The Ctrl+O cycle (TS `toggleToolOutputExpansion`): overview adds
-    /// details, details adds the expanded output, all wraps to overview.
+    /// the output, details adds the expanded thinking, all wraps to
+    /// overview.
     #[must_use]
     pub fn next(self) -> Self {
         match self {
@@ -42,7 +46,8 @@ impl Detail {
         }
     }
 
-    /// Tool output expands (TS `toolOutputExpanded = detail === "all"`).
+    /// Tool output expands only at `all`: the level between the compact
+    /// default and the show-everything toggle stays collapsed.
     #[must_use]
     pub fn tool_output_expanded(self) -> bool {
         matches!(self, Detail::All)
@@ -462,10 +467,12 @@ pub fn render_assistant(
                     crate::rows::Gutter::Text.body_col(),
                 ));
             }
-            // Thinking is one row at every detail level, live and settled:
-            // the block was the transcript's wall (operator, 2026-12-09).
-            // The row keeps the `thinkingText` tier so reasoning never
-            // reads as answer text.
+            // The default is the block's one summary row: the expanded
+            // text was the transcript's wall (operator, 2026-12-09). `all`
+            // -- the explicit show-everything level -- opens it.
+            MessageBlock::Thinking(text) if detail == Detail::All => {
+                out.extend(render_thinking_block(text, theme, &md, width, cache));
+            }
             MessageBlock::Thinking(text) => {
                 let summary = crate::rows::thinking_summary(text, width);
                 let style = theme.fg_style(ThemeColor::ThinkingText);
@@ -639,6 +646,43 @@ fn render_text_block(
     gutter.place(None, rendered, theme, width)
 }
 
+/// The expanded thinking block (`all`): a dim `- thinking` header in the
+/// step column, then markdown with every style collapsed to the thinking
+/// style (`thinkingText`, italic) behind the dim bar, dense -- the blank
+/// rows markdown puts between its blocks are dropped, so each paragraph
+/// starts on the row after the previous one. Live and settled alike: the
+/// level that shows everything shows the whole block.
+fn render_thinking_block(
+    text: &str,
+    theme: &Theme,
+    md: &crate::markdown::MarkdownStyle,
+    width: usize,
+    cache: &mut crate::markdown::MarkdownBlockCache,
+) -> Vec<Line> {
+    let dim = theme.fg_style(ThemeColor::Dim);
+    let md = geometry::thinking_style(md, theme);
+    let quote = crate::rows::Gutter::StepQuote;
+    let rendered = crate::markdown::render_markdown_tagged(
+        text.trim(),
+        quote.body_width(width),
+        &md,
+        geometry::THINKING_CACHE_TAG,
+        cache,
+    );
+    let body: Vec<Line> = rendered
+        .into_iter()
+        .filter(|line| !geometry::is_blank_row(line))
+        .collect();
+    let mut header = crate::rows::Gutter::Step.lead(
+        Some(Span::styled(crate::glyphs::MARK_THINKING_EXPANDED, dim)),
+        theme,
+    );
+    header.push(Span::styled(crate::rows::THINKING_LABEL, dim));
+    let mut out = vec![pad_to(header, width, Style::default())];
+    out.extend(quote.place(None, body, theme, width));
+    out
+}
+
 /// The working loader rows (TS `Loader.render`: `["", spinner + message]`).
 #[must_use]
 pub fn render_loader(
@@ -794,9 +838,9 @@ mod thinking_rows {
     /// Six one-line paragraphs: every detail level renders the block as
     /// its one summary row, live and settled alike.
     #[test]
-    fn thinking_is_one_row_at_every_detail_level() {
+    fn thinking_is_one_row_at_the_collapsed_levels() {
         let thinking = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix";
-        for detail in [Detail::Overview, Detail::Details, Detail::All] {
+        for detail in [Detail::Overview, Detail::Details] {
             for streaming in [true, false] {
                 assert_eq!(
                     render(&assistant(streaming, thinking), detail),
@@ -807,13 +851,27 @@ mod thinking_rows {
         }
     }
 
+    /// `all` -- the explicit show-everything toggle -- opens the block:
+    /// its paragraphs behind the bar, live and settled alike.
+    #[test]
+    fn all_opens_the_thinking_block() {
+        let thinking = "one\n\ntwo";
+        for streaming in [true, false] {
+            assert_eq!(
+                render(&assistant(streaming, thinking), Detail::All),
+                ["", "   - thinking", "   | one", "   | two"],
+                "streaming={streaming}"
+            );
+        }
+    }
+
     /// The summary is the first sentence of the first paragraph, not the
     /// whole paragraph.
     #[test]
     fn the_summary_stops_at_the_first_sentence() {
         let thinking = "Plan the edit. Then run it.\n\nAnd report.";
         assert_eq!(
-            render(&assistant(false, thinking), Detail::All),
+            render(&assistant(false, thinking), Detail::Overview),
             ["", "   + thinking: Plan the edit."]
         );
     }
@@ -823,7 +881,7 @@ mod thinking_rows {
     #[test]
     fn a_long_summary_stops_at_the_column_cap() {
         let thinking = format!("{} tail.", "word ".repeat(60));
-        let rows = render(&assistant(false, &thinking), Detail::All);
+        let rows = render(&assistant(false, &thinking), Detail::Overview);
         assert_eq!(rows.len(), 2);
         let summary = &rows[1];
         assert!(summary.ends_with("..."), "{summary}");

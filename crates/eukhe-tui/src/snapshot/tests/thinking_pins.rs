@@ -60,18 +60,15 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
         view.render_transcript(80).iter().map(line_text).collect()
     };
 
-    // The healthy row renders the thinking block as its one summary row
-    // at every detail level: the block never expands.
+    // The healthy row renders the thinking block as its one summary row at
+    // the collapsed levels; `all`, the explicit show-everything toggle,
+    // opens it behind the bar.
     let mut view = test_view();
     for entry in assistant_value_to_entries(&healthy_row) {
         view.push_entry(entry);
     }
     let summary = "   + thinking: The operator asks: why do we need the nightly cron again?";
-    for detail in [
-        crate::chat::Detail::Overview,
-        crate::chat::Detail::Details,
-        crate::chat::Detail::All,
-    ] {
+    for detail in [crate::chat::Detail::Overview, crate::chat::Detail::Details] {
         view.detail = detail;
         let frame = frame_text(&mut view);
         assert_eq!(
@@ -90,6 +87,14 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
             "the text block renders at every level: {frame:?}"
         );
     }
+    view.detail = crate::chat::Detail::All;
+    let opened = frame_text(&mut view);
+    assert!(
+        opened
+            .iter()
+            .any(|row| row.trim_end().contains("nightly cron again") && row.contains("| ")),
+        "`all` opens the block: {opened:?}"
+    );
 
     // The content-only row renders as plain assistant text at EVERY
     // detail level: there is no thinking block to gate, so the frames

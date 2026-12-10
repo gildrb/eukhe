@@ -7,12 +7,14 @@
 //! children, the detail level, the chat memory's `mem` gauge, live
 //! activity); the context usage sits on the right.
 //!
-//! The `mem` gauge is the only place the chat memory's compactor shows
-//! its progress (its live updates never make transcript rows): `mem
-//! 1.1K/128K` is the view's size against its ceiling, in the context
-//! segment's size form (`format_count`); while the compactor works -- from
-//! the first live update of a request to the request's end -- it reads
-//! `mem 1.1K/128K ~`. Never a count of nodes or pairs, never a node id.
+//! The `mem` gauge is the only place the chat memory's work shows (its
+//! live updates never make transcript rows): `mem 1.1K/128K` is the
+//! view's size against its ceiling, in the context segment's size form
+//! (`format_count`); `mem 1.1K/128K read` says a request is taking the
+//! view, `mem 1.1K/128K compacting` says the compactor is building nodes
+//! or merging the view down. The compactor's quiet signal and the end of
+//! a request bring it back to the bare size. Never a count of nodes or
+//! pairs, never a node id.
 //!
 //! When the row is short, the session title gives way first (cut with
 //! `...`), then the speed text, then the title drops; the model, its

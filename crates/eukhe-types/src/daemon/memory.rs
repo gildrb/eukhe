@@ -57,6 +57,17 @@ pub enum MemoryUpdate {
         before_bytes: u64,
         after_bytes: u64,
     },
+    /// A request read the view: the memory entered a model call.
+    Retrieved {
+        /// Messages the view covered.
+        messages: u64,
+        /// The view's size, in bytes of line text.
+        view_bytes: u64,
+    },
+    /// The compactor has no work left: every node built, every held merge
+    /// run, nothing waiting. Published once per quiet stretch, so a client
+    /// clears a working marker without a clock.
+    Quiesced,
 }
 
 /// The chat memory's state for the `/memory` header and the status gauge.

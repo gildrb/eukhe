@@ -1300,7 +1300,8 @@ async fn turns_wait_while_calls_finish_in_any_order() {
         let update = unless_stalled(&mut stepped, updates.next()).await.unwrap();
         let merge_built = match update {
             MemoryUpdate::Summarized { lines, .. } => lines.iter().any(|line| line.count > 1),
-            MemoryUpdate::Merged { .. } => false,
+            MemoryUpdate::Merged { .. } | MemoryUpdate::Retrieved { .. } => false,
+            MemoryUpdate::Quiesced => false,
         };
         if merge_built {
             break;

@@ -401,16 +401,21 @@ fn a_turn_reads_as_steps_in_the_role_gutter() {
         .expect("a details frame");
     let all = frames.last().expect("frames");
     assert_eq!(transcript(overview), OVERVIEW);
-    for frame in [details, all] {
-        let frame = transcript(frame);
-        for want in THINKING_ROWS {
-            assert!(
-                frame.lines().any(|row| row == want),
-                "{want:?} in:\n{frame}"
-            );
-        }
-        assert!(!frame.contains("- thinking"), "{frame}");
+    let details = transcript(details);
+    for want in THINKING_ROWS {
+        assert!(
+            details.lines().any(|row| row == want),
+            "{want:?} in:\n{details}"
+        );
     }
+    assert!(!details.contains("- thinking"), "{details}");
+    // `all` -- the explicit show-everything toggle -- opens the block.
+    let all = transcript(all);
+    assert!(all.contains("- thinking"), "{all}");
+    assert!(
+        all.contains("Then patch the string and run the tests."),
+        "the block's second paragraph renders: {all}"
+    );
 }
 
 #[test]
