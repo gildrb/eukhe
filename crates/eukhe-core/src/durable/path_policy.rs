@@ -188,7 +188,17 @@ fn own(layout: &Layout<'_>) -> Vec<OwnRule> {
             .iter()
             .map(|file| rule(OwnPath::Tree(file.clone()), OwnKind::Config)),
     );
+    // A configured session dir points the rule elsewhere, but the
+    // layout's own session tree still holds records: both are own.
+    let default_sessions = layout.agent_dir.join("sessions");
+    let configured_elsewhere = sessions != default_sessions;
     own.push(rule(OwnPath::Tree(sessions), OwnKind::SessionRecord));
+    if configured_elsewhere {
+        own.push(rule(
+            OwnPath::Tree(default_sessions),
+            OwnKind::SessionRecord,
+        ));
+    }
     own.push(rule(
         OwnPath::Tree(layout.agent_dir.join(SESSIONS_ARCHIVE)),
         OwnKind::SessionRecord,
