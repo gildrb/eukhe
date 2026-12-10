@@ -26,6 +26,18 @@ use crate::memory::{cut, labeled, AppendKey, Kind, FAILURES, NODE, RETRY};
 /// How many recent messages a re-sent append checks for its own copy.
 const DEDUPE_WINDOW: usize = 64;
 
+/// Whether the compactor's quiet stretch is already announced to the
+/// subscribers: a quiet stretch is announced once, and the next update
+/// starts another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Quiescence {
+    /// Work happened, or nothing has been announced yet.
+    #[default]
+    Working,
+    /// The quiet stretch is announced.
+    Announced,
+}
+
 pub(super) struct Actor {
     dir: PathBuf,
     chat: Chat,
@@ -60,8 +72,8 @@ pub(super) struct Actor {
     subscribers: Vec<tokio::sync::mpsc::UnboundedSender<MemoryUpdate>>,
     /// Nodes built in the current step, published when it ends.
     built_lines: Vec<MemoryLine>,
-    /// Whether the quiet stretch is already announced (`Quiesced`).
-    quiesced: bool,
+    /// Whether the quiet stretch is already announced.
+    quiescence: Quiescence,
     /// Why the last save of `view.json` failed; cleared by the next
     /// successful one (every change saves the whole view again).
     save_error: Option<String>,
@@ -178,7 +190,7 @@ impl Actor {
             next_build: 0,
             subscribers: Vec::new(),
             built_lines: Vec::new(),
-            quiesced: false,
+            quiescence: Quiescence::Working,
             save_error: None,
             gate: PrefixGate::default(),
             persisting: false,
@@ -499,7 +511,12 @@ impl Actor {
     /// Send `update` to every subscriber still listening.
     fn publish(&mut self, update: &MemoryUpdate) {
         // Any update but the quiet one starts a new stretch to announce.
-        self.quiesced = matches!(update, MemoryUpdate::Quiesced);
+        self.quiescence = match update {
+            MemoryUpdate::Summarized { .. }
+            | MemoryUpdate::Merged { .. }
+            | MemoryUpdate::Retrieved { .. } => Quiescence::Working,
+            MemoryUpdate::Quiesced => Quiescence::Announced,
+        };
         self.subscribers
             .retain(|subscriber| subscriber.send(update.clone()).is_ok());
     }
@@ -565,7 +582,7 @@ impl Actor {
         }
         // Nothing in flight and nothing left to do: announce the quiet
         // stretch once, so a client can clear its working marker.
-        if !self.quiesced && self.chat.busy_count() == 0 {
+        if self.quiescence == Quiescence::Working && self.chat.busy_count() == 0 {
             self.publish(&MemoryUpdate::Quiesced);
         }
     }
