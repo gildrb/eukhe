@@ -5,6 +5,7 @@
 # held_of, held), and each law over the fields of an account
 
 import Base
+import ./amt.bend as BA
 import ../../../bend/budget.bend as B
 import ../../../spec/budget/ledger.bend as S
 
@@ -196,85 +197,12 @@ def bs.eq_other(i: Nat, j: Nat, id: Nat, e: {Nat.is_eq(i, id) == True{} : Bool},
 # Amounts
 # -------
 
-# a sum of amounts is the sum in each dimension (time: no amount)
-def bs.at_add4(d: B.Dim, x: B.Amt, y: B.Amt) -> {S.at(d, B.add4(x, y)) == Nat.add(S.at(d, x), S.at(d, y)) : Nat}:
-  match d:
-    case B.Cost{}:
-      match x:
-        case B.Amt{xc, xk, xn, xr}:
-          match y:
-            case B.Amt{yc, yk, yn, yr}:
-              {==}
-    case B.Tok{}:
-      match x:
-        case B.Amt{xc, xk, xn, xr}:
-          match y:
-            case B.Amt{yc, yk, yn, yr}:
-              {==}
-    case B.Time{}:
-      {==}
-    case B.Calls{}:
-      match x:
-        case B.Amt{xc, xk, xn, xr}:
-          match y:
-            case B.Amt{yc, yk, yn, yr}:
-              {==}
-    case B.Reqs{}:
-      match x:
-        case B.Amt{xc, xk, xn, xr}:
-          match y:
-            case B.Amt{yc, yk, yn, yr}:
-              {==}
-
-# a difference of amounts is the difference in each dimension
-def bs.at_sub4(d: B.Dim, x: B.Amt, y: B.Amt) -> {S.at(d, B.sub4(x, y)) == Nat.sub(S.at(d, x), S.at(d, y)) : Nat}:
-  match d:
-    case B.Cost{}:
-      match x:
-        case B.Amt{xc, xk, xn, xr}:
-          match y:
-            case B.Amt{yc, yk, yn, yr}:
-              {==}
-    case B.Tok{}:
-      match x:
-        case B.Amt{xc, xk, xn, xr}:
-          match y:
-            case B.Amt{yc, yk, yn, yr}:
-              {==}
-    case B.Time{}:
-      {==}
-    case B.Calls{}:
-      match x:
-        case B.Amt{xc, xk, xn, xr}:
-          match y:
-            case B.Amt{yc, yk, yn, yr}:
-              {==}
-    case B.Reqs{}:
-      match x:
-        case B.Amt{xc, xk, xn, xr}:
-          match y:
-            case B.Amt{yc, yk, yn, yr}:
-              {==}
-
-# zero is zero in each dimension
-def bs.at_zero(d: B.Dim) -> {S.at(d, B.zero()) == 0n : Nat}:
-  match d:
-    case B.Cost{}:
-      {==}
-    case B.Tok{}:
-      {==}
-    case B.Time{}:
-      {==}
-    case B.Calls{}:
-      {==}
-    case B.Reqs{}:
-      {==}
 
 def bs.add4_at(d: B.Dim, x: B.Amt, y: B.Amt) -> {Nat.add(S.at(d, x), S.at(d, y)) == S.at(d, B.add4(x, y)) : Nat}:
-  Equal.sym(Nat, S.at(d, B.add4(x, y)), Nat.add(S.at(d, x), S.at(d, y)), bs.at_add4(d, x, y))
+  Equal.sym(Nat, S.at(d, B.add4(x, y)), Nat.add(S.at(d, x), S.at(d, y)), BA.ba.at_add4(x, y, d))
 
 def bs.sub4_at(d: B.Dim, x: B.Amt, y: B.Amt) -> {Nat.sub(S.at(d, x), S.at(d, y)) == S.at(d, B.sub4(x, y)) : Nat}:
-  Equal.sym(Nat, S.at(d, B.sub4(x, y)), Nat.sub(S.at(d, x), S.at(d, y)), bs.at_sub4(d, x, y))
+  Equal.sym(Nat, S.at(d, B.sub4(x, y)), Nat.sub(S.at(d, x), S.at(d, y)), BA.ba.at_sub4(x, y, d))
 
 # Holds
 # -----
@@ -304,7 +232,7 @@ def bs.owed_one(same: Bool, +d: B.Dim, +x: B.Amt, +rest: B.Amt, -r: Nat, e: {S.a
   match same:
     case True{}:
       %e : {S.at(d, B.add4(x, rest)) == Nat.add(S.at(d, x), _) : Nat}
-      bs.at_add4(d, x, rest)
+      BA.ba.at_add4(x, rest, d)
     case False{}:
       e
 
@@ -312,7 +240,7 @@ def bs.owed_one(same: Bool, +d: B.Dim, +x: B.Amt, +rest: B.Amt, -r: Nat, e: {S.a
 def bs.owed_at(+id: Nat, +d: B.Dim, hs: List<&2, B.Hold>) -> {S.at(d, B.owed(id, hs)) == S.held_of(id, d, hs) : Nat}:
   match hs:
     case Nil{}:
-      bs.at_zero(d)
+      BA.ba.at_zero(d)
     case Con{h, +t}:
       match h:
         case B.Hold{i, x}:
@@ -377,14 +305,14 @@ def bs.others_held_of(+j: Nat, +id: Nat, +d: B.Dim, hs: List<&2, B.Hold>, +ne: {
 # what a settlement leaves free: free and the hold, less the spend
 def bs.at_free(+d: B.Dim, +id: Nat, +f: B.Amt, +hs: List<&2, B.Hold>, +act: B.Amt) -> {Nat.sub(Nat.add(S.at(d, f), S.held_of(id, d, hs)), S.at(d, act)) == S.at(d, B.sub4(B.add4(f, B.owed(id, hs)), act)) : Nat}:
   %bs.owed_at(id, d, hs) : {Nat.sub(Nat.add(S.at(d, f), _), S.at(d, act)) == S.at(d, B.sub4(B.add4(f, B.owed(id, hs)), act)) : Nat}
-  %bs.at_add4(d, f, B.owed(id, hs)) : {Nat.sub(_, S.at(d, act)) == S.at(d, B.sub4(B.add4(f, B.owed(id, hs)), act)) : Nat}
+  %BA.ba.at_add4(f, B.owed(id, hs), d) : {Nat.sub(_, S.at(d, act)) == S.at(d, B.sub4(B.add4(f, B.owed(id, hs)), act)) : Nat}
   bs.sub4_at(d, B.add4(f, B.owed(id, hs)), act)
 
 # the overrun after a settlement: the spend past free and the hold
 def bs.at_over(+d: B.Dim, +id: Nat, +o: B.Amt, +act: B.Amt, +f: B.Amt, +hs: List<&2, B.Hold>) -> {Nat.add(S.at(d, o), Nat.sub(S.at(d, act), Nat.add(S.at(d, f), S.held_of(id, d, hs)))) == S.at(d, B.add4(o, B.sub4(act, B.add4(f, B.owed(id, hs))))) : Nat}:
   %bs.owed_at(id, d, hs) : {Nat.add(S.at(d, o), Nat.sub(S.at(d, act), Nat.add(S.at(d, f), _))) == S.at(d, B.add4(o, B.sub4(act, B.add4(f, B.owed(id, hs))))) : Nat}
-  %bs.at_add4(d, f, B.owed(id, hs)) : {Nat.add(S.at(d, o), Nat.sub(S.at(d, act), _)) == S.at(d, B.add4(o, B.sub4(act, B.add4(f, B.owed(id, hs))))) : Nat}
-  %bs.at_sub4(d, act, B.add4(f, B.owed(id, hs))) : {Nat.add(S.at(d, o), _) == S.at(d, B.add4(o, B.sub4(act, B.add4(f, B.owed(id, hs))))) : Nat}
+  %BA.ba.at_add4(f, B.owed(id, hs), d) : {Nat.add(S.at(d, o), Nat.sub(S.at(d, act), _)) == S.at(d, B.add4(o, B.sub4(act, B.add4(f, B.owed(id, hs))))) : Nat}
+  %BA.ba.at_sub4(act, B.add4(f, B.owed(id, hs)), d) : {Nat.add(S.at(d, o), _) == S.at(d, B.add4(o, B.sub4(act, B.add4(f, B.owed(id, hs))))) : Nat}
   bs.add4_at(d, o, B.sub4(act, B.add4(f, B.owed(id, hs))))
 
 # Sums the laws need
@@ -485,7 +413,7 @@ def bs.keeps_if(h: Bool, +j: Nat, +id: Nat, -act: B.Amt, -f: B.Amt, -s: B.Amt, -
 # keeps lent and the deadline
 def bs.charges(+id: Nat, +act: B.Amt, -f: B.Amt, +s: B.Amt, -l: B.Amt, -o: B.Amt, +hs: List<&2, B.Hold>, -u: Nat, +d: B.Dim, open: {S.has(id, hs) == True{} : Bool}) -> {S.at(d, S.spent(B.settle(id, act, B.Acct{f, s, l, o, hs, u}))) == Nat.add(S.at(d, s), S.at(d, act)) : Nat} & {S.has(id, S.holds(B.settle(id, act, B.Acct{f, s, l, o, hs, u}))) == False{} : Bool} & {S.lent(B.settle(id, act, B.Acct{f, s, l, o, hs, u})) == l : B.Amt} & {S.until(B.settle(id, act, B.Acct{f, s, l, o, hs, u})) == u : Nat}:
   %bs.open(id, act, f, s, l, o, hs, u, open) : {S.at(d, S.spent(_)) == Nat.add(S.at(d, s), S.at(d, act)) : Nat} & {S.has(id, S.holds(_)) == False{} : Bool} & {S.lent(_) == l : B.Amt} & {S.until(_) == u : Nat}
-  (bs.at_add4(d, s, act), (bs.others_has(id, hs), ({==}, {==})))
+  (BA.ba.at_add4(s, act, d), (bs.others_has(id, hs), ({==}, {==})))
 
 # a spend within the hold makes no overrun and frees the rest
 def bs.within(+id: Nat, +act: B.Amt, +f: B.Amt, -s: B.Amt, -l: B.Amt, +o: B.Amt, +hs: List<&2, B.Hold>, -u: Nat, +d: B.Dim, open: {S.has(id, hs) == True{} : Bool}, within: {Nat.is_le(S.at(d, act), S.held_of(id, d, hs)) == True{} : Bool}) -> {S.at(d, S.over(B.settle(id, act, B.Acct{f, s, l, o, hs, u}))) == S.at(d, o) : Nat} & {Nat.add(S.at(d, S.free(B.settle(id, act, B.Acct{f, s, l, o, hs, u}))), S.at(d, act)) == Nat.add(S.at(d, f), S.held_of(id, d, hs)) : Nat}:
@@ -501,7 +429,7 @@ def bs.recover(+id: Nat, +act: B.Amt, +f: B.Amt, +s: B.Amt, -l: B.Amt, +o: B.Amt
   %bs.at_free(d, id, f, hs, act) : {S.at(d, B.add4(s, act)) == Nat.add(S.at(d, s), S.held_of(id, d, hs)) : Nat} & {_ == S.at(d, f) : Nat} & {S.at(d, B.add4(o, B.sub4(act, B.add4(f, B.owed(id, hs))))) == S.at(d, o) : Nat}
   %bs.at_over(d, id, o, act, f, hs) : {S.at(d, B.add4(s, act)) == Nat.add(S.at(d, s), S.held_of(id, d, hs)) : Nat} & {Nat.sub(Nat.add(S.at(d, f), S.held_of(id, d, hs)), S.at(d, act)) == S.at(d, f) : Nat} & {_ == S.at(d, o) : Nat}
   %full : {S.at(d, B.add4(s, act)) == Nat.add(S.at(d, s), _) : Nat} & {Nat.sub(Nat.add(S.at(d, f), _), S.at(d, act)) == S.at(d, f) : Nat} & {Nat.add(S.at(d, o), Nat.sub(S.at(d, act), Nat.add(S.at(d, f), _))) == S.at(d, o) : Nat}
-  (bs.at_add4(d, s, act), (bs.sub_add_r(S.at(d, f), S.at(d, act)), bs.over_full(S.at(d, o), S.at(d, f), S.at(d, act))))
+  (BA.ba.at_add4(s, act, d), (bs.sub_add_r(S.at(d, f), S.at(d, act)), bs.over_full(S.at(d, o), S.at(d, f), S.at(d, act))))
 
 # Fund
 # ----
@@ -547,5 +475,5 @@ def bs.keeps_ids_if(h: Bool, +j: Nat, +id: Nat, -act: B.Amt, -f: B.Amt, -s: B.Am
 
 # funding x frees what is past the overrun o
 def bs.repays(+x: B.Amt, +f: B.Amt, +o: B.Amt, +d: B.Dim) -> {S.at(d, B.add4(f, B.sub4(x, o))) == Nat.add(S.at(d, f), Nat.sub(S.at(d, x), S.at(d, o))) : Nat}:
-  %bs.at_sub4(d, x, o) : {S.at(d, B.add4(f, B.sub4(x, o))) == Nat.add(S.at(d, f), _) : Nat}
-  bs.at_add4(d, f, B.sub4(x, o))
+  %BA.ba.at_sub4(x, o, d) : {S.at(d, B.add4(f, B.sub4(x, o))) == Nat.add(S.at(d, f), _) : Nat}
+  BA.ba.at_add4(f, B.sub4(x, o), d)

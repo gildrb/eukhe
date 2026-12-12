@@ -291,7 +291,7 @@ def br.le_top(n: Nat, u: Nat) -> {Nat.is_le(n, Nat.add(u, Nat.sub(n, u))) == Tru
 
 # x, y and z together in dimension d
 def br.at3(+d: B.Dim, +x: B.Amt, +y: B.Amt, +z: B.Amt) -> {S.at(d, B.add4(B.add4(x, y), z)) == Nat.add(S.at(d, x), Nat.add(S.at(d, y), S.at(d, z))) : Nat}:
-  Equal.trans(Nat, S.at(d, B.add4(B.add4(x, y), z)), Nat.add(S.at(d, B.add4(x, y)), S.at(d, z)), Nat.add(S.at(d, x), Nat.add(S.at(d, y), S.at(d, z))), BA.ba.at_add4(d, B.add4(x, y), z), Equal.trans(Nat, Nat.add(S.at(d, B.add4(x, y)), S.at(d, z)), Nat.add(Nat.add(S.at(d, x), S.at(d, y)), S.at(d, z)), Nat.add(S.at(d, x), Nat.add(S.at(d, y), S.at(d, z))), Equal.cong(Nat, Nat, w => Nat.add(w, S.at(d, z)), S.at(d, B.add4(x, y)), Nat.add(S.at(d, x), S.at(d, y)), BA.ba.at_add4(d, x, y)), br.add_assoc(S.at(d, x), S.at(d, y), S.at(d, z))))
+  Equal.trans(Nat, S.at(d, B.add4(B.add4(x, y), z)), Nat.add(S.at(d, B.add4(x, y)), S.at(d, z)), Nat.add(S.at(d, x), Nat.add(S.at(d, y), S.at(d, z))), BA.ba.at_add4(B.add4(x, y), z, d), Equal.trans(Nat, Nat.add(S.at(d, B.add4(x, y)), S.at(d, z)), Nat.add(Nat.add(S.at(d, x), S.at(d, y)), S.at(d, z)), Nat.add(S.at(d, x), Nat.add(S.at(d, y), S.at(d, z))), Equal.cong(Nat, Nat, w => Nat.add(w, S.at(d, z)), S.at(d, B.add4(x, y)), Nat.add(S.at(d, x), S.at(d, y)), BA.ba.at_add4(x, y, d)), br.add_assoc(S.at(d, x), S.at(d, y), S.at(d, z))))
 
 # y is y and nothing, in dimension d
 def br.at_nothing(+d: B.Dim, +y: Nat) -> {y == Nat.add(y, S.at(d, B.zero())) : Nat}:
@@ -299,7 +299,7 @@ def br.at_nothing(+d: B.Dim, +y: Nat) -> {y == Nat.add(y, S.at(d, B.zero())) : N
 
 # x and y together in dimension d, with nothing kept
 def br.at2z(+d: B.Dim, +x: B.Amt, +y: B.Amt) -> {S.at(d, B.add4(x, y)) == Nat.add(S.at(d, x), Nat.add(S.at(d, y), S.at(d, B.zero()))) : Nat}:
-  Equal.trans(Nat, S.at(d, B.add4(x, y)), Nat.add(S.at(d, x), S.at(d, y)), Nat.add(S.at(d, x), Nat.add(S.at(d, y), S.at(d, B.zero()))), BA.ba.at_add4(d, x, y), Equal.cong(Nat, Nat, w => Nat.add(S.at(d, x), w), S.at(d, y), Nat.add(S.at(d, y), S.at(d, B.zero())), br.at_nothing(d, S.at(d, y))))
+  Equal.trans(Nat, S.at(d, B.add4(x, y)), Nat.add(S.at(d, x), S.at(d, y)), Nat.add(S.at(d, x), Nat.add(S.at(d, y), S.at(d, B.zero()))), BA.ba.at_add4(x, y, d), Equal.cong(Nat, Nat, w => Nat.add(S.at(d, x), w), S.at(d, y), Nat.add(S.at(d, y), S.at(d, B.zero())), br.at_nothing(d, S.at(d, y))))
 
 # what a reservation of c must find free in spent dimension d
 def br.nd(u: B.Use, +d: B.Dim, base: B.Ask, keep: B.Ask, c: B.Ask) -> Nat:
@@ -520,13 +520,13 @@ def br.le_ms(+x: B.Ask, +k: B.Ask, e: {S.le(x, k) == True{} : Bool}) -> {Nat.is_
 
 # what a grant of c leaves of f, and c, add up to f in dimension d
 def br.left(+d: B.Dim, +f: B.Amt, +c: B.Amt, -k: Nat, e: {Nat.is_le(Nat.add(S.at(d, c), k), S.at(d, f)) == True{} : Bool}) -> {Nat.add(S.at(d, B.sub4(f, c)), S.at(d, c)) == S.at(d, f) : Nat}:
-  %Equal.sym(Nat, S.at(d, B.sub4(f, c)), Nat.sub(S.at(d, f), S.at(d, c)), BA.ba.at_sub4(d, f, c)) : {Nat.add(_, S.at(d, c)) == S.at(d, f) : Nat}
+  %Equal.sym(Nat, S.at(d, B.sub4(f, c)), Nat.sub(S.at(d, f), S.at(d, c)), BA.ba.at_sub4(f, c, d)) : {Nat.add(_, S.at(d, c)) == S.at(d, f) : Nat}
   br.take(S.at(d, c), k, S.at(d, f), e)
 
 # a final answer x within the reserve fits what granted work c left of f,
 # in spent dimension d
 def br.final_in(+d: B.Dim, +base: B.Ask, -k2: B.Ask, +x: B.Ask, +keep: B.Ask, +c: B.Ask, +f: B.Amt, +now: Nat, +un: Nat, e1: {S.le(x, keep) == True{} : Bool}, e2: {S.fits(B.Work{}, base, keep, c, f, now, un) == True{} : Bool}) -> {S.fits_in(B.Final{}, base, k2, x, B.sub4(f, S.amt(c)), d) == True{} : Bool}:
-  %Equal.sym(Nat, S.at(d, B.sub4(f, S.amt(c))), Nat.sub(S.at(d, f), S.at(d, S.amt(c))), BA.ba.at_sub4(d, f, S.amt(c))) : {Nat.is_le(Nat.add(S.at(d, S.amt(x)), Nat.add(S.at(d, S.amt(base)), S.at(d, B.zero()))), _) == True{} : Bool}
+  %Equal.sym(Nat, S.at(d, B.sub4(f, S.amt(c))), Nat.sub(S.at(d, f), S.at(d, S.amt(c))), BA.ba.at_sub4(f, S.amt(c), d)) : {Nat.is_le(Nat.add(S.at(d, S.amt(x)), Nat.add(S.at(d, S.amt(base)), S.at(d, B.zero()))), _) == True{} : Bool}
   %Equal.sym(Nat, S.at(d, B.zero()), 0n, BA.ba.at_zero(d)) : {Nat.is_le(Nat.add(S.at(d, S.amt(x)), Nat.add(S.at(d, S.amt(base)), _)), Nat.sub(S.at(d, f), S.at(d, S.amt(c)))) == True{} : Bool}
   br.kept_final(S.at(d, S.amt(c)), S.at(d, f), S.at(d, S.amt(x)), S.at(d, S.amt(base)), S.at(d, S.amt(keep)), br.le_at(d, x, keep, e1), br.fits_at(d, B.Work{}, base, keep, c, f, now, un, e2))
 
@@ -543,7 +543,7 @@ def br.final_fits(+base: B.Ask, -k2: B.Ask, +x: B.Ask, +keep: B.Ask, +c: B.Ask, 
 # a final answer x within the reserves above fits, with no reserve, what
 # any grant of c left of f, in spent dimension d
 def br.base_in(+d: B.Dim, +u: B.Use, +base: B.Ask, +keep: B.Ask, -k2: B.Ask, +x: B.Ask, +c: B.Ask, +f: B.Amt, +now: Nat, +un: Nat, e1: {S.le(x, base) == True{} : Bool}, e2: {S.fits(u, base, keep, c, f, now, un) == True{} : Bool}) -> {S.fits_in(B.Final{}, S.nothing(), k2, x, B.sub4(f, S.amt(c)), d) == True{} : Bool}:
-  %Equal.sym(Nat, S.at(d, B.sub4(f, S.amt(c))), Nat.sub(S.at(d, f), S.at(d, S.amt(c))), BA.ba.at_sub4(d, f, S.amt(c))) : {Nat.is_le(Nat.add(S.at(d, S.amt(x)), Nat.add(S.at(d, B.zero()), S.at(d, B.zero()))), _) == True{} : Bool}
+  %Equal.sym(Nat, S.at(d, B.sub4(f, S.amt(c))), Nat.sub(S.at(d, f), S.at(d, S.amt(c))), BA.ba.at_sub4(f, S.amt(c), d)) : {Nat.is_le(Nat.add(S.at(d, S.amt(x)), Nat.add(S.at(d, B.zero()), S.at(d, B.zero()))), _) == True{} : Bool}
   %Equal.sym(Nat, S.at(d, B.zero()), 0n, BA.ba.at_zero(d)) : {Nat.is_le(Nat.add(S.at(d, S.amt(x)), Nat.add(_, _)), Nat.sub(S.at(d, f), S.at(d, S.amt(c)))) == True{} : Bool}
   br.kept_base(S.at(d, S.amt(c)), S.at(d, f), S.at(d, S.amt(x)), S.at(d, S.amt(base)), S.at(d, S.amt(S.keep_of(u, keep))), br.le_at(d, x, base, e1), br.fits_at(d, u, base, keep, c, f, now, un, e2))
 

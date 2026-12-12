@@ -3,6 +3,7 @@
 # a carve and a close answer in one dimension
 
 import Base
+import ./amt.bend as BA
 import ../../../bend/budget.bend as B
 import ../../../spec/budget/ledger.bend as S
 import ./settle.bend as BS
@@ -355,7 +356,7 @@ def bt.fit_time(x: B.Amt, f: B.Amt, +now: Nat, +nm: Nat, +u: Nat, e: {B.lack(B.A
 # an allotment w with the reserve b that lacks nothing: both are within
 # what is free, in each dimension
 def bt.fit_sum(+d: B.Dim, +w: B.Amt, +b: B.Amt, +f: B.Amt, +now: Nat, +nm: Nat, +u: Nat, +e: {B.lack(B.Ask{B.add4(w, b), nm}, f, now, u) == None{} : Maybe<&2, B.Dim>}) -> {Nat.is_le(Nat.add(S.at(d, w), S.at(d, b)), S.at(d, f)) == True{} : Bool}:
-  %BS.bs.at_add4(d, w, b) : {Nat.is_le(_, S.at(d, f)) == True{} : Bool}
+  %BA.ba.at_add4(w, b, d) : {Nat.is_le(_, S.at(d, f)) == True{} : Bool}
   bt.fit_at(d, B.add4(w, b), f, now, nm, u, e)
 
 # then the allotment alone is within what is free
@@ -438,12 +439,12 @@ def bt.Moves(+now: Nat, +want: B.Ask, +base: B.Ask, +a: B.Acct, +d: B.Dim, r: B.
 
 # what is left free and the allotment are what was free
 def bt.mv_free(+d: B.Dim, +f: B.Amt, +w: B.Amt, +le: {Nat.is_le(S.at(d, w), S.at(d, f)) == True{} : Bool}) -> {Nat.add(S.at(d, B.sub4(f, w)), S.at(d, w)) == S.at(d, f) : Nat}:
-  %Equal.sym(Nat, S.at(d, B.sub4(f, w)), Nat.sub(S.at(d, f), S.at(d, w)), BS.bs.at_sub4(d, f, w)) : {Nat.add(_, S.at(d, w)) == S.at(d, f) : Nat}
+  %Equal.sym(Nat, S.at(d, B.sub4(f, w)), Nat.sub(S.at(d, f), S.at(d, w)), BA.ba.at_sub4(f, w, d)) : {Nat.add(_, S.at(d, w)) == S.at(d, f) : Nat}
   bt.add_sub(S.at(d, w), S.at(d, f), le)
 
 # the reserves are within what is left free
 def bt.mv_keep(+d: B.Dim, +w: B.Amt, +b: B.Amt, +f: B.Amt, +fit: {Nat.is_le(Nat.add(S.at(d, w), S.at(d, b)), S.at(d, f)) == True{} : Bool}) -> {Nat.is_le(S.at(d, b), S.at(d, B.sub4(f, w))) == True{} : Bool}:
-  %Equal.sym(Nat, S.at(d, B.sub4(f, w)), Nat.sub(S.at(d, f), S.at(d, w)), BS.bs.at_sub4(d, f, w)) : {Nat.is_le(S.at(d, b), _) == True{} : Bool}
+  %Equal.sym(Nat, S.at(d, B.sub4(f, w)), Nat.sub(S.at(d, f), S.at(d, w)), BA.ba.at_sub4(f, w, d)) : {Nat.is_le(S.at(d, b), _) == True{} : Bool}
   bt.le_sub(S.at(d, w), S.at(d, b), S.at(d, f), fit)
 
 # the child's deadline and the reserves' durations end by the parent's
@@ -454,7 +455,7 @@ def bt.mv_time(+now: Nat, +wm: Nat, +bm: Nat, +u: Nat, e: {Nat.is_le(Nat.add(now
 def bt.moves_fit(m: Maybe<&2, B.Dim>, +now: Nat, +wx: B.Amt, +wm: Nat, +bx: B.Amt, +bm: Nat, +f: B.Amt, -s: B.Amt, +l: B.Amt, -o: B.Amt, -h: List<&2, B.Hold>, +u: Nat, +d: B.Dim, +e: {B.lack(B.need(B.Final{}, B.Ask{bx, bm}, B.Ask{B.zero(), 0n}, B.Ask{wx, wm}), f, now, u) == m : Maybe<&2, B.Dim>}) -> bt.Moves(now, B.Ask{wx, wm}, B.Ask{bx, bm}, B.Acct{f, s, l, o, h, u}, d, B.carve.fit(m, now, B.Ask{wx, wm}, f, s, l, o, h, u)):
   match m:
     case None{}:
-      (bt.mv_free(d, f, wx, bt.fit_le(d, wx, bx, f, now, Nat.add(wm, bm), u, e)), (BS.bs.at_add4(d, l, wx), (bt.mv_keep(d, wx, bx, f, bt.fit_sum(d, wx, bx, f, now, Nat.add(wm, bm), u, e)), ({==}, ({==}, ({==}, ({==}, ({==}, bt.mv_time(now, wm, bm, u, bt.fit_time(B.add4(wx, bx), f, now, Nat.add(wm, bm), u, e))))))))))
+      (bt.mv_free(d, f, wx, bt.fit_le(d, wx, bx, f, now, Nat.add(wm, bm), u, e)), (BA.ba.at_add4(l, wx, d), (bt.mv_keep(d, wx, bx, f, bt.fit_sum(d, wx, bx, f, now, Nat.add(wm, bm), u, e)), ({==}, ({==}, ({==}, ({==}, ({==}, bt.mv_time(now, wm, bm, u, bt.fit_time(B.add4(wx, bx), f, now, Nat.add(wm, bm), u, e))))))))))
     case Some{x}:
       Unit{}
 
@@ -507,30 +508,30 @@ def bt.Returns(+p: B.Acct, +cf: B.Amt, +cs: B.Amt, +d: B.Dim, r: B.Close) -> Typ
 def bt.at_sub_clean(+d: B.Dim, +x: B.Amt, +z: B.Amt, clean: {S.at(d, z) == 0n : Nat}) -> {S.at(d, B.sub4(x, z)) == S.at(d, x) : Nat}:
   %bt.sub_zero(S.at(d, x)) : {S.at(d, B.sub4(x, z)) == _ : Nat}
   %clean : {S.at(d, B.sub4(x, z)) == Nat.sub(S.at(d, x), _) : Nat}
-  BS.bs.at_sub4(d, x, z)
+  BA.ba.at_sub4(x, z, d)
 
 # nothing of z past y in dimension d adds nothing to o
 def bt.at_add_clean(+d: B.Dim, +o: B.Amt, +z: B.Amt, +y: B.Amt, clean: {S.at(d, z) == 0n : Nat}) -> {S.at(d, B.add4(o, B.sub4(z, y))) == S.at(d, o) : Nat}:
   %bt.add_zero(S.at(d, o)) : {S.at(d, B.add4(o, B.sub4(z, y))) == _ : Nat}
   %clean : {S.at(d, B.add4(o, B.sub4(z, y))) == Nat.add(S.at(d, o), Nat.sub(_, S.at(d, y))) : Nat}
-  %BS.bs.at_sub4(d, z, y) : {S.at(d, B.add4(o, B.sub4(z, y))) == Nat.add(S.at(d, o), _) : Nat}
-  BS.bs.at_add4(d, o, B.sub4(z, y))
+  %BA.ba.at_sub4(z, y, d) : {S.at(d, B.add4(o, B.sub4(z, y))) == Nat.add(S.at(d, o), _) : Nat}
+  BA.ba.at_add4(o, B.sub4(z, y), d)
 
 # the parent's free and the child's
 def bt.ret_free(+d: B.Dim, +pf: B.Amt, +cf: B.Amt, +co: B.Amt, clean: {S.at(d, co) == 0n : Nat}) -> {S.at(d, B.sub4(B.add4(pf, cf), co)) == Nat.add(S.at(d, pf), S.at(d, cf)) : Nat}:
-  %BS.bs.at_add4(d, pf, cf) : {S.at(d, B.sub4(B.add4(pf, cf), co)) == _ : Nat}
+  %BA.ba.at_add4(pf, cf, d) : {S.at(d, B.sub4(B.add4(pf, cf), co)) == _ : Nat}
   bt.at_sub_clean(d, B.add4(pf, cf), co, clean)
 
 # what was lent less the child's free and spend
 def bt.ret_lent(+d: B.Dim, +pl: B.Amt, +cf: B.Amt, +cs: B.Amt, +co: B.Amt, clean: {S.at(d, co) == 0n : Nat}) -> {S.at(d, B.sub4(pl, B.sub4(B.add4(cf, cs), co))) == Nat.sub(S.at(d, pl), Nat.add(S.at(d, cf), S.at(d, cs))) : Nat}:
-  %BS.bs.at_add4(d, cf, cs) : {S.at(d, B.sub4(pl, B.sub4(B.add4(cf, cs), co))) == Nat.sub(S.at(d, pl), _) : Nat}
+  %BA.ba.at_add4(cf, cs, d) : {S.at(d, B.sub4(pl, B.sub4(B.add4(cf, cs), co))) == Nat.sub(S.at(d, pl), _) : Nat}
   %bt.at_sub_clean(d, B.add4(cf, cs), co, clean) : {S.at(d, B.sub4(pl, B.sub4(B.add4(cf, cs), co))) == Nat.sub(S.at(d, pl), _) : Nat}
-  BS.bs.at_sub4(d, pl, B.sub4(B.add4(cf, cs), co))
+  BA.ba.at_sub4(pl, B.sub4(B.add4(cf, cs), co), d)
 
 def bt.returns_idle(b: Bool, +cf: B.Amt, +cs: B.Amt, +co: B.Amt, +pf: B.Amt, +ps: B.Amt, +pl: B.Amt, +po: B.Amt, -ph: List<&2, B.Hold>, -pu: Nat, +d: B.Dim, +clean: {S.at(d, co) == 0n : Nat}) -> bt.Returns(B.Acct{pf, ps, pl, po, ph, pu}, cf, cs, d, B.close.idle(b, cf, cs, co, pf, ps, pl, po, ph, pu)):
   match b:
     case True{}:
-      (bt.ret_free(d, pf, cf, co, clean), (BS.bs.at_add4(d, ps, cs), (bt.ret_lent(d, pl, cf, cs, co, clean), (bt.at_add_clean(d, po, co, B.add4(pf, cf), clean), ({==}, ({==}, {==}))))))
+      (bt.ret_free(d, pf, cf, co, clean), (BA.ba.at_add4(ps, cs, d), (bt.ret_lent(d, pl, cf, cs, co, clean), (bt.at_add_clean(d, po, co, B.add4(pf, cf), clean), ({==}, ({==}, {==}))))))
     case False{}:
       Unit{}
 
@@ -549,26 +550,26 @@ def bt.Conserves(+p: B.Acct, +d: B.Dim, r: B.Close) -> Type:
 
 # (x + y) - z in dimension d
 def bt.at1(+d: B.Dim, +x: B.Amt, +y: B.Amt, +z: B.Amt) -> {Nat.sub(Nat.add(S.at(d, x), S.at(d, y)), S.at(d, z)) == S.at(d, B.sub4(B.add4(x, y), z)) : Nat}:
-  %BS.bs.at_add4(d, x, y) : {Nat.sub(_, S.at(d, z)) == S.at(d, B.sub4(B.add4(x, y), z)) : Nat}
-  %BS.bs.at_sub4(d, B.add4(x, y), z) : {_ == S.at(d, B.sub4(B.add4(x, y), z)) : Nat}
+  %BA.ba.at_add4(x, y, d) : {Nat.sub(_, S.at(d, z)) == S.at(d, B.sub4(B.add4(x, y), z)) : Nat}
+  %BA.ba.at_sub4(B.add4(x, y), z, d) : {_ == S.at(d, B.sub4(B.add4(x, y), z)) : Nat}
   {==}
 
 # x + y in dimension d
 def bt.at2(+d: B.Dim, +x: B.Amt, +y: B.Amt) -> {Nat.add(S.at(d, x), S.at(d, y)) == S.at(d, B.add4(x, y)) : Nat}:
-  Equal.sym(Nat, S.at(d, B.add4(x, y)), Nat.add(S.at(d, x), S.at(d, y)), BS.bs.at_add4(d, x, y))
+  Equal.sym(Nat, S.at(d, B.add4(x, y)), Nat.add(S.at(d, x), S.at(d, y)), BA.ba.at_add4(x, y, d))
 
 # l - ((x + y) - z) in dimension d
 def bt.at3(+d: B.Dim, +l: B.Amt, +x: B.Amt, +y: B.Amt, +z: B.Amt) -> {Nat.sub(S.at(d, l), Nat.sub(Nat.add(S.at(d, x), S.at(d, y)), S.at(d, z))) == S.at(d, B.sub4(l, B.sub4(B.add4(x, y), z))) : Nat}:
-  %BS.bs.at_add4(d, x, y) : {Nat.sub(S.at(d, l), Nat.sub(_, S.at(d, z))) == S.at(d, B.sub4(l, B.sub4(B.add4(x, y), z))) : Nat}
-  %BS.bs.at_sub4(d, B.add4(x, y), z) : {Nat.sub(S.at(d, l), _) == S.at(d, B.sub4(l, B.sub4(B.add4(x, y), z))) : Nat}
-  %BS.bs.at_sub4(d, l, B.sub4(B.add4(x, y), z)) : {_ == S.at(d, B.sub4(l, B.sub4(B.add4(x, y), z))) : Nat}
+  %BA.ba.at_add4(x, y, d) : {Nat.sub(S.at(d, l), Nat.sub(_, S.at(d, z))) == S.at(d, B.sub4(l, B.sub4(B.add4(x, y), z))) : Nat}
+  %BA.ba.at_sub4(B.add4(x, y), z, d) : {Nat.sub(S.at(d, l), _) == S.at(d, B.sub4(l, B.sub4(B.add4(x, y), z))) : Nat}
+  %BA.ba.at_sub4(l, B.sub4(B.add4(x, y), z), d) : {_ == S.at(d, B.sub4(l, B.sub4(B.add4(x, y), z))) : Nat}
   {==}
 
 # o + (z - (x + y)) in dimension d
 def bt.at4(+d: B.Dim, +o: B.Amt, +z: B.Amt, +x: B.Amt, +y: B.Amt) -> {Nat.add(S.at(d, o), Nat.sub(S.at(d, z), Nat.add(S.at(d, x), S.at(d, y)))) == S.at(d, B.add4(o, B.sub4(z, B.add4(x, y)))) : Nat}:
-  %BS.bs.at_add4(d, x, y) : {Nat.add(S.at(d, o), Nat.sub(S.at(d, z), _)) == S.at(d, B.add4(o, B.sub4(z, B.add4(x, y)))) : Nat}
-  %BS.bs.at_sub4(d, z, B.add4(x, y)) : {Nat.add(S.at(d, o), _) == S.at(d, B.add4(o, B.sub4(z, B.add4(x, y)))) : Nat}
-  %BS.bs.at_add4(d, o, B.sub4(z, B.add4(x, y))) : {_ == S.at(d, B.add4(o, B.sub4(z, B.add4(x, y)))) : Nat}
+  %BA.ba.at_add4(x, y, d) : {Nat.add(S.at(d, o), Nat.sub(S.at(d, z), _)) == S.at(d, B.add4(o, B.sub4(z, B.add4(x, y)))) : Nat}
+  %BA.ba.at_sub4(z, B.add4(x, y), d) : {Nat.add(S.at(d, o), _) == S.at(d, B.add4(o, B.sub4(z, B.add4(x, y)))) : Nat}
+  %BA.ba.at_add4(o, B.sub4(z, B.add4(x, y)), d) : {_ == S.at(d, B.add4(o, B.sub4(z, B.add4(x, y)))) : Nat}
   {==}
 
 # the conservation of numbers is the conservation of the amounts' dimension
@@ -704,7 +705,7 @@ def bt.Takes(+p: B.Acct, +cf: B.Amt, +cs: B.Amt, +co: B.Amt, +d: B.Dim, r: B.Clo
 def bt.takes_idle(b: Bool, +cf: B.Amt, +cs: B.Amt, +co: B.Amt, +pf: B.Amt, +ps: B.Amt, -pl: B.Amt, +po: B.Amt, -ph: List<&2, B.Hold>, -pu: Nat, +d: B.Dim) -> bt.Takes(B.Acct{pf, ps, pl, po, ph, pu}, cf, cs, co, d, B.close.idle(b, cf, cs, co, pf, ps, pl, po, ph, pu)):
   match b:
     case True{}:
-      (Equal.sym(Nat, Nat.sub(Nat.add(S.at(d, pf), S.at(d, cf)), S.at(d, co)), S.at(d, B.sub4(B.add4(pf, cf), co)), bt.at1(d, pf, cf, co)), (Equal.sym(Nat, Nat.add(S.at(d, po), Nat.sub(S.at(d, co), Nat.add(S.at(d, pf), S.at(d, cf)))), S.at(d, B.add4(po, B.sub4(co, B.add4(pf, cf)))), bt.at4(d, po, co, pf, cf)), (BS.bs.at_add4(d, ps, cs), ({==}, ({==}, {==})))))
+      (Equal.sym(Nat, Nat.sub(Nat.add(S.at(d, pf), S.at(d, cf)), S.at(d, co)), S.at(d, B.sub4(B.add4(pf, cf), co)), bt.at1(d, pf, cf, co)), (Equal.sym(Nat, Nat.add(S.at(d, po), Nat.sub(S.at(d, co), Nat.add(S.at(d, pf), S.at(d, cf)))), S.at(d, B.add4(po, B.sub4(co, B.add4(pf, cf)))), bt.at4(d, po, co, pf, cf)), (BA.ba.at_add4(ps, cs, d), ({==}, ({==}, {==})))))
     case False{}:
       Unit{}
 
