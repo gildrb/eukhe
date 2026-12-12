@@ -31,6 +31,49 @@ def ol.inv(w: S.World) -> Bool:
         case O.Void{}:
           Bool.and(Bool.not(live), Nat.is_le(n, 1n))
 
+def ol.tick(l: O.Life, m: O.Mode, look: Bool, hit: Bool, n: Nat, k: Nat, d: Nat, x: Nat) -> {Bool.or(Bool.not(ol.inv(S.Wd{l, False{}, hit, n, k, d, x})), ol.inv(Once.wd_tick(False{}, l, hit, n, k, d, x, m, False{}, O.Never{}))) == True{} : Bool}:
+  match l:
+    case O.Absent{}:
+      LA.ob.self(ol.inv(S.Wd{O.Absent{}, False{}, False{}, n, k, d, x}))
+    case O.Pending{}:
+      match m:
+        case O.Resume{}:
+          match n:
+            case 0n:
+              {==}
+            case 1n+q:
+              {==}
+        case O.Stop{}:
+          match n:
+            case 0n:
+              {==}
+            case 1n+q:
+              {==}
+    case O.Running{again}:
+      match m:
+        case O.Resume{}:
+          match n:
+            case 0n:
+              {==}
+            case 1n:
+              {==}
+            case 2n+qn:
+              {==}
+        case O.Stop{}:
+          match n:
+            case 0n:
+              {==}
+            case 1n:
+              {==}
+            case 2n+qn:
+              {==}
+    case O.Ran{}:
+      LA.ob.self(ol.inv(S.Wd{O.Ran{}, False{}, False{}, n, k, d, x}))
+    case O.Unsure{}:
+      LA.ob.self(ol.inv(S.Wd{O.Unsure{}, False{}, False{}, n, k, d, x}))
+    case O.Void{}:
+      LA.ob.self(ol.inv(S.Wd{O.Void{}, False{}, False{}, n, k, d, x}))
+
 def ol.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, n: Nat, k: Nat, d: Nat, x: Nat) -> {Bool.or(Bool.not(ol.inv(S.Wd{l, live, hit, n, k, d, x})), ol.inv(Once.wd_step(S.Wd{l, live, hit, n, k, d, x}, S.dim.ev(e), O.Never{}))) == True{} : Bool}:
   match e:
     case S.Mean{}:
@@ -48,115 +91,11 @@ def ol.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, n: Nat, k: Nat, d: Nat, x
         case O.Void{}:
           LA.ob.self(ol.inv(S.Wd{O.Void{}, live, hit, n, k, d, x}))
     case S.Tick{m, look}:
-      match m:
-        case O.Resume{}:
-          match live:
-            case True{}:
-              LA.ob.self(ol.inv(S.Wd{l, True{}, hit, n, k, d, x}))
-            case False{}:
-              match l:
-                case O.Absent{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Pending{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Running{again}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Ran{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Unsure{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Void{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-        case O.Stop{}:
-          match live:
-            case True{}:
-              LA.ob.self(ol.inv(S.Wd{l, True{}, hit, n, k, d, x}))
-            case False{}:
-              match l:
-                case O.Absent{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Pending{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Running{again}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Ran{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Unsure{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
-                case O.Void{}:
-                  match n:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qn:
-                      {==}
+      match live:
+        case True{}:
+          LA.ob.self(ol.inv(S.Wd{l, True{}, hit, n, k, d, x}))
+        case False{}:
+          ol.tick(l, m, look, hit, n, k, d, x)
     case S.Land{}:
       match live:
         case True{}:

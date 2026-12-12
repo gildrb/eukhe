@@ -30,6 +30,73 @@ def ov.inv(w: S.World) -> Bool:
         case O.Void{}:
           Bool.and(Bool.not(live), Nat.is_eq(k, 0n))
 
+def ov.tick(l: O.Life, m: O.Mode, look: Bool, hit: Bool, k: Nat, n: Nat, d: Nat, x: Nat, p: O.Policy) -> {Bool.or(Bool.not(ov.inv(S.Wd{l, False{}, hit, n, k, d, x})), ov.inv(Once.wd_tick(False{}, l, hit, n, k, d, x, m, look, p))) == True{} : Bool}:
+  match l:
+    case O.Absent{}:
+      LA.ob.self(ov.inv(S.Wd{O.Absent{}, False{}, False{}, n, k, d, x}))
+    case O.Pending{}:
+      match m:
+        case O.Resume{}:
+          match k:
+            case 0n:
+              {==}
+            case 1n+q:
+              {==}
+        case O.Stop{}:
+          match k:
+            case 0n:
+              {==}
+            case 1n+q:
+              {==}
+    case O.Running{again}:
+      match m:
+        case O.Resume{}:
+          match look:
+            case True{}:
+              match k:
+                case 0n:
+                  {==}
+                case 1n+qk:
+                  {==}
+            case False{}:
+              match k:
+                case 0n:
+                  match p:
+                    case O.Never{}:
+                      {==}
+                    case O.Safe{}:
+                      {==}
+                    case O.Keyed{dd, cap}:
+                      LA.ob.dedup_cases(dd, cap, again, v => {Bool.or(Bool.not(ov.inv(S.Wd{O.Running{again}, False{}, hit, n, 0n, d, x})), ov.inv(Once.wd_answer(v, O.Running{again}, n, 0n, d, x))) == True{} : Bool}, {==}, {==})
+                case 1n+qk:
+                  match p:
+                    case O.Never{}:
+                      {==}
+                    case O.Safe{}:
+                      {==}
+                    case O.Keyed{dd, cap}:
+                      LA.ob.dedup_cases(dd, cap, again, v => {Bool.or(Bool.not(ov.inv(S.Wd{O.Running{again}, False{}, hit, n, 1n+qk, d, x})), ov.inv(Once.wd_answer(v, O.Running{again}, n, 1n+qk, d, x))) == True{} : Bool}, {==}, {==})
+        case O.Stop{}:
+          match look:
+            case True{}:
+              match k:
+                case 0n:
+                  {==}
+                case 1n+qk:
+                  {==}
+            case False{}:
+              match k:
+                case 0n:
+                  {==}
+                case 1n+qk:
+                  {==}
+    case O.Ran{}:
+      LA.ob.self(ov.inv(S.Wd{O.Ran{}, False{}, False{}, n, k, d, x}))
+    case O.Unsure{}:
+      LA.ob.self(ov.inv(S.Wd{O.Unsure{}, False{}, False{}, n, k, d, x}))
+    case O.Void{}:
+      LA.ob.self(ov.inv(S.Wd{O.Void{}, False{}, False{}, n, k, d, x}))
+
 def ov.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, k: Nat, n: Nat, d: Nat, x: Nat, p: O.Policy) -> {Bool.or(Bool.not(ov.inv(S.Wd{l, live, hit, n, k, d, x})), ov.inv(Once.wd_step(S.Wd{l, live, hit, n, k, d, x}, e, p))) == True{} : Bool}:
   match e:
     case S.Mean{}:
@@ -47,191 +114,11 @@ def ov.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, k: Nat, n: Nat, d: Nat, x
         case O.Void{}:
           LA.ob.self(ov.inv(S.Wd{O.Void{}, live, hit, n, k, d, x}))
     case S.Tick{m, look}:
-      match m:
-        case O.Resume{}:
-          match look:
-            case True{}:
-              match live:
-                case True{}:
-                  LA.ob.self(ov.inv(S.Wd{l, True{}, hit, n, k, d, x}))
-                case False{}:
-                  match l:
-                    case O.Absent{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Pending{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Running{again}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Ran{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Unsure{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Void{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-            case False{}:
-              match live:
-                case True{}:
-                  LA.ob.self(ov.inv(S.Wd{l, True{}, hit, n, k, d, x}))
-                case False{}:
-                  match l:
-                    case O.Absent{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Pending{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Running{again}:
-                      match k:
-                        case 0n:
-                          match p:
-                            case O.Never{}:
-                              {==}
-                            case O.Safe{}:
-                              {==}
-                            case O.Keyed{dd, cap}:
-                              LA.ob.dedup_cases(dd, cap, again, v => {Bool.or(Bool.not(ov.inv(S.Wd{O.Running{again}, False{}, hit, n, 0n, d, x})), ov.inv(Once.wd_answer(v, O.Running{again}, n, 0n, d, x))) == True{} : Bool}, {==}, {==})
-                        case 1n+qk:
-                          match p:
-                            case O.Never{}:
-                              {==}
-                            case O.Safe{}:
-                              {==}
-                            case O.Keyed{dd, cap}:
-                              LA.ob.dedup_cases(dd, cap, again, v => {Bool.or(Bool.not(ov.inv(S.Wd{O.Running{again}, False{}, hit, n, 1n+qk, d, x})), ov.inv(Once.wd_answer(v, O.Running{again}, n, 1n+qk, d, x))) == True{} : Bool}, {==}, {==})
-                    case O.Ran{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Unsure{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Void{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-        case O.Stop{}:
-          match look:
-            case True{}:
-              match live:
-                case True{}:
-                  LA.ob.self(ov.inv(S.Wd{l, True{}, hit, n, k, d, x}))
-                case False{}:
-                  match l:
-                    case O.Absent{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Pending{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Running{again}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Ran{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Unsure{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Void{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-            case False{}:
-              match live:
-                case True{}:
-                  LA.ob.self(ov.inv(S.Wd{l, True{}, hit, n, k, d, x}))
-                case False{}:
-                  match l:
-                    case O.Absent{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Pending{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Running{again}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Ran{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Unsure{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
-                    case O.Void{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+qk:
-                          {==}
+      match live:
+        case True{}:
+          LA.ob.self(ov.inv(S.Wd{l, True{}, hit, n, k, d, x}))
+        case False{}:
+          ov.tick(l, m, look, hit, k, n, d, x, p)
     case S.Land{}:
       match live:
         case True{}:
