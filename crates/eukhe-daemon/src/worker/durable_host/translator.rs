@@ -516,7 +516,7 @@ impl EventTranslator {
             ordered[retry..=attempt_end].rotate_left(1);
         }
         for event in ordered {
-            frames.extend(self.translate(event));
+            self.translate_into(event, &mut frames);
         }
         // A failure the batch did not report belongs to no later frame.
         self.failures.clear();
@@ -531,24 +531,29 @@ impl EventTranslator {
     /// frame is preceded by the flushed parked update in the returned Vec.
     pub fn translate(&mut self, event: &AgentEvent) -> Vec<SessionEvent> {
         let mut out = Vec::new();
+        self.translate_into(event, &mut out);
+        out
+    }
+
+    fn translate_into(&mut self, event: &AgentEvent, out: &mut Vec<SessionEvent>) {
         match event {
-            AgentEvent::Snapshot(snapshot) => self.reset(snapshot, &mut out),
+            AgentEvent::Snapshot(snapshot) => self.reset(snapshot, out),
             AgentEvent::RunStart { .. }
             | AgentEvent::RunEnd { .. }
             | AgentEvent::TurnStart
-            | AgentEvent::TurnEnd => self.lifecycle(event, &mut out),
-            AgentEvent::MessageStart { message } => self.message_start(message, &mut out),
+            | AgentEvent::TurnEnd => self.lifecycle(event, out),
+            AgentEvent::MessageStart { message } => self.message_start(message, out),
             AgentEvent::MessageUpdate { usage, changes } => {
-                self.message_update(*usage, changes, &mut out);
+                self.message_update(*usage, changes, out);
             }
-            AgentEvent::MessageEnd { entry } => self.message_end(entry, &mut out),
+            AgentEvent::MessageEnd { entry } => self.message_end(entry, out),
             AgentEvent::EntryAppended { entry } => {
                 if entry.kind == CUSTOM_ENTRY.kind() {
                     if let Some(message) = entry_wire_message(entry).as_ref().and_then(to_wire) {
-                        self.shown_message(&message, &mut out);
+                        self.shown_message(message, out);
                     }
                 } else if let Some(frame) = refine_complete_frame(entry) {
-                    self.flush_into(&mut out);
+                    self.flush_into(out);
                     out.push(frame);
                 }
                 self.mirror.entries.push(Arc::clone(entry));
@@ -561,7 +566,7 @@ impl EventTranslator {
             | AgentEvent::ToolExecutionEnd { call, .. }
                 if call.parent_tool_call_id.is_some() => {}
             AgentEvent::ToolExecutionStart { call, args } => {
-                self.tool_start(&call.tool_call_id, &call.tool_name, args, &mut out);
+                self.tool_start(&call.tool_call_id, &call.tool_name, args, out);
             }
             AgentEvent::ToolExecutionUpdate {
                 call,
@@ -573,24 +578,24 @@ impl EventTranslator {
                 &call.tool_name,
                 output.as_ref(),
                 details.as_ref(),
-                &mut out,
+                out,
             ),
             AgentEvent::ToolExecutionEnd { call, entry, .. } => {
-                self.tool_end(call, entry.as_deref(), &mut out);
+                self.tool_end(call, entry.as_deref(), out);
             }
             AgentEvent::InboxUpdate { items } => {
                 self.mirror.inbox.clone_from(items);
-                self.end_lost_placements(&mut out);
+                self.end_lost_placements(out);
             }
             AgentEvent::AutoRetryStart {
                 attempt,
                 at,
                 error_message,
-            } => self.retry_start(*attempt, *at, error_message, &mut out),
+            } => self.retry_start(*attempt, *at, error_message, out),
             AgentEvent::AutoRetryEnd { .. } => {
                 // The wait ended and the next attempt starts; the episode
                 // stays open until an answer settles or the turn ends.
-                self.flush_into(&mut out);
+                self.flush_into(out);
                 self.mirror.retry = None;
             }
             AgentEvent::AgentChanged { agent } => self.mirror.agent = agent.clone(),
@@ -603,7 +608,7 @@ impl EventTranslator {
             AgentEvent::CompactionStart {
                 task_id, reason, ..
             } => {
-                self.flush_into(&mut out);
+                self.flush_into(out);
                 if !self.mirror.compactions.iter().any(|(id, _)| id == task_id) {
                     self.mirror.compactions.push((*task_id, *reason));
                 }
@@ -622,90 +627,28 @@ impl EventTranslator {
                 });
             }
             AgentEvent::CompactionEnd { task_id, reason } => {
-                self.compaction_end(*task_id, *reason, &mut out);
+                self.compaction_end(*task_id, *reason, out);
             }
-            AgentEvent::Submission { record } => self.summary_write(record, &mut out),
+            AgentEvent::Submission { record } => self.summary_write(record, out),
             AgentEvent::DeferredPoll { .. } => {}
         }
-        self.collect_run_messages(&mut out);
-        out
     }
 
-    /// The run's messages ride its `agent_end` (TS `agent_end {messages}`:
-    /// the run's new messages, prompt included): every `message_end` from
-    /// the `agent_start` on. A `turn_end` carries its turn's terminal
-    /// assistant message and the tool results after it (TS `turn_end
-    /// {message, toolResults}`); its separate `error` stays for a turn
-    /// that failed without an assistant message to carry the failure, and
-    /// for one that failed after its answer's tools ran (the run's tool
-    /// round cap), which that answer does not carry.
-    fn collect_run_messages(&mut self, out: &mut [SessionEvent]) {
-        for frame in out {
-            match frame {
-                SessionEvent::AgentStart => {
-                    self.run_messages.clear();
-                    self.turn_from = 0;
-                }
-                SessionEvent::TurnStart => self.turn_from = self.run_messages.len(),
-                SessionEvent::MessageEnd { message } => self.run_messages.push(message.clone()),
-                SessionEvent::TurnEnd { answer, error } => {
-                    let turn = self.run_messages.get(self.turn_from..).unwrap_or_default();
-                    if let Some(at) = turn
-                        .iter()
-                        .rposition(|message| matches!(message, AgentMessage::Assistant(_)))
-                    {
-                        *answer = Some(TurnAnswer {
-                            message: turn[at].clone(),
-                            tool_results: turn[at + 1..]
-                                .iter()
-                                .filter(|message| matches!(message, AgentMessage::ToolResult(_)))
-                                .cloned()
-                                .collect(),
-                        });
-                        if !matches!(
-                            &turn[at],
-                            AgentMessage::Assistant(message)
-                                if matches!(message.stop_reason, eukhe_types::ai::StopReason::ToolUse)
-                        ) {
-                            *error = None;
-                        }
-                    }
-                }
-                SessionEvent::AgentEnd { messages } => {
-                    *messages = std::mem::take(&mut self.run_messages);
-                    self.turn_from = 0;
-                }
-                SessionEvent::MessageStart { .. }
-                | SessionEvent::MessageUpdate { .. }
-                | SessionEvent::PromptProgress { .. }
-                | SessionEvent::ToolExecutionStart { .. }
-                | SessionEvent::ToolExecutionUpdate { .. }
-                | SessionEvent::ToolExecutionEnd { .. }
-                | SessionEvent::AutoRetryStart { .. }
-                | SessionEvent::AutoRetryEnd { .. }
-                | SessionEvent::CompactionStart { .. }
-                | SessionEvent::CompactionSummaryDelta { .. }
-                | SessionEvent::CompactionEnd { .. }
-                | SessionEvent::SessionInfoChanged { .. }
-                | SessionEvent::ServiceTierChanged { .. }
-                | SessionEvent::SessionActionUpdate { .. }
-                | SessionEvent::UnknownEffectsUpdate { .. }
-                | SessionEvent::RanEffectsUpdate { .. }
-                | SessionEvent::RunReport { .. }
-                | SessionEvent::LoopUpdate { .. }
-                | SessionEvent::BudgetUpdate { .. }
-                | SessionEvent::PlanUsage { .. }
-                | SessionEvent::CheckUpdate { .. }
-                | SessionEvent::AcceptanceUpdate { .. }
-                | SessionEvent::MemoryUpdate { .. }
-                | SessionEvent::BashStart { .. }
-                | SessionEvent::BashOutput { .. }
-                | SessionEvent::BashEnd { .. }
-                | SessionEvent::RefineComplete { .. }
-                | SessionEvent::RefineFailed { .. }
-                | SessionEvent::PythonSentAgentMessage { .. } => {}
+    /// A failed turn needs a separate error only if there was no answer
+    /// or if the failure followed the answer's tool calls.
+    fn turn_end(&mut self) -> SessionEvent {
+        let mut error = self.turn_error.take();
+        let turn = &self.run_messages[self.turn_from..];
+        let answer = turn.iter().rposition(|message| matches!(message, AgentMessage::Assistant(_))).map(|at| {
+            if !matches!(&turn[at], AgentMessage::Assistant(message) if matches!(message.stop_reason, eukhe_types::ai::StopReason::ToolUse)) {
+                error = None;
             }
-        }
+            TurnAnswer {
+                message: turn[at].clone(),
+                tool_results: turn[at+1..].iter().filter(|message| matches!(message, AgentMessage::ToolResult(_))).cloned().collect(),
+            }
+        });
+        SessionEvent::TurnEnd { answer, error }
     }
 
     /// Run and turn boundaries. The durable run start is followed by its own
@@ -715,12 +658,15 @@ impl EventTranslator {
         match event {
             AgentEvent::RunStart { inputs } => {
                 self.mirror.run = Some(inputs.clone());
+                self.run_messages.clear();
+                self.turn_from = 0;
                 out.push(SessionEvent::AgentStart);
             }
             AgentEvent::RunEnd { .. } => {
                 self.end_failed_episode(out);
+                self.turn_from = 0;
                 out.push(SessionEvent::AgentEnd {
-                    messages: Vec::new(),
+                    messages: std::mem::take(&mut self.run_messages),
                 });
                 self.mirror.run = None;
                 self.mirror.partial = None;
@@ -729,14 +675,12 @@ impl EventTranslator {
             }
             AgentEvent::TurnStart => {
                 self.turn_error = None;
+                self.turn_from = self.run_messages.len();
                 out.push(SessionEvent::TurnStart);
             }
             AgentEvent::TurnEnd => {
                 self.end_failed_episode(out);
-                out.push(SessionEvent::TurnEnd {
-                    answer: None,
-                    error: self.turn_error.take(),
-                });
+                out.push(self.turn_end());
             }
             _ => {}
         }
@@ -973,16 +917,9 @@ impl EventTranslator {
             .find(|tool| tool.call_id == call_id)
     }
 
-    /// `message_start` + `message_end` of a non-streamed message.
-    fn message_pair(&mut self, message: &AgentMessage, out: &mut Vec<SessionEvent>) {
-        self.flush_into(out);
-        out.push(SessionEvent::MessageStart {
-            message: message.clone(),
-            assistant_message_event: None,
-        });
-        out.push(SessionEvent::MessageEnd {
-            message: message.clone(),
-        });
+    fn emit_message_end(&mut self, message: AgentMessage, out: &mut Vec<SessionEvent>) {
+        self.run_messages.push(message.clone());
+        out.push(SessionEvent::MessageEnd { message });
     }
 
     fn message_start(&mut self, message: &Message, out: &mut Vec<SessionEvent>) {
@@ -1099,7 +1036,7 @@ impl EventTranslator {
                     out.extend(start_frame(message));
                 }
                 if let Some(message) = assistant_wire_message(message) {
-                    out.push(SessionEvent::MessageEnd { message });
+                    self.emit_message_end(message, out);
                 }
                 self.settle_retry_episode(message, out);
             }
@@ -1132,7 +1069,7 @@ impl EventTranslator {
         } else if kind != BASH_ENTRY.kind() && kind != BRANCH_SUMMARY_ENTRY.kind() {
             // Bash runs and branch summaries are shown by their features' own events.
             if let Some(message) = entry_wire_message(entry).as_ref().and_then(to_wire) {
-                self.shown_message(&message, out);
+                self.shown_message(message, out);
             }
         }
         self.mirror.entries.push(Arc::clone(entry));
@@ -1277,14 +1214,19 @@ impl EventTranslator {
     /// A committed non-assistant message: its pair, then the
     /// `compaction_end` an outcome row stands for (a reported overflow, or
     /// a held automatic end).
-    fn shown_message(&mut self, message: &AgentMessage, out: &mut Vec<SessionEvent>) {
-        self.message_pair(message, out);
-        let AgentMessage::Custom(row) = message else {
-            return;
+    fn shown_message(&mut self, message: AgentMessage, out: &mut Vec<SessionEvent>) {
+        self.flush_into(out);
+        out.push(SessionEvent::MessageStart {
+            message: message.clone(),
+            assistant_message_event: None,
+        });
+        let end = if let AgentMessage::Custom(row) = &message {
+            reported_overflow_end(row).or_else(|| self.settle_held_end(row))
+        } else {
+            None
         };
-        if let Some(frame) = reported_overflow_end(row).or_else(|| self.settle_held_end(row)) {
-            out.push(frame);
-        }
+        self.emit_message_end(message, out);
+        out.extend(end);
     }
 
     /// The held `compaction_end` an automatic compaction's outcome row
