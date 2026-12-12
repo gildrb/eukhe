@@ -62,1410 +62,333 @@ pub(crate) const TAKEOVER_POLICIES: &[&str] = &["refuse", "fallback"];
 /// `computer.consequential`: the consequential actions a step may run.
 pub(crate) const CONSEQUENCES: &[&str] = &["send", "submit", "buy", "delete", "accept_terms"];
 
-/// Retired: no reader or writer. The key stays known, so an earlier
-/// release's settings file is no unknown key to the trust check.
-pub const ONBOARDING_SHOWN: Decl = Decl {
-    id: "onboardingShown",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-/// Retired like [`ONBOARDING_SHOWN`]: an earlier release's first-run flag.
-pub const ONBOARDING_COMPLETED: Decl = Decl {
-    id: "onboardingCompleted",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::Bool(false),
-};
-
-pub const DEFAULT_PROVIDER: Decl = Decl {
-    id: "defaultProvider",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text(""),
-};
-
-pub const DEFAULT_MODEL: Decl = Decl {
-    id: "defaultModel",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text(""),
-};
-
-/// The backup models of the session model (`provider/model-id`, in the
-/// order a dead end tries them; empty: no failover). Entries must name
-/// catalog models; the session model's own entry is dropped.
-pub const MODEL_BACKUPS: Decl = Decl {
-    id: "model.backups",
-    ty: CvarType::List,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::EmptyList,
-};
-
-pub const SUBAGENT_DEFAULT_MODEL: Decl = Decl {
-    id: "subagentDefaultModel",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-/// The worker's model (`sessionShape` `main-worker`); `""`: main's model.
-pub const WORKER_MODEL: Decl = Decl {
-    id: "workerModel",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-/// The session shape (docs/usage.md, main and worker). `single` until the
-/// eval shows `main-worker` equal or better (the user decides the default).
-pub const SESSION_SHAPE: Decl = Decl {
-    id: "sessionShape",
-    ty: CvarType::Choice(SESSION_SHAPES),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Text("single"),
-};
-
-pub const RECENT_MODELS: Decl = Decl {
-    id: "recentModels",
-    ty: CvarType::List,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: true,
-    init: Init::EmptyList,
-};
-
-pub const AUXILIARY_MODEL: Decl = Decl {
-    id: "auxiliaryModel",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-pub const DEFAULT_THINKING_LEVEL: Decl = Decl {
-    id: "defaultThinkingLevel",
-    ty: CvarType::Choice(OPTIONAL_THINKING_LEVELS),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text(""),
-};
-
-pub const DEFAULT_SERVICE_TIER: Decl = Decl {
-    id: "defaultServiceTier",
-    ty: CvarType::Choice(SERVICE_TIERS),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("default"),
-};
-
-pub const RLM_MAX_DEPTH: Decl = Decl {
-    id: "rlmMaxDepth",
-    ty: CvarType::Json,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Null,
-};
-
-/// `{providerId: n}`: shared by every process of the agent dir.
-pub const PROVIDER_MAX_IN_FLIGHT: Decl = Decl {
-    id: "providerMaxInFlight",
-    ty: CvarType::Json,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Null,
-};
-
-/// `crate::admission::DEFAULT_PROVIDER_MAX_QUEUED`.
-pub const PROVIDER_MAX_QUEUED: Decl = Decl {
-    id: "providerMaxQueued",
-    ty: CvarType::Nat,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Nat(64),
-};
-
-pub const SUBAGENT_MAX_CONCURRENCY: Decl = Decl {
-    id: "subagentMaxConcurrency",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(32),
-};
-
-/// `0` takes the default.
-pub const SUBAGENT_STALL_MS: Decl = Decl {
-    id: "subagentStallMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(600_000),
-};
-
-/// The `provider/id` an `rlm.query` without a `model` asks; `""`:
-/// `modelRoles.all`, else the calling session's model.
-pub const RLM_QUERY_MODEL: Decl = Decl {
-    id: "rlm.queryModel",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-/// `rlm.query` calls of one session in flight at once; `0` takes the
-/// default (the code mode `models.*` cap, 4).
-pub const RLM_QUERY_CONCURRENCY: Decl = Decl {
-    id: "rlm.queryConcurrency",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(4),
-};
-
-/// Input bytes (prompts and contexts) one session's `rlm.query` calls may
-/// send in all; `0`: no budget.
-pub const RLM_QUERY_BUDGET_BYTES: Decl = Decl {
-    id: "rlm.queryBudgetBytes",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(0),
-};
-
-/// `0` takes the default.
-pub const TOOL_BLOCKING_BUDGET_MS: Decl = Decl {
-    id: "toolBlockingBudgetMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(30_000),
-};
-
-/// The Harness's `DEFAULT_MAX_TOOL_ROUNDS`; `0` takes it.
-pub const MAX_TOOL_ROUNDS: Decl = Decl {
-    id: "maxToolRounds",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(250),
-};
-
-/// A whole number of minutes, or `off`/`none`; the load names any other
-/// value.
-pub const IDLE_EVICTION_MINUTES: Decl = Decl {
-    id: "idleEvictionMinutes",
-    ty: CvarType::NatOrOff,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: true,
-    init: Init::Nat(90),
-};
-
-/// Days a session's workspace snapshots (`/undo`, `/diff`) are kept after
-/// its last turn; `0` reads as 1.
-pub const UNDO_KEEP_DAYS: Decl = Decl {
-    id: "undo.keepDays",
-    ty: CvarType::Nat,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Nat(14),
-};
-
-/// A whole number of days, or `off`/`none`; the load names any other
-/// value.
-pub const SESSION_ARCHIVE_MAX_AGE_DAYS: Decl = Decl {
-    id: "sessionArchiveMaxAgeDays",
-    ty: CvarType::NatOrOff,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Nat(30),
-};
-
-/// A whole number of sessions (`0` is off), or `off`/`none`; the load
-/// names any other value.
-pub const SESSION_ARCHIVE_MAX_SESSIONS: Decl = Decl {
-    id: "sessionArchiveMaxSessions",
-    ty: CvarType::NatOrOff,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Nat(200),
-};
-
-pub const TRANSPORT: Decl = Decl {
-    id: "transport",
-    ty: CvarType::Choice(TRANSPORTS),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("auto"),
-};
-
-pub const STEERING_MODE: Decl = Decl {
-    id: "steeringMode",
-    ty: CvarType::Choice(QUEUE_MODES),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("all"),
-};
-
-pub const FOLLOW_UP_MODE: Decl = Decl {
-    id: "followUpMode",
-    ty: CvarType::Choice(QUEUE_MODES),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("one-at-a-time"),
-};
-
-pub const THEME: Decl = Decl {
-    id: "theme",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text(""),
-};
-
-pub const COMPACTION_ENABLED: Decl = Decl {
-    id: "compaction.enabled",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(true),
-};
-
-/// The Harness's `DEFAULT_COMPACTION_POLICY.reserve_tokens` (TS
-/// `DEFAULT_COMPACTION_SETTINGS`).
-pub const COMPACTION_RESERVE_TOKENS: Decl = Decl {
-    id: "compaction.reserveTokens",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(16_384),
-};
-
-/// Twice the Harness's `DEFAULT_COMPACTION_POLICY.keep_recent_tokens`
-/// (20,000), in tokens as the provider counts them. A compaction keeps at
-/// most this much of the newest conversation, and with a known window at
-/// most what leaves the context within half the size where compaction
-/// starts (`compaction::select_cut`, law `infer_threshold_cut_within_target`).
-pub const COMPACTION_KEEP_RECENT_TOKENS: Decl = Decl {
-    id: "compaction.keepRecentTokens",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(40_000),
-};
-
-pub const COMPACTION_AGENT_CALLABLE: Decl = Decl {
-    id: "compaction.agentCallable",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Bool(true),
-};
-
-/// When on, the Harness asks the provider's own token counter
-/// (`count_tokens`) for the input tokens of each request before the
-/// compaction window check (a request past the window waits for its
-/// compaction; the thresholds read the provider's count of the last turn
-/// either way). This adds one request to the provider per
-/// generation. A provider without a counter, or a failed count, counts
-/// locally with the model's tokenizer, and the Harness logs it.
-pub const COMPACTION_PROVIDER_TOKEN_COUNT: Decl = Decl {
-    id: "compaction.providerTokenCount",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Bool(false),
-};
-
-/// The wall-clock deadline of one compaction summarize request, in
-/// milliseconds; `0` sends none. A stream that keeps sending events never
-/// trips the stream-idle deadline, so the request needs its own bound.
-pub const COMPACTION_MAX_REQUEST_MS: Decl = Decl {
-    id: "compaction.maxRequestMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(300_000),
-};
-
-/// Chat memory for root sessions: each session logs to its own chat and
-/// carries the older history that scrolled out of its transcript as the
-/// view; `false` sends the plain transcript, compacted when it fills.
-pub const MEMORY_CHAT: Decl = Decl {
-    id: "memory.chat",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Bool(true),
-};
-
-/// `provider/model-id`; unset falls back to `modelRoles.all`, then
-/// `auxiliaryModel`.
-pub const MEMORY_MODEL: Decl = Decl {
-    id: "memory.model",
-    ty: CvarType::Text,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: true,
-    init: Init::Text(""),
-};
-
-pub const MEMORY_THINKING: Decl = Decl {
-    id: "memory.thinking",
-    ty: CvarType::Choice(THINKING_LEVELS),
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Text("medium"),
-};
-
-/// `crate::memory::SETTLE_TIMEOUT`; `0` takes it.
-pub const MEMORY_SETTLE_TIMEOUT_MS: Decl = Decl {
-    id: "memory.settleTimeoutMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(20_000),
-};
-
-pub const AUTO_REFINE_ENABLED: Decl = Decl {
-    id: "autoRefine.enabled",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Bool(true),
-};
-
-/// Clamped to at least 1 by the reader.
-pub const AUTO_REFINE_TURN_INTERVAL: Decl = Decl {
-    id: "autoRefine.turnInterval",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(25),
-};
-
-pub const AUTO_REFINE_COMPACT: Decl = Decl {
-    id: "autoRefine.compact",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Bool(true),
-};
-
-/// Twenty minutes.
-pub const AUTO_REFINE_COOLDOWN_MS: Decl = Decl {
-    id: "autoRefine.cooldownMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(1_200_000),
-};
-
-pub const FACTORY_ENABLED: Decl = Decl {
-    id: "factory.enabled",
-    ty: CvarType::Bool,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-/// The TS default reserve budget.
-pub const BRANCH_SUMMARY_RESERVE_TOKENS: Decl = Decl {
-    id: "branchSummary.reserveTokens",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(16_384),
-};
-
-pub const BRANCH_SUMMARY_SKIP_PROMPT: Decl = Decl {
-    id: "branchSummary.skipPrompt",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-pub const RETRY_ENABLED: Decl = Decl {
-    id: "retry.enabled",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(true),
-};
-
-/// The Harness's `DEFAULT_RETRY_POLICY.max_retries`.
-pub const RETRY_MAX_RETRIES: Decl = Decl {
-    id: "retry.maxRetries",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(3),
-};
-
-/// The Harness's `DEFAULT_REQUEST_RESENDS`: the times a model request a
-/// restart found sent and unanswered is sent again, under the same
-/// idempotency key, before its run ends with an error.
-pub const RETRY_MAX_RESENDS: Decl = Decl {
-    id: "retry.maxResends",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(2),
-};
-
-/// The Harness's `DEFAULT_RETRY_POLICY.base_delay_ms`.
-pub const RETRY_BASE_DELAY_MS: Decl = Decl {
-    id: "retry.baseDelayMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(2_000),
-};
-
-/// Provider failover (another provider serving the same model takes the
-/// turn when one exhausts its retries).
-pub const RETRY_FAILOVER_ENABLED: Decl = Decl {
-    id: "retry.failover.enabled",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Bool(true),
-};
-
-/// Provider switches one request may make (`durable::models::failover`).
-pub const RETRY_FAILOVER_MAX_RETRIES: Decl = Decl {
-    id: "retry.failover.maxRetries",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(8),
-};
-
-/// The wait before a request's first return to a provider it left; it
-/// doubles each return (`durable::models::failover::next_switch`).
-pub const RETRY_FAILOVER_BASE_DELAY_MS: Decl = Decl {
-    id: "retry.failover.baseDelayMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(1_000),
-};
-
-/// The longest wait before a return to a provider; a provider whose server
-/// asks for longer is not returned to.
-pub const RETRY_FAILOVER_MAX_DELAY_MS: Decl = Decl {
-    id: "retry.failover.maxDelayMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(30_000),
-};
-
-/// A whole number of ms; unset is each provider's own request timeout.
-pub const RETRY_PROVIDER_TIMEOUT_MS: Decl = Decl {
-    id: "retry.provider.timeoutMs",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Null,
-};
-
-/// The Harness's `DEFAULT_RETRY_POLICY.max_agent_delay_ms`; also the
-/// bounded-wait cap of the quota park.
-pub const RETRY_PROVIDER_MAX_RETRY_DELAY_MS: Decl = Decl {
-    id: "retry.provider.maxRetryDelayMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(60_000),
-};
-
-/// A whole number of ms (`0` disables); unset is the provider default.
-pub const RETRY_PROVIDER_STREAM_IDLE_TIMEOUT_MS: Decl = Decl {
-    id: "retry.provider.streamIdleTimeoutMs",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Null,
-};
-
-/// A whole number (`0` takes the provider default); unset is the provider
-/// default.
-pub const RETRY_PROVIDER_STREAM_REPEAT_LIMIT: Decl = Decl {
-    id: "retry.provider.streamRepeatLimit",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Null,
-};
-
-/// `durable::models::park::DEFAULT_PROVIDER_PARK_POLICY.pause_until_reset`.
-pub const RETRY_WAIT_PAUSE_UNTIL_RESET: Decl = Decl {
-    id: "retry.provider.waitForUsage.pauseUntilReset",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Bool(true),
-};
-
-/// `DEFAULT_PROVIDER_PARK_POLICY.max_pause_ms` (24 h).
-pub const RETRY_WAIT_MAX_PAUSE_MS: Decl = Decl {
-    id: "retry.provider.waitForUsage.maxPauseMs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(86_400_000),
-};
-
-/// `DEFAULT_PROVIDER_PARK_POLICY.max_parks`.
-pub const RETRY_WAIT_MAX_PARKS: Decl = Decl {
-    id: "retry.provider.waitForUsage.maxParks",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(8),
-};
-
-/// The same-model stream retries one turn may spend on a transient cut of
-/// its provider stream (the stream ended without its terminal marker, a
-/// transport reset; `eukhe-durable` `Settings::stream_retries`), with the
-/// retry policy's backoff. A cut past the budget goes on as without it
-/// (the `retry.maxRetries` path, then the turn's failure); `0` is that
-/// path from the first cut.
-pub const MODEL_STREAM_RETRIES: Decl = Decl {
-    id: "model.streamRetries",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(5),
-};
-
-pub const PROVIDER_BACKUP_MODEL: Decl = Decl {
-    id: "providerBackupModel",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-pub const IMAGE_MODEL: Decl = Decl {
-    id: "imageModel",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text(""),
-};
-
-/// `0` takes the default.
-pub const DIRECTORS_STACK_CAP: Decl = Decl {
-    id: "directors.stackCap",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(8),
-};
-
-/// `0` takes the default.
-pub const DIRECTORS_MAX_STEPS: Decl = Decl {
-    id: "directors.maxSteps",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(200),
-};
-
-/// `0` takes the default.
-pub const DIRECTORS_STALL_STEPS: Decl = Decl {
-    id: "directors.stallSteps",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(3),
-};
-
-pub const SHELL_PATH: Decl = Decl {
-    id: "shellPath",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-pub const QUIET_STARTUP: Decl = Decl {
-    id: "quietStartup",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-pub const SHELL_COMMAND_PREFIX: Decl = Decl {
-    id: "shellCommandPrefix",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-pub const NPM_COMMAND: Decl = Decl {
-    id: "npmCommand",
-    ty: CvarType::List,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-/// `{name: server}`.
-pub const MCP_SERVERS: Decl = Decl {
-    id: "mcpServers",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::Null,
-};
-
-pub const MCP_CATALOG_SOURCES: Decl = Decl {
-    id: "mcpCatalogSources",
-    ty: CvarType::List,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-/// Package sources (strings or objects).
-pub const PACKAGES: Decl = Decl {
-    id: "packages",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::Null,
-};
-
-pub const SKILLS: Decl = Decl {
-    id: "skills",
-    ty: CvarType::List,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-pub const PROMPTS: Decl = Decl {
-    id: "prompts",
-    ty: CvarType::List,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-pub const THEMES: Decl = Decl {
-    id: "themes",
-    ty: CvarType::List,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-pub const ENABLE_SKILL_COMMANDS: Decl = Decl {
-    id: "enableSkillCommands",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(true),
-};
-
-pub const ENABLE_BUILTIN_SKILLS: Decl = Decl {
-    id: "enableBuiltinSkills",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(true),
-};
-
-pub const TERMINAL_SHOW_IMAGES: Decl = Decl {
-    id: "terminal.showImages",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(true),
-};
-
-pub const TERMINAL_CLEAR_ON_SHRINK: Decl = Decl {
-    id: "terminal.clearOnShrink",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-pub const TERMINAL_SHOW_TERMINAL_PROGRESS: Decl = Decl {
-    id: "terminal.showTerminalProgress",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-/// The status line's generation speed (prefill, decode).
-pub const TERMINAL_SHOW_SPEED: Decl = Decl {
-    id: "terminal.showSpeed",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(true),
-};
-
-/// Scrub outbound request text for a remote provider (harness/privacy;
-/// opt-in, default off).
-pub const PRIVACY_ANONYMIZE_REMOTE: Decl = Decl {
-    id: "privacy.anonymizeRemote",
-    ty: CvarType::Bool,
-    scope: CvarScope::Global,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-/// Phrases a remote provider must not see (`PERSON_<n>` tokens;
-/// harness/privacy).
-pub const PRIVACY_TERMS: Decl = Decl {
-    id: "privacy.terms",
-    ty: CvarType::List,
-    scope: CvarScope::Global,
-    persist: true,
-    replicate: true,
-    init: Init::EmptyList,
-};
-
-pub const TERMINAL_FULLSCREEN: Decl = Decl {
-    id: "terminal.fullscreen",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(true),
-};
-
-/// The pinned agents block above the composer: `off`, `collapsed` (three
-/// rows and a count of the rest), or `full`.
-pub const TERMINAL_PINNED_AGENTS: Decl = Decl {
-    id: "terminal.pinnedAgents",
-    ty: CvarType::Choice(PINNED_AGENTS_MODES),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("collapsed"),
-};
-
-/// Seconds a running agent may go without a word before the pinned
-/// agents block shows it as quiet; `0` turns the signal off.
-pub const TERMINAL_STUCK_AFTER_SECS: Decl = Decl {
-    id: "terminal.stuckAfterSecs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Nat(60),
-};
-
-/// `0` reads as 1.
-pub const TERMINAL_STREAM_PACE_MIN_CHARS: Decl = Decl {
-    id: "terminal.streamPace.minChars",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Nat(2),
-};
-
-pub const TERMINAL_STREAM_PACE_LAG: Decl = Decl {
-    id: "terminal.streamPace.lag",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Nat(3),
-};
-
 pub(crate) const BUDGET_LIMITS_MODES: &[&str] = &["off", "on"];
 
-/// Global: the principal's own switch; a project file never turns the
-/// limits of the principal's runs off or loosens them.
-pub const BUDGET_LIMITS: Decl = Decl {
-    id: "budget.limits",
-    ty: CvarType::Choice(BUDGET_LIMITS_MODES),
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: true,
-    init: Init::Text("off"),
-};
-
-/// Percent of each plan window a run leaves to the principal (limits on).
-pub const BUDGET_PLAN_RESERVE: Decl = Decl {
-    id: "budget.planReserve",
-    ty: CvarType::Nat,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: true,
-    init: Init::Nat(20),
-};
-
-pub const BUDGET_PROFILE: Decl = Decl {
-    id: "budget.profile",
-    ty: CvarType::Json,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Null,
-};
-
-pub const BUDGET_PRESETS: Decl = Decl {
-    id: "budget.presets",
-    ty: CvarType::Json,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Null,
-};
-
-pub const IMAGES_AUTO_RESIZE: Decl = Decl {
-    id: "images.autoResize",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(true),
-};
-
-pub const IMAGES_BLOCK_IMAGES: Decl = Decl {
-    id: "images.blockImages",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-/// Model-scope patterns; empty is no filter.
-pub const ENABLED_MODELS: Decl = Decl {
-    id: "enabledModels",
-    ty: CvarType::List,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-/// The daemon model allowlist; empty is unrestricted.
-pub const ALLOWED_MODELS: Decl = Decl {
-    id: "allowedModels",
-    ty: CvarType::List,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-pub const TREE_FILTER_MODE: Decl = Decl {
-    id: "treeFilterMode",
-    ty: CvarType::Choice(TREE_FILTER_MODES),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("user-only"),
-};
-
-pub const CHAT_DETAIL: Decl = Decl {
-    id: "chatDetail",
-    ty: CvarType::Choice(CHAT_DETAILS),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("overview"),
-};
-
-pub const THINKING_BUDGET_MINIMAL: Decl = Decl {
-    id: "thinkingBudgets.minimal",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Null,
-};
-
-pub const THINKING_BUDGET_LOW: Decl = Decl {
-    id: "thinkingBudgets.low",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Null,
-};
-
-pub const THINKING_BUDGET_MEDIUM: Decl = Decl {
-    id: "thinkingBudgets.medium",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Null,
-};
-
-pub const THINKING_BUDGET_HIGH: Decl = Decl {
-    id: "thinkingBudgets.high",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Null,
-};
-
-pub const EDITOR_PADDING_X: Decl = Decl {
-    id: "editorPaddingX",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Nat(0),
-};
-
-pub const AUTOCOMPLETE_MAX_VISIBLE: Decl = Decl {
-    id: "autocompleteMaxVisible",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Nat(5),
-};
-
-pub const SHOW_HARDWARE_CURSOR: Decl = Decl {
-    id: "showHardwareCursor",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-pub const MARKDOWN_CODE_BLOCK_INDENT: Decl = Decl {
-    id: "markdown.codeBlockIndent",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("  "),
-};
-
-pub const MARKDOWN_MERMAID: Decl = Decl {
-    id: "markdown.mermaid",
-    ty: CvarType::Choice(MERMAID_MODES),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("streaming"),
-};
-
-/// The default size of a `/dynamic-workflow` run: how many agents it may
-/// run at once and in total.
-pub const WORKFLOW_SIZE: Decl = Decl {
-    id: "workflow.size",
-    ty: CvarType::Choice(WORKFLOW_SIZES),
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Text("medium"),
-};
-
-/// The command an agent tree's node runs as its check (in a child's
-/// checkout before it reports, in the parent's workspace after
-/// integration), under `sh -c`; `""`: the narrowest check detected for
-/// the touched files. A command: an untrusted project may not set it.
-pub const AGENT_TREE_CHECK_COMMAND: Decl = Decl {
-    id: "agentTree.checkCommand",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-/// Seconds a node's check may run before it is killed and reported timed
-/// out (`0` takes the default, 15 minutes).
-pub const AGENT_TREE_CHECK_TIMEOUT_SECS: Decl = Decl {
-    id: "agentTree.checkTimeoutSecs",
-    ty: CvarType::Nat,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Nat(900),
-};
-
-pub const WARNINGS_ANTHROPIC_EXTRA_USAGE: Decl = Decl {
-    id: "warnings.anthropicExtraUsage",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(true),
-};
-
-/// `~`-relative allowed; unset is `<agentDir>/sessions`.
-pub const SESSION_DIR: Decl = Decl {
-    id: "sessionDir",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-pub const REQUEST_TIMING: Decl = Decl {
-    id: "requestTiming",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Bool(false),
-};
-
-pub const TRUSTED_PROJECTS: Decl = Decl {
-    id: "trustedProjects",
-    ty: CvarType::List,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-pub const GATEWAY_SIGNAL_ACCOUNT: Decl = Decl {
-    id: "gateway.signal.account",
-    ty: CvarType::Text,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-pub const GATEWAY_SIGNAL_ALLOW: Decl = Decl {
-    id: "gateway.signal.allow",
-    ty: CvarType::List,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-pub const GATEWAY_SIGNAL_CLI_PATH: Decl = Decl {
-    id: "gateway.signal.cliPath",
-    ty: CvarType::Text,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-pub const GATEWAY_SIGNAL_CWD: Decl = Decl {
-    id: "gateway.signal.cwd",
-    ty: CvarType::Text,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-pub const GATEWAY_SIGNAL_MODEL: Decl = Decl {
-    id: "gateway.signal.model",
-    ty: CvarType::Text,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-/// `gateway.rootHeartbeat`: the heartbeat schedule of the gateway's root
-/// session (a `/heartbeat` schedule); empty is off.
-pub const GATEWAY_ROOT_HEARTBEAT: Decl = Decl {
-    id: "gateway.rootHeartbeat",
-    ty: CvarType::Text,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-/// Where the session's kernel runs (S3); parsed by
-/// `kernel::transport::KernelTransportSettings`. Routes code execution,
-/// so an untrusted project may not set it and an agent never saves it.
-pub const KERNEL_TRANSPORT: Decl = Decl {
-    id: "kernelTransport",
-    ty: CvarType::Json,
-    scope: CvarScope::Local,
-    persist: false,
-    replicate: false,
-    init: Init::Null,
-};
-
-/// The hosts an `ssh://` read may reach : new
-/// outbound traffic, so a project may not set it and an agent never
-/// saves it. Empty: every `ssh://` read is rejected.
-pub const SSH_HOSTS: Decl = Decl {
-    id: "ssh.hosts",
-    ty: CvarType::List,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-/// `modelRoles.<role>`: the primary model of an S9 role (`local/<id>` or
-/// `provider/model`); `""`: unset (`eukhe_tiny::chain`). `modelRoles.all`:
-/// the `provider/model` every role but speech and dictation uses when its
-/// own setting is unset. A role's model: its own setting, else
-/// `modelRoles.all`, else its default (`crate::models::roles`).
-const fn model_role(id: &'static str) -> Decl {
-    Decl {
-        id,
-        ty: CvarType::Text,
-        scope: CvarScope::Local,
-        persist: true,
-        replicate: false,
-        init: Init::Text(""),
-    }
+// The row order is the registry order. The initializer fixes the value type;
+// a capability is off unless named. Only choices need a separate vocabulary.
+macro_rules! declarations {
+    ($(
+        $(#[$doc:meta])*
+        $name:ident: $id:literal $scope:ident $flags:tt $kind:ident $(($($arg:expr),+))?;
+    )+) => {
+        $(
+            $(#[$doc])*
+            pub const $name: Decl = {
+                let (ty, init) = declarations!(@value $kind $(($($arg),+))?);
+                let (persist, replicate) = declarations!(@flags $flags);
+                Decl { id: $id, scope: CvarScope::$scope, ty, init, persist, replicate }
+            };
+        )+
+        pub const DECLS: &[Decl] = &[$($name),+];
+    };
+    (@flags []) => { (false, false) };
+    (@flags [persist]) => { (true, false) };
+    (@flags [replicate]) => { (false, true) };
+    (@flags [persist, replicate]) => { (true, true) };
+    (@value Choice($options:expr, $default:expr)) => {
+        (CvarType::Choice($options), Init::Text($default))
+    };
+    (@value ChoiceList($options:expr)) => { (CvarType::ChoiceList($options), Init::EmptyList) };
+    (@value List) => { (CvarType::List, Init::EmptyList) };
+    (@value Json) => { (CvarType::Json, Init::Null) };
+    (@value NatOrOff($value:expr)) => { (CvarType::NatOrOff, Init::Nat($value)) };
+    (@value $kind:ident($value:expr)) => { (CvarType::$kind, Init::$kind($value)) };
 }
 
-pub const MODEL_ROLE_ALL: Decl = model_role("modelRoles.all");
-pub const MODEL_ROLE_TINY: Decl = model_role("modelRoles.tiny");
-pub const MODEL_ROLE_JUDGE: Decl = model_role("modelRoles.judge");
-pub const MODEL_ROLE_TRANSLATE: Decl = model_role("modelRoles.translate");
-pub const MODEL_ROLE_SPEECH: Decl = model_role("modelRoles.speech");
-pub const MODEL_ROLE_DICTATION: Decl = model_role("modelRoles.dictation");
+declarations! {
+    /// Retired: no reader or writer. The key stays known, so an earlier
+    /// release's settings file is no unknown key to the trust check.
+    ONBOARDING_SHOWN: "onboardingShown" Local [persist, replicate] Bool(false);
+    /// Retired like [`ONBOARDING_SHOWN`]: an earlier release's first-run flag.
+    ONBOARDING_COMPLETED: "onboardingCompleted" Local [] Bool(false);
+    DEFAULT_PROVIDER: "defaultProvider" Local [persist, replicate] Text("");
+    DEFAULT_MODEL: "defaultModel" Local [persist, replicate] Text("");
+    /// The backup models of the session model (`provider/model-id`, in the
+    /// order a dead end tries them; empty: no failover). Entries must name
+    /// catalog models; the session model's own entry is dropped.
+    MODEL_BACKUPS: "model.backups" Local [persist, replicate] List;
+    SUBAGENT_DEFAULT_MODEL: "subagentDefaultModel" Local [persist] Text("");
+    /// The worker's model (`sessionShape` `main-worker`); `""`: main's model.
+    WORKER_MODEL: "workerModel" Local [persist] Text("");
+    /// The session shape (docs/usage.md, main and worker). `single` until the
+    /// eval shows `main-worker` equal or better (the user decides the default).
+    SESSION_SHAPE: "sessionShape" Local [persist] Choice(SESSION_SHAPES, "single");
+    RECENT_MODELS: "recentModels" Local [replicate] List;
+    AUXILIARY_MODEL: "auxiliaryModel" Local [persist] Text("");
+    DEFAULT_THINKING_LEVEL: "defaultThinkingLevel" Local [persist, replicate] Choice(OPTIONAL_THINKING_LEVELS, "");
+    DEFAULT_SERVICE_TIER: "defaultServiceTier" Local [persist, replicate] Choice(SERVICE_TIERS, "default");
+    RLM_MAX_DEPTH: "rlmMaxDepth" Global [] Json;
+    /// `{providerId: n}`: shared by every process of the agent dir.
+    PROVIDER_MAX_IN_FLIGHT: "providerMaxInFlight" Global [] Json;
+    /// `crate::admission::DEFAULT_PROVIDER_MAX_QUEUED`.
+    PROVIDER_MAX_QUEUED: "providerMaxQueued" Global [] Nat(64);
+    SUBAGENT_MAX_CONCURRENCY: "subagentMaxConcurrency" Local [persist] Nat(32);
+    /// `0` takes the default.
+    SUBAGENT_STALL_MS: "subagentStallMs" Local [persist] Nat(600_000);
+    /// The `provider/id` an `rlm.query` without a `model` asks; `""`:
+    /// `modelRoles.all`, else the calling session's model.
+    RLM_QUERY_MODEL: "rlm.queryModel" Local [persist] Text("");
+    /// `rlm.query` calls of one session in flight at once; `0` takes the
+    /// default (the code mode `models.*` cap, 4).
+    RLM_QUERY_CONCURRENCY: "rlm.queryConcurrency" Local [persist] Nat(4);
+    /// Input bytes (prompts and contexts) one session's `rlm.query` calls may
+    /// send in all; `0`: no budget.
+    RLM_QUERY_BUDGET_BYTES: "rlm.queryBudgetBytes" Local [persist] Nat(0);
+    /// `0` takes the default.
+    TOOL_BLOCKING_BUDGET_MS: "toolBlockingBudgetMs" Local [persist] Nat(30_000);
+    /// The Harness's `DEFAULT_MAX_TOOL_ROUNDS`; `0` takes it.
+    MAX_TOOL_ROUNDS: "maxToolRounds" Local [persist] Nat(250);
+    /// Global: the principal's own switch; a project file never turns the
+    /// limits of the principal's runs off or loosens them.
+    BUDGET_LIMITS: "budget.limits" Global [replicate] Choice(BUDGET_LIMITS_MODES, "off");
+    /// Percent of each plan window a run leaves to the principal (limits on).
+    BUDGET_PLAN_RESERVE: "budget.planReserve" Global [replicate] Nat(20);
+    BUDGET_PROFILE: "budget.profile" Global [] Json;
+    BUDGET_PRESETS: "budget.presets" Global [] Json;
+    /// A whole number of minutes, or `off`/`none`; the load names any other
+    /// value.
+    IDLE_EVICTION_MINUTES: "idleEvictionMinutes" Global [replicate] NatOrOff(90);
+    /// A whole number of days, or `off`/`none`; the load names any other
+    /// value.
+    SESSION_ARCHIVE_MAX_AGE_DAYS: "sessionArchiveMaxAgeDays" Global [] NatOrOff(30);
+    /// A whole number of sessions (`0` is off), or `off`/`none`; the load
+    /// names any other value.
+    SESSION_ARCHIVE_MAX_SESSIONS: "sessionArchiveMaxSessions" Global [] NatOrOff(200);
+    /// Days a session's workspace snapshots (`/undo`, `/diff`) are kept after
+    /// its last turn; `0` reads as 1.
+    UNDO_KEEP_DAYS: "undo.keepDays" Global [] Nat(14);
+    TRANSPORT: "transport" Local [persist, replicate] Choice(TRANSPORTS, "auto");
+    STEERING_MODE: "steeringMode" Local [persist, replicate] Choice(QUEUE_MODES, "all");
+    FOLLOW_UP_MODE: "followUpMode" Local [persist, replicate] Choice(QUEUE_MODES, "one-at-a-time");
+    THEME: "theme" Local [persist, replicate] Text("");
+    COMPACTION_ENABLED: "compaction.enabled" Local [persist, replicate] Bool(true);
+    /// The Harness's `DEFAULT_COMPACTION_POLICY.reserve_tokens` (TS
+    /// `DEFAULT_COMPACTION_SETTINGS`).
+    COMPACTION_RESERVE_TOKENS: "compaction.reserveTokens" Local [persist] Nat(16_384);
+    /// Twice the Harness's `DEFAULT_COMPACTION_POLICY.keep_recent_tokens`
+    /// (20,000), in tokens as the provider counts them. A compaction keeps at
+    /// most this much of the newest conversation, and with a known window at
+    /// most what leaves the context within half the size where compaction
+    /// starts (`compaction::select_cut`, law `infer_threshold_cut_within_target`).
+    COMPACTION_KEEP_RECENT_TOKENS: "compaction.keepRecentTokens" Local [persist] Nat(40_000);
+    COMPACTION_AGENT_CALLABLE: "compaction.agentCallable" Local [persist] Bool(true);
+    /// When on, the Harness asks the provider's own token counter
+    /// (`count_tokens`) for the input tokens of each request before the
+    /// compaction window check (a request past the window waits for its
+    /// compaction; the thresholds read the provider's count of the last turn
+    /// either way). This adds one request to the provider per
+    /// generation. A provider without a counter, or a failed count, counts
+    /// locally with the model's tokenizer, and the Harness logs it.
+    COMPACTION_PROVIDER_TOKEN_COUNT: "compaction.providerTokenCount" Local [persist] Bool(false);
+    /// The wall-clock deadline of one compaction summarize request, in
+    /// milliseconds; `0` sends none. A stream that keeps sending events never
+    /// trips the stream-idle deadline, so the request needs its own bound.
+    COMPACTION_MAX_REQUEST_MS: "compaction.maxRequestMs" Local [persist] Nat(300_000);
+    /// Chat memory for root sessions: each session logs to its own chat and
+    /// carries the older history that scrolled out of its transcript as the
+    /// view; `false` sends the plain transcript, compacted when it fills.
+    MEMORY_CHAT: "memory.chat" Local [persist] Bool(true);
+    /// `provider/model-id`; unset falls back to `modelRoles.all`, then
+    /// `auxiliaryModel`.
+    MEMORY_MODEL: "memory.model" Global [replicate] Text("");
+    MEMORY_THINKING: "memory.thinking" Global [] Choice(THINKING_LEVELS, "medium");
+    /// `crate::memory::SETTLE_TIMEOUT`; `0` takes it.
+    MEMORY_SETTLE_TIMEOUT_MS: "memory.settleTimeoutMs" Local [persist] Nat(20_000);
+    AUTO_REFINE_ENABLED: "autoRefine.enabled" Local [persist] Bool(true);
+    /// Clamped to at least 1 by the reader.
+    AUTO_REFINE_TURN_INTERVAL: "autoRefine.turnInterval" Local [persist] Nat(25);
+    AUTO_REFINE_COMPACT: "autoRefine.compact" Local [persist] Bool(true);
+    /// Twenty minutes.
+    AUTO_REFINE_COOLDOWN_MS: "autoRefine.cooldownMs" Local [persist] Nat(1_200_000);
+    FACTORY_ENABLED: "factory.enabled" Global [replicate] Bool(false);
+    /// The TS default reserve budget.
+    BRANCH_SUMMARY_RESERVE_TOKENS: "branchSummary.reserveTokens" Local [persist] Nat(16_384);
+    BRANCH_SUMMARY_SKIP_PROMPT: "branchSummary.skipPrompt" Local [persist, replicate] Bool(false);
+    RETRY_ENABLED: "retry.enabled" Local [persist, replicate] Bool(true);
+    /// The Harness's `DEFAULT_RETRY_POLICY.max_retries`.
+    RETRY_MAX_RETRIES: "retry.maxRetries" Local [persist] Nat(3);
+    /// The Harness's `DEFAULT_REQUEST_RESENDS`: the times a model request a
+    /// restart found sent and unanswered is sent again, under the same
+    /// idempotency key, before its run ends with an error.
+    RETRY_MAX_RESENDS: "retry.maxResends" Local [persist] Nat(2);
+    /// The Harness's `DEFAULT_RETRY_POLICY.base_delay_ms`.
+    RETRY_BASE_DELAY_MS: "retry.baseDelayMs" Local [persist] Nat(2_000);
+    /// Provider failover (another provider serving the same model takes the
+    /// turn when one exhausts its retries).
+    RETRY_FAILOVER_ENABLED: "retry.failover.enabled" Local [persist] Bool(true);
+    /// Provider switches one request may make (`durable::models::failover`).
+    RETRY_FAILOVER_MAX_RETRIES: "retry.failover.maxRetries" Local [persist] Nat(8);
+    /// The wait before a request's first return to a provider it left; it
+    /// doubles each return (`durable::models::failover::next_switch`).
+    RETRY_FAILOVER_BASE_DELAY_MS: "retry.failover.baseDelayMs" Local [persist] Nat(1_000);
+    /// The longest wait before a return to a provider; a provider whose server
+    /// asks for longer is not returned to.
+    RETRY_FAILOVER_MAX_DELAY_MS: "retry.failover.maxDelayMs" Local [persist] Nat(30_000);
+    /// A whole number of ms; unset is each provider's own request timeout.
+    RETRY_PROVIDER_TIMEOUT_MS: "retry.provider.timeoutMs" Local [persist] Json;
+    /// The Harness's `DEFAULT_RETRY_POLICY.max_agent_delay_ms`; also the
+    /// bounded-wait cap of the quota park.
+    RETRY_PROVIDER_MAX_RETRY_DELAY_MS: "retry.provider.maxRetryDelayMs" Local [persist] Nat(60_000);
+    /// A whole number of ms (`0` disables); unset is the provider default.
+    RETRY_PROVIDER_STREAM_IDLE_TIMEOUT_MS: "retry.provider.streamIdleTimeoutMs" Local [persist] Json;
+    /// A whole number (`0` takes the provider default); unset is the provider
+    /// default.
+    RETRY_PROVIDER_STREAM_REPEAT_LIMIT: "retry.provider.streamRepeatLimit" Local [persist] Json;
+    /// `durable::models::park::DEFAULT_PROVIDER_PARK_POLICY.pause_until_reset`.
+    RETRY_WAIT_PAUSE_UNTIL_RESET: "retry.provider.waitForUsage.pauseUntilReset" Local [persist] Bool(true);
+    /// `DEFAULT_PROVIDER_PARK_POLICY.max_pause_ms` (24 h).
+    RETRY_WAIT_MAX_PAUSE_MS: "retry.provider.waitForUsage.maxPauseMs" Local [persist] Nat(86_400_000);
+    /// `DEFAULT_PROVIDER_PARK_POLICY.max_parks`.
+    RETRY_WAIT_MAX_PARKS: "retry.provider.waitForUsage.maxParks" Local [persist] Nat(8);
+    /// The same-model stream retries one turn may spend on a transient cut of
+    /// its provider stream (the stream ended without its terminal marker, a
+    /// transport reset; `eukhe-durable` `Settings::stream_retries`), with the
+    /// retry policy's backoff. A cut past the budget goes on as without it
+    /// (the `retry.maxRetries` path, then the turn's failure); `0` is that
+    /// path from the first cut.
+    MODEL_STREAM_RETRIES: "model.streamRetries" Local [persist] Nat(5);
+    PROVIDER_BACKUP_MODEL: "providerBackupModel" Local [persist] Text("");
+    IMAGE_MODEL: "imageModel" Local [persist, replicate] Text("");
+    /// `0` takes the default.
+    DIRECTORS_STACK_CAP: "directors.stackCap" Local [persist] Nat(8);
+    /// `0` takes the default.
+    DIRECTORS_MAX_STEPS: "directors.maxSteps" Local [persist] Nat(200);
+    /// `0` takes the default.
+    DIRECTORS_STALL_STEPS: "directors.stallSteps" Local [persist] Nat(3);
+    SHELL_PATH: "shellPath" Local [] Text("");
+    QUIET_STARTUP: "quietStartup" Local [replicate] Bool(false);
+    SHELL_COMMAND_PREFIX: "shellCommandPrefix" Local [] Text("");
+    NPM_COMMAND: "npmCommand" Local [] List;
+    /// `{name: server}`.
+    MCP_SERVERS: "mcpServers" Local [] Json;
+    MCP_CATALOG_SOURCES: "mcpCatalogSources" Local [] List;
+    /// Package sources (strings or objects).
+    PACKAGES: "packages" Local [] Json;
+    SKILLS: "skills" Local [] List;
+    PROMPTS: "prompts" Local [persist] List;
+    THEMES: "themes" Local [persist] List;
+    ENABLE_SKILL_COMMANDS: "enableSkillCommands" Local [persist, replicate] Bool(true);
+    ENABLE_BUILTIN_SKILLS: "enableBuiltinSkills" Local [persist, replicate] Bool(true);
+    TERMINAL_SHOW_IMAGES: "terminal.showImages" Local [persist, replicate] Bool(true);
+    TERMINAL_CLEAR_ON_SHRINK: "terminal.clearOnShrink" Local [persist, replicate] Bool(false);
+    TERMINAL_SHOW_TERMINAL_PROGRESS: "terminal.showTerminalProgress" Local [persist, replicate] Bool(false);
+    /// The status line's generation speed (prefill, decode).
+    TERMINAL_SHOW_SPEED: "terminal.showSpeed" Local [persist, replicate] Bool(true);
+    /// Scrub outbound request text for a remote provider (harness/privacy;
+    /// opt-in, default off).
+    PRIVACY_ANONYMIZE_REMOTE: "privacy.anonymizeRemote" Global [persist, replicate] Bool(false);
+    /// Phrases a remote provider must not see (`PERSON_<n>` tokens;
+    /// harness/privacy).
+    PRIVACY_TERMS: "privacy.terms" Global [persist, replicate] List;
+    TERMINAL_FULLSCREEN: "terminal.fullscreen" Local [persist, replicate] Bool(true);
+    /// The pinned agents block above the composer: `off`, `collapsed` (three
+    /// rows and a count of the rest), or `full`.
+    TERMINAL_PINNED_AGENTS: "terminal.pinnedAgents" Local [persist, replicate] Choice(PINNED_AGENTS_MODES, "collapsed");
+    /// Seconds a running agent may go without a word before the pinned
+    /// agents block shows it as quiet; `0` turns the signal off.
+    TERMINAL_STUCK_AFTER_SECS: "terminal.stuckAfterSecs" Local [persist, replicate] Nat(60);
+    /// `0` reads as 1.
+    TERMINAL_STREAM_PACE_MIN_CHARS: "terminal.streamPace.minChars" Local [persist, replicate] Nat(2);
+    TERMINAL_STREAM_PACE_LAG: "terminal.streamPace.lag" Local [persist, replicate] Nat(3);
+    IMAGES_AUTO_RESIZE: "images.autoResize" Local [persist, replicate] Bool(true);
+    IMAGES_BLOCK_IMAGES: "images.blockImages" Local [persist, replicate] Bool(false);
+    /// Model-scope patterns; empty is no filter.
+    ENABLED_MODELS: "enabledModels" Local [persist] List;
+    /// The daemon model allowlist; empty is unrestricted.
+    ALLOWED_MODELS: "allowedModels" Global [] List;
+    TREE_FILTER_MODE: "treeFilterMode" Local [persist, replicate] Choice(TREE_FILTER_MODES, "user-only");
+    CHAT_DETAIL: "chatDetail" Local [persist, replicate] Choice(CHAT_DETAILS, "overview");
+    THINKING_BUDGET_MINIMAL: "thinkingBudgets.minimal" Local [persist] Json;
+    THINKING_BUDGET_LOW: "thinkingBudgets.low" Local [persist] Json;
+    THINKING_BUDGET_MEDIUM: "thinkingBudgets.medium" Local [persist] Json;
+    THINKING_BUDGET_HIGH: "thinkingBudgets.high" Local [persist] Json;
+    EDITOR_PADDING_X: "editorPaddingX" Local [persist, replicate] Nat(0);
+    AUTOCOMPLETE_MAX_VISIBLE: "autocompleteMaxVisible" Local [persist, replicate] Nat(5);
+    SHOW_HARDWARE_CURSOR: "showHardwareCursor" Local [persist, replicate] Bool(false);
+    MARKDOWN_CODE_BLOCK_INDENT: "markdown.codeBlockIndent" Local [persist, replicate] Text("  ");
+    MARKDOWN_MERMAID: "markdown.mermaid" Local [persist, replicate] Choice(MERMAID_MODES, "streaming");
+    /// The default size of a `/dynamic-workflow` run: how many agents it may
+    /// run at once and in total.
+    WORKFLOW_SIZE: "workflow.size" Local [persist, replicate] Choice(WORKFLOW_SIZES, "medium");
+    /// The command an agent tree's node runs as its check (in a child's
+    /// checkout before it reports, in the parent's workspace after
+    /// integration), under `sh -c`; `""`: the narrowest check detected for
+    /// the touched files. A command: an untrusted project may not set it.
+    AGENT_TREE_CHECK_COMMAND: "agentTree.checkCommand" Local [] Text("");
+    /// Seconds a node's check may run before it is killed and reported timed
+    /// out (`0` takes the default, 15 minutes).
+    AGENT_TREE_CHECK_TIMEOUT_SECS: "agentTree.checkTimeoutSecs" Local [persist] Nat(900);
+    WARNINGS_ANTHROPIC_EXTRA_USAGE: "warnings.anthropicExtraUsage" Local [persist, replicate] Bool(true);
+    /// `~`-relative allowed; unset is `<agentDir>/sessions`.
+    SESSION_DIR: "sessionDir" Local [] Text("");
+    REQUEST_TIMING: "requestTiming" Local [persist] Bool(false);
+    TRUSTED_PROJECTS: "trustedProjects" Global [] List;
+    GATEWAY_SIGNAL_ACCOUNT: "gateway.signal.account" Global [] Text("");
+    GATEWAY_SIGNAL_ALLOW: "gateway.signal.allow" Global [] List;
+    GATEWAY_SIGNAL_CLI_PATH: "gateway.signal.cliPath" Global [] Text("");
+    GATEWAY_SIGNAL_CWD: "gateway.signal.cwd" Global [] Text("");
+    GATEWAY_SIGNAL_MODEL: "gateway.signal.model" Global [] Text("");
+    /// `gateway.rootHeartbeat`: the heartbeat schedule of the gateway's root
+    /// session (a `/heartbeat` schedule); empty is off.
+    GATEWAY_ROOT_HEARTBEAT: "gateway.rootHeartbeat" Global [] Text("");
+    /// Where the session's kernel runs (S3); parsed by
+    /// `kernel::transport::KernelTransportSettings`. Routes code execution,
+    /// so an untrusted project may not set it and an agent never saves it.
+    KERNEL_TRANSPORT: "kernelTransport" Local [] Json;
+    /// The hosts an `ssh://` read may reach : new
+    /// outbound traffic, so a project may not set it and an agent never
+    /// saves it. Empty: every `ssh://` read is rejected.
+    SSH_HOSTS: "ssh.hosts" Global [] List;
 
-/// `retry.fallbackChains.<role>`: a list of selectors; `null`: unset (the
-/// role's built-in priority); `[]`: the primary only.
-const fn fallback_chain(id: &'static str) -> Decl {
-    Decl {
-        id,
-        ty: CvarType::Json,
-        scope: CvarScope::Local,
-        persist: true,
-        replicate: false,
-        init: Init::Null,
-    }
+    /// `modelRoles.<role>`: the primary model of an S9 role (`local/<id>` or
+    /// `provider/model`); `""`: unset (`eukhe_tiny::chain`). `modelRoles.all`:
+    /// the `provider/model` every role but speech and dictation uses when its
+    /// own setting is unset. A role's model: its own setting, else
+    /// `modelRoles.all`, else its default (`crate::models::roles`).
+    MODEL_ROLE_ALL: "modelRoles.all" Local [persist] Text("");
+    MODEL_ROLE_TINY: "modelRoles.tiny" Local [persist] Text("");
+    MODEL_ROLE_JUDGE: "modelRoles.judge" Local [persist] Text("");
+    MODEL_ROLE_TRANSLATE: "modelRoles.translate" Local [persist] Text("");
+    MODEL_ROLE_SPEECH: "modelRoles.speech" Local [persist] Text("");
+    MODEL_ROLE_DICTATION: "modelRoles.dictation" Local [persist] Text("");
+    /// `retry.fallbackChains.<role>`: a list of selectors; `null`: unset (the
+    /// role's built-in priority); `[]`: the primary only.
+    FALLBACK_CHAIN_TINY: "retry.fallbackChains.tiny" Local [persist] Json;
+    FALLBACK_CHAIN_JUDGE: "retry.fallbackChains.judge" Local [persist] Json;
+    FALLBACK_CHAIN_TRANSLATE: "retry.fallbackChains.translate" Local [persist] Json;
+    FALLBACK_CHAIN_SPEECH: "retry.fallbackChains.speech" Local [persist] Json;
+    FALLBACK_CHAIN_DICTATION: "retry.fallbackChains.dictation" Local [persist] Json;
+    /// The tiny-model worker's execution device; part of its launch tag.
+    PROVIDERS_TINY_MODEL_DEVICE: "providers.tinyModelDevice" Local [persist] Text("cpu");
+    /// The tiny-model weight precision override; `""`: the catalog's files.
+    PROVIDERS_TINY_MODEL_DTYPE: "providers.tinyModelDtype" Local [persist] Text("");
+    /// The ONNX Runtime library the worker loads (code): Global, never saved
+    /// by an agent; `""`: `ORT_DYLIB_PATH`, else the loader's search path.
+    PROVIDERS_TINY_RUNTIME_LIBRARY: "providers.tinyRuntimeLibrary" Global [] Text("");
+    /// Generated session titles (opt-out).
+    TITLES_GENERATE: "titles.generate" Local [persist] Bool(true);
+    /// The local text-to-speech voice.
+    TTS_LOCAL_VOICE: "tts.localVoice" Local [persist] Text("af_heart");
+    /// Dictation into the editor draft (the `dictation` role): off until the
+    /// user turns it on. Replicated: the TUI reads it at each dictation key.
+    STT_ENABLED: "stt.enabled" Local [persist, replicate] Bool(false);
+    /// The background download of a newer release at an interactive launch
+    /// (opt-out). Global: a project never decides what the binary fetches.
+    UPDATE_AUTO_DOWNLOAD: "update.autoDownload" Global [] Bool(true);
+    /// Desktop computer use (`computer_windows`, `computer_observe`,
+    /// `computer_act`), off by default. Global: a project never turns on
+    /// input to the user's desktop, and an agent never saves it.
+    COMPUTER_ENABLED: "computer.enabled" Global [] Bool(false);
+    /// The apps (by name, ignoring ASCII case) whose windows the computer
+    /// tools may read and act on. Empty: none.
+    COMPUTER_APPS: "computer.apps" Global [] List;
+    /// Whether a step the background route refuses reruns in the foreground.
+    /// The model never chooses it.
+    COMPUTER_TAKEOVER: "computer.takeover" Global [] Choice(TAKEOVER_POLICIES, "refuse");
+    /// The consequential actions (send, submit, buy, delete, accept terms) a
+    /// step may name and run. Empty: every one is refused.
+    COMPUTER_CONSEQUENTIAL: "computer.consequential" Global [] ChoiceList(CONSEQUENCES);
 }
-
-pub const FALLBACK_CHAIN_TINY: Decl = fallback_chain("retry.fallbackChains.tiny");
-pub const FALLBACK_CHAIN_JUDGE: Decl = fallback_chain("retry.fallbackChains.judge");
-pub const FALLBACK_CHAIN_TRANSLATE: Decl = fallback_chain("retry.fallbackChains.translate");
-pub const FALLBACK_CHAIN_SPEECH: Decl = fallback_chain("retry.fallbackChains.speech");
-pub const FALLBACK_CHAIN_DICTATION: Decl = fallback_chain("retry.fallbackChains.dictation");
-
-/// The tiny-model worker's execution device; part of its launch tag.
-pub const PROVIDERS_TINY_MODEL_DEVICE: Decl = Decl {
-    id: "providers.tinyModelDevice",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Text("cpu"),
-};
-
-/// The tiny-model weight precision override; `""`: the catalog's files.
-pub const PROVIDERS_TINY_MODEL_DTYPE: Decl = Decl {
-    id: "providers.tinyModelDtype",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-/// The ONNX Runtime library the worker loads (code): Global, never saved
-/// by an agent; `""`: `ORT_DYLIB_PATH`, else the loader's search path.
-pub const PROVIDERS_TINY_RUNTIME_LIBRARY: Decl = Decl {
-    id: "providers.tinyRuntimeLibrary",
-    ty: CvarType::Text,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Text(""),
-};
-
-/// Generated session titles (opt-out).
-pub const TITLES_GENERATE: Decl = Decl {
-    id: "titles.generate",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Bool(true),
-};
-
-/// The local text-to-speech voice.
-pub const TTS_LOCAL_VOICE: Decl = Decl {
-    id: "tts.localVoice",
-    ty: CvarType::Text,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: false,
-    init: Init::Text("af_heart"),
-};
-
-/// Dictation into the editor draft (the `dictation` role): off until the
-/// user turns it on. Replicated: the TUI reads it at each dictation key.
-pub const STT_ENABLED: Decl = Decl {
-    id: "stt.enabled",
-    ty: CvarType::Bool,
-    scope: CvarScope::Local,
-    persist: true,
-    replicate: true,
-    init: Init::Bool(false),
-};
-
-/// The background download of a newer release at an interactive launch
-/// (opt-out). Global: a project never decides what the binary fetches.
-pub const UPDATE_AUTO_DOWNLOAD: Decl = Decl {
-    id: "update.autoDownload",
-    ty: CvarType::Bool,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Bool(true),
-};
-
-/// Desktop computer use (`computer_windows`, `computer_observe`,
-/// `computer_act`), off by default. Global: a project never turns on
-/// input to the user's desktop, and an agent never saves it.
-pub const COMPUTER_ENABLED: Decl = Decl {
-    id: "computer.enabled",
-    ty: CvarType::Bool,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Bool(false),
-};
-
-/// The apps (by name, ignoring ASCII case) whose windows the computer
-/// tools may read and act on. Empty: none.
-pub const COMPUTER_APPS: Decl = Decl {
-    id: "computer.apps",
-    ty: CvarType::List,
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::EmptyList,
-};
-
-/// Whether a step the background route refuses reruns in the foreground.
-/// The model never chooses it.
-pub const COMPUTER_TAKEOVER: Decl = Decl {
-    id: "computer.takeover",
-    ty: CvarType::Choice(TAKEOVER_POLICIES),
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::Text("refuse"),
-};
-
-/// The consequential actions (send, submit, buy, delete, accept terms) a
-/// step may name and run. Empty: every one is refused.
-pub const COMPUTER_CONSEQUENTIAL: Decl = Decl {
-    id: "computer.consequential",
-    ty: CvarType::ChoiceList(CONSEQUENCES),
-    scope: CvarScope::Global,
-    persist: false,
-    replicate: false,
-    init: Init::EmptyList,
-};
 
 /// The settings eukhe edits as documents: each scope's `settings.json` is
 /// their one store (the package and resource commands, the MCP registry,
@@ -1483,154 +406,4 @@ pub const DOCUMENTS: &[&Decl] = &[
     &PROMPTS,
     &THEMES,
     &FACTORY_ENABLED,
-];
-
-pub const DECLS: &[Decl] = &[
-    ONBOARDING_SHOWN,
-    ONBOARDING_COMPLETED,
-    DEFAULT_PROVIDER,
-    DEFAULT_MODEL,
-    MODEL_BACKUPS,
-    SUBAGENT_DEFAULT_MODEL,
-    WORKER_MODEL,
-    SESSION_SHAPE,
-    RECENT_MODELS,
-    AUXILIARY_MODEL,
-    DEFAULT_THINKING_LEVEL,
-    DEFAULT_SERVICE_TIER,
-    RLM_MAX_DEPTH,
-    PROVIDER_MAX_IN_FLIGHT,
-    PROVIDER_MAX_QUEUED,
-    SUBAGENT_MAX_CONCURRENCY,
-    SUBAGENT_STALL_MS,
-    RLM_QUERY_MODEL,
-    RLM_QUERY_CONCURRENCY,
-    RLM_QUERY_BUDGET_BYTES,
-    TOOL_BLOCKING_BUDGET_MS,
-    MAX_TOOL_ROUNDS,
-    BUDGET_LIMITS,
-    BUDGET_PLAN_RESERVE,
-    BUDGET_PROFILE,
-    BUDGET_PRESETS,
-    IDLE_EVICTION_MINUTES,
-    SESSION_ARCHIVE_MAX_AGE_DAYS,
-    SESSION_ARCHIVE_MAX_SESSIONS,
-    UNDO_KEEP_DAYS,
-    TRANSPORT,
-    STEERING_MODE,
-    FOLLOW_UP_MODE,
-    THEME,
-    COMPACTION_ENABLED,
-    COMPACTION_RESERVE_TOKENS,
-    COMPACTION_KEEP_RECENT_TOKENS,
-    COMPACTION_AGENT_CALLABLE,
-    COMPACTION_PROVIDER_TOKEN_COUNT,
-    COMPACTION_MAX_REQUEST_MS,
-    MEMORY_CHAT,
-    MEMORY_MODEL,
-    MEMORY_THINKING,
-    MEMORY_SETTLE_TIMEOUT_MS,
-    AUTO_REFINE_ENABLED,
-    AUTO_REFINE_TURN_INTERVAL,
-    AUTO_REFINE_COMPACT,
-    AUTO_REFINE_COOLDOWN_MS,
-    FACTORY_ENABLED,
-    BRANCH_SUMMARY_RESERVE_TOKENS,
-    BRANCH_SUMMARY_SKIP_PROMPT,
-    RETRY_ENABLED,
-    RETRY_MAX_RETRIES,
-    RETRY_MAX_RESENDS,
-    RETRY_BASE_DELAY_MS,
-    RETRY_FAILOVER_ENABLED,
-    RETRY_FAILOVER_MAX_RETRIES,
-    RETRY_FAILOVER_BASE_DELAY_MS,
-    RETRY_FAILOVER_MAX_DELAY_MS,
-    RETRY_PROVIDER_TIMEOUT_MS,
-    RETRY_PROVIDER_MAX_RETRY_DELAY_MS,
-    RETRY_PROVIDER_STREAM_IDLE_TIMEOUT_MS,
-    RETRY_PROVIDER_STREAM_REPEAT_LIMIT,
-    RETRY_WAIT_PAUSE_UNTIL_RESET,
-    RETRY_WAIT_MAX_PAUSE_MS,
-    RETRY_WAIT_MAX_PARKS,
-    MODEL_STREAM_RETRIES,
-    PROVIDER_BACKUP_MODEL,
-    IMAGE_MODEL,
-    DIRECTORS_STACK_CAP,
-    DIRECTORS_MAX_STEPS,
-    DIRECTORS_STALL_STEPS,
-    SHELL_PATH,
-    QUIET_STARTUP,
-    SHELL_COMMAND_PREFIX,
-    NPM_COMMAND,
-    MCP_SERVERS,
-    MCP_CATALOG_SOURCES,
-    PACKAGES,
-    SKILLS,
-    PROMPTS,
-    THEMES,
-    ENABLE_SKILL_COMMANDS,
-    ENABLE_BUILTIN_SKILLS,
-    TERMINAL_SHOW_IMAGES,
-    TERMINAL_CLEAR_ON_SHRINK,
-    TERMINAL_SHOW_TERMINAL_PROGRESS,
-    TERMINAL_SHOW_SPEED,
-    PRIVACY_ANONYMIZE_REMOTE,
-    PRIVACY_TERMS,
-    TERMINAL_FULLSCREEN,
-    TERMINAL_PINNED_AGENTS,
-    TERMINAL_STUCK_AFTER_SECS,
-    TERMINAL_STREAM_PACE_MIN_CHARS,
-    TERMINAL_STREAM_PACE_LAG,
-    IMAGES_AUTO_RESIZE,
-    IMAGES_BLOCK_IMAGES,
-    ENABLED_MODELS,
-    ALLOWED_MODELS,
-    TREE_FILTER_MODE,
-    CHAT_DETAIL,
-    THINKING_BUDGET_MINIMAL,
-    THINKING_BUDGET_LOW,
-    THINKING_BUDGET_MEDIUM,
-    THINKING_BUDGET_HIGH,
-    EDITOR_PADDING_X,
-    AUTOCOMPLETE_MAX_VISIBLE,
-    SHOW_HARDWARE_CURSOR,
-    MARKDOWN_CODE_BLOCK_INDENT,
-    MARKDOWN_MERMAID,
-    WORKFLOW_SIZE,
-    AGENT_TREE_CHECK_COMMAND,
-    AGENT_TREE_CHECK_TIMEOUT_SECS,
-    WARNINGS_ANTHROPIC_EXTRA_USAGE,
-    SESSION_DIR,
-    REQUEST_TIMING,
-    TRUSTED_PROJECTS,
-    GATEWAY_SIGNAL_ACCOUNT,
-    GATEWAY_SIGNAL_ALLOW,
-    GATEWAY_SIGNAL_CLI_PATH,
-    GATEWAY_SIGNAL_CWD,
-    GATEWAY_SIGNAL_MODEL,
-    GATEWAY_ROOT_HEARTBEAT,
-    KERNEL_TRANSPORT,
-    SSH_HOSTS,
-    MODEL_ROLE_ALL,
-    MODEL_ROLE_TINY,
-    MODEL_ROLE_JUDGE,
-    MODEL_ROLE_TRANSLATE,
-    MODEL_ROLE_SPEECH,
-    MODEL_ROLE_DICTATION,
-    FALLBACK_CHAIN_TINY,
-    FALLBACK_CHAIN_JUDGE,
-    FALLBACK_CHAIN_TRANSLATE,
-    FALLBACK_CHAIN_SPEECH,
-    FALLBACK_CHAIN_DICTATION,
-    PROVIDERS_TINY_MODEL_DEVICE,
-    PROVIDERS_TINY_MODEL_DTYPE,
-    PROVIDERS_TINY_RUNTIME_LIBRARY,
-    TITLES_GENERATE,
-    TTS_LOCAL_VOICE,
-    STT_ENABLED,
-    UPDATE_AUTO_DOWNLOAD,
-    COMPUTER_ENABLED,
-    COMPUTER_APPS,
-    COMPUTER_TAKEOVER,
-    COMPUTER_CONSEQUENTIAL,
 ];
