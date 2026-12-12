@@ -3899,7 +3899,6 @@ import ./proof/call_lift/call_lift_entry_refuses.bend as PCallLiftCallLiftEntryR
 import ./proof/call_lift/call_lift_entry_short_example.bend as PCallLiftCallLiftEntryShortExample
 import ./proof/call_lift/base/string.bend as LCallLiftString
 import ./proof/call_lift/call_lift_refines_spec.bend as PCallLiftCallLiftRefinesSpec
-import ./proof/call_lift/base/model.bend as LCallLiftModel
 import ./proof/call_lift/base/refines.bend as LCallLiftRefines
 import ./proof/call_lift/base/lookup.bend as LCallLiftLookup
 import ./proof/call_lift/base/args.bend as LCallLiftArgs

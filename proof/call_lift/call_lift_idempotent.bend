@@ -1,10 +1,10 @@
 # eukhe: the proof of LAW call_lift_idempotent
 #
-# PROOF: both lifts are the proof model's (clm.refines, ./base/refines.bend); by cases on the family's current rev, whether the call is at it and whether its chain arrives: an unknown, current or stranded call is applied as stored, so its second lift answers as the first (the equations of each case rewrite it back); a lifted call is applied at the current rev, so its second lift is current by String.eq reflexivity (clm.str_refl).
+# PROOF: both lifts are the spec's (clm.refines, ./base/refines.bend); by cases on the family's current rev, whether the call is at it and whether its chain arrives: an unknown, current or stranded call is applied as stored, so its second lift answers as the first (the equations of each case rewrite it back); a lifted call is applied at the current rev, so its second lift is current by String.eq reflexivity (clm.str_refl).
 
 import Base
 import ../../bend/call_lift.bend as Cl
-import ./base/model.bend as Sp
+import ../../spec/harness/lift.bend as Sp
 import ../../laws/call_lift.bend as CallLift
 import ./base/string.bend as LCallLiftString
 import ./base/refines.bend as LCallLiftRefines

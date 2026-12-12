@@ -1,10 +1,10 @@
 # eukhe: the proof of LAW call_lift_preserves_unmapped
 #
-# PROOF: the lift is the proof model's (clm.refines, ./base/refines.bend); an unknown, current or stranded lift keeps every index and adds nothing; a lifted call starts from the stored arguments (kept indices upto(ks, 0n), nothing added, no receipt) and every op keeps the invariant (clm.pu.inv): a move renames in place (kept indices and added count unchanged), a clash and a rename add a receipt that is no fill, a fill appends one added argument (no kept index) and one filled receipt.
+# PROOF: the lift is the spec's (clm.refines, ./base/refines.bend); an unknown, current or stranded lift keeps every index and adds nothing; a lifted call starts from the stored arguments (kept indices upto(ks, 0n), nothing added, no receipt) and every op keeps the invariant (clm.pu.inv): a move renames in place (kept indices and added count unchanged), a clash and a rename add a receipt that is no fill, a fill appends one added argument (no kept index) and one filled receipt.
 
 import Base
 import ../../bend/call_lift.bend as Cl
-import ./base/model.bend as Sp
+import ../../spec/harness/lift.bend as Sp
 import ../../laws/call_lift.bend as CallLift
 import ./base/refines.bend as LCallLiftRefines
 
