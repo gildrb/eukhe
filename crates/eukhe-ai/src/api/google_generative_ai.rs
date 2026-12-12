@@ -8,8 +8,6 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::sync::Arc;
-
 use eukhe_types::pi_ai::{Model, ProviderHeaders, TranscriptContext};
 
 use super::google_shared::genai::{GoogleGenAi, GoogleGenAiOptions, HttpOptions};
@@ -25,12 +23,7 @@ use crate::utils::event_stream::AssistantMessageEventStream;
 /// The module's stream contract.
 #[must_use]
 pub fn streams() -> ProviderStreams {
-    ProviderStreams {
-        stream: Arc::new(stream),
-        stream_simple: Arc::new(stream_simple),
-        fetch_deferred: None,
-        cancel_deferred: None,
-    }
+    ProviderStreams::immediate(stream, stream_simple)
 }
 
 /// TS `stream`.

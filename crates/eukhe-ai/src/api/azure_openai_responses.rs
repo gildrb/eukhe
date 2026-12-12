@@ -6,7 +6,6 @@
 //! [`AzureEndpointOptions::from_extra`].
 
 use eukhe_types::pi_ai::Api;
-use std::sync::Arc;
 
 use serde_json::json;
 
@@ -318,10 +317,5 @@ pub fn stream_simple(
 /// The `azure-openai-responses` module: TS exports `stream` and `streamSimple`.
 #[must_use]
 pub fn streams() -> ProviderStreams {
-    ProviderStreams {
-        stream: Arc::new(stream),
-        stream_simple: Arc::new(stream_simple),
-        fetch_deferred: None,
-        cancel_deferred: None,
-    }
+    ProviderStreams::immediate(stream, stream_simple)
 }

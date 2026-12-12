@@ -859,10 +859,5 @@ pub(super) fn simple_options(
 /// The `openai-responses` module: TS exports `stream` and `streamSimple`.
 #[must_use]
 pub fn streams() -> ProviderStreams {
-    ProviderStreams {
-        stream: Arc::new(stream),
-        stream_simple: Arc::new(stream_simple),
-        fetch_deferred: None,
-        cancel_deferred: None,
-    }
+    ProviderStreams::immediate(stream, stream_simple)
 }

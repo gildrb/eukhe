@@ -13,7 +13,6 @@ mod transport;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use eukhe_types::pi_ai::{
     AssistantMessage, AssistantMessageEvent, CacheRetention, DoneReason, ErrorReason, JsonValue,
@@ -436,12 +435,7 @@ pub fn stream_simple(
 /// The `mistral-conversations` API module.
 #[must_use]
 pub fn streams() -> ProviderStreams {
-    ProviderStreams {
-        stream: Arc::new(stream),
-        stream_simple: Arc::new(stream_simple),
-        fetch_deferred: None,
-        cancel_deferred: None,
-    }
+    ProviderStreams::immediate(stream, stream_simple)
 }
 
 #[cfg(test)]

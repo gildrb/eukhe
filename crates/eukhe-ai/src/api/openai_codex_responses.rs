@@ -236,12 +236,7 @@ fn normalize_timeout_ms(value: Option<f64>) -> Result<Option<f64>, Thrown> {
 #[must_use]
 pub fn streams() -> ProviderStreams {
     register_session_cleanup();
-    ProviderStreams {
-        stream: Arc::new(stream),
-        stream_simple: Arc::new(stream_simple),
-        fetch_deferred: None,
-        cancel_deferred: None,
-    }
+    ProviderStreams::immediate(stream, stream_simple)
 }
 
 /// TS `stream`.

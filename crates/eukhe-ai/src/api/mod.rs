@@ -197,6 +197,28 @@ pub struct ProviderStreams {
     pub cancel_deferred: Option<CancelDeferredFn>,
 }
 
+impl ProviderStreams {
+    fn immediate(
+        stream: fn(
+            &Model,
+            &TranscriptContext,
+            ProviderStreamOptions,
+        ) -> AssistantMessageEventStream,
+        stream_simple: fn(
+            &Model,
+            &TranscriptContext,
+            SimpleStreamOptions,
+        ) -> AssistantMessageEventStream,
+    ) -> Self {
+        Self {
+            stream: Arc::new(stream),
+            stream_simple: Arc::new(stream_simple),
+            fetch_deferred: None,
+            cancel_deferred: None,
+        }
+    }
+}
+
 impl fmt::Debug for ProviderStreams {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

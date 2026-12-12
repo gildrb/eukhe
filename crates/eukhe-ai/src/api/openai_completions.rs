@@ -18,8 +18,6 @@ mod tags;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
-
 use eukhe_chord::context::AbortSignal;
 use futures::StreamExt;
 use serde::de::DeserializeOwned;
@@ -611,10 +609,5 @@ pub fn stream_simple(
 /// The `openai-completions` module: TS `{ stream, streamSimple }`.
 #[must_use]
 pub fn streams() -> ProviderStreams {
-    ProviderStreams {
-        stream: Arc::new(stream),
-        stream_simple: Arc::new(stream_simple),
-        fetch_deferred: None,
-        cancel_deferred: None,
-    }
+    ProviderStreams::immediate(stream, stream_simple)
 }

@@ -32,8 +32,6 @@ mod shape_codec;
 mod sigv4;
 mod smithy_schema;
 
-use std::sync::Arc;
-
 use eukhe_types::pi_ai::{
     AssistantMessage, AssistantMessageEvent, DiagnosticKind, DoneReason, ErrorReason, JsonObject,
     JsonValue, Model, StopReason, ThinkingBudgets, ThinkingLevel, ToolChoice, TranscriptContext,
@@ -862,12 +860,7 @@ pub fn stream_simple(
 /// The `bedrock-converse-stream` API module (TS `bedrockProviderModule`).
 #[must_use]
 pub fn streams() -> ProviderStreams {
-    ProviderStreams {
-        stream: Arc::new(stream),
-        stream_simple: Arc::new(stream_simple),
-        fetch_deferred: None,
-        cancel_deferred: None,
-    }
+    ProviderStreams::immediate(stream, stream_simple)
 }
 
 #[cfg(test)]
