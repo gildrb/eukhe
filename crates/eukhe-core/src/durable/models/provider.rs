@@ -83,7 +83,7 @@ use eukhe_bend::rules::retry::{Switch, Tried};
 
 use super::accounts::{AccountBook, AccountFailure, AccountStep};
 use super::backups;
-use super::failover::{failover_candidates, model_reference, next_switch, ProviderFailoverPolicy};
+use super::failover::{model_reference, next_switch, ProviderFailoverPolicy};
 use super::fallback::{self, Step};
 use super::image_route::{self, ImageRoute};
 use super::park::{
@@ -102,6 +102,7 @@ use crate::durable::compaction::auxiliary_model::show_notice_row;
 use crate::durable::entries::{CustomStateData, CUSTOM_STATE_ENTRY};
 use crate::durable::rlm::now_millis;
 use crate::durable::HostDeps;
+use crate::models::resolver::alternate_providers;
 use crate::settings::SettingsManager;
 
 /// The provider runtime's wire events the durable Harness does not emit
@@ -1382,7 +1383,7 @@ async fn failover_chain(
     let available = credentialed_models(inner, carried, primary).await;
     std::iter::once(primary.clone())
         .chain(
-            failover_candidates(primary, &available)
+            alternate_providers(primary, &available, |m| (m.provider.as_str(), &m.id))
                 .into_iter()
                 .filter(|candidate| allowlist_allows(settings, candidate)),
         )

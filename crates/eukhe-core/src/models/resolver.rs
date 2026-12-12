@@ -559,35 +559,28 @@ pub fn resolve_cli_model(
 /// B are C then A.
 #[must_use]
 pub fn failover_candidates(current: &Model, available: &[Model]) -> Vec<Model> {
-    // Same model id, other providers: first catalog entry wins per provider.
-    let mut candidates: Vec<&Model> = Vec::new();
-    for model in available
-        .iter()
-        .filter(|model| model.id == current.id && model.provider != current.provider)
-    {
-        if !candidates
-            .iter()
-            .any(|candidate| candidate.provider == model.provider)
-        {
+    alternate_providers(current, available, |m| (&m.provider, &m.id))
+}
+
+pub(crate) fn alternate_providers<M: Clone>(
+    current: &M,
+    available: &[M],
+    key: impl Fn(&M) -> (&str, &str),
+) -> Vec<M> {
+    let (provider, id) = key(current);
+    let mut candidates = Vec::new();
+    for model in available {
+        let (other, name) = key(model);
+        if name == id && other != provider && !candidates.iter().any(|&m| key(m).0 == other) {
             candidates.push(model);
         }
     }
-    // Rotate so the provider after `current` (by catalog position) leads:
-    // with catalog order A, B, C the candidates for B are C then A.
-    let current_position = available
-        .iter()
-        .position(|model| model.provider == current.provider);
-    if let Some(position) = current_position {
-        candidates.sort_by_key(|candidate| {
-            let candidate_position = available
-                .iter()
-                .position(|model| model.provider == candidate.provider)
-                .unwrap_or(usize::MAX);
-            if candidate_position > position {
-                candidate_position
-            } else {
-                candidate_position + available.len()
-            }
+    // Order by the provider's first appearance, not its first matching model.
+    let position = |p: &str| available.iter().position(|m| key(m).0 == p);
+    if let Some(start) = position(provider) {
+        candidates.sort_unstable_by_key(|m| {
+            let at = position(key(m).0);
+            (at <= Some(start), at)
         });
     }
     candidates.into_iter().cloned().collect()
@@ -911,36 +904,15 @@ mod tests {
         let mut catalog = catalog();
         catalog.push(model("zai", "z-ai/glm-5.3", "GLM via zai"));
         catalog.push(model("openrouter", "z-ai/glm-5.3", "GLM via openrouter"));
-        // The local-inference entry (provider at catalog position 2)
-        // fails over to the providers after it in catalog order
-        // (openrouter's provider first appears at position 3, zai at 4).
-        let current = model("local-inference", "z-ai/glm-5.3", "GLM");
-        let candidates = failover_candidates(&current, &catalog);
-        assert_eq!(
-            candidates
-                .iter()
-                .map(|model| model.provider.as_str())
-                .collect::<Vec<_>>(),
-            vec!["openrouter", "zai"]
-        );
-        // A later provider wraps to the front of the catalog.
-        let current = model("openrouter", "z-ai/glm-5.3", "GLM");
-        let candidates = failover_candidates(&current, &catalog);
-        assert_eq!(
-            candidates
-                .iter()
-                .map(|model| model.provider.as_str())
-                .collect::<Vec<_>>(),
-            vec!["zai", "local-inference"]
-        );
-        // No other provider serves the model: no candidates, no failover.
-        let current = model("anthropic", "claude-sonnet-4-5", "Sonnet");
-        assert_eq!(failover_candidates(&current, &catalog).len(), 0);
-        // The current provider itself is never a candidate, even when the
-        // catalog carries a second entry for it.
-        let current = model("zai", "z-ai/glm-5.3", "GLM");
-        let candidates = failover_candidates(&current, &catalog);
-        assert!(candidates.iter().all(|model| model.provider != "zai"));
+        catalog.push(model("zai", "z-ai/glm-5.3", "duplicate"));
+        // Provider order comes from its first catalog appearance, even
+        // when a different model introduced it. First matching entry wins.
+        let candidates = |index: usize| failover_candidates(&catalog[index], &catalog);
+        assert_eq!(candidates(2), [catalog[5].clone(), catalog[4].clone()]);
+        assert_eq!(candidates(5), [catalog[4].clone(), catalog[2].clone()]);
+        assert_eq!(candidates(4), [catalog[2].clone(), catalog[5].clone()]);
+        let only = model("anthropic", "claude-sonnet-4-5", "Sonnet");
+        assert_eq!(failover_candidates(&only, &catalog), Vec::<Model>::new());
     }
 
     #[test]
