@@ -3,7 +3,7 @@
 //! carry out the core's answers exactly once across a crash.
 
 use eukhe_durable::documents::{ConversationDoc, DocDefinition};
-use eukhe_durable::types::{LatestFork, TaskId};
+use eukhe_durable::types::{LatestFork, SubmissionId, TaskId};
 use eukhe_types::loop_mode::{LoopLimit, LoopState};
 use serde::{Deserialize, Serialize};
 
@@ -53,8 +53,11 @@ pub struct LoopDoc {
     /// the user sent it (an adopted prompt carries no loop marker).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adopted: Option<u64>,
-    /// When the loop was armed or paused: only a prompt the user sends
-    /// after it becomes the loop's prompt.
+    /// Greatest live or queued submission when the loop armed or paused.
+    /// Only a later admission can supply its prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_after: Option<SubmissionId>,
+    /// Older sessions recorded only a wall-clock boundary for this wait.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_since_ms: Option<u64>,
     /// A manual compaction cut the turn in flight: its abort is no failed

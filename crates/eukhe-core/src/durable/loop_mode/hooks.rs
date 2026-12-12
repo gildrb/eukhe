@@ -16,26 +16,20 @@ use std::sync::Arc;
 
 use eukhe_bend::rules::loop_mode::{step, LoopAct, LoopEvent, TurnOutcome};
 use eukhe_chord::context::Context;
-use eukhe_durable::entries::{UserData, USER_ENTRY};
 use eukhe_durable::harness::define::hook;
 use eukhe_durable::harness::types::{
     GenerationHooks, HookApi, HookRegistration, YieldContinuation,
 };
-use eukhe_durable::harness::{ConversationEntryQuery, GENERATION_TASK};
-use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::EntryData;
+use eukhe_durable::harness::GENERATION_TASK;
+use eukhe_durable::session::SessionResult;
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::loop_mode::LoopPhase;
-use eukhe_types::pi_ai::{AssistantMessage, Message, UserContent, UserContentBlock};
+use eukhe_types::pi_ai::{AssistantMessage, UserContent};
 use futures::FutureExt;
 
 use super::docs::LOOP_MODE_DOC;
 use super::drive::{core_error, decide, iteration_prompt, Facts, Input, LoopHost, Mode};
 use crate::durable::autonomous::read_doc;
-
-/// How many of the newest entries the adoption reads to find the prompt
-/// that started the turn.
-const RECENT_ENTRIES: usize = 32;
 
 /// The loop extension's hook registration on `pi.generation`.
 pub(crate) fn generation_hooks(host: &LoopHost) -> HookRegistration {
@@ -79,21 +73,6 @@ pub(crate) fn generation_hooks(host: &LoopHost) -> HookRegistration {
     )
 }
 
-/// The text of a user message: its text blocks, joined by a newline.
-fn user_text(content: &UserContent) -> String {
-    match content {
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block {
-                UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                UserContentBlock::Image(_) => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-    }
-}
-
 impl LoopHost {
     /// A loop that waits for its prompt adopts the newest prompt the user
     /// sent after it started waiting.
@@ -105,39 +84,16 @@ impl LoopHost {
         if !matches!(doc.state.phase, LoopPhase::Armed | LoopPhase::Paused) {
             return Ok(());
         }
-        let since = doc.waiting_since_ms.unwrap_or(0);
         let conversation = self.conversation(conversation_id, cx).await?;
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), RECENT_ENTRIES, None, cx)
-            .await?;
-        // Newest first: the newest user entry is the one this turn answers.
-        let Some(entry) = page
-            .items
-            .iter()
-            .find(|entry| entry.kind == USER_ENTRY.kind())
-        else {
-            return Ok(());
-        };
-        let origin = UserData::decode(entry.data.as_ref())
-            .map_err(|error| SessionError::error(format!("a user entry's origin: {error}")))?
-            .origin;
-        let Some(Message::User(user)) = entry.model.as_ref().and_then(|model| model.first()) else {
-            return Ok(());
-        };
-        if origin != InputOrigin::User || user.timestamp <= since {
-            return Ok(());
-        }
-        let text = user_text(&user.content);
-        if text.trim().is_empty() {
-            return Ok(());
-        }
         let facts = Facts {
             blocked: false,
             funded: true,
         };
         decide(
             &conversation,
-            Input::Prompt { text },
+            Input::Prompt {
+                task_id: api.task_id(),
+            },
             facts,
             Mode::Idle,
             true,

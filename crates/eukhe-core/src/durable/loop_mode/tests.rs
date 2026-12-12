@@ -117,13 +117,11 @@ fn project(dir: &Path) -> PathBuf {
     dir.join("project")
 }
 
-/// Open (or reopen) the session of `dir` on a fresh faux model answering
-/// `responses` in order.
-async fn open_in(
+fn lab_config(
     dir: &Path,
     storage: SessionStorage,
     responses: Vec<FauxResponseStep>,
-) -> (EukheSession, FauxScriptProvider) {
+) -> (SessionConfig, FauxScriptProvider) {
     let agent_dir = dir.join("agent");
     let cwd = project(dir);
     std::fs::create_dir_all(&agent_dir).expect("agent dir");
@@ -149,6 +147,17 @@ async fn open_in(
         provider: Some("faux".to_owned()),
         pattern: "faux-1".to_owned(),
     });
+    (config, provider)
+}
+
+/// Open (or reopen) the session of `dir` on a fresh faux model answering
+/// `responses` in order.
+async fn open_in(
+    dir: &Path,
+    storage: SessionStorage,
+    responses: Vec<FauxResponseStep>,
+) -> (EukheSession, FauxScriptProvider) {
+    let (config, provider) = lab_config(dir, storage, responses);
     let session = open_session(config, cx()).await.expect("the session opens");
     (session, provider)
 }
@@ -651,6 +660,9 @@ async fn an_armed_loop_repeats_the_next_prompt_of_the_user() {
         .submit(InputSubmissionDraft::new("polish it"), cx())
         .await
         .expect("submit");
+    let ended = lab
+        .until(|status| matches!(status.state.phase, LoopPhase::Ended { .. }))
+        .await;
     lab.idle().await;
     assert_eq!(
         lab.sent().await,
@@ -660,10 +672,63 @@ async fn an_armed_loop_repeats_the_next_prompt_of_the_user() {
         ]
     );
     assert_eq!(
-        lab.status().await.state.phase,
+        ended.state.phase,
         LoopPhase::Ended {
             end: LoopEnd::OutOfTurns
         }
+    );
+    lab.close().await;
+}
+
+/// L1, L2: an earlier run and its queued input are not the next prompt,
+/// even if they finish after arming. All input timestamps are identical
+/// and behind the loop clock.
+#[tokio::test]
+async fn an_armed_loop_uses_admission_order_not_the_clock() {
+    let (first, mut reached, release) = gated("one");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut config, provider) = lab_config(
+        dir.path(),
+        SessionStorage::Memory,
+        vec![
+            first,
+            answer("two"),
+            answer("no"),
+            answer("three"),
+            answer("four"),
+            answer("no"),
+        ],
+    );
+    config.now = Some(Arc::new(|| 1.0));
+    let lab = Lab {
+        dir,
+        session: open_session(config, cx()).await.expect("the session opens"),
+        provider,
+    };
+    let main = lab.session.main();
+    main.submit(InputSubmissionDraft::new("earlier"), cx())
+        .await
+        .expect("submit");
+    reached.wait_for(|reached| *reached).await.expect("running");
+    main.submit(InputSubmissionDraft::new("queued"), cx())
+        .await
+        .expect("queued");
+    lab.run("/loop 1").await;
+    release.send_replace(true);
+    lab.idle().await;
+    assert_eq!(lab.status().await.state.phase, LoopPhase::Armed);
+    main.submit(InputSubmissionDraft::new("next"), cx())
+        .await
+        .expect("submit");
+    lab.idle().await;
+    assert_eq!(
+        lab.sent().await,
+        vec![
+            ("earlier".to_owned(), None),
+            ("queued".to_owned(), None),
+            ("next".to_owned(), None),
+            ("next".to_owned(), Some(2)),
+        ]
     );
     lab.close().await;
 }

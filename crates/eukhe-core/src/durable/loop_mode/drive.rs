@@ -20,15 +20,17 @@ use eukhe_bend::rules::verify::Answer;
 use eukhe_chord::context::Context;
 use eukhe_durable::entries::{ASSISTANT_ENTRY, USER_ENTRY};
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};
-use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness, LIVE_DOC};
-use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{ConversationId, SubmissionStatus, TaskId};
+use eukhe_durable::harness::{
+    Conversation, ConversationEntryQuery, Harness, InboxItem, INBOX_DOC, LIVE_DOC,
+};
+use eukhe_durable::session::{SessionError, SessionResult, Tx};
+use eukhe_durable::types::{ConversationId, SubmissionId, SubmissionStatus, TaskId};
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::loop_mode::{
     LoopCondition, LoopEnd, LoopEvidence, LoopLimit, LoopPhase, LoopState,
 };
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Message, StopReason, UserContent,
+    AssistantContentBlock, AssistantMessage, Message, StopReason, UserContent, UserContentBlock,
 };
 use serde_json::json;
 
@@ -114,6 +116,21 @@ pub(crate) enum Mode {
     Idle,
 }
 
+/// The text of a user message: its text blocks, joined by a newline.
+fn user_text(content: &UserContent) -> String {
+    match content {
+        UserContent::Text(text) => text.clone(),
+        UserContent::Blocks(blocks) => blocks
+            .iter()
+            .filter_map(|block| match block {
+                UserContentBlock::Text(text) => Some(text.text.as_ref()),
+                UserContentBlock::Image(_) => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
 /// What happened, before the facts the commit adds (the clock, the
 /// iteration the state names).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,7 +143,7 @@ pub(crate) enum Input {
     Stop,
     Abort,
     Prompt {
-        text: String,
+        task_id: TaskId,
     },
     /// The turn in flight settled.
     TurnSettled(TurnOutcome),
@@ -137,6 +154,67 @@ pub(crate) enum Input {
     },
     /// Take up the pending work.
     TakeUp,
+}
+
+/// Capture the admission boundary in the commit that starts the wait. An
+/// input already queued may reach the transcript only after that commit.
+async fn waiting_after(
+    tx: &Tx,
+    conversation_id: ConversationId,
+) -> SessionResult<Option<SubmissionId>> {
+    let (_, live) = open_doc(tx, &LIVE_DOC, conversation_id).await?;
+    let (_, inbox) = open_doc(tx, &INBOX_DOC, conversation_id).await?;
+    Ok(live
+        .run
+        .into_iter()
+        .flat_map(|run| run.inputs)
+        .chain(inbox.items.last().map(InboxItem::id))
+        .max())
+}
+
+/// Read the input this generation answers, not a previous turn's prompt.
+/// Admission order distinguishes prompts even in the same millisecond.
+async fn prompt_to_adopt(
+    tx: &Tx,
+    conversation_id: ConversationId,
+    task_id: TaskId,
+    doc: &LoopDoc,
+) -> SessionResult<Option<String>> {
+    if !matches!(doc.state.phase, LoopPhase::Armed | LoopPhase::Paused) {
+        return Ok(None);
+    }
+    let (_, live) = open_doc(tx, &LIVE_DOC, conversation_id).await?;
+    let Some(run) = live.run.filter(|run| run.task_id == task_id) else {
+        return Ok(None);
+    };
+    let Some(&input) = run.inputs.last() else {
+        return Ok(None);
+    };
+    if doc.waiting_after.is_some_and(|last| input <= last) {
+        return Ok(None);
+    }
+    let Some(id) = tx
+        .submission(input)
+        .await?
+        .and_then(|row| row.state.entry())
+    else {
+        return Ok(None);
+    };
+    let Some(entry) = tx.typed_entry(&USER_ENTRY, id).await? else {
+        return Ok(None);
+    };
+    let Some(Message::User(user)) = entry.model.as_ref().and_then(|model| model.first()) else {
+        return Ok(None);
+    };
+    if entry.data().origin != InputOrigin::User
+        || doc
+            .waiting_since_ms
+            .is_some_and(|since| user.timestamp <= since)
+    {
+        return Ok(None);
+    }
+    let text = user_text(&user.content);
+    Ok((!text.trim().is_empty()).then_some(text))
 }
 
 /// The facts of one decision that Rust gathers outside the commit.
@@ -281,7 +359,14 @@ pub(crate) async fn decide(
                     }
                     Input::Stop => LoopEvent::Stop,
                     Input::Abort => LoopEvent::Abort,
-                    Input::Prompt { text } => LoopEvent::Prompt { text },
+                    Input::Prompt { task_id } => {
+                        let Some(text) =
+                            prompt_to_adopt(&tx, conversation_id, task_id, &before).await?
+                        else {
+                            return Ok((before, LoopAct::Rest));
+                        };
+                        LoopEvent::Prompt { text }
+                    }
                     Input::TurnSettled(outcome) => match before.state.phase {
                         LoopPhase::Turn => LoopEvent::Settled {
                             iteration: before.state.iteration,
@@ -329,7 +414,8 @@ pub(crate) async fn decide(
                 }
                 let waits = matches!(doc.state.phase, LoopPhase::Armed | LoopPhase::Paused);
                 if waits && doc.state.phase != before.state.phase {
-                    doc.waiting_since_ms = Some(now);
+                    doc.waiting_after = waiting_after(&tx, conversation_id).await?;
+                    doc.waiting_since_ms = None;
                 }
                 match &act {
                     LoopAct::Report(end) => {
@@ -353,6 +439,7 @@ pub(crate) async fn decide(
                     }
                     LoopAct::Adopt { iteration } => {
                         doc.adopted = Some(*iteration);
+                        doc.waiting_after = None;
                         doc.waiting_since_ms = None;
                     }
                     LoopAct::Rest
