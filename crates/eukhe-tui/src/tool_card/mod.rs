@@ -426,7 +426,7 @@ fn eligible_image_blocks(
 mod tests {
     use super::*;
 
-    fn theme() -> crate::theme::Theme {
+    pub(super) fn theme() -> crate::theme::Theme {
         use crate::theme::{ColorMode, Theme};
         Theme::builtin("forge", ColorMode::TrueColor)
     }
@@ -435,7 +435,13 @@ mod tests {
         line.iter().map(|s| s.content.as_str()).collect()
     }
 
-    fn tiny_png(width: u32, height: u32) -> String {
+    pub(super) fn flat(rows: &[Line]) -> Vec<String> {
+        rows.iter()
+            .map(|row| text_of(row).trim_end().to_owned())
+            .collect()
+    }
+
+    pub(super) fn tiny_png(width: u32, height: u32) -> String {
         use base64::Engine;
         let mut bytes = vec![0x89, b'P', b'N', b'G'];
         bytes.extend(vec![0u8; 12]); // length + IHDR tag

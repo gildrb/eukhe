@@ -81,13 +81,28 @@ fn summary_row<'a>(
     output: &str,
     diff: Option<&EditDiff<'_>>,
 ) -> SummaryRow<'a> {
-    let (argument, mut results) = call_summary(card.name.as_str(), &card.args);
+    let (mut argument, mut results) = call_summary(card.name.as_str(), &card.args);
     if let Some(diff) = diff {
         let (added, removed) = diff.counts();
         results = vec![(row_counts(added, removed), ThemeColor::Dim)];
     }
     let mut status = panel_status(card);
     if let Some(result) = &card.result {
+        if card.name.as_str() == "zoom"
+            && card.args["id"].is_u64()
+            && !result.is_error
+            && !output.is_empty()
+        {
+            let line = first_line(output);
+            let cue = line
+                .strip_prefix(&argument)
+                .and_then(|s| s.strip_prefix('|'))
+                .unwrap_or(line);
+            argument.push(' ');
+            argument.push_str(&crate::memory_block::one_line(
+                &cue[..cue.floor_char_boundary(160)],
+            ));
+        }
         if card.name != crate::tool_card::ToolName::Edit {
             if let Some(count) = line_count(output) {
                 results.push((count, ThemeColor::Dim));
@@ -116,6 +131,10 @@ fn call_summary(name: &str, args: &Value) -> (String, Vec<(String, ThemeColor)>)
     let path = string_arg(args, "path").unwrap_or_default();
     match name {
         "read" | "glob" => (path.to_string(), Vec::new()),
+        "zoom" if args["id"].is_u64() && args["n"].is_u64() => {
+            (format!("{}+{}", args["id"], args["n"]), Vec::new())
+        }
+        "date" if args["id"].is_u64() => (args["id"].to_string(), Vec::new()),
         "edit" => edit_summary(string_arg(args, "input").unwrap_or_default()),
         "write" => {
             let content = string_arg(args, "content").unwrap_or_default();
@@ -214,25 +233,9 @@ fn replaced_range_rows(line: &str) -> Option<usize> {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use super::super::tests::{flat, theme, tiny_png};
     use super::*;
-    use crate::theme::{ColorMode, Theme};
     use serde_json::json;
-
-    fn theme() -> Theme {
-        Theme::builtin("forge", ColorMode::TrueColor)
-    }
-
-    fn flat(rows: &[Line]) -> Vec<String> {
-        rows.iter()
-            .map(|row| {
-                row.iter()
-                    .map(|s| s.content.as_str())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect()
-    }
 
     fn done_card(name: &str, args: Value, output: &str) -> ToolCallCard {
         let start = Instant::now();
@@ -253,6 +256,10 @@ mod tests {
         }
     }
 
+    fn overview(card: &ToolCallCard) -> Vec<String> {
+        flat(&render(card, 0, Detail::Overview, &theme(), 120, true))
+    }
+
     fn image_card() -> ToolCallCard {
         let png = tiny_png(64, 32);
         ToolCallCard {
@@ -271,15 +278,6 @@ mod tests {
             result_partial: false,
             ..Default::default()
         }
-    }
-
-    fn tiny_png(width: u32, height: u32) -> String {
-        use base64::Engine;
-        let mut bytes = vec![0x89, b'P', b'N', b'G'];
-        bytes.extend(vec![0u8; 12]);
-        bytes.extend(width.to_be_bytes());
-        bytes.extend(height.to_be_bytes());
-        base64::engine::general_purpose::STANDARD.encode(bytes)
     }
 
     #[test]
@@ -310,25 +308,15 @@ mod tests {
             json!({ "input": input, "i": "Registering the wallpaper" }),
             "[src/media.ts#2F60]\n38:  \"ben-davis-site-tour\": {\n... 11 more lines",
         );
-        assert_eq!(
-            flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),
-            vec!["   ok edit  src/media.ts - +5 -3 - 3ms"]
-        );
+        assert_eq!(overview(&card), ["   ok edit  src/media.ts - +5 -3 - 3ms"]);
         let additions_only = done_card(
             "edit",
             json!({ "input": "[a.rs#1111]\nPUT >2:\n+x\n[b.rs#2222]\nPUT <1:\n+y" }),
             "ok",
         );
         assert_eq!(
-            flat(&render(
-                &additions_only,
-                0,
-                Detail::Overview,
-                &theme(),
-                120,
-                true
-            )),
-            vec!["   ok edit  a.rs ; b.rs - +2 - 3ms"]
+            overview(&additions_only),
+            ["   ok edit  a.rs ; b.rs - +2 - 3ms"]
         );
     }
 
@@ -423,49 +411,50 @@ mod tests {
 
     #[test]
     fn write_grep_glob_and_other_tools_summarize_their_arguments() {
-        let write = done_card(
+        let check = |name, args, output, expected: &str| {
+            assert_eq!(overview(&done_card(name, args, output)), [expected]);
+        };
+        check(
             "write",
-            json!({ "path": "notes.txt", "content": "one\ntwo\nthree\n" }),
+            json!({"path":"notes.txt","content":"one\ntwo\nthree\n"}),
             "wrote notes.txt",
+            "   ok write  notes.txt - 3 lines (14B) - 1 line - 3ms",
         );
-        assert_eq!(
-            flat(&render(&write, 0, Detail::Overview, &theme(), 120, true)),
-            vec!["   ok write  notes.txt - 3 lines (14B) - 1 line - 3ms"]
-        );
-        let grep = done_card(
+        check(
             "grep",
-            json!({ "pattern": "fn main", "path": "src", "i": "Finding main" }),
+            json!({"pattern":"fn main","path":"src","i":"Finding main"}),
             "[src/main.rs#1234]\n*1:fn main() {}",
+            "   ok grep  fn main in src - 2 lines - 3ms",
         );
-        assert_eq!(
-            flat(&render(&grep, 0, Detail::Overview, &theme(), 120, true)),
-            vec!["   ok grep  fn main in src - 2 lines - 3ms"]
+        check(
+            "glob",
+            json!({"path":"**/*.rs"}),
+            "a.rs\nb.rs",
+            "   ok glob  **/*.rs - 2 lines - 3ms",
         );
-        let glob = done_card("glob", json!({ "path": "**/*.rs" }), "a.rs\nb.rs");
-        assert_eq!(
-            flat(&render(&glob, 0, Detail::Overview, &theme(), 120, true)),
-            vec!["   ok glob  **/*.rs - 2 lines - 3ms"]
-        );
-        let other = done_card(
+        check(
             "web_search",
-            json!({ "i": "Searching the docs", "query": "ratatui wrap", "limit": 3 }),
+            json!({"i":"Searching the docs","query":"ratatui wrap","limit":3}),
             "result",
+            "   ok web_search  ratatui wrap - 1 line - 3ms",
         );
-        assert_eq!(
-            flat(&render(&other, 0, Detail::Overview, &theme(), 120, true)),
-            vec!["   ok web_search  ratatui wrap - 1 line - 3ms"]
+        check(
+            "memo",
+            json!({"i":"Noting the plan","count":2}),
+            "",
+            "   ok memo  Noting the plan - 3ms",
         );
-        let intent_only = done_card("memo", json!({ "i": "Noting the plan", "count": 2 }), "");
-        assert_eq!(
-            flat(&render(
-                &intent_only,
-                0,
-                Detail::Overview,
-                &theme(),
-                120,
-                true
-            )),
-            vec!["   ok memo  Noting the plan - 3ms"]
+        check(
+            "zoom",
+            json!({"id":0,"n":8}),
+            "0+4|Japan\n4+4|work",
+            "   ok zoom  0+8 0+4|Japan - 2 lines - 3ms",
+        );
+        check(
+            "zoom",
+            json!({"id":1,"n":1}),
+            "1+1|Beppu\nsecond line",
+            "   ok zoom  1+1 Beppu - 2 lines - 3ms",
         );
     }
 
@@ -500,14 +489,11 @@ mod tests {
             started_at: Some(Instant::now()),
             ..Default::default()
         };
-        assert_eq!(
-            flat(&render(&card, 0, Detail::Overview, &theme(), 120, true)),
-            vec!["   .  read  src/lib.rs"]
-        );
+        assert_eq!(overview(&card), ["   .  read  src/lib.rs"]);
         let settled = done_card("read", json!({ "path": "src/lib.rs" }), "one\ntwo");
         assert_eq!(
-            flat(&render(&settled, 0, Detail::Overview, &theme(), 120, true)),
-            vec!["   ok read  src/lib.rs - 2 lines - 3ms"]
+            overview(&settled),
+            ["   ok read  src/lib.rs - 2 lines - 3ms"]
         );
     }
 

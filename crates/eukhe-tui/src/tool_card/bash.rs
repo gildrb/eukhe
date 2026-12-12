@@ -235,13 +235,9 @@ fn truncation_warning(result: &ToolResultView) -> Option<String> {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use super::super::tests::{flat, theme};
     use super::*;
-    use crate::theme::{ColorMode, Theme};
     use serde_json::json;
-
-    fn theme() -> Theme {
-        Theme::builtin("forge", ColorMode::TrueColor)
-    }
 
     fn done_card(script: &str, output: &str, details: Value) -> ToolCallCard {
         let start = Instant::now();
@@ -264,18 +260,6 @@ mod tests {
 
     fn finished(status: i64) -> Value {
         json!({ "version": "bash@1", "steps": [], "end": { "kind": "finished", "status": status } })
-    }
-
-    fn flat(rows: &[Line]) -> Vec<String> {
-        rows.iter()
-            .map(|row| {
-                row.iter()
-                    .map(|s| s.content.as_str())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect()
     }
 
     #[test]
