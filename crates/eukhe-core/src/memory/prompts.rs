@@ -39,8 +39,7 @@ verbatim, ending with the user's new message.";
 /// How to read the view (§5 "# The view"), without its tools.
 const VIEW_DOC: &str = r#"# The view
 
-Eukhe's memory: the whole chat between Eukhe and the user, oldest first, inside
-<chat> tags, as one-line summaries:
+<chat> lists the whole chat oldest first, one summary per line:
 
   id+n|text   the n messages from id on, summarized (newlines as spaces)
 
@@ -52,12 +51,9 @@ Each message has a kind:
 - work: an agent's report, starting "[Name]"
 - note: memories from before this chat
 
-The summaries form a binary tree: each message is compressed into a line (a
-short message is its own line), then adjacent lines are merged in pairs, again
-and again. So recent lines cover one message each, and older lines cover more.
-When summaries lag, a range may show excerpts from its halves separated by
-" … ". Zoom to see what the excerpts omit. A text too long for one message is
-split over several in a row."#;
+Recent lines cover one message. Older lines merge adjacent pairs recursively.
+Short messages fit verbatim; long texts may span several messages. While a
+merge is pending, " … " separates excerpts from both halves. Zoom for details."#;
 
 /// The view's tools (§5 "# The view"): turns and subagents call them, a
 /// compaction calls none.
