@@ -591,164 +591,20 @@ def ot.run(es: List<&2, S.Ev>, +w: S.World, +p: O.Policy, h: {ot.inv(w) == True{
     case +e <> rest:
       ot.run(rest, Once.wd_step(w, e, p), p, LA.ob.mp(ot.inv(w), ot.inv(Once.wd_step(w, e, p)), h, ot.stepw(w, e, p)))
 
-def ot.out(live: Bool, hit: Bool, l: O.Life, x: Nat, k: Nat, n: Nat, d: Nat) -> {Bool.or(Bool.not(ot.inv(S.Wd{l, live, hit, n, k, d, x})), Nat.is_eq(S.late(S.Wd{l, live, hit, n, k, d, x}), 0n)) == True{} : Bool}:
-  match live:
-    case True{}:
-      match hit:
-        case True{}:
-          match l:
-            case O.Absent{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Pending{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Running{again}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Ran{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Unsure{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Void{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-        case False{}:
-          match l:
-            case O.Absent{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Pending{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Running{again}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Ran{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Unsure{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Void{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-    case False{}:
-      match hit:
-        case True{}:
-          match l:
-            case O.Absent{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Pending{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Running{again}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Ran{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Unsure{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Void{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-        case False{}:
-          match l:
-            case O.Absent{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Pending{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Running{again}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Ran{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Unsure{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
-            case O.Void{}:
-              match x:
-                case 0n:
-                  {==}
-                case 1n+qx:
-                  {==}
+def ot.out(live: Bool, hit: Bool, l: O.Life, +x: Nat, k: Nat, n: Nat, d: Nat) -> {Bool.or(Bool.not(ot.inv(S.Wd{l, live, hit, n, k, d, x})), Nat.is_eq(S.late(S.Wd{l, live, hit, n, k, d, x}), 0n)) == True{} : Bool}:
+  match l:
+    case O.Absent{}:
+      LA.ob.self(Nat.is_eq(x, 0n))
+    case O.Pending{}:
+      LA.ob.self(Nat.is_eq(x, 0n))
+    case O.Running{again}:
+      LA.ob.self(Nat.is_eq(x, 0n))
+    case O.Ran{}:
+      LA.ob.under(Bool.not(live), Nat.is_eq(x, 0n), Nat.is_eq(x, 0n), LA.ob.self(Nat.is_eq(x, 0n)))
+    case O.Unsure{}:
+      LA.ob.under(Bool.not(live), Nat.is_eq(x, 0n), Nat.is_eq(x, 0n), LA.ob.self(Nat.is_eq(x, 0n)))
+    case O.Void{}:
+      LA.ob.under(Bool.not(live), Nat.is_eq(x, 0n), Nat.is_eq(x, 0n), LA.ob.self(Nat.is_eq(x, 0n)))
 
 def ot.outw(w: S.World) -> {Bool.or(Bool.not(ot.inv(w)), Nat.is_eq(S.late(w), 0n)) == True{} : Bool}:
   match w:
