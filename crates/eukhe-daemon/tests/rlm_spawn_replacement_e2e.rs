@@ -63,6 +63,9 @@ use serde_json::{json, Value};
 
 #[path = "support/daemon.rs"]
 mod daemon;
+#[path = "support/storage.rs"]
+mod storage;
+use storage::storage_text;
 #[path = "support/process.rs"]
 mod process;
 use daemon::supervisor_command;
@@ -208,27 +211,6 @@ fn child_session_storage(agent_dir: &Path, child_id: &str) -> PathBuf {
                 .find(|path| path.join("main.jsonl").is_file())
         },
     )
-}
-
-/// A durable session's stored text: every file of its storage directory
-/// (the store's commit log and its document/entry sidecars), concatenated.
-fn storage_text(dir: &Path) -> String {
-    let mut text = String::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(next) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&next) else {
-            continue;
-        };
-        for entry in entries.filter_map(std::result::Result::ok) {
-            let path = entry.path();
-            if path.is_dir() {
-                pending.push(path);
-            } else if let Ok(content) = std::fs::read_to_string(&path) {
-                text.push_str(&content);
-            }
-        }
-    }
-    text
 }
 
 /// One resident child's transcript (`get_messages`) as JSON text, `None`

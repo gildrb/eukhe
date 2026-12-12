@@ -38,6 +38,9 @@ use eukhe_daemon::supervisor_link::SupervisorLink;
 
 #[path = "support/daemon.rs"]
 mod daemon;
+#[path = "support/storage.rs"]
+mod storage;
+use storage::storage_text;
 #[path = "support/process.rs"]
 mod process;
 #[path = "support/process_table.rs"]
@@ -476,27 +479,6 @@ async fn a_settled_child_passivates_stays_listable_and_revives_by_agent_message(
         delivered.contains("[agent-message from parent:"),
         "the woken child reads the message as its parent's: {delivered}"
     );
-}
-
-/// A durable session's stored text: every file of its storage directory
-/// (the store's commit log and its document/entry sidecars), concatenated.
-fn storage_text(dir: &Path) -> String {
-    let mut text = String::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(next) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&next) else {
-            continue;
-        };
-        for entry in entries.filter_map(std::result::Result::ok) {
-            let path = entry.path();
-            if path.is_dir() {
-                pending.push(path);
-            } else if let Ok(content) = std::fs::read_to_string(&path) {
-                text.push_str(&content);
-            }
-        }
-    }
-    text
 }
 
 /// The root active ids of the persisted worker descriptors (the
