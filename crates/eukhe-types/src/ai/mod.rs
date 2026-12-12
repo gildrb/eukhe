@@ -24,45 +24,7 @@ pub type Provider = String;
 // Thinking levels
 // ---------------------------------------------------------------------------
 
-/// Reasoning effort levels plus the explicit `off` value used by agent state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ModelThinkingLevel {
-    Off,
-    Minimal,
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl ModelThinkingLevel {
-    /// The wire name shared by the `thinkingLevelMap` keys, the CLI
-    /// `--thinking` values, and the daemon `create` config (`"off"`,
-    /// `"minimal"`, ...).
-    #[must_use]
-    pub fn wire_name(self) -> &'static str {
-        match self {
-            ModelThinkingLevel::Off => "off",
-            ModelThinkingLevel::Minimal => "minimal",
-            ModelThinkingLevel::Low => "low",
-            ModelThinkingLevel::Medium => "medium",
-            ModelThinkingLevel::High => "high",
-            ModelThinkingLevel::Xhigh => "xhigh",
-            ModelThinkingLevel::Max => "max",
-        }
-    }
-
-    /// Parse a level from its wire name ([`Self::wire_name`]); `None` for a
-    /// name outside the vocabulary. This reads the vocabulary only: which
-    /// levels a model supports comes from the eukhe-ai quirks rulebook.
-    #[must_use]
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name))
-            .ok()
-    }
-}
+pub use crate::pi_ai::ModelThinkingLevel;
 
 /// Maps Eukhe thinking levels to provider/model-specific values.
 /// `None` values mark a level as unsupported.
@@ -570,12 +532,8 @@ pub struct ModelCost {
     pub cache_write: JsNumber,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ModelInput {
-    Text,
-    Image,
-}
+pub use crate::pi_ai::Modality as ModelInput;
+
 // The compatibility settings family (the OpenAI-completions compat block,
 // the three format enums, the OpenAI-responses and Anthropic compat
 // blocks, and ModelCompat/CompatKind) lives in the child module; every

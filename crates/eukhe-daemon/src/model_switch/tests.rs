@@ -331,7 +331,7 @@ async fn set_thinking_level_switches_clamps_and_persists() {
     let settings = SettingsManager::create(dir.path(), dir.path().join("agent"));
     assert!(matches!(
         settings.get_default_thinking_level(),
-        Some(ThinkingLevelSetting::High)
+        Some(ModelThinkingLevel::High)
     ));
 
     let response = worker
@@ -370,10 +370,10 @@ async fn set_thinking_level_with_the_users_files_saves_the_default() {
         (
             settings.get_default_thinking_level(),
             settings
-                .set_default_thinking_level(ThinkingLevelSetting::Max)
+                .set_default_thinking_level(ModelThinkingLevel::Max)
                 .expect("save"),
         ),
-        (Some(ThinkingLevelSetting::Low), Persisted::Applies)
+        (Some(ModelThinkingLevel::Low), Persisted::Applies)
     );
 }
 

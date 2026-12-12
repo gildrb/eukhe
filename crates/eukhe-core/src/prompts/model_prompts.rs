@@ -102,12 +102,7 @@ fn parse_layer(toml_text: &str, source: &str) -> (Vec<ParsedRule>, Vec<String>) 
 /// Strips a trailing `:<level>` only when it parses as a thinking level, mirroring the model
 /// parser.
 fn selector_segments(selector: &str) -> Vec<&str> {
-    let selector = match selector.rsplit_once(':') {
-        Some((prefix, suffix)) if crate::models::resolver::is_valid_thinking_level(suffix) => {
-            prefix
-        }
-        _ => selector,
-    };
+    let (selector, _) = crate::models::resolver::split_thinking_level(selector);
     selector.split('/').collect()
 }
 

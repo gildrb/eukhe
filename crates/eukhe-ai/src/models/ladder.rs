@@ -28,53 +28,13 @@ use eukhe_bend::Entry;
 
 use crate::quirks::{Quirks, Rulebook};
 
-/// The levels in ladder order: the vocabulary, weakest first. A level's
-/// index here is its rung.
-const LEVELS: [ModelThinkingLevel; 7] = [
-    ModelThinkingLevel::Off,
-    ModelThinkingLevel::Minimal,
-    ModelThinkingLevel::Low,
-    ModelThinkingLevel::Medium,
-    ModelThinkingLevel::High,
-    ModelThinkingLevel::Xhigh,
-    ModelThinkingLevel::Max,
-];
+/// The Bend wire has seven rungs, in `ModelThinkingLevel` declaration order.
+const RUNGS: u32 = 7;
+const _: () = assert!(ModelThinkingLevel::ALL.len() == RUNGS as usize);
 
-/// [`LEVELS`] in the registry's level type.
-const REGISTRY_LEVELS: [eukhe_types::ai::ModelThinkingLevel; 7] = [
-    eukhe_types::ai::ModelThinkingLevel::Off,
-    eukhe_types::ai::ModelThinkingLevel::Minimal,
-    eukhe_types::ai::ModelThinkingLevel::Low,
-    eukhe_types::ai::ModelThinkingLevel::Medium,
-    eukhe_types::ai::ModelThinkingLevel::High,
-    eukhe_types::ai::ModelThinkingLevel::Xhigh,
-    eukhe_types::ai::ModelThinkingLevel::Max,
-];
-
-/// The rung of `level` in [`LEVELS`].
+/// A level's rung is its index in [`ModelThinkingLevel::ALL`].
 const fn rung(level: ModelThinkingLevel) -> usize {
-    match level {
-        ModelThinkingLevel::Off => 0,
-        ModelThinkingLevel::Minimal => 1,
-        ModelThinkingLevel::Low => 2,
-        ModelThinkingLevel::Medium => 3,
-        ModelThinkingLevel::High => 4,
-        ModelThinkingLevel::Xhigh => 5,
-        ModelThinkingLevel::Max => 6,
-    }
-}
-
-/// The rung of a registry `level` in [`REGISTRY_LEVELS`].
-const fn registry_rung(level: eukhe_types::ai::ModelThinkingLevel) -> usize {
-    match level {
-        eukhe_types::ai::ModelThinkingLevel::Off => 0,
-        eukhe_types::ai::ModelThinkingLevel::Minimal => 1,
-        eukhe_types::ai::ModelThinkingLevel::Low => 2,
-        eukhe_types::ai::ModelThinkingLevel::Medium => 3,
-        eukhe_types::ai::ModelThinkingLevel::High => 4,
-        eukhe_types::ai::ModelThinkingLevel::Xhigh => 5,
-        eukhe_types::ai::ModelThinkingLevel::Max => 6,
-    }
+    level as usize
 }
 
 /// The entry of one level in a ladder map (model `Ef.Ent`).
@@ -89,15 +49,6 @@ enum MapEntry {
 }
 
 impl MapEntry {
-    /// The entry of a map lookup: `None` no entry, `Some(None)` `null`.
-    const fn of<T>(entry: Option<&Option<T>>) -> Self {
-        match entry {
-            None => Self::Missing,
-            Some(None) => Self::Null,
-            Some(Some(_)) => Self::Wire,
-        }
-    }
-
     /// The entry's tag on the wire (`bend/ffi_effort.bend`).
     const fn tag(self) -> u32 {
         match self {
@@ -107,6 +58,8 @@ impl MapEntry {
         }
     }
 }
+
+type Entries = [MapEntry; RUNGS as usize];
 
 /// Whether a model reasons (model `If.lad.reasons`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,26 +74,25 @@ enum Reasons {
 /// Everything the ladder rule reads of a model (model `If.lad.model`):
 /// whether it reasons, its explicit map and the rulebook's ladder for it
 /// (each entry projected to [`MapEntry`]), and the rulebook's default
-/// ladders as rungs.
+/// ladders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LadderFacts {
     reasons: Reasons,
-    explicit: Option<[MapEntry; 7]>,
-    rule: Option<[MapEntry; 7]>,
-    defaults_reasoning: Vec<usize>,
-    defaults_plain: Vec<usize>,
+    explicit: Option<Entries>,
+    rule: Option<Entries>,
+    defaults_reasoning: &'static [ModelThinkingLevel],
+    defaults_plain: &'static [ModelThinkingLevel],
 }
 
 impl LadderFacts {
-    fn new(reasons: Reasons, explicit: Option<[MapEntry; 7]>, rule: Option<[MapEntry; 7]>) -> Self {
+    fn new(reasons: Reasons, explicit: Option<Entries>, rule: Option<Entries>) -> Self {
         let defaults = Rulebook::shipped().thinking_defaults();
-        let rungs = |levels: &[ModelThinkingLevel]| levels.iter().copied().map(rung).collect();
         Self {
             reasons,
             explicit,
             rule,
-            defaults_reasoning: rungs(&defaults.reasoning),
-            defaults_plain: rungs(&defaults.plain),
+            defaults_reasoning: &defaults.reasoning,
+            defaults_plain: &defaults.plain,
         }
     }
 
@@ -164,10 +116,10 @@ impl LadderFacts {
                 }
             }
         }
-        for rungs in [&self.defaults_reasoning, &self.defaults_plain] {
-            writer.count(rungs.len());
-            for rung in rungs {
-                writer.count(*rung);
+        for levels in [self.defaults_reasoning, self.defaults_plain] {
+            writer.count(levels.len());
+            for &level in levels {
+                writer.count(rung(level));
             }
         }
     }
@@ -196,8 +148,9 @@ fn ladder_call<T>(
 }
 
 /// A rung on the wire.
-fn read_rung(reader: &mut Reader<'_>) -> Result<usize, WireError> {
-    reader.tag_of(7, "a ladder level").map(|tag| tag as usize)
+fn read_level(reader: &mut Reader<'_>) -> Result<ModelThinkingLevel, WireError> {
+    let tag = reader.tag_of(RUNGS, "a ladder level")?;
+    Ok(ModelThinkingLevel::ALL[tag as usize])
 }
 
 /// The rungs a model offers, in ladder order (the module docs, rule 2;
@@ -205,48 +158,52 @@ fn read_rung(reader: &mut Reader<'_>) -> Result<usize, WireError> {
 /// `laws/infer.bend` `quirk_ladder_explicit_decides`, `quirk_ladder_rule_decides`,
 /// `quirk_ladder_default_decides`, `quirk_ladder_flag_reasons`,
 /// `quirk_ladder_map_reasons`, `quirk_ladder_reasons_only_so`).
-fn offered(facts: &LadderFacts) -> Vec<usize> {
+fn offered(facts: &LadderFacts) -> Vec<ModelThinkingLevel> {
     ladder_call(
         0,
         facts,
         |_| {},
-        |reader| (0..reader.count()?).map(|_| read_rung(reader)).collect(),
+        |reader| (0..reader.count()?).map(|_| read_level(reader)).collect(),
     )
 }
 
-/// The offered rung `rung` clamps to: `rung` itself, else the lowest
+/// The offered rung `level` clamps to: `level` itself, else the lowest
 /// offered rung up the ladder from it, else the highest one down; rung 0
 /// (`off`) when the model offers none (`laws/effort/depth.bend` S10
 /// `effort_clamp_up_first`, `effort_clamp_none`).
-fn clamp(facts: &LadderFacts, rung: usize) -> usize {
+fn clamp(facts: &LadderFacts, level: ModelThinkingLevel) -> ModelThinkingLevel {
     ladder_call(
         1,
         facts,
         |writer| {
-            writer.count(rung);
+            writer.count(rung(level));
         },
-        read_rung,
+        read_level,
     )
 }
 
 /// The rung one cycle step moves to (TS `cycleThinkingLevel`): from the
-/// clamp of `rung`, the next offered rung `Forward` or the previous one
+/// clamp of `level`, the next offered rung `Forward` or the previous one
 /// `Backward`, wrapping at the ends; `None` when fewer than two rungs are
 /// offered (`laws/effort/depth.bend` S10 `effort_cycle_moves`,
 /// `effort_cycle_from_clamp`, `effort_cycle_next`, `effort_cycle_prev`).
-fn cycle(facts: &LadderFacts, rung: usize, direction: CycleDirection) -> Option<usize> {
+fn cycle(
+    facts: &LadderFacts,
+    level: ModelThinkingLevel,
+    direction: CycleDirection,
+) -> Option<ModelThinkingLevel> {
     ladder_call(
         2,
         facts,
         |writer| {
-            writer.count(rung).tag(match direction {
+            writer.count(rung(level)).tag(match direction {
                 CycleDirection::Forward => 0,
                 CycleDirection::Backward => 1,
             });
         },
         |reader| {
             if reader.maybe()? {
-                read_rung(reader).map(Some)
+                read_level(reader).map(Some)
             } else {
                 Ok(None)
             }
@@ -268,9 +225,18 @@ fn rule_ladder<'a>(
     }
 }
 
-/// The entries of a pi-ai ladder map, by rung.
-fn entries(map: &ThinkingLevelMap) -> [MapEntry; 7] {
-    LEVELS.map(|level| MapEntry::of(map.get(&level)))
+/// Project either ordered map into ladder order, keeping null distinct from missing.
+fn entries<'a>(
+    map: impl IntoIterator<Item = (&'a ModelThinkingLevel, &'a Option<String>)>,
+) -> Entries {
+    let mut entries = [MapEntry::Missing; RUNGS as usize];
+    for (&level, value) in map {
+        entries[rung(level)] = match value {
+            None => MapEntry::Null,
+            Some(_) => MapEntry::Wire,
+        };
+    }
+    entries
 }
 
 /// The chosen ladder that the requests of `model` use (the module docs,
@@ -300,10 +266,7 @@ fn facts(model: &Model) -> LadderFacts {
 fn registry_facts(model: &eukhe_types::ai::Model) -> LadderFacts {
     LadderFacts::new(
         Reasons::ByFlagOrMap(model.reasoning),
-        model
-            .thinking_level_map
-            .as_ref()
-            .map(|map| REGISTRY_LEVELS.map(|level| MapEntry::of(map.get(&level)))),
+        model.thinking_level_map.as_ref().map(entries),
         rule_ladder(model, &model.provider, model.reasoning).map(entries),
     )
 }
@@ -313,9 +276,6 @@ fn registry_facts(model: &eukhe_types::ai::Model) -> LadderFacts {
 #[must_use]
 pub fn get_supported_thinking_levels(model: &Model) -> Vec<ModelThinkingLevel> {
     offered(&facts(model))
-        .into_iter()
-        .map(|rung| LEVELS[rung])
-        .collect()
 }
 
 /// The offered level closest to `level`: the requested one, else the next
@@ -323,7 +283,7 @@ pub fn get_supported_thinking_levels(model: &Model) -> Vec<ModelThinkingLevel> {
 /// offers none.
 #[must_use]
 pub fn clamp_thinking_level(model: &Model, level: ModelThinkingLevel) -> ModelThinkingLevel {
-    LEVELS[clamp(&facts(model), rung(level))]
+    clamp(&facts(model), level)
 }
 
 /// The level one cycle step moves to (TS `cycleThinkingLevel`): from the
@@ -337,32 +297,27 @@ pub fn cycle_thinking_level(
     current: ModelThinkingLevel,
     direction: CycleDirection,
 ) -> Option<ModelThinkingLevel> {
-    cycle(&facts(model), rung(current), direction).map(|rung| LEVELS[rung])
+    cycle(&facts(model), current, direction)
 }
 
 /// The thinking levels a registry model (`eukhe_types::ai::Model`)
 /// offers, in ladder order: the rule of [`get_supported_thinking_levels`].
 #[must_use]
-pub fn registry_thinking_levels(
-    model: &eukhe_types::ai::Model,
-) -> Vec<eukhe_types::ai::ModelThinkingLevel> {
+pub fn registry_thinking_levels(model: &eukhe_types::ai::Model) -> Vec<ModelThinkingLevel> {
     offered(&registry_facts(model))
-        .into_iter()
-        .map(|rung| REGISTRY_LEVELS[rung])
-        .collect()
 }
 
 /// [`clamp_thinking_level`] over a registry model.
 #[must_use]
 pub fn registry_clamp_thinking_level(
     model: &eukhe_types::ai::Model,
-    level: eukhe_types::ai::ModelThinkingLevel,
-) -> eukhe_types::ai::ModelThinkingLevel {
-    REGISTRY_LEVELS[clamp(&registry_facts(model), registry_rung(level))]
+    level: ModelThinkingLevel,
+) -> ModelThinkingLevel {
+    clamp(&registry_facts(model), level)
 }
 
 /// The quirks rulebook's thinking ladder of a registry model (the rule of
-/// its host, model id or family), in the registry's level type. Unlike
+/// its host, model id or family), in catalog key order. Unlike
 /// the chosen ladder (the module docs, rule 1), it does not look at the
 /// provider or the reasoning flag: the caller decides where it applies.
 /// `None`: no rule gives a ladder.
@@ -373,7 +328,7 @@ pub fn registry_rule_ladder(
     Quirks::of(model).thinking_ladder().map(|ladder| {
         ladder
             .iter()
-            .map(|(level, value)| (REGISTRY_LEVELS[rung(*level)], value.clone()))
+            .map(|(&level, value)| (level, value.clone()))
             .collect()
     })
 }
@@ -447,7 +402,7 @@ mod tests {
     /// reason even with the flag off (#2858).
     #[test]
     fn a_registry_model_offers_the_same_ladder() {
-        use eukhe_types::ai::ModelThinkingLevel::{High, Low, Medium, Minimal, Off, Xhigh};
+        use ModelThinkingLevel::{High, Low, Medium, Minimal, Off, Xhigh};
         let registry = |provider: &str, id: &str, reasoning: bool, map: Option<Value>| {
             serde_json::from_value::<eukhe_types::ai::Model>(json_model(
                 provider, id, reasoning, map,

@@ -101,7 +101,7 @@ pub use session_commands::{
     SessionCommandOutcome,
 };
 pub use settings::{
-    carried_thinking_level, default_thinking_level, harness_settings, thinking_level, EukheSettings,
+    carried_thinking_level, default_thinking_level, harness_settings, EukheSettings,
 };
 pub use staging::{sweep_stale_staging_dirs, StagingSweep};
 pub use state_tree::{LiveStateTree, TreeCursor};

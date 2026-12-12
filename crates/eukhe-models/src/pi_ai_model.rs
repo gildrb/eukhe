@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use eukhe_types::ai::{ModelCompat, ModelCost, ModelInput, ModelThinkingLevel, ThinkingLevelMap};
+use eukhe_types::ai::{ModelCompat, ModelCost};
 use eukhe_types::pi_ai;
 
 use crate::Model;
@@ -51,12 +51,12 @@ pub fn registry_model(model: &pi_ai::Model) -> Result<Model, ConversionError> {
         provider: model.provider.as_str().to_owned(),
         base_url: model.base_url.clone(),
         reasoning: model.reasoning,
-        thinking_level_map: model.thinking_level_map.as_ref().map(thinking_level_map),
-        input: model
-            .input
-            .iter()
-            .map(|modality| model_input(*modality))
-            .collect(),
+        thinking_level_map: model.thinking_level_map.as_ref().map(|map| {
+            map.iter()
+                .map(|(&level, value)| (level, value.clone()))
+                .collect()
+        }),
+        input: model.input.clone(),
         cost: ModelCost {
             input: model.cost.input.into(),
             output: model.cost.output.into(),
@@ -79,31 +79,6 @@ pub fn registry_model(model: &pi_ai::Model) -> Result<Model, ConversionError> {
             .map(|compat| registry_compat(&model.id, compat))
             .transpose()?,
     })
-}
-
-fn model_input(modality: pi_ai::Modality) -> ModelInput {
-    match modality {
-        pi_ai::Modality::Text => ModelInput::Text,
-        pi_ai::Modality::Image => ModelInput::Image,
-    }
-}
-
-fn thinking_level(level: pi_ai::ModelThinkingLevel) -> ModelThinkingLevel {
-    match level {
-        pi_ai::ModelThinkingLevel::Off => ModelThinkingLevel::Off,
-        pi_ai::ModelThinkingLevel::Minimal => ModelThinkingLevel::Minimal,
-        pi_ai::ModelThinkingLevel::Low => ModelThinkingLevel::Low,
-        pi_ai::ModelThinkingLevel::Medium => ModelThinkingLevel::Medium,
-        pi_ai::ModelThinkingLevel::High => ModelThinkingLevel::High,
-        pi_ai::ModelThinkingLevel::Xhigh => ModelThinkingLevel::Xhigh,
-        pi_ai::ModelThinkingLevel::Max => ModelThinkingLevel::Max,
-    }
-}
-
-fn thinking_level_map(map: &pi_ai::ThinkingLevelMap) -> ThinkingLevelMap {
-    map.iter()
-        .map(|(level, value)| (thinking_level(*level), value.clone()))
-        .collect()
 }
 
 /// The registry keeps the compat block as its raw JSON map (both forms
@@ -196,6 +171,6 @@ mod tests {
         assert_eq!(converted.headers, None);
         assert_eq!(converted.compat, None);
         assert_eq!(converted.featured, None);
-        assert_eq!(converted.input, vec![ModelInput::Text]);
+        assert_eq!(converted.input, vec![pi_ai::Modality::Text]);
     }
 }

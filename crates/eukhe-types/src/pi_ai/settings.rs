@@ -37,6 +37,8 @@ string_enum! {
 
 string_enum! {
     /// TS `ModelThinkingLevel = "off" | ThinkingLevel`.
+    /// Reasoning effort levels plus the explicit `off` value used by agent state.
+    /// Declaration order is ladder order, weakest first.
     pub enum ModelThinkingLevel {
         Off => "off",
         Minimal => "minimal",
@@ -62,6 +64,15 @@ impl From<ThinkingLevel> for ModelThinkingLevel {
 }
 
 impl ModelThinkingLevel {
+    /// The wire name shared by the `thinkingLevelMap` keys, the CLI
+    /// `--thinking` values, and the daemon `create` config (`"off"`,
+    /// `"minimal"`, ...). [`Self::parse`] reads this vocabulary; which
+    /// levels a model supports comes from the eukhe-ai quirks rulebook.
+    #[must_use]
+    pub const fn wire_name(self) -> &'static str {
+        self.as_str()
+    }
+
     /// Request effort after model-specific clamping. Off sends no effort.
     #[must_use]
     pub const fn reasoning(self) -> Option<ThinkingLevel> {

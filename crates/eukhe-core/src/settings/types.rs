@@ -12,53 +12,7 @@ pub enum MermaidRenderingMode {
     Streaming,
 }
 
-/// Thinking levels in wire form ("off" | "minimal" | "low" | "medium" |
-/// "high" | "xhigh" | "max").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ThinkingLevelSetting {
-    Off,
-    Minimal,
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl ThinkingLevelSetting {
-    /// The same level in the shared model vocabulary: the settings default
-    /// feeds session thinking-level resolution, so callers need the
-    /// eukhe-types value without re-matching this enum.
-    #[must_use]
-    pub fn model_level(self) -> eukhe_types::ai::ModelThinkingLevel {
-        match self {
-            ThinkingLevelSetting::Off => eukhe_types::ai::ModelThinkingLevel::Off,
-            ThinkingLevelSetting::Minimal => eukhe_types::ai::ModelThinkingLevel::Minimal,
-            ThinkingLevelSetting::Low => eukhe_types::ai::ModelThinkingLevel::Low,
-            ThinkingLevelSetting::Medium => eukhe_types::ai::ModelThinkingLevel::Medium,
-            ThinkingLevelSetting::High => eukhe_types::ai::ModelThinkingLevel::High,
-            ThinkingLevelSetting::Xhigh => eukhe_types::ai::ModelThinkingLevel::Xhigh,
-            ThinkingLevelSetting::Max => eukhe_types::ai::ModelThinkingLevel::Max,
-        }
-    }
-
-    /// The setting for a level of the shared model vocabulary (the inverse
-    /// of [`Self::model_level`]): a client picks a level, the settings
-    /// store it.
-    #[must_use]
-    pub fn from_model_level(level: eukhe_types::ai::ModelThinkingLevel) -> Self {
-        match level {
-            eukhe_types::ai::ModelThinkingLevel::Off => ThinkingLevelSetting::Off,
-            eukhe_types::ai::ModelThinkingLevel::Minimal => ThinkingLevelSetting::Minimal,
-            eukhe_types::ai::ModelThinkingLevel::Low => ThinkingLevelSetting::Low,
-            eukhe_types::ai::ModelThinkingLevel::Medium => ThinkingLevelSetting::Medium,
-            eukhe_types::ai::ModelThinkingLevel::High => ThinkingLevelSetting::High,
-            eukhe_types::ai::ModelThinkingLevel::Xhigh => ThinkingLevelSetting::Xhigh,
-            eukhe_types::ai::ModelThinkingLevel::Max => ThinkingLevelSetting::Max,
-        }
-    }
-}
+pub use eukhe_types::ai::ModelThinkingLevel as ThinkingLevelSetting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

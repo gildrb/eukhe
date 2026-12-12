@@ -16,9 +16,7 @@ use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::{carried_thinking_level, default_thinking_level, HostDeps};
 use eukhe_core::models::roles::{all_roles_reach, own_decl};
 use eukhe_core::models::SetModelSelectionError;
-use eukhe_core::settings::{
-    Persisted, SettingsError, SettingsManager, SettingsScope, ThinkingLevelSetting,
-};
+use eukhe_core::settings::{Persisted, SettingsError, SettingsManager, SettingsScope};
 use eukhe_durable::harness::types::{AgentChange, FieldChange, ModelRef};
 use eukhe_durable::session::SessionResult;
 use eukhe_types::pi_ai::{Model, ModelThinkingLevel};
@@ -383,7 +381,7 @@ pub(crate) async fn apply_thinking_level(
     hosted.events_delivered().await;
     if model.as_ref().is_some_and(|model| model.reasoning) || effective != ModelThinkingLevel::Off {
         let saved = SettingsManager::create(&deps.cwd, &deps.agent_dir)
-            .set_default_thinking_level(thinking_level_setting(effective));
+            .set_default_thinking_level(effective);
         report_saved(deps, "the default thinking level", saved);
     }
     Ok(true)
@@ -402,19 +400,6 @@ fn report_saved(deps: &HostDeps, what: &str, saved: anyhow::Result<Persisted>) {
         scope: SettingsScope::Global,
         message,
     }]);
-}
-
-/// The settings vocabulary of a thinking level.
-fn thinking_level_setting(level: ModelThinkingLevel) -> ThinkingLevelSetting {
-    match level {
-        ModelThinkingLevel::Off => ThinkingLevelSetting::Off,
-        ModelThinkingLevel::Minimal => ThinkingLevelSetting::Minimal,
-        ModelThinkingLevel::Low => ThinkingLevelSetting::Low,
-        ModelThinkingLevel::Medium => ThinkingLevelSetting::Medium,
-        ModelThinkingLevel::High => ThinkingLevelSetting::High,
-        ModelThinkingLevel::Xhigh => ThinkingLevelSetting::Xhigh,
-        ModelThinkingLevel::Max => ThinkingLevelSetting::Max,
-    }
 }
 
 #[cfg(test)]

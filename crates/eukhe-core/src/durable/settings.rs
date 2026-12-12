@@ -30,7 +30,7 @@ use super::cvar_agent::{AgentState, CvarAgent};
 use super::deps::{HostDeps, OpenedSession, ServiceStop};
 use super::rlm::CustomNotice;
 use crate::settings::cvar::{AgentLayer, CvarError, CvarWriteError, Target};
-use crate::settings::types::{QueueModeSetting, ThinkingLevelSetting, TransportSetting};
+use crate::settings::types::{QueueModeSetting, TransportSetting};
 use crate::settings::{
     RetiredSetting, SettingsError, SettingsManager, SettingsScope, CONFIG_DIR_NAME,
 };
@@ -654,20 +654,6 @@ fn transport(setting: TransportSetting) -> Transport {
     }
 }
 
-/// A settings thinking level in the pi-ai vocabulary.
-#[must_use]
-pub fn thinking_level(setting: ThinkingLevelSetting) -> ModelThinkingLevel {
-    match setting {
-        ThinkingLevelSetting::Off => ModelThinkingLevel::Off,
-        ThinkingLevelSetting::Minimal => ModelThinkingLevel::Minimal,
-        ThinkingLevelSetting::Low => ModelThinkingLevel::Low,
-        ThinkingLevelSetting::Medium => ModelThinkingLevel::Medium,
-        ThinkingLevelSetting::High => ModelThinkingLevel::High,
-        ThinkingLevelSetting::Xhigh => ModelThinkingLevel::Xhigh,
-        ThinkingLevelSetting::Max => ModelThinkingLevel::Max,
-    }
-}
-
 /// The level a session runs at when nothing requests one: the settings
 /// default, else `medium` (TS `DEFAULT_THINKING_LEVEL`). Callers clamp it
 /// to the model's ladder.
@@ -675,7 +661,7 @@ pub fn thinking_level(setting: ThinkingLevelSetting) -> ModelThinkingLevel {
 pub fn default_thinking_level(manager: &SettingsManager) -> ModelThinkingLevel {
     manager
         .get_default_thinking_level()
-        .map_or(ModelThinkingLevel::Medium, thinking_level)
+        .unwrap_or(ModelThinkingLevel::Medium)
 }
 
 /// The level a model switch carries to the next model when the switch

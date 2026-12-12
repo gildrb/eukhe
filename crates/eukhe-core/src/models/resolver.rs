@@ -178,23 +178,13 @@ pub fn find_preferred_default_model(available_models: &[Model]) -> Option<&Model
         .find(|model| provider_default_model(&model.provider) == Some(model.id.as_ref()))
 }
 
-pub(crate) fn is_valid_thinking_level(value: &str) -> bool {
-    matches!(
-        value,
-        "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-    )
-}
-
-fn parse_thinking_level(value: &str) -> Option<ModelThinkingLevel> {
-    match value {
-        "off" => Some(ModelThinkingLevel::Off),
-        "minimal" => Some(ModelThinkingLevel::Minimal),
-        "low" => Some(ModelThinkingLevel::Low),
-        "medium" => Some(ModelThinkingLevel::Medium),
-        "high" => Some(ModelThinkingLevel::High),
-        "xhigh" => Some(ModelThinkingLevel::Xhigh),
-        "max" => Some(ModelThinkingLevel::Max),
-        _ => None,
+pub(crate) fn split_thinking_level(pattern: &str) -> (&str, Option<ModelThinkingLevel>) {
+    let Some((prefix, suffix)) = pattern.rsplit_once(':') else {
+        return (pattern, None);
+    };
+    match ModelThinkingLevel::parse(suffix) {
+        Some(level) => (prefix, Some(level)),
+        None => (pattern, None),
     }
 }
 
@@ -231,12 +221,12 @@ fn parse_model_pattern<'a>(
     };
     let prefix = &pattern[..last_colon];
     let suffix = &pattern[last_colon + 1..];
-    if is_valid_thinking_level(suffix) {
+    if let Some(level) = ModelThinkingLevel::parse(suffix) {
         let result = parse_model_pattern(prefix, available_models, strict, provider);
         if result.model.is_some() {
             return ParsedModelResult {
                 model: result.model,
-                thinking_level: Some(parse_thinking_level(suffix).expect("validated")),
+                thinking_level: Some(level),
                 warning: result.warning,
             };
         }
@@ -356,12 +346,7 @@ pub fn scope_matches(patterns: &[String], available_models: &[Model]) -> ScopeMa
     let mut matched = ScopeMatches::default();
     for pattern in patterns {
         if pattern.contains('*') || pattern.contains('?') || pattern.contains('[') {
-            let (glob_pattern, thinking_level) = match pattern.rfind(':') {
-                Some(idx) if is_valid_thinking_level(&pattern[idx + 1..]) => {
-                    (&pattern[..idx], parse_thinking_level(&pattern[idx + 1..]))
-                }
-                _ => (pattern.as_str(), None),
-            };
+            let (glob_pattern, thinking_level) = split_thinking_level(pattern);
             let matching = glob_matching(glob_pattern, available_models);
             if matching.is_empty() {
                 matched

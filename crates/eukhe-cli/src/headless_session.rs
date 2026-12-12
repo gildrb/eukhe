@@ -678,7 +678,7 @@ async fn session_config(
         worker: false,
         tree: None,
     };
-    session.thinking = config.thinking.map(thinking_level);
+    session.thinking = config.thinking;
     session.host = options.app_mode.session_host();
     // A `-p` prompt (and every prompt of a headless session) is a
     // headless run.
@@ -775,7 +775,7 @@ async fn apply_flag_model(
     let deps = session.deps();
     let settings = deps.settings.manager();
     let thinking = match (options.config.thinking, &agent.model) {
-        (Some(level), _) => ThinkingRequest::Explicit(thinking_level(level)),
+        (Some(level), _) => ThinkingRequest::Explicit(level),
         (None, Some(current)) => ThinkingRequest::Carried(carried_thinking_level(
             deps.models
                 .get_model(&current.provider, &current.model_id)
@@ -818,23 +818,6 @@ async fn apply_flag_model(
     )
     .await
     .map_err(HeadlessSessionError::Agent)
-}
-
-/// The CLI `--thinking` level in the pi-ai vocabulary.
-fn thinking_level(
-    level: eukhe_types::ai::ModelThinkingLevel,
-) -> eukhe_types::pi_ai::ModelThinkingLevel {
-    use eukhe_types::ai::ModelThinkingLevel as Cli;
-    use eukhe_types::pi_ai::ModelThinkingLevel as Pi;
-    match level {
-        Cli::Off => Pi::Off,
-        Cli::Minimal => Pi::Minimal,
-        Cli::Low => Pi::Low,
-        Cli::Medium => Pi::Medium,
-        Cli::High => Pi::High,
-        Cli::Xhigh => Pi::Xhigh,
-        Cli::Max => Pi::Max,
-    }
 }
 
 /// Point the main conversation's agent at `cwd`.

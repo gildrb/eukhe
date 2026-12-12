@@ -310,7 +310,7 @@ impl ClientSettings for CliClientSettings {
             RoleSource::Default => ModelRoleSource::Unset,
         };
         let thinking = match role {
-            ModelRole::Memory => Some(manager.get_memory_thinking().model_level()),
+            ModelRole::Memory => Some(manager.get_memory_thinking()),
             ModelRole::Chat
             | ModelRole::Auxiliary
             | ModelRole::Image

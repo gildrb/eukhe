@@ -11,7 +11,6 @@ use eukhe_ai::models::clamp_thinking_level;
 use eukhe_chord::context::Context;
 use eukhe_core::durable::{carried_thinking_level, default_thinking_level, EukheSession};
 use eukhe_core::settings::cvar::table;
-use eukhe_core::settings::ThinkingLevelSetting;
 use eukhe_durable::harness::types::{AgentChange, FieldChange, ModelRef};
 use eukhe_types::daemon::CycleDirection;
 use eukhe_types::pi_ai::{Model, ModelThinkingLevel};
@@ -174,19 +173,6 @@ pub(crate) async fn set_thinking_level(
     Ok(ResponseData::Absent)
 }
 
-/// The settings vocabulary of a thinking level.
-fn thinking_level_setting(level: ModelThinkingLevel) -> ThinkingLevelSetting {
-    match level {
-        ModelThinkingLevel::Off => ThinkingLevelSetting::Off,
-        ModelThinkingLevel::Minimal => ThinkingLevelSetting::Minimal,
-        ModelThinkingLevel::Low => ThinkingLevelSetting::Low,
-        ModelThinkingLevel::Medium => ThinkingLevelSetting::Medium,
-        ModelThinkingLevel::High => ThinkingLevelSetting::High,
-        ModelThinkingLevel::Xhigh => ThinkingLevelSetting::Xhigh,
-        ModelThinkingLevel::Max => ThinkingLevelSetting::Max,
-    }
-}
-
 /// Apply one thinking level (the shared `set`/`cycle` tail): an effective
 /// change configures the main conversation, persists the settings
 /// default (when the model can think or the level is a real reasoning
@@ -218,7 +204,7 @@ async fn apply_thinking_level(
         .await?;
     if model.as_ref().is_some_and(|model| model.reasoning) || clamped != ModelThinkingLevel::Off {
         settings_for(session)
-            .set_default_thinking_level(thinking_level_setting(clamped))
+            .set_default_thinking_level(clamped)
             .and_then(eukhe_core::settings::Persisted::applied)
             .map_err(|source| RpcCommandError::Settings { source })?;
     }
@@ -287,11 +273,9 @@ mod tests {
     #[test]
     fn thinking_level_settings_share_the_wire_names() {
         for name in THINKING_LEVELS {
-            let level = ModelThinkingLevel::parse(name).unwrap();
-            assert_eq!(
-                serde_json::to_value(thinking_level_setting(level)).unwrap(),
-                json!(name)
-            );
+            let level: eukhe_core::settings::ThinkingLevelSetting =
+                ModelThinkingLevel::parse(name).unwrap();
+            assert_eq!(serde_json::to_value(level).unwrap(), json!(name));
         }
     }
 }

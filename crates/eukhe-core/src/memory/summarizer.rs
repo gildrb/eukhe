@@ -62,6 +62,7 @@ fn request_options(
     thinking_budgets: Option<ThinkingBudgets>,
 ) -> SimpleStreamOptions {
     let cap = aux_output_cap(thinking_budgets.as_ref());
+    let reasoning = thinking.reasoning();
     SimpleStreamOptions {
         stream: StreamOptions {
             session_id: Some(COMPACTOR_SESSION.to_string()),
@@ -71,9 +72,9 @@ fn request_options(
             }),
             ..StreamOptions::default()
         },
-        reasoning: reasoning(thinking),
+        reasoning,
         // `memory.thinking` off turns the call's reasoning off.
-        disable_reasoning: matches!(thinking, ModelThinkingLevel::Off),
+        disable_reasoning: reasoning.is_none(),
         thinking_budgets,
         ..SimpleStreamOptions::default()
     }
@@ -258,19 +259,6 @@ fn explicit_model(settings: &crate::settings::SettingsManager) -> Option<String>
     selector(ModelRole::Memory).or_else(|| selector(ModelRole::Auxiliary))
 }
 
-/// The pi-ai reasoning option of a thinking level (`off` sends none).
-fn reasoning(level: ModelThinkingLevel) -> Option<pi_ai::ThinkingLevel> {
-    match level {
-        ModelThinkingLevel::Off => None,
-        ModelThinkingLevel::Minimal => Some(pi_ai::ThinkingLevel::Minimal),
-        ModelThinkingLevel::Low => Some(pi_ai::ThinkingLevel::Low),
-        ModelThinkingLevel::Medium => Some(pi_ai::ThinkingLevel::Medium),
-        ModelThinkingLevel::High => Some(pi_ai::ThinkingLevel::High),
-        ModelThinkingLevel::Xhigh => Some(pi_ai::ThinkingLevel::Xhigh),
-        ModelThinkingLevel::Max => Some(pi_ai::ThinkingLevel::Max),
-    }
-}
-
 struct Target {
     models: eukhe_ai::models::Models,
     model: pi_ai::Model,
@@ -367,7 +355,7 @@ fn resolve(agent_dir: &Path) -> anyhow::Result<Target> {
         model: served,
         api_key: resolved.api_key,
         headers: resolved.headers,
-        thinking: settings.get_memory_thinking().model_level(),
+        thinking: settings.get_memory_thinking(),
         thinking_budgets: settings.get_thinking_budgets(),
     })
 }

@@ -108,18 +108,10 @@ fn xai_subscription_model(model: &Model) -> Model {
     // that already declares its levels keeps them.
     if adapted.thinking_level_map.is_none() {
         let ladder = eukhe_ai::models::registry_rule_ladder(&adapted).unwrap_or_else(|| {
-            [
-                ModelThinkingLevel::Off,
-                ModelThinkingLevel::Minimal,
-                ModelThinkingLevel::Low,
-                ModelThinkingLevel::Medium,
-                ModelThinkingLevel::High,
-                ModelThinkingLevel::Xhigh,
-                ModelThinkingLevel::Max,
-            ]
-            .into_iter()
-            .map(|level| (level, None))
-            .collect()
+            ModelThinkingLevel::ALL
+                .iter()
+                .map(|&level| (level, None))
+                .collect()
         });
         adapted.thinking_level_map = Some(ladder);
     }

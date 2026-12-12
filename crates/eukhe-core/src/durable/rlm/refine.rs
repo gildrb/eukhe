@@ -23,9 +23,7 @@ use eukhe_durable::harness::types::{GenerationHooks, HookApi, HookRegistration, 
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery, GENERATION_TASK};
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, EntryDraft};
-use eukhe_types::pi_ai::{
-    AssistantContentBlock, Message, Modality, StopReason, UserContent, UserMessage,
-};
+use eukhe_types::pi_ai::{AssistantContentBlock, Message, StopReason, UserContent, UserMessage};
 use futures::FutureExt;
 use serde::Deserialize;
 
@@ -407,14 +405,7 @@ pub(crate) fn legacy_model(model: &eukhe_types::pi_ai::Model) -> eukhe_types::ai
         base_url: model.base_url.clone(),
         reasoning: model.reasoning,
         thinking_level_map: None,
-        input: model
-            .input
-            .iter()
-            .map(|modality| match modality {
-                Modality::Text => eukhe_types::ai::ModelInput::Text,
-                Modality::Image => eukhe_types::ai::ModelInput::Image,
-            })
-            .collect(),
+        input: model.input.clone(),
         cost,
         context_window: model.context_window,
         max_tokens: model.max_tokens,

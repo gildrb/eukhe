@@ -9,23 +9,6 @@ use eukhe_core::resources::SystemPromptInput;
 use eukhe_types::ai::ModelThinkingLevel;
 use eukhe_types::budget::{BudgetDimension, LimitValue, RunLimits};
 
-/// Supported reasoning-effort levels (`THINKING_LEVELS` in the TS product).
-pub const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-/// Parse a thinking level value into the shared eukhe-types enum.
-pub fn parse_thinking_level(value: &str) -> Option<ModelThinkingLevel> {
-    match value {
-        "off" => Some(ModelThinkingLevel::Off),
-        "minimal" => Some(ModelThinkingLevel::Minimal),
-        "low" => Some(ModelThinkingLevel::Low),
-        "medium" => Some(ModelThinkingLevel::Medium),
-        "high" => Some(ModelThinkingLevel::High),
-        "xhigh" => Some(ModelThinkingLevel::Xhigh),
-        "max" => Some(ModelThinkingLevel::Max),
-        _ => None,
-    }
-}
-
 /// Value flags whose free-form text may legitimately start with a dash.
 const FREEFORM_VALUE_FLAGS: [&str; 5] = [
     "--goal",
@@ -450,12 +433,16 @@ pub fn parse_args(args: &[String]) -> Args {
             }
             "--thinking" => {
                 let level = require_value!(arg);
-                if let Some(level) = parse_thinking_level(&level) {
+                if let Some(level) = ModelThinkingLevel::parse(&level) {
                     result.thinking = Some(level);
                 } else {
                     result.diagnostics.push(Diagnostic::error(format!(
                         "Invalid thinking level \"{level}\". Valid values: {}",
-                        THINKING_LEVELS.join(", ")
+                        ModelThinkingLevel::ALL
+                            .iter()
+                            .map(|level| level.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     )));
                 }
             }

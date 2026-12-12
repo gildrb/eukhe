@@ -552,7 +552,7 @@ fn build_tui_options(
     let recent = settings.get_recent_models();
     let default_thinking_level = settings
         .get_default_thinking_level()
-        .map(|level| level.model_level().wire_name().to_string());
+        .map(|level| level.wire_name().to_string());
     // `/login` + `/logout`: the provider auth flows (the API-key store,
     // the MCP device flow, the subscription logins, the provider
     // catalog).
