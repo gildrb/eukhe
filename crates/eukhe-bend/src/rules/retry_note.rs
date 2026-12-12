@@ -4,8 +4,8 @@
 //! model should do instead. [`text`] encodes the attempt and the cause,
 //! calls [`Entry::RetryNote`] and decodes the text.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::Writer;
+use crate::{Entry, Error};
 
 /// One call of a repeated round (`Rn.Call`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,11 +99,7 @@ pub fn text(attempt: u64, cause: &Cause<'_>) -> Result<String, Error> {
             request.tag(5).nat(idle_ms);
         }
     }
-    let reply = call(Entry::RetryNote, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let text = reply.str()?.to_string();
-    reply.end()?;
-    Ok(text)
+    Entry::RetryNote.query(&mut request, crate::wire::read_string)
 }
 
 #[cfg(test)]

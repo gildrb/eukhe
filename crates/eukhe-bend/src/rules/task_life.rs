@@ -9,8 +9,8 @@
 //! outcome): the caller names each one by a handle, a number the rules
 //! carry from the request into the reply.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::{Reader, WireError, Writer};
+use crate::{Entry, Error};
 
 /// How a waiting task treats the tasks it waits on (`Tl.Policy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,7 +158,7 @@ fn put_policy(request: &mut Writer, policy: Policy) {
     });
 }
 
-fn get_policy(reply: &mut Reader<'_>) -> Result<Policy, Error> {
+fn get_policy(reply: &mut Reader<'_>) -> Result<Policy, WireError> {
     Ok(match reply.tag_of(2, "a policy")? {
         0 => Policy::FailFast,
         _ => Policy::AllSettled,
@@ -177,7 +177,7 @@ fn put_outcome(request: &mut Writer, outcome: Outcome) {
         .nat(outcome.payload);
 }
 
-fn get_outcome(reply: &mut Reader<'_>) -> Result<Outcome, Error> {
+fn get_outcome(reply: &mut Reader<'_>) -> Result<Outcome, WireError> {
     let status = match reply.tag_of(5, "an outcome")? {
         0 => Status::Completed,
         1 => Status::Failed,
@@ -214,7 +214,7 @@ fn put_state(request: &mut Writer, state: State) {
     }
 }
 
-fn get_state(reply: &mut Reader<'_>) -> Result<State, Error> {
+fn get_state(reply: &mut Reader<'_>) -> Result<State, WireError> {
     Ok(match reply.tag_of(5, "a task state")? {
         0 => State::Pending {
             checkpoint: reply.nat()?,
@@ -282,21 +282,12 @@ fn put_mark(request: &mut Writer, mark: Mark) {
     });
 }
 
-fn get_mark(reply: &mut Reader<'_>) -> Result<Mark, Error> {
+fn get_mark(reply: &mut Reader<'_>) -> Result<Mark, WireError> {
     Ok(match reply.tag_of(3, "a mark")? {
         0 => Mark::Clear,
         1 => Mark::Restart,
         _ => Mark::Request,
     })
-}
-
-fn get_bools(reply: &mut Reader<'_>) -> Result<Vec<bool>, Error> {
-    let n = reply.count()?;
-    let mut items = Vec::with_capacity(n);
-    for _ in 0..n {
-        items.push(reply.bool()?);
-    }
-    Ok(items)
 }
 
 /// The state after `event`, or why it does not apply (`Tl.step`): a
@@ -315,19 +306,17 @@ pub fn step(state: State, event: Event) -> Result<Result<State, Refusal>, Error>
     request.tag(0);
     put_state(&mut request, state);
     put_event(&mut request, event);
-    let reply = call(Entry::TaskLife, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let stepped = match reply.tag_of(2, "a step")? {
-        0 => Err(match reply.tag_of(4, "a refusal")? {
-            0 => Refusal::Ended,
-            1 => Refusal::Held,
-            2 => Refusal::NotRunning,
-            _ => Refusal::NotHeld,
-        }),
-        _ => Ok(get_state(&mut reply)?),
-    };
-    reply.end()?;
-    Ok(stepped)
+    Entry::TaskLife.query(&mut request, |reply| {
+        Ok(match reply.tag_of(2, "a step")? {
+            0 => Err(match reply.tag_of(4, "a refusal")? {
+                0 => Refusal::Ended,
+                1 => Refusal::Held,
+                2 => Refusal::NotRunning,
+                _ => Refusal::NotHeld,
+            }),
+            _ => Ok(get_state(reply)?),
+        })
+    })
 }
 
 /// A stored state when a new Harness opens (`Tl.resume`): a running task
@@ -341,14 +330,12 @@ pub fn resume(state: State) -> Result<Resumed, Error> {
     let mut request = Writer::new();
     request.tag(1);
     put_state(&mut request, state);
-    let reply = call(Entry::TaskLife, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let resumed = Resumed {
-        state: get_state(&mut reply)?,
-        check_fail_fast: reply.bool()?,
-    };
-    reply.end()?;
-    Ok(resumed)
+    Entry::TaskLife.query(&mut request, |reply| {
+        Ok(Resumed {
+            state: get_state(reply)?,
+            check_fail_fast: reply.bool()?,
+        })
+    })
 }
 
 /// A waiting task over its awaited tasks (`Tl.join`): it may run once
@@ -371,14 +358,12 @@ pub fn join(policy: Policy, members: &[Member]) -> Result<Join, Error> {
     for member in members {
         request.bool(member.failed);
     }
-    let reply = call(Entry::TaskLife, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let joined = Join {
-        ready: reply.bool()?,
-        abort: get_bools(&mut reply)?,
-    };
-    reply.end()?;
-    Ok(joined)
+    Entry::TaskLife.query(&mut request, |reply| {
+        Ok(Join {
+            ready: reply.bool()?,
+            abort: reply.list(Reader::bool)?,
+        })
+    })
 }
 
 /// The stronger of two marks (`Tl.merge`): a request over a `restart`
@@ -392,11 +377,7 @@ pub fn merge(mark: Mark, by: Mark) -> Result<Mark, Error> {
     request.tag(3);
     put_mark(&mut request, mark);
     put_mark(&mut request, by);
-    let reply = call(Entry::TaskLife, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let merged = get_mark(&mut reply)?;
-    reply.end()?;
-    Ok(merged)
+    Entry::TaskLife.query(&mut request, get_mark)
 }
 
 /// The mark of each task a cascade's walk reached below an owner in
@@ -419,15 +400,7 @@ pub fn cascade(state: State, mark: Mark, rows: &[Row]) -> Result<Vec<Mark>, Erro
         request.bool(row.live).bool(row.background);
         put_mark(&mut request, row.mark);
     }
-    let reply = call(Entry::TaskLife, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let n = reply.count()?;
-    let mut marks = Vec::with_capacity(n);
-    for _ in 0..n {
-        marks.push(get_mark(&mut reply)?);
-    }
-    reply.end()?;
-    Ok(marks)
+    Entry::TaskLife.query(&mut request, |reply| reply.list(get_mark))
 }
 
 #[cfg(test)]

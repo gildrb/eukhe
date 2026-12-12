@@ -7,7 +7,7 @@
 //! its reset and every other failure ends, the end carrying the failure.
 
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// Why the model cannot go on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,19 +63,17 @@ pub fn choose(
     for nat in nats {
         request.nat(nat.min(NAT_MAX));
     }
-    let reply = call(Entry::Fallback, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let choice = match reader.tag_of(4, "a fallback choice")? {
-        0 => Choice::Keep,
-        1 => Choice::Switch(offered(&mut reader, candidates, defaults)?),
-        2 => Choice::Hold {
-            until_ms: reader.nat()?,
-        },
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => Choice::End(read_why(&mut reader)?),
-    };
-    reader.end()?;
-    Ok(choice)
+    Entry::Fallback.query(&mut request, |reader| {
+        Ok(match reader.tag_of(4, "a fallback choice")? {
+            0 => Choice::Keep,
+            1 => Choice::Switch(offered(reader, candidates, defaults)?),
+            2 => Choice::Hold {
+                until_ms: reader.nat()?,
+            },
+            // `tag_of` answers a tag below 4: this is 3.
+            _ => Choice::End(read_why(reader)?),
+        })
+    })
 }
 
 /// The Nats of a failure: `0, failures, retries` | `1` | `2, until` | `3`.

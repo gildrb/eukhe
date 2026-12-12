@@ -4,8 +4,8 @@
 //! the host text, no DNS. Rust sends the host as the url crate gives it
 //! and reads the verdict.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::Writer;
+use crate::{Entry, Error};
 
 /// Whether `host` is refused as an endpoint: `localhost` or a name ending
 /// `.localhost`; an IPv4 quad in `0/8`, `10/8`, `127/8`, `169.254/16`,
@@ -17,11 +17,7 @@ use crate::{call, Entry, Error};
 ///
 /// A host past the wire's string bound, or a compiled-core failure.
 pub fn literal_private_or_loopback(host: &str) -> Result<bool, Error> {
-    let reply = call(Entry::McpUrl, &Writer::new().str(host).finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let refused = reader.bool()?;
-    reader.end()?;
-    Ok(refused)
+    Entry::McpUrl.query(Writer::new().str(host), crate::wire::read_bool)
 }
 
 #[cfg(test)]

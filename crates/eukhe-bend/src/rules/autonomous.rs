@@ -8,7 +8,7 @@
 use crate::rules::verify::Label;
 use crate::rules::work_left::Reading;
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// Whether the run is autonomous.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,23 +143,21 @@ fn write_facts(facts: Facts, request: &mut Writer) {
 pub fn step(facts: Facts) -> Result<Step, Error> {
     let mut request = Writer::new();
     write_facts(facts, &mut request);
-    let reply = call(Entry::Autonomous, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let step = match reader.tag_of(6, "a step")? {
-        0 => Step::Off,
-        1 => Step::Hold,
-        2 => Step::Continue,
-        3 => Step::Stop(match reader.tag_of(2, "a stop cause")? {
-            0 => Cause::Checks(read_label(&mut reader)?),
-            // `tag_of` answers a tag below 2: this is 1.
-            _ => Cause::Budget,
-        }),
-        4 => Step::Ask,
-        // `tag_of` answers a tag below 6: this is 5.
-        _ => Step::Finish,
-    };
-    reader.end()?;
-    Ok(step)
+    Entry::Autonomous.query(&mut request, |reader| {
+        Ok(match reader.tag_of(6, "a step")? {
+            0 => Step::Off,
+            1 => Step::Hold,
+            2 => Step::Continue,
+            3 => Step::Stop(match reader.tag_of(2, "a stop cause")? {
+                0 => Cause::Checks(read_label(reader)?),
+                // `tag_of` answers a tag below 2: this is 1.
+                _ => Cause::Budget,
+            }),
+            4 => Step::Ask,
+            // `tag_of` answers a tag below 6: this is 5.
+            _ => Step::Finish,
+        })
+    })
 }
 
 #[cfg(test)]

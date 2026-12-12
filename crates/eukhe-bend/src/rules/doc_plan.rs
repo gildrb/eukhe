@@ -3,8 +3,8 @@
 //! `laws/doc_plan.bend`). [`content`] and [`publishes`] encode their
 //! question, call [`Entry::DocPlan`] and decode the answer.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::Writer;
+use crate::{Entry, Error};
 
 /// A loaded incarnation at commit (`FDp.QContent`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,15 +64,13 @@ pub fn content(loaded: Loaded) -> Result<Content, Error> {
         .nat(loaded.stored)
         .nat(loaded.version)
         .bool(loaded.staged);
-    let reply = call(Entry::DocPlan, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let content = match reply.tag_of(3, "a content")? {
-        0 => Content::Kept,
-        1 => Content::Base,
-        _ => Content::Delta,
-    };
-    reply.end()?;
-    Ok(content)
+    Entry::DocPlan.query(&mut request, |reply| {
+        Ok(match reply.tag_of(3, "a content")? {
+            0 => Content::Kept,
+            1 => Content::Base,
+            _ => Content::Delta,
+        })
+    })
 }
 
 /// Whether adoption publishes `plan` (`Dp.publishes`): one that retires its
@@ -94,11 +92,7 @@ pub fn publishes(plan: Plan) -> Result<bool, Error> {
         .bool(plan.retire)
         .tag(change)
         .bool(plan.writes);
-    let reply = call(Entry::DocPlan, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let publishes = reply.bool()?;
-    reply.end()?;
-    Ok(publishes)
+    Entry::DocPlan.query(&mut request, crate::wire::read_bool)
 }
 
 #[cfg(test)]

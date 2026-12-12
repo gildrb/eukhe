@@ -3,8 +3,8 @@
 //! script uses for a tool, and whether a text already is one. Each function
 //! encodes its text, calls [`Entry::CodemodeId`] and decodes the reply.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::Writer;
+use crate::{Entry, Error};
 
 /// The identifier a code-mode script uses for the tool named `name`: each
 /// char a JavaScript identifier may not hold at its place becomes `_` (the
@@ -18,11 +18,7 @@ use crate::{call, Entry, Error};
 pub fn identifier(name: &str) -> Result<String, Error> {
     let mut request = Writer::new();
     request.tag(0).str(name);
-    let reply = call(Entry::CodemodeId, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let identifier = reply.str()?.to_string();
-    reply.end()?;
-    Ok(identifier)
+    Entry::CodemodeId.query(&mut request, crate::wire::read_string)
 }
 
 /// Whether `text` is an identifier of code mode: not empty, an ASCII letter,
@@ -34,11 +30,7 @@ pub fn identifier(name: &str) -> Result<String, Error> {
 pub fn is_identifier(text: &str) -> Result<bool, Error> {
     let mut request = Writer::new();
     request.tag(1).str(text);
-    let reply = call(Entry::CodemodeId, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let is = reply.bool()?;
-    reply.end()?;
-    Ok(is)
+    Entry::CodemodeId.query(&mut request, crate::wire::read_bool)
 }
 
 #[cfg(test)]

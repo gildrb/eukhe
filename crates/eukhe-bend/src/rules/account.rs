@@ -5,8 +5,8 @@
 //! a hand-off to the model fallback with that reset; with no account
 //! limited, no login is left.
 
-use crate::wire::{Reader, Writer, NAT_MAX};
-use crate::{call, Entry, Error};
+use crate::wire::{Writer, NAT_MAX};
+use crate::{Entry, Error};
 
 /// The state of one account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,23 +55,21 @@ pub fn choose(now_ms: u64, cap_ms: u64, waits: u64, marks: &[Mark]) -> Result<Ch
     for nat in nats {
         request.nat(nat.min(NAT_MAX));
     }
-    let reply = call(Entry::Account, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let choice = match reader.tag_of(4, "an account choice")? {
-        0 => Choice::Use(reader.nat()?),
-        1 => Choice::Hold {
-            at: reader.nat()?,
-            until_ms: reader.nat()?,
-        },
-        2 => Choice::Quota {
-            at: reader.nat()?,
-            until_ms: reader.nat()?,
-        },
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => Choice::Login,
-    };
-    reader.end()?;
-    Ok(choice)
+    Entry::Account.query(&mut request, |reader| {
+        Ok(match reader.tag_of(4, "an account choice")? {
+            0 => Choice::Use(reader.nat()?),
+            1 => Choice::Hold {
+                at: reader.nat()?,
+                until_ms: reader.nat()?,
+            },
+            2 => Choice::Quota {
+                at: reader.nat()?,
+                until_ms: reader.nat()?,
+            },
+            // `tag_of` answers a tag below 4: this is 3.
+            _ => Choice::Login,
+        })
+    })
 }
 
 #[cfg(test)]

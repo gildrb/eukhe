@@ -4,8 +4,8 @@
 //! [`step`] encodes the submission and the change, calls
 //! [`Entry::Submission`] and decodes the outcome.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::{Reader, WireError, Writer};
+use crate::{Entry, Error};
 
 /// A submission's lifecycle: its type, its status and its entry ids (`Sb.Sub`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +72,7 @@ fn put_sub(request: &mut Writer, sub: Sub) {
     };
 }
 
-fn get_sub(reply: &mut Reader<'_>) -> Result<Sub, Error> {
+fn get_sub(reply: &mut Reader<'_>) -> Result<Sub, WireError> {
     Ok(match reply.tag_of(8, "a submission")? {
         0 => Sub::InputQueued,
         1 => Sub::InputPlaced {
@@ -112,18 +112,16 @@ pub fn step(sub: Sub, change: Change) -> Result<Out, Error> {
         Change::Answer { answer } => request.tag(1).nat(answer),
         Change::Unanswered => request.tag(2),
     };
-    let reply = call(Entry::Submission, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let out = match reply.tag_of(3, "an outcome")? {
-        0 => Out::Stays,
-        1 => Out::Moves(get_sub(&mut reply)?),
-        _ => Out::Refused(match reply.tag_of(2, "a refusal")? {
-            0 => Why::NotQueued,
-            _ => Why::NotPlacedInput,
-        }),
-    };
-    reply.end()?;
-    Ok(out)
+    Entry::Submission.query(&mut request, |reply| {
+        Ok(match reply.tag_of(3, "an outcome")? {
+            0 => Out::Stays,
+            1 => Out::Moves(get_sub(reply)?),
+            _ => Out::Refused(match reply.tag_of(2, "a refusal")? {
+                0 => Why::NotQueued,
+                _ => Why::NotPlacedInput,
+            }),
+        })
+    })
 }
 
 #[cfg(test)]

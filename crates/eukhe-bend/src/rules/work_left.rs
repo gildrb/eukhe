@@ -3,8 +3,8 @@
 //! `laws/work_left.bend`). Rust gathers the facts at a final answer and
 //! acts on the step; the rule runs in the compiled core.
 
-use crate::wire::{Reader, Writer, NAT_MAX};
-use crate::{call, Entry, Error};
+use crate::wire::{Writer, NAT_MAX};
+use crate::{Entry, Error};
 
 /// The progress check's verdict at the final answer (`bend/progress.bend`
 /// `judge`), with its count of continuations in a row that made no new
@@ -100,18 +100,16 @@ pub fn step(facts: Facts) -> Result<Step, Error> {
     request
         .nat(facts.left.min(NAT_MAX))
         .tag(facts.reading.tag());
-    let reply = call(Entry::WorkLeft, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let step = match reader.tag_of(3, "a step")? {
-        0 => Step::Continue {
-            left: reader.nat()?,
-        },
-        1 => Step::Yield,
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Step::Ask,
-    };
-    reader.end()?;
-    Ok(step)
+    Entry::WorkLeft.query(&mut request, |reader| {
+        Ok(match reader.tag_of(3, "a step")? {
+            0 => Step::Continue {
+                left: reader.nat()?,
+            },
+            1 => Step::Yield,
+            // `tag_of` answers a tag below 3: this is 2.
+            _ => Step::Ask,
+        })
+    })
 }
 
 #[cfg(test)]

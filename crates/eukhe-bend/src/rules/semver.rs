@@ -8,8 +8,8 @@
 //! [`crate::WireError::Rejected`] reply) a request whose read texts hold
 //! more than 6 digits in a row: no eukhe version comes near it.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::Writer;
+use crate::{Entry, Error};
 
 /// The release of a commit, or why it has none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,28 +44,22 @@ pub fn release(workspace: &str, tags: &[&str]) -> Result<Release, Error> {
     for tag in tags {
         request.str(tag);
     }
-    let reply = call(Entry::Semver, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let release = match reply.tag_of(4, "a release reply")? {
-        0 => Release::NoVersion,
-        1 => Release::NoSeriesStart,
-        2 => {
-            let next = reply.str()?.to_string();
-            let count = reply.count()?;
-            let mut newer = Vec::with_capacity(count);
-            for _ in 0..count {
-                newer.push(reply.str()?.to_string());
+    Entry::Semver.query(&mut request, |reply| {
+        Ok(match reply.tag_of(4, "a release reply")? {
+            0 => Release::NoVersion,
+            1 => Release::NoSeriesStart,
+            2 => {
+                let next = reply.str()?.to_string();
+                let newer = reply.list(crate::wire::read_string)?;
+                Release::Behind { next, newer }
             }
-            Release::Behind { next, newer }
-        }
-        _ => Release::Ready {
-            version: reply.str()?.to_string(),
-            tag: reply.str()?.to_string(),
-            title: reply.str()?.to_string(),
-        },
-    };
-    reply.end()?;
-    Ok(release)
+            _ => Release::Ready {
+                version: reply.str()?.to_string(),
+                tag: reply.str()?.to_string(),
+                title: reply.str()?.to_string(),
+            },
+        })
+    })
 }
 
 /// How a release version relates to the workspace's series.
@@ -89,15 +83,13 @@ pub enum Series {
 pub fn series(workspace: &str, release: &str) -> Result<Series, Error> {
     let mut request = Writer::new();
     request.tag(1).str(workspace).str(release);
-    let reply = call(Entry::Semver, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let series = match reply.tag_of(3, "a series reply")? {
-        0 => Series::NoVersion,
-        1 => Series::Other,
-        _ => Series::Of,
-    };
-    reply.end()?;
-    Ok(series)
+    Entry::Semver.query(&mut request, |reply| {
+        Ok(match reply.tag_of(3, "a series reply")? {
+            0 => Series::NoVersion,
+            1 => Series::Other,
+            _ => Series::Of,
+        })
+    })
 }
 
 #[cfg(test)]

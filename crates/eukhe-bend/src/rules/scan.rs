@@ -5,8 +5,8 @@
 //! what the caller read of the cursor, calls [`Entry::Scan`] and decodes the
 //! answer.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::Writer;
+use crate::{Entry, Error};
 
 /// The order of a scan (`Sc.Order`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,23 +117,21 @@ pub fn start(
         }
     }
     put_order(&mut request, fallback);
-    let reply = call(Entry::Scan, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let start = match reply.tag_of(2, "a scan start")? {
-        0 => {
-            let order = match reply.tag_of(2, "an order")? {
-                0 => Order::Ascending,
-                _ => Order::Descending,
-            };
-            Start::Begin {
-                order,
-                after: reply.bool()?,
+    Entry::Scan.query(&mut request, |reply| {
+        Ok(match reply.tag_of(2, "a scan start")? {
+            0 => {
+                let order = match reply.tag_of(2, "an order")? {
+                    0 => Order::Ascending,
+                    _ => Order::Descending,
+                };
+                Start::Begin {
+                    order,
+                    after: reply.bool()?,
+                }
             }
-        }
-        _ => Start::Refused(reply.str()?.to_string()),
-    };
-    reply.end()?;
-    Ok(start)
+            _ => Start::Refused(reply.str()?.to_string()),
+        })
+    })
 }
 
 /// The cursor id of a backend scan (`Sc.cursor_id`), from the cursor's
@@ -154,15 +152,13 @@ pub fn cursor_id(after: Option<After>) -> Result<Id, Error> {
             put_after(&mut request, after);
         }
     }
-    let reply = call(Entry::Scan, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let id = match reply.tag_of(3, "a cursor id")? {
-        0 => Id::Absent,
-        1 => Id::After,
-        _ => Id::Refused(reply.str()?.to_string()),
-    };
-    reply.end()?;
-    Ok(id)
+    Entry::Scan.query(&mut request, |reply| {
+        Ok(match reply.tag_of(3, "a cursor id")? {
+            0 => Id::Absent,
+            1 => Id::After,
+            _ => Id::Refused(reply.str()?.to_string()),
+        })
+    })
 }
 
 #[cfg(test)]

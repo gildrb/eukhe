@@ -9,7 +9,7 @@
 //! the facts and acts on the answer; the rules run in the compiled core.
 
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// The facts of one settle check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,15 +61,13 @@ pub fn settle(facts: &SettleFacts) -> Result<Settle, Error> {
         .nat(facts.wakes.min(NAT_MAX))
         .bool(facts.unknown)
         .bool(facts.limit_hit);
-    let reply = call(Entry::HeadlessSettle, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let decided = match reader.tag_of(3, "a settle decision")? {
-        0 => Settle::Done,
-        1 => Settle::Wait,
-        _ => Settle::GiveUp,
-    };
-    reader.end()?;
-    Ok(decided)
+    Entry::HeadlessSettle.query(&mut request, |reader| {
+        Ok(match reader.tag_of(3, "a settle decision")? {
+            0 => Settle::Done,
+            1 => Settle::Wait,
+            _ => Settle::GiveUp,
+        })
+    })
 }
 
 /// Why a run settled unanswered, in the closed vocabulary of the exit
@@ -234,6 +232,13 @@ pub struct Exit {
     pub cause: ExitCause,
 }
 
+fn exit_code(reader: &mut Reader<'_>) -> Result<u8, WireError> {
+    u8::try_from(reader.nat()?).map_err(|_| WireError::Malformed {
+        at: 0,
+        expected: "an exit code",
+    })
+}
+
 /// The exit code of a finished headless run, and its cause.
 ///
 /// # Errors
@@ -264,28 +269,24 @@ pub fn exit(facts: &ExitFacts) -> Result<Exit, Error> {
         })
         .bool(facts.compaction_failed)
         .bool(facts.budget_answered);
-    let reply = call(Entry::HeadlessExit, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let code = u8::try_from(reader.nat()?).map_err(|_| WireError::Malformed {
-        at: 0,
-        expected: "an exit code",
-    })?;
-    let cause = match reader.tag_of(11, "an exit cause")? {
-        0 => ExitCause::Answered,
-        1 => ExitCause::CommandFailed,
-        2 => ExitCause::GaveUp,
-        3 => ExitCause::RunFailed(Unanswered::read(&mut reader)?),
-        4 => ExitCause::ProviderError,
-        5 => ExitCause::Aborted,
-        6 => ExitCause::Unfinished,
-        7 => ExitCause::SlashFailed,
-        8 => ExitCause::CompactionFailed,
-        9 => ExitCause::BudgetLimited,
-        // `tag_of` answers a tag below 11: this is 10.
-        _ => ExitCause::BudgetUnanswered,
-    };
-    reader.end()?;
-    Ok(Exit { code, cause })
+    Entry::HeadlessExit.query(&mut request, |reader| {
+        let code = exit_code(reader)?;
+        let cause = match reader.tag_of(11, "an exit cause")? {
+            0 => ExitCause::Answered,
+            1 => ExitCause::CommandFailed,
+            2 => ExitCause::GaveUp,
+            3 => ExitCause::RunFailed(Unanswered::read(reader)?),
+            4 => ExitCause::ProviderError,
+            5 => ExitCause::Aborted,
+            6 => ExitCause::Unfinished,
+            7 => ExitCause::SlashFailed,
+            8 => ExitCause::CompactionFailed,
+            9 => ExitCause::BudgetLimited,
+            // `tag_of` answers a tag below 11: this is 10.
+            _ => ExitCause::BudgetUnanswered,
+        };
+        Ok(Exit { code, cause })
+    })
 }
 
 impl ExitCause {
@@ -385,21 +386,17 @@ pub fn task(cause: ExitCause, activity: Activity, report: Report) -> Result<Task
             Report::Left => 2,
             Report::Unjudged => 3,
         });
-    let reply = call(Entry::HeadlessTask, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let code = u8::try_from(reader.nat()?).map_err(|_| WireError::Malformed {
-        at: 0,
-        expected: "an exit code",
-    })?;
-    let task = match reader.tag_of(4, "a task")? {
-        0 => Task::Stands,
-        1 => Task::Incomplete,
-        2 => Task::Unjudged,
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => Task::Ask,
-    };
-    reader.end()?;
-    Ok(TaskExit { code, task })
+    Entry::HeadlessTask.query(&mut request, |reader| {
+        let code = exit_code(reader)?;
+        let task = match reader.tag_of(4, "a task")? {
+            0 => Task::Stands,
+            1 => Task::Incomplete,
+            2 => Task::Unjudged,
+            // `tag_of` answers a tag below 4: this is 3.
+            _ => Task::Ask,
+        };
+        Ok(TaskExit { code, task })
+    })
 }
 
 #[cfg(test)]
