@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW confidence_exact
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/stats.bend as ArT
@@ -49,7 +50,7 @@ def ac.val_40(+D: List<&2, Nat>) -> {ArT.big.val(ArD.cat([0n], ArT.big.double(Ar
 def ac.pos(x: Nat, h: {Nat.is_eq(x, 0n) == False{} : Bool}) -> {Nat.is_lt(0n, x) == True{} : Bool}:
   match x:
     case 0n:
-      CN.ac.tf({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+      Logic.absurd_true({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
     case 1n++p:
       {==}
 
@@ -115,7 +116,7 @@ def ac.pair_eq(b: Maybe<&2, ArD.Dec>, x: Maybe<&2, ArD.Dec>, +W: List<&2, ArD.De
 def ac.three(L: Nat, h: {Nat.is_le(3n, L) == True{} : Bool}) -> {Nat.is_lt(0n, L) == True{} : Bool}:
   match L:
     case 0n:
-      CN.ac.ft({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
     case 1n++p:
       {==}
 

@@ -13,34 +13,11 @@
 # The lh.*_hist lemmas fold them over a history by induction.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/loop.bend as Lp
 import ../../../spec/loop/loop.bend as S
 
 # ---- Bool ----
-
-def lh.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def lh.IfT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# a premise False == True proves anything
-def lh.absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : lh.IfF(_, G)
-  Unit{}
-
-# a premise True == False proves anything
-def lh.absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : lh.IfT(_, G)
-  Unit{}
 
 def lh.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -54,7 +31,7 @@ def lh.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case True{}:
       e
     case False{}:
-      lh.absurd_ft({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def lh.and_tt(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -84,9 +61,9 @@ def lh.le_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, 
     case 0n _ 1n+r:
       {==}
     case 1n+p 0n _:
-      lh.absurd_ft({Nat.is_le(1n+p, c) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, h1)
     case 1n+p 1n+q 0n:
-      lh.absurd_ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h2)
     case 1n+p 1n+q 1n+r:
       lh.le_trans(p, q, r, h1, h2)
 
@@ -152,15 +129,15 @@ def lh.OffStep(s: Lp.St, e: Lp.Ev) -> Type:
 def lh.off_step(s: Lp.St, e: Lp.Ev, off: {S.is_on(S.phase(s)) == False{} : Bool}, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> lh.OffStep(s, e):
   match s e:
     case Lp.St{Lp.Armed{}, i, l, d, c, b, f, x} _:
-      lh.absurd_tf(lh.OffStep(Lp.St{Lp.Armed{}, i, l, d, c, b, f, x}, e), off)
+      Logic.absurd_true(lh.OffStep(Lp.St{Lp.Armed{}, i, l, d, c, b, f, x}, e), off)
     case Lp.St{Lp.Turn{}, i, l, d, c, b, f, x} _:
-      lh.absurd_tf(lh.OffStep(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, e), off)
+      Logic.absurd_true(lh.OffStep(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, e), off)
     case Lp.St{Lp.Judging{}, i, l, d, c, b, f, x} _:
-      lh.absurd_tf(lh.OffStep(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, e), off)
+      Logic.absurd_true(lh.OffStep(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, e), off)
     case Lp.St{Lp.Paused{}, i, l, d, c, b, f, x} _:
-      lh.absurd_tf(lh.OffStep(Lp.St{Lp.Paused{}, i, l, d, c, b, f, x}, e), off)
+      Logic.absurd_true(lh.OffStep(Lp.St{Lp.Paused{}, i, l, d, c, b, f, x}, e), off)
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Enter{lim, c2, pr, now}:
-      lh.absurd_ft(lh.OffStep(Lp.St{Lp.Off{}, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), ne)
+      Logic.absurd(lh.OffStep(Lp.St{Lp.Off{}, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), ne)
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Stop{}:
       {==}
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Abort{}:
@@ -174,7 +151,7 @@ def lh.off_step(s: Lp.St, e: Lp.Ev, off: {S.is_on(S.phase(s)) == False{} : Bool}
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Restart{}:
       {==}
     case Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x} Lp.Enter{lim, c2, pr, now}:
-      lh.absurd_ft(lh.OffStep(Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), ne)
+      Logic.absurd(lh.OffStep(Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), ne)
     case Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x} Lp.Stop{}:
       {==}
     case Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x} Lp.Abort{}:
@@ -221,15 +198,15 @@ def lh.QuietStep(s: Lp.St, e: Lp.Ev) -> Type:
 def lh.quiet_step(s: Lp.St, e: Lp.Ev, q: {lh.quiet(S.phase(s)) == True{} : Bool}, u: {Bool.not(S.is_user(e)) == True{} : Bool}) -> {Bool.and(Bool.not(S.starts(S.does(s, e))), lh.quiet(S.phase(S.next(s, e)))) == True{} : Bool}:
   match s e:
     case Lp.St{p, i, l, d, c, b, f, x} Lp.Enter{lim, c2, pr, now}:
-      lh.absurd_ft(lh.QuietStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), u)
+      Logic.absurd(lh.QuietStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), u)
     case Lp.St{p, i, l, d, c, b, f, x} Lp.Prompt{t}:
-      lh.absurd_ft(lh.QuietStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Prompt{t}), u)
+      Logic.absurd(lh.QuietStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Prompt{t}), u)
     case Lp.St{Lp.Armed{}, i, l, d, c, b, f, x} _:
-      lh.absurd_ft(lh.QuietStep(Lp.St{Lp.Armed{}, i, l, d, c, b, f, x}, e), q)
+      Logic.absurd(lh.QuietStep(Lp.St{Lp.Armed{}, i, l, d, c, b, f, x}, e), q)
     case Lp.St{Lp.Turn{}, i, l, d, c, b, f, x} _:
-      lh.absurd_ft(lh.QuietStep(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, e), q)
+      Logic.absurd(lh.QuietStep(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, e), q)
     case Lp.St{Lp.Judging{}, i, l, d, c, b, f, x} _:
-      lh.absurd_ft(lh.QuietStep(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, e), q)
+      Logic.absurd(lh.QuietStep(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, e), q)
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Stop{}:
       {==}
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Abort{}:
@@ -395,7 +372,7 @@ def lh.view_adv(h: Maybe<&2, Lp.End>, l: Maybe<&2, Nat>, -i: Nat, -d: Maybe<&2, 
     case None{} None{}:
       {==}
     case None{} Some{0n}:
-      lh.absurd_tf(lh.ViewOk(Lp.advance.on(None{}, i, Some{0n}, d, c, b, f, x), True{}, c, d, Some{0n}, b), sp)
+      Logic.absurd_true(lh.ViewOk(Lp.advance.on(None{}, i, Some{0n}, d, c, b, f, x), True{}, c, d, Some{0n}, b), sp)
     case None{} Some{1n+m}:
       {==}
 
@@ -451,9 +428,9 @@ def lh.view_judged(m: Bool, blocked: Bool, c: Lp.Cond, -i: Nat, +l: Maybe<&2, Na
 def lh.view_step(s: Lp.St, e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool}) -> lh.ViewStep(s, e):
   match s e:
     case Lp.St{p, i, l, d, c, b, f, x} Lp.Enter{lim, c2, pr, now}:
-      lh.absurd_ft(lh.ViewStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), u)
+      Logic.absurd(lh.ViewStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), u)
     case Lp.St{p, i, l, d, c, b, f, x} Lp.Prompt{t}:
-      lh.absurd_ft(lh.ViewStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Prompt{t}), u)
+      Logic.absurd(lh.ViewStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Prompt{t}), u)
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Stop{}:
       {==}
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Abort{}:
@@ -563,7 +540,7 @@ def lh.cond_prompt(s: Lp.St, -t: String) -> {S.cond(S.next(s, Lp.Prompt{t})) == 
 def lh.cond_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> {S.cond(S.next(s, e)) == S.cond(s) : Lp.Cond}:
   match e:
     case Lp.Enter{lim, c2, pr, now}:
-      lh.absurd_ft({S.cond(S.next(s, Lp.Enter{lim, c2, pr, now})) == S.cond(s) : Lp.Cond}, ne)
+      Logic.absurd({S.cond(S.next(s, Lp.Enter{lim, c2, pr, now})) == S.cond(s) : Lp.Cond}, ne)
     case Lp.Stop{}:
       lh.cond_un(s, Lp.Stop{}, {==})
     case Lp.Abort{}:
@@ -608,7 +585,7 @@ def lh.dl_prompt(s: Lp.St, -t: String) -> {S.deadline(S.next(s, Lp.Prompt{t})) =
 def lh.dl_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> {S.deadline(S.next(s, e)) == S.deadline(s) : Maybe<&2, Nat>}:
   match e:
     case Lp.Enter{lim, c2, pr, now}:
-      lh.absurd_ft({S.deadline(S.next(s, Lp.Enter{lim, c2, pr, now})) == S.deadline(s) : Maybe<&2, Nat>}, ne)
+      Logic.absurd({S.deadline(S.next(s, Lp.Enter{lim, c2, pr, now})) == S.deadline(s) : Maybe<&2, Nat>}, ne)
     case Lp.Stop{}:
       lh.dl_un(s, Lp.Stop{}, {==})
     case Lp.Abort{}:
@@ -653,7 +630,7 @@ def lh.rep_prompt(s: Lp.St, -t: String) -> lh.RepStep(s, Lp.Prompt{t}):
 def lh.rep_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> lh.RepStep(s, e):
   match e:
     case Lp.Enter{lim, c2, pr, now}:
-      lh.absurd_ft(lh.RepStep(s, Lp.Enter{lim, c2, pr, now}), ne)
+      Logic.absurd(lh.RepStep(s, Lp.Enter{lim, c2, pr, now}), ne)
     case Lp.Stop{}:
       lh.rep_un(s, Lp.Stop{}, {==})
     case Lp.Abort{}:
@@ -764,7 +741,7 @@ def lh.left_prompt(s: Lp.St, -t: String) -> {lh.bump(S.is_submit(S.does(s, Lp.Pr
 def lh.left_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> {lh.bump(S.is_submit(S.does(s, e)), S.left(S.next(s, e))) == S.left(s) : Maybe<&2, Nat>}:
   match e:
     case Lp.Enter{lim, c2, pr, now}:
-      lh.absurd_ft({lh.bump(S.is_submit(S.does(s, Lp.Enter{lim, c2, pr, now})), S.left(S.next(s, Lp.Enter{lim, c2, pr, now}))) == S.left(s) : Maybe<&2, Nat>}, ne)
+      Logic.absurd({lh.bump(S.is_submit(S.does(s, Lp.Enter{lim, c2, pr, now})), S.left(S.next(s, Lp.Enter{lim, c2, pr, now}))) == S.left(s) : Maybe<&2, Nat>}, ne)
     case Lp.Stop{}:
       lh.left_un(s, Lp.Stop{}, {==})
     case Lp.Abort{}:
@@ -815,13 +792,13 @@ def lh.text_none(a: Lp.Act, -b: String, ns: {Bool.not(S.starts(a)) == True{} : B
     case Lp.Rest{}:
       Unit{}
     case Lp.Submit{i, t}:
-      lh.absurd_ft({t == b : String}, ns)
+      Logic.absurd({t == b : String}, ns)
     case Lp.Adopt{i}:
       Unit{}
     case Lp.Judge{i}:
       Unit{}
     case Lp.Resume{i, t}:
-      lh.absurd_ft({t == b : String}, ns)
+      Logic.absurd({t == b : String}, ns)
     case Lp.Report{w}:
       Unit{}
     case Lp.Defer{}:
@@ -896,7 +873,7 @@ def lh.pot_adv(h: Maybe<&2, Lp.End>, f: Nat, -i: Nat, -l: Maybe<&2, Nat>, -d: Ma
     case None{} 2n:
       {==}
     case None{} 3n+k:
-      lh.absurd_tf(lh.PotLe(Lp.advance.on(None{}, i, l, d, c, b, 3n+k, x), Nat.sub(3n, 3n+k)), nt)
+      Logic.absurd_true(lh.PotLe(Lp.advance.on(None{}, i, l, d, c, b, 3n+k, x), Nat.sub(3n, 3n+k)), nt)
 
 def lh.pot_settled(m: Bool, blocked: Bool, out: Lp.Out, c: Lp.Cond, +f: Nat, -i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, -b: String, -x: Lp.Last, +now: Nat, +funded: Bool, nr: {Bool.not(S.out_ran(out)) == True{} : Bool}) -> lh.PotLe(Lp.settled(m, Lp.Turn{}, i, l, d, c, b, f, x, out, blocked, now, funded), Nat.sub(2n, f)):
   match m blocked out c:
@@ -905,7 +882,7 @@ def lh.pot_settled(m: Bool, blocked: Bool, out: Lp.Out, c: Lp.Cond, +f: Nat, -i:
     case True{} True{} _ _:
       lh.le_refl(Nat.sub(2n, f))
     case True{} False{} Lp.Ran{} _:
-      lh.absurd_ft(lh.PotLe(Lp.settled(True{}, Lp.Turn{}, i, l, d, c, b, f, x, Lp.Ran{}, False{}, now, funded), Nat.sub(2n, f)), nr)
+      Logic.absurd(lh.PotLe(Lp.settled(True{}, Lp.Turn{}, i, l, d, c, b, f, x, Lp.Ran{}, False{}, now, funded), Nat.sub(2n, f)), nr)
     case True{} False{} Lp.Errored{} Lp.NoCond{}:
       lh.pot_adv(Lp.halt(1n+f, funded, l, d, now), 1n+f, i, l, d, Lp.NoCond{}, b, x, lh.halt_tired(Lp.tired(1n+f), funded, Lp.spent(l), Lp.late(d, now)))
     case True{} False{} Lp.Errored{} Lp.Until{cmd}:
@@ -946,9 +923,9 @@ def lh.pot_judged(m: Bool, blocked: Bool, c: Lp.Cond, +f: Nat, -i: Nat, +l: Mayb
 def lh.pot_step(s: Lp.St, e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool}, nr: {Bool.not(S.is_ran(e)) == True{} : Bool}) -> lh.PotStep(s, e):
   match s e:
     case Lp.St{p, i, l, d, c, b, f, x} Lp.Enter{lim, c2, pr, now}:
-      lh.absurd_ft(lh.PotStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), u)
+      Logic.absurd(lh.PotStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), u)
     case Lp.St{p, i, l, d, c, b, f, x} Lp.Prompt{t}:
-      lh.absurd_ft(lh.PotStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Prompt{t}), u)
+      Logic.absurd(lh.PotStep(Lp.St{p, i, l, d, c, b, f, x}, Lp.Prompt{t}), u)
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Stop{}:
       {==}
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x} Lp.Abort{}:

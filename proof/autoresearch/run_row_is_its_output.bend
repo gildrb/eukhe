@@ -6,6 +6,7 @@
 # one value per name, the last (rr.bput_*, rr.value)
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/line.bend as ArL
 import ../../bend/autoresearch/state.bend as ArS
@@ -91,7 +92,7 @@ def rr.kx.at(c: Bool, +k: String, +n: String, +x: String, hc: {String.eq(k, x) =
       +exx = Equal.trans(Bool, String.eq(x, x), String.eq(k, x), String.eq(k, n),
         Equal.cong(String, Bool, y => String.eq(y, x), x, k, Equal.sym(String, k, x, ek)),
         Equal.cong(String, Bool, y => String.eq(k, y), x, n, Equal.sym(String, n, x, en)))
-      AS.as.absurd_tf({String.eq(k, x) == False{} : Bool}, Equal.trans(Bool, True{}, String.eq(x, x), False{}, Equal.sym(Bool, String.eq(x, x), True{}, AS.as.str_refl(x)), Equal.trans(Bool, String.eq(x, x), String.eq(k, n), False{}, exx, hb)))
+      Logic.absurd_true({String.eq(k, x) == False{} : Bool}, Equal.trans(Bool, True{}, String.eq(x, x), False{}, Equal.sym(Bool, String.eq(x, x), True{}, AS.as.str_refl(x)), Equal.trans(Bool, String.eq(x, x), String.eq(k, n), False{}, exx, hb)))
     case False{}:
       hc
 
@@ -280,7 +281,7 @@ def rr.took_after(r: ArS.Res, -G: ArS.St -> Type, s: ArS.St, h: {ArM.ar_took(r) 
     case ArS.Took{s2, e, stop}:
       w
     case ArS.Refuse{t}:
-      AS.as.absurd(G(ArM.ar_after(ArS.Refuse{t}, s)), h)
+      Logic.absurd(G(ArM.ar_after(ArS.Refuse{t}, s)), h)
 
 def rr.got(m: Maybe<&2, ArL.Kv>, +cfg: Maybe<&2, ArS.Cfg>, +g: Nat, +mode: ArS.Mode, +R: List<&2, ArS.Row>, +n: Nat, +kvs: List<&2, ArL.Kv>) -> {ArM.ar_after(ArP.line.got(m, cfg, g, mode, R, n, kvs), ArS.St{cfg, g, mode, R, Some{ArS.Pend{n, kvs, None{}}}}) == ArS.St{cfg, g, mode, R, Some{ArS.Pend{n, rr.kput(kvs, m), None{}}}} : ArS.St}:
   match m:
@@ -326,16 +327,16 @@ def rr.ends(e: ArS.Ev, +C: Maybe<&2, ArS.Cfg>, +G: Nat, +M: ArS.Mode, +R: List<&
         Equal.cong(ArS.St, List<&2, ArS.Row>, y => ArM.ar_runs(y), s2, x, AE.ev.begin_st(ArS.St{C, G, M, R, Some{p}}, m, s2, eff, stop, ok)),
         AE.ev.app(R, [row]))
     case ArS.Line{t}:
-      AS.as.absurd({ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, None{}, "")]) : List<&2, ArS.Row>}, ends)
+      Logic.absurd({ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, None{}, "")]) : List<&2, ArS.Row>}, ends)
     case ArS.Finish{a, b, c}:
-      AS.as.absurd({ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, None{}, "")]) : List<&2, ArS.Row>}, ends)
+      Logic.absurd({ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, None{}, "")]) : List<&2, ArS.Row>}, ends)
     case ArS.Log{+st, +d, +w, +v}:
       +row = ArM.ar_row(C, G, p, Some{st}, d)
       Equal.trans(List<&2, ArS.Row>, ArM.ar_runs(s2), ArS.snoc(R, [row]), List.append(&2, ArS.Row, R, [row]), rr.log_runs(C, G, M, R, p, st, d, s2, AE.ev.logged(ArS.St{C, G, M, R, Some{p}}, st, d, w, v, s2, eff, stop, ok)), AE.ev.app(R, [row]))
     case ArS.Flag{n, r}:
-      AS.as.absurd({ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, None{}, "")]) : List<&2, ArS.Row>}, ends)
+      Logic.absurd({ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, None{}, "")]) : List<&2, ArS.Row>}, ends)
     case ArS.SetMode{m}:
-      AS.as.absurd({ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, None{}, "")]) : List<&2, ArS.Row>}, ends)
+      Logic.absurd({ArM.ar_runs(s2) == List.append(&2, ArS.Row, R, [ArM.ar_row(C, G, p, None{}, "")]) : List<&2, ArS.Row>}, ends)
 
 # every name x: the other metrics hold just the last value printed
 def rr.oth_x(+m: String, +ts: List<&2, String>, +x: String) -> {AutoresearchEvents.ar_binds(ArS.others(rr.lk(Nil{}, ts), m), x) == AutoresearchEvents.ar_others(m, x, ts) : List<&2, ArD.Dec>}:
@@ -370,23 +371,23 @@ def rr.mid(+s: ArS.St, +n: Nat, +ts: List<&2, String>, mid: List<&2, ArS.Ev>, +e
     case x <> rest:
       match x:
         case ArS.Init{c, f, h}:
-          AS.as.absurd(rr.Goal(s, n, ts, ArS.Init{c, f, h} <> rest, e, s2), fin)
+          Logic.absurd(rr.Goal(s, n, ts, ArS.Init{c, f, h} <> rest, e, s2), fin)
         case ArS.Begin{k}:
-          AS.as.absurd(rr.Goal(s, n, ts, ArS.Begin{k} <> rest, e, s2), fin)
+          Logic.absurd(rr.Goal(s, n, ts, ArS.Begin{k} <> rest, e, s2), fin)
         case ArS.Line{t}:
-          AS.as.absurd(rr.Goal(s, n, ts, ArS.Line{t} <> rest, e, s2), fin)
+          Logic.absurd(rr.Goal(s, n, ts, ArS.Line{t} <> rest, e, s2), fin)
         case ArS.Finish{+neg, +code, +timeout}:
           match rest:
             case Nil{}:
               rr.fin(s, n, ts, [ArS.Finish{neg, code, timeout}], e, s2, eff, stop, Some{ArP.ok_exit(neg, code, timeout)}, AE.ev.exit(neg, code, timeout), {==}, ok, ends, er)
             case y <> z:
-              AS.as.absurd(rr.Goal(s, n, ts, ArS.Finish{neg, code, timeout} <> (y <> z), e, s2), fin)
+              Logic.absurd(rr.Goal(s, n, ts, ArS.Finish{neg, code, timeout} <> (y <> z), e, s2), fin)
         case ArS.Log{st, d, w, v}:
-          AS.as.absurd(rr.Goal(s, n, ts, ArS.Log{st, d, w, v} <> rest, e, s2), fin)
+          Logic.absurd(rr.Goal(s, n, ts, ArS.Log{st, d, w, v} <> rest, e, s2), fin)
         case ArS.Flag{k, r}:
-          AS.as.absurd(rr.Goal(s, n, ts, ArS.Flag{k, r} <> rest, e, s2), fin)
+          Logic.absurd(rr.Goal(s, n, ts, ArS.Flag{k, r} <> rest, e, s2), fin)
         case ArS.SetMode{m}:
-          AS.as.absurd(rr.Goal(s, n, ts, ArS.SetMode{m} <> rest, e, s2), fin)
+          Logic.absurd(rr.Goal(s, n, ts, ArS.SetMode{m} <> rest, e, s2), fin)
 
 def AutoresearchEvents.run_row_is_its_output(s, n, ts, mid, e, s2, eff, stop, began, fin, ends, ok):
   +r1 = ArP.step(s, ArS.Begin{n})

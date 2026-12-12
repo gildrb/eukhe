@@ -2,6 +2,7 @@
 # exactly when a logged row has its id (FL.fl.found)
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/line.bend as ArL
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP
@@ -18,7 +19,7 @@ def fnl.found(q: List<&2, ArS.Row> & Bool, +n: Nat, cfg: Maybe<&2, ArS.Cfg>, seg
     case (a, f):
       match f:
         case True{}:
-          AS.as.absurd_tf({ArP.flag.found((a, True{}), n, cfg, seg, mode, pend) == ArS.Refuse{ArP.t_not_logged(n)} : ArS.Res}, h)
+          Logic.absurd_true({ArP.flag.found((a, True{}), n, cfg, seg, mode, pend) == ArS.Refuse{ArP.t_not_logged(n)} : ArS.Res}, h)
         case False{}:
           {==}
 

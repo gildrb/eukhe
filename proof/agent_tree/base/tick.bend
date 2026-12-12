@@ -1,6 +1,7 @@
 # eukhe: lemmas of area agent_tree for the tick (T8)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
 import ../../../spec/agents/agent_tree.bend as S
 import ../../../laws/agent_tree.bend as AgentTree
@@ -30,7 +31,7 @@ def at_tick.none_some(-n: T.Node, -G: Type, e: {None{} == Some{n} : Maybe<&2, T.
 def at_tick.notb(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {False{} == b : Bool}:
   match b:
     case True{}:
-      LP.at_patch.absurd({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
     case False{}:
       {==}
 
@@ -55,7 +56,7 @@ def at_tick.exp_false(i: T.Info, +now: Nat, h: {Bool.not(Bool.and(T.running(T.st
 def at_tick.tb(b: Bool, -s: List<&2, Bool>, -lim: T.Lim, -sp: Nat, -dl: T.Lim, -q: List<&2, Maybe<&2, Nat>>, o: {Bool.not(b) == True{} : Bool}) -> {T.running(T.st_of(T.tick_info(b, T.Info{T.Running{}, s, lim, sp, dl, q}))) == True{} : Bool}:
   match b:
     case True{}:
-      LP.at_patch.absurd({T.running(T.st_of(T.tick_info(True{}, T.Info{T.Running{}, s, lim, sp, dl, q}))) == True{} : Bool}, o)
+      Logic.absurd({T.running(T.st_of(T.tick_info(True{}, T.Info{T.Running{}, s, lim, sp, dl, q}))) == True{} : Bool}, o)
     case False{}:
       {==}
 
@@ -164,7 +165,7 @@ def at_tick.cut_base(a: Bool, i: T.Info, o: {Bool.not(a) == False{} : Bool}) -> 
     case True{}:
       at_tick.cancel_stops(i)
     case False{}:
-      LP.at_patch.absurd({T.running(T.st_of(T.tick_info(False{}, i))) == False{} : Bool}, Equal.sym(Bool, True{}, False{}, o))
+      Logic.absurd({T.running(T.st_of(T.tick_info(False{}, i))) == False{} : Bool}, Equal.sym(Bool, True{}, False{}, o))
 
 # T8: under the cut flag c, a node with a late node on its path from the
 # root (itself included) does not run after a tick

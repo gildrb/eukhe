@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW cron_heartbeat_unique
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
 import ../../bend/cron_beats.bend as CB
@@ -28,14 +29,14 @@ def hu.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case True{}:
       h
     case False{}:
-      LALogic.cron.pc.absurdF({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def hu.and_intro(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case True{}:
       eb
     case False{}:
-      LALogic.cron.pc.absurdF({Bool.and(False{}, b) == True{} : Bool}, ea)
+      Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
 def hu.or_r(a: Bool, -b: Bool, e: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -47,23 +48,23 @@ def hu.or_r(a: Bool, -b: Bool, e: {b == True{} : Bool}) -> {Bool.or(a, b) == Tru
 def hu.or_not_l(b: Bool, -x: Bool, e: {b == False{} : Bool}) -> {Bool.or(Bool.not(b), x) == True{} : Bool}:
   match b:
     case True{}:
-      LALogic.cron.pc.absurd({Bool.or(Bool.not(True{}), x) == True{} : Bool}, e)
+      Logic.absurd_true({Bool.or(Bool.not(True{}), x) == True{} : Bool}, e)
     case False{}:
       {==}
 
 def hu.not_and(b: Bool, -n: Bool, e: {b == False{} : Bool}, h: {n == True{} : Bool}) -> {Bool.and(Bool.not(b), n) == True{} : Bool}:
   match b:
     case True{}:
-      LALogic.cron.pc.absurd({Bool.and(Bool.not(True{}), n) == True{} : Bool}, e)
+      Logic.absurd_true({Bool.and(Bool.not(True{}), n) == True{} : Bool}, e)
     case False{}:
       h
 
 def hu.and_false(-G: Type, a: Bool, -x: Bool, ne: {a == False{} : Bool}, h: {Bool.and(a, x) == True{} : Bool}) -> G:
   match a:
     case True{}:
-      LALogic.cron.pc.absurd(G, ne)
+      Logic.absurd_true(G, ne)
     case False{}:
-      LALogic.cron.pc.absurdF(G, h)
+      Logic.absurd(G, h)
 
 # a live heartbeat after a change of its facts that only ends jobs was one
 # before: the session and the source stay
@@ -85,13 +86,13 @@ def hu.cons_no(by: Bool, bx: Bool, -ny: Bool, -nx: Bool, imp: {by == True{} : Bo
     case True{}:
       match bx:
         case True{}:
-          LALogic.cron.pc.absurdF({Bool.and(Bool.not(True{}), ny) == True{} : Bool}, hx)
+          Logic.absurd({Bool.and(Bool.not(True{}), ny) == True{} : Bool}, hx)
         case False{}:
-          LALogic.cron.pc.absurdF({Bool.and(Bool.not(True{}), ny) == True{} : Bool}, imp({==}))
+          Logic.absurd({Bool.and(Bool.not(True{}), ny) == True{} : Bool}, imp({==}))
     case False{}:
       match bx:
         case True{}:
-          LALogic.cron.pc.absurdF({Bool.and(Bool.not(False{}), ny) == True{} : Bool}, hx)
+          Logic.absurd({Bool.and(Bool.not(False{}), ny) == True{} : Bool}, hx)
         case False{}:
           ih(hx)
 
@@ -102,7 +103,7 @@ def hu.cons_one(by: Bool, bx: Bool, +ny: Bool, +nx: Bool, +oy: Bool, +ox: Bool, 
         case True{}:
           hu.and_intro(ny, oy, ihn(hu.and_l(nx, ox, hx)), iho(hu.and_r(nx, ox, hx)))
         case False{}:
-          LALogic.cron.pc.absurdF({Bool.and(Bool.or(Bool.not(True{}), ny), oy) == True{} : Bool}, imp({==}))
+          Logic.absurd({Bool.and(Bool.or(Bool.not(True{}), ny), oy) == True{} : Bool}, imp({==}))
     case False{}:
       match bx:
         case True{}:
@@ -155,9 +156,9 @@ def hu.dead_h(b: Bool, hb: Bool, f: CS.Fact) -> {Bool.and(b, Bool.and(hb, Cron.l
 def hu.ended_apply(st: Cr.Status, op: CB.Op, +p: CS.Plan, +nx: Maybe<&2, Nat>, +k: Nat, e: {Cron.live_spec(st) == False{} : Bool}) -> {Cron.live_fact_spec(CB.apply(op, CS.Fact{st, p, nx, k})) == True{} : Bool} -> {False{} == True{} : Bool}:
   match st:
     case Cr.Active{}:
-      LALogic.cron.pc.absurd({Cron.live_fact_spec(CB.apply(op, CS.Fact{Cr.Active{}, p, nx, k})) == True{} : Bool} -> {False{} == True{} : Bool}, e)
+      Logic.absurd_true({Cron.live_fact_spec(CB.apply(op, CS.Fact{Cr.Active{}, p, nx, k})) == True{} : Bool} -> {False{} == True{} : Bool}, e)
     case Cr.Paused{}:
-      LALogic.cron.pc.absurd({Cron.live_fact_spec(CB.apply(op, CS.Fact{Cr.Paused{}, p, nx, k})) == True{} : Bool} -> {False{} == True{} : Bool}, e)
+      Logic.absurd_true({Cron.live_fact_spec(CB.apply(op, CS.Fact{Cr.Paused{}, p, nx, k})) == True{} : Bool} -> {False{} == True{} : Bool}, e)
     case Cr.Finished{}:
       match op:
         case CB.OTake{c, d, n, r}:

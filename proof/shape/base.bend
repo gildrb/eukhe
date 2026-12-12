@@ -8,18 +8,6 @@ import ../../laws/shape/match.bend as Shape
 # Logic
 # -----
 
-def shb.IfT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# a premise True == False proves anything
-def shb.absurd(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : shb.IfT(_, G)
-  Unit{}
-
 # Lists of places
 # ---------------
 

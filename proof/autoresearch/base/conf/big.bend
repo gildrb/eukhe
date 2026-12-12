@@ -3,6 +3,7 @@
 # reversed decimal digits are worth (big.val), and that they stay digits
 
 import Base
+import ../../../base/logic/logic.bend as Logic
 import ../../../../bend/autoresearch/dec.bend as ArD
 import ../../../../bend/autoresearch/state.bend as ArS
 import ../../../../bend/autoresearch/stats.bend as ArT
@@ -129,7 +130,7 @@ def ac.dok_last(+c: Nat, +h: {Nat.is_le(c, 1n) == True{} : Bool}) -> {SD.digits_
         case 0n:
           {==}
         case 1n++q:
-          CN.ac.ft({SD.digits_ok(ArT.big.add.last(2n+q)) == True{} : Bool}, h)
+          Logic.absurd({SD.digits_ok(ArT.big.add.last(2n+q)) == True{} : Bool}, h)
 
 # a sum of digit lists with a carry of at most 1 is digits
 def ac.dok_add(+a: List<&2, Nat>, +b: List<&2, Nat>, +c: Nat, +ha: {SD.digits_ok(a) == True{} : Bool}, +hb: {SD.digits_ok(b) == True{} : Bool}, +hc: {Nat.is_le(c, 1n) == True{} : Bool}) -> {SD.digits_ok(ArT.big.add(a, b, c)) == True{} : Bool}:
@@ -299,14 +300,14 @@ def ac.mul10_lt(A: Nat, B: Nat, +k: Nat, +x: Nat, +h: {Nat.is_le(Nat.add(k, Nat.
   match A B:
     case 0n 0n:
       +h2 = {%CN.ac.add_zero(k) : {Nat.is_le(_, x) == True{} : Bool}; %CN.ac.add_zero(x) : {Nat.is_le(Nat.add(k, 0n), _) == True{} : Bool}; h : {Nat.is_le(k, x) == True{} : Bool}}
-      CN.ac.ft({Nat.is_lt(0n, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(x, k), True{}, Equal.sym(Bool, Nat.is_lt(x, k), False{}, CN.ac.le_not_lt(k, x, h2)), hl))
+      Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(x, k), True{}, Equal.sym(Bool, Nat.is_lt(x, k), False{}, CN.ac.le_not_lt(k, x, h2)), hl))
     case 0n 1n++b:
       {==}
     case 1n++a 0n:
       +W = Nat.add(10n, Nat.mul(a, 10n))
       +h2 = {%CN.ac.add_zero(x) : {Nat.is_le(Nat.add(k, W), _) == True{} : Bool}; h : {Nat.is_le(Nat.add(k, W), x) == True{} : Bool}}
       +h3 = CN.ac.le_trans(k, Nat.add(k, W), x, CN.ac.le_add(k, W), h2)
-      CN.ac.ft({Nat.is_lt(1n+a, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(x, k), True{}, Equal.sym(Bool, Nat.is_lt(x, k), False{}, CN.ac.le_not_lt(k, x, h3)), hl))
+      Logic.absurd({Nat.is_lt(1n+a, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(x, k), True{}, Equal.sym(Bool, Nat.is_lt(x, k), False{}, CN.ac.le_not_lt(k, x, h3)), hl))
     case 1n++a 1n++b:
       +Ma = Nat.mul(a, 10n)
       +Mb = Nat.mul(b, 10n)
@@ -322,7 +323,7 @@ def ac.mul10_le(A: Nat, B: Nat, +k: Nat, +x: Nat, +h: {Nat.is_le(Nat.add(k, Nat.
       +W = Nat.add(k, Nat.mul(a, 10n))
       +h2 = {%CN.ac.add_zero(x) : {Nat.is_le(Nat.add(10n, W), _) == True{} : Bool}; %Equal.sym(Nat, Nat.add(10n, W), Nat.add(k, Nat.add(10n, Nat.mul(a, 10n))), CN.ac.add_swap(10n, k, Nat.mul(a, 10n))) : {Nat.is_le(_, Nat.add(x, 0n)) == True{} : Bool}; h : {Nat.is_le(Nat.add(10n, W), x) == True{} : Bool}}
       +h3 = CN.ac.le_trans(10n, Nat.add(10n, W), x, CN.ac.le_add(10n, W), h2)
-      CN.ac.ft({Nat.is_le(1n+a, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(x, 10n), True{}, Equal.sym(Bool, Nat.is_lt(x, 10n), False{}, CN.ac.le_not_lt(10n, x, h3)), hx))
+      Logic.absurd({Nat.is_le(1n+a, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(x, 10n), True{}, Equal.sym(Bool, Nat.is_lt(x, 10n), False{}, CN.ac.le_not_lt(10n, x, h3)), hx))
     case 1n++a 1n++b:
       +Ma = Nat.mul(a, 10n)
       +Mb = Nat.mul(b, 10n)

@@ -9,27 +9,13 @@
 # law then reads off Good.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
 import ../../../spec/agents/agent_tree.bend as S
 import ./patch.bend as LP
 
 # Logic
 # -----
-
-def at_reach.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def at_reach.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : at_reach.BD(_, A, Unit)
-  Unit{}
-
-def at_reach.absurd_t(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : at_reach.BD(_, Unit, A)
-  Unit{}
 
 def at_reach.tr(-A: Type, -x: A, -y: A, -F: A -> Type, e: {x == y : A}, h: F(x)) -> F(y):
   %e : F(_)
@@ -47,14 +33,14 @@ def at_reach.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {
     case True{}:
       {==}
     case False{}:
-      at_reach.absurd({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 def at_reach.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      at_reach.absurd({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def at_reach.or_r(a: Bool, -b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -73,14 +59,14 @@ def at_reach.or_not_b(b: Bool) -> {Bool.or(Bool.not(b), b) == True{} : Bool}:
 def at_reach.not_t(x: Bool, h: {Bool.not(x) == True{} : Bool}) -> {x == False{} : Bool}:
   match x:
     case True{}:
-      at_reach.absurd({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
 def at_reach.not_f(x: Bool, h: {x == False{} : Bool}) -> {Bool.not(x) == True{} : Bool}:
   match x:
     case True{}:
-      at_reach.absurd_t({False{} == True{} : Bool}, h)
+      Logic.absurd_true({False{} == True{} : Bool}, h)
     case False{}:
       {==}
 
@@ -88,11 +74,11 @@ def at_reach.not_f(x: Bool, h: {x == False{} : Bool}) -> {Bool.not(x) == True{} 
 def at_reach.run_down(rn: Bool, rm: Bool, h: {Bool.or(Bool.not(rm), rn) == True{} : Bool}, e: {rn == False{} : Bool}) -> {rm == False{} : Bool}:
   match rn rm:
     case True{} True{}:
-      at_reach.absurd_t({True{} == False{} : Bool}, e)
+      Logic.absurd_true({True{} == False{} : Bool}, e)
     case True{} False{}:
       {==}
     case False{} True{}:
-      at_reach.absurd({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{} False{}:
       {==}
 
@@ -118,9 +104,9 @@ def at_reach.le_trans(a: Nat, b: Nat, c: Nat, ab: {Nat.is_le(a, b) == True{} : B
     case 0n y z:
       at_reach.le0(z)
     case 1n+x 0n z:
-      at_reach.absurd({Nat.is_le(1n+x, z) == True{} : Bool}, ab)
+      Logic.absurd({Nat.is_le(1n+x, z) == True{} : Bool}, ab)
     case 1n+x 1n+y 0n:
-      at_reach.absurd({False{} == True{} : Bool}, bc)
+      Logic.absurd({False{} == True{} : Bool}, bc)
     case 1n+x 1n+y 1n+z:
       at_reach.le_trans(x, y, z, ab, bc)
 
@@ -129,7 +115,7 @@ def at_reach.le_succ_r(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) ->
     case 0n y:
       {==}
     case 1n+x 0n:
-      at_reach.absurd({Nat.is_le(1n+x, 1n+0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+x, 1n+0n) == True{} : Bool}, h)
     case 1n+x 1n+y:
       at_reach.le_succ_r(x, y, h)
 
@@ -207,7 +193,7 @@ def at_reach.max_le(a: Nat, b: Nat, k: Nat, ha: {Nat.is_le(a, k) == True{} : Boo
     case 1n+x 0n z:
       ha
     case 1n+x 1n+y 0n:
-      at_reach.absurd({False{} == True{} : Bool}, ha)
+      Logic.absurd({False{} == True{} : Bool}, ha)
     case 1n+x 1n+y 1n+z:
       at_reach.max_le(x, y, z, ha, hb)
 
@@ -219,7 +205,7 @@ def at_reach.fit_sub(y: Nat, +x: Nat, m: Nat, h1: {Nat.is_le(y, m) == True{} : B
     case 0n 1n+q:
       h2
     case 1n+p 0n:
-      at_reach.absurd({Nat.is_le(Nat.add(1n+p, x), 0n) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_le(Nat.add(1n+p, x), 0n) == True{} : Bool}, h1)
     case 1n+p 1n+q:
       at_reach.fit_sub(p, x, q, h1, h2)
 
@@ -242,7 +228,7 @@ def at_reach.sub_add(h: Nat, c: Nat, e: {Nat.is_le(h, c) == True{} : Bool}) -> {
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      at_reach.absurd({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, e)
+      Logic.absurd({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, e)
     case 1n+p 1n+q:
       %at_reach.sub_add(p, q, e) : {1n+Nat.add(p, Nat.sub(q, p)) == 1n+_ : Nat}
       {==}
@@ -334,15 +320,15 @@ def at_reach.lim_le_trans(a: T.Lim, b: T.Lim, c: T.Lim, ab: {S.lim_le(a, b) == T
     case T.Unlimited{} T.Unlimited{} T.Unlimited{}:
       {==}
     case T.Unlimited{} T.Unlimited{} T.Value{z}:
-      at_reach.absurd({False{} == True{} : Bool}, bc)
+      Logic.absurd({False{} == True{} : Bool}, bc)
     case T.Unlimited{} T.Value{y} T.Unlimited{}:
       {==}
     case T.Unlimited{} T.Value{y} T.Value{z}:
-      at_reach.absurd({False{} == True{} : Bool}, ab)
+      Logic.absurd({False{} == True{} : Bool}, ab)
     case T.Value{x} T.Unlimited{} T.Unlimited{}:
       {==}
     case T.Value{x} T.Unlimited{} T.Value{z}:
-      at_reach.absurd({Nat.is_le(x, z) == True{} : Bool}, bc)
+      Logic.absurd({Nat.is_le(x, z) == True{} : Bool}, bc)
     case T.Value{x} T.Value{y} T.Unlimited{}:
       {==}
     case T.Value{x} T.Value{y} T.Value{z}:
@@ -357,7 +343,7 @@ def at_reach.lplus_mono_l(x: T.Lim, y: T.Lim, c: T.Lim, h: {S.lim_le(x, y) == Tr
     case T.Unlimited{} T.Value{b} T.Unlimited{}:
       {==}
     case T.Unlimited{} T.Value{b} T.Value{w}:
-      at_reach.absurd({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
     case T.Value{a} T.Unlimited{} T.Unlimited{}:
       {==}
     case T.Value{a} T.Unlimited{} T.Value{w}:
@@ -374,7 +360,7 @@ def at_reach.lplus_mono_r(a: T.Lim, x: T.Lim, y: T.Lim, h: {S.lim_le(x, y) == Tr
     case T.Value{n} T.Unlimited{} T.Unlimited{}:
       {==}
     case T.Value{n} T.Unlimited{} T.Value{w}:
-      at_reach.absurd({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
     case T.Value{n} T.Value{b} T.Unlimited{}:
       {==}
     case T.Value{n} T.Value{b} T.Value{w}:
@@ -433,9 +419,9 @@ def at_reach.lspend(lim: T.Lim, +sp: Nat, +n: Nat, hl: T.Lim, hr: T.Lim, inv: {S
     case T.Unlimited{} u v:
       at_reach.le_unl(at_reach.lplus(T.Value{Nat.add(sp, n)}, at_reach.lplus(u, v)))
     case T.Value{m} T.Unlimited{} v:
-      at_reach.absurd({S.lim_le(at_reach.lplus(T.Value{Nat.add(sp, n)}, at_reach.lplus(T.Unlimited{}, v)), T.Value{m}) == True{} : Bool}, inv)
+      Logic.absurd({S.lim_le(at_reach.lplus(T.Value{Nat.add(sp, n)}, at_reach.lplus(T.Unlimited{}, v)), T.Value{m}) == True{} : Bool}, inv)
     case T.Value{m} T.Value{a} T.Unlimited{}:
-      at_reach.absurd({False{} == True{} : Bool}, inv)
+      Logic.absurd({False{} == True{} : Bool}, inv)
     case T.Value{m} T.Value{a} T.Value{b}:
       at_reach.spend_arith(m, sp, a, b, n, inv, fit)
 
@@ -454,7 +440,7 @@ def at_reach.lredo_l(+lim: T.Lim, +sp: Nat, +spl: Nat, +x: Nat, +hr: T.Lim, inv:
     case T.Unlimited{} v:
       at_reach.le_unl(at_reach.lplus(T.Value{sp}, at_reach.lplus(T.regrant(T.lim_drop(T.lim_drop(T.lim_less(T.Unlimited{}, sp), T.Value{spl}), v), spl, x), v)))
     case T.Value{m} T.Unlimited{}:
-      at_reach.absurd({S.lim_le(at_reach.lplus(T.Value{sp}, at_reach.lplus(T.regrant(T.Value{0n}, spl, x), T.Unlimited{})), T.Value{m}) == True{} : Bool}, inv)
+      Logic.absurd({S.lim_le(at_reach.lplus(T.Value{sp}, at_reach.lplus(T.regrant(T.Value{0n}, spl, x), T.Unlimited{})), T.Value{m}) == True{} : Bool}, inv)
     case T.Value{m} T.Value{b}:
       at_reach.redo_arith_l(m, sp, spl, b, x, inv, fit)
 
@@ -464,7 +450,7 @@ def at_reach.lredo_r(+lim: T.Lim, +sp: Nat, +hl: T.Lim, +spr: Nat, +x: Nat, inv:
     case T.Unlimited{} v:
       at_reach.le_unl(at_reach.lplus(T.Value{sp}, at_reach.lplus(v, T.regrant(T.lim_drop(T.lim_drop(T.lim_less(T.Unlimited{}, sp), v), T.Value{spr}), spr, x))))
     case T.Value{m} T.Unlimited{}:
-      at_reach.absurd({False{} == True{} : Bool}, inv)
+      Logic.absurd({False{} == True{} : Bool}, inv)
     case T.Value{m} T.Value{a}:
       at_reach.redo_arith_r(m, sp, a, spr, x, inv, fit)
 
@@ -478,35 +464,35 @@ def at_reach.CC(+x: Bool, +a: Bool, +b: Bool, +c: Bool) -> Type:
 def at_reach.cell_count(x: Bool, a: Bool, b: Bool, c: Bool, h: {T.cell(x, a, b, c) == True{} : Bool}) -> at_reach.CC(x, a, b, c):
   match x a b c:
     case True{} True{} True{} True{}:
-      at_reach.absurd(at_reach.CC(True{}, True{}, True{}, True{}), h)
+      Logic.absurd(at_reach.CC(True{}, True{}, True{}, True{}), h)
     case True{} True{} True{} False{}:
-      at_reach.absurd(at_reach.CC(True{}, True{}, True{}, False{}), h)
+      Logic.absurd(at_reach.CC(True{}, True{}, True{}, False{}), h)
     case True{} True{} False{} True{}:
-      at_reach.absurd(at_reach.CC(True{}, True{}, False{}, True{}), h)
+      Logic.absurd(at_reach.CC(True{}, True{}, False{}, True{}), h)
     case True{} True{} False{} False{}:
       {==}
     case True{} False{} True{} True{}:
-      at_reach.absurd(at_reach.CC(True{}, False{}, True{}, True{}), h)
+      Logic.absurd(at_reach.CC(True{}, False{}, True{}, True{}), h)
     case True{} False{} True{} False{}:
       {==}
     case True{} False{} False{} True{}:
       {==}
     case True{} False{} False{} False{}:
-      at_reach.absurd(at_reach.CC(True{}, False{}, False{}, False{}), h)
+      Logic.absurd(at_reach.CC(True{}, False{}, False{}, False{}), h)
     case False{} True{} True{} True{}:
-      at_reach.absurd(at_reach.CC(False{}, True{}, True{}, True{}), h)
+      Logic.absurd(at_reach.CC(False{}, True{}, True{}, True{}), h)
     case False{} True{} True{} False{}:
-      at_reach.absurd(at_reach.CC(False{}, True{}, True{}, False{}), h)
+      Logic.absurd(at_reach.CC(False{}, True{}, True{}, False{}), h)
     case False{} True{} False{} True{}:
-      at_reach.absurd(at_reach.CC(False{}, True{}, False{}, True{}), h)
+      Logic.absurd(at_reach.CC(False{}, True{}, False{}, True{}), h)
     case False{} True{} False{} False{}:
-      at_reach.absurd(at_reach.CC(False{}, True{}, False{}, False{}), h)
+      Logic.absurd(at_reach.CC(False{}, True{}, False{}, False{}), h)
     case False{} False{} True{} True{}:
-      at_reach.absurd(at_reach.CC(False{}, False{}, True{}, True{}), h)
+      Logic.absurd(at_reach.CC(False{}, False{}, True{}, True{}), h)
     case False{} False{} True{} False{}:
-      at_reach.absurd(at_reach.CC(False{}, False{}, True{}, False{}), h)
+      Logic.absurd(at_reach.CC(False{}, False{}, True{}, False{}), h)
     case False{} False{} False{} True{}:
-      at_reach.absurd(at_reach.CC(False{}, False{}, False{}, True{}), h)
+      Logic.absurd(at_reach.CC(False{}, False{}, False{}, True{}), h)
     case False{} False{} False{} False{}:
       {==}
 
@@ -519,33 +505,33 @@ def at_reach.tiles_counts(+s: List<&2, Bool>, +o: List<&2, Bool>, +l: List<&2, B
     case Nil{} Nil{} Nil{} Nil{}:
       {==}
     case Nil{} Nil{} Nil{} Con{c, ct}:
-      at_reach.absurd(at_reach.TC(Nil{}, Nil{}, Nil{}, Con{c, ct}), h)
+      Logic.absurd(at_reach.TC(Nil{}, Nil{}, Nil{}, Con{c, ct}), h)
     case Nil{} Nil{} Con{b, bt} Nil{}:
-      at_reach.absurd(at_reach.TC(Nil{}, Nil{}, Con{b, bt}, Nil{}), h)
+      Logic.absurd(at_reach.TC(Nil{}, Nil{}, Con{b, bt}, Nil{}), h)
     case Nil{} Nil{} Con{b, bt} Con{c, ct}:
-      at_reach.absurd(at_reach.TC(Nil{}, Nil{}, Con{b, bt}, Con{c, ct}), h)
+      Logic.absurd(at_reach.TC(Nil{}, Nil{}, Con{b, bt}, Con{c, ct}), h)
     case Nil{} Con{a, ot} Nil{} Nil{}:
-      at_reach.absurd(at_reach.TC(Nil{}, Con{a, ot}, Nil{}, Nil{}), h)
+      Logic.absurd(at_reach.TC(Nil{}, Con{a, ot}, Nil{}, Nil{}), h)
     case Nil{} Con{a, ot} Nil{} Con{c, ct}:
-      at_reach.absurd(at_reach.TC(Nil{}, Con{a, ot}, Nil{}, Con{c, ct}), h)
+      Logic.absurd(at_reach.TC(Nil{}, Con{a, ot}, Nil{}, Con{c, ct}), h)
     case Nil{} Con{a, ot} Con{b, bt} Nil{}:
-      at_reach.absurd(at_reach.TC(Nil{}, Con{a, ot}, Con{b, bt}, Nil{}), h)
+      Logic.absurd(at_reach.TC(Nil{}, Con{a, ot}, Con{b, bt}, Nil{}), h)
     case Nil{} Con{a, ot} Con{b, bt} Con{c, ct}:
-      at_reach.absurd(at_reach.TC(Nil{}, Con{a, ot}, Con{b, bt}, Con{c, ct}), h)
+      Logic.absurd(at_reach.TC(Nil{}, Con{a, ot}, Con{b, bt}, Con{c, ct}), h)
     case Con{x, xt} Nil{} Nil{} Nil{}:
-      at_reach.absurd(at_reach.TC(Con{x, xt}, Nil{}, Nil{}, Nil{}), h)
+      Logic.absurd(at_reach.TC(Con{x, xt}, Nil{}, Nil{}, Nil{}), h)
     case Con{x, xt} Nil{} Nil{} Con{c, ct}:
-      at_reach.absurd(at_reach.TC(Con{x, xt}, Nil{}, Nil{}, Con{c, ct}), h)
+      Logic.absurd(at_reach.TC(Con{x, xt}, Nil{}, Nil{}, Con{c, ct}), h)
     case Con{x, xt} Nil{} Con{b, bt} Nil{}:
-      at_reach.absurd(at_reach.TC(Con{x, xt}, Nil{}, Con{b, bt}, Nil{}), h)
+      Logic.absurd(at_reach.TC(Con{x, xt}, Nil{}, Con{b, bt}, Nil{}), h)
     case Con{x, xt} Nil{} Con{b, bt} Con{c, ct}:
-      at_reach.absurd(at_reach.TC(Con{x, xt}, Nil{}, Con{b, bt}, Con{c, ct}), h)
+      Logic.absurd(at_reach.TC(Con{x, xt}, Nil{}, Con{b, bt}, Con{c, ct}), h)
     case Con{x, xt} Con{a, ot} Nil{} Nil{}:
-      at_reach.absurd(at_reach.TC(Con{x, xt}, Con{a, ot}, Nil{}, Nil{}), h)
+      Logic.absurd(at_reach.TC(Con{x, xt}, Con{a, ot}, Nil{}, Nil{}), h)
     case Con{x, xt} Con{a, ot} Nil{} Con{c, ct}:
-      at_reach.absurd(at_reach.TC(Con{x, xt}, Con{a, ot}, Nil{}, Con{c, ct}), h)
+      Logic.absurd(at_reach.TC(Con{x, xt}, Con{a, ot}, Nil{}, Con{c, ct}), h)
     case Con{x, xt} Con{a, ot} Con{b, bt} Nil{}:
-      at_reach.absurd(at_reach.TC(Con{x, xt}, Con{a, ot}, Con{b, bt}, Nil{}), h)
+      Logic.absurd(at_reach.TC(Con{x, xt}, Con{a, ot}, Con{b, bt}, Nil{}), h)
     case Con{x, xt} Con{a, ot} Con{b, bt} Con{c, ct}:
       +hc = at_reach.and_l(T.cell(x, a, b, c), T.tiles(xt, ot, bt, ct), h)
       +ht = at_reach.and_r(T.cell(x, a, b, c), T.tiles(xt, ot, bt, ct), h)
@@ -708,7 +694,7 @@ def at_reach.quiet_of(+t: T.Node, +k: Nat, +g: at_reach.Good(t, k), e: {S.is_run
         case T.Info{st, s, lim, sp, dl, p}:
           match st:
             case T.Running{}:
-              at_reach.absurd_t({S.quiet(T.Split{T.Info{T.Running{}, s, lim, sp, dl, p}, own, l, r}) == True{} : Bool}, e)
+              Logic.absurd_true({S.quiet(T.Split{T.Info{T.Running{}, s, lim, sp, dl, p}, own, l, r}) == True{} : Bool}, e)
             case T.Finished{}:
               match k:
                 case 0n:
@@ -778,7 +764,7 @@ def at_reach.runc(+st: T.Status, +s: List<&2, Bool>, +lim: T.Lim, +sp: Nat, +dl:
 def at_reach.run_l(+st: T.Status, -l: T.Node, -r: T.Node, rc: at_reach.RunCond(st, l, r), e: {T.running(st) == False{} : Bool}) -> {S.is_running(l) == False{} : Bool}:
   match st:
     case T.Running{}:
-      at_reach.absurd_t({S.is_running(l) == False{} : Bool}, e)
+      Logic.absurd_true({S.is_running(l) == False{} : Bool}, e)
     case T.Finished{}:
       (el, er) = rc
       el
@@ -792,7 +778,7 @@ def at_reach.run_l(+st: T.Status, -l: T.Node, -r: T.Node, rc: at_reach.RunCond(s
 def at_reach.run_r(+st: T.Status, -l: T.Node, -r: T.Node, rc: at_reach.RunCond(st, l, r), e: {T.running(st) == False{} : Bool}) -> {S.is_running(r) == False{} : Bool}:
   match st:
     case T.Running{}:
-      at_reach.absurd_t({S.is_running(r) == False{} : Bool}, e)
+      Logic.absurd_true({S.is_running(r) == False{} : Bool}, e)
     case T.Finished{}:
       (el, er) = rc
       er
@@ -944,7 +930,7 @@ def at_reach.held_le_gen(rm: Bool, rn: Bool, +lm: T.Lim, +ln: T.Lim, -sm: Nat, -
       %el : {S.lim_le(lm, _) == True{} : Bool}
       at_reach.lim_le_refl(lm)
     case True{} False{}:
-      at_reach.absurd({S.lim_le(lm, T.Value{sn}) == True{} : Bool}, himp)
+      Logic.absurd({S.lim_le(lm, T.Value{sn}) == True{} : Bool}, himp)
     case False{} True{}:
       %el : {S.lim_le(T.Value{sm}, _) == True{} : Bool}
       at_reach.has_le(sm, lm, hfit)
@@ -1009,11 +995,11 @@ def at_reach.cancel_hsp(st: T.Status, -x: Nat, -y: Nat, h: {Nat.is_le(x, y) == T
 def at_reach.settled_sa_le(rl: Bool, rn: Bool, -ll: T.Lim, -ln: T.Lim, -sl: Nat, -sn: Nat, el: {rl == False{} : Bool}, en: {rn == False{} : Bool}, h: {S.lim_le(S.held_if(rn, ln, sn), S.held_if(rl, ll, sl)) == True{} : Bool}) -> {Nat.is_le(sn, sl) == True{} : Bool}:
   match rl rn:
     case True{} True{}:
-      at_reach.absurd_t({Nat.is_le(sn, sl) == True{} : Bool}, el)
+      Logic.absurd_true({Nat.is_le(sn, sl) == True{} : Bool}, el)
     case True{} False{}:
-      at_reach.absurd_t({Nat.is_le(sn, sl) == True{} : Bool}, el)
+      Logic.absurd_true({Nat.is_le(sn, sl) == True{} : Bool}, el)
     case False{} True{}:
-      at_reach.absurd_t({Nat.is_le(sn, sl) == True{} : Bool}, en)
+      Logic.absurd_true({Nat.is_le(sn, sl) == True{} : Bool}, en)
     case False{} False{}:
       h
 

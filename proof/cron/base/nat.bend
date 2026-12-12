@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area cron share: nat
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/cron.bend as Cr
 import ./logic.bend as LALogic
 
@@ -16,14 +17,14 @@ def pc.lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_l
     case 0n _:
       cron.pc.le_zero(b)
     case 1n+p 0n:
-      LALogic.cron.pc.absurdF({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       pc.lt_le(p, q, h)
 
 def pc.lt_succ_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(1n+a, b) == True{} : Bool}:
   match a b:
     case _ 0n:
-      LALogic.cron.pc.absurdF({Nat.is_le(1n+a, 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+a, 0n) == True{} : Bool}, h)
     case 0n 1n+q:
       cron.pc.le_zero(q)
     case 1n+p 1n+q:
@@ -35,7 +36,7 @@ def cron.pc.le_add(x: Nat, c: Nat, +d: Nat, h: {Nat.is_le(x, c) == True{} : Bool
     case 0n _:
       cron.pc.le_zero(Nat.add(c, d))
     case 1n+p 0n:
-      LALogic.cron.pc.absurdF({Nat.is_le(1n+p, Nat.add(0n, d)) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+p, Nat.add(0n, d)) == True{} : Bool}, h)
     case 1n+p 1n+q:
       cron.pc.le_add(p, q, d, h)
 
@@ -47,7 +48,7 @@ def pc.lt_add(x: Nat, c: Nat, +k: Nat, h: {Nat.is_le(x, c) == True{} : Bool}) ->
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LALogic.cron.pc.absurdF({Nat.is_lt(1n+p, Nat.add(0n, 1n+k)) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(1n+p, Nat.add(0n, 1n+k)) == True{} : Bool}, h)
     case 1n+p 1n+q:
       pc.lt_add(p, q, k, h)
 

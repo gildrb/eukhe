@@ -5,6 +5,7 @@
 # True == False.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S
 import ../../laws/loop/model.bend as Loop
@@ -19,9 +20,9 @@ def Loop.loop_restart_idle_rests(s, h):
         case Lp.Armed{}:
           {==}
         case Lp.Turn{}:
-          LALoopBounds.lb.absurd_tf({S.does(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Restart{}) == Lp.Rest{} : Lp.Act}, h)
+          Logic.absurd_true({S.does(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Restart{}) == Lp.Rest{} : Lp.Act}, h)
         case Lp.Judging{}:
-          LALoopBounds.lb.absurd_tf({S.does(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Restart{}) == Lp.Rest{} : Lp.Act}, h)
+          Logic.absurd_true({S.does(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Restart{}) == Lp.Rest{} : Lp.Act}, h)
         case Lp.Paused{}:
           {==}
         case Lp.Ended{w}:

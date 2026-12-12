@@ -2,6 +2,7 @@
 # (keep_accepted, log_accepted): a log the code accepts is ar_accepts
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/line.bend as ArL
 import ../../../bend/autoresearch/state.bend as ArS
@@ -13,18 +14,6 @@ import ./log.bend as AgLog
 
 # Contradictions
 # --------------
-
-def aa.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# False is not True: anything follows
-def aa.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : aa.If(_, G)
-  Unit{}
 
 def aa.MIf(m: Maybe<&2, Bool>, G: Type) -> Type:
   match m:
@@ -47,7 +36,7 @@ def aa.get(m: Maybe<&2, Bool>) -> Bool:
 
 # a failed run is not a passed one: anything follows
 def aa.failed(-G: Type, e: {Some{False{}} == Some{True{}} : Maybe<&2, Bool>}) -> G:
-  aa.absurd(G, Equal.cong(Maybe<&2, Bool>, Bool, m => aa.get(m), Some{False{}}, Some{True{}}, e))
+  Logic.absurd(G, Equal.cong(Maybe<&2, Bool>, Bool, m => aa.get(m), Some{False{}}, Some{True{}}, e))
 
 # Accepted logs
 # -------------
@@ -62,7 +51,7 @@ def aa.need(ok: Bool, e: {ok == True{} : Bool}, -text: String, +cfg: Maybe<&2, A
     case True{}:
       aa.done(cfg, seg, mode, runs, p, st, desc, ArS.Reset{})
     case False{}:
-      aa.absurd(Empty, e)
+      Logic.absurd(Empty, e)
 
 # a keep with its justification
 def aa.why(ok: Bool, e: {ok == True{} : Bool}, +cfg: Maybe<&2, ArS.Cfg>, +seg: Nat, mode: ArS.Mode, +runs: List<&2, ArS.Row>, +p: ArS.Pend, +desc: String) -> Autoresearch.ar_accepts(ArS.St{cfg, seg, mode, runs, Some{p}}, ArS.Keep{}, desc, ArP.keep.why(ok, cfg, seg, mode, runs, p, desc), ArS.Commit{}):
@@ -70,7 +59,7 @@ def aa.why(ok: Bool, e: {ok == True{} : Bool}, +cfg: Maybe<&2, ArS.Cfg>, +seg: N
     case True{}:
       aa.done(cfg, seg, mode, runs, p, ArS.Keep{}, desc, ArS.Commit{})
     case False{}:
-      aa.absurd(Empty, e)
+      Logic.absurd(Empty, e)
 
 # a keep that beats the segment, with its justification
 def aa.beats(ok: Bool, e: {ok == True{} : Bool}, +m: ArD.Dec, +dir: ArS.Dir, +why: Maybe<&2, String>, +devs: Nat, +cfg: Maybe<&2, ArS.Cfg>, +seg: Nat, mode: ArS.Mode, +runs: List<&2, ArS.Row>, +p: ArS.Pend, +desc: String, j: {Bool.or(Nat.is_eq(devs, 0n), ArP.justified(why)) == True{} : Bool}) -> Autoresearch.ar_accepts(ArS.St{cfg, seg, mode, runs, Some{p}}, ArS.Keep{}, desc, ArP.keep.beats(ok, m, dir, why, devs, cfg, seg, mode, runs, p, desc), ArS.Commit{}):
@@ -78,7 +67,7 @@ def aa.beats(ok: Bool, e: {ok == True{} : Bool}, +m: ArD.Dec, +dir: ArS.Dir, +wh
     case True{}:
       aa.why(Bool.or(Nat.is_eq(devs, 0n), ArP.justified(why)), j, cfg, seg, mode, runs, p, desc)
     case False{}:
-      aa.absurd(Empty, e)
+      Logic.absurd(Empty, e)
 
 # a keep whose metric beats every kept run of the segment (not flagged)
 def aa.metric(m: Maybe<&2, ArD.Dec>, +c: ArS.Cfg, +why: Maybe<&2, String>, +devs: Nat, +seg: Nat, mode: ArS.Mode, +runs: List<&2, ArS.Row>, +p: ArS.Pend, +desc: String, b: Autoresearch.ar_keep_beats.m(m, ArS.Cfg.dir(c), runs, seg), j: {Bool.or(Nat.is_eq(devs, 0n), ArP.justified(why)) == True{} : Bool}) -> Autoresearch.ar_accepts(ArS.St{Some{c}, seg, mode, runs, Some{p}}, ArS.Keep{}, desc, ArP.keep.metric(m, c, why, devs, seg, mode, runs, p, desc), ArS.Commit{}):

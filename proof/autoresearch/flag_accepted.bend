@@ -3,6 +3,7 @@
 # and no other run's flag (FL.fl.other)
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/line.bend as ArL
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP
@@ -24,7 +25,7 @@ def fac.found(q: List<&2, ArS.Row> & Bool, +n: Nat, +cfg: Maybe<&2, ArS.Cfg>, +s
         case True{}:
           ({==}, ({==}, ({==}, (hu, ho))))
         case False{}:
-          AS.as.absurd(AutoresearchEvents.ar_flag_ok(ArS.St{cfg, seg, mode, runs, pend}, n, ArP.flag.found((a, False{}), n, cfg, seg, mode, pend)), hf)
+          Logic.absurd(AutoresearchEvents.ar_flag_ok(ArS.St{cfg, seg, mode, runs, pend}, n, ArP.flag.found((a, False{}), n, cfg, seg, mode, pend)), hf)
 
 def fac.of(s: ArS.St, +n: Nat, yes: {ArM.ar_logged_id(ArM.ar_runs(s), n) == True{} : Bool}) -> AutoresearchEvents.ar_flag_ok(s, n, ArP.flag.reason(True{}, s, n)):
   match s:

@@ -6,23 +6,13 @@
 # cancel and fail quiet a subtree; a tick leaves no late node
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
 import ../../../spec/agents/agent_tree.bend as S
 import ../../../laws/agent_tree.bend as AgentTree
 
 # Logic
 # -----
-
-def at_edit.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def at_edit.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : at_edit.If(_, G)
-  Unit{}
 
 def at_edit.MIf(m: Maybe<&2, T.Node>, G: Type) -> Type:
   match m:
@@ -44,21 +34,21 @@ def at_edit.and_tt(+a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{
     case True{}:
       eb
     case False{}:
-      at_edit.absurd({False{} == True{} : Bool}, ea)
+      Logic.absurd({False{} == True{} : Bool}, ea)
 
 def at_edit.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      at_edit.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def at_edit.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      at_edit.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def at_edit.and_f2(+a: Bool, -z: Bool) -> {Bool.and(Bool.and(a, False{}), z) == False{} : Bool}:
   match a:
@@ -92,7 +82,7 @@ def at_edit.and_swap(+a: Bool, +c: Bool, -z: Bool) -> {Bool.and(a, Bool.and(c, z
 def at_edit.nf(+u: Bool, h: {Bool.not(u) == True{} : Bool}) -> {False{} == u : Bool}:
   match u:
     case True{}:
-      at_edit.absurd({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
     case False{}:
       {==}
 

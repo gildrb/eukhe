@@ -2,6 +2,7 @@
 # parts of every line the METRIC grammar spells, stage by stage
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/line.bend as L
 import ../../../spec/autoresearch/decimal.bend as SD
 import ../../../spec/autoresearch/metric_line.bend as SL
@@ -33,7 +34,7 @@ def alr.frac(-sp: String, -name: String, -neg: Bool, -int: List<&2, Nat>, frac: 
     case Some{fs}:
       match fs:
         case Nil{}:
-          AL.al.absurd({L.pl.frac(sp, name, neg, int, SL.spell_frac(Some{Nil{}}, trail)) == Some{L.Parts{sp, name, neg, int, Some{Nil{}}, trail}} : Maybe<&2, L.Parts>}, hf)
+          Logic.absurd({L.pl.frac(sp, name, neg, int, SL.spell_frac(Some{Nil{}}, trail)) == Some{L.Parts{sp, name, neg, int, Some{Nil{}}, trail}} : Maybe<&2, L.Parts>}, hf)
         case +f <> +fr:
           %Equal.sym(List<&2, Nat> & String, L.span_d(SL.spell_ds(f <> fr, trail)), (f <> fr, trail), AL.al.span_d_app(f <> fr, trail, hf, AL.al.stop_d_trail(trail, ht))) : {L.pl.frac.got(sp, name, neg, int, _) == Some{L.Parts{sp, name, neg, int, Some{f <> fr}, trail}} : Maybe<&2, L.Parts>}
           alr.take_ok(trail, L.Parts{sp, name, neg, int, Some{f <> fr}, trail}, ht)
@@ -42,7 +43,7 @@ def alr.frac(-sp: String, -name: String, -neg: Bool, -int: List<&2, Nat>, frac: 
 def alr.int(-sp: String, -name: String, -neg: Bool, int: List<&2, Nat>, +frac: Maybe<&2, List<&2, Nat>>, +trail: String, hi: {Bool.and(SL.nonempty_ds(int), SD.digits_ok(int)) == True{} : Bool}, hf: {SL.frac_ok(frac) == True{} : Bool}, +ht: {SL.all_trail(trail) == True{} : Bool}) -> {L.pl.int(sp, name, neg, L.span_d(SL.spell_ds(int, SL.spell_frac(frac, trail)))) == Some{L.Parts{sp, name, neg, int, frac, trail}} : Maybe<&2, L.Parts>}:
   match int:
     case Nil{}:
-      AL.al.absurd({L.pl.int(sp, name, neg, L.span_d(SL.spell_ds(Nil{}, SL.spell_frac(frac, trail)))) == Some{L.Parts{sp, name, neg, Nil{}, frac, trail}} : Maybe<&2, L.Parts>}, hi)
+      Logic.absurd({L.pl.int(sp, name, neg, L.span_d(SL.spell_ds(Nil{}, SL.spell_frac(frac, trail)))) == Some{L.Parts{sp, name, neg, Nil{}, frac, trail}} : Maybe<&2, L.Parts>}, hi)
     case +d <> +t:
       %Equal.sym(List<&2, Nat> & String, L.span_d(SL.spell_ds(d <> t, SL.spell_frac(frac, trail))), (d <> t, SL.spell_frac(frac, trail)), AL.al.span_d_app(d <> t, SL.spell_frac(frac, trail), hi, alr.stop_frac(frac, trail, ht))) : {L.pl.int(sp, name, neg, _) == Some{L.Parts{sp, name, neg, d <> t, frac, trail}} : Maybe<&2, L.Parts>}
       alr.frac(sp, name, neg, d <> t, frac, trail, hf, ht)
@@ -55,7 +56,7 @@ def alr.sign(-sp: String, -name: String, neg: Bool, +int: List<&2, Nat>, +frac: 
     case False{}:
       match int:
         case Nil{}:
-          AL.al.absurd({L.pl.sign(sp, name, SL.spell_sign(False{}, SL.spell_ds(Nil{}, SL.spell_frac(frac, trail)))) == Some{L.Parts{sp, name, False{}, Nil{}, frac, trail}} : Maybe<&2, L.Parts>}, hi)
+          Logic.absurd({L.pl.sign(sp, name, SL.spell_sign(False{}, SL.spell_ds(Nil{}, SL.spell_frac(frac, trail)))) == Some{L.Parts{sp, name, False{}, Nil{}, frac, trail}} : Maybe<&2, L.Parts>}, hi)
         case +d <> +t:
           %Equal.sym(Bool, L.same_char(SL.char(Nat.add(48n, d)), '-'), False{}, AL.al.df3(d, AL.al.and_l(Nat.is_lt(d, 10n), SD.digits_ok(t), hi))) : {L.pl.sign.at(_, sp, name, SL.char(Nat.add(48n, d)), SL.spell_ds(t, SL.spell_frac(frac, trail))) == Some{L.Parts{sp, name, False{}, d <> t, frac, trail}} : Maybe<&2, L.Parts>}
           alr.int(sp, name, False{}, d <> t, frac, trail, hi, hf, ht)
@@ -64,7 +65,7 @@ def alr.sign(-sp: String, -name: String, neg: Bool, +int: List<&2, Nat>, +frac: 
 def alr.name(-sp: String, name: String, +neg: Bool, +int: List<&2, Nat>, +frac: Maybe<&2, List<&2, Nat>>, +trail: String, hn: {Bool.and(SL.nonempty(name), SL.all_name(name)) == True{} : Bool}, hi: {Bool.and(SL.nonempty_ds(int), SD.digits_ok(int)) == True{} : Bool}, hf: {SL.frac_ok(frac) == True{} : Bool}, ht: {SL.all_trail(trail) == True{} : Bool}) -> {L.pl.name(sp, L.span_n(String.append(name, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))}))) == Some{L.Parts{sp, name, neg, int, frac, trail}} : Maybe<&2, L.Parts>}:
   match name:
     case SNil{}:
-      AL.al.absurd({L.pl.name(sp, L.span_n(String.append(SNil{}, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))}))) == Some{L.Parts{sp, SNil{}, neg, int, frac, trail}} : Maybe<&2, L.Parts>}, hn)
+      Logic.absurd({L.pl.name(sp, L.span_n(String.append(SNil{}, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))}))) == Some{L.Parts{sp, SNil{}, neg, int, frac, trail}} : Maybe<&2, L.Parts>}, hn)
     case SCon{+c, +t}:
       %Equal.sym(String & String, L.span_n(String.append(SCon{c, t}, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))})), (SCon{c, t}, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))}), AL.al.span_n_app(SCon{c, t}, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))}, hn, {==})) : {L.pl.name(sp, _) == Some{L.Parts{sp, SCon{c, t}, neg, int, frac, trail}} : Maybe<&2, L.Parts>}
       alr.sign(sp, SCon{c, t}, neg, int, frac, trail, hi, hf, ht)
@@ -73,7 +74,7 @@ def alr.name(-sp: String, name: String, +neg: Bool, +int: List<&2, Nat>, +frac: 
 def alr.sp(sp: String, +name: String, +neg: Bool, +int: List<&2, Nat>, +frac: Maybe<&2, List<&2, Nat>>, +trail: String, hs: {Bool.and(SL.nonempty(sp), SL.all_blank(sp)) == True{} : Bool}, +hn: {Bool.and(SL.nonempty(name), SL.all_name(name)) == True{} : Bool}, hi: {Bool.and(SL.nonempty_ds(int), SD.digits_ok(int)) == True{} : Bool}, hf: {SL.frac_ok(frac) == True{} : Bool}, ht: {SL.all_trail(trail) == True{} : Bool}) -> {L.pl.sp(L.span_b(String.append(sp, String.append(name, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))})))) == Some{L.Parts{sp, name, neg, int, frac, trail}} : Maybe<&2, L.Parts>}:
   match sp:
     case SNil{}:
-      AL.al.absurd({L.pl.sp(L.span_b(String.append(SNil{}, String.append(name, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))})))) == Some{L.Parts{SNil{}, name, neg, int, frac, trail}} : Maybe<&2, L.Parts>}, hs)
+      Logic.absurd({L.pl.sp(L.span_b(String.append(SNil{}, String.append(name, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))})))) == Some{L.Parts{SNil{}, name, neg, int, frac, trail}} : Maybe<&2, L.Parts>}, hs)
     case SCon{+c, +t}:
       %Equal.sym(String & String, L.span_b(String.append(SCon{c, t}, String.append(name, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))}))), (SCon{c, t}, String.append(name, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))})), AL.al.span_b_app(SCon{c, t}, String.append(name, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))}), hs, AL.al.stop_b_name(name, SCon{'=', SL.spell_sign(neg, SL.spell_ds(int, SL.spell_frac(frac, trail)))}, AL.al.and_l(SL.nonempty(name), SL.all_name(name), hn), AL.al.and_r(SL.nonempty(name), SL.all_name(name), hn)))) : {L.pl.sp(_) == Some{L.Parts{SCon{c, t}, name, neg, int, frac, trail}} : Maybe<&2, L.Parts>}
       alr.name(SCon{c, t}, name, neg, int, frac, trail, hn, hi, hf, ht)

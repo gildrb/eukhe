@@ -3,6 +3,7 @@
 # rows, and the order of kept metrics a keep extends.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/line.bend as ArL
 import ../../../bend/autoresearch/state.bend as ArS
@@ -10,30 +11,6 @@ import ../../../spec/autoresearch/segment.bend as SG
 
 # Absurd cases
 # ------------
-
-def ah.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# False is not True
-def ah.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : ah.If(_, G)
-  Unit{}
-
-def ah.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# True is not False
-def ah.absurdT(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : ah.IfF(_, G)
-  Unit{}
 
 def ah.Z(n: Nat, G: Type) -> Type:
   match n:
@@ -64,14 +41,14 @@ def ah.nsucc(-G: Type, n: Nat, e: {1n+n == n : Nat}) -> G:
 def ah.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case False{}:
-      ah.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
     case True{}:
       {==}
 
 def ah.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case False{}:
-      ah.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
     case True{}:
       e
 
@@ -162,7 +139,7 @@ def ah.last_nk0(+m: String, +sg: Nat, p: ArS.Pend, st: ArS.Status, -desc: String
     case ArS.Pend{id, kvs, fin}:
       match st:
         case ArS.Keep{}:
-          ah.absurdT({ArS.last([ArS.row(m, sg, ArS.Pend{id, kvs, fin}, Some{ArS.Keep{}}, desc)], seg) == None{} : Maybe<&2, ArD.Dec>}, h)
+          Logic.absurd_true({ArS.last([ArS.row(m, sg, ArS.Pend{id, kvs, fin}, Some{ArS.Keep{}}, desc)], seg) == None{} : Maybe<&2, ArD.Dec>}, h)
         case ArS.Discard{}:
           ah.kof(Nat.is_eq(sg, seg), ArS.lookup(kvs, m))
         case ArS.Crash{}:

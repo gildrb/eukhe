@@ -3,6 +3,7 @@
 # on, and the first that fits answers its own fit at its index.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ../../../laws/shape/search.bend as ShapeSearch
@@ -19,30 +20,19 @@ def sfe.none_some(-G: Type, -y: S.Found, e: {None{} == Some{y} : Maybe<&2, S.Fou
   %e : sfe.MIf(_, G)
   Unit{}
 
-def sfe.BIf(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def sfe.false_true(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : sfe.BIf(_, G)
-  Unit{}
-
 def sfe.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      sfe.false_true({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def sfe.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      sfe.false_true({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def sfe.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -84,7 +74,7 @@ def sfe.unfit(x: Maybe<&2, S.Hit>, e: {ShapeSearch.sp_unfit(S.first.hit(x, 0n, k
     case Some{h}:
       match h:
         case S.Hit{r, p}:
-          sfe.false_true({Some{S.Hit{r, p}} == None{} : Maybe<&2, S.Hit>}, e)
+          Logic.absurd({Some{S.Hit{r, p}} == None{} : Maybe<&2, S.Hit>}, e)
 
 # a shape that fits alone with f answers f at any index
 def sfe.hit(x: Maybe<&2, S.Hit>, +i: Nat, -more: Unit -> Maybe<&2, S.Found>, +f: S.Fit, e: {S.first.hit(x, 0n, k => None{}) == Some{S.Found{0n, f}} : Maybe<&2, S.Found>}) -> {S.first.hit(x, i, more) == Some{S.Found{i, f}} : Maybe<&2, S.Found>}:

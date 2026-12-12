@@ -4,6 +4,7 @@
 # reply starts with tag 0, never the refusal's tag 1
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_autoresearch.bend as FAr
 import ../../bend/autoresearch/line.bend as ArL
@@ -31,7 +32,7 @@ def rks.G(+s: ArS.St, +t: String, r: FAr.St & String) -> Type:
 def rks.answer(r: ArS.Res, +s: ArS.St, +t: String) -> rks.G(s, t, FAr.answer(r, s)):
   match r:
     case ArS.Took{s2, e, stop}:
-      h => AS.as.absurd_tf({FAr.Live{s2} == FAr.Live{s} : FAr.St}, rks.tag(FAr.put_eff(e, Wr.put_bool(stop, "")), Wr.put_str(t, ""), h))
+      h => Logic.absurd_true({FAr.Live{s2} == FAr.Live{s} : FAr.St}, rks.tag(FAr.put_eff(e, Wr.put_bool(stop, "")), Wr.put_str(t, ""), h))
     case ArS.Refuse{u}:
       h => {==}
 

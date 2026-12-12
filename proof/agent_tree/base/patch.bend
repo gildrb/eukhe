@@ -2,38 +2,26 @@
 # (integration T3-T5, halves T1/T8)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
 import ../../../spec/agents/agent_tree.bend as S
 
 # Logic
 # -----
 
-# G when b is True, Unit when False
-def at_patch.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# False is not True: anything follows
-def at_patch.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : at_patch.If(_, G)
-  Unit{}
-
 def at_patch.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      at_patch.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def at_patch.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      at_patch.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def at_patch.and_intro(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
@@ -115,7 +103,7 @@ def at_patch.le_succ_r(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) ->
     case 0n y:
       {==}
     case 1n+x 0n:
-      at_patch.absurd({Nat.is_le(1n+x, 1n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+x, 1n) == True{} : Bool}, h)
     case 1n+x 1n+y:
       at_patch.le_succ_r(x, y, h)
 
@@ -490,7 +478,7 @@ def at_patch.commute(+g: List<&2, Nat>, +p: List<&2, Maybe<&2, Nat>>, +q: List<&
                       %at_patch.commute(zt, xt, yt, e) : {u <> T.apply(T.apply(zt, xt), yt) == u <> _ : List<&2, Nat>}
                       {==}
                     case Some{v}:
-                      at_patch.absurd({v <> T.apply(T.apply(zt, xt), yt) == u <> T.apply(T.apply(zt, yt), xt) : List<&2, Nat>}, e)
+                      Logic.absurd({v <> T.apply(T.apply(zt, xt), yt) == u <> T.apply(T.apply(zt, yt), xt) : List<&2, Nat>}, e)
 
 # a head written over an unwritten one keeps the patches disjoint
 def at_patch.dw_cons_none(y: Maybe<&2, Nat>, -p: List<&2, Maybe<&2, Nat>>, -q: List<&2, Maybe<&2, Nat>>, h: {at_patch.dw(p, q) == True{} : Bool}) -> {at_patch.dw(y <> p, None{} <> q) == True{} : Bool}:
@@ -534,7 +522,7 @@ def at_patch.dw_restrict(+a: List<&2, Maybe<&2, Nat>>, +sa: List<&2, Bool>, +x: 
                     case Con{b, bt}:
                       match b:
                         case True{}:
-                          at_patch.absurd({at_patch.dw(S.restrict(y <> yt, True{} <> ct), S.restrict(w <> wt, True{} <> bt)) == True{} : Bool}, e)
+                          Logic.absurd({at_patch.dw(S.restrict(y <> yt, True{} <> ct), S.restrict(w <> wt, True{} <> bt)) == True{} : Bool}, e)
                         case False{}:
                           at_patch.dw_cons_none(y, S.restrict(yt, ct), S.restrict(wt, bt), at_patch.dw_restrict(yt, ct, wt, bt, e))
             case False{}:
@@ -594,7 +582,7 @@ def at_patch.eq_cov(+u: List<&2, Nat>, +s: List<&2, Bool>, +e: {S.nats_eq(u, S.c
     case Con{n, ut}:
       match s:
         case Nil{}:
-          at_patch.absurd({at_patch.cov(n <> ut, []) == True{} : Bool}, e)
+          Logic.absurd({at_patch.cov(n <> ut, []) == True{} : Bool}, e)
         case Con{b, bt}:
           match b:
             case True{}:
@@ -608,14 +596,14 @@ def at_patch.zero_r(x: Nat, -y: Nat, e: {Nat.is_eq(Nat.add(x, y), 0n) == True{} 
     case 0n:
       e
     case 1n+p:
-      at_patch.absurd({Nat.is_eq(y, 0n) == True{} : Bool}, e)
+      Logic.absurd({Nat.is_eq(y, 0n) == True{} : Bool}, e)
 
 def at_patch.zero_l(x: Nat, -y: Nat, e: {Nat.is_eq(Nat.add(x, y), 0n) == True{} : Bool}) -> {Nat.is_eq(x, 0n) == True{} : Bool}:
   match x:
     case 0n:
       {==}
     case 1n+p:
-      at_patch.absurd({Nat.is_eq(1n+p, 0n) == True{} : Bool}, e)
+      Logic.absurd({Nat.is_eq(1n+p, 0n) == True{} : Bool}, e)
 
 def at_patch.cov_addv_r(+p: List<&2, Nat>, +q: List<&2, Nat>, +s: List<&2, Bool>, +e: {at_patch.cov(S.addv(p, q), s) == True{} : Bool}) -> {at_patch.cov(q, s) == True{} : Bool}:
   match p:
@@ -632,7 +620,7 @@ def at_patch.cov_addv_r(+p: List<&2, Nat>, +q: List<&2, Nat>, +s: List<&2, Bool>
         case Con{y, yt}:
           match s:
             case Nil{}:
-              at_patch.absurd({at_patch.cov(y <> yt, []) == True{} : Bool}, e)
+              Logic.absurd({at_patch.cov(y <> yt, []) == True{} : Bool}, e)
             case Con{b, bt}:
               match b:
                 case True{}:
@@ -651,7 +639,7 @@ def at_patch.cov_addv_l(+p: List<&2, Nat>, +q: List<&2, Nat>, +s: List<&2, Bool>
         case Con{y, yt}:
           match s:
             case Nil{}:
-              at_patch.absurd({at_patch.cov(x <> xt, []) == True{} : Bool}, e)
+              Logic.absurd({at_patch.cov(x <> xt, []) == True{} : Bool}, e)
             case Con{b, bt}:
               match b:
                 case True{}:
@@ -668,17 +656,17 @@ def at_patch.cov_incl(+ls: List<&2, Bool>, +s: List<&2, Bool>, e: {at_patch.cov(
         case True{}:
           match s:
             case Nil{}:
-              at_patch.absurd({at_patch.incl(True{} <> xt, []) == True{} : Bool}, e)
+              Logic.absurd({at_patch.incl(True{} <> xt, []) == True{} : Bool}, e)
             case Con{b, bt}:
               match b:
                 case True{}:
                   at_patch.cov_incl(xt, bt, e)
                 case False{}:
-                  at_patch.absurd({at_patch.incl(True{} <> xt, False{} <> bt) == True{} : Bool}, e)
+                  Logic.absurd({at_patch.incl(True{} <> xt, False{} <> bt) == True{} : Bool}, e)
         case False{}:
           match s:
             case Nil{}:
-              at_patch.absurd({at_patch.incl(False{} <> xt, []) == True{} : Bool}, e)
+              Logic.absurd({at_patch.incl(False{} <> xt, []) == True{} : Bool}, e)
             case Con{b, bt}:
               match b:
                 case True{}:
@@ -722,14 +710,14 @@ def at_patch.restrict_id(+a: List<&2, Maybe<&2, Nat>>, +s: List<&2, Bool>, e: {S
         case Some{v}:
           match s:
             case Nil{}:
-              at_patch.absurd({Some{v} <> xt == None{} <> S.restrict(xt, []) : List<&2, Maybe<&2, Nat>>}, e)
+              Logic.absurd({Some{v} <> xt == None{} <> S.restrict(xt, []) : List<&2, Maybe<&2, Nat>>}, e)
             case Con{b, bt}:
               match b:
                 case True{}:
                   %at_patch.restrict_id(xt, bt, e) : {Some{v} <> xt == Some{v} <> _ : List<&2, Maybe<&2, Nat>>}
                   {==}
                 case False{}:
-                  at_patch.absurd({Some{v} <> xt == None{} <> S.restrict(xt, bt) : List<&2, Maybe<&2, Nat>>}, e)
+                  Logic.absurd({Some{v} <> xt == None{} <> S.restrict(xt, bt) : List<&2, Maybe<&2, Nat>>}, e)
 
 # integrating a child over a scope inside s keeps the patch within s
 def at_patch.within_overlay(+a: List<&2, Maybe<&2, Nat>>, +c: List<&2, Maybe<&2, Nat>>, +sa: List<&2, Bool>, +s: List<&2, Bool>, +hc: {S.within(c, s) == True{} : Bool}, hs: {at_patch.incl(sa, s) == True{} : Bool}) -> {S.within(T.overlay(c, a, sa), s) == True{} : Bool}:
@@ -759,13 +747,13 @@ def at_patch.within_overlay(+a: List<&2, Maybe<&2, Nat>>, +c: List<&2, Maybe<&2,
                 case True{}:
                   match s:
                     case Nil{}:
-                      at_patch.absurd({S.within(T.overlay([], x <> xt, True{} <> bt), []) == True{} : Bool}, hs)
+                      Logic.absurd({S.within(T.overlay([], x <> xt, True{} <> bt), []) == True{} : Bool}, hs)
                     case Con{d, dt}:
                       match d:
                         case True{}:
                           at_patch.within_overlay(xt, [], bt, dt, {==}, hs)
                         case False{}:
-                          at_patch.absurd({S.within(T.overlay([], x <> xt, True{} <> bt), False{} <> dt) == True{} : Bool}, hs)
+                          Logic.absurd({S.within(T.overlay([], x <> xt, True{} <> bt), False{} <> dt) == True{} : Bool}, hs)
                 case False{}:
                   match s:
                     case Nil{}:
@@ -785,13 +773,13 @@ def at_patch.within_overlay(+a: List<&2, Maybe<&2, Nat>>, +c: List<&2, Maybe<&2,
                 case True{}:
                   match s:
                     case Nil{}:
-                      at_patch.absurd({S.within(T.overlay(c0 <> ct, x <> xt, True{} <> bt), []) == True{} : Bool}, hs)
+                      Logic.absurd({S.within(T.overlay(c0 <> ct, x <> xt, True{} <> bt), []) == True{} : Bool}, hs)
                     case Con{d, dt}:
                       match d:
                         case True{}:
                           at_patch.within_overlay(xt, ct, bt, dt, hc, hs)
                         case False{}:
-                          at_patch.absurd({S.within(T.overlay(c0 <> ct, x <> xt, True{} <> bt), False{} <> dt) == True{} : Bool}, hs)
+                          Logic.absurd({S.within(T.overlay(c0 <> ct, x <> xt, True{} <> bt), False{} <> dt) == True{} : Bool}, hs)
                 case False{}:
                   match s:
                     case Nil{}:
@@ -831,13 +819,13 @@ def at_patch.within_seq(+p: List<&2, Maybe<&2, Nat>>, +q: List<&2, Maybe<&2, Nat
             case Some{v}:
               match s:
                 case Nil{}:
-                  at_patch.absurd({S.within(T.seq(x <> xt, Some{v} <> yt), []) == True{} : Bool}, hq)
+                  Logic.absurd({S.within(T.seq(x <> xt, Some{v} <> yt), []) == True{} : Bool}, hq)
                 case Con{d, dt}:
                   match d:
                     case True{}:
                       at_patch.within_seq(xt, yt, dt, hp, hq)
                     case False{}:
-                      at_patch.absurd({S.within(T.seq(x <> xt, Some{v} <> yt), False{} <> dt) == True{} : Bool}, hq)
+                      Logic.absurd({S.within(T.seq(x <> xt, Some{v} <> yt), False{} <> dt) == True{} : Bool}, hq)
 
 # a tidy subtree's integrated patch stays within its scope
 def at_patch.res_within(+n: T.Node, e: {S.tidy(n) == True{} : Bool}) -> {S.within(T.result(n), T.scope_of(T.info(n))) == True{} : Bool}:

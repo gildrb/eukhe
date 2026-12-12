@@ -2,6 +2,7 @@
 # model (autoresearch/step): what an accepted step leaves, per event
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/line.bend as ArL
 import ../../../bend/autoresearch/state.bend as ArS
@@ -11,22 +12,6 @@ import ../../../laws/autoresearch/model.bend as Autoresearch
 
 # Logic
 # -----
-
-def as.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# False is not True: anything follows
-def as.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : as.BD(_, A, Unit)
-  Unit{}
-
-def as.absurd_tf(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : as.BD(_, Unit, A)
-  Unit{}
 
 def as.MB(m: Maybe<&2, String>, g: Type) -> Type:
   match m:
@@ -53,14 +38,14 @@ def as.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == 
     case True{}:
       {==}
     case False{}:
-      as.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def as.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      as.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 # a or b, with b raised to c
 def as.or_mono(a: Bool, -b: Bool, -c: Bool, f: {b == True{} : Bool} -> {c == True{} : Bool}, e: {Bool.or(a, b) == True{} : Bool}) -> {Bool.or(a, c) == True{} : Bool}:
@@ -104,9 +89,9 @@ def as.nat_eq(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b 
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      as.absurd({0n == 1n+q : Nat}, e)
+      Logic.absurd({0n == 1n+q : Nat}, e)
     case 1n+p 0n:
-      as.absurd({1n+p == 0n : Nat}, e)
+      Logic.absurd({1n+p == 0n : Nat}, e)
     case 1n+p 1n+q:
       %as.nat_eq(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
@@ -115,10 +100,10 @@ def as.nat_eq(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b 
 # -------
 
 def as.lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
-  as.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
+  Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
 
 def as.gt_eq(-G: Type, e: {GT{} == EQ{} : Cmp}) -> G:
-  as.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
+  Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
 
 def as.cmp_eq_fin(-p: Nat, -at: Word(p), -bt: Word(p), t: Cmp, +ab: Bool, +bb: Bool,
   et: {Word.cmp(p, at, bt) == t : Cmp},
@@ -192,35 +177,35 @@ def as.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(a
     case SNil{} SNil{}:
       match c:
         case LT{}:
-          as.absurd({SNil{} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
         case EQ{}:
           ({==}, {==})
         case GT{}:
-          as.absurd({SNil{} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
     case SNil{} SCon{h, t}:
       match c:
         case LT{}:
-          as.absurd({SNil{} == SCon{h, t} : String} & {LT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SCon{h, t} : String} & {LT{} == EQ{} : Cmp}, e)
         case EQ{}:
-          as.absurd({SNil{} == SCon{h, t} : String} & {EQ{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SCon{h, t} : String} & {EQ{} == EQ{} : Cmp}, e)
         case GT{}:
-          as.absurd({SNil{} == SCon{h, t} : String} & {GT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SCon{h, t} : String} & {GT{} == EQ{} : Cmp}, e)
     case SCon{h, t} SNil{}:
       match c:
         case LT{}:
-          as.absurd({SCon{h, t} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{h, t} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
         case EQ{}:
-          as.absurd({SCon{h, t} == SNil{} : String} & {EQ{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{h, t} == SNil{} : String} & {EQ{} == EQ{} : Cmp}, e)
         case GT{}:
-          as.absurd({SCon{h, t} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{h, t} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
     case SCon{Chr{+x}, +t1} SCon{Chr{+y}, +t2}:
       match c:
         case LT{}:
-          as.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {LT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {LT{} == EQ{} : Cmp}, e)
         case EQ{}:
           as.str_cons(x, y, t1, t2, as.str_sound(t1, t2, U32.cmp(x, y), e))
         case GT{}:
-          as.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
 
 # String.eq is equality
 def as.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
@@ -409,7 +394,7 @@ def as.init_took(+s: ArS.St, +c: ArS.Cfg, +fresh: Bool, +harness: Bool, -s2: ArS
 def as.snoc_flag(runs: List<&2, ArS.Row>, -x: List<&2, ArS.Row>, +id: Nat, h: {Autoresearch.ar_flagged(runs, id) == True{} : Bool}) -> {Autoresearch.ar_flagged(ArS.snoc(runs, x), id) == True{} : Bool}:
   match runs:
     case Nil{}:
-      as.absurd({Autoresearch.ar_flagged(x, id) == True{} : Bool}, h)
+      Logic.absurd({Autoresearch.ar_flagged(x, id) == True{} : Bool}, h)
     case +r <> t:
       as.or_mono(Autoresearch.ar_flagged.at(r, id), Autoresearch.ar_flagged(t, id), Autoresearch.ar_flagged(ArS.snoc(t, x), id), h2 => as.snoc_flag(t, x, id, h2), h)
 

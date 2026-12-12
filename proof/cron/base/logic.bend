@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area cron share: logic
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/cron.bend as Cr
 
 # ---- cron ----
@@ -19,21 +20,6 @@ import ../../../bend/cron.bend as Cr
 
 # Logic and numbers
 # -----------------
-
-def cron.pc.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def cron.pc.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : cron.pc.BD(_, Unit, A)
-  Unit{}
-
-def cron.pc.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : cron.pc.BD(_, A, Unit)
-  Unit{}
 
 def cron.pc.or_false_r(a: Bool, h: {Bool.or(a, False{}) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -56,16 +42,16 @@ def cron.pc.or_false_r(a: Bool, h: {Bool.or(a, False{}) == True{} : Bool}) -> {a
 # --------------------------------
 
 def cron_step.pc.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  cron.pc.absurd(A, e)
+  Logic.absurd_true(A, e)
 
 def cron.pc.eq_of(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      cron.pc.absurdF({0n == 1n+q : Nat}, h)
+      Logic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      cron.pc.absurdF({1n+p == 0n : Nat}, h)
+      Logic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       +e = cron.pc.eq_of(p, q, h)
       %e : {1n+p == 1n+_ : Nat}

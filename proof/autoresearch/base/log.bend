@@ -4,6 +4,7 @@
 # flagged ones
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/line.bend as ArL
 import ../../../bend/autoresearch/state.bend as ArS
@@ -356,18 +357,6 @@ def ag.view(+f: Maybe<&2, ArD.Dec>, +l: Maybe<&2, ArD.Dec>, +vs: List<&2, ArD.De
 # Counted metrics
 # ---------------
 
-def ag.BIf(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# False is not True: anything follows
-def ag.ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : ag.BIf(_, G)
-  Unit{}
-
 def ag.cnt_at(a: Bool, b: Bool, f: Bool, m: Maybe<&2, ArD.Dec>, -r: List<&2, ArD.Dec>, -k: Nat, ih: {ArT.dlen(r) == k : Nat}) -> {ArT.dlen(ArT.vals.at(Bool.and(a, Bool.and(b, Bool.not(f))), m, r)) == Nat.add(Autoresearch.ar_one(Bool.and(a, Bool.and(b, Bool.and(Bool.not(f), Maybe.is_some(&2, ArD.Dec, m))))), k) : Nat}:
   match a:
     case False{}:
@@ -418,6 +407,6 @@ def ag.none_lt(n: Nat, -b: Maybe<&2, ArD.Dec>, -x: Maybe<&2, ArD.Dec>, -vs: List
             case 1n+r:
               match r:
                 case 0n:
-                  ag.ft({ArT.conf.count(Nat.is_le(3n, 3n), b, x, vs, 3n) == None{} : Maybe<&2, Nat>}, h)
+                  Logic.absurd({ArT.conf.count(Nat.is_le(3n, 3n), b, x, vs, 3n) == None{} : Maybe<&2, Nat>}, h)
                 case 1n+u:
-                  ag.ft({ArT.conf.count(Nat.is_le(3n, 4n+u), b, x, vs, 4n+u) == None{} : Maybe<&2, Nat>}, h)
+                  Logic.absurd({ArT.conf.count(Nat.is_le(3n, 4n+u), b, x, vs, 4n+u) == None{} : Maybe<&2, Nat>}, h)

@@ -1,6 +1,7 @@
 # eukhe: lemmas of the autoresearch decimal order (bend/autoresearch/dec.bend)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../laws/autoresearch/model.bend as Autoresearch
 import ../../../spec/autoresearch/decimal.bend as SD
@@ -97,30 +98,26 @@ def ad.BD(b: Bool, t: Type, f: Type) -> Type:
     case False{}:
       f
 
-def ad.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : ad.BD(_, A, Unit)
-  Unit{}
-
 def ad.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      ad.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def ad.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      ad.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def ad.and_intro(a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case True{}:
       hb
     case False{}:
-      ad.absurd({Bool.and(False{}, b) == True{} : Bool}, ha)
+      Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ha)
 
 def ad.and_true(b: Bool) -> {b == Bool.and(b, True{}) : Bool}:
   match b:
@@ -199,22 +196,22 @@ def ad.is_eq_of(+m: Nat, -n: Nat, e: {m == n : Nat}) -> {Nat.is_eq(m, n) == True
 def ad.lt_add(x: Nat, n: Nat, -z: Nat, h: {Nat.is_lt(x, n) == True{} : Bool}) -> {Nat.cmp(x, Nat.add(n, z)) == LT{} : Cmp}:
   match x n:
     case 0n 0n:
-      ad.absurd({Nat.cmp(0n, Nat.add(0n, z)) == LT{} : Cmp}, h)
+      Logic.absurd({Nat.cmp(0n, Nat.add(0n, z)) == LT{} : Cmp}, h)
     case 0n 1n+m:
       {==}
     case 1n+p 0n:
-      ad.absurd({Nat.cmp(1n+p, Nat.add(0n, z)) == LT{} : Cmp}, h)
+      Logic.absurd({Nat.cmp(1n+p, Nat.add(0n, z)) == LT{} : Cmp}, h)
     case 1n+p 1n+m:
       ad.lt_add(p, m, z, h)
 
 def ad.gt_add(y: Nat, n: Nat, -z: Nat, h: {Nat.is_lt(y, n) == True{} : Bool}) -> {Nat.cmp(Nat.add(n, z), y) == GT{} : Cmp}:
   match y n:
     case 0n 0n:
-      ad.absurd({Nat.cmp(Nat.add(0n, z), 0n) == GT{} : Cmp}, h)
+      Logic.absurd({Nat.cmp(Nat.add(0n, z), 0n) == GT{} : Cmp}, h)
     case 0n 1n+m:
       {==}
     case 1n+p 0n:
-      ad.absurd({Nat.cmp(Nat.add(0n, z), 1n+p) == GT{} : Cmp}, h)
+      Logic.absurd({Nat.cmp(Nat.add(0n, z), 1n+p) == GT{} : Cmp}, h)
     case 1n+p 1n+m:
       ad.gt_add(p, m, z, h)
 
@@ -311,9 +308,9 @@ def ad.num_lex(xs: List<&2, Nat>, ys: List<&2, Nat>, +a: Nat, +b: Nat, hl: {Nat.
     case Nil{} Nil{}:
       ad.then_eq(Nat.cmp(a, b))
     case Nil{} y <> yr:
-      ad.absurd({Nat.cmp(a, SD.num.go(yr, Nat.add(Nat.mul(b, 10n), y))) == ArD.then(Nat.cmp(a, b), LT{}) : Cmp}, hl)
+      Logic.absurd({Nat.cmp(a, SD.num.go(yr, Nat.add(Nat.mul(b, 10n), y))) == ArD.then(Nat.cmp(a, b), LT{}) : Cmp}, hl)
     case x <> xr Nil{}:
-      ad.absurd({Nat.cmp(SD.num.go(xr, Nat.add(Nat.mul(a, 10n), x)), b) == ArD.then(Nat.cmp(a, b), GT{}) : Cmp}, hl)
+      Logic.absurd({Nat.cmp(SD.num.go(xr, Nat.add(Nat.mul(a, 10n), x)), b) == ArD.then(Nat.cmp(a, b), GT{}) : Cmp}, hl)
     case +x <> +xr +y <> +yr:
       %ad.then_assoc(Nat.cmp(a, b), Nat.cmp(x, y), ArD.lex(xr, yr)) : {Nat.cmp(SD.num.go(xr, Nat.add(Nat.mul(a, 10n), x)), SD.num.go(yr, Nat.add(Nat.mul(b, 10n), y))) == _ : Cmp}
       %ad.digit_cmp(a, b, x, y, ad.and_l(Nat.is_lt(x, 10n), SD.digits_ok(xr), hx), ad.and_l(Nat.is_lt(y, 10n), SD.digits_ok(yr), hy)) : {Nat.cmp(SD.num.go(xr, Nat.add(Nat.mul(a, 10n), x)), SD.num.go(yr, Nat.add(Nat.mul(b, 10n), y))) == ArD.then(_, ArD.lex(xr, yr)) : Cmp}

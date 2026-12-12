@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW flag_marks
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP
 import ../../spec/autoresearch/metric_line.bend as SL
@@ -19,9 +20,9 @@ def fmk.hit2(a: Bool, h: Bool, -b: Bool, -c: Bool, eh: {Bool.and(a, h) == True{}
         case True{}:
           {==}
         case False{}:
-          AS.as.absurd({Bool.and(Bool.or(False{}, b), Bool.or(True{}, c)) == True{} : Bool}, eh)
+          Logic.absurd({Bool.and(Bool.or(False{}, b), Bool.or(True{}, c)) == True{} : Bool}, eh)
     case False{}:
-      AS.as.absurd({Bool.and(Bool.or(False{}, b), Bool.or(False{}, c)) == True{} : Bool}, eh)
+      Logic.absurd({Bool.and(Bool.or(False{}, b), Bool.or(False{}, c)) == True{} : Bool}, eh)
 
 def fmk.hit(r: ArS.Row, +n: Nat, -b: Bool, -c: Bool, eh: {ArP.flag.hit(r, n) == True{} : Bool}) -> {Bool.and(Bool.or(Autoresearch.ar_logged_id.at(r, n), b), Bool.or(Autoresearch.ar_flagged.at(ArP.flag.set(r), n), c)) == True{} : Bool}:
   match r:
@@ -37,9 +38,9 @@ def fmk.both(a: Bool, b: Bool, c: Bool, d: Bool, e: {Bool.and(b, d) == True{} : 
     case True{} True{} False{} True{}:
       {==}
     case True{} True{} False{} False{}:
-      AS.as.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
     case True{} False{} c d:
-      AS.as.absurd({Bool.and(True{}, Bool.or(c, d)) == True{} : Bool}, e)
+      Logic.absurd({Bool.and(True{}, Bool.or(c, d)) == True{} : Bool}, e)
     case False{} True{} True{} True{}:
       {==}
     case False{} True{} True{} False{}:
@@ -47,9 +48,9 @@ def fmk.both(a: Bool, b: Bool, c: Bool, d: Bool, e: {Bool.and(b, d) == True{} : 
     case False{} True{} False{} True{}:
       {==}
     case False{} True{} False{} False{}:
-      AS.as.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
     case False{} False{} c d:
-      AS.as.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def fmk.miss(q: List<&2, ArS.Row> & Bool, +r: ArS.Row, +t: List<&2, ArS.Row>, +n: Nat, hq: fmk.Mark(q, t, n)) -> fmk.Mark(ArP.flag.at(False{}, r, t, q), r <> t, n):
   (rs, found) = q
@@ -65,7 +66,7 @@ def fmk.at(hit: Bool, +r: ArS.Row, +t: List<&2, ArS.Row>, q: List<&2, ArS.Row> &
 def fmk.rows(runs: List<&2, ArS.Row>, +n: Nat) -> fmk.Mark(ArP.flag.rows(runs, n), runs, n):
   match runs:
     case Nil{}:
-      f => AS.as.absurd({False{} == True{} : Bool}, f)
+      f => Logic.absurd({False{} == True{} : Bool}, f)
     case +r <> +t:
       fmk.at(ArP.flag.hit(r, n), r, t, ArP.flag.rows(t, n), n, fmk.rows(t, n), {==})
 

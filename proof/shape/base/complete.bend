@@ -6,6 +6,7 @@
 # the chars after a place reads the same (LU.shu.fi).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ../base.bend as LA
@@ -18,7 +19,7 @@ import ./whole.bend as LN
 import ./sound.bend as LS
 
 def shc.lt0(-G: Type, +a: Nat, +ha: Nat, e: {ha == a : Nat}, h: {Nat.is_lt(a, 0n) == True{} : Bool}) -> G:
-  LU.shu.absurd(G, Equal.trans(Bool, False{}, Nat.is_lt(a, 0n), True{}, Equal.sym(Bool, Nat.is_lt(a, 0n), False{}, LU.shu.lt_zero(a)), h))
+  Logic.absurd(G, Equal.trans(Bool, False{}, Nat.is_lt(a, 0n), True{}, Equal.sym(Bool, Nat.is_lt(a, 0n), False{}, LU.shu.lt_zero(a)), h))
 
 # a reading z of the piece, then a reading of the rest from z
 def shc.fin(+R1: List<&2, S.St>, +g: Nat, +t: List<&2, S.Piece>, +b1: Nat, +z: S.St, -r: S.St, hz: Shape.sp_has(z, R1), hr: Shape.sp_has(r, Shape.sp_reads(1n+g, t, [z], b1))) -> Shape.sp_has(r, List.append(&2, S.St, Shape.sp_reads(1n+g, t, R1, b1), Nil{})):

@@ -3,6 +3,7 @@
 # another id than one past it is refused
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP
 import ../../laws/autoresearch/model.bend as ArM
@@ -16,7 +17,7 @@ def swr.of(s: ArS.St, +n: Nat, has: {ArM.ar_no_cfg(s) == False{} : Bool}, ne: {N
     case ArS.St{cfg, seg, mode, +runs, +pend}:
       match cfg:
         case None{}:
-          AS.as.absurd_tf({ArP.step(ArS.St{None{}, seg, mode, runs, pend}, ArS.Begin{n}) == ArS.Refuse{String.append("autoresearch.run: the next run is ", Nat.show(1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend))))} : ArS.Res}, has)
+          Logic.absurd_true({ArP.step(ArS.St{None{}, seg, mode, runs, pend}, ArS.Begin{n}) == ArS.Refuse{String.append("autoresearch.run: the next run is ", Nat.show(1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend))))} : ArS.Res}, has)
         case Some{c}:
           %Equal.sym(Bool, Nat.is_eq(n, 1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend))), False{}, ne) : {ArP.begin.at(_, 1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend)), c, seg, mode, runs, pend) == ArS.Refuse{String.append("autoresearch.run: the next run is ", Nat.show(1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend))))} : ArS.Res}
           {==}

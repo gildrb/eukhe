@@ -3,6 +3,7 @@
 # smallest metric (stats.bend low), for the proof of LAW confidence_exact
 
 import Base
+import ../../../base/logic/logic.bend as Logic
 import ../../../../bend/autoresearch/dec.bend as ArD
 import ../../../../bend/autoresearch/stats.bend as ArT
 import ../../../../spec/autoresearch/decimal.bend as SD
@@ -38,9 +39,9 @@ def ac.lt_add_pos(+K: Nat, +Y: Nat, +h: {Nat.is_lt(0n, Y) == True{} : Bool}) -> 
 def ac.sub_pos_lt(K: Nat, X: Nat, h0: {Nat.is_lt(0n, X) == True{} : Bool}, hx: {Nat.is_le(X, K) == True{} : Bool}) -> {Nat.is_lt(Nat.sub(K, X), K) == True{} : Bool}:
   match K X:
     case kk 0n:
-      CN.ac.ft({Nat.is_lt(Nat.sub(kk, 0n), kk) == True{} : Bool}, h0)
+      Logic.absurd({Nat.is_lt(Nat.sub(kk, 0n), kk) == True{} : Bool}, h0)
     case 0n 1n++x:
-      CN.ac.ft({Nat.is_lt(Nat.sub(0n, 1n+x), 0n) == True{} : Bool}, hx)
+      Logic.absurd({Nat.is_lt(Nat.sub(0n, 1n+x), 0n) == True{} : Bool}, hx)
     case 1n++k 1n++x:
       CN.ac.le_lt_trans(Nat.sub(k, x), k, 1n+k, CN.ac.sub_le_self(k, x), CN.ac.lt_succ(k))
 

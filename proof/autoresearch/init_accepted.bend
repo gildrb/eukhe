@@ -5,6 +5,7 @@
 # (AE.ev.abandons)
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP
 import ../../laws/autoresearch/model.bend as ArM
@@ -27,7 +28,7 @@ def iac.need(harness: Bool, hs: {harness == True{} : Bool}, +c: ArS.Cfg, +seg2: 
     case True{}:
       iac.set(c, seg2, m, old, seg, mode, runs, pend)
     case False{}:
-      AS.as.absurd(AutoresearchEvents.ar_init_ok(ArS.St{old, seg, mode, runs, pend}, c, ArP.init.need(False{}, c, seg2, m, seg, runs, pend)), hs)
+      Logic.absurd(AutoresearchEvents.ar_init_ok(ArS.St{old, seg, mode, runs, pend}, c, ArP.init.need(False{}, c, seg2, m, seg, runs, pend)), hs)
 
 def iac.old(old: Maybe<&2, ArS.Cfg>, +c: ArS.Cfg, fresh: Bool, +harness: Bool, +seg: Nat, +mode: ArS.Mode, +runs: List<&2, ArS.Row>, +pend: Maybe<&2, ArS.Pend>, hs: {Bool.or(harness, Bool.not(Bool.or(ArM.ar_no_cfg(ArS.St{old, seg, mode, runs, pend}), fresh))) == True{} : Bool}, kind: {AutoresearchEvents.ar_kind_ok(ArS.St{old, seg, mode, runs, pend}, fresh, c) == True{} : Bool}) -> AutoresearchEvents.ar_init_ok(ArS.St{old, seg, mode, runs, pend}, c, ArP.init.old(old, c, fresh, harness, seg, runs, pend)):
   match old:

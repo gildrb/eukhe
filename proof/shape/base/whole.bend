@@ -3,6 +3,7 @@
 # by more parts, and the steps of Same, the zero-width pieces and Ahead.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ../base.bend as LA
@@ -200,12 +201,12 @@ def shn.is_empty(xs: List<&2, S.St>, h: {List.is_empty(&2, S.St, xs) == True{} :
     case Nil{}:
       {==}
     case x <> t:
-      LU.shu.absurd({x <> t == Nil{} : List<&2, S.St>}, h)
+      Logic.absurd({x <> t == Nil{} : List<&2, S.St>}, h)
 
 def shn.some_of(r: Maybe<&2, S.St>, -z: S.St, h: {Shape.sp_some(r) == True{} : Bool}) -> &y: S.St -> {r == Some{y} : Maybe<&2, S.St>}:
   match r:
     case None{}:
-      LU.shu.absurd(&y: S.St -> {None{} == Some{y} : Maybe<&2, S.St>}, h)
+      Logic.absurd(&y: S.St -> {None{} == Some{y} : Maybe<&2, S.St>}, h)
     case Some{+y}:
       (y, {==})
 

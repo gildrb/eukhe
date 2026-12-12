@@ -3,6 +3,7 @@
 # the help leaves within max_nodes
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
 import ../../../bend/agent_crown.bend as A
 import ../../../spec/agents/agent_tree.bend as S
@@ -234,7 +235,7 @@ def ac_reach.le_sub(+x: Nat, l: Nat, n: Nat, h: {Nat.is_le(Nat.add(x, l), n) == 
     case 1n+q:
       match n:
         case 0n:
-          AR.at_reach.absurd({Nat.is_le(x, 0n) == True{} : Bool}, AR.at_reach.tr(Nat, Nat.add(x, 1n+q), 1n+Nat.add(x, q), z => {Nat.is_le(z, 0n) == True{} : Bool}, AR.at_reach.add_succ(x, q), h))
+          Logic.absurd({Nat.is_le(x, 0n) == True{} : Bool}, AR.at_reach.tr(Nat, Nat.add(x, 1n+q), 1n+Nat.add(x, q), z => {Nat.is_le(z, 0n) == True{} : Bool}, AR.at_reach.add_succ(x, q), h))
         case 1n+m:
           ac_reach.le_sub(x, q, m, AR.at_reach.tr(Nat, Nat.add(x, 1n+q), 1n+Nat.add(x, q), z => {Nat.is_le(z, 1n+m) == True{} : Bool}, AR.at_reach.add_succ(x, q), h))
 
@@ -393,9 +394,9 @@ def ac_reach.eq_nat(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a
     case 0n 0n:
       {==}
     case 0n 1n+y:
-      AR.at_reach.absurd({0n == 1n+y : Nat}, h)
+      Logic.absurd({0n == 1n+y : Nat}, h)
     case 1n+x 0n:
-      AR.at_reach.absurd({1n+x == 0n : Nat}, h)
+      Logic.absurd({1n+x == 0n : Nat}, h)
     case 1n+x 1n+y:
       Equal.cong(Nat, Nat, z => 1n+z, x, y, ac_reach.eq_nat(x, y, h))
 

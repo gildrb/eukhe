@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area cron share: cron
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/cron.bend as Cr
 import ./bool.bend as LABool
 import ./list.bend as LAList
@@ -160,7 +161,7 @@ def pc.clears_at(+p: Nat, +o: Nat, +w: Nat, +dead: List<&2, Nat>, ow: {o == w : 
 # holds it, and only its owner runs it
 def pc.rec_none(+p: Nat, +o: Nat, +w: Nat, +dead: List<&2, Nat>, ow: {o == w : Nat}, live: {Cr.has(w, dead) == False{} : Bool}, eq: {Cr.clears(p, o, [w], dead) == True{} : Bool}) -> Empty:
   +no = pc.clears_at(p, o, w, dead, ow, LABool.pc.no_clear(Nat.is_eq(w, p), Cr.has(w, dead), live))
-  LALogic.cron.pc.absurd(Empty, Equal.trans(Bool, True{}, Cr.clears(p, o, [w], dead), False{}, Equal.sym(Bool, Cr.clears(p, o, [w], dead), True{}, eq), no))
+  Logic.absurd_true(Empty, Equal.trans(Bool, True{}, Cr.clears(p, o, [w], dead), False{}, Equal.sym(Bool, Cr.clears(p, o, [w], dead), True{}, eq), no))
 
 # a one-shot fired again: no run, no start, its count kept as active
 def pc.rec_end(+s: Cr.Sched, +c: Nat, +dead: List<&2, Nat>, +i: Nat, +nx: Maybe<&2, Nat>, +k: Nat, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, +x: Cr.Claim, g: LALogic.pc.G(c, dead, Cr.Job{i, s, Cr.Active{}, nx, k, Some{x}, Nil{}, ss, h})) -> LALogic.pc.G(c, dead, Cr.recover.end(Cr.is_once(s), i, s, nx, k, x, Nil{}, ss, h)):
@@ -275,7 +276,7 @@ def pc.fin_run(b: Bool, +rs: List<&2, Nat>, +cl: Maybe<&2, Cr.Claim>, +p: Nat, +
     case True{}:
       match rs:
         case Nil{}:
-          LALogic.cron.pc.absurdF(LALogic.pc.G(c, dead, Cr.finish.run(True{}, p, c, o, i, s, st, nx, k, cl, Nil{}, ss, h)), eq)
+          Logic.absurd(LALogic.pc.G(c, dead, Cr.finish.run(True{}, p, c, o, i, s, st, nx, k, cl, Nil{}, ss, h)), eq)
         case +w <> +t:
           match t:
             case +y <> +u:

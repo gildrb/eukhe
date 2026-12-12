@@ -8,6 +8,7 @@
 # segment moves the segment (excluded by `same`), a flag by `nf`.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/line.bend as ArL
 import ../../bend/autoresearch/state.bend as ArS
@@ -187,7 +188,7 @@ def ah.nw(s: ArS.St, e: ArS.Ev, nf: {ArM.ar_is_flag(e) == False{} : Bool}, same:
         case ArS.Log{st, desc, why, devs}:
           ah.nw_log(pend, st, cfg, desc, why, devs, seg, mode, runs)
         case ArS.Flag{n, r}:
-          AH.ah.absurdT(AutoresearchHistory.ar_not_worse(ArS.St{cfg, seg, mode, runs, pend}, ArM.ar_after(ArP.step(ArS.St{cfg, seg, mode, runs, pend}, ArS.Flag{n, r}), ArS.St{cfg, seg, mode, runs, pend})), nf)
+          Logic.absurd_true(AutoresearchHistory.ar_not_worse(ArS.St{cfg, seg, mode, runs, pend}, ArM.ar_after(ArP.step(ArS.St{cfg, seg, mode, runs, pend}, ArS.Flag{n, r}), ArS.St{cfg, seg, mode, runs, pend})), nf)
         case ArS.SetMode{m}:
           Inl{{==}}
 

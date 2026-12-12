@@ -3,6 +3,7 @@
 # harness
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP
 import ../../laws/autoresearch/model.bend as ArM
@@ -19,7 +20,7 @@ def ihr.old(old: Maybe<&2, ArS.Cfg>, +c: ArS.Cfg, fresh: Bool, seg: Nat, -mode: 
         case True{}:
           {==}
         case False{}:
-          AS.as.absurd({ArP.init.old(Some{o}, c, False{}, False{}, seg, runs, pend) == ArS.Refuse{ArP.t_harness()} : ArS.Res}, new)
+          Logic.absurd({ArP.init.old(Some{o}, c, False{}, False{}, seg, runs, pend) == ArS.Refuse{ArP.t_harness()} : ArS.Res}, new)
 
 def AutoresearchEvents.init_harness_refused(s, c, fresh, name, cap, new):
   match s:

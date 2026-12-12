@@ -5,6 +5,7 @@
 # not itself (metric_order_self).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/state.bend as ArS
 import ../../../spec/autoresearch/segment.bend as SG
@@ -70,16 +71,16 @@ def ah.lt_flip(c: Cmp, h: {Cmp.is_lt(c) == True{} : Bool}) -> {Bool.not(Cmp.is_l
     case LT{}:
       {==}
     case EQ{}:
-      AH.ah.absurd({Bool.not(Cmp.is_lt(Autoresearch.ar_flip(EQ{}))) == True{} : Bool}, h)
+      Logic.absurd({Bool.not(Cmp.is_lt(Autoresearch.ar_flip(EQ{}))) == True{} : Bool}, h)
     case GT{}:
-      AH.ah.absurd({Bool.not(Cmp.is_lt(Autoresearch.ar_flip(GT{}))) == True{} : Bool}, h)
+      Logic.absurd({Bool.not(Cmp.is_lt(Autoresearch.ar_flip(GT{}))) == True{} : Bool}, h)
 
 def ah.gt_flip(c: Cmp, h: {Cmp.is_gt(c) == True{} : Bool}) -> {Bool.not(Cmp.is_gt(Autoresearch.ar_flip(c))) == True{} : Bool}:
   match c:
     case LT{}:
-      AH.ah.absurd({Bool.not(Cmp.is_gt(Autoresearch.ar_flip(LT{}))) == True{} : Bool}, h)
+      Logic.absurd({Bool.not(Cmp.is_gt(Autoresearch.ar_flip(LT{}))) == True{} : Bool}, h)
     case EQ{}:
-      AH.ah.absurd({Bool.not(Cmp.is_gt(Autoresearch.ar_flip(EQ{}))) == True{} : Bool}, h)
+      Logic.absurd({Bool.not(Cmp.is_gt(Autoresearch.ar_flip(EQ{}))) == True{} : Bool}, h)
     case GT{}:
       {==}
 
@@ -149,7 +150,7 @@ def ah.nb_at(+d: ArS.Dir, +y: ArD.Dec, k: Maybe<&2, ArD.Dec>, h: {SG.none.at(k) 
     case None{}:
       {==}
     case Some{z}:
-      AH.ah.absurd({SG.unbeaten.at(~ArD.Dec.cmp, d, y, Some{z}) == True{} : Bool}, h)
+      Logic.absurd({SG.unbeaten.at(~ArD.Dec.cmp, d, y, Some{z}) == True{} : Bool}, h)
 
 # nothing kept: nothing better
 def ah.nb_nk(+d: ArS.Dir, +y: ArD.Dec, rs: List<&2, ArS.Row>, +seg: Nat, +h: {SG.none_kept(rs, seg) == True{} : Bool}) -> {SG.none_better(~ArD.Dec.cmp, d, y, rs, seg) == True{} : Bool}:

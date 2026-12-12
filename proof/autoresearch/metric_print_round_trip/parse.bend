@@ -2,6 +2,7 @@
 # metric line
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/line.bend as ArL
 import ../../../spec/autoresearch/decimal.bend as SD
@@ -133,13 +134,13 @@ def ad.value(+name: String, ds: List<&2, Nat>, neg: Bool, +scale: Nat, +c: {SD.c
     case Nil{}:
       match neg:
         case True{}:
-          AdDec.ad.absurd({ArL.metric.of(ArL.pl.sign(" ", name, "0")) == Some{ArL.Kv{name, ArD.Dec{True{}, Nil{}, scale}}} : Maybe<&2, ArL.Kv>}, c)
+          Logic.absurd({ArL.metric.of(ArL.pl.sign(" ", name, "0")) == Some{ArL.Kv{name, ArD.Dec{True{}, Nil{}, scale}}} : Maybe<&2, ArL.Kv>}, c)
         case False{}:
           match scale:
             case 0n:
               {==}
             case 1n+q:
-              AdDec.ad.absurd({ArL.metric.of(ArL.pl.sign(" ", name, "0")) == Some{ArL.Kv{name, ArD.Dec{False{}, Nil{}, 1n+q}}} : Maybe<&2, ArL.Kv>}, c)
+              Logic.absurd({ArL.metric.of(ArL.pl.sign(" ", name, "0")) == Some{ArL.Kv{name, ArD.Dec{False{}, Nil{}, 1n+q}}} : Maybe<&2, ArL.Kv>}, c)
     case +h <> +t:
       match scale:
         case 0n:

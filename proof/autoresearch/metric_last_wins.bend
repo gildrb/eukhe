@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW metric_last_wins
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/line.bend as ArL
 import ../../bend/autoresearch/state.bend as ArS
@@ -36,7 +37,7 @@ def lw.swap(p: Bool, q: Bool, +k: String, +n: String, +x: String, ep: {String.eq
   -> {ArS.lookup.at(p, v, Autoresearch.ar_pick(q, Some{d}, r)) == Autoresearch.ar_pick(q, Some{d}, ArS.lookup.at(p, v, r)) : Maybe<&2, ArD.Dec>}:
   match p q:
     case True{} True{}:
-      AS.as.absurd({Some{v} == Some{d} : Maybe<&2, ArD.Dec>}, lw.clash(k, n, x, AS.as.str_eq(k, x, ep), AS.as.str_eq(n, x, eq), eb))
+      Logic.absurd({Some{v} == Some{d} : Maybe<&2, ArD.Dec>}, lw.clash(k, n, x, AS.as.str_eq(k, x, ep), AS.as.str_eq(n, x, eq), eb))
     case True{} False{}:
       {==}
     case False{} True{}:

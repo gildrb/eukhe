@@ -4,6 +4,7 @@
 # after every place of a list reads the same readings (shu.fi).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ../base.bend as LA
@@ -12,30 +13,19 @@ import ./has.bend as LH
 # Logic and Nat
 # -------------
 
-def shu.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def shu.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : shu.IfF(_, G)
-  Unit{}
-
 def shu.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      shu.absurd({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 def shu.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      shu.absurd({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def shu.and_t(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -56,7 +46,7 @@ def shu.lt_succ(a: Nat, n: Nat, h: {Nat.is_lt(a, n) == True{} : Bool}) -> {Nat.i
     case 1n+p:
       match n:
         case 0n:
-          shu.absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
+          Logic.absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
         case 1n+m:
           shu.lt_succ(p, m, h)
 
@@ -68,7 +58,7 @@ def shu.lt_dec(a: Nat, +n: Nat, h: {Nat.is_lt(a, n) == True{} : Bool}) -> {Nat.i
     case 1n+p:
       match n:
         case 0n:
-          shu.absurd({Nat.is_lt(p, 0n) == True{} : Bool}, h)
+          Logic.absurd({Nat.is_lt(p, 0n) == True{} : Bool}, h)
         case 1n+m:
           shu.lt_succ(p, m, h)
 
@@ -78,21 +68,21 @@ def shu.lt_lt(a: Nat, b: Nat, g: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2
     case 0n:
       match b:
         case 0n:
-          shu.absurd({Nat.is_lt(0n, g) == True{} : Bool}, h1)
+          Logic.absurd({Nat.is_lt(0n, g) == True{} : Bool}, h1)
         case 1n+q:
           match g:
             case 0n:
-              shu.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(q, 0n), True{}, Equal.sym(Bool, Nat.is_lt(q, 0n), False{}, shu.lt_zero(q)), h2))
+              Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(q, 0n), True{}, Equal.sym(Bool, Nat.is_lt(q, 0n), False{}, shu.lt_zero(q)), h2))
             case 1n+k:
               {==}
     case 1n+p:
       match b:
         case 0n:
-          shu.absurd({Nat.is_lt(1n+p, g) == True{} : Bool}, h1)
+          Logic.absurd({Nat.is_lt(1n+p, g) == True{} : Bool}, h1)
         case 1n+q:
           match g:
             case 0n:
-              shu.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(q, 0n), True{}, Equal.sym(Bool, Nat.is_lt(q, 0n), False{}, shu.lt_zero(q)), h2))
+              Logic.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(q, 0n), True{}, Equal.sym(Bool, Nat.is_lt(q, 0n), False{}, shu.lt_zero(q)), h2))
             case 1n+k:
               shu.lt_lt(p, q, k, h1, h2)
 
@@ -377,7 +367,7 @@ def shu.app2(-X1: List<&2, S.St>, -X2: List<&2, S.St>, -Y1: List<&2, S.St>, -Y2:
 # no place of a list fits below 0
 def shu.fits0(-G: Type, +x: S.St, -t: List<&2, S.St>, h: {shu.fits(0n, x <> t) == True{} : Bool}) -> G:
   +a = {Nat.is_lt(Shape.sp_left(x), 0n) : Bool}
-  shu.absurd(G, Equal.trans(Bool, False{}, a, True{}, Equal.sym(Bool, a, False{}, shu.lt_zero(Shape.sp_left(x))), shu.and_l(a, shu.fits(0n, t), h)))
+  Logic.absurd(G, Equal.trans(Bool, False{}, a, True{}, Equal.sym(Bool, a, False{}, shu.lt_zero(Shape.sp_left(x))), shu.and_l(a, shu.fits(0n, t), h)))
 
 # any fuel past the chars after every place of L reads the same readings
 def shu.fi(f1: Nat, f2: Nat, ps: List<&2, S.Piece>, L: List<&2, S.St>, +base: Nat, +h1: {shu.fits(f1, L) == True{} : Bool}, +h2: {shu.fits(f2, L) == True{} : Bool}) -> {Shape.sp_reads(f1, ps, L, base) == Shape.sp_reads(f2, ps, L, base) : List<&2, S.St>}:

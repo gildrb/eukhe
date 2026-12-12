@@ -10,6 +10,7 @@
 # kept metric is the segment's best (AB.ah.best).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/line.bend as ArL
 import ../../bend/autoresearch/state.bend as ArS
@@ -276,9 +277,9 @@ def ah.ib0(cfg: Maybe<&2, ArS.Cfg>, runs: List<&2, ArS.Row>, pend: Maybe<&2, ArS
             case None{}:
               ah.ib_none(e, seg, mode)
             case Some{p}:
-              AH.ah.absurd(ah.IA(ArS.St{None{}, seg, mode, Nil{}, Some{p}}, ArP.step(ArS.St{None{}, seg, mode, Nil{}, Some{p}}, e)), inv)
+              Logic.absurd(ah.IA(ArS.St{None{}, seg, mode, Nil{}, Some{p}}, ArP.step(ArS.St{None{}, seg, mode, Nil{}, Some{p}}, e)), inv)
         case r <> t:
-          AH.ah.absurd(ah.IA(ArS.St{None{}, seg, mode, r <> t, pend}, ArP.step(ArS.St{None{}, seg, mode, r <> t, pend}, e)), inv)
+          Logic.absurd(ah.IA(ArS.St{None{}, seg, mode, r <> t, pend}, ArP.step(ArS.St{None{}, seg, mode, r <> t, pend}, e)), inv)
     case Some{+c}:
       (ho, hb) = inv
       ah.ib_some(e, c, seg, mode, runs, pend, ho, hb)
@@ -305,7 +306,7 @@ def ah.ib_ok(cfg: Maybe<&2, ArS.Cfg>, runs: List<&2, ArS.Row>, +seg: Nat, -mode:
         case Nil{}:
           {==}
         case r <> t:
-          AH.ah.absurd(AutoresearchHistory.ar_best_ok(ArS.St{None{}, seg, mode, r <> t, pend}), inv)
+          Logic.absurd(AutoresearchHistory.ar_best_ok(ArS.St{None{}, seg, mode, r <> t, pend}), inv)
     case Some{+c}:
       (ho, hb) = inv
       AB.ah.best(ArS.Cfg.dir(c), runs, seg, ho)

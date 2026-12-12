@@ -3,6 +3,7 @@
 # ways; and a split from no place reaches no place.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ../base.bend as LA
@@ -136,9 +137,9 @@ def shp.fold_c(u: String, v: String, s: S.St, -z: S.St, +h1: {Shape.sp_text_eq(T
     case SNil{} SNil{}:
       Inl{shp.some_inj(s, z, h2)}
     case SNil{} SCon{y, b}:
-      LU.shu.absurd(Shape.sp_has(z, Shape.sp_eat(SCon{y, b}, True{}, s)), h1)
+      Logic.absurd(Shape.sp_has(z, Shape.sp_eat(SCon{y, b}, True{}, s)), h1)
     case SCon{x, a} SNil{}:
-      LU.shu.absurd(Shape.sp_has(z, Shape.sp_eat(SNil{}, True{}, s)), h1)
+      Logic.absurd(Shape.sp_has(z, Shape.sp_eat(SNil{}, True{}, s)), h1)
     case SCon{+x2, +a} SCon{+y, +b}:
       match s:
         case S.St{+pos, +left, +word, +rest, +caps}:
@@ -202,7 +203,7 @@ def shp.le0(a: Nat, h: {Nat.is_le(a, 0n) == True{} : Bool}) -> {a == 0n : Nat}:
     case 0n:
       {==}
     case 1n+p:
-      LU.shu.absurd({1n+p == 0n : Nat}, h)
+      Logic.absurd({1n+p == 0n : Nat}, h)
 
 def shp.am_up(-n: Nat, max: Maybe<&2, Nat>, hr: {Shape.sp_room(max) == True{} : Bool}, h: {Shape.sp_at_most(n, Shape.sp_less(max)) == True{} : Bool}) -> {Shape.sp_at_most(1n+n, max) == True{} : Bool}:
   match max:
@@ -211,7 +212,7 @@ def shp.am_up(-n: Nat, max: Maybe<&2, Nat>, hr: {Shape.sp_room(max) == True{} : 
     case Some{k}:
       match k:
         case 0n:
-          LU.shu.absurd({Shape.sp_at_most(1n+n, Some{0n}) == True{} : Bool}, hr)
+          Logic.absurd({Shape.sp_at_most(1n+n, Some{0n}) == True{} : Bool}, hr)
         case 1n+j:
           h
 
@@ -222,7 +223,7 @@ def shp.am_room(-n: Nat, max: Maybe<&2, Nat>, h: {Shape.sp_at_most(1n+n, max) ==
     case Some{k}:
       match k:
         case 0n:
-          LU.shu.absurd({Shape.sp_room(Some{0n}) == True{} : Bool}, h)
+          Logic.absurd({Shape.sp_room(Some{0n}) == True{} : Bool}, h)
         case 1n+j:
           {==}
 
@@ -233,7 +234,7 @@ def shp.am_down(-n: Nat, max: Maybe<&2, Nat>, h: {Shape.sp_at_most(1n+n, max) ==
     case Some{k}:
       match k:
         case 0n:
-          LU.shu.absurd({Shape.sp_at_most(n, Shape.sp_less(Some{0n})) == True{} : Bool}, h)
+          Logic.absurd({Shape.sp_at_most(n, Shape.sp_less(Some{0n})) == True{} : Bool}, h)
         case 1n+j:
           h
 

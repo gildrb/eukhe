@@ -8,6 +8,7 @@
 # never opens with 'E' (ate.answer_ok)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
 import ../../../bend/agent_crown.bend as C
 import ../../../bend/ffi_agent_tree.bend as FAt
@@ -24,21 +25,9 @@ import ../../wire/wire_nat_not_err.bend as PWireNatNotErr
 # Bool
 # ----
 
-def ate.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# False is not True
-def ate.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : ate.If(_, G)
-  Unit{}
-
 # True is not False
 def ate.absurdT(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  ate.absurd(G, Equal.sym(Bool, True{}, False{}, e))
+  Logic.absurd(G, Equal.sym(Bool, True{}, False{}, e))
 
 def ate.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -52,7 +41,7 @@ def ate.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b ==
     case True{}:
       e
     case False{}:
-      ate.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def ate.and_t(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
@@ -213,18 +202,18 @@ def ate.node(t: T.Node, +rest: String, f: Nat, h: {AgentTree.fit_node(t) == True
     case T.Leaf{+i}:
       match f:
         case 0n:
-          ate.absurd({FAt.get_node.go(0n, FAt.AtHead{FAt.get_head(AgentTree.w_node(T.Leaf{i}, rest))}) == Wr.Got{T.Leaf{i}, rest} : Wr.Dec<T.Node>}, le)
+          Logic.absurd({FAt.get_node.go(0n, FAt.AtHead{FAt.get_head(AgentTree.w_node(T.Leaf{i}, rest))}) == Wr.Got{T.Leaf{i}, rest} : Wr.Dec<T.Node>}, le)
         case 1n+g:
           %ate.info(i, rest, h) : {FAt.get_node.go(1n+g, FAt.AtHead{FAt.get_head.leaf(_)}) == Wr.Got{T.Leaf{i}, rest} : Wr.Dec<T.Node>}
           {==}
     case T.Split{+i, +own, +l, +r}:
       match f:
         case 0n:
-          ate.absurd({FAt.get_node.go(0n, FAt.AtHead{FAt.get_head(AgentTree.w_node(T.Split{i, own, l, r}, rest))}) == Wr.Got{T.Split{i, own, l, r}, rest} : Wr.Dec<T.Node>}, le)
+          Logic.absurd({FAt.get_node.go(0n, FAt.AtHead{FAt.get_head(AgentTree.w_node(T.Split{i, own, l, r}, rest))}) == Wr.Got{T.Split{i, own, l, r}, rest} : Wr.Dec<T.Node>}, le)
         case 1n+g:
           match g:
             case 0n:
-              ate.absurd({FAt.get_node.go(1n, FAt.AtHead{FAt.get_head(AgentTree.w_node(T.Split{i, own, l, r}, rest))}) == Wr.Got{T.Split{i, own, l, r}, rest} : Wr.Dec<T.Node>}, le)
+              Logic.absurd({FAt.get_node.go(1n, FAt.AtHead{FAt.get_head(AgentTree.w_node(T.Split{i, own, l, r}, rest))}) == Wr.Got{T.Split{i, own, l, r}, rest} : Wr.Dec<T.Node>}, le)
             case 1n++g2:
               +h0 = h
               +bl = Bool.and(AgentTree.fit_node(l), AgentTree.fit_node(r))

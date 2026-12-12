@@ -2,25 +2,10 @@
 # (sums, products, differences, order, division by a positive number)
 
 import Base
+import ../../../base/logic/logic.bend as Logic
 
 # Absurd cases
 # ------------
-
-def ac.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# False is not True
-def ac.ft(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : ac.BD(_, A, Unit)
-  Unit{}
-
-def ac.tf(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : ac.BD(_, Unit, A)
-  Unit{}
 
 # Sums
 # ----
@@ -104,9 +89,9 @@ def ac.succ_inj(-a: Nat, -b: Nat, e: {1n+a == 1n+b : Nat}) -> {a == b : Nat}:
 def ac.lt0(-A: Type, b: Nat, h: {Nat.is_lt(b, 0n) == True{} : Bool}) -> A:
   match b:
     case 0n:
-      ac.ft(A, h)
+      Logic.absurd(A, h)
     case 1n++p:
-      ac.ft(A, h)
+      Logic.absurd(A, h)
 
 # k + a = k + b gives a = b
 def ac.add_inj(k: Nat, -a: Nat, -b: Nat, e: {Nat.add(k, a) == Nat.add(k, b) : Nat}) -> {a == b : Nat}:
@@ -215,7 +200,7 @@ def ac.sub_le(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.sub
     case 0n b:
       {==}
     case 1n++p 0n:
-      ac.ft({Nat.sub(1n+p, 0n) == 0n : Nat}, h)
+      Logic.absurd({Nat.sub(1n+p, 0n) == 0n : Nat}, h)
     case 1n++p 1n++q:
       ac.sub_le(p, q, h)
 
@@ -225,7 +210,7 @@ def ac.add_sub(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.ad
     case 0n b:
       ac.sub_zero(b)
     case 1n++p 0n:
-      ac.ft({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, h)
+      Logic.absurd({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, h)
     case 1n++p 1n++q:
       %ac.add_sub(p, q, h) : {1n+Nat.add(p, Nat.sub(q, p)) == 1n+_ : Nat}
       {==}
@@ -273,9 +258,9 @@ def ac.le_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, 
     case 0n b c:
       ac.le_zero(c)
     case 1n++p 0n c:
-      ac.ft({Nat.is_le(1n+p, c) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, h1)
     case 1n++p 1n++q 0n:
-      ac.ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h2)
     case 1n++p 1n++q 1n++r:
       ac.le_trans(p, q, r, h1, h2)
 
@@ -284,7 +269,7 @@ def ac.lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_l
     case 0n b:
       ac.le_zero(b)
     case 1n++p 0n:
-      ac.ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n++p 1n++q:
       ac.lt_le(p, q, h)
 
@@ -292,15 +277,15 @@ def ac.lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_l
 def ac.lt_le_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case 0n 0n c:
-      ac.ft({Nat.is_lt(0n, c) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_lt(0n, c) == True{} : Bool}, h1)
     case 0n 1n++q 0n:
-      ac.ft({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
     case 0n 1n++q 1n++r:
       {==}
     case 1n++p 0n c:
-      ac.ft({Nat.is_lt(1n+p, c) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_lt(1n+p, c) == True{} : Bool}, h1)
     case 1n++p 1n++q 0n:
-      ac.ft({Nat.is_lt(1n+p, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, h2)
     case 1n++p 1n++q 1n++r:
       ac.lt_le_trans(p, q, r, h1, h2)
 
@@ -312,7 +297,7 @@ def ac.le_lt_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool
     case 0n b 1n++r:
       {==}
     case 1n++p 0n 1n++r:
-      ac.ft({Nat.is_lt(1n+p, 1n+r) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_lt(1n+p, 1n+r) == True{} : Bool}, h1)
     case 1n++p 1n++q 1n++r:
       ac.le_lt_trans(p, q, r, h1, h2)
 
@@ -327,20 +312,20 @@ def ac.lt_zero_f(a: Nat) -> {Nat.is_lt(a, 0n) == False{} : Bool}:
 def ac.cmp_lt(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.cmp(a, b) == LT{} : Cmp}:
   match a b:
     case 0n 0n:
-      ac.ft({EQ{} == LT{} : Cmp}, h)
+      Logic.absurd({EQ{} == LT{} : Cmp}, h)
     case 0n 1n++q:
       {==}
     case 1n++p 0n:
-      ac.ft({GT{} == LT{} : Cmp}, h)
+      Logic.absurd({GT{} == LT{} : Cmp}, h)
     case 1n++p 1n++q:
       ac.cmp_lt(p, q, h)
 
 def ac.cmp_gt(a: Nat, b: Nat, h: {Nat.is_lt(b, a) == True{} : Bool}) -> {Nat.cmp(a, b) == GT{} : Cmp}:
   match a b:
     case 0n 0n:
-      ac.ft({EQ{} == GT{} : Cmp}, h)
+      Logic.absurd({EQ{} == GT{} : Cmp}, h)
     case 0n 1n++q:
-      ac.ft({LT{} == GT{} : Cmp}, h)
+      Logic.absurd({LT{} == GT{} : Cmp}, h)
     case 1n++p 0n:
       {==}
     case 1n++p 1n++q:
@@ -352,7 +337,7 @@ def ac.le_of_not_lt(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {
     case a 0n:
       ac.le_zero(a)
     case 0n 1n++q:
-      ac.tf({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
+      Logic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
     case 1n++p 1n++q:
       ac.le_of_not_lt(p, q, h)
 
@@ -362,7 +347,7 @@ def ac.le_not_lt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.
     case 0n b:
       ac.lt_zero_f(b)
     case 1n++p 0n:
-      ac.ft({Nat.is_lt(0n, 1n+p) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(0n, 1n+p) == False{} : Bool}, h)
     case 1n++p 1n++q:
       ac.le_not_lt(p, q, h)
 
@@ -372,9 +357,9 @@ def ac.le_antisym(a: Nat, b: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, h2: {N
     case 0n 0n:
       {==}
     case 0n 1n++q:
-      ac.ft({0n == 1n+q : Nat}, h2)
+      Logic.absurd({0n == 1n+q : Nat}, h2)
     case 1n++p 0n:
-      ac.ft({1n+p == 0n : Nat}, h1)
+      Logic.absurd({1n+p == 0n : Nat}, h1)
     case 1n++p 1n++q:
       %ac.le_antisym(p, q, h1, h2) : {1n+p == 1n+_ : Nat}
       {==}
@@ -415,7 +400,7 @@ def ac.le_add_mono(a: Nat, b: Nat, +c: Nat, +d: Nat, h1: {Nat.is_le(a, b) == Tru
     case 0n 1n++q:
       ac.le_trans(c, d, 1n+Nat.add(q, d), h2, ac.le_trans(d, Nat.add(q, d), 1n+Nat.add(q, d), ac.le_add_l(q, d), ac.lt_le(Nat.add(q, d), 1n+Nat.add(q, d), ac.lt_succ(Nat.add(q, d)))))
     case 1n++p 0n:
-      ac.ft({Nat.is_le(1n+Nat.add(p, c), Nat.add(0n, d)) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_le(1n+Nat.add(p, c), Nat.add(0n, d)) == True{} : Bool}, h1)
     case 1n++p 1n++q:
       ac.le_add_mono(p, q, c, d, h1, h2)
 
@@ -446,7 +431,7 @@ def ac.le0_eq(x: Nat, h: {Nat.is_le(x, 0n) == True{} : Bool}) -> {x == 0n : Nat}
     case 0n:
       {==}
     case 1n++p:
-      ac.ft({1n+p == 0n : Nat}, h)
+      Logic.absurd({1n+p == 0n : Nat}, h)
 
 def ac.sub_le_self(a: Nat, b: Nat) -> {Nat.is_le(Nat.sub(a, b), a) == True{} : Bool}:
   match a b:
@@ -472,7 +457,7 @@ def ac.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case True{}:
       h
     case False{}:
-      ac.ft({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def ac.and_i(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -538,11 +523,11 @@ def ac.qr_unique(q1: Nat, q2: Nat, +r1: Nat, +r2: Nat, +b: Nat, e: {Nat.add(Nat.
     case 0n 1n++p2:
       +e2 = {%ac.add_assoc(1n+b, Nat.mul(p2, 1n+b), r2) : {r1 == _ : Nat}; e : {r1 == Nat.add(1n+b, Nat.add(Nat.mul(p2, 1n+b), r2)) : Nat}}
       +h3 = {%e2 : {Nat.is_le(_, b) == True{} : Bool}; h1 : {Nat.is_le(Nat.add(1n+b, Nat.add(Nat.mul(p2, 1n+b), r2)), b) == True{} : Bool}}
-      ac.ft({0n == 1n+p2 : Nat}, {%ac.not_le_succ(b, Nat.add(Nat.mul(p2, 1n+b), r2)) : {_ == True{} : Bool}; h3 : {False{} == True{} : Bool}})
+      Logic.absurd({0n == 1n+p2 : Nat}, {%ac.not_le_succ(b, Nat.add(Nat.mul(p2, 1n+b), r2)) : {_ == True{} : Bool}; h3 : {False{} == True{} : Bool}})
     case 1n++p1 0n:
       +e2 = {%ac.add_assoc(1n+b, Nat.mul(p1, 1n+b), r1) : {_ == r2 : Nat}; e : {Nat.add(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1)) == r2 : Nat}}
       +h3 = {%Equal.sym(Nat, Nat.add(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1)), r2, e2) : {Nat.is_le(_, b) == True{} : Bool}; h2 : {Nat.is_le(Nat.add(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1)), b) == True{} : Bool}}
-      ac.ft({1n+p1 == 0n : Nat}, {%ac.not_le_succ(b, Nat.add(Nat.mul(p1, 1n+b), r1)) : {_ == True{} : Bool}; h3 : {False{} == True{} : Bool}})
+      Logic.absurd({1n+p1 == 0n : Nat}, {%ac.not_le_succ(b, Nat.add(Nat.mul(p1, 1n+b), r1)) : {_ == True{} : Bool}; h3 : {False{} == True{} : Bool}})
     case 1n++p1 1n++p2:
       +e2 = {%ac.add_assoc(1n+b, Nat.mul(p1, 1n+b), r1) : {_ == Nat.add(1n+b, Nat.add(Nat.mul(p2, 1n+b), r2)) : Nat}; %ac.add_assoc(1n+b, Nat.mul(p2, 1n+b), r2) : {Nat.add(Nat.add(1n+b, Nat.mul(p1, 1n+b)), r1) == _ : Nat}; e : {Nat.add(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1)) == Nat.add(1n+b, Nat.add(Nat.mul(p2, 1n+b), r2)) : Nat}}
       +e3 = ac.add_inj(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1), Nat.add(Nat.mul(p2, 1n+b), r2), e2)
@@ -559,7 +544,7 @@ def ac.mul10_mono(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat
     case 0n b:
       ac.le_zero(Nat.mul(b, 10n))
     case 1n++p 0n:
-      ac.ft({Nat.is_le(Nat.mul(1n+p, 10n), 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(Nat.mul(1n+p, 10n), 0n) == True{} : Bool}, h)
     case 1n++p 1n++q:
       ac.mul10_mono(p, q, h)
 
@@ -569,7 +554,7 @@ def ac.min_le(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.min
     case 0n b:
       {==}
     case 1n++p 0n:
-      ac.ft({Nat.min(1n+p, 0n) == 1n+p : Nat}, h)
+      Logic.absurd({Nat.min(1n+p, 0n) == 1n+p : Nat}, h)
     case 1n++p 1n++q:
       %ac.min_le(p, q, h) : {1n+Nat.min(p, q) == 1n+_ : Nat}
       {==}
@@ -577,7 +562,7 @@ def ac.min_le(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.min
 def ac.min_gt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.min(a, b) == b : Nat}:
   match a b:
     case 0n b:
-      ac.tf({Nat.min(0n, b) == b : Nat}, Equal.trans(Bool, True{}, Nat.is_le(0n, b), False{}, Equal.sym(Bool, Nat.is_le(0n, b), True{}, ac.le_zero(b)), h))
+      Logic.absurd_true({Nat.min(0n, b) == b : Nat}, Equal.trans(Bool, True{}, Nat.is_le(0n, b), False{}, Equal.sym(Bool, Nat.is_le(0n, b), True{}, ac.le_zero(b)), h))
     case 1n++p 0n:
       {==}
     case 1n++p 1n++q:

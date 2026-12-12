@@ -4,6 +4,7 @@
 # (AE.ev.abandons)
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP
 import ../../laws/autoresearch/model.bend as ArM
@@ -19,7 +20,7 @@ def sac.of(s: ArS.St, has: {ArM.ar_no_cfg(s) == False{} : Bool}) -> Autoresearch
     case ArS.St{cfg, +seg, +mode, +runs, +pend}:
       match cfg:
         case None{}:
-          AS.as.absurd_tf(AutoresearchEvents.ar_start_ok(ArS.St{None{}, seg, mode, runs, pend}, 1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend)), ArP.step(ArS.St{None{}, seg, mode, runs, pend}, ArS.Begin{1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend))})), has)
+          Logic.absurd_true(AutoresearchEvents.ar_start_ok(ArS.St{None{}, seg, mode, runs, pend}, 1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend)), ArP.step(ArS.St{None{}, seg, mode, runs, pend}, ArS.Begin{1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend))})), has)
         case Some{+c}:
           +k = {1n+Nat.add(ArS.rlen(runs), ArS.pcount(pend)) : Nat}
           %Equal.sym(Bool, Nat.is_eq(k, k), True{}, AH.ah.eq_refl(k)) : AutoresearchEvents.ar_start_ok(ArS.St{Some{c}, seg, mode, runs, pend}, k, ArP.begin.at(_, k, c, seg, mode, runs, pend))

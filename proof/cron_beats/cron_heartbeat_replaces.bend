@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW cron_heartbeat_replaces
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
 import ../../bend/cron_beats.bend as CB
@@ -42,7 +43,7 @@ def rp.dead(+s: Nat, r: CB.Row) -> {Cron.beat_spec(s, CB.stop_row(s, r)) == Fals
 def rp.drop(b: Bool, -r: CB.Row, -rest: List<&2, CB.Row>, e: {b == False{} : Bool}, h: {rest == Nil{} : List<&2, CB.Row>}) -> {CronBeats.keep_spec(b, r, rest) == Nil{} : List<&2, CB.Row>}:
   match b:
     case True{}:
-      LALogic.cron.pc.absurd({CronBeats.keep_spec(True{}, r, rest) == Nil{} : List<&2, CB.Row>}, e)
+      Logic.absurd_true({CronBeats.keep_spec(True{}, r, rest) == Nil{} : List<&2, CB.Row>}, e)
     case False{}:
       h
 

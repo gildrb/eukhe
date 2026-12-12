@@ -2,6 +2,7 @@
 # canonical decimal, and what the parser's canonical step makes of them
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/line.bend as ArL
 import ../../../spec/autoresearch/decimal.bend as SD
@@ -11,14 +12,10 @@ import ../base/dec.bend as AdDec
 # Arithmetic
 # ----------
 
-def ad.absurd_tf(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : AdDec.ad.BD(_, Unit, A)
-  Unit{}
-
 def ad.not_true(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      AdDec.ad.absurd({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
@@ -44,7 +41,7 @@ def ad.le_split(n: Nat, sc: Nat, h: {Nat.is_le(sc, n) == True{} : Bool}) -> {Nat
     case 1n+m 0n:
       AdDec.ad.add_zero(1n+m)
     case 0n 1n+s:
-      AdDec.ad.absurd({Nat.add(0n, 1n+s) == 0n : Nat}, h)
+      Logic.absurd({Nat.add(0n, 1n+s) == 0n : Nat}, h)
     case 1n++m 1n++s:
       Equal.trans(Nat, Nat.add(Nat.sub(m, s), 1n+s), 1n+Nat.add(Nat.sub(m, s), s), 1n+m,
         AdDec.ad.add_succ(Nat.sub(m, s), s),
@@ -64,11 +61,11 @@ def ad.le0(q: Nat) -> {Nat.is_le(0n, q) == True{} : Bool}:
 def ad.lt_succ_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(1n+a, b) == True{} : Bool}:
   match a b:
     case 0n 0n:
-      AdDec.ad.absurd({Nat.is_le(1n, 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n, 0n) == True{} : Bool}, h)
     case 0n 1n+q:
       ad.le0(q)
     case 1n+p 0n:
-      AdDec.ad.absurd({Nat.is_le(2n+p, 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(2n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       ad.lt_succ_le(p, q, h)
 
@@ -76,12 +73,12 @@ def ad.lt_succ_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat
 def ad.lt_sub(sc: Nat, n: Nat, h: {Nat.is_lt(sc, n) == True{} : Bool}) -> {Nat.sub(n, sc) == 1n+Nat.sub(n, 1n+sc) : Nat}:
   match sc n:
     case 0n 0n:
-      AdDec.ad.absurd({Nat.sub(0n, 0n) == 1n+Nat.sub(0n, 1n) : Nat}, h)
+      Logic.absurd({Nat.sub(0n, 0n) == 1n+Nat.sub(0n, 1n) : Nat}, h)
     case 0n 1n++m:
       %Equal.sym(Nat, Nat.sub(m, 0n), m, ad.sub_zero(m)) : {1n+m == 1n+_ : Nat}
       {==}
     case 1n+s 0n:
-      AdDec.ad.absurd({Nat.sub(0n, 1n+s) == 1n+Nat.sub(0n, 2n+s) : Nat}, h)
+      Logic.absurd({Nat.sub(0n, 1n+s) == 1n+Nat.sub(0n, 2n+s) : Nat}, h)
     case 1n+s 1n+m:
       ad.lt_sub(s, m, h)
 
@@ -90,7 +87,7 @@ def ad.not_lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      ad.absurd_tf({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
+      Logic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -215,7 +212,7 @@ def ad.put_cat(xs: List<&2, Nat>, -ys: List<&2, Nat>, -r: String) -> {ArD.put_ds
 def ad.last_cons(x: Nat, ws: List<&2, Nat>, h: {ArL.any_d(ws) == True{} : Bool}) -> {SD.last_nz(x <> ws) == SD.last_nz(ws) : Bool}:
   match ws:
     case Nil{}:
-      AdDec.ad.absurd({SD.last_nz([x]) == SD.last_nz(Nil{}) : Bool}, h)
+      Logic.absurd({SD.last_nz([x]) == SD.last_nz(Nil{}) : Bool}, h)
     case w <> u:
       {==}
 
@@ -242,7 +239,7 @@ def ad.strip_keep(t: List<&2, Nat>, +x: Nat, h: {SD.last_nz(x <> t) == True{} : 
 def ad.strip_id(xs: List<&2, Nat>, h: {SD.last_nz(xs) == True{} : Bool}) -> {ArL.strip(xs) == xs : List<&2, Nat>}:
   match xs:
     case Nil{}:
-      AdDec.ad.absurd({ArL.strip(Nil{}) == Nil{} : List<&2, Nat>}, h)
+      Logic.absurd({ArL.strip(Nil{}) == Nil{} : List<&2, Nat>}, h)
     case x <> t:
       ad.strip_keep(t, x, h)
 
@@ -307,9 +304,9 @@ def ad.dchar_minus(h: Nat, hh: {Nat.is_lt(h, 10n) == True{} : Bool}) -> {ArL.sam
                                         case 1n+h10:
                                           match h10:
                                             case 0n:
-                                              AdDec.ad.absurd({ArL.same_char(ArD.dchar(10n), '-') == False{} : Bool}, hh)
+                                              Logic.absurd({ArL.same_char(ArD.dchar(10n), '-') == False{} : Bool}, hh)
                                             case 1n+h11:
-                                              AdDec.ad.absurd({ArL.same_char(ArD.dchar(11n+h11), '-') == False{} : Bool}, hh)
+                                              Logic.absurd({ArL.same_char(ArD.dchar(11n+h11), '-') == False{} : Bool}, hh)
 
 # The canonical step
 # ------------------

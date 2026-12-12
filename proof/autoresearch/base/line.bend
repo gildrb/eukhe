@@ -2,6 +2,7 @@
 # each stage read forward on the text the spec spells, and inverted
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as D
 import ../../../bend/autoresearch/line.bend as L
 import ../../../spec/autoresearch/decimal.bend as SD
@@ -9,18 +10,6 @@ import ../../../spec/autoresearch/metric_line.bend as SL
 
 # Logic
 # -----
-
-def al.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# False is not True: anything follows
-def al.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : al.If(_, G)
-  Unit{}
 
 def al.MIf(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
@@ -49,21 +38,21 @@ def al.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == T
     case True{}:
       {==}
     case False{}:
-      al.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def al.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      al.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def al.and_tt(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case True{}:
       eb
     case False{}:
-      al.absurd({False{} == True{} : Bool}, ea)
+      Logic.absurd({False{} == True{} : Bool}, ea)
 
 def al.scon_eq(-c: Char, -x: String, -y: String, e: {x == y : String}) -> {SCon{c, x} == SCon{c, y} : String}:
   Equal.cong(String, String, s => SCon{c, s}, x, y, e)
@@ -73,9 +62,9 @@ def al.nat_eq(+x: Nat, +y: Nat, e: {Nat.is_eq(x, y) == True{} : Bool}) -> {x == 
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      al.absurd({0n == 1n+q : Nat}, e)
+      Logic.absurd({0n == 1n+q : Nat}, e)
     case 1n+p 0n:
-      al.absurd({1n+p == 0n : Nat}, e)
+      Logic.absurd({1n+p == 0n : Nat}, e)
     case 1n+p 1n+q:
       %al.nat_eq(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
@@ -84,10 +73,10 @@ def al.nat_eq(+x: Nat, +y: Nat, e: {Nat.is_eq(x, y) == True{} : Bool}) -> {x == 
 # ------------------------------------------------------------------
 
 def al.lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
-  al.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
+  Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
 
 def al.gt_eq(-G: Type, e: {GT{} == EQ{} : Cmp}) -> G:
-  al.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
+  Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
 
 def al.cmp_eq_fin(-p: Nat, -at: Word(p), -bt: Word(p), t: Cmp, +ab: Bool, +bb: Bool,
   et: {Word.cmp(p, at, bt) == t : Cmp},
@@ -132,11 +121,11 @@ def al.sound_fin(+a: U32, +b: U32, t: Cmp, et: {U32.cmp(a, b) == t : Cmp},
   e: {Cmp.is_eq(t) == True{} : Bool}) -> {a == b : U32}:
   match t:
     case LT{}:
-      al.absurd({a == b : U32}, e)
+      Logic.absurd({a == b : U32}, e)
     case EQ{}:
       al.cmp_eq(a, b)(et)
     case GT{}:
-      al.absurd({a == b : U32}, e)
+      Logic.absurd({a == b : U32}, e)
 
 def al.eq_sound(+a: U32, +b: U32, e: {U32.is_eq(a, b) == True{} : Bool}) -> {a == b : U32}:
   al.sound_fin(a, b, U32.cmp(a, b), {==}, e)
@@ -152,7 +141,7 @@ def al.char_eq(c: Char, k: Char, e: {L.same_char(c, k) == True{} : Bool}) -> {c 
 
 # F(n) is True, n is k, F(k) is False: anything follows
 def al.bad(-F: Nat -> Bool, -n: Nat, -k: Nat, -G: Type, e: {n == k : Nat}, h: {F(n) == True{} : Bool}, f: {F(k) == False{} : Bool}) -> G:
-  al.absurd(G, Equal.trans(Bool, False{}, F(n), True{}, Equal.sym(Bool, F(n), False{}, Equal.trans(Bool, F(n), F(k), False{}, Equal.cong(Nat, Bool, F, n, k, e), f)), h))
+  Logic.absurd(G, Equal.trans(Bool, False{}, F(n), True{}, Equal.sym(Bool, F(n), False{}, Equal.trans(Bool, F(n), F(k), False{}, Equal.cong(Nat, Bool, F, n, k, e), f)), h))
 
 def al.nb(+n: Nat, h: {SL.is_name(n) == True{} : Bool}, b1: Bool, eb1: {Nat.is_eq(n, 32n) == b1 : Bool}, b2: Bool, eb2: {Nat.is_eq(n, 9n) == b2 : Bool}) -> {Bool.or(b1, b2) == False{} : Bool}:
   match b1:
@@ -181,7 +170,7 @@ def al.snd(-A: Type, -B: Type, p: A & B) -> B:
 
 # F(c) is True, c is k, F(k) is False: anything follows
 def al.badc(-F: Char -> Bool, -c: Char, -k: Char, -G: Type, e: {c == k : Char}, h: {F(c) == True{} : Bool}, f: {F(k) == False{} : Bool}) -> G:
-  al.absurd(G, Equal.trans(Bool, False{}, F(c), True{}, Equal.sym(Bool, F(c), False{}, Equal.trans(Bool, F(c), F(k), False{}, Equal.cong(Char, Bool, F, c, k, e), f)), h))
+  Logic.absurd(G, Equal.trans(Bool, False{}, F(c), True{}, Equal.sym(Bool, F(c), False{}, Equal.trans(Bool, F(c), F(k), False{}, Equal.cong(Char, Bool, F, c, k, e), f)), h))
 
 # Digits
 # ------
@@ -263,9 +252,9 @@ def al.dig10(d: Nat, lt: {Nat.is_lt(d, 10n) == True{} : Bool}) -> al.DF(d):
                                         case 1n+d0123456789:
                                           match d0123456789:
                                             case 0n:
-                                              al.absurd(al.DF(10n), lt)
+                                              Logic.absurd(al.DF(10n), lt)
                                             case 1n+y:
-                                              al.absurd(al.DF(11n+y), lt)
+                                              Logic.absurd(al.DF(11n+y), lt)
 
 def al.trail_nd_f(-c: Char, -d: Nat, h: {SL.is_trail(SL.code(c)) == True{} : Bool}, hc: {c == SL.char(Nat.add(48n, d)) : Char}, df: al.DF(d)) -> {L.digit(c) == None{} : Maybe<&2, Nat>}:
   match df:
@@ -333,7 +322,7 @@ def al.span_at_ok(b: Bool, eb: {b == True{} : Bool}, -c: Char, -u: String, r: St
     case True{}:
       Equal.cong(String & String, String & String, q => L.span.at(True{}, c, u, q), r, (a, rest), er)
     case False{}:
-      al.absurd({L.span.at(False{}, c, u, r) == (SCon{c, a}, rest) : String & String}, eb)
+      Logic.absurd({L.span.at(False{}, c, u, r) == (SCon{c, a}, rest) : String & String}, eb)
 
 def al.span_b_app(a: String, +rest: String, +ok: {SL.all_blank(a) == True{} : Bool}, stop: {L.span_b(rest) == (SNil{}, rest) : String & String}) -> {L.span_b(String.append(a, rest)) == (a, rest) : String & String}:
   match a:
@@ -384,7 +373,7 @@ def al.stop_d_trail(tr: String, h: {SL.all_trail(tr) == True{} : Bool}) -> {L.sp
 def al.stop_b_name(name: String, -rest: String, ne: {SL.nonempty(name) == True{} : Bool}, ok: {SL.all_name(name) == True{} : Bool}) -> {L.span_b(String.append(name, rest)) == (SNil{}, String.append(name, rest)) : String & String}:
   match name:
     case SNil{}:
-      al.absurd({L.span_b(rest) == (SNil{}, rest) : String & String}, ne)
+      Logic.absurd({L.span_b(rest) == (SNil{}, rest) : String & String}, ne)
     case SCon{c, t}:
       match c:
         case Chr{+x}:
@@ -755,7 +744,7 @@ def al.strip_digits(xs: List<&2, Nat>, +h: {SD.digits_ok(xs) == True{} : Bool}) 
 def al.last_cons(-x: Nat, ys: List<&2, Nat>, h: {SD.last_nz(ys) == True{} : Bool}) -> {SD.last_nz(x <> ys) == True{} : Bool}:
   match ys:
     case Nil{}:
-      al.absurd({SD.last_nz([x]) == True{} : Bool}, h)
+      Logic.absurd({SD.last_nz([x]) == True{} : Bool}, h)
     case y <> u:
       h
 
@@ -769,7 +758,7 @@ def al.cat_last(a: List<&2, Nat>, +f: List<&2, Nat>, h: {SD.last_nz(f) == True{}
 def al.last_tail0(t: List<&2, Nat>, h: {SD.last_nz(0n <> t) == True{} : Bool}) -> {SD.last_nz(t) == True{} : Bool}:
   match t:
     case Nil{}:
-      al.absurd({SD.last_nz(Nil{}) == True{} : Bool}, h)
+      Logic.absurd({SD.last_nz(Nil{}) == True{} : Bool}, h)
     case y <> u:
       h
 

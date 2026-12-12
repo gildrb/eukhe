@@ -3,6 +3,7 @@
 # words, and the state each accepted event leaves
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/line.bend as ArL
 import ../../../bend/autoresearch/state.bend as ArS
@@ -51,10 +52,10 @@ def ev.bnot(b: Bool) -> Bool:
 
 # Some{True} is not Some{False}
 def ev.tf(-G: Type, e: {Some{True{}} == Some{False{}} : Maybe<&2, Bool>}) -> G:
-  AS.as.absurd_tf(G, ev.some_inj(Bool, True{}, False{}, e))
+  Logic.absurd_true(G, ev.some_inj(Bool, True{}, False{}, e))
 
 def ev.ft(-G: Type, e: {Some{False{}} == Some{True{}} : Maybe<&2, Bool>}) -> G:
-  AS.as.absurd(G, ev.some_inj(Bool, False{}, True{}, e))
+  Logic.absurd(G, ev.some_inj(Bool, False{}, True{}, e))
 
 def ev.and_false(b: Bool) -> {Bool.and(b, False{}) == False{} : Bool}:
   match b:

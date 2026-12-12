@@ -3,6 +3,7 @@
 # (agent_tree's Good), so the tree's spend plus the help leaves' fits
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
 import ../../../bend/agent_crown.bend as A
 import ../../../spec/agents/agent_tree.bend as S
@@ -87,9 +88,9 @@ def ac_bud.here_le(a: List<&2, A.Load>, b: List<&2, A.Load>, +h: {ac_bud.lle(a, 
     case Nil{} Nil{}:
       {==}
     case Nil{} Con{y, yt}:
-      AR.at_reach.absurd({Nat.is_le(0n, A.here(y <> yt)) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(0n, A.here(y <> yt)) == True{} : Bool}, h)
     case Con{x, xt} Nil{}:
-      AR.at_reach.absurd({Nat.is_le(A.here(x <> xt), 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(A.here(x <> xt), 0n) == True{} : Bool}, h)
     case Con{+x, +xt} Con{+y, +yt}:
       ac_bud.here_le_c(x, y, xt, yt, AR.at_reach.and_l(ac_bud.lle1(x, y), ac_bud.lle(xt, yt), h), ac_bud.here_le(xt, yt, AR.at_reach.and_r(ac_bud.lle1(x, y), ac_bud.lle(xt, yt), h)))
 
@@ -131,9 +132,9 @@ def ac_bud.lle_down(+d: T.Dir, a: List<&2, A.Load>, b: List<&2, A.Load>, +h: {ac
     case Nil{} Nil{}:
       {==}
     case Nil{} Con{y, yt}:
-      AR.at_reach.absurd({ac_bud.lle(A.down([], d), A.down(y <> yt, d)) == True{} : Bool}, h)
+      Logic.absurd({ac_bud.lle(A.down([], d), A.down(y <> yt, d)) == True{} : Bool}, h)
     case Con{x, xt} Nil{}:
-      AR.at_reach.absurd({ac_bud.lle(A.down(x <> xt, d), A.down([], d)) == True{} : Bool}, h)
+      Logic.absurd({ac_bud.lle(A.down(x <> xt, d), A.down([], d)) == True{} : Bool}, h)
     case Con{+x, +xt} Con{+y, +yt}:
       ac_bud.down_x(d, x, y, xt, yt, AR.at_reach.and_l(ac_bud.lle1(x, y), ac_bud.lle(xt, yt), h), ac_bud.lle_down(d, xt, yt, AR.at_reach.and_r(ac_bud.lle1(x, y), ac_bud.lle(xt, yt), h)))
 
@@ -158,9 +159,9 @@ def ac_bud.all_nil_lle(a: List<&2, A.Load>, b: List<&2, A.Load>, +h: {ac_bud.lle
     case Nil{} Nil{}:
       {==}
     case Nil{} Con{y, yt}:
-      AR.at_reach.absurd({ac_bud.all_nil([]) == ac_bud.all_nil(y <> yt) : Bool}, h)
+      Logic.absurd({ac_bud.all_nil([]) == ac_bud.all_nil(y <> yt) : Bool}, h)
     case Con{x, xt} Nil{}:
-      AR.at_reach.absurd({ac_bud.all_nil(x <> xt) == ac_bud.all_nil([]) : Bool}, h)
+      Logic.absurd({ac_bud.all_nil(x <> xt) == ac_bud.all_nil([]) : Bool}, h)
     case Con{+x, +xt} Con{+y, +yt}:
       ac_bud.all_nil_x(x, y, xt, yt, AR.at_reach.and_l(ac_bud.lle1(x, y), ac_bud.lle(xt, yt), h), ac_bud.all_nil_lle(xt, yt, AR.at_reach.and_r(ac_bud.lle1(x, y), ac_bud.lle(xt, yt), h)))
 
@@ -363,7 +364,7 @@ def ac_bud.down_nil(+d: T.Dir, ls: List<&2, A.Load>, h: {ac_bud.all_nil(ls) == T
             case Nil{}:
               ac_bud.down_nil(d, rest, h)
             case Con{e, q}:
-              AR.at_reach.absurd({A.down(A.Load{e <> q, n} <> rest, d) == [] : List<&2, A.Load>}, h)
+              Logic.absurd({A.down(A.Load{e <> q, n} <> rest, d) == [] : List<&2, A.Load>}, h)
 
 # a tree that grew from a covering, placed one covers the same charges
 def ac_bud.cov_gr(+a: T.Node, +b: T.Node, +ls: List<&2, A.Load>, +hg: {Gw.ac_grow.gr(a, b) == True{} : Bool}, +hc: {ac_bud.cov(a, ls) == True{} : Bool}, +hp: {ac_bud.placed(a, ls) == True{} : Bool}) -> {ac_bud.cov(b, ls) == True{} : Bool}:
@@ -373,7 +374,7 @@ def ac_bud.cov_gr(+a: T.Node, +b: T.Node, +ls: List<&2, A.Load>, +hg: {Gw.ac_gro
     case T.Leaf{i} T.Split{j, o, l, r}:
       AR.at_reach.and_t(Nat.is_le(A.here(ls), T.spent_of(j)), Bool.and(ac_bud.cov(l, A.down(ls, T.GoL{})), ac_bud.cov(r, A.down(ls, T.GoR{}))), AR.at_reach.le_trans(A.here(ls), T.spent_of(i), T.spent_of(j), hc, hg), AR.at_reach.and_t(ac_bud.cov(l, A.down(ls, T.GoL{})), ac_bud.cov(r, A.down(ls, T.GoR{})), AR.at_reach.tr(List<&2, A.Load>, [], A.down(ls, T.GoL{}), z => {ac_bud.cov(l, z) == True{} : Bool}, Equal.sym(List<&2, A.Load>, A.down(ls, T.GoL{}), [], ac_bud.down_nil(T.GoL{}, ls, hp)), ac_bud.cov_nil(l)), AR.at_reach.tr(List<&2, A.Load>, [], A.down(ls, T.GoR{}), z => {ac_bud.cov(r, z) == True{} : Bool}, Equal.sym(List<&2, A.Load>, A.down(ls, T.GoR{}), [], ac_bud.down_nil(T.GoR{}, ls, hp)), ac_bud.cov_nil(r))))
     case T.Split{i, o, l, r} T.Leaf{j}:
-      AR.at_reach.absurd({ac_bud.cov(T.Leaf{j}, ls) == True{} : Bool}, hg)
+      Logic.absurd({ac_bud.cov(T.Leaf{j}, ls) == True{} : Bool}, hg)
     case T.Split{i, o, l, r} T.Split{j, o2, l2, r2}:
       +g1 = AR.at_reach.and_r(Nat.is_le(T.spent_of(i), T.spent_of(j)), Bool.and(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2)), hg)
       +c1 = AR.at_reach.and_r(Nat.is_le(A.here(ls), T.spent_of(i)), Bool.and(ac_bud.cov(l, A.down(ls, T.GoL{})), ac_bud.cov(r, A.down(ls, T.GoR{}))), hc)
@@ -387,7 +388,7 @@ def ac_bud.placed_gr(+a: T.Node, +b: T.Node, +ls: List<&2, A.Load>, +hg: {Gw.ac_
     case T.Leaf{i} T.Split{j, o, l, r}:
       AR.at_reach.and_t(ac_bud.placed(l, A.down(ls, T.GoL{})), ac_bud.placed(r, A.down(ls, T.GoR{})), AR.at_reach.tr(List<&2, A.Load>, [], A.down(ls, T.GoL{}), z => {ac_bud.placed(l, z) == True{} : Bool}, Equal.sym(List<&2, A.Load>, A.down(ls, T.GoL{}), [], ac_bud.down_nil(T.GoL{}, ls, hp)), ac_bud.placed_nil(l)), AR.at_reach.tr(List<&2, A.Load>, [], A.down(ls, T.GoR{}), z => {ac_bud.placed(r, z) == True{} : Bool}, Equal.sym(List<&2, A.Load>, A.down(ls, T.GoR{}), [], ac_bud.down_nil(T.GoR{}, ls, hp)), ac_bud.placed_nil(r)))
     case T.Split{i, o, l, r} T.Leaf{j}:
-      AR.at_reach.absurd({ac_bud.placed(T.Leaf{j}, ls) == True{} : Bool}, hg)
+      Logic.absurd({ac_bud.placed(T.Leaf{j}, ls) == True{} : Bool}, hg)
     case T.Split{i, o, l, r} T.Split{j, o2, l2, r2}:
       +g1 = AR.at_reach.and_r(Nat.is_le(T.spent_of(i), T.spent_of(j)), Bool.and(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2)), hg)
       AR.at_reach.and_t(ac_bud.placed(l2, A.down(ls, T.GoL{})), ac_bud.placed(r2, A.down(ls, T.GoR{})), ac_bud.placed_gr(l, l2, A.down(ls, T.GoL{}), AR.at_reach.and_l(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2), g1), AR.at_reach.and_l(ac_bud.placed(l, A.down(ls, T.GoL{})), ac_bud.placed(r, A.down(ls, T.GoR{})), hp)), ac_bud.placed_gr(r, r2, A.down(ls, T.GoR{}), AR.at_reach.and_r(Gw.ac_grow.gr(l, l2), Gw.ac_grow.gr(r, r2), g1), AR.at_reach.and_r(ac_bud.placed(l, A.down(ls, T.GoL{})), ac_bud.placed(r, A.down(ls, T.GoR{})), hp)))
@@ -458,7 +459,7 @@ def ac_bud.here_all(ls: List<&2, A.Load>, h: {ac_bud.all_nil(ls) == True{} : Boo
             case Nil{}:
               Equal.cong(Nat, Nat, z => Nat.add(n, z), A.here(rest), ac_bud.lsum(rest), ac_bud.here_all(rest, h))
             case Con{e, q}:
-              AR.at_reach.absurd({A.here(A.Load{e <> q, n} <> rest) == ac_bud.lsum(A.Load{e <> q, n} <> rest) : Nat}, h)
+              Logic.absurd({A.here(A.Load{e <> q, n} <> rest) == ac_bud.lsum(A.Load{e <> q, n} <> rest) : Nat}, h)
 
 # the view of a placed tree spent the tree's spend plus every charge
 def ac_bud.spent_shift(+t: T.Node, +ls: List<&2, A.Load>, +hp: {ac_bud.placed(t, ls) == True{} : Bool}) -> {S.spent_all(A.shift(t, ls, True{})) == Nat.add(S.spent_all(t), ac_bud.lsum(ls)) : Nat}:
@@ -519,7 +520,7 @@ def ac_bud.run_kid(c: Bool, +l: T.Node, +k: Nat, +g: AR.at_reach.Good(l, k), ec:
     case True{}:
       ec
     case False{}:
-      AR.at_reach.absurd_t({S.is_running(l) == True{} : Bool}, Equal.trans(Bool, True{}, S.is_running(n), False{}, Equal.sym(Bool, S.is_running(n), True{}, r), ac_bud.quiet_node(rest, l, n, e, AR.at_reach.quiet_of(l, k, g, ec))))
+      Logic.absurd_true({S.is_running(l) == True{} : Bool}, Equal.trans(Bool, True{}, S.is_running(n), False{}, Equal.sym(Bool, S.is_running(n), True{}, r), ac_bud.quiet_node(rest, l, n, e, AR.at_reach.quiet_of(l, k, g, ec))))
 
 # a child that holds part of a Value limit holds a Value
 def ac_bud.lplus_val(+sp: Nat, x: T.Lim, -y: T.Lim, lim: T.Lim, hl: {ac_bud.lv(lim) == True{} : Bool}, bu: {S.lim_le(AR.at_reach.lplus(T.Value{sp}, AR.at_reach.lplus(x, y)), lim) == True{} : Bool}) -> {ac_bud.lv(x) == True{} : Bool}:
@@ -527,9 +528,9 @@ def ac_bud.lplus_val(+sp: Nat, x: T.Lim, -y: T.Lim, lim: T.Lim, hl: {ac_bud.lv(l
     case T.Unlimited{}:
       match lim:
         case T.Unlimited{}:
-          AR.at_reach.absurd({ac_bud.lv(T.Unlimited{}) == True{} : Bool}, hl)
+          Logic.absurd({ac_bud.lv(T.Unlimited{}) == True{} : Bool}, hl)
         case T.Value{m}:
-          AR.at_reach.absurd({ac_bud.lv(T.Unlimited{}) == True{} : Bool}, bu)
+          Logic.absurd({ac_bud.lv(T.Unlimited{}) == True{} : Bool}, bu)
     case T.Value{v}:
       {==}
 
@@ -604,14 +605,14 @@ def ac_bud.run_value(p: List<&2, T.Dir>, +t: T.Node, +k: Nat, +g: AR.at_reach.Go
 def ac_bud.less_value(lim: T.Lim, -sp: Nat, h: {ac_bud.lv(lim) == True{} : Bool}) -> {ac_bud.lv(T.lim_less(lim, sp)) == True{} : Bool}:
   match lim:
     case T.Unlimited{}:
-      AR.at_reach.absurd({ac_bud.lv(T.lim_less(T.Unlimited{}, sp)) == True{} : Bool}, h)
+      Logic.absurd({ac_bud.lv(T.lim_less(T.Unlimited{}, sp)) == True{} : Bool}, h)
     case T.Value{x}:
       {==}
 
 def ac_bud.drop_value(a: T.Lim, b: T.Lim, h: {ac_bud.lv(a) == True{} : Bool}) -> {ac_bud.lv(T.lim_drop(a, b)) == True{} : Bool}:
   match a:
     case T.Unlimited{}:
-      AR.at_reach.absurd({ac_bud.lv(T.lim_drop(T.Unlimited{}, b)) == True{} : Bool}, h)
+      Logic.absurd({ac_bud.lv(T.lim_drop(T.Unlimited{}, b)) == True{} : Bool}, h)
     case T.Value{x}:
       match b:
         case T.Unlimited{}:
@@ -634,7 +635,7 @@ def ac_bud.free_value(+n: T.Node, h: {ac_bud.lv(T.limit_of(T.info(n))) == True{}
 def ac_bud.grant_n(f: T.Lim, -a: Nat, h: {ac_bud.lv(f) == True{} : Bool}) -> {A.lim_n(A.grant(f, a)) == a : Nat}:
   match f:
     case T.Unlimited{}:
-      AR.at_reach.absurd({A.lim_n(A.grant(T.Unlimited{}, a)) == a : Nat}, h)
+      Logic.absurd({A.lim_n(A.grant(T.Unlimited{}, a)) == a : Nat}, h)
     case T.Value{m}:
       {==}
 
@@ -801,11 +802,11 @@ def ac_bud.spend_took(+n: T.Node, +a: Nat, -k: Nat, er: {T.running(T.st_of(T.inf
               %Equal.sym(Bool, T.lim_fits(a, T.free(T.Leaf{T.Info{T.Running{}, s, lim, sp, dl, q}})), True{}, ef) : {T.spend_fits(_, T.Leaf{T.Info{T.Running{}, s, lim, sp, dl, q}}, a) == T.Took{T.add_spent(T.Leaf{T.Info{T.Running{}, s, lim, sp, dl, q}}, a)} : T.Step}
               {==}
             case T.Finished{}:
-              AR.at_reach.absurd({T.local(T.OpSpend{a}, T.Leaf{T.Info{T.Finished{}, s, lim, sp, dl, q}}, k) == T.Took{T.add_spent(T.Leaf{T.Info{T.Finished{}, s, lim, sp, dl, q}}, a)} : T.Step}, er)
+              Logic.absurd({T.local(T.OpSpend{a}, T.Leaf{T.Info{T.Finished{}, s, lim, sp, dl, q}}, k) == T.Took{T.add_spent(T.Leaf{T.Info{T.Finished{}, s, lim, sp, dl, q}}, a)} : T.Step}, er)
             case T.Failed{}:
-              AR.at_reach.absurd({T.local(T.OpSpend{a}, T.Leaf{T.Info{T.Failed{}, s, lim, sp, dl, q}}, k) == T.Took{T.add_spent(T.Leaf{T.Info{T.Failed{}, s, lim, sp, dl, q}}, a)} : T.Step}, er)
+              Logic.absurd({T.local(T.OpSpend{a}, T.Leaf{T.Info{T.Failed{}, s, lim, sp, dl, q}}, k) == T.Took{T.add_spent(T.Leaf{T.Info{T.Failed{}, s, lim, sp, dl, q}}, a)} : T.Step}, er)
             case T.Cancelled{}:
-              AR.at_reach.absurd({T.local(T.OpSpend{a}, T.Leaf{T.Info{T.Cancelled{}, s, lim, sp, dl, q}}, k) == T.Took{T.add_spent(T.Leaf{T.Info{T.Cancelled{}, s, lim, sp, dl, q}}, a)} : T.Step}, er)
+              Logic.absurd({T.local(T.OpSpend{a}, T.Leaf{T.Info{T.Cancelled{}, s, lim, sp, dl, q}}, k) == T.Took{T.add_spent(T.Leaf{T.Info{T.Cancelled{}, s, lim, sp, dl, q}}, a)} : T.Step}, er)
     case T.Split{i, +own, +l, +r}:
       match i:
         case T.Info{st, s, lim, sp, dl, q}:
@@ -814,11 +815,11 @@ def ac_bud.spend_took(+n: T.Node, +a: Nat, -k: Nat, er: {T.running(T.st_of(T.inf
               %Equal.sym(Bool, T.lim_fits(a, T.free(T.Split{T.Info{T.Running{}, s, lim, sp, dl, q}, own, l, r})), True{}, ef) : {T.spend_fits(_, T.Split{T.Info{T.Running{}, s, lim, sp, dl, q}, own, l, r}, a) == T.Took{T.add_spent(T.Split{T.Info{T.Running{}, s, lim, sp, dl, q}, own, l, r}, a)} : T.Step}
               {==}
             case T.Finished{}:
-              AR.at_reach.absurd({T.local(T.OpSpend{a}, T.Split{T.Info{T.Finished{}, s, lim, sp, dl, q}, own, l, r}, k) == T.Took{T.add_spent(T.Split{T.Info{T.Finished{}, s, lim, sp, dl, q}, own, l, r}, a)} : T.Step}, er)
+              Logic.absurd({T.local(T.OpSpend{a}, T.Split{T.Info{T.Finished{}, s, lim, sp, dl, q}, own, l, r}, k) == T.Took{T.add_spent(T.Split{T.Info{T.Finished{}, s, lim, sp, dl, q}, own, l, r}, a)} : T.Step}, er)
             case T.Failed{}:
-              AR.at_reach.absurd({T.local(T.OpSpend{a}, T.Split{T.Info{T.Failed{}, s, lim, sp, dl, q}, own, l, r}, k) == T.Took{T.add_spent(T.Split{T.Info{T.Failed{}, s, lim, sp, dl, q}, own, l, r}, a)} : T.Step}, er)
+              Logic.absurd({T.local(T.OpSpend{a}, T.Split{T.Info{T.Failed{}, s, lim, sp, dl, q}, own, l, r}, k) == T.Took{T.add_spent(T.Split{T.Info{T.Failed{}, s, lim, sp, dl, q}, own, l, r}, a)} : T.Step}, er)
             case T.Cancelled{}:
-              AR.at_reach.absurd({T.local(T.OpSpend{a}, T.Split{T.Info{T.Cancelled{}, s, lim, sp, dl, q}, own, l, r}, k) == T.Took{T.add_spent(T.Split{T.Info{T.Cancelled{}, s, lim, sp, dl, q}, own, l, r}, a)} : T.Step}, er)
+              Logic.absurd({T.local(T.OpSpend{a}, T.Split{T.Info{T.Cancelled{}, s, lim, sp, dl, q}, own, l, r}, k) == T.Took{T.add_spent(T.Split{T.Info{T.Cancelled{}, s, lim, sp, dl, q}, own, l, r}, a)} : T.Step}, er)
 
 # the tree's step for the help's charge at p
 def ac_bud.edit_spend(+p: List<&2, T.Dir>, +u: T.Node, +n: T.Node, +a: Nat, +k: Nat, e: {S.node_at(p, u) == Some{n} : Maybe<&2, T.Node>}, er: {T.running(T.st_of(T.info(n))) == True{} : Bool}, ef: {T.lim_fits(a, T.free(n)) == True{} : Bool}) -> {T.edit(p, u, T.OpSpend{a}, k) == T.Took{S.put(p, u, T.add_spent(n, a))} : T.Step}:
@@ -879,7 +880,7 @@ def ac_bud.hv_app(hs: List<&2, A.Help>, +x: A.Help, +h1: {ac_bud.hv(hs) == True{
 def ac_bud.vfit_grant(f: T.Lim, +a: Nat, h: {ac_bud.lv(f) == True{} : Bool}) -> {ac_bud.vfit(0n, A.grant(f, a)) == True{} : Bool}:
   match f:
     case T.Unlimited{}:
-      AR.at_reach.absurd({ac_bud.vfit(0n, A.grant(T.Unlimited{}, a)) == True{} : Bool}, h)
+      Logic.absurd({ac_bud.vfit(0n, A.grant(T.Unlimited{}, a)) == True{} : Bool}, h)
     case T.Value{m}:
       AR.at_reach.le0(a)
 
@@ -894,7 +895,7 @@ def ac_bud.all_nil_snoc(ls: List<&2, A.Load>, -a: Nat, h: {ac_bud.all_nil(ls) ==
             case Nil{}:
               ac_bud.all_nil_snoc(rest, a, h)
             case Con{d, q}:
-              AR.at_reach.absurd({ac_bud.all_nil(List.append(&2, A.Load, A.Load{d <> q, n} <> rest, [A.Load{[], a}])) == True{} : Bool}, h)
+              Logic.absurd({ac_bud.all_nil(List.append(&2, A.Load, A.Load{d <> q, n} <> rest, [A.Load{[], a}])) == True{} : Bool}, h)
 
 # a charge appended at a node of t keeps the loads placed
 def ac_bud.placed_snoc(+t: T.Node, +ls: List<&2, A.Load>, p: List<&2, T.Dir>, +a: Nat, +hp: {ac_bud.placed(t, ls) == True{} : Bool}, +hx: {Maybe.is_some(&2, T.Node, A.node_at(p, t)) == True{} : Bool}) -> {ac_bud.placed(t, List.append(&2, A.Load, ls, [A.Load{p, a}])) == True{} : Bool}:
@@ -906,9 +907,9 @@ def ac_bud.placed_snoc(+t: T.Node, +ls: List<&2, A.Load>, p: List<&2, T.Dir>, +a
         case Con{d, q}:
           match d:
             case T.GoL{}:
-              AR.at_reach.absurd({ac_bud.placed(T.Leaf{i}, List.append(&2, A.Load, ls, [A.Load{T.GoL{} <> q, a}])) == True{} : Bool}, hx)
+              Logic.absurd({ac_bud.placed(T.Leaf{i}, List.append(&2, A.Load, ls, [A.Load{T.GoL{} <> q, a}])) == True{} : Bool}, hx)
             case T.GoR{}:
-              AR.at_reach.absurd({ac_bud.placed(T.Leaf{i}, List.append(&2, A.Load, ls, [A.Load{T.GoR{} <> q, a}])) == True{} : Bool}, hx)
+              Logic.absurd({ac_bud.placed(T.Leaf{i}, List.append(&2, A.Load, ls, [A.Load{T.GoR{} <> q, a}])) == True{} : Bool}, hx)
     case T.Split{i, own, +l, +r}:
       match p:
         case Nil{}:
@@ -961,7 +962,7 @@ def ac_bud.one_lle(f: Bool, st: T.Status, lim: T.Lim, +sp: Nat, h1: {Bool.or(Boo
         case T.Running{}:
           match lim:
             case T.Unlimited{}:
-              AR.at_reach.absurd({Nat.is_le(sp, 0n) == True{} : Bool}, h1)
+              Logic.absurd({Nat.is_le(sp, 0n) == True{} : Bool}, h1)
             case T.Value{x}:
               h1
         case T.Finished{}:
@@ -1093,7 +1094,7 @@ def ac_bud.HB(r: A.HRes, +hs: List<&2, A.Help>) -> Data:
 def ac_bud.vfit_add(lim: T.Lim, +sp: Nat, +a: Nat, h1: {ac_bud.vfit(sp, lim) == True{} : Bool}, h2: {T.lim_fits(a, T.lim_less(lim, sp)) == True{} : Bool}) -> {ac_bud.vfit(Nat.add(sp, a), lim) == True{} : Bool}:
   match lim:
     case T.Unlimited{}:
-      AR.at_reach.absurd({ac_bud.vfit(Nat.add(sp, a), T.Unlimited{}) == True{} : Bool}, h1)
+      Logic.absurd({ac_bud.vfit(Nat.add(sp, a), T.Unlimited{}) == True{} : Bool}, h1)
     case T.Value{x}:
       AR.at_reach.fit_sub(sp, a, x, h1, h2)
 
@@ -1167,13 +1168,13 @@ def ac_bud.end_ch(ok: Bool, lim: T.Lim, +sp: Nat, h1: {ac_bud.vfit(sp, lim) == T
     case True{}:
       match lim:
         case T.Unlimited{}:
-          AR.at_reach.absurd({Nat.is_le(sp, 0n) == True{} : Bool}, h1)
+          Logic.absurd({Nat.is_le(sp, 0n) == True{} : Bool}, h1)
         case T.Value{x}:
           h1
     case False{}:
       match lim:
         case T.Unlimited{}:
-          AR.at_reach.absurd({Nat.is_le(sp, 0n) == True{} : Bool}, h1)
+          Logic.absurd({Nat.is_le(sp, 0n) == True{} : Bool}, h1)
         case T.Value{x}:
           h1
 
@@ -1268,7 +1269,7 @@ def ac_bud.one_ch(st: T.Status, lim: T.Lim, +sp: Nat, h1: {Bool.or(Bool.not(T.ru
     case T.Running{}:
       match lim:
         case T.Unlimited{}:
-          AR.at_reach.absurd({Nat.is_le(sp, 0n) == True{} : Bool}, h1)
+          Logic.absurd({Nat.is_le(sp, 0n) == True{} : Bool}, h1)
         case T.Value{x}:
           h1
     case T.Finished{}:

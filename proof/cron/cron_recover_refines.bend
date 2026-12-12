@@ -6,30 +6,20 @@
 # run of an active job alike (crv.go).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
 import ../../laws/cron.bend as Cron
 import ../../laws/cron_store.bend as CronStore
-
-def tv.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def crv.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : tv.If(_, G)
-  Unit{}
 
 def crv.eq_of(+a: Nat, +b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      crv.absurd({0n == 1n+q : Nat}, e)
+      Logic.absurd({0n == 1n+q : Nat}, e)
     case 1n+p 0n:
-      crv.absurd({1n+p == 0n : Nat}, e)
+      Logic.absurd({1n+p == 0n : Nat}, e)
     case 1n+p 1n+q:
       %crv.eq_of(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}

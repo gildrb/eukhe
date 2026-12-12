@@ -4,6 +4,7 @@
 # and by a flag; the segment bound of the rows, kept by every step.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
 import ../../../bend/autoresearch/line.bend as ArL
 import ../../../bend/autoresearch/state.bend as ArS
@@ -91,7 +92,7 @@ def ah.le_up(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_l
     case 0n b:
       {==}
     case 1n+p 0n:
-      AH.ah.absurd({Nat.is_le(1n+p, 1n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+p, 1n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       ah.le_up(p, q, h)
 
@@ -100,7 +101,7 @@ def ah.le_ne(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_e
     case 0n b:
       {==}
     case 1n+p 0n:
-      AH.ah.absurd({Nat.is_eq(1n+p, 1n) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_eq(1n+p, 1n) == False{} : Bool}, h)
     case 1n+p 1n+q:
       ah.le_ne(p, q, h)
 
@@ -141,7 +142,7 @@ def ah.nk_row(+m: String, +sg: Nat, p: ArS.Pend, st: ArS.Status, -desc: String, 
     case ArS.Pend{id, kvs, fin}:
       match st:
         case ArS.Keep{}:
-          AH.ah.absurdT({ah.nk([ArS.row(m, sg, ArS.Pend{id, kvs, fin}, Some{ArS.Keep{}}, desc)], seg) == True{} : Bool}, h)
+          Logic.absurd_true({ah.nk([ArS.row(m, sg, ArS.Pend{id, kvs, fin}, Some{ArS.Keep{}}, desc)], seg) == True{} : Bool}, h)
         case ArS.Discard{}:
           ah.nk1(Nat.is_eq(sg, seg), ArS.lookup(kvs, m))
         case ArS.Crash{}:
@@ -157,14 +158,14 @@ def ah.none_above(+d: ArS.Dir, k: Maybe<&2, ArD.Dec>, -t: List<&2, ArS.Row>, +se
     case None{}:
       {==}
     case Some{x}:
-      AH.ah.absurd({ah.above(d, Some{x}, t, seg) == True{} : Bool}, h)
+      Logic.absurd({ah.above(d, Some{x}, t, seg) == True{} : Bool}, h)
 
 def ah.none_bt(+d: ArS.Dir, +y: ArD.Dec, k: Maybe<&2, ArD.Dec>, h: {ah.isnone(k) == True{} : Bool}) -> {ah.bt(d, y, k) == True{} : Bool}:
   match k:
     case None{}:
       {==}
     case Some{x}:
-      AH.ah.absurd({ah.bt(d, y, Some{x}) == True{} : Bool}, h)
+      Logic.absurd({ah.bt(d, y, Some{x}) == True{} : Bool}, h)
 
 def ah.nk_ord(+d: ArS.Dir, rs: List<&2, ArS.Row>, +seg: Nat, +h: {ah.nk(rs, seg) == True{} : Bool}) -> {ah.ord(d, rs, seg) == True{} : Bool}:
   match rs:
@@ -342,9 +343,9 @@ def ah.dir_eq_sound(a: ArS.Dir, b: ArS.Dir, h: {ArP.dir_eq(a, b) == True{} : Boo
     case ArS.Lower{} ArS.Lower{}:
       {==}
     case ArS.Lower{} ArS.Higher{}:
-      AH.ah.absurd({ArS.Lower{} == ArS.Higher{} : ArS.Dir}, h)
+      Logic.absurd({ArS.Lower{} == ArS.Higher{} : ArS.Dir}, h)
     case ArS.Higher{} ArS.Lower{}:
-      AH.ah.absurd({ArS.Higher{} == ArS.Lower{} : ArS.Dir}, h)
+      Logic.absurd({ArS.Higher{} == ArS.Lower{} : ArS.Dir}, h)
     case ArS.Higher{} ArS.Higher{}:
       {==}
 

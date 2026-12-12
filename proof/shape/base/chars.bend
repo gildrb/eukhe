@@ -4,15 +4,16 @@
 # chars and texts.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ./fuel.bend as LU
 
 def shq.lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
-  LU.shu.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
+  Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
 
 def shq.gt_eq(-G: Type, e: {GT{} == EQ{} : Cmp}) -> G:
-  LU.shu.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
+  Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
 
 def shq.cmp_eq_fin(-p: Nat, -at: Word(p), -bt: Word(p), t: Cmp, +ab: Bool, +bb: Bool,
   et: {Word.cmp(p, at, bt) == t : Cmp},
@@ -57,11 +58,11 @@ def shq.sound_fin(+a: U32, +b: U32, t: Cmp, et: {U32.cmp(a, b) == t : Cmp},
   e: {Cmp.is_eq(t) == True{} : Bool}) -> {a == b : U32}:
   match t:
     case LT{}:
-      LU.shu.absurd({a == b : U32}, e)
+      Logic.absurd({a == b : U32}, e)
     case EQ{}:
       shq.cmp_eq(a, b)(et)
     case GT{}:
-      LU.shu.absurd({a == b : U32}, e)
+      Logic.absurd({a == b : U32}, e)
 
 # U32.is_eq is real equality
 def shq.eq_sound(+a: U32, +b: U32, e: {U32.is_eq(a, b) == True{} : Bool}) -> {a == b : U32}:
@@ -121,9 +122,9 @@ def shq.text_sound(u: String, v: String, +h: {Shape.sp_text_eq(False{}, u, v) ==
     case SNil{} SNil{}:
       {==}
     case SNil{} SCon{y, b}:
-      LU.shu.absurd({SNil{} == SCon{y, b} : String}, h)
+      Logic.absurd({SNil{} == SCon{y, b} : String}, h)
     case SCon{x, a} SNil{}:
-      LU.shu.absurd({SCon{x, a} == SNil{} : String}, h)
+      Logic.absurd({SCon{x, a} == SNil{} : String}, h)
     case SCon{+x, +a} SCon{+y, +b}:
       +hc = {LU.shu.and_l(Shape.sp_ch_eq(False{}, x, y), Shape.sp_text_eq(False{}, a, b), h) : {Shape.sp_ch_eq(False{}, x, y) == True{} : Bool}}
       +ht = {LU.shu.and_r(Shape.sp_ch_eq(False{}, x, y), Shape.sp_text_eq(False{}, a, b), h) : {Shape.sp_text_eq(False{}, a, b) == True{} : Bool}}

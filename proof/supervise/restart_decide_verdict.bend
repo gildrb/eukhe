@@ -8,6 +8,7 @@
 # e times is 2^e * base (ps.rs_twice).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/supervise.bend as Su
 import ../../laws/supervise.bend as Supervise
 import ../autoresearch/base/conf/nat.bend as CN
@@ -39,7 +40,7 @@ def ps.rs_gt_succ(k: Nat, m: Nat, h: {Nat.is_le(k, m) == False{} : Bool}) -> {Na
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      CN.ac.tf({Nat.is_le(1n, 1n+q) == False{} : Bool}, h)
+      Logic.absurd_true({Nat.is_le(1n, 1n+q) == False{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:

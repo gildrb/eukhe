@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area timeouts share
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_timeouts.bend as FT
 import ../../bend/supervise.bend as Su
 import ../../bend/wire.bend as Wr
@@ -85,13 +86,13 @@ def tmo.go_mono(f: Nat, q: Nat, f2: Nat, q2: Nat, hq: {Nat.is_le(q, q2) == True{
             case 0n:
               match q2:
                 case 0n:
-                  CN.ac.ft({Nat.is_le(1n+FT.digits.go(g, Nat.div(1n+p, 10n)), 0n) == True{} : Bool}, hq)
+                  Logic.absurd({Nat.is_le(1n+FT.digits.go(g, Nat.div(1n+p, 10n)), 0n) == True{} : Bool}, hq)
                 case 1n+p2:
-                  CN.ac.ft({Nat.is_le(1n+FT.digits.go(g, Nat.div(1n+p, 10n)), 0n) == True{} : Bool}, hf)
+                  Logic.absurd({Nat.is_le(1n+FT.digits.go(g, Nat.div(1n+p, 10n)), 0n) == True{} : Bool}, hf)
             case 1n++g2:
               match q2:
                 case 0n:
-                  CN.ac.ft({Nat.is_le(1n+FT.digits.go(g, Nat.div(1n+p, 10n)), 0n) == True{} : Bool}, hq)
+                  Logic.absurd({Nat.is_le(1n+FT.digits.go(g, Nat.div(1n+p, 10n)), 0n) == True{} : Bool}, hq)
                 case 1n++p2:
                   tmo.go_mono(g, Nat.div(1n+p, 10n), g2, Nat.div(1n+p2, 10n), PWU.wu_div_mono(1n+p, 1n+p2, hq), PWU.wu_le_trans(Nat.div(1n+p2, 10n), p2, g2, tmo.div10_lt(p2), hf))
 
@@ -105,11 +106,11 @@ def tmo.le_false(x: Nat, y: Nat, c: Nat, h: {Nat.is_le(x, y) == True{} : Bool}, 
     case 0n y c:
       match c:
         case 0n:
-          CN.ac.tf({Nat.is_le(y, 0n) == False{} : Bool}, n)
+          Logic.absurd_true({Nat.is_le(y, 0n) == False{} : Bool}, n)
         case 1n+cp:
-          CN.ac.tf({Nat.is_le(y, 1n+cp) == False{} : Bool}, n)
+          Logic.absurd_true({Nat.is_le(y, 1n+cp) == False{} : Bool}, n)
     case 1n+a 0n c:
-      CN.ac.ft({Nat.is_le(0n, c) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_le(0n, c) == False{} : Bool}, h)
     case 1n+a 1n+b 0n:
       {==}
     case 1n+a 1n+b 1n+cp:
@@ -195,7 +196,7 @@ def tmo.bit(r: Nat, +q: Nat, -x1: Nat, +y: Nat, hr: {Nat.is_le(r, 1n) == True{} 
           %Equal.sym(Nat, Nat.add(y, 0n), y, CN.ac.add_zero(y)) : {FT.plus(FT.plus(FT.fit(qy), FT.fit(qy)), Some{y}) == FT.fit(Nat.add(Nat.add(qy, qy), _)) : Maybe<&2, Nat>}
           tmo.pc(FT.plus(FT.fit(qy), FT.fit(qy)), Some{y}, Nat.add(qy, qy), y, tmo.plus(qy, qy), tmo.some(y, hy))
         case 1n+rq:
-          CN.ac.ft({FT.times.bit(2n+rq, FT.fit(Nat.mul(q, y)), y) == FT.fit(Nat.mul(x1, y)) : Maybe<&2, Nat>}, hr)
+          Logic.absurd({FT.times.bit(2n+rq, FT.fit(Nat.mul(q, y)), y) == FT.fit(Nat.mul(x1, y)) : Maybe<&2, Nat>}, hr)
 
 # the product of x and a y that fits, with enough fuel
 def tmo.times_go(f: Nat, x: Nat, +y: Nat, hx: {Nat.is_le(x, f) == True{} : Bool}, +hy: {FT.fits(y) == True{} : Bool}) -> {FT.times.go(f, x, y) == FT.fit(Nat.mul(x, y)) : Maybe<&2, Nat>}:
@@ -205,7 +206,7 @@ def tmo.times_go(f: Nat, x: Nat, +y: Nat, hx: {Nat.is_le(x, f) == True{} : Bool}
         case 0n:
           {==}
         case 1n+p:
-          CN.ac.ft({FT.times.go(0n, 1n+p, y) == FT.fit(Nat.mul(1n+p, y)) : Maybe<&2, Nat>}, hx)
+          Logic.absurd({FT.times.go(0n, 1n+p, y) == FT.fit(Nat.mul(1n+p, y)) : Maybe<&2, Nat>}, hx)
     case 1n++g:
       match x:
         case 0n:

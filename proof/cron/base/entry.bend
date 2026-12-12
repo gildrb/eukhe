@@ -4,6 +4,7 @@
 # the entry reads back what the laws' spellers write.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/cron.bend as Cr
 import ../../../bend/cron_store.bend as CS
 import ../../../bend/ffi_cron.bend as FC
@@ -15,30 +16,19 @@ import ../../base/wire.bend as LWire
 # Logic
 # -----
 
-def ce.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def cre.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : ce.If(_, G)
-  Unit{}
-
 def cre.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      cre.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def cre.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      cre.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def cre.if_none(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:

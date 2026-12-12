@@ -6,6 +6,7 @@
 # stays with the job.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
 import ../../laws/cron.bend as Cron
 import ../../laws/cron_terms.bend as CronTerms
@@ -18,7 +19,7 @@ def cfu.own(b: Bool, +x: Cr.Claim, +c: Nat, +o: Cr.Out, +i: Nat, +s: Cr.Sched, +
     case False{}:
       {==}
     case True{}:
-      LALogic.cron.pc.absurd({Cr.finish.own(True{}, x, c, o, i, s, st, nx, k, rs, ss, h) == Cr.Job{i, s, st, nx, k, Some{x}, rs, ss, h} : Cr.Job}, no)
+      Logic.absurd_true({Cr.finish.own(True{}, x, c, o, i, s, st, nx, k, rs, ss, h) == Cr.Job{i, s, st, nx, k, Some{x}, rs, ss, h} : Cr.Job}, no)
 
 def CronJob.cron_finish_unowned(p, c, o, j, run, unowned):
   match j:

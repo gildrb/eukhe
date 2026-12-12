@@ -3,6 +3,7 @@
 # run, a log the logged one, a line, an end or the mode keeps the rows
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP
 import ../../laws/autoresearch/model.bend as ArM
@@ -51,6 +52,6 @@ def AutoresearchEvents.rows_kept(s, e, s2, eff, stop, ok, nf):
     case ArS.Log{+st, +d, +w, +v}:
       rk.log(s, st, d, s2, AE.ev.logged(s, st, d, w, v, s2, eff, stop, ok))
     case ArS.Flag{n, r}:
-      AS.as.absurd_tf(rk.R(s, s2), nf)
+      Logic.absurd_true(rk.R(s, s2), nf)
     case ArS.SetMode{+m}:
       rk.same(s, s2, AE.ev.after(ArP.step(s, ArS.SetMode{m}), y => AE.ev.Same(s, y), s2, eff, stop, ok, AE.ev.mode.walk(s, m)))

@@ -3,6 +3,7 @@
 # cap
 
 import Base
+import ../../../base/logic/logic.bend as Logic
 import ../../../../bend/autoresearch/dec.bend as ArD
 import ../../../../bend/autoresearch/line.bend as ArL
 import ../../../../bend/autoresearch/stats.bend as ArT
@@ -231,7 +232,7 @@ def ac.ls0(r: List<&2, Nat>, +x: Nat, +V: Nat, ih0: {Nat.is_le(ArD.len(r), 0n) =
     case y <> u:
       match V:
         case 0n:
-          CN.ac.ft({Nat.is_le(ArD.len(ArL.strip.at(x, y <> u)), 0n) == Nat.is_le(Nat.add(x, Nat.mul(0n, 10n)), 0n) : Bool}, ih0)
+          Logic.absurd({Nat.is_le(ArD.len(ArL.strip.at(x, y <> u)), 0n) == Nat.is_le(Nat.add(x, Nat.mul(0n, 10n)), 0n) : Bool}, ih0)
         case 1n++v:
           %CN.ac.add_comm(Nat.mul(1n+v, 10n), x) : {False{} == Nat.is_le(_, 0n) : Bool}
           {==}

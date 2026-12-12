@@ -10,6 +10,7 @@
 # analysis answers Unit{} where the premise computes to False.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/loop.bend as Lp
 import ../../../spec/loop/loop.bend as S
 
@@ -43,16 +44,6 @@ def lb.unless(-b: Bool, -G: Type, h: {b == False{} : Bool}, x: lb.Unless(b, G)) 
   %h : lb.Unless(_, G)
   x
 
-# a premise False == True proves anything
-def lb.absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : lb.When(_, G)
-  Unit{}
-
-# a premise True == False proves anything
-def lb.absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : lb.Unless(_, G)
-  Unit{}
-
 # Order
 # -----
 
@@ -71,7 +62,7 @@ def lb.eq_not_succ(k: Nat, i: Nat, h: {True{} == Nat.is_eq(k, i) : Bool}) -> {Fa
     case 0n 1n+ip:
       {==}
     case 1n+kp 0n:
-      lb.absurd_tf({False{} == Nat.is_eq(1n+kp, 1n) : Bool}, h)
+      Logic.absurd_true({False{} == Nat.is_eq(1n+kp, 1n) : Bool}, h)
     case 1n+kp 1n+ip:
       lb.eq_not_succ(kp, ip, h)
 
@@ -79,20 +70,20 @@ def lb.eq_not_succ(k: Nat, i: Nat, h: {True{} == Nat.is_eq(k, i) : Bool}) -> {Fa
 def lb.lt_not_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      lb.absurd_ft({Nat.is_le(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_le(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+bp:
       {==}
     case 1n+ap 0n:
-      lb.absurd_ft({Nat.is_le(0n, 1n+ap) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_le(0n, 1n+ap) == False{} : Bool}, h)
     case 1n+ap 1n+bp:
       lb.lt_not_le(ap, bp, h)
 
 def lb.fresh.no(k: Nat, hf: {Nat.is_lt(3n+k, 3n) == True{} : Bool}) -> {True{} == False{} : Bool}:
   match k:
     case 0n:
-      lb.absurd_ft({True{} == False{} : Bool}, hf)
+      Logic.absurd({True{} == False{} : Bool}, hf)
     case 1n+q:
-      lb.absurd_ft({True{} == False{} : Bool}, hf)
+      Logic.absurd({True{} == False{} : Bool}, hf)
 
 # fewer than three failed turns in a row: the loop is not tired
 def lb.fresh(f: Nat, hf: {Nat.is_lt(f, 3n) == True{} : Bool}) -> {Lp.tired(f) == False{} : Bool}:
@@ -143,26 +134,26 @@ def lb.exit0(ev: Lp.Evid, h: {S.exited_with(ev, 0n) == True{} : Bool}) -> {Lp.Ex
         case 0n:
           {==}
         case 1n+p:
-          lb.absurd_ft({Lp.Exited{0n} == Lp.Exited{1n+p} : Lp.Evid}, h)
+          Logic.absurd({Lp.Exited{0n} == Lp.Exited{1n+p} : Lp.Evid}, h)
     case Lp.NoStatus{}:
-      lb.absurd_ft({Lp.Exited{0n} == Lp.NoStatus{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Exited{0n} == Lp.NoStatus{} : Lp.Evid}, h)
     case Lp.TimedOut{}:
-      lb.absurd_ft({Lp.Exited{0n} == Lp.TimedOut{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Exited{0n} == Lp.TimedOut{} : Lp.Evid}, h)
     case Lp.SpawnFailed{}:
-      lb.absurd_ft({Lp.Exited{0n} == Lp.SpawnFailed{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Exited{0n} == Lp.SpawnFailed{} : Lp.Evid}, h)
     case Lp.Cancelled{}:
-      lb.absurd_ft({Lp.Exited{0n} == Lp.Cancelled{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Exited{0n} == Lp.Cancelled{} : Lp.Evid}, h)
     case Lp.Ruled{met}:
-      lb.absurd_ft({Lp.Exited{0n} == Lp.Ruled{met} : Lp.Evid}, h)
+      Logic.absurd({Lp.Exited{0n} == Lp.Ruled{met} : Lp.Evid}, h)
     case Lp.Unruled{}:
-      lb.absurd_ft({Lp.Exited{0n} == Lp.Unruled{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Exited{0n} == Lp.Unruled{} : Lp.Evid}, h)
 
 # a nonzero exit, neither 126 nor 127 (b, the test of those two, False),
 # refutes an `--until` condition
 def lb.nz_refuted(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {Lp.Refuted{} == Lp.judge.nonzero(b, Lp.Refuted{}) : Lp.Verdict}:
   match b:
     case True{}:
-      lb.absurd_ft({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
+      Logic.absurd({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
     case False{}:
       {==}
 
@@ -172,45 +163,45 @@ def lb.until_go(ev: Lp.Evid, h: {S.exited_failing(ev) == True{} : Bool}) -> {Lp.
     case Lp.Exited{code}:
       match code:
         case 0n:
-          lb.absurd_ft({Lp.Refuted{} == Lp.Confirmed{} : Lp.Verdict}, h)
+          Logic.absurd({Lp.Refuted{} == Lp.Confirmed{} : Lp.Verdict}, h)
         case 1n+q:
           lb.nz_refuted(Lp.cannot_run(1n+q), h)
     case Lp.NoStatus{}:
-      lb.absurd_ft({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
+      Logic.absurd({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
     case Lp.TimedOut{}:
-      lb.absurd_ft({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
+      Logic.absurd({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
     case Lp.SpawnFailed{}:
-      lb.absurd_ft({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
+      Logic.absurd({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
     case Lp.Cancelled{}:
-      lb.absurd_ft({Lp.Refuted{} == Lp.Unjudged{} : Lp.Verdict}, h)
+      Logic.absurd({Lp.Refuted{} == Lp.Unjudged{} : Lp.Verdict}, h)
     case Lp.Ruled{met}:
-      lb.absurd_ft({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
+      Logic.absurd({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
     case Lp.Unruled{}:
-      lb.absurd_ft({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
+      Logic.absurd({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
 
 # a ruling the spec reads as `m` is the ruling `m`
 def lb.ruled(ev: Lp.Evid, m: Bool, h: {S.ruled_with(ev, m) == True{} : Bool}) -> {Lp.Ruled{m} == ev : Lp.Evid}:
   match ev:
     case Lp.Exited{code}:
-      lb.absurd_ft({Lp.Ruled{m} == Lp.Exited{code} : Lp.Evid}, h)
+      Logic.absurd({Lp.Ruled{m} == Lp.Exited{code} : Lp.Evid}, h)
     case Lp.NoStatus{}:
-      lb.absurd_ft({Lp.Ruled{m} == Lp.NoStatus{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Ruled{m} == Lp.NoStatus{} : Lp.Evid}, h)
     case Lp.TimedOut{}:
-      lb.absurd_ft({Lp.Ruled{m} == Lp.TimedOut{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Ruled{m} == Lp.TimedOut{} : Lp.Evid}, h)
     case Lp.SpawnFailed{}:
-      lb.absurd_ft({Lp.Ruled{m} == Lp.SpawnFailed{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Ruled{m} == Lp.SpawnFailed{} : Lp.Evid}, h)
     case Lp.Cancelled{}:
-      lb.absurd_ft({Lp.Ruled{m} == Lp.Cancelled{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Ruled{m} == Lp.Cancelled{} : Lp.Evid}, h)
     case Lp.Unruled{}:
-      lb.absurd_ft({Lp.Ruled{m} == Lp.Unruled{} : Lp.Evid}, h)
+      Logic.absurd({Lp.Ruled{m} == Lp.Unruled{} : Lp.Evid}, h)
     case Lp.Ruled{met}:
       match met m:
         case True{} True{}:
           {==}
         case True{} False{}:
-          lb.absurd_ft({Lp.Ruled{False{}} == Lp.Ruled{True{}} : Lp.Evid}, h)
+          Logic.absurd({Lp.Ruled{False{}} == Lp.Ruled{True{}} : Lp.Evid}, h)
         case False{} True{}:
-          lb.absurd_ft({Lp.Ruled{True{}} == Lp.Ruled{False{}} : Lp.Evid}, h)
+          Logic.absurd({Lp.Ruled{True{}} == Lp.Ruled{False{}} : Lp.Evid}, h)
         case False{} False{}:
           {==}
 
@@ -227,7 +218,7 @@ def lb.go_said(u: Bool, -t: String, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, N
 def lb.go_cond(c: Lp.Cond, ev: Lp.Evid, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool, hg: {S.shows_go(c, ev) == True{} : Bool}) -> {Lp.advance(i, l, d, c, b, f, Lp.Check{i, ev}, now, fu) == Lp.judged.cond(c, i, l, d, b, f, x, ev, now, fu) : Lp.St & Lp.Act}:
   match c:
     case Lp.NoCond{}:
-      lb.absurd_ft({Lp.advance(i, l, d, Lp.NoCond{}, b, f, Lp.Check{i, ev}, now, fu) == Lp.judged.cond(Lp.NoCond{}, i, l, d, b, f, x, ev, now, fu) : Lp.St & Lp.Act}, hg)
+      Logic.absurd({Lp.advance(i, l, d, Lp.NoCond{}, b, f, Lp.Check{i, ev}, now, fu) == Lp.judged.cond(Lp.NoCond{}, i, l, d, b, f, x, ev, now, fu) : Lp.St & Lp.Act}, hg)
     case Lp.Until{cmd}:
       %lb.until_go(ev, hg) : {Lp.advance(i, l, d, Lp.Until{cmd}, b, f, Lp.Check{i, ev}, now, fu) == Lp.judged.verdict(_, i, l, d, Lp.Until{cmd}, b, f, x, ev, now, fu) : Lp.St & Lp.Act}
       {==}
@@ -328,7 +319,7 @@ def lb.ns_adv(h: Maybe<&2, Lp.End>, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, N
     case Some{w}:
       {==}
     case None{}:
-      lb.absurd_ft(lb.NoSub(Lp.advance.on(None{}, i, l, d, c, b, f, x)), hs)
+      Logic.absurd(lb.NoSub(Lp.advance.on(None{}, i, l, d, c, b, f, x)), hs)
 
 def lb.ns_gate(c: Lp.Cond, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool, hs: {lb.halts(Lp.halt(f, fu, l, d, now)) == True{} : Bool}) -> lb.NoSub(Lp.gate(c, i, l, d, b, f, x, now, fu)):
   match c:
@@ -457,7 +448,7 @@ def lb.halt_unfunded(t: Bool, -sp: Bool, -late: Bool) -> {lb.halts(Lp.halt.fails
 def lb.deadline(+e: Lp.Ev, p: Lp.Phase, i: Nat, +l: Maybe<&2, Nat>, +dl: Nat, c: Lp.Cond, -b: String, +f: Nat, -x: Lp.Last, +hp: {S.past(e, dl) == True{} : Bool}) -> lb.NoSub(Lp.step(Lp.St{p, i, l, Some{dl}, c, b, f, x}, e)):
   match e:
     case Lp.Enter{lim, c2, pr, now}:
-      lb.absurd_ft(lb.NoSub(Lp.step(Lp.St{p, i, l, Some{dl}, c, b, f, x}, Lp.Enter{lim, c2, pr, now})), hp)
+      Logic.absurd(lb.NoSub(Lp.step(Lp.St{p, i, l, Some{dl}, c, b, f, x}, Lp.Enter{lim, c2, pr, now})), hp)
     case Lp.Stop{}:
       lb.ns_stop(Lp.on(p), p, i, l, Some{dl}, c, b, f, x)
     case Lp.Abort{}:

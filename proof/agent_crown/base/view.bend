@@ -3,6 +3,7 @@
 # shape and status
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
 import ../../../bend/agent_crown.bend as A
 import ../../../spec/agents/agent_tree.bend as S
@@ -242,9 +243,9 @@ def ac_view.dir_eq(+x: T.Dir, +y: T.Dir, e: {CS.dir_is(x, y) == True{} : Bool}) 
     case T.GoL{} T.GoL{}:
       {==}
     case T.GoL{} T.GoR{}:
-      AR.at_reach.absurd({T.GoL{} == T.GoR{} : T.Dir}, e)
+      Logic.absurd({T.GoL{} == T.GoR{} : T.Dir}, e)
     case T.GoR{} T.GoL{}:
-      AR.at_reach.absurd({T.GoR{} == T.GoL{} : T.Dir}, e)
+      Logic.absurd({T.GoR{} == T.GoL{} : T.Dir}, e)
     case T.GoR{} T.GoR{}:
       {==}
 
@@ -253,9 +254,9 @@ def ac_view.path_eq(+a: List<&2, T.Dir>, +b: List<&2, T.Dir>, +e: {CS.path_is(a,
     case Nil{} Nil{}:
       {==}
     case Nil{} Con{y, yt}:
-      AR.at_reach.absurd({Nil{} == y <> yt : List<&2, T.Dir>}, e)
+      Logic.absurd({Nil{} == y <> yt : List<&2, T.Dir>}, e)
     case Con{x, xt} Nil{}:
-      AR.at_reach.absurd({x <> xt == Nil{} : List<&2, T.Dir>}, e)
+      Logic.absurd({x <> xt == Nil{} : List<&2, T.Dir>}, e)
     case Con{+x, +xt} Con{+y, +yt}:
       +ed = ac_view.dir_eq(x, y, AR.at_reach.and_l(CS.dir_is(x, y), CS.path_is(xt, yt), e))
       +et = ac_view.path_eq(xt, yt, AR.at_reach.and_r(CS.dir_is(x, y), CS.path_is(xt, yt), e))

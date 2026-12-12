@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW cron_never_drops
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
 import ../../laws/cron.bend as Cron
 import ./base/cron.bend as LACron
@@ -12,7 +13,7 @@ def cron.pc.or_l(a: Bool, b: Bool, h: {a == True{} : Bool}) -> {Bool.or(a, b) ==
     case True{}:
       {==}
     case False{}:
-      LALogic.cron.pc.absurdF({Bool.or(False{}, b) == True{} : Bool}, h)
+      Logic.absurd({Bool.or(False{}, b) == True{} : Bool}, h)
 
 def cron.pc.or_r(a: Bool, b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -22,7 +23,7 @@ def cron.pc.or_r(a: Bool, b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) ==
       h
 
 def cron_step.pc.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  LALogic.cron.pc.absurdF(A, e)
+  Logic.absurd(A, e)
 
 def cron_step.pc.void(-A: Type, e: Empty) -> A:
   LALogic.cron.pc.void(A, e)

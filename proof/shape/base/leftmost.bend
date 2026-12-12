@@ -6,6 +6,7 @@
 # has one (slm.nl).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ../../../laws/shape/search.bend as ShapeSearch
@@ -26,17 +27,6 @@ def slm.none_some(-G: Type, -y: S.Hit, e: {None{} == Some{y} : Maybe<&2, S.Hit>}
 
 def slm.some_none(-G: Type, -y: S.Hit, e: {Some{y} == None{} : Maybe<&2, S.Hit>}) -> G:
   slm.none_some(G, y, Equal.sym(Maybe<&2, S.Hit>, Some{y}, None{}, e))
-
-def slm.BIf(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def slm.false_true(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : slm.BIf(_, G)
-  Unit{}
 
 def slm.hit_r(m: Maybe<&2, S.Hit>, d: S.St) -> S.St:
   match m:
@@ -81,7 +71,7 @@ def slm.le_nlt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      slm.false_true({Nat.is_lt(0n, 1n+p) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(0n, 1n+p) == False{} : Bool}, h)
     case 1n+p 1n+q:
       slm.le_nlt(p, q, h)
 
@@ -160,7 +150,7 @@ def slm.le_refl(n: Nat) -> {Nat.is_le(n, n) == True{} : Bool}:
 # below p: impossible
 def slm.no_early(-G: Type, +X: Nat, +L: Nat, +p: Nat, ep: {L == p : Nat}, hle: {Nat.is_le(L, X) == True{} : Bool}, early: {Nat.is_lt(X, p) == True{} : Bool}) -> G:
   +e1 = Equal.trans(Bool, Nat.is_lt(X, L), Nat.is_lt(X, p), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(X, z), L, p, ep), early)
-  slm.false_true(G, Equal.trans(Bool, False{}, Nat.is_lt(X, L), True{}, Equal.sym(Bool, Nat.is_lt(X, L), False{}, slm.le_nlt(L, X, hle)), e1))
+  Logic.absurd(G, Equal.trans(Bool, False{}, Nat.is_lt(X, L), True{}, Equal.sym(Bool, Nat.is_lt(X, L), False{}, slm.le_nlt(L, X, hle)), e1))
 
 # the walk's first test, its answer rewritten
 def slm.via(-m0: Maybe<&2, S.St>, -m: Maybe<&2, S.St>, em: {m0 == m : Maybe<&2, S.St>}, -L: Nat, -R: Unit -> Maybe<&2, S.Hit>, -g: Maybe<&2, S.Hit>, hG: {ShapeSearch.sp_try(m0, L, R) == g : Maybe<&2, S.Hit>}) -> {ShapeSearch.sp_try(m, L, R) == g : Maybe<&2, S.Hit>}:
@@ -425,6 +415,6 @@ def slm.none_top(st: S.Start, +u: String, +ps: List<&2, S.Piece>, +ends: Bool, +
         case SNil{}:
           slm.nl0(v, S.AtStart{}, ps, ends, f, n, SNil{}, slm.A(ps, ends, f, n, SNil{}, v), {==}, hG)
         case SCon{y, u2}:
-          slm.false_true({slm.A(ps, ends, f, n, SCon{y, u2}, v) == None{} : Maybe<&2, S.St>}, may)
+          Logic.absurd({slm.A(ps, ends, f, n, SCon{y, u2}, v) == None{} : Maybe<&2, S.St>}, may)
     case S.Anywhere{}:
       slm.nl(u, ps, ends, f, n, SNil{}, v, slm.A(ps, ends, f, n, SNil{}, String.append(u, v)), {==}, hG)

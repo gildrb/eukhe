@@ -4,6 +4,7 @@
 # the decimal
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/line.bend as ArL
 import ../../spec/autoresearch/decimal.bend as SD
@@ -30,7 +31,7 @@ def mpc.app_cat(xs: List<&2, Nat>, -ys: List<&2, Nat>) -> {List.append(&2, Nat, 
 def mpc.ne_any(xs: List<&2, Nat>, h: {ArL.any_d(xs) == True{} : Bool}) -> {SL.nonempty_ds(xs) == True{} : Bool}:
   match xs:
     case Nil{}:
-      AdDec.ad.absurd({SL.nonempty_ds(Nil{}) == True{} : Bool}, h)
+      Logic.absurd({SL.nonempty_ds(Nil{}) == True{} : Bool}, h)
     case x <> t:
       {==}
 
@@ -131,7 +132,7 @@ def mpc.canon0(neg: Bool, +f: List<&2, Nat>, ne: {SL.nonempty_ds(f) == True{} : 
 def mpc.int(+neg: Bool, h: Nat, +t: List<&2, Nat>, hz: {Nat.is_ne(h, 0n) == True{} : Bool}, +dok: {SD.digits_ok(h <> t) == True{} : Bool}) -> mpc.H(ArD.show(ArD.Dec{neg, h <> t, 0n}), ArD.Dec{neg, h <> t, 0n}):
   match h:
     case 0n:
-      AdDec.ad.absurd(mpc.H(ArD.show(ArD.Dec{neg, 0n <> t, 0n}), ArD.Dec{neg, 0n <> t, 0n}), hz)
+      Logic.absurd(mpc.H(ArD.show(ArD.Dec{neg, 0n <> t, 0n}), ArD.Dec{neg, 0n <> t, 0n}), hz)
     case 1n++j:
       +ds = {(1n+j) <> t : List<&2, Nat>}
       +ea = Equal.trans(List<&2, Nat>, List.append(&2, Nat, ds, Nil{}), ArD.cat(ds, Nil{}), ds, mpc.app_cat(ds, Nil{}), AdPrint.ad.cat_nil(ds))
@@ -178,7 +179,7 @@ def mpc.less(+neg: Bool, +j: Nat, +t: List<&2, Nat>, +q: Nat, hm: {Nat.is_lt(q, 
 def mpc.mag(+neg: Bool, h: Nat, +t: List<&2, Nat>, +q: Nat, more: Bool, hm: {Nat.is_lt(q, ArD.len(t)) == more : Bool}, hz: {Nat.is_ne(h, 0n) == True{} : Bool}, dok: {SD.digits_ok(h <> t) == True{} : Bool}, lt: {SD.last_nz(h <> t) == True{} : Bool}) -> mpc.H(ArD.show.sign(neg, ArD.show.mag(more, h <> t, 1n+ArD.len(t), 1n+q)), ArD.Dec{neg, h <> t, 1n+q}):
   match h:
     case 0n:
-      AdDec.ad.absurd(mpc.H(ArD.show.sign(neg, ArD.show.mag(more, 0n <> t, 1n+ArD.len(t), 1n+q)), ArD.Dec{neg, 0n <> t, 1n+q}), hz)
+      Logic.absurd(mpc.H(ArD.show.sign(neg, ArD.show.mag(more, 0n <> t, 1n+ArD.len(t), 1n+q)), ArD.Dec{neg, 0n <> t, 1n+q}), hz)
     case 1n++j:
       match more:
         case True{}:
@@ -191,13 +192,13 @@ def mpc.value(ds: List<&2, Nat>, neg: Bool, +scale: Nat, +c: {SD.canon.ds(neg, d
     case Nil{}:
       match neg:
         case True{}:
-          AdDec.ad.absurd(mpc.H("0", ArD.Dec{True{}, Nil{}, scale}), c)
+          Logic.absurd(mpc.H("0", ArD.Dec{True{}, Nil{}, scale}), c)
         case False{}:
           match scale:
             case 0n:
               (ArL.Parts{" ", "m", False{}, [0n], None{}, ""}, {==}, {==}, {==})
             case 1n+q:
-              AdDec.ad.absurd(mpc.H("0", ArD.Dec{False{}, Nil{}, 1n+q}), c)
+              Logic.absurd(mpc.H("0", ArD.Dec{False{}, Nil{}, 1n+q}), c)
     case +h <> +t:
       match scale:
         case 0n:

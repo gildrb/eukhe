@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW output_frame
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/line.bend as ArL
 import ../../bend/autoresearch/state.bend as ArS
 import ../../bend/autoresearch/step.bend as ArP
@@ -21,12 +22,12 @@ def AutoresearchEvents.output_frame(s, t, run):
     case ArS.St{cfg, seg, mode, runs, pend}:
       match pend:
         case None{}:
-          AS.as.absurd(AutoresearchEvents.ar_line_ok(ArS.St{cfg, seg, mode, runs, None{}}, ArP.step(ArS.St{cfg, seg, mode, runs, None{}}, ArS.Line{t})), run)
+          Logic.absurd(AutoresearchEvents.ar_line_ok(ArS.St{cfg, seg, mode, runs, None{}}, ArP.step(ArS.St{cfg, seg, mode, runs, None{}}, ArS.Line{t})), run)
         case Some{p}:
           match p:
             case ArS.Pend{id, kvs, fin}:
               match fin:
                 case Some{b}:
-                  AS.as.absurd(AutoresearchEvents.ar_line_ok(ArS.St{cfg, seg, mode, runs, Some{ArS.Pend{id, kvs, Some{b}}}}, ArP.step(ArS.St{cfg, seg, mode, runs, Some{ArS.Pend{id, kvs, Some{b}}}}, ArS.Line{t})), run)
+                  Logic.absurd(AutoresearchEvents.ar_line_ok(ArS.St{cfg, seg, mode, runs, Some{ArS.Pend{id, kvs, Some{b}}}}, ArP.step(ArS.St{cfg, seg, mode, runs, Some{ArS.Pend{id, kvs, Some{b}}}}, ArS.Line{t})), run)
                 case None{}:
                   of.got(ArL.metric(t), cfg, seg, mode, runs, id, kvs)

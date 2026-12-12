@@ -3,6 +3,7 @@
 # z >= -K is worth off(K, z) = K + z; order, distance and sums carry over
 
 import Base
+import ../../../base/logic/logic.bend as Logic
 import ../../../../bend/autoresearch/dec.bend as ArD
 import ../../../../bend/autoresearch/stats.bend as ArT
 import ../../../../spec/autoresearch/decimal.bend as SD
@@ -36,9 +37,9 @@ def ac.cmp_ss(K: Nat, x: Nat, y: Nat, hx: {Nat.is_le(x, K) == True{} : Bool}, hy
     case 0n 0n 0n:
       {==}
     case 0n 0n 1n++q:
-      CN.ac.ft({Nat.cmp(0n, 0n) == Nat.cmp(1n+q, 0n) : Cmp}, hy)
+      Logic.absurd({Nat.cmp(0n, 0n) == Nat.cmp(1n+q, 0n) : Cmp}, hy)
     case 0n 1n++p y:
-      CN.ac.ft({Nat.cmp(0n, Nat.sub(0n, y)) == Nat.cmp(y, 1n+p) : Cmp}, hx)
+      Logic.absurd({Nat.cmp(0n, Nat.sub(0n, y)) == Nat.cmp(y, 1n+p) : Cmp}, hx)
     case 1n++k 0n 0n:
       CN.ac.cmp_refl(k)
     case 1n++k 0n 1n++q:
@@ -57,9 +58,9 @@ def ac.sub_ss(K: Nat, x: Nat, y: Nat, hx: {Nat.is_le(x, K) == True{} : Bool}, hy
     case 0n 0n 0n:
       {==}
     case 0n 0n 1n++q:
-      CN.ac.ft({Nat.sub(0n, 0n) == Nat.sub(1n+q, 0n) : Nat}, hy)
+      Logic.absurd({Nat.sub(0n, 0n) == Nat.sub(1n+q, 0n) : Nat}, hy)
     case 0n 1n++p y:
-      CN.ac.ft({Nat.sub(0n, Nat.sub(0n, y)) == Nat.sub(y, 1n+p) : Nat}, hx)
+      Logic.absurd({Nat.sub(0n, Nat.sub(0n, y)) == Nat.sub(y, 1n+p) : Nat}, hx)
     case 1n++k 0n 0n:
       CN.ac.sub_self(k)
     case 1n++k 0n 1n++q:
@@ -75,7 +76,7 @@ def ac.le_K_sub(K: Nat, y: Nat, hy: {Nat.is_le(y, K) == True{} : Bool}) -> {Nat.
     case 0n 0n:
       {==}
     case 0n 1n++q:
-      CN.ac.ft({Nat.is_le(0n, Nat.sub(0n, 1n+q)) == Nat.is_eq(1n+q, 0n) : Bool}, hy)
+      Logic.absurd({Nat.is_le(0n, Nat.sub(0n, 1n+q)) == Nat.is_eq(1n+q, 0n) : Bool}, hy)
     case 1n++k 0n:
       CN.ac.le_refl(k)
     case 1n++k 1n++q:
