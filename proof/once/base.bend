@@ -73,6 +73,21 @@ def ob.self(a: Bool) -> {Bool.or(Bool.not(a), a) == True{} : Bool}:
     case False{}:
       {==}
 
+# A stronger premise preserves the bound on a journal counter.
+def ob.under(a: Bool, b: Bool, c: Bool, h: {Bool.or(Bool.not(b), c) == True{} : Bool}) -> {Bool.or(Bool.not(Bool.and(a, b)), c) == True{} : Bool}:
+  match a:
+    case True{}:
+      h
+    case False{}:
+      {==}
+
+def ob.zero_bound(n: Nat) -> {Bool.or(Bool.not(Nat.is_eq(n, 0n)), Nat.is_le(n, 1n)) == True{} : Bool}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      {==}
+
 def ob.MD(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
     case None{}:
