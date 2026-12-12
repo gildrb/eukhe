@@ -19,133 +19,79 @@ def lg.assoc(x: Nat, -b: Nat, -y: Nat) -> {Nat.add(Nat.add(x, b), y) == Nat.add(
       {==}
 
 # one step logs a sent request exactly when preparation ends in a call
-def lg.step(pb: RnState.Ph, e: RnState.Ev, pa: RnState.Ph, t: RnRequest.Reqs) -> {Run.sents(RnRequest.Reqs.log(RnRequest.Reqs.step(pb, e, pa, t))) == Nat.add(Run.sends_one(pb, pa), Run.sents(RnRequest.Reqs.log(t))) : Nat}:
-  match pb:
-    case RnState.Prepare{}:
-      match pa:
-        case RnState.Call{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
-              {==}
+def lg.step(t: RnRequest.Reqs, pb: RnState.Ph, e: RnState.Ev, pa: RnState.Ph) -> {Run.sents(RnRequest.Reqs.log(RnRequest.Reqs.step(pb, e, pa, t))) == Nat.add(Run.sends_one(pb, pa), Run.sents(RnRequest.Reqs.log(t))) : Nat}:
+  match t:
+    case RnRequest.Reqs{ctx, n, note, log}:
+      match pb:
         case RnState.Prepare{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+          match pa:
+            case RnState.Call{}:
               {==}
-        case RnState.Compact{over}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+            case RnState.Prepare{}:
               {==}
-        case RnState.Tools{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+            case RnState.Compact{over}:
               {==}
-        case RnState.Answered{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+            case RnState.Tools{}:
               {==}
-        case RnState.Aborted{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+            case RnState.Answered{}:
               {==}
-        case RnState.Failed{why}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+            case RnState.Aborted{}:
               {==}
-    case RnState.Call{}:
-      match e:
-        case RnState.Abort{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
-              {==}
-        case RnState.Go{reply, fin, got}:
-          match reply:
-            case RnState.Error{retryable, noted}:
-              match noted:
-                case True{}:
-                  match t:
-                    case RnRequest.Reqs{ctx, n, note, log}:
-                      {==}
-                case False{}:
-                  match t:
-                    case RnRequest.Reqs{ctx, n, note, log}:
-                      {==}
-            case RnState.Plain{}:
-              match t:
-                case RnRequest.Reqs{ctx, n, note, log}:
-                  {==}
-            case RnState.Calls{}:
-              match t:
-                case RnRequest.Reqs{ctx, n, note, log}:
-                  {==}
-            case RnState.Deferred{}:
-              match t:
-                case RnRequest.Reqs{ctx, n, note, log}:
-                  {==}
-            case RnState.Overflow{cut}:
-              match t:
-                case RnRequest.Reqs{ctx, n, note, log}:
-                  {==}
-    case RnState.Compact{over}:
-      match e:
-        case RnState.Abort{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
-              {==}
-        case RnState.Go{reply, fin, got}:
-          match got:
-            case RnState.Built{}:
-              match t:
-                case RnRequest.Reqs{ctx, n, note, log}:
-                  {==}
-            case RnState.Kept{}:
-              match t:
-                case RnRequest.Reqs{ctx, n, note, log}:
-                  {==}
-            case RnState.Broke{}:
-              match t:
-                case RnRequest.Reqs{ctx, n, note, log}:
-                  {==}
-    case RnState.Tools{}:
-      match pa:
-        case RnState.Prepare{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+            case RnState.Failed{why}:
               {==}
         case RnState.Call{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+          match e:
+            case RnState.Abort{}:
               {==}
+            case RnState.Go{reply, fin, got}:
+              match reply:
+                case RnState.Error{retryable, noted}:
+                  match noted:
+                    case True{}:
+                      {==}
+                    case False{}:
+                      {==}
+                case RnState.Plain{}:
+                  {==}
+                case RnState.Calls{}:
+                  {==}
+                case RnState.Deferred{}:
+                  {==}
+                case RnState.Overflow{cut}:
+                  {==}
         case RnState.Compact{over}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+          match e:
+            case RnState.Abort{}:
               {==}
+            case RnState.Go{reply, fin, got}:
+              match got:
+                case RnState.Built{}:
+                  {==}
+                case RnState.Kept{}:
+                  {==}
+                case RnState.Broke{}:
+                  {==}
         case RnState.Tools{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
+          match pa:
+            case RnState.Prepare{}:
+              {==}
+            case RnState.Call{}:
+              {==}
+            case RnState.Compact{over}:
+              {==}
+            case RnState.Tools{}:
+              {==}
+            case RnState.Answered{}:
+              {==}
+            case RnState.Aborted{}:
+              {==}
+            case RnState.Failed{why}:
               {==}
         case RnState.Answered{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
-              {==}
+          {==}
         case RnState.Aborted{}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
-              {==}
+          {==}
         case RnState.Failed{why}:
-          match t:
-            case RnRequest.Reqs{ctx, n, note, log}:
-              {==}
-    case RnState.Answered{}:
-      match t:
-        case RnRequest.Reqs{ctx, n, note, log}:
-          {==}
-    case RnState.Aborted{}:
-      match t:
-        case RnRequest.Reqs{ctx, n, note, log}:
-          {==}
-    case RnState.Failed{why}:
-      match t:
-        case RnRequest.Reqs{ctx, n, note, log}:
           {==}
 
 # the requests logged after evs from s and t are those t logged and one per call made
@@ -158,7 +104,7 @@ def lg.run(evs: List<&2, RnState.Ev>, +cfg: RnState.Cfg, +s: RnState.St, +t: RnR
       +t2 = RnRequest.Reqs.step(RnState.St.ph(s), e, RnState.St.ph(s2), t)
       +b = Run.sends_one(RnState.St.ph(s), RnState.St.ph(s2))
       %Equal.sym(Nat, Nat.add(Nat.add(Run.calls_made(rest, cfg, s2), b), Run.sents(RnRequest.Reqs.log(t))), Nat.add(Run.calls_made(rest, cfg, s2), Nat.add(b, Run.sents(RnRequest.Reqs.log(t)))), lg.assoc(Run.calls_made(rest, cfg, s2), b, Run.sents(RnRequest.Reqs.log(t)))) : {Run.sents(RnRequest.Reqs.log(RnRequest.reqs.go(rest, cfg, s2, t2))) == _ : Nat}
-      %lg.step(RnState.St.ph(s), e, RnState.St.ph(s2), t) : {Run.sents(RnRequest.Reqs.log(RnRequest.reqs.go(rest, cfg, s2, t2))) == Nat.add(Run.calls_made(rest, cfg, s2), _) : Nat}
+      %lg.step(t, RnState.St.ph(s), e, RnState.St.ph(s2)) : {Run.sents(RnRequest.Reqs.log(RnRequest.reqs.go(rest, cfg, s2, t2))) == Nat.add(Run.calls_made(rest, cfg, s2), _) : Nat}
       lg.run(rest, cfg, s2, t2)
 
 def Run.run_every_call_is_logged(cfg, evs):
