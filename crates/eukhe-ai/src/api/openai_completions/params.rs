@@ -1,6 +1,7 @@
 //! Request body construction (TS `buildParams` and its helpers).
 
 use crate::types::IndexMap;
+use crate::utils::js::js_truthy;
 use serde_json::json;
 
 use super::compat::{is_custom_qwen_template_model, model_compat, ResolvedCompat};
@@ -197,7 +198,7 @@ pub(crate) fn build_params(
     if let Some(tool_choice) = options
         .tool_choice
         .as_ref()
-        .filter(|choice| super::convert::js_truthy(Some(choice)))
+        .filter(|choice| js_truthy(choice))
     {
         insert(&mut params, "tool_choice", tool_choice.clone());
     }

@@ -6,6 +6,18 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::utils::text::join_with;
 
+/// JS truthiness of a JSON value.
+#[must_use]
+pub(crate) fn js_truthy(value: &JsonValue) -> bool {
+    match value {
+        JsonValue::Null => false,
+        JsonValue::Bool(flag) => *flag,
+        JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
+        JsonValue::String(text) => !text.is_empty(),
+        JsonValue::Array(_) | JsonValue::Object(_) => true,
+    }
+}
+
 /// Whether `c` is removed by JS `String.prototype.trim` (`WhiteSpace` and
 /// `LineTerminator` code points). Differs from [`char::is_whitespace`]: JS trims
 /// U+FEFF and keeps U+0085.

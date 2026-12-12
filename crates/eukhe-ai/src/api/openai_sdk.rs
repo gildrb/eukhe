@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 
 use crate::types::{FetchFunction, JsonValue, ProviderHeaders};
 use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
-use crate::utils::js::{json_stringify, number_to_js_string};
+use crate::utils::js::{js_truthy, json_stringify, number_to_js_string};
 use crate::utils::stream_failure::{
     stream_failure_from_stop_reason, ConnectionErrorKind, ConnectionErrorProfile,
     ProviderConnectionError, ProviderError,
@@ -153,17 +153,6 @@ fn api_error_message(
         (Some(status), None) => format!("{status} status code (no body)"),
         (None, Some(msg)) => msg,
         (None, None) => "(no status code or body)".to_owned(),
-    }
-}
-
-/// JS truthiness of a JSON value.
-pub(crate) fn js_truthy(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::Null => false,
-        JsonValue::Bool(flag) => *flag,
-        JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        JsonValue::String(text) => !text.is_empty(),
-        JsonValue::Array(_) | JsonValue::Object(_) => true,
     }
 }
 

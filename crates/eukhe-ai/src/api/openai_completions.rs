@@ -44,7 +44,7 @@ use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::headers_to_record;
-use crate::utils::js::js_to_string;
+use crate::utils::js::{js_to_string, js_truthy};
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::stream_failure::{
@@ -383,7 +383,7 @@ fn raw_error_metadata(error: &Thrown) -> Option<String> {
         return None;
     };
     let raw = body.get("metadata")?.get("raw")?;
-    convert::js_truthy(Some(raw)).then(|| js_to_string(raw))
+    js_truthy(raw).then(|| js_to_string(raw))
 }
 
 /// eukhe addition: the stream-failure classification input for `error`.

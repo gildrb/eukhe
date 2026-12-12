@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::models::calculate_cost;
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::js::js_to_string;
+use crate::utils::js::{js_to_string, js_truthy};
 use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_arguments};
 
 /// Matches the placeholder the Anthropic API path uses for redacted thinking.
@@ -48,20 +48,9 @@ fn strict_equals(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool {
     }
 }
 
-/// JS truthiness.
-fn truthy(value: Option<&JsonValue>) -> bool {
-    match value {
-        None | Some(JsonValue::Null) => false,
-        Some(JsonValue::Bool(flag)) => *flag,
-        Some(JsonValue::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
-        Some(JsonValue::String(text)) => !text.is_empty(),
-        Some(JsonValue::Array(_) | JsonValue::Object(_)) => true,
-    }
-}
-
 /// JS `value || ""` for a string-typed member.
 fn string_or_empty(value: Option<&JsonValue>) -> String {
-    if truthy(value) {
+    if value.is_some_and(js_truthy) {
         value.map_or_default(js_to_string)
     } else {
         String::new()
@@ -121,7 +110,7 @@ impl StreamBlocks {
         let Some(tool_use) = event
             .get("start")
             .and_then(|start| start.get("toolUse"))
-            .filter(|tool_use| truthy(Some(tool_use)))
+            .filter(|tool_use| js_truthy(tool_use))
         else {
             return;
         };
@@ -192,7 +181,7 @@ impl StreamBlocks {
 
         let tool_use = delta
             .and_then(|delta| delta.get("toolUse"))
-            .filter(|tool_use| truthy(Some(tool_use)));
+            .filter(|tool_use| js_truthy(tool_use));
         if let (Some(tool_use), Some(content_index)) = (tool_use, index) {
             if matches!(
                 output.content[content_index],
@@ -217,7 +206,7 @@ impl StreamBlocks {
 
         let Some(reasoning) = delta
             .and_then(|delta| delta.get("reasoningContent"))
-            .filter(|reasoning| truthy(Some(reasoning)))
+            .filter(|reasoning| js_truthy(reasoning))
         else {
             return;
         };
@@ -248,7 +237,7 @@ impl StreamBlocks {
         ) {
             return;
         }
-        if truthy(reasoning.get("text")) {
+        if reasoning.get("text").is_some_and(js_truthy) {
             let text = string_or_empty(reasoning.get("text"));
             if let AssistantContentBlock::Thinking(block) = &mut output.content[thinking_index] {
                 block.thinking = format!("{}{text}", block.thinking).into();
@@ -261,7 +250,7 @@ impl StreamBlocks {
         }
         // `thinkingSignature` holds either an Anthropic signature or an
         // opaque redacted payload, never both.
-        if truthy(reasoning.get("signature")) {
+        if reasoning.get("signature").is_some_and(js_truthy) {
             let signature = string_or_empty(reasoning.get("signature"));
             if let AssistantContentBlock::Thinking(block) = &mut output.content[thinking_index] {
                 if block.redacted != Some(true) {
@@ -375,7 +364,7 @@ impl StreamBlocks {
 
 /// TS `handleMetadata`.
 pub(crate) fn handle_metadata(event: &JsonObject, model: &Model, output: &mut AssistantMessage) {
-    let Some(usage) = event.get("usage").filter(|usage| truthy(Some(usage))) else {
+    let Some(usage) = event.get("usage").filter(|usage| js_truthy(usage)) else {
         return;
     };
     output.usage.input = count_or_zero(usage.get("inputTokens"));

@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use super::super::client_config::AwsCredentials;
 use super::js_compat::{
-    js_date_from_json, js_error_string, json_property, json_truthy, node_fs_error, node_path_join,
-    now_ms, to_iso_string,
+    js_date_from_json, js_error_string, json_property, node_fs_error, node_path_join, now_ms,
+    to_iso_string,
 };
 use super::sdk_client::{
     json_reply, nested_client, reused_proxy, AwsService, NestedClientConfig, PreparedRequest,
@@ -24,7 +24,7 @@ use super::sdk_client::{
 use super::shared_ini::parse_known_files;
 use super::{ProviderFailure, ProviderResult, Resolution};
 use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
-use crate::utils::js::{js_to_string, json_stringify, json_stringify_pretty};
+use crate::utils::js::{js_to_string, js_truthy, json_stringify, json_stringify_pretty};
 use crate::utils::json_parse::js_json_parse;
 
 /// `LoginCredentialsFetcher.REFRESH_THRESHOLD`.
@@ -60,14 +60,14 @@ fn load_token(path: &str) -> ProviderResult<JsonObject> {
     let mut missing = Vec::new();
     for key in ["accessToken", "clientId", "refreshToken", "dpopKey"] {
         let value = json_property(&token, key).map_err(|error| failure(&error.thrown()))?;
-        if !json_truthy(value) {
+        if !value.is_some_and(js_truthy) {
             missing.push(key);
         }
     }
     let account_id = token
         .get("accessToken")
         .and_then(|access_token| access_token.get("accountId"));
-    if !json_truthy(account_id) {
+    if !account_id.is_some_and(js_truthy) {
         missing.push("accountId");
     }
     if !missing.is_empty() {
@@ -84,7 +84,7 @@ fn load_token(path: &str) -> ProviderResult<JsonObject> {
     }
     match token {
         JsonValue::Object(token) => Ok(token),
-        // Every validated token is an object (its keys were truthy).
+        // Every validated token is an object (its keys were js_truthy).
         other => Err(failure(
             &ErrorObject::named(
                 "TypeError",
@@ -115,7 +115,7 @@ fn to_credentials(token: &JsonObject) -> AwsCredentials {
         access_key_id: string("accessKeyId"),
         secret_access_key: string("secretAccessKey"),
         session_token: field("sessionToken")
-            .filter(|value| json_truthy(Some(value)))
+            .filter(|value| js_truthy(value))
             .map(js_to_string),
     }
 }
@@ -313,12 +313,12 @@ async fn refresh_with_signin(
     let field = |key: &str| {
         access_token
             .and_then(|access_token| access_token.get(key))
-            .filter(|value| json_truthy(Some(value)))
+            .filter(|value| js_truthy(value))
             .cloned()
     };
     let refresh_token = response
         .get("refreshToken")
-        .filter(|value| json_truthy(Some(value)))
+        .filter(|value| js_truthy(value))
         .cloned();
     let (Some(access_key_id), Some(secret_access_key), Some(session_token), Some(refresh_token)) = (
         field("accessKeyId"),

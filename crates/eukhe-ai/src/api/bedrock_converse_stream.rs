@@ -56,7 +56,7 @@ use crate::utils::diagnostics::{
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::js::{js_to_string, js_trim, json_stringify, utf16_len};
+use crate::utils::js::{js_to_string, js_trim, js_truthy, json_stringify, utf16_len};
 use crate::utils::stream_failure::{
     record_stream_failure, stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
 };
@@ -377,17 +377,6 @@ fn error(message: impl Into<String>) -> BedrockFailure {
     BedrockFailure::Thrown(ErrorObject::new(message).thrown())
 }
 
-/// JS truthiness of a stream item value.
-fn truthy(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::Null => false,
-        JsonValue::Bool(flag) => *flag,
-        JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        JsonValue::String(text) => !text.is_empty(),
-        JsonValue::Array(_) | JsonValue::Object(_) => true,
-    }
-}
-
 /// The request body `stream` builds (TS `commandInput`).
 fn build_command_input(
     model: &Model,
@@ -580,7 +569,7 @@ impl StreamRun<'_> {
                 },
                 StreamValue::Data(data) => data,
             };
-            if !truthy(&data) {
+            if !js_truthy(&data) {
                 continue;
             }
             let empty = JsonObject::new();

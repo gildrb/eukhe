@@ -3,6 +3,7 @@
 //! Aborting the request signal ends the stream silently (the SDK swallows
 //! transport abort errors).
 
+use crate::utils::js::js_truthy;
 use std::collections::VecDeque;
 
 use bytes::Bytes;
@@ -11,7 +12,7 @@ use futures::stream::BoxStream;
 use futures::StreamExt;
 use reqwest::header::HeaderMap;
 
-use super::{api_error, js_truthy};
+use super::api_error;
 use crate::types::JsonValue;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 

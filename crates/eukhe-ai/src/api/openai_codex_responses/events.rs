@@ -15,7 +15,7 @@ use crate::quota::CredentialId;
 use crate::types::OnProviderStreamEvent;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::js::{js_trim, json_stringify};
+use crate::utils::js::{js_trim, js_truthy, json_stringify};
 use crate::utils::utf8_stream::Utf8StreamDecoder;
 use crate::utils::wire_type::parse_tag;
 
@@ -239,16 +239,6 @@ fn completed_event(event: JsonValue) -> JsonValue {
 impl MapState {
     fn finished_after_terminal(&mut self) {
         self.finished = true;
-    }
-}
-
-fn js_truthy(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::Null => false,
-        JsonValue::Bool(flag) => *flag,
-        JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        JsonValue::String(text) => !text.is_empty(),
-        JsonValue::Array(_) | JsonValue::Object(_) => true,
     }
 }
 

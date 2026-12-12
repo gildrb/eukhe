@@ -71,17 +71,6 @@ impl MistralOptions {
     }
 }
 
-/// JS truthiness of a JSON value.
-fn is_truthy(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::Null => false,
-        JsonValue::Bool(flag) => *flag,
-        JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        JsonValue::String(text) => !text.is_empty(),
-        JsonValue::Array(_) | JsonValue::Object(_) => true,
-    }
-}
-
 /// A thrown JS `TypeError`.
 fn type_error(message: &str) -> Thrown {
     ErrorObject::named("TypeError", message).thrown()

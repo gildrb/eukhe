@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::types::IndexMap;
 use eukhe_bend::rules::model_facts;
 
-use super::convert::{append_openai_reasoning_detail, is_openai_reasoning_detail, js_truthy};
+use super::convert::{append_openai_reasoning_detail, is_openai_reasoning_detail};
 use crate::api::constrained_sampling::{
     append_grammar_tool_input_json_delta, GrammarInputClose, GrammarToolInputJsonBuffer,
 };
@@ -22,7 +22,7 @@ use crate::types::{
 };
 use crate::utils::diagnostics::{thrown, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::js::json_stringify;
+use crate::utils::js::{js_truthy, json_stringify};
 use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_arguments};
 
 use self::leaked_thinking::{LeakedThinkingScanner, Scanned};
@@ -385,8 +385,8 @@ impl<'a> StreamState<'a> {
 
     fn ensure_tool_call_block(&mut self, tool_call: &JsonValue) -> usize {
         let stream_index = stream_index_key(tool_call.get("index"));
-        let function = tool_call.get("function").filter(|f| js_truthy(Some(f)));
-        let custom = tool_call.get("custom").filter(|c| js_truthy(Some(c)));
+        let function = tool_call.get("function").filter(|f| js_truthy(f));
+        let custom = tool_call.get("custom").filter(|c| js_truthy(c));
         let id = tool_call
             .get("id")
             .and_then(JsonValue::as_str)
@@ -513,7 +513,7 @@ impl<'a> StreamState<'a> {
         if let Some(service_tier) = chunk.get("service_tier").and_then(JsonValue::as_str) {
             self.response_service_tier = Some(service_tier.to_owned());
         }
-        let chunk_usage = chunk.get("usage").filter(|usage| js_truthy(Some(usage)));
+        let chunk_usage = chunk.get("usage").filter(|usage| js_truthy(usage));
         if let Some(usage) = chunk_usage {
             self.output.usage = parse_chunk_usage(usage, self.model);
         }
@@ -526,7 +526,7 @@ impl<'a> StreamState<'a> {
             .get("choices")
             .and_then(JsonValue::as_array)
             .and_then(|choices| choices.first())
-            .filter(|choice| js_truthy(Some(choice)))
+            .filter(|choice| js_truthy(choice))
         else {
             return Ok(());
         };
@@ -534,7 +534,7 @@ impl<'a> StreamState<'a> {
         // Fallback: some providers (e.g., Moonshot) return usage in
         // choice.usage instead of the standard chunk.usage.
         if chunk_usage.is_none() {
-            if let Some(usage) = choice.get("usage").filter(|usage| js_truthy(Some(usage))) {
+            if let Some(usage) = choice.get("usage").filter(|usage| js_truthy(usage)) {
                 self.output.usage = parse_chunk_usage(usage, self.model);
             }
         }
@@ -553,7 +553,7 @@ impl<'a> StreamState<'a> {
             self.has_finish_reason = true;
         }
 
-        let Some(delta) = choice.get("delta").filter(|delta| js_truthy(Some(delta))) else {
+        let Some(delta) = choice.get("delta").filter(|delta| js_truthy(delta)) else {
             return Ok(());
         };
 
@@ -599,7 +599,7 @@ impl<'a> StreamState<'a> {
 
         if let Some(tool_calls) = delta
             .get("tool_calls")
-            .filter(|tool_calls| js_truthy(Some(tool_calls)))
+            .filter(|tool_calls| js_truthy(tool_calls))
             .and_then(JsonValue::as_array)
         {
             for tool_call in tool_calls {
@@ -639,8 +639,8 @@ impl<'a> StreamState<'a> {
                 self.tool_blocks_by_id.insert(id.to_owned(), index);
             }
         }
-        let function = tool_call.get("function").filter(|f| js_truthy(Some(f)));
-        let custom = tool_call.get("custom").filter(|c| js_truthy(Some(c)));
+        let function = tool_call.get("function").filter(|f| js_truthy(f));
+        let custom = tool_call.get("custom").filter(|c| js_truthy(c));
         let name = function
             .and_then(|function| function.get("name"))
             .filter(|name| !name.is_null())

@@ -20,7 +20,7 @@ use crate::types::{
 };
 use crate::utils::diagnostics::Thrown;
 use crate::utils::hash::short_hash;
-use crate::utils::js::{js_trim, json_stringify, utf16_len, utf16_prefix};
+use crate::utils::js::{js_trim, js_truthy, json_stringify, utf16_len, utf16_prefix};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::text::{join_with, render_system_message_update, split_system_prompt};
 use crate::utils::transcript::{resolve_transcript, resolve_transcript_tools, TranscriptTools};
@@ -46,17 +46,6 @@ pub struct ConvertCompletionsMessagesOptions<'a> {
 /// The reasoning fields an assistant replay can carry, in TS declaration order.
 const OPENAI_COMPLETIONS_REASONING_FIELDS: [&str; 3] =
     ["reasoning", "reasoning_content", "reasoning_text"];
-
-/// JS truthiness of an optional JSON property.
-pub(crate) fn js_truthy(value: Option<&JsonValue>) -> bool {
-    match value {
-        None | Some(JsonValue::Null) => false,
-        Some(JsonValue::Bool(flag)) => *flag,
-        Some(JsonValue::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Some(JsonValue::String(text)) => !text.is_empty(),
-        Some(JsonValue::Array(_) | JsonValue::Object(_)) => true,
-    }
-}
 
 fn has_valid_common_reasoning_detail_fields(candidate: &JsonObject) -> bool {
     matches!(
@@ -139,7 +128,7 @@ fn fill_missing_common_reasoning_detail_fields(target: &mut JsonObject, source: 
     if matches!(target.get("id"), None | Some(JsonValue::Null)) {
         assign_from(target, source, "id");
     }
-    if !js_truthy(target.get("format")) {
+    if !target.get("format").is_some_and(js_truthy) {
         assign_from(target, source, "format");
     }
     if matches!(target.get("index"), None | Some(JsonValue::Null)) {
@@ -171,7 +160,7 @@ pub(crate) fn append_openai_reasoning_detail(details: &mut Vec<JsonValue>, detai
             && last_type == Some(ReasoningDetailType::Text)
         {
             append_text_field(last, source, "text");
-            if !js_truthy(last.get("signature")) {
+            if !last.get("signature").is_some_and(js_truthy) {
                 assign_from(last, source, "signature");
             }
             fill_missing_common_reasoning_detail_fields(last, source);

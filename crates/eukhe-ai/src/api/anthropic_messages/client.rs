@@ -16,7 +16,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use super::federation::FederationAuth;
 use crate::types::FetchFunction;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
-use crate::utils::js::{js_to_string, json_stringify};
+use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 
 /// The pinned SDK version (TS `VERSION`).
 pub(crate) const SDK_VERSION: &str = "0.129.0";
@@ -98,8 +98,8 @@ fn make_message(status: Option<u16>, error: Option<&JsonValue>, message: Option<
     let msg = match error {
         Some(error) => match error.get("message") {
             Some(JsonValue::String(text)) if !text.is_empty() => Some(text.clone()),
-            Some(value) if is_truthy(value) => Some(json_stringify(value)),
-            _ if is_truthy(error) => Some(json_stringify(error)),
+            Some(value) if js_truthy(value) => Some(json_stringify(value)),
+            _ if js_truthy(error) => Some(json_stringify(error)),
             _ => message.map(str::to_owned),
         },
         None => message.map(str::to_owned),
@@ -110,16 +110,6 @@ fn make_message(status: Option<u16>, error: Option<&JsonValue>, message: Option<
         (Some(status), None) => format!("{status} status code (no body)"),
         (None, Some(msg)) => msg,
         (None, None) => "(no status code or body)".to_owned(),
-    }
-}
-
-fn is_truthy(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::Null => false,
-        JsonValue::Bool(flag) => *flag,
-        JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        JsonValue::String(text) => !text.is_empty(),
-        JsonValue::Array(_) | JsonValue::Object(_) => true,
     }
 }
 
@@ -178,14 +168,14 @@ impl RequestFailure {
 
 /// TS `transformOutputFormat`.
 fn transform_output_format(params: JsonObject) -> Result<JsonObject, Thrown> {
-    let Some(output_format) = params.get("output_format").filter(|value| is_truthy(value)) else {
+    let Some(output_format) = params.get("output_format").filter(|value| js_truthy(value)) else {
         return Ok(params);
     };
     let output_format = output_format.clone();
     if params
         .get("output_config")
         .and_then(|config| config.get("format"))
-        .is_some_and(is_truthy)
+        .is_some_and(js_truthy)
     {
         return Err(ErrorObject::new(
             "Both output_format and output_config.format were provided. Please use only output_config.format (output_format is deprecated).",

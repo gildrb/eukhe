@@ -16,8 +16,8 @@ use crate::api::simple_options::{clamps_output_to_model_max, openai_output_cap};
 use crate::quirks::Quirks;
 use crate::utils::diagnostics::{thrown, Thrown};
 
-use super::{is_truthy, type_error, MistralOptions};
-use crate::utils::js::{js_number_value, js_trim, json_stringify};
+use super::{type_error, MistralOptions};
+use crate::utils::js::{js_number_value, js_trim, js_truthy, json_stringify};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::text::{get_system_message_text, render_system_message_update};
 use crate::utils::transcript::get_current_tools;
@@ -76,19 +76,19 @@ pub(super) fn build_chat_payload(
     if let Some(tool_choice) = options
         .tool_choice
         .as_ref()
-        .filter(|choice| is_truthy(choice))
+        .filter(|choice| js_truthy(choice))
     {
         if let Some(mapped) = map_tool_choice(tool_choice)? {
             payload.insert("toolChoice".into(), mapped);
         }
     }
-    if let Some(prompt_mode) = options.prompt_mode.as_ref().filter(|mode| is_truthy(mode)) {
+    if let Some(prompt_mode) = options.prompt_mode.as_ref().filter(|mode| js_truthy(mode)) {
         payload.insert("promptMode".into(), prompt_mode.clone());
     }
     if let Some(effort) = options
         .reasoning_effort
         .as_ref()
-        .filter(|effort| is_truthy(effort))
+        .filter(|effort| js_truthy(effort))
     {
         payload.insert("reasoningEffort".into(), effort.clone());
     }

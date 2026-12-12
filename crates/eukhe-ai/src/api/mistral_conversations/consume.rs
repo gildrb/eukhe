@@ -8,12 +8,12 @@ use eukhe_types::pi_ai::{
 };
 
 use super::transport::MistralEventReader;
-use super::{derive_mistral_tool_call_id, is_truthy, type_error};
+use super::{derive_mistral_tool_call_id, type_error};
 use crate::models::calculate_cost;
 use crate::types::OnProviderStreamEvent;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::js::{js_to_string, json_stringify};
+use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_arguments};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::wire_type::parse_tag;
@@ -346,7 +346,7 @@ impl ChatStreamState<'_> {
 
         let args_delta = match function.get("arguments") {
             Some(JsonValue::String(arguments)) => arguments.clone(),
-            Some(arguments) if is_truthy(arguments) => json_stringify(arguments),
+            Some(arguments) if js_truthy(arguments) => json_stringify(arguments),
             _ => "{}".to_owned(),
         };
         let block = self
@@ -395,7 +395,7 @@ impl ChatStreamState<'_> {
 
         if let Some(reason) = choice
             .get("finish_reason")
-            .filter(|reason| is_truthy(reason))
+            .filter(|reason| js_truthy(reason))
         {
             let reason = match reason {
                 JsonValue::String(reason) => reason.clone(),
@@ -426,7 +426,7 @@ impl ChatStreamState<'_> {
             self.apply_content(content)?;
         }
 
-        if let Some(tool_calls) = delta.get("tool_calls").filter(|calls| is_truthy(calls)) {
+        if let Some(tool_calls) = delta.get("tool_calls").filter(|calls| js_truthy(calls)) {
             let JsonValue::Array(tool_calls) = tool_calls else {
                 return Err(type_error("toolCalls is not iterable"));
             };

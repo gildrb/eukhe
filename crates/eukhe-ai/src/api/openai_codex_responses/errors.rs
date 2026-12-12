@@ -8,7 +8,7 @@ use reqwest::header::HeaderMap;
 use crate::utils::diagnostics::{
     error_name, format_thrown_value, ErrorObject, Thrown, ThrownValue,
 };
-use crate::utils::js::{js_to_string, js_trim, number_to_js_string};
+use crate::utils::js::{js_to_string, js_trim, js_truthy, number_to_js_string};
 use crate::utils::provider_retry::parse_http_date;
 use crate::utils::stream_failure::{ProviderError, ProviderHttpError, ProviderWsTransportError};
 
@@ -264,26 +264,13 @@ pub(crate) struct ErrorResponseInfo {
     pub code: Option<String>,
 }
 
-/// JS truthiness of a JSON value.
-fn truthy(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::Null => false,
-        JsonValue::Bool(flag) => *flag,
-        JsonValue::Number(number) => number
-            .as_f64()
-            .is_some_and(|number| number != 0.0 && !number.is_nan()),
-        JsonValue::String(text) => !text.is_empty(),
-        JsonValue::Array(_) | JsonValue::Object(_) => true,
-    }
-}
-
 /// `a || b` over optional JSON values (missing = `undefined`).
 fn or_value<'a>(
     left: Option<&'a JsonValue>,
     right: Option<&'a JsonValue>,
 ) -> Option<&'a JsonValue> {
     match left {
-        Some(value) if truthy(value) => Some(value),
+        Some(value) if js_truthy(value) => Some(value),
         _ => right,
     }
 }
@@ -310,19 +297,19 @@ pub(crate) fn parse_error_response(raw: &str, status: u16, status_text: &str) ->
         let err = parsed
             .as_object()
             .and_then(|object| object.get("error"))
-            .filter(|err| truthy(err));
+            .filter(|err| js_truthy(err));
         if let Some(err) = err {
             let field = |name: &str| err.as_object().and_then(|object| object.get(name));
             let code =
                 or_value(field("code"), field("type")).map_or_else(String::new, js_to_string);
             if err_text::holds(Rule::CodexUsageCode, &[&code]) || status == 429 {
                 let plan = field("plan_type")
-                    .filter(|plan| truthy(plan))
+                    .filter(|plan| js_truthy(plan))
                     .map_or_else(String::new, |plan| {
                         format!(" ({} plan)", js_to_string(plan).to_lowercase())
                     });
                 let mins = field("resets_at")
-                    .filter(|resets_at| truthy(resets_at))
+                    .filter(|resets_at| js_truthy(resets_at))
                     .and_then(JsonValue::as_f64)
                     .map(|resets_at| {
                         js_round((resets_at * 1000.0 - clock_ms()) / 60000.0).max(0.0)
@@ -337,7 +324,7 @@ pub(crate) fn parse_error_response(raw: &str, status: u16, status_text: &str) ->
                     .to_owned(),
                 );
             }
-            message = match field("message").filter(|value| truthy(value)) {
+            message = match field("message").filter(|value| js_truthy(value)) {
                 Some(value) => js_to_string(value),
                 None => friendly_message.clone().unwrap_or(message),
             };

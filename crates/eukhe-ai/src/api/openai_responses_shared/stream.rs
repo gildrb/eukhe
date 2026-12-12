@@ -27,7 +27,7 @@ use crate::types::{
 };
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::js::{js_to_string, json_stringify};
+use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 use crate::utils::json_parse::{
     json_parse, parse_streaming_json_object, parse_tool_call_arguments,
 };
@@ -83,11 +83,6 @@ fn error(message: impl Into<String>) -> Thrown {
 /// A JS template-literal interpolation of an optional JSON value.
 fn template(value: Option<&JsonValue>) -> String {
     value.map_or_else(|| "undefined".to_owned(), js_to_string)
-}
-
-/// JS truthiness of an optional JSON value.
-fn truthy(value: Option<&JsonValue>) -> bool {
-    value.is_some_and(crate::api::openai_sdk::js_truthy)
 }
 
 /// `array?.map((x) => x[key]).join(sep)`: `undefined`/`null` join as "".
@@ -146,7 +141,7 @@ fn encode_text_signature(id: Option<&JsonValue>, phase: Option<&JsonValue>) -> S
     if let Some(id) = id {
         payload.insert("id".to_owned(), id.clone());
     }
-    if let Some(phase) = phase.filter(|phase| truthy(Some(phase))) {
+    if let Some(phase) = phase.filter(|phase| js_truthy(phase)) {
         payload.insert("phase".to_owned(), phase.clone());
     }
     json_stringify(&JsonValue::Object(payload))
@@ -262,7 +257,7 @@ impl Processor<'_> {
             }
             Some(ItemType::FunctionCall) => {
                 let partial_json = match item.get("arguments") {
-                    Some(value) if truthy(Some(value)) => js_to_string(value),
+                    Some(value) if js_truthy(value) => js_to_string(value),
                     _ => String::new(),
                 };
                 let block = ToolCall {
@@ -307,7 +302,7 @@ impl Processor<'_> {
                     .cloned()
                     .unwrap_or_else(|| "input".to_owned());
                 let input = match item.get("input") {
-                    Some(value) if truthy(Some(value)) => value.clone(),
+                    Some(value) if js_truthy(value) => value.clone(),
                     _ => json!(""),
                 };
                 let mut arguments = JsonObject::new();
@@ -424,7 +419,7 @@ impl Processor<'_> {
     ) -> Result<(), Thrown> {
         for item in response_output {
             if wire_type(item) != Some(ItemType::Reasoning)
-                || !truthy(item.get("encrypted_content"))
+                || !item.get("encrypted_content").is_some_and(js_truthy)
             {
                 continue;
             }
@@ -447,7 +442,7 @@ impl Processor<'_> {
             };
             let stored = json_parse(signature)
                 .map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())?;
-            if truthy(stored.get("encrypted_content")) {
+            if stored.get("encrypted_content").is_some_and(js_truthy) {
                 continue;
             }
             let mut merged = match stored {
@@ -485,10 +480,10 @@ impl Processor<'_> {
             _ => Vec::new(),
         };
         self.backfill_reasoning_signatures(&response_output)?;
-        if let Some(id) = response.get("id").filter(|id| truthy(Some(id))) {
+        if let Some(id) = response.get("id").filter(|id| js_truthy(id)) {
             self.output.response_id = Some(js_to_string(id));
         }
-        if let Some(usage) = response.get("usage").filter(|usage| truthy(Some(usage))) {
+        if let Some(usage) = response.get("usage").filter(|usage| js_truthy(usage)) {
             let number = |value: Option<&JsonValue>| -> f64 {
                 value.and_then(JsonValue::as_f64).unwrap_or(0.0)
             };
@@ -705,17 +700,17 @@ impl Processor<'_> {
                 let response_error = response.and_then(|response| response.get("error"));
                 let details = response.and_then(|response| response.get("incomplete_details"));
                 let details_reason = details.and_then(|details| details.get("reason"));
-                let message = if truthy(response_error) {
+                let message = if response_error.is_some_and(js_truthy) {
                     let code = response_error
                         .and_then(|error| error.get("code"))
-                        .filter(|code| truthy(Some(code)))
+                        .filter(|code| js_truthy(code))
                         .map_or_else(|| "unknown".to_owned(), js_to_string);
                     let message = response_error
                         .and_then(|error| error.get("message"))
-                        .filter(|message| truthy(Some(message)))
+                        .filter(|message| js_truthy(message))
                         .map_or_else(|| "no message".to_owned(), js_to_string);
                     format!("{code}: {message}")
-                } else if truthy(details_reason) {
+                } else if details_reason.is_some_and(js_truthy) {
                     format!("incomplete: {}", template(details_reason))
                 } else {
                     "Unknown error (no error details in response)".to_owned()
@@ -797,7 +792,7 @@ impl Processor<'_> {
                     && self.partial_json(slot.content_index).is_some() =>
             {
                 let source = match item.get("arguments") {
-                    Some(value) if truthy(Some(value)) => js_to_string(value),
+                    Some(value) if js_truthy(value) => js_to_string(value),
                     _ => match self.partial_json(slot.content_index) {
                         Some(partial) if !partial.is_empty() => partial.clone(),
                         _ => "{}".to_owned(),

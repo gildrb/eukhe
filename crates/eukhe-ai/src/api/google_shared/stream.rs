@@ -28,7 +28,7 @@ use crate::models::calculate_cost;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::js::{js_to_string, json_stringify};
+use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 use crate::utils::now_ms;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::stream_failure::{
@@ -438,17 +438,6 @@ fn close_block(
     }
 }
 
-/// JS truthiness of a JSON value.
-fn truthy(value: Option<&JsonValue>) -> bool {
-    match value {
-        None | Some(JsonValue::Null) => false,
-        Some(JsonValue::Bool(flag)) => *flag,
-        Some(JsonValue::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Some(JsonValue::String(text)) => !text.is_empty(),
-        Some(JsonValue::Array(_) | JsonValue::Object(_)) => true,
-    }
-}
-
 /// `value || 0` for a token count.
 fn count(object: &JsonValue, key: &str) -> u64 {
     object.get(key).and_then(JsonValue::as_u64).unwrap_or(0)
@@ -484,7 +473,7 @@ fn handle_chunk(
     let parts = candidate
         .and_then(|candidate| candidate.get("content"))
         .and_then(|content| content.get("parts"));
-    if truthy(parts) {
+    if parts.is_some_and(js_truthy) {
         let Some(parts) = parts.and_then(JsonValue::as_array) else {
             return Err(
                 ErrorObject::named("TypeError", "candidate.content.parts is not iterable").thrown(),
@@ -496,7 +485,7 @@ fn handle_chunk(
     }
 
     if let Some(candidate) = candidate {
-        if truthy(candidate.get("finishReason")) {
+        if candidate.get("finishReason").is_some_and(js_truthy) {
             let finish_reason = part_text(&candidate["finishReason"]);
             output.stop_reason = map_stop_reason(&finish_reason)?;
             output.raw_stop_reason = Some(finish_reason);
@@ -510,10 +499,7 @@ fn handle_chunk(
         }
     }
 
-    if let Some(usage) = chunk
-        .get("usageMetadata")
-        .filter(|usage| truthy(Some(usage)))
-    {
+    if let Some(usage) = chunk.get("usageMetadata").filter(|usage| js_truthy(usage)) {
         let cached = count(usage, "cachedContentTokenCount");
         let thoughts = count(usage, "thoughtsTokenCount");
         output.usage = Usage {
@@ -595,7 +581,7 @@ fn handle_part(
     }
 
     let function_call = part.get("functionCall");
-    if let Some(function_call) = function_call.filter(|call| truthy(Some(call))) {
+    if let Some(function_call) = function_call.filter(|call| js_truthy(call)) {
         close_block(output, stream, current);
         push_tool_call(kind, function_call, signature, output, stream);
     }
@@ -612,7 +598,7 @@ fn push_tool_call(
     // Generate a unique ID if none is provided or it is a duplicate.
     let provided_id = function_call
         .get("id")
-        .filter(|id| truthy(Some(id)))
+        .filter(|id| js_truthy(id))
         .map(part_text);
     let needs_new_id = provided_id.as_ref().is_none_or(|provided| {
         output.content.iter().any(
@@ -631,7 +617,7 @@ fn push_tool_call(
     };
     let tool_call = ToolCall {
         id: tool_call_id,
-        name: if truthy(name_value) {
+        name: if name_value.is_some_and(js_truthy) {
             name_value.map_or_default(part_text)
         } else {
             String::new()

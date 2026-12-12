@@ -369,16 +369,6 @@ pub(crate) fn js_error_string(error: &Thrown) -> String {
     }
 }
 
-/// The JS truthiness of a parsed JSON value.
-pub(crate) fn json_truthy(value: Option<&JsonValue>) -> bool {
-    match value {
-        None | Some(JsonValue::Null | JsonValue::Bool(false)) => false,
-        Some(JsonValue::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Some(JsonValue::String(text)) => !text.is_empty(),
-        Some(JsonValue::Bool(true) | JsonValue::Array(_) | JsonValue::Object(_)) => true,
-    }
-}
-
 /// JS `value[key]` on a parsed JSON value: objects yield the property, other
 /// primitives `undefined`.
 ///

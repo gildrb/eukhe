@@ -10,7 +10,7 @@ use eukhe_types::pi_ai::{
     JsonValue, Tool, ToolConstrainedSampling,
 };
 
-use crate::utils::js::{js_trim, json_stringify};
+use crate::utils::js::{js_trim, js_truthy, json_stringify};
 use crate::utils::wire_type::parse_tag;
 
 /// Errors of constrained-sampling resolution. Every variant displays the
@@ -389,17 +389,6 @@ pub fn append_grammar_tool_input_json_delta(
     Ok(Some(delta))
 }
 
-/// JS truthiness of a JSON value.
-fn is_truthy(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::Null => false,
-        JsonValue::Bool(flag) => *flag,
-        JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        JsonValue::String(text) => !text.is_empty(),
-        JsonValue::Array(_) | JsonValue::Object(_) => true,
-    }
-}
-
 fn infer_grammar_input_property(tool: &Tool) -> Result<String, GrammarInputError> {
     let Some(schema) = tool
         .parameters
@@ -419,7 +408,7 @@ fn infer_grammar_input_property(tool: &Tool) -> Result<String, GrammarInputError
         .get("properties")
         .and_then(JsonValue::as_object)
         .and_then(|properties| properties.get(&input_property))
-        .filter(|property| is_truthy(property));
+        .filter(|property| js_truthy(property));
     let Some(property) = property else {
         return Err(GrammarInputError::NoPropertiesEntry {
             property: input_property,

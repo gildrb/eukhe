@@ -11,6 +11,7 @@
 //! configs, `parameters` without `$schema`/`processJsonSchema`) are copied
 //! unchanged.
 
+use crate::utils::js::js_truthy;
 use std::borrow::Cow;
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
@@ -334,10 +335,10 @@ fn t_tool(tool: &JsonValue) -> JsonValue {
         ] {
             let declares_schema = declaration
                 .get(schema_key)
-                .filter(|schema| is_js_truthy(schema))
+                .filter(|schema| js_truthy(schema))
                 .and_then(JsonValue::as_object)
                 .is_some_and(|schema| schema.contains_key("$schema"));
-            let has_json_schema = declaration.get(json_schema_key).is_some_and(is_js_truthy);
+            let has_json_schema = declaration.get(json_schema_key).is_some_and(js_truthy);
             if declares_schema && !has_json_schema {
                 if let Some(schema) = declaration.shift_remove(schema_key) {
                     declaration.insert(json_schema_key.to_owned(), schema);
@@ -346,16 +347,6 @@ fn t_tool(tool: &JsonValue) -> JsonValue {
         }
     }
     tool
-}
-
-fn is_js_truthy(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::Null => false,
-        JsonValue::Bool(flag) => *flag,
-        JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        JsonValue::String(text) => !text.is_empty(),
-        JsonValue::Array(_) | JsonValue::Object(_) => true,
-    }
 }
 
 /// `toolToMldev` / `toolToVertex`.

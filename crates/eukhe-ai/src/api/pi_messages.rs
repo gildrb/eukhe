@@ -34,7 +34,7 @@ use crate::utils::diagnostics::{
 };
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::{headers_to_record, provider_headers_to_record};
-use crate::utils::js::{js_trim, json_stringify, utf16_len, utf16_prefix};
+use crate::utils::js::{js_trim, js_truthy, json_stringify, utf16_len, utf16_prefix};
 use crate::utils::json_parse::{json_parse, parse_streaming_json_object};
 use crate::utils::now_ms;
 use crate::utils::provider_env::get_provider_env_value;
@@ -62,19 +62,8 @@ impl PiMessagesOptions {
             stream,
             reasoning: extra.remove("reasoning"),
             tool_choice: extra.remove("toolChoice"),
-            debug: extra.remove("debug").is_some_and(|debug| is_truthy(&debug)),
+            debug: extra.remove("debug").is_some_and(|debug| js_truthy(&debug)),
         }
-    }
-}
-
-/// JS truthiness of a JSON value.
-fn is_truthy(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::Null => false,
-        JsonValue::Bool(flag) => *flag,
-        JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        JsonValue::String(text) => !text.is_empty(),
-        JsonValue::Array(_) | JsonValue::Object(_) => true,
     }
 }
 

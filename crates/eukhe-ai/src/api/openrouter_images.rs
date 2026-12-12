@@ -2,6 +2,7 @@
 //! `src/api/openrouter-images.ts`), sent through the `openai` SDK request
 //! path ([`super::openai_sdk`]) with SDK retries disabled.
 
+use crate::utils::js::js_truthy;
 use std::sync::Arc;
 
 use eukhe_bend::rules::ai_text;
@@ -12,9 +13,7 @@ use eukhe_types::pi_ai::{
 };
 use serde_json::json;
 
-use super::openai_sdk::{
-    js_truthy, OpenAiClient, OpenAiClientConfig, OpenAiClientKind, OpenAiRequestOptions,
-};
+use super::openai_sdk::{OpenAiClient, OpenAiClientConfig, OpenAiClientKind, OpenAiRequestOptions};
 use super::ProviderImages;
 use crate::types::{FetchFunction, ImagesOptions};
 use crate::utils::diagnostics::{ErrorObject, Thrown};

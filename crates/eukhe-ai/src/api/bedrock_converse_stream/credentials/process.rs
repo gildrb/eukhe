@@ -9,11 +9,11 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 use super::super::client_config::AwsCredentials;
-use super::js_compat::{js_date_from_json, json_property, json_truthy, now_ms};
+use super::js_compat::{js_date_from_json, json_property, now_ms};
 use super::shared_ini::{get_profile_name, parse_known_files, IniFile};
 use super::{ProviderFailure, ProviderResult, Resolution};
 use crate::utils::diagnostics::ErrorObject;
-use crate::utils::js::{js_to_string, js_trim};
+use crate::utils::js::{js_to_string, js_trim, js_truthy};
 use crate::utils::json_parse::js_json_parse;
 
 /// `exec`'s default `maxBuffer` (bytes per output stream).
@@ -148,7 +148,7 @@ fn validated_process_credentials(
         )));
     };
     let expiration = json_property(data, "Expiration")?;
-    if json_truthy(expiration) {
+    if expiration.is_some_and(js_truthy) {
         let expire_time = expiration.map_or(f64::NAN, js_date_from_json);
         if expire_time < now_ms() {
             return Err(ErrorObject::new(format!(
@@ -160,9 +160,9 @@ fn validated_process_credentials(
     Ok(AwsCredentials {
         access_key_id: field_string(access_key_id),
         secret_access_key: field_string(secret_access_key),
-        session_token: json_truthy(session_token)
-            .then(|| session_token.map(field_string))
-            .flatten(),
+        session_token: session_token
+            .filter(|value| js_truthy(value))
+            .map(field_string),
     })
 }
 

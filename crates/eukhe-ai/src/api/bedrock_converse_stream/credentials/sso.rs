@@ -11,16 +11,14 @@ use sha1::{Digest, Sha1};
 
 use super::super::client_config::AwsCredentials;
 use super::super::sigv4::escape_uri;
-use super::js_compat::{
-    js_date_from_json, js_date_parse, js_error_string, json_truthy, now_ms, to_iso_string,
-};
+use super::js_compat::{js_date_from_json, js_date_parse, js_error_string, now_ms, to_iso_string};
 use super::sdk_client::{
     json_reply, nested_client, AwsService, NestedClientConfig, PreparedRequest,
 };
 use super::shared_ini::{load_sso_session_data, parse_known_files};
 use super::{CredentialEnv, ProviderFailure, ProviderResult, Resolution};
 use crate::utils::diagnostics::ErrorObject;
-use crate::utils::js::{js_to_string, json_stringify_pretty};
+use crate::utils::js::{js_to_string, js_truthy, json_stringify_pretty};
 use crate::utils::json_parse::js_json_parse;
 
 /// `REFRESH_MESSAGE` of the token provider.
@@ -388,7 +386,7 @@ async fn get_role_credentials(
     let role = response.get("roleCredentials");
     let field = |key: &str| {
         role.and_then(|role| role.get(key))
-            .filter(|value| json_truthy(Some(value)))
+            .filter(|value| js_truthy(value))
     };
     match (
         field("accessKeyId"),
