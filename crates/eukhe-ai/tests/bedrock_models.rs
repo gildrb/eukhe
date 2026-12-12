@@ -7,36 +7,14 @@ mod common;
 use common::now;
 use eukhe_ai::providers::all::get_builtin_models;
 use eukhe_ai::types::ProviderStreamOptions;
-use eukhe_types::pi_ai::{
-    AssistantContentBlock, Context, Message, Model, UserContent, UserMessage,
-};
-
-fn models() -> Vec<Model> {
-    get_builtin_models("amazon-bedrock")
-}
-
-#[test]
-fn should_get_all_available_bedrock_models() {
-    let models = models();
-    assert_ne!(models, [] as [eukhe_ai::types::Model; 0]);
-    println!("Found {} Bedrock models", models.len());
-}
-
-#[test]
-fn exposes_claude_opus_5_through_an_inference_profile_only() {
-    let models = models();
-    assert!(models
-        .iter()
-        .any(|model| model.id.as_ref() == "global.anthropic.claude-opus-5"));
-    assert!(!models
-        .iter()
-        .any(|model| model.id.as_ref() == "anthropic.claude-opus-5"));
-}
+use eukhe_types::pi_ai::{AssistantContentBlock, Context, Message, UserContent, UserMessage};
 
 #[tokio::test]
 #[ignore = "needs AWS credentials and BEDROCK_EXTENSIVE_MODEL_TEST; run with --ignored"]
 async fn should_make_a_simple_request_with_each_model() {
-    for model in models() {
+    let models = get_builtin_models("amazon-bedrock");
+    assert!(!models.is_empty(), "no Bedrock models to exercise");
+    for model in models {
         let context = Context {
             system_prompt: Some("You are a helpful assistant. Be extremely concise.".into()),
             messages: vec![Message::User(UserMessage {

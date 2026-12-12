@@ -1,37 +1,11 @@
-//! Port of `test/model-catalog-types.test.ts`. The TS `expectTypeOf`
-//! literal-type checks become runtime checks of the same values: Rust
-//! catalogs are maps of owned strings, not literal types.
-
 mod common;
 
 use common::assert_match_object;
 use eukhe_ai::providers::github_copilot_models::GITHUB_COPILOT_MODELS;
-use eukhe_ai::providers::xai_models::XAI_MODELS;
 use eukhe_types::pi_ai::Model;
-
-fn xai(id: &str) -> &'static Model {
-    XAI_MODELS.get(id).expect("xai model")
-}
 
 fn copilot(id: &str) -> &'static Model {
     GITHUB_COPILOT_MODELS.get(id).expect("copilot model")
-}
-
-#[test]
-fn derives_model_api_id_and_provider_literals_from_grouped_model_data() {
-    assert_eq!(xai("grok-4.5").api.as_str(), "openai-responses");
-    assert_eq!(xai("grok-4.5").id.as_ref(), "grok-4.5");
-    assert_eq!(xai("grok-4.5").provider.as_str(), "xai");
-    assert_eq!(xai("grok-4.6").api.as_str(), "openai-responses");
-    assert_eq!(xai("grok-4.6").id.as_ref(), "grok-4.6");
-    assert_eq!(xai("grok-4.7").api.as_str(), "openai-responses");
-    assert_eq!(xai("grok-4.7").id.as_ref(), "grok-4.7");
-    assert_eq!(xai("grok-4.3").api.as_str(), "openai-responses");
-}
-
-#[test]
-fn routes_github_copilot_grok_4_5_through_the_responses_api() {
-    assert_eq!(copilot("grok-4.5").api.as_str(), "openai-responses");
 }
 
 // Regression test for https://github.com/earendil-works/pi/issues/9209

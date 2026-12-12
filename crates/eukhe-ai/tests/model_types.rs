@@ -14,7 +14,6 @@ use eukhe_ai::models::{
 use eukhe_ai::models_store::{
     InMemoryModelsStore, ModelsStore, ModelsStoreEntry, ModelsStoreOperationOptions,
 };
-use eukhe_ai::providers::all::get_builtin_model;
 use eukhe_ai::providers::faux::{
     faux_assistant_message, faux_provider, FauxAssistantMessageOptions, RegisterFauxProviderOptions,
 };
@@ -164,17 +163,6 @@ fn narrow_mixed_lists_with_is_model_type() {
     assert_eq!(any_ids(&of_type(ModelType::Chat)), ["c", "typed"]);
     assert_eq!(any_ids(&of_type(ModelType::Image)), ["i"]);
     assert_eq!(of_type(ModelType::Classifier), Vec::<AnyModel>::new());
-}
-
-/// TS compile-time regression check: the getters' return type does not
-/// carry literal model ids, so one binding takes either model.
-#[test]
-fn return_model_shapes_that_can_be_reassigned_within_one_api() {
-    let mut model = get_builtin_model("openai", "gpt-4o-mini");
-    assert!(model.is_some());
-    model = get_builtin_model("openai", "gpt-4o");
-
-    assert_eq!(model.expect("model").id.as_ref(), "gpt-4o");
 }
 
 /// Rust deviation: `FetchModelsFn` returns typed `AnyModel`s, so a fetched

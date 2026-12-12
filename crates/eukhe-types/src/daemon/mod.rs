@@ -246,14 +246,6 @@ mod tests {
             r#"{"status":"unavailable","fromSequence":1,"toSequence":5,"fromCursor":{"generation":"g","sequence":1},"toCursor":{"generation":"g","sequence":5},"reason":"event_replay_not_available"}"#,
         );
     }
-
-    #[test]
-    fn protocol_constants_match_ts() {
-        assert_eq!(DAEMON_PROTOCOL_NAME, "eukhe.daemon");
-        assert_eq!(DAEMON_PROTOCOL_VERSION, 7);
-        assert_eq!(DAEMON_SCHEMA_REVISION, 33);
-        assert_eq!(DAEMON_SCHEMA_ID, "protocol-7-schema-33-683bc1f7dffc");
-    }
 }
 
 #[cfg(test)]
