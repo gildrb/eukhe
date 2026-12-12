@@ -39,7 +39,7 @@
 //   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
-use std::io::{BufRead, BufReader};
+mod commands;
 use std::os::unix::net::UnixListener;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -95,28 +95,12 @@ impl MockSupervisor {
             .set_nonblocking(false)
             .expect("blocking mock connection");
         let mut writer = stream.try_clone().expect("clone mock socket");
-        let mut reader = BufReader::new(stream);
 
         write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-            let command = envelope.get("command").cloned().unwrap_or(Value::Null);
-            let command_type = command
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            match command_type.as_str() {
+        for request in commands::read(stream) {
+            let (id, command_type, _) = request.parts();
+            match command_type {
                 "create" => {
                     write_json(
                         &mut writer,

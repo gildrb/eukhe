@@ -34,8 +34,8 @@
 //   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
+mod commands;
 mod supervisor_wire;
-use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -147,28 +147,12 @@ impl MockSupervisor {
 impl SharedAnswers {
     fn serve_connection(self: std::sync::Arc<Self>, stream: UnixStream) {
         let mut writer = stream.try_clone().expect("clone mock socket");
-        let mut reader = BufReader::new(stream);
 
         write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-            let command = envelope.get("command").cloned().unwrap_or(Value::Null);
-            let command_type = command
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            match command_type.as_str() {
+        for request in commands::read(stream) {
+            let (id, command_type, command) = request.parts();
+            match command_type {
                 "create" => {
                     if let Some(message) = &self.reject_create {
                         write_json(

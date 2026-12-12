@@ -12,8 +12,8 @@
 #![allow(clippy::too_many_lines)]
 
 use std::collections::HashMap;
+mod commands;
 mod supervisor_wire;
-use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -68,25 +68,9 @@ fn respond(writer: &mut UnixStream, id: &str, command: &str, data: &Value) {
 fn serve(listener: &UnixListener, commands: &Mutex<Vec<Value>>, settings: &HubSettings) {
     let (stream, _) = listener.accept().expect("accept");
     let mut writer = stream.try_clone().expect("clone mock socket");
-    let mut reader = BufReader::new(stream);
     write_json(&mut writer, &supervisor_wire::hello(json!([])));
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-        let command = envelope.get("command").cloned().unwrap_or(Value::Null);
-        let kind = command
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+    for request in commands::read(stream) {
+        let (id, kind, command) = request.parts();
         commands.lock().expect("commands").push(command.clone());
         if kind == "set_model" && command.get("allRoles") == Some(&Value::Bool(true)) {
             *settings.all.lock().expect("all") = Some(format!(
@@ -98,7 +82,7 @@ fn serve(listener: &UnixListener, commands: &Mutex<Vec<Value>>, settings: &HubSe
                 [ModelRole::Speech.id(), ModelRole::Dictation.id()].contains(role)
             });
         }
-        let data = match kind.as_str() {
+        let data = match kind {
             "create" => json!({
                 "activeSessionId": "s1", "id": "s1", "sessionId": "sess-1",
                 "sessionFile": "/tmp/sess-1.jsonl",
@@ -128,7 +112,7 @@ fn serve(listener: &UnixListener, commands: &Mutex<Vec<Value>>, settings: &HubSe
             }),
             _ => json!({}),
         };
-        respond(&mut writer, id, &kind, &data);
+        respond(&mut writer, id, kind, &data);
     }
 }
 

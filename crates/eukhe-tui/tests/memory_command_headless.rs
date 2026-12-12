@@ -10,8 +10,8 @@
 //   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
+mod commands;
 mod supervisor_wire;
-use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use supervisor_wire::write_json;
@@ -110,27 +110,15 @@ fn tree_level(node: &Value) -> Value {
 fn serve(listener: &UnixListener) {
     let (stream, _) = listener.accept().expect("accept");
     let mut writer = stream.try_clone().expect("clone mock socket");
-    let mut reader = BufReader::new(stream);
     write_json(
         &mut writer,
         &supervisor_wire::hello(json!(["memory", "memory_tree"])),
     );
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-        let command = &envelope["command"];
-        let command_type = command["type"].as_str().unwrap_or_default().to_string();
+    for request in commands::read(stream) {
+        let (id, command_type, command) = request.parts();
         let expanded =
             command_type == "get_memory_tree" && command["node"] == json!({ "id": 0, "count": 32 });
-        let data = match command_type.as_str() {
+        let data = match command_type {
             "attach" => attach_data(),
             "get_memory" => {
                 assert_eq!(command["zoom"], Value::Null);

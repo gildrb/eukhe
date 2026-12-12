@@ -39,8 +39,8 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+mod commands;
 mod supervisor_wire;
-use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixListener;
 use supervisor_wire::write_json;
 
@@ -141,28 +141,12 @@ impl MockSupervisor {
         let (stream, _) = self.listener.accept().expect("accept");
         let write_stream = stream.try_clone().expect("clone mock socket");
         let mut writer = write_stream;
-        let mut reader = BufReader::new(stream);
 
         write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-            let command = envelope.get("command").cloned().unwrap_or(Value::Null);
-            let command_type = command
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            match command_type.as_str() {
+        for request in commands::read(stream) {
+            let (id, command_type, command) = request.parts();
+            match command_type {
                 "create" => {
                     write_json(
                         &mut writer,
@@ -196,7 +180,7 @@ impl MockSupervisor {
                             }),
                         );
                     } else {
-                        write_json(&mut writer, &self.state_data(id, &command_type));
+                        write_json(&mut writer, &self.state_data(id, command_type));
                     }
                 }
                 "set_thinking_level" => {

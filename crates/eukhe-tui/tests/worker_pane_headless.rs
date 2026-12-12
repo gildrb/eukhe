@@ -10,8 +10,8 @@
 //   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
+mod commands;
 mod supervisor_wire;
-use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use supervisor_wire::write_json;
@@ -165,24 +165,12 @@ fn stream_worker(writer: &mut UnixStream) {
 fn serve(listener: &UnixListener) -> Vec<String> {
     let (stream, _) = listener.accept().expect("accept");
     let mut writer = stream.try_clone().expect("clone mock socket");
-    let mut reader = BufReader::new(stream);
     write_json(&mut writer, &supervisor_wire::hello(json!([])));
     let mut asked = Vec::new();
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-        let command = &envelope["command"];
-        let command_type = command["type"].as_str().unwrap_or_default().to_string();
+    for request in commands::read(stream) {
+        let (id, command_type, command) = request.parts();
         let target = command["activeSessionId"].as_str().unwrap_or_default();
-        let data = match (command_type.as_str(), target) {
+        let data = match (command_type, target) {
             ("attach", "w1") => {
                 asked.push(format!(
                     "attach:w1:{}",
@@ -216,7 +204,7 @@ fn serve(listener: &UnixListener) -> Vec<String> {
                 "data": data,
             }),
         );
-        match (command_type.as_str(), target) {
+        match (command_type, target) {
             ("attach", "w1") => stream_worker(&mut writer),
             ("pause_workers", _) => write_json(
                 &mut writer,

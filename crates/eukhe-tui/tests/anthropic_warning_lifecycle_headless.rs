@@ -11,8 +11,8 @@
 //! idempotent handler) is covered by the eukhe-daemon suites; these runs
 //! verify the client gate over a scripted daemon socket.
 
+mod commands;
 mod supervisor_wire;
-use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -82,29 +82,13 @@ impl MockSupervisor {
         let (stream, _) = self.listener.accept().expect("accept");
         let write_stream = stream.try_clone().expect("clone mock socket");
         let mut writer = write_stream;
-        let mut reader = BufReader::new(stream);
 
         write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-            let command = envelope.get("command").cloned().unwrap_or(Value::Null);
-            let command_type = command
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            self.commands.lock().unwrap().push(command_type.clone());
-            match command_type.as_str() {
+        for request in commands::read(stream) {
+            let (id, command_type, _) = request.parts();
+            self.commands.lock().unwrap().push(command_type.to_owned());
+            match command_type {
                 "create" => {
                     write_json(
                         &mut writer,

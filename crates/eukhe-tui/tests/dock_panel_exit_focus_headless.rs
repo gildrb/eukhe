@@ -29,7 +29,7 @@
 //   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
-use std::io::{BufRead, BufReader};
+mod commands;
 use std::os::unix::net::UnixListener;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -43,7 +43,7 @@ use eukhe_tui::interactive::{
     run_interactive, HeadlessPlan, HeadlessStep, InteractiveOutcome, UiMode,
 };
 use headless::options;
-use serde_json::{json, Value};
+use serde_json::json;
 
 struct MockSupervisor {
     listener: UnixListener,
@@ -63,7 +63,6 @@ impl MockSupervisor {
         let (stream, _) = self.listener.accept().expect("accept");
         let write_stream = stream.try_clone().expect("clone mock socket");
         let mut writer = write_stream;
-        let mut reader = BufReader::new(stream);
 
         // The hello advertises the kernel-bash activity capability: the
         // registry poll is capability-gated (the dock and the shells view
@@ -74,24 +73,9 @@ impl MockSupervisor {
             &supervisor_wire::hello(json!(["kernel_bash_activity"])),
         );
 
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-            let command = envelope.get("command").cloned().unwrap_or(Value::Null);
-            let command_type = command
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            match command_type.as_str() {
+        for request in commands::read(stream) {
+            let (id, command_type, _) = request.parts();
+            match command_type {
                 "create" => {
                     write_json(
                         &mut writer,
