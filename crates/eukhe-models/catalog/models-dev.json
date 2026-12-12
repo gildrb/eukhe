@@ -2861,6 +2861,40 @@
     ],
     "tool_call": true
    },
+   "global.openai.gpt-6.3-astra": {
+    "cost": {
+     "cache_read": 0.4,
+     "cache_write": 10,
+     "input": 8,
+     "output": 40
+    },
+    "limit": {
+     "context": 1050000,
+     "input": 922000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "GPT-6.3 Astra (Global)",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "global.xai.grok-4.6": {
     "cost": {
      "cache_read": 0.5,
@@ -4630,6 +4664,45 @@
     ],
     "tool_call": true
    },
+   "openai.gpt-6.3-astra": {
+    "cost": {
+     "cache_read": 0.44,
+     "cache_write": 11,
+     "input": 8.8,
+     "output": 44
+    },
+    "limit": {
+     "context": 1050000,
+     "input": 922000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "GPT-6.3 Astra",
+    "provider": {
+     "api": "https://bedrock-mantle.${AWS_REGION}.api.aws/openai/v1",
+     "npm": "@ai-sdk/amazon-bedrock/mantle",
+     "shape": "responses"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "openai.gpt-oss-120b": {
     "cost": {
      "input": 0.15,
@@ -6289,6 +6362,40 @@
      ]
     },
     "name": "GPT-6.2 Sol (US)",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "us.openai.gpt-6.3-astra": {
+    "cost": {
+     "cache_read": 0.44,
+     "cache_write": 11,
+     "input": 8.8,
+     "output": 44
+    },
+    "limit": {
+     "context": 1050000,
+     "input": 922000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "GPT-6.3 Astra (US)",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -16764,6 +16871,44 @@
     ],
     "tool_call": true
    },
+   "gpt-6.3-astra": {
+    "cost": {
+     "cache_read": 0.4,
+     "cache_write": 10,
+     "input": 8,
+     "output": 40
+    },
+    "limit": {
+     "context": 1050000,
+     "input": 922000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "GPT-6.3 Astra",
+    "provider": {
+     "npm": "@ai-sdk/openai"
+    },
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "grok-4.5": {
     "cost": {
      "cache_read": 0.5,
@@ -20020,9 +20165,9 @@
   "models": {
    "Amazon-FMR/Ergo": {
     "cost": {
-     "cache_read": 0.03,
-     "input": 0.8,
-     "output": 2.4
+     "cache_read": 0.025038,
+     "input": 0.78,
+     "output": 2.34
     },
     "limit": {
      "context": 1048576,
@@ -20214,9 +20359,9 @@
    },
    "MiniMaxAI/MiniMax-M3.1-Flash": {
     "cost": {
-     "cache_read": 0.04,
-     "input": 0.05,
-     "output": 0.12
+     "cache_read": 0.03,
+     "input": 0.12,
+     "output": 0.5
     },
     "limit": {
      "context": 1048576,
@@ -20686,8 +20831,7 @@
    },
    "Qwen/Qwen3.6-27B": {
     "cost": {
-     "cache_read": 0.1,
-     "input": 0.45,
+     "input": 0.32,
      "output": 3.2
     },
     "limit": {
@@ -20948,9 +21092,9 @@
    },
    "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "cost": {
-     "cache_read": 0.0028,
-     "input": 0.14,
-     "output": 0.28
+     "cache_read": 0.04,
+     "input": 0.3,
+     "output": 0.27
     },
     "limit": {
      "context": 1048576,
@@ -22458,8 +22602,9 @@
    },
    "zai-org/GLM-5.2": {
     "cost": {
-     "input": 0.0069,
-     "output": 2.61
+     "cache_read": 0.105,
+     "input": 0.5625,
+     "output": 1.8
     },
     "limit": {
      "context": 1048576,
@@ -32522,9 +32667,9 @@
    },
    "amazon/ergo-1.0:tee": {
     "cost": {
-     "cache_read": 0.025628,
-     "input": 0.765,
-     "output": 2.385
+     "cache_read": 0.021356,
+     "input": 0.6375,
+     "output": 1.9875
     },
     "limit": {
      "context": 1048576,
@@ -33744,13 +33889,13 @@
    },
    "deepseek/deepseek-v4.1-flash": {
     "cost": {
-     "cache_read": 0.018,
-     "input": 0.05,
-     "output": 0.48
+     "cache_read": 0.0042,
+     "input": 0.14,
+     "output": 0.42
     },
     "limit": {
      "context": 1048576,
-     "output": 384000
+     "output": 393216
     },
     "modalities": {
      "input": [
@@ -36306,9 +36451,9 @@
    },
    "moonshotai/kimi-k3": {
     "cost": {
-     "cache_read": 0.182,
-     "input": 0.192,
-     "output": 15.9
+     "cache_read": 0.15,
+     "input": 1.5,
+     "output": 7.5
     },
     "limit": {
      "context": 1048576,
@@ -39312,9 +39457,9 @@
    },
    "qwen/qwen3.6-35b-a3b": {
     "cost": {
-     "cache_read": 0.104,
-     "input": 0.116,
-     "output": 0.869
+     "cache_read": 0.108,
+     "input": 0.12,
+     "output": 0.9
     },
     "limit": {
      "context": 262144,
@@ -54087,124 +54232,6 @@
  "zai-coding-plan": {
   "api": "https://api.z.ai/api/coding/paas/v4",
   "models": {
-   "glm-4.7": {
-    "cost": {
-     "cache_read": 0,
-     "cache_write": 0,
-     "input": 0,
-     "output": 0
-    },
-    "limit": {
-     "context": 202752,
-     "output": 131072
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "GLM-4.7",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "toggle"
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
-   },
-   "glm-5-turbo": {
-    "cost": {
-     "cache_read": 0,
-     "cache_write": 0,
-     "input": 0,
-     "output": 0
-    },
-    "limit": {
-     "context": 202752,
-     "output": 131072
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "GLM-5-Turbo",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "toggle"
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
-   },
-   "glm-5.2": {
-    "cost": {
-     "cache_read": 0,
-     "cache_write": 0,
-     "input": 0,
-     "output": 0
-    },
-    "limit": {
-     "context": 1000000,
-     "output": 131072
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "GLM-5.2",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "toggle"
-     },
-     {
-      "type": "effort",
-      "values": [
-       "high",
-       "max"
-      ]
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
-   },
-   "glm-5.2-highspeed": {
-    "cost": {
-     "cache_read": 0,
-     "cache_write": 0,
-     "input": 0,
-     "output": 0
-    },
-    "limit": {
-     "context": 1000000,
-     "output": 131072
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "GLM-5.2 Highspeed",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "toggle"
-     },
-     {
-      "type": "effort",
-      "values": [
-       "high",
-       "max"
-      ]
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
-   },
    "glm-5.3": {
     "cost": {
      "cache_read": 0,
@@ -54266,37 +54293,6 @@
       ]
      }
     ],
-    "tool_call": true
-   },
-   "glm-5.3-highspeed": {
-    "cost": {
-     "cache_read": 0,
-     "cache_write": 0,
-     "input": 0,
-     "output": 0
-    },
-    "limit": {
-     "context": 1000000,
-     "output": 131072
-    },
-    "modalities": {
-     "input": [
-      "text"
-     ]
-    },
-    "name": "GLM-5.3 Highspeed",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "effort",
-      "values": [
-       "low",
-       "high",
-       "max"
-      ]
-     }
-    ],
-    "status": "deprecated",
     "tool_call": true
    },
    "glm-5.4": {

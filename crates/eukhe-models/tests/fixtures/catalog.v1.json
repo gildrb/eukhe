@@ -285,6 +285,32 @@
       }
     },
     {
+      "id": "global.openai.gpt-6.3-astra",
+      "name": "GPT-6.3 Astra (Global)",
+      "api": "bedrock-converse-stream",
+      "provider": "amazon-bedrock",
+      "baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10
+      },
+      "contextWindow": 1050000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "global.zai.glm-5.4",
       "name": "GLM-5.4 (Global)",
       "api": "bedrock-converse-stream",
@@ -584,6 +610,32 @@
         "output": 11,
         "cacheRead": 0.11,
         "cacheWrite": 2.75
+      },
+      "contextWindow": 1050000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
+      "id": "us.openai.gpt-6.3-astra",
+      "name": "GPT-6.3 Astra (US)",
+      "api": "bedrock-converse-stream",
+      "provider": "amazon-bedrock",
+      "baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 8.8,
+        "output": 44,
+        "cacheRead": 0.44,
+        "cacheWrite": 11
       },
       "contextWindow": 1050000,
       "maxTokens": 128000,
@@ -3854,6 +3906,32 @@
       }
     },
     {
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "api": "openai-responses",
+      "provider": "github-copilot",
+      "baseUrl": "https://api.individual.githubcopilot.com",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10
+      },
+      "contextWindow": 1050000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "mai-code-2",
       "name": "MAI Code 2",
       "api": "openai-responses",
@@ -4112,9 +4190,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.8,
-        "output": 2.4,
-        "cacheRead": 0.03,
+        "input": 0.78,
+        "output": 2.34,
+        "cacheRead": 0.025038,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -4210,9 +4288,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.05,
-        "output": 0.12,
-        "cacheRead": 0.04,
+        "input": 0.12,
+        "output": 0.5,
+        "cacheRead": 0.03,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -4416,9 +4494,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.14,
-        "output": 0.28,
-        "cacheRead": 0.0028,
+        "input": 0.3,
+        "output": 0.27,
+        "cacheRead": 0.04,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -6623,9 +6701,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.765,
-        "output": 2.385,
-        "cacheRead": 0.025628,
+        "input": 0.6375,
+        "output": 1.9875,
+        "cacheRead": 0.021356,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
