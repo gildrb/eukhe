@@ -41,59 +41,19 @@ def Autonomous.autonomous_claim_end_stops(l, b, r, h):
             case Wl.Unjudged{}:
               {==}
         case Au.Short{}:
-          match r:
-            case Wl.Unread{}:
-              {==}
-            case Wl.Finished{}:
-              {==}
-            case Wl.Left{}:
-              {==}
-            case Wl.Unjudged{}:
-              {==}
+          {==}
     case V.Failed{}:
       match b:
         case Au.Working{}:
-          match r:
-            case Wl.Unread{}:
-              {==}
-            case Wl.Finished{}:
-              {==}
-            case Wl.Left{}:
-              {==}
-            case Wl.Unjudged{}:
-              {==}
+          {==}
         case Au.Short{}:
-          match r:
-            case Wl.Unread{}:
-              {==}
-            case Wl.Finished{}:
-              {==}
-            case Wl.Left{}:
-              {==}
-            case Wl.Unjudged{}:
-              {==}
+          {==}
     case V.Unverified{}:
       match b:
         case Au.Working{}:
-          match r:
-            case Wl.Unread{}:
-              {==}
-            case Wl.Finished{}:
-              {==}
-            case Wl.Left{}:
-              {==}
-            case Wl.Unjudged{}:
-              {==}
+          {==}
         case Au.Short{}:
-          match r:
-            case Wl.Unread{}:
-              {==}
-            case Wl.Finished{}:
-              {==}
-            case Wl.Left{}:
-              {==}
-            case Wl.Unjudged{}:
-              {==}
+          {==}
     case V.Passed{}:
       match b:
         case Au.Working{}:
@@ -107,12 +67,4 @@ def Autonomous.autonomous_claim_end_stops(l, b, r, h):
             case Wl.Unjudged{}:
               {==}
         case Au.Short{}:
-          match r:
-            case Wl.Unread{}:
-              {==}
-            case Wl.Finished{}:
-              {==}
-            case Wl.Left{}:
-              {==}
-            case Wl.Unjudged{}:
-              {==}
+          {==}
