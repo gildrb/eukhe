@@ -104,7 +104,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, script: &Path) -> Daemon {
 
 #[path = "support/event_client.rs"]
 mod event_client;
-type Client = event_client::Client<60, 120, 60>;
+type Client = event_client::Client<60, 120>;
 
 /// The delivered user rows (text) and the delivery `agent_starts` after the
 /// long turn's `agent_end`: the batch evidence.
@@ -154,7 +154,7 @@ fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
         if marker.exists() {
             break;
         }
-        client.drain_events(Duration::from_millis(300));
+        client.drain_until_quiet(Duration::from_millis(300), Duration::from_secs(60));
     }
     assert!(
         marker.exists(),
@@ -186,7 +186,7 @@ fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
     let settled = Instant::now() + Duration::from_mins(3);
     loop {
         let before = client.events.len();
-        client.drain_events(Duration::from_millis(500));
+        client.drain_until_quiet(Duration::from_millis(500), Duration::from_secs(60));
         let drained_quiet = client.events.len() == before;
         let texts = event_texts(&client.events);
         if drained_quiet && texts.iter().any(|text| text == "follow up last") {
@@ -198,7 +198,7 @@ fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
             event_types(&client.events)
         );
     }
-    client.drain_events(Duration::from_secs(2));
+    client.drain_until_quiet(Duration::from_secs(2), Duration::from_secs(60));
 
     // Adapted to pi-durable: the tool boundary places the parked steers
     // into the RUNNING run (its post-tools boundary; spec §6), so the

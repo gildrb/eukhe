@@ -276,12 +276,12 @@ fn write_answer(stream: &mut TcpStream, content: &str) -> std::io::Result<()> {
 
 #[path = "support/event_client.rs"]
 mod event_client;
-type Client = event_client::Client<60, 120, 30>;
+type Client = event_client::Client<60, 120>;
 
 impl Client {
     /// Collect session events until one matching `found` arrived (each line
     /// read is bounded by `read_line`'s own deadline).
-    fn wait_for_event(&mut self, what: &str, found: impl Fn(&Value) -> bool) {
+    fn read_until_event(&mut self, what: &str, found: impl Fn(&Value) -> bool) {
         let deadline = Instant::now() + Duration::from_mins(2);
         while !self.events.iter().any(&found) {
             assert!(Instant::now() < deadline, "never observed {what}");
@@ -481,8 +481,8 @@ fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
     );
     let done = client.request("p1");
     assert_eq!(done["success"], false, "prompt must fail: {done}");
-    client.wait_for_event("the episode's outcome row", is_retry_outcome_end);
-    client.drain_events(Duration::from_secs(1));
+    client.read_until_event("the episode's outcome row", is_retry_outcome_end);
+    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
     // The retry policy applied: one initial request plus two retries.
     assert_eq!(mock.count(), 3, "requests: initial + 2 retries");
@@ -645,7 +645,7 @@ fn a_failed_run_never_goes_on_with_the_memory_model() {
     );
     let done = client.request("p1");
     assert_eq!(done["success"], false, "prompt must fail: {done}");
-    client.drain_events(Duration::from_secs(1));
+    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
     assert_eq!(mock.count(), 3, "requests: initial + 2 retries");
     let assistant_messages: Vec<&Value> = client
         .events
@@ -707,8 +707,8 @@ fn storm_429_caps_requests_and_leaves_one_outcome_row() {
     );
     let done = client.request("p1");
     assert_eq!(done["success"], true, "prompt must recover: {done}");
-    client.wait_for_event("the episode's outcome row", is_retry_outcome_end);
-    client.drain_events(Duration::from_secs(1));
+    client.read_until_event("the episode's outcome row", is_retry_outcome_end);
+    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
     // The request cap: one initial request + maxRetries (2) retries. A
     // storm can never spam the endpoint past the policy budget.
@@ -825,8 +825,8 @@ fn payment_402_settles_once_with_the_disclosure() {
     );
     let done = client.request("p1");
     assert_eq!(done["success"], false, "prompt must fail: {done}");
-    client.wait_for_event("the episode's outcome row", is_retry_outcome_end);
-    client.drain_events(Duration::from_secs(1));
+    client.read_until_event("the episode's outcome row", is_retry_outcome_end);
+    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
     // The 402 is permanent on the first attempt: exactly ONE provider
     // request, no retry ladder on the dead wallet.
@@ -900,8 +900,8 @@ fn auto_continuation_refuses_after_the_402_corpse() {
             && event["message"]["role"] == "custom"
             && event["message"]["customType"] == "provider_retry_outcome"
     };
-    client.wait_for_event("the task turn's disclosure row", is_outcome_start);
-    client.drain_events(Duration::from_secs(1));
+    client.read_until_event("the task turn's disclosure row", is_outcome_start);
+    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
     let failure = client
         .events
         .iter()
@@ -1223,7 +1223,7 @@ fn provider_failure_recovered_by_retry_settles_the_turn() {
     );
     let done = client.request("p1");
     assert_eq!(done["success"], true, "prompt must succeed: {done}");
-    client.drain_events(Duration::from_secs(1));
+    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
     // Two failures then the third attempt succeeds.
     assert_eq!(mock.count(), 3);

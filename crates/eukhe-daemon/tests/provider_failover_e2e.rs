@@ -162,7 +162,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
 
 #[path = "support/event_client.rs"]
 mod event_client;
-type Client = event_client::Client<60, 180, 30>;
+type Client = event_client::Client<60, 180>;
 
 /// Shared harness: supervisor + a two-provider models.json (both serving
 /// `mock-1`, the catalog order the failover chain walks) + fast retry and
@@ -291,7 +291,7 @@ fn provider_failure_fails_over_to_the_next_provider_and_recovers() {
     );
     let done = client.request("p1");
     assert_eq!(done["success"], true, "prompt must succeed: {done}");
-    client.drain_events(Duration::from_secs(1));
+    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
     // Durable composition (see the module doc): the runtime switches inside
     // the primary's failed request, so the backup answers that same
@@ -380,7 +380,7 @@ fn every_provider_failing_surfaces_the_final_error() {
     );
     let done = client.request("p1");
     assert_eq!(done["success"], false, "prompt must fail: {done}");
-    client.drain_events(Duration::from_secs(1));
+    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
     // Both providers got their budget: pi-durable's initial request and its
     // one retry, each switching from the primary to the backup.

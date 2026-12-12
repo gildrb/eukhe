@@ -307,7 +307,7 @@ fn serve(
 
 #[path = "support/event_client.rs"]
 mod event_client;
-type Client = event_client::Client<60, 120, 60>;
+type Client = event_client::Client<60, 120>;
 
 fn setup(name: &str) -> (tempfile::TempDir, DelayedMock, Daemon, Client, String) {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -398,7 +398,7 @@ fn wait_for_projection(
 ) -> Vec<usize> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        client.drain_events(Duration::from_millis(400));
+        client.drain_until_quiet(Duration::from_millis(400), Duration::from_secs(60));
         let parked = action_updates_with(&client.events, steering, follow_ups);
         if !parked.is_empty() {
             return parked;
@@ -481,7 +481,7 @@ fn queue_pickup_projection_reaches_clients_before_the_delivered_turn_starts() {
     // verbatim, so that one request carries each queued item as its own
     // user row, in lane order.
     wait_for_run_ends(&mut client, 2, "turn one and the delivered queue's run");
-    client.drain_events(Duration::from_secs(2));
+    client.drain_until_quiet(Duration::from_secs(2), Duration::from_secs(60));
     assert_eq!(
         mock.request_log(),
         ["#1: turn one", "#2: steer A | steer B | follow C"],
@@ -553,7 +553,7 @@ fn queue_pickup_projection_reaches_clients_before_the_delivered_turn_starts() {
 fn wait_for_run_ends(client: &mut Client, runs: usize, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        client.drain_events(Duration::from_millis(400));
+        client.drain_until_quiet(Duration::from_millis(400), Duration::from_secs(60));
         let ended = client
             .events
             .iter()
@@ -621,7 +621,7 @@ fn multi_item_queue_delivers_every_item_in_lane_order() {
     // own transcript verbatim: each queued item is its own user row, the
     // steering rows lead.
     wait_for_run_ends(&mut client, 2, "the starter and the queue's call");
-    client.drain_events(Duration::from_secs(2));
+    client.drain_until_quiet(Duration::from_secs(2), Duration::from_secs(60));
     assert_eq!(
         mock.request_log(),
         [
@@ -691,14 +691,14 @@ fn queue_delivery_projects_the_active_action_phases_around_the_turn() {
     // wait observes the request rather than sleeping blind.
     let deadline = Instant::now() + Duration::from_secs(30);
     while mock.count() < 2 {
-        client.drain_events(Duration::from_millis(200));
+        client.drain_until_quiet(Duration::from_millis(200), Duration::from_secs(60));
         assert!(
             Instant::now() < deadline,
             "the follow-up's turn never reached the mock; requests: {:?}",
             mock.request_log()
         );
     }
-    client.drain_events(Duration::from_secs(2));
+    client.drain_until_quiet(Duration::from_secs(2), Duration::from_secs(60));
     assert_eq!(
         mock.count(),
         2,
@@ -712,7 +712,7 @@ fn queue_delivery_projects_the_active_action_phases_around_the_turn() {
     // delivery (non-empty lanes) never match this shape.
     let deadline = Instant::now() + Duration::from_secs(30);
     let settled_index = loop {
-        client.drain_events(Duration::from_millis(400));
+        client.drain_until_quiet(Duration::from_millis(400), Duration::from_secs(60));
         let found = client
             .events
             .iter()

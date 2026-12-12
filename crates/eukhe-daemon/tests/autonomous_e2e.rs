@@ -20,7 +20,7 @@ mod durable_store;
 
 #[path = "support/event_client.rs"]
 mod event_client;
-type Client = event_client::Client<120, 180, 30>;
+type Client = event_client::Client<120, 180>;
 
 /// The harness: a supervisor and a faux-scripted session over the real
 /// agent engine.
@@ -94,7 +94,8 @@ impl Harness {
         );
         let done = self.client.request(id);
         assert_eq!(done["success"], true, "prompt {id} failed: {done}");
-        self.client.drain_events(Duration::from_secs(1));
+        self.client
+            .drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
     }
 
     /// The session's durable main transcript (the only session in the dir).
@@ -345,7 +346,9 @@ fn goal_answers_only_its_pointer() {
     );
     let idle = harness.client.request("idle");
     assert_eq!(idle["success"], true, "never went idle: {idle}");
-    harness.client.drain_events(Duration::from_secs(1));
+    harness
+        .client
+        .drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
     assert_eq!(
         harness.custom_texts("session_slash_command_result"),

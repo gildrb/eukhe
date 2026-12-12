@@ -65,7 +65,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, script: &Path) -> Daemon {
 
 #[path = "support/event_client.rs"]
 mod event_client;
-type Client = event_client::Client<60, 120, 60>;
+type Client = event_client::Client<60, 120>;
 
 /// An abort on a running kernel cell settles the worker's turn at once:
 /// the turn unwinds (`turn_end` + `agent_end` reach attached clients within
@@ -118,7 +118,7 @@ fn abort_during_a_kernel_cell_settles_the_daemon_turn_immediately() {
         if marker.exists() {
             break;
         }
-        client.drain_events(Duration::from_millis(300));
+        client.drain_until_quiet(Duration::from_millis(300), Duration::from_secs(60));
     }
     assert!(
         marker.exists(),
@@ -137,7 +137,7 @@ fn abort_during_a_kernel_cell_settles_the_daemon_turn_immediately() {
     // cell runs the sleep out.
     let settle = Instant::now() + Duration::from_secs(20);
     loop {
-        client.drain_events(Duration::from_millis(400));
+        client.drain_until_quiet(Duration::from_millis(400), Duration::from_secs(60));
         let types = event_types(&client.events);
         if types.iter().any(|t| t == "agent_end") {
             break;

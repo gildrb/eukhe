@@ -35,9 +35,8 @@
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -193,106 +192,9 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
     )
 }
 
-struct Client {
-    reader: BufReader<std::os::unix::net::UnixStream>,
-    writer: std::os::unix::net::UnixStream,
-    events: Vec<Value>,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-            events: Vec::new(),
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Park broadcast events still in flight after a response (the turn's
-    /// trailing frames can land right after the prompt completes).
-    fn drain_events(&mut self, quiet_ms: u64) {
-        let deadline = Instant::now() + Duration::from_millis(quiet_ms);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(50)))
-            .expect("timeout");
-        let mut line = String::new();
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => return,
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => {
-                    if let Ok(event) = serde_json::from_str::<Value>(line.trim()) {
-                        if event.get("type").and_then(Value::as_str) == Some("session_event") {
-                            self.events.push(event["event"].clone());
-                        }
-                    }
-                    line.clear();
-                }
-                Err(_) => {}
-            }
-            if Instant::now() >= deadline {
-                return;
-            }
-        }
-    }
-
-    /// Read lines until the response for `id` arrives, parking broadcast
-    /// events on the way.
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(1);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-            if line.get("type").and_then(Value::as_str) == Some("session_event") {
-                self.events.push(line["event"].clone());
-            }
-        }
-    }
-}
+#[path = "support/event_client.rs"]
+mod event_client;
+type Client = event_client::Client<30, 60>;
 
 /// A threshold auto-compaction at the worker streams its summarizer
 /// deltas to the attached clients: the `compaction_summary_delta` frames
@@ -344,7 +246,7 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
     let _supervisor = spawn_supervisor(&socket, &agent_dir);
     let mut client = Client::connect(&socket);
 
-    client.send_command(
+    client.wire.send_command(
         "c1",
         &json!({
             "type": "create",
@@ -359,7 +261,7 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
             },
         }),
     );
-    let created = client.read_response("c1");
+    let created = client.request("c1");
     assert_eq!(created["success"], true, "create failed: {created}");
     let session_id = created["data"]["id"]
         .as_str()
@@ -368,29 +270,29 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
         .expect("session id")
         .to_string();
 
-    client.send_command(
+    client.wire.send_command(
         "a1",
         &json!({ "type": "attach", "activeSessionId": session_id }),
     );
-    let attached = client.read_response("a1");
+    let attached = client.request("a1");
     assert_eq!(attached["success"], true, "attach failed: {attached}");
 
     // Seed turn (small usage): the compaction threshold stays silent.
-    client.send_command(
+    client.wire.send_command(
         "p1",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
     );
-    let seeded = client.read_response("p1");
+    let seeded = client.request("p1");
     assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
 
     // The crossing turn reports `127_910` tokens (over the 500-token
     // headroom). Its user message is big on purpose (harmless for the
     // cut).
-    client.send_command(
+    client.wire.send_command(
         "p2",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": format!("crossing turn {}", "x".repeat(4_000))}),
     );
-    let crossed = client.read_response("p2");
+    let crossed = client.request("p2");
     assert_eq!(
         crossed["success"], true,
         "crossing prompt failed: {crossed}"
@@ -399,11 +301,11 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
     // settled crossing turn: the next prompt's preparation fires the
     // blocking compaction, and the mock streams the summarizer summary
     // chunk by chunk (pi-durable makes no separate turn-prefix call).
-    client.send_command(
+    client.wire.send_command(
         "p3",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "compacting turn"}),
     );
-    let compacting = client.read_response("p3");
+    let compacting = client.request("p3");
     assert_eq!(
         compacting["success"], true,
         "compacting prompt failed: {compacting}"
@@ -417,7 +319,7 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
             .is_some_and(is_summarizer_request),
         "the compaction summarizer request never arrived"
     );
-    client.drain_events(500);
+    client.drain_for(Duration::from_millis(500));
 
     // The run's event family: the loader's start, the streamed deltas in
     // generation order, and the settling end whose result resolves the

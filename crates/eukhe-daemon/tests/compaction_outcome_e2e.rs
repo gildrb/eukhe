@@ -34,10 +34,9 @@
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -197,124 +196,9 @@ fn serve(
     )
 }
 
-struct Client {
-    reader: BufReader<std::os::unix::net::UnixStream>,
-    writer: std::os::unix::net::UnixStream,
-    events: Vec<Value>,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-            events: Vec::new(),
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Park broadcast events still in flight after a response (the turn's
-    /// trailing frames can land right after the prompt completes).
-    fn drain_events(&mut self, quiet_ms: u64) {
-        let deadline = Instant::now() + Duration::from_millis(quiet_ms);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(50)))
-            .expect("timeout");
-        let mut line = String::new();
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => return,
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => {
-                    if let Ok(event) = serde_json::from_str::<Value>(line.trim()) {
-                        if event.get("type").and_then(Value::as_str) == Some("session_event") {
-                            self.events.push(event["event"].clone());
-                        }
-                    }
-                    line.clear();
-                }
-                Err(_) => {}
-            }
-            if Instant::now() >= deadline {
-                return;
-            }
-        }
-    }
-
-    /// Park broadcast events until one matches `probe`: the outcome row
-    /// lands after its compaction settles (the compaction observer appends
-    /// it), so the wait observes the event instead of a fixed drain.
-    fn wait_for_event(&mut self, budget: Duration, context: &str, probe: impl Fn(&Value) -> bool) {
-        let deadline = Instant::now() + budget;
-        loop {
-            self.drain_events(200);
-            if self.events.iter().any(&probe) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{context} never arrived; events: {:#?}",
-                self.events
-            );
-        }
-    }
-
-    /// Read lines until the response for `id` arrives, parking broadcast
-    /// events on the way.
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(1);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-            if line.get("type").and_then(Value::as_str) == Some("session_event") {
-                self.events.push(line["event"].clone());
-            }
-        }
-    }
-}
+#[path = "support/event_client.rs"]
+mod event_client;
+type Client = event_client::Client<30, 60>;
 
 /// A forced-failed auto-compaction at the worker: the durable outcome row,
 /// its broadcast pair before the settled end event, and the model-context
@@ -363,7 +247,7 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
     let _supervisor = spawn_supervisor(&socket, &agent_dir);
     let mut client = Client::connect(&socket);
 
-    client.send_command(
+    client.wire.send_command(
         "c1",
         &json!({
             "type": "create",
@@ -378,7 +262,7 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
             },
         }),
     );
-    let created = client.read_response("c1");
+    let created = client.request("c1");
     assert_eq!(created["success"], true, "create failed: {created}");
     let session_id = created["data"]["id"]
         .as_str()
@@ -387,28 +271,28 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
         .expect("session id")
         .to_string();
 
-    client.send_command(
+    client.wire.send_command(
         "a1",
         &json!({ "type": "attach", "activeSessionId": session_id }),
     );
-    let attached = client.read_response("a1");
+    let attached = client.request("a1");
     assert_eq!(attached["success"], true, "attach failed: {attached}");
 
     // Seed turn (small usage): the compaction threshold stays silent.
-    client.send_command(
+    client.wire.send_command(
         "p1",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
     );
-    let seeded = client.read_response("p1");
+    let seeded = client.request("p1");
     assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
 
     // The crossing turn reports 127910 tokens (over the 500-token
     // headroom).
-    client.send_command(
+    client.wire.send_command(
         "p2",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "crossing turn"}),
     );
-    let crossed = client.read_response("p2");
+    let crossed = client.request("p2");
     assert_eq!(
         crossed["success"], true,
         "crossing prompt failed: {crossed}"
@@ -420,11 +304,11 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
     // context it judged too large is never sent: the run fails with
     // `model_error` (pi-durable 1.2) and the waited prompt answers its text.
     mock.fail_summarizer.store(true, Ordering::SeqCst);
-    client.send_command(
+    client.wire.send_command(
         "p3",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "compacting turn"}),
     );
-    let compacting = client.read_response("p3");
+    let compacting = client.request("p3");
     assert_eq!(
         compacting["success"], false,
         "the compacting prompt fails: {compacting}"
@@ -538,11 +422,11 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
     // disclosure — the model-context exclusion that keeps the KV-cacheable
     // prefix unaffected.
     mock.fail_summarizer.store(false, Ordering::SeqCst);
-    client.send_command(
+    client.wire.send_command(
         "p4",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "next turn"}),
     );
-    let next = client.read_response("p4");
+    let next = client.request("p4");
     assert_eq!(next["success"], true, "next prompt failed: {next}");
     let requests = mock.requests.lock().expect("mock lock").clone();
     let turn_requests: Vec<&Value> = requests[summarizer_index..]

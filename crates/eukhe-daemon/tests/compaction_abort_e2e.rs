@@ -226,133 +226,9 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
     )
 }
 
-struct Client {
-    reader: BufReader<std::os::unix::net::UnixStream>,
-    writer: std::os::unix::net::UnixStream,
-    events: Vec<Value>,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-            events: Vec::new(),
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        // Generous: parallel load can starve the supervisor process far
-        // past an interactive box's latency.
-        let deadline = Instant::now() + Duration::from_secs(90);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Park broadcast events still in flight after a response (the turn's
-    /// trailing frames can land right after the prompt completes).
-    fn drain_events(&mut self, quiet_ms: u64) {
-        let deadline = Instant::now() + Duration::from_millis(quiet_ms);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(50)))
-            .expect("timeout");
-        let mut line = String::new();
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => return,
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => {
-                    if let Ok(event) = serde_json::from_str::<Value>(line.trim()) {
-                        if event.get("type").and_then(Value::as_str) == Some("session_event") {
-                            self.events.push(event["event"].clone());
-                        }
-                    }
-                    line.clear();
-                }
-                Err(_) => {}
-            }
-            if Instant::now() >= deadline {
-                return;
-            }
-        }
-    }
-
-    /// Park broadcast events until one matches `probe` (early exit) or the
-    /// budget runs out. The supervisor's event forwarding can lag seconds
-    /// behind the run itself under parallel load, so the wait observes the
-    /// event instead of a fixed short drain; the generous budget keeps
-    /// the solo path fast.
-    fn wait_for_event(
-        &mut self,
-        budget: Duration,
-        context: &str,
-        probe: impl Fn(&Value) -> bool,
-    ) -> Value {
-        let deadline = Instant::now() + budget;
-        loop {
-            self.drain_events(200);
-            if let Some(event) = self.events.iter().find(|event| probe(event)) {
-                return event.clone();
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{context} never arrived; events: {:#?}",
-                self.events
-            );
-        }
-    }
-
-    /// Read lines until the response for `id` arrives, parking broadcast
-    /// events on the way.
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(3);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-            if line.get("type").and_then(Value::as_str) == Some("session_event") {
-                self.events.push(line["event"].clone());
-            }
-        }
-    }
-}
+#[path = "support/event_client.rs"]
+mod event_client;
+type Client = event_client::Client<90, 180>;
 
 /// Abort the in-flight threshold compaction over the daemon wire: the
 /// durable `cancelled` outcome row, its broadcast pair before the aborted
@@ -402,7 +278,7 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     let _supervisor = spawn_supervisor(&socket, &agent_dir);
     let mut client = Client::connect(&socket);
 
-    client.send_command(
+    client.wire.send_command(
         "c1",
         &json!({
             "type": "create",
@@ -417,7 +293,7 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
             },
         }),
     );
-    let created = client.read_response("c1");
+    let created = client.request("c1");
     assert_eq!(created["success"], true, "create failed: {created}");
     let session_id = created["data"]["id"]
         .as_str()
@@ -426,28 +302,28 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
         .expect("session id")
         .to_string();
 
-    client.send_command(
+    client.wire.send_command(
         "a1",
         &json!({ "type": "attach", "activeSessionId": session_id }),
     );
-    let attached = client.read_response("a1");
+    let attached = client.request("a1");
     assert_eq!(attached["success"], true, "attach failed: {attached}");
 
     // Seed turn (small usage): the compaction threshold stays silent.
-    client.send_command(
+    client.wire.send_command(
         "p1",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
     );
-    let seeded = client.read_response("p1");
+    let seeded = client.request("p1");
     assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
 
     // The crossing turn reports 127910 tokens (over the 500-token
     // headroom).
-    client.send_command(
+    client.wire.send_command(
         "p2",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "crossing turn"}),
     );
-    let crossed = client.read_response("p2");
+    let crossed = client.request("p2");
     assert_eq!(
         crossed["success"], true,
         "crossing prompt failed: {crossed}"
@@ -458,7 +334,7 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     // blocking compaction whose summarizer request the mock holds in
     // flight.
     mock.hold_summarizer.store(true, Ordering::SeqCst);
-    client.send_command(
+    client.wire.send_command(
         "p3",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "compacting turn"}),
     );
@@ -479,17 +355,17 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     // `abortCompaction` on the wire; the TUI interrupt key sends the same
     // command while the compaction loader is up).
     let mut second = Client::connect(&socket);
-    second.send_command(
+    second.wire.send_command(
         "a2",
         &json!({ "type": "attach", "activeSessionId": session_id }),
     );
-    let attached2 = second.read_response("a2");
+    let attached2 = second.request("a2");
     assert_eq!(attached2["success"], true, "second attach: {attached2}");
-    second.send_command(
+    second.wire.send_command(
         "ab1",
         &json!({ "type": "abort_compaction", "activeSessionId": session_id }),
     );
-    let aborted = second.read_response("ab1");
+    let aborted = second.request("ab1");
     assert_eq!(aborted["success"], true, "abort failed: {aborted}");
     assert_eq!(aborted["command"], "abort_compaction");
 
@@ -497,7 +373,7 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     // it judged too large is never sent, the run settles `model_error`, and
     // the waited prompt answers its text (TS: the aborted arm records the
     // outcome and returns without stalling the loop).
-    let compacting = client.read_response("p3");
+    let compacting = client.request("p3");
     assert_eq!(
         (&compacting["success"], &compacting["error"]),
         (&json!(false), &json!("Compaction was aborted")),
@@ -615,13 +491,13 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     // the disclosure row never reaches the provider request.
     mock.hold_summarizer.store(false, Ordering::SeqCst);
     let before_next = mock.request_count();
-    client.send_command(
+    client.wire.send_command(
         "p4",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "next turn"}),
     );
-    let next = client.read_response("p4");
+    let next = client.request("p4");
     assert_eq!(next["success"], true, "next prompt failed: {next}");
-    client.drain_events(500);
+    client.drain_for(Duration::from_millis(500));
     let requests = mock.requests.lock().expect("mock lock").clone();
     let next_turn_request = requests[before_next..]
         .iter()
@@ -749,7 +625,7 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
     let _supervisor = spawn_supervisor(&socket, &agent_dir);
     let mut client = Client::connect(&socket);
 
-    client.send_command(
+    client.wire.send_command(
         "c1",
         &json!({
             "type": "create",
@@ -764,7 +640,7 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
             },
         }),
     );
-    let created = client.read_response("c1");
+    let created = client.request("c1");
     assert_eq!(created["success"], true, "create failed: {created}");
     let session_id = created["data"]["id"]
         .as_str()
@@ -772,34 +648,34 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
         .or_else(|| created["data"]["activeSessionId"].as_str())
         .expect("session id")
         .to_string();
-    client.send_command(
+    client.wire.send_command(
         "a1",
         &json!({ "type": "attach", "activeSessionId": session_id }),
     );
-    let attached = client.read_response("a1");
+    let attached = client.request("a1");
     assert_eq!(attached["success"], true, "attach failed: {attached}");
 
     // Seed turn, the crossing turn, then the next prompt whose
     // pre-request threshold compaction (pi-durable checks the threshold
     // before each request, not at the settled crossing turn) runs the
     // summarizer the mock holds.
-    client.send_command(
+    client.wire.send_command(
         "p1",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
     );
-    let seeded = client.read_response("p1");
+    let seeded = client.request("p1");
     assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
-    client.send_command(
+    client.wire.send_command(
         "p2",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "crossing turn"}),
     );
-    let crossed = client.read_response("p2");
+    let crossed = client.request("p2");
     assert_eq!(
         crossed["success"], true,
         "crossing prompt failed: {crossed}"
     );
     mock.hold_summarizer.store(true, Ordering::SeqCst);
-    client.send_command(
+    client.wire.send_command(
         "p3",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "compacting turn"}),
     );
@@ -829,11 +705,11 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
     // SIGSTOP is the wedge — the connection stays open, the command plane
     // stops answering.
     let mut second = Client::connect(&socket);
-    second.send_command(
+    second.wire.send_command(
         "a2",
         &json!({ "type": "attach", "activeSessionId": session_id }),
     );
-    let attached2 = second.read_response("a2");
+    let attached2 = second.request("a2");
     assert_eq!(attached2["success"], true, "second attach: {attached2}");
     let pid = worker_pid(&agent_dir);
     signal(pid, "-STOP");
@@ -864,11 +740,11 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
     // daemon-mode's in-process `abortCompaction` always replies instantly;
     // the wedged worker must not turn it into the 30s route timeout).
     let sent_at = Instant::now();
-    second.send_command(
+    second.wire.send_command(
         "ab1",
         &json!({ "type": "abort_compaction", "activeSessionId": session_id }),
     );
-    let aborted = second.read_response("ab1");
+    let aborted = second.request("ab1");
     let ack_elapsed = sent_at.elapsed();
     assert_eq!(aborted["success"], true, "abort failed: {aborted}");
     // The bound proves the ack never waited on the wedged worker's route
@@ -885,7 +761,7 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
     // error message or severity, like the worker's own cancelled arm.
     let deadline = Instant::now() + Duration::from_mins(1);
     let end_event = loop {
-        second.drain_events(200);
+        second.drain_for(Duration::from_millis(200));
         if let Some(event) = second.events.iter().find(|event| {
             event["type"] == "compaction_end"
                 && event["aborted"] == true
