@@ -78,9 +78,13 @@ use nix::fcntl::{fcntl, FcntlArg::F_SETFL, OFlag};
 use nix::pty::{openpty, Winsize};
 use serde_json::{json, Value};
 
-use eukhe_tui::interactive::{
-    run_interactive, InteractiveOptions, ModelSelection, SessionSelection, UiMode,
-};
+use eukhe_tui::interactive::{run_interactive, UiMode};
+#[path = "support/terminal_options.rs"]
+mod terminal_options;
+use terminal_options::child_options;
+#[path = "support/kitty_probe.rs"]
+mod kitty_probe;
+use kitty_probe::{attach_data, contains, find_subsequence, find_subsequence_all, write_json};
 
 #[path = "support/ctty.rs"]
 mod ctty;
@@ -755,44 +759,6 @@ fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
     slave.try_clone().expect("clone pty slave").into()
 }
 
-fn child_options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        budget: None,
-        models: None,
-        socket_path: socket,
-        cwd: PathBuf::from("/tmp"),
-        session_dir: None,
-        script_path: None,
-        model_selection: ModelSelection::default(),
-        model_catalog: Vec::new(),
-        model_configured_providers: std::collections::HashSet::default(),
-        model_recent_models: Vec::new(),
-        default_thinking_level: None,
-        no_session: false,
-        session: SessionSelection::New,
-        initial_message: None,
-        show_images: true,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        layout: eukhe_tui::studio::Layout::Terminal,
-        theme: "forge".to_string(),
-        code_block_indent: "  ".to_string(),
-        tree_filter_mode: String::new(),
-        branch_summary_skip_prompt: false,
-        version: "0.0.0".to_string(),
-        client_auth: None,
-        provider_auth: None,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        session_rlm_depth: None,
-        prompt_stash: std::sync::Arc::default(),
-        session_has_children: false,
-        restore_dock_focus: false,
-        client_settings: None,
-        dictation: None,
-        daemon_launcher: None,
-        restart: None,
-    }
-}
-
 /// One attached session behind a mock supervisor socket (the same frame
 /// contract the other pty e2e harnesses serve).
 struct MockSupervisor {
@@ -882,89 +848,4 @@ impl MockSupervisor {
             }
         }
     }
-}
-
-fn write_json(writer: &mut std::os::unix::net::UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
-}
-
-fn attach_data(id: &str) -> Value {
-    let messages: Vec<Value> = (0..4_u64)
-        .map(|index| {
-            let text = json!([{ "type": "text", "text": format!("row {index}") }]);
-            if index % 2 == 0 {
-                json!({ "role": "user", "content": text, "timestamp": index })
-            } else {
-                json!({
-                    "role": "assistant",
-                    "content": text,
-                    "api": "faux",
-                    "provider": "faux",
-                    "model": "faux-1",
-                    "usage": eukhe_types::pi_ai::Usage::default(),
-                    "stopReason": "stop",
-                    "timestamp": index,
-                })
-            }
-        })
-        .collect();
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "kitty early typing",
-                    "model": null,
-                    "isStreaming": false,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": messages,
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
-    })
-}
-
-fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    find_subsequence(haystack, needle).is_some()
-}
-
-fn find_subsequence_all(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
-    let mut found = Vec::new();
-    if needle.is_empty() {
-        return found;
-    }
-    let mut at = 0;
-    while let Some(offset) = find_subsequence(&haystack[at..], needle) {
-        found.push(at + offset);
-        at += offset + needle.len();
-    }
-    found
 }

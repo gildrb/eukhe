@@ -194,47 +194,10 @@ fn replay_stream() -> eukhe_tui::session::JsonlSessionStream {
 /// The route matrix: every route runs once on the probed path and the
 /// parity exit runs once more on the known-terminal path (the direct
 use eukhe_tui::agents_view::{run_agents_view, AgentsViewOptions, AgentsViewUiMode};
-use eukhe_tui::interactive::{
-    run_interactive, InteractiveOptions, ModelSelection, SessionSelection, UiMode,
-};
-
-fn child_options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        budget: None,
-        models: None,
-        socket_path: socket,
-        cwd: PathBuf::from("/tmp"),
-        session_dir: None,
-        script_path: None,
-        model_selection: ModelSelection::default(),
-        model_catalog: Vec::new(),
-        model_configured_providers: std::collections::HashSet::default(),
-        model_recent_models: Vec::new(),
-        default_thinking_level: None,
-        no_session: false,
-        session: SessionSelection::New,
-        initial_message: None,
-        show_images: true,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        layout: eukhe_tui::studio::Layout::Terminal,
-        theme: "forge".to_string(),
-        code_block_indent: "  ".to_string(),
-        tree_filter_mode: String::new(),
-        branch_summary_skip_prompt: false,
-        version: "0.0.0".to_string(),
-        client_auth: None,
-        provider_auth: None,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        session_rlm_depth: None,
-        prompt_stash: std::sync::Arc::default(),
-        session_has_children: false,
-        restore_dock_focus: false,
-        client_settings: None,
-        dictation: None,
-        daemon_launcher: None,
-        restart: None,
-    }
-}
+use eukhe_tui::interactive::{run_interactive, UiMode};
+#[path = "../support/terminal_options.rs"]
+mod terminal_options;
+use terminal_options::child_options;
 
 /// One attached session behind a mock supervisor socket (the
 /// kitty-release e2e's mock: every command answers; create/attach
