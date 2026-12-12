@@ -8,6 +8,7 @@
 # refuses just so (AW.aw.rej).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec
 import ../../laws/arg_repair.bend as ArgRepair
@@ -23,9 +24,9 @@ def am.amb(c: String, f: String, k: String) -> Ar.Refusal:
 def am.n(n: Ar.Named, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ss: List<&2, Ar.Seen>, +r0: List<&2, Ar.Record>, +k: String, +v: Ar.Val, +j: String, hn: {SV.sv.nok(Ar.lookup(k, rs), Ar.lookup(k, als), Ar.found(Ar.prop(k, ps)), cl, k, n) == True{} : Bool}, h1: {Bool.not(ArgRepair.ar_rejected(Ar.go.cons(Ar.step.named(n, ps, Nil{}, Nil{}, k, v), Ar.Repaired{Nil{}, Nil{}}))) == True{} : Bool}, hf: {Ar.first_of(ArgSpec.name_of(ps, als, k), ss) == Some{j} : Maybe<&2, String>}) -> {Ar.step.named(n, ps, ss, r0, k, v) == Ar.StepNo{Ar.Ambiguous{ArgSpec.name_of(ps, als, k), j, k}} : Ar.Step}:
   match n:
     case Ar.NRefused{y, x}:
-      AB.ab.absurd({Ar.step.named(Ar.NRefused{y, x}, ps, ss, r0, k, v) == Ar.StepNo{Ar.Ambiguous{ArgSpec.name_of(ps, als, k), j, k}} : Ar.Step}, h1)
+      Logic.absurd({Ar.step.named(Ar.NRefused{y, x}, ps, ss, r0, k, v) == Ar.StepNo{Ar.Ambiguous{ArgSpec.name_of(ps, als, k), j, k}} : Ar.Step}, h1)
     case Ar.NUnknown{y, ns}:
-      AB.ab.absurd({Ar.step.named(Ar.NUnknown{y, ns}, ps, ss, r0, k, v) == Ar.StepNo{Ar.Ambiguous{ArgSpec.name_of(ps, als, k), j, k}} : Ar.Step}, h1)
+      Logic.absurd({Ar.step.named(Ar.NUnknown{y, ns}, ps, ss, r0, k, v) == Ar.StepNo{Ar.Ambiguous{ArgSpec.name_of(ps, als, k), j, k}} : Ar.Step}, h1)
     case Ar.NAs{+c}:
       +nm = ArgSpec.name_of(ps, als, k)
       +ec = AW.aw.name_n(ps, cl, als, rs, k, c, hn)

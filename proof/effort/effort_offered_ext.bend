@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW effort_offered_ext
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
@@ -8,7 +9,7 @@ import ./base.bend as LA
 def pe.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      LA.pe.absurdF({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
@@ -19,7 +20,7 @@ def pe.offer_in.at(+map: Ef.LvMap, +xs: List<&2, Ef.Lv>, +l: Ef.Lv, k: Bool, ek:
       ek
     case False{}:
       +out = LA.pe.offer_out(map, xs, l, LA.pe.kat(map, xs), {==}, Ef.at(xs, l), {==}, ek)
-      LA.pe.absurd({Ef.keep(map, l) == True{} : Bool}, Equal.trans(Bool, True{}, Ef.has(Ef.offer(map, xs), l), False{}, Equal.sym(Bool, Ef.has(Ef.offer(map, xs), l), True{}, h), out))
+      Logic.absurd_true({Ef.keep(map, l) == True{} : Bool}, Equal.trans(Bool, True{}, Ef.has(Ef.offer(map, xs), l), False{}, Equal.sym(Bool, Ef.has(Ef.offer(map, xs), l), True{}, h), out))
 
 def pe.offer_in(+map: Ef.LvMap, +xs: List<&2, Ef.Lv>, +l: Ef.Lv, h: {Ef.has(Ef.offer(map, xs), l) == True{} : Bool}) -> {Ef.keep(map, l) == True{} : Bool}:
   pe.offer_in.at(map, xs, l, Ef.keep(map, l), {==}, h)
@@ -29,9 +30,9 @@ def pe.wire(+l: Ef.Lv, e: Ef.Ent, x: {Ef.ext(l) == True{} : Bool}, k: {Ef.keep.e
   match e:
     case Ef.Missing{}:
       +nx = pe.not_t(Ef.ext(l), k)
-      LA.pe.absurd({Ef.Missing{} == Ef.Wire{} : Ef.Ent}, Equal.trans(Bool, True{}, Ef.ext(l), False{}, Equal.sym(Bool, Ef.ext(l), True{}, x), nx))
+      Logic.absurd_true({Ef.Missing{} == Ef.Wire{} : Ef.Ent}, Equal.trans(Bool, True{}, Ef.ext(l), False{}, Equal.sym(Bool, Ef.ext(l), True{}, x), nx))
     case Ef.Null{}:
-      LA.pe.absurdF({Ef.Null{} == Ef.Wire{} : Ef.Ent}, k)
+      Logic.absurd({Ef.Null{} == Ef.Wire{} : Ef.Ent}, k)
     case Ef.Wire{}:
       {==}
 
@@ -48,21 +49,21 @@ def pe.effort_offered_ext(r: Bool, +map: Ef.LvMap, +l: Ef.Lv, x: {Ef.ext(l) == T
       pe.wire(l, Ef.entry(l, map), x, pe.offer_in(map, Ef.ladder(), l, in))
     case False{}:
       +same = Equal.cong(Ef.Lv, Bool, v => Ef.ext(v), Ef.Off{}, l, LA.pe.lv_true(Ef.Off{}, l, pe.or_false_t(Ef.Lv.eq(Ef.Off{}, l), in)))
-      LA.pe.absurdF({Ef.entry(l, map) == Ef.Wire{} : Ef.Ent}, Equal.trans(Bool, False{}, Ef.ext(l), True{}, same, x))
+      Logic.absurd({Ef.entry(l, map) == Ef.Wire{} : Ef.Ent}, Equal.trans(Bool, False{}, Ef.ext(l), True{}, same, x))
 
 # a level ranked 5 or more is xhigh or max
 def pe.top(l: Ef.Lv, top: {Nat.is_le(5n, Effort.effort_rank(l)) == True{} : Bool}) -> {Ef.ext(l) == True{} : Bool}:
   match l:
     case Ef.Off{}:
-      LA.pe.absurdF({Ef.ext(Ef.Off{}) == True{} : Bool}, top)
+      Logic.absurd({Ef.ext(Ef.Off{}) == True{} : Bool}, top)
     case Ef.Minimal{}:
-      LA.pe.absurdF({Ef.ext(Ef.Minimal{}) == True{} : Bool}, top)
+      Logic.absurd({Ef.ext(Ef.Minimal{}) == True{} : Bool}, top)
     case Ef.Low{}:
-      LA.pe.absurdF({Ef.ext(Ef.Low{}) == True{} : Bool}, top)
+      Logic.absurd({Ef.ext(Ef.Low{}) == True{} : Bool}, top)
     case Ef.Medium{}:
-      LA.pe.absurdF({Ef.ext(Ef.Medium{}) == True{} : Bool}, top)
+      Logic.absurd({Ef.ext(Ef.Medium{}) == True{} : Bool}, top)
     case Ef.High{}:
-      LA.pe.absurdF({Ef.ext(Ef.High{}) == True{} : Bool}, top)
+      Logic.absurd({Ef.ext(Ef.High{}) == True{} : Bool}, top)
     case Ef.Xhigh{}:
       {==}
     case Ef.Max{}:

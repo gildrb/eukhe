@@ -8,6 +8,7 @@
 # nothing left: that input is the spelled event (dce.top).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa
 import ../../bend/wire.bend as Wr
@@ -159,9 +160,9 @@ def dce.top(-s: String, +c: Da.Conn, d: Wr.Dec<Da.CEv>, ep: dce.EP(s, d), ok: {L
         case SNil{}:
           (e, ep)
         case SCon{x, y}:
-          LA.dcn.absurdT(Sigma<&1, &1, Da.CEv, e2 => {s == DashConn.sp_w_ev(e2, "") : String} & {DashConn.sp_fit_ev(e2) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, Da.CEv, e2 => {s == DashConn.sp_w_ev(e2, "") : String} & {DashConn.sp_fit_ev(e2) == True{} : Bool}>, ok)
     case Wr.Bad{}:
-      LA.dcn.absurdT(Sigma<&1, &1, Da.CEv, e2 => {s == DashConn.sp_w_ev(e2, "") : String} & {DashConn.sp_fit_ev(e2) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, Da.CEv, e2 => {s == DashConn.sp_w_ev(e2, "") : String} & {DashConn.sp_fit_ev(e2) == True{} : Bool}>, ok)
 
 def DashConn.dash_conn_entry_exact(c, s, ok):
   dce.top(s, c, FDa.get_ev(s), dce.ev(s), ok)

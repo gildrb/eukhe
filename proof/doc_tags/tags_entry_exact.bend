@@ -6,6 +6,7 @@
 # nothing is left after it.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_tags.bend as Dt
 import ../../bend/ffi_doc_tags.bend as FDt
 import ../../bend/wire.bend as Wr
@@ -20,9 +21,9 @@ def pte.top(-s: String, d: Wr.Dec<List<&2, Dt.Scan>>, p: LADocTags.ptg.LS(s, d),
         case SNil{}:
           (r, p)
         case SCon{x, y}:
-          LADocTags.ptg.tf(Sigma<&1, &1, List<&2, Dt.Scan>, r2 => {s == DocTags.sp_w_req(r2, "") : String} & {DocTags.sp_fit_req(r2) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, List<&2, Dt.Scan>, r2 => {s == DocTags.sp_w_req(r2, "") : String} & {DocTags.sp_fit_req(r2) == True{} : Bool}>, ok)
     case Wr.Bad{}:
-      LADocTags.ptg.tf(Sigma<&1, &1, List<&2, Dt.Scan>, r2 => {s == DocTags.sp_w_req(r2, "") : String} & {DocTags.sp_fit_req(r2) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, List<&2, Dt.Scan>, r2 => {s == DocTags.sp_w_req(r2, "") : String} & {DocTags.sp_fit_req(r2) == True{} : Bool}>, ok)
 
 def DocTags.tags_entry_exact(s, ok):
   pte.top(s, FDt.get_req(s), LADocTags.ptg.req(s), ok)

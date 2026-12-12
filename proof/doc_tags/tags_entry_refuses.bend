@@ -4,6 +4,7 @@
 # opens with its count, never 'E' (wire_nat_not_err, ptg.reply_not_err).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_tags.bend as Dt
 import ../../bend/ffi_doc_tags.bend as FDt
 import ../../bend/wire.bend as Wr
@@ -14,7 +15,7 @@ import ./base.bend as LADocTags
 def ptr.done(+ss: List<&2, Dt.Scan>, b: Bool, bad: {LawsBase.wire_opens_err(FDt.ffi.done(ss, b)) == True{} : Bool}) -> {FDt.ffi.done(ss, b) == Wr.err("doc_tags: malformed request") : String}:
   match b:
     case True{}:
-      LADocTags.ptg.tf({FDt.answer(ss) == Wr.err("doc_tags: malformed request") : String},
+      Logic.absurd_true({FDt.answer(ss) == Wr.err("doc_tags: malformed request") : String},
         Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FDt.answer(ss)), False{},
           Equal.sym(Bool, LawsBase.wire_opens_err(FDt.answer(ss)), True{}, bad),
           LADocTags.ptg.reply_not_err(Dt.fates(ss), "")))

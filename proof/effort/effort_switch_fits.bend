@@ -3,6 +3,7 @@
 # its fit (SF.sf.fit).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
@@ -15,11 +16,11 @@ def sw.go(+m: Ef.Mdl, +mo: Maybe<&2, Ef.Mdl>, st: Maybe<&2, Ef.Lv>, r: Maybe<&2,
         case None{}:
           {==}
         case Some{k}:
-          LA.pe.absurdF({Ef.Sess{Some{m}, None{}} == Ef.Sess{Some{m}, Some{k}} : Ef.Sess}, fit)
+          Logic.absurd({Ef.Sess{Some{m}, None{}} == Ef.Sess{Some{m}, Some{k}} : Ef.Sess}, fit)
     case Some{+l}:
       match r:
         case None{}:
-          LA.pe.absurdF({Ef.Sess{Some{m}, Some{Ef.clamp(m, l)}} == Ef.Sess{Some{m}, None{}} : Ef.Sess}, fit)
+          Logic.absurd({Ef.Sess{Some{m}, Some{Ef.clamp(m, l)}} == Ef.Sess{Some{m}, None{}} : Ef.Sess}, fit)
         case Some{+k}:
           Equal.cong(Ef.Lv, Ef.Sess, v => SF.sf.with(Some{m}, v), Ef.clamp(m, l), k, SF.sf.fit(Some{m}, l, k, fit))
 

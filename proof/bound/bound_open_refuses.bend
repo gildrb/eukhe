@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW bound_open_refuses: a list of no open's shape opens the refused state; input left over or no list too
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
 import ../../bend/wire.bend as Wr
@@ -10,9 +11,9 @@ import ./base.bend as LBound
 def orf.three(+b: Nat, +l: Nat, t: Nat, e: {Bound.bd_open_ok([b, l, t]) == False{} : Bool}) -> {FBd.open.of(FBd.cap.lead([b, l, t])) == (FBd.Shut{}, Wr.err("bound: malformed open")) : FBd.St & String}:
   match t:
     case 0n:
-      LBound.bnd.tf({FBd.open.of(FBd.cap.lead([b, l, 0n])) == (FBd.Shut{}, Wr.err("bound: malformed open")) : FBd.St & String}, e)
+      Logic.absurd_true({FBd.open.of(FBd.cap.lead([b, l, 0n])) == (FBd.Shut{}, Wr.err("bound: malformed open")) : FBd.St & String}, e)
     case 1n:
-      LBound.bnd.tf({FBd.open.of(FBd.cap.lead([b, l, 1n])) == (FBd.Shut{}, Wr.err("bound: malformed open")) : FBd.St & String}, e)
+      Logic.absurd_true({FBd.open.of(FBd.cap.lead([b, l, 1n])) == (FBd.Shut{}, Wr.err("bound: malformed open")) : FBd.St & String}, e)
     case 2n+y:
       {==}
 

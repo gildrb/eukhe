@@ -83,19 +83,6 @@ def pdw.key(+k: Dm.Key, +rest: String, h: {DefaultModel.dmw_key_fits(k) == True{
 
 # ---- default_model_open ----
 
-# t when b is True, f when False
-def pdm.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# False is not True
-def pdm.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : pdm.BD(_, A, Unit)
-  Unit{}
-
 # G when the session runs on the saved default, nothing otherwise
 def pdm.RunIf(r: Dm.Run, G: Type) -> Type:
   match r:

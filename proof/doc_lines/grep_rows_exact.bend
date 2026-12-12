@@ -2,6 +2,7 @@
 # and last-row cut step alike with the spec's rows, byte by byte
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines
 import ./base.bend as LA
@@ -18,7 +19,7 @@ def glr.push(+b: Dl.B, rs: List<&2, List<&2, Dl.B>>) -> {DocLines.lines.Push(b, 
 def glr.lines_ne(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl.B>, ps) == False{} : Bool}) -> {List.is_empty(&2, List<&2, Dl.B>, Dl.lines(ps)) == False{} : Bool}:
   match ps:
     case Nil{}:
-      LA.pdl.absurd({List.is_empty(&2, List<&2, Dl.B>, Dl.lines(Nil{})) == False{} : Bool}, h)
+      Logic.absurd_true({List.is_empty(&2, List<&2, Dl.B>, Dl.lines(Nil{})) == False{} : Bool}, h)
     case q <> m:
       match m:
         case Nil{}:
@@ -30,7 +31,7 @@ def glr.lines_ne(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl
 def glr.drop_r(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl.B>, ps) == False{} : Bool}) -> {Dl.lines(Nil{} <> ps) == Dl.lines([Dl.R{}] <> ps) : List<&2, List<&2, Dl.B>>}:
   match ps:
     case Nil{}:
-      LA.pdl.absurd({Dl.lines(Nil{} <> Nil{}) == Dl.lines([Dl.R{}] <> Nil{}) : List<&2, List<&2, Dl.B>>}, h)
+      Logic.absurd_true({Dl.lines(Nil{} <> Nil{}) == Dl.lines([Dl.R{}] <> Nil{}) : List<&2, List<&2, Dl.B>>}, h)
     case q <> m:
       {==}
 

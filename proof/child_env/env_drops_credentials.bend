@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW env_drops_credentials
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv
 import ./base.bend as LA
@@ -10,7 +11,7 @@ def pce.or_false(a: Bool, h: {Bool.or(a, False{}) == True{} : Bool}) -> {a == Tr
     case True{}:
       {==}
     case False{}:
-      LA.pce.absurdF({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 # The laws
 # --------

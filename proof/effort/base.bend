@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area effort share
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../bend/ffi_effort.bend as FEf
 import ../../bend/wire.bend as Wr
@@ -38,21 +39,6 @@ import ./core_effort_ffi_exact.bend as PFE
 # Logic
 # -----
 
-def pe.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def pe.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : pe.BD(_, Unit, A)
-  Unit{}
-
-def pe.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : pe.BD(_, A, Unit)
-  Unit{}
-
 def pe.void(-A: Type, e: Empty) -> A:
   match e:
 
@@ -61,14 +47,14 @@ def pe.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == T
     case True{}:
       {==}
     case False{}:
-      pe.absurdF({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 def pe.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      pe.absurdF({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def pe.and_t(+a: Bool, +b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -85,7 +71,7 @@ def pe.or_r(x: Bool, +a: Bool, h: {a == True{} : Bool}) -> {Bool.or(x, a) == Tru
 def pe.or_l_false(c: Bool, +d: Bool, ec: {c == False{} : Bool}, h: {Bool.or(c, d) == True{} : Bool}) -> {d == True{} : Bool}:
   match c:
     case True{}:
-      pe.absurd({d == True{} : Bool}, ec)
+      Logic.absurd_true({d == True{} : Bool}, ec)
     case False{}:
       h
 
@@ -99,7 +85,7 @@ def pe.or_false_l(c: Bool, +d: Bool, h: {Bool.or(c, d) == False{} : Bool}) -> {c
 def pe.or_false_r(c: Bool, +d: Bool, h: {Bool.or(c, d) == False{} : Bool}) -> {d == False{} : Bool}:
   match c:
     case True{}:
-      pe.absurd({d == False{} : Bool}, h)
+      Logic.absurd_true({d == False{} : Bool}, h)
     case False{}:
       h
 
@@ -118,9 +104,9 @@ def pe.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      pe.absurdF({0n == 1n+q : Nat}, h)
+      Logic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      pe.absurdF({1n+p == 0n : Nat}, h)
+      Logic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, pe.eq_true(p, q, h))
 
@@ -128,7 +114,7 @@ def pe.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b
 def pe.lt_ne(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      pe.absurdF({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
@@ -211,7 +197,7 @@ def pe.has_app(pre: List<&2, Ef.Lv>, +s: List<&2, Ef.Lv>, +b: Ef.Lv, h: {Ef.has(
 def pe.above_in(+k: Nat, ys: List<&2, Ef.Lv>, +b: Ef.Lv, c: Bool, ec: {Ef.at(ys, b) == c : Bool}, +ha: {Ef.above(k, ys) == True{} : Bool}, hb: {Ef.has(ys, b) == True{} : Bool}) -> {Nat.is_lt(k, Ef.Lv.idx(b)) == True{} : Bool}:
   match ys:
     case Nil{}:
-      pe.absurdF({Nat.is_lt(k, Ef.Lv.idx(b)) == True{} : Bool}, hb)
+      Logic.absurd({Nat.is_lt(k, Ef.Lv.idx(b)) == True{} : Bool}, hb)
     case +y <> +r:
       match c:
         case True{}:
@@ -273,7 +259,7 @@ def pe.offer_out(+map: Ef.LvMap, xs: List<&2, Ef.Lv>, +l: Ef.Lv, b: Bool, eb: {p
           match c:
             case True{}:
               +same = Equal.cong(Ef.Lv, Bool, v => Ef.keep(map, v), x, l, pe.lv_true(x, l, ec))
-              pe.absurd({Ef.has(Ef.offer(map, x <> r), l) == False{} : Bool}, Equal.trans(Bool, True{}, Ef.keep(map, l), False{}, Equal.trans(Bool, True{}, Ef.keep(map, x), Ef.keep(map, l), Equal.sym(Bool, Ef.keep(map, x), True{}, eb), same), nk))
+              Logic.absurd_true({Ef.has(Ef.offer(map, x <> r), l) == False{} : Bool}, Equal.trans(Bool, True{}, Ef.keep(map, l), False{}, Equal.trans(Bool, True{}, Ef.keep(map, x), Ef.keep(map, l), Equal.sym(Bool, Ef.keep(map, x), True{}, eb), same), nk))
             case False{}:
               %Equal.sym(Bool, Ef.keep(map, x), True{}, eb) : {Ef.has(Ef.cons_if(_, x, Ef.offer(map, r)), l) == False{} : Bool}
               %Equal.sym(Bool, Ef.Lv.eq(x, l), False{}, ec) : {Bool.or(_, Ef.has(Ef.offer(map, r), l)) == False{} : Bool}
@@ -315,7 +301,7 @@ def pe.offer_asc(+map: Ef.LvMap, xs: List<&2, Ef.Lv>, b: Bool, eb: {pe.kat(map, 
 def pe.offer_keep(+map: Ef.LvMap, xs: List<&2, Ef.Lv>, +l: Ef.Lv, b: Bool, eb: {pe.kat(map, xs) == b : Bool}, c: Bool, +ec: {Ef.at(xs, l) == c : Bool}, +k: {Ef.keep(map, l) == True{} : Bool}, in: {Ef.has(xs, l) == True{} : Bool}) -> {Ef.has(Ef.offer(map, xs), l) == True{} : Bool}:
   match xs:
     case Nil{}:
-      pe.absurdF({Ef.has(Nil{}, l) == True{} : Bool}, in)
+      Logic.absurd({Ef.has(Nil{}, l) == True{} : Bool}, in)
     case +x <> +r:
       match b:
         case True{}:
@@ -332,7 +318,7 @@ def pe.offer_keep(+map: Ef.LvMap, xs: List<&2, Ef.Lv>, +l: Ef.Lv, b: Bool, eb: {
           match c:
             case True{}:
               +same = Equal.cong(Ef.Lv, Bool, v => Ef.keep(map, v), x, l, pe.lv_true(x, l, ec))
-              pe.absurdF({Ef.has(Ef.offer(map, x <> r), l) == True{} : Bool}, Equal.trans(Bool, False{}, Ef.keep(map, l), True{}, Equal.trans(Bool, False{}, Ef.keep(map, x), Ef.keep(map, l), Equal.sym(Bool, Ef.keep(map, x), False{}, eb), same), k))
+              Logic.absurd({Ef.has(Ef.offer(map, x <> r), l) == True{} : Bool}, Equal.trans(Bool, False{}, Ef.keep(map, l), True{}, Equal.trans(Bool, False{}, Ef.keep(map, x), Ef.keep(map, l), Equal.sym(Bool, Ef.keep(map, x), False{}, eb), same), k))
             case False{}:
               %Equal.sym(Bool, Ef.keep(map, x), False{}, eb) : {Ef.has(Ef.cons_if(_, x, Ef.offer(map, r)), l) == True{} : Bool}
               pe.offer_keep(map, r, l, pe.kat(map, r), {==}, Ef.at(r, l), {==}, k, pe.or_l_false(Ef.Lv.eq(x, l), Ef.has(r, l), ec, in))
@@ -361,7 +347,7 @@ def pe.on_ladder(l: Ef.Lv) -> {Ef.has(Ef.ladder(), l) == True{} : Bool}:
 def pe.first_in(lad: List<&2, Ef.Lv>, ne: {Ef.empty(lad) == False{} : Bool}) -> {Ef.has(lad, Ef.first(lad, Ef.Off{})) == True{} : Bool}:
   match lad:
     case Nil{}:
-      pe.absurd({Ef.has(Nil{}, Ef.Off{}) == True{} : Bool}, ne)
+      Logic.absurd_true({Ef.has(Nil{}, Ef.Off{}) == True{} : Bool}, ne)
     case +h <> t:
       %pe.lv_refl(h) : {Bool.or(_, Ef.has(t, h)) == True{} : Bool}
       {==}
@@ -384,7 +370,7 @@ def pe.find_nil(xs: List<&2, Ef.Lv>, +d: Ef.Lv, hit: Bool, eh: {Ef.in.at(xs, Nil
     case +x <> +r:
       match hit:
         case True{}:
-          pe.absurdF({x == d : Ef.Lv}, eh)
+          Logic.absurd({x == d : Ef.Lv}, eh)
         case False{}:
           pe.find_nil(r, d, Ef.in.at(r, Nil{}), {==})
 
@@ -444,12 +430,12 @@ def pe.fwd_go(pre: List<&2, Ef.Lv>, +a: Ef.Lv, +post: List<&2, Ef.Lv>, +top: Ef.
         case True{}:
           {==}
         case False{}:
-          pe.absurd({Ef.fwd.go(a <> post, a, top, False{}) == Some{Ef.first(post, top)} : Maybe<&2, Ef.Lv>}, Equal.trans(Bool, True{}, Ef.Lv.eq(a, a), False{}, pe.lv_refl(a), eh))
+          Logic.absurd_true({Ef.fwd.go(a <> post, a, top, False{}) == Some{Ef.first(post, top)} : Maybe<&2, Ef.Lv>}, Equal.trans(Bool, True{}, Ef.Lv.eq(a, a), False{}, pe.lv_refl(a), eh))
     case +x <> +r:
       match hit:
         case True{}:
           +nx = pe.or_false_l(Ef.Lv.eq(x, a), Ef.has(r, a), out)
-          pe.absurd({Ef.fwd.go(x <> List.append(&2, Ef.Lv, r, a <> post), a, top, True{}) == Some{Ef.first(post, top)} : Maybe<&2, Ef.Lv>}, Equal.trans(Bool, True{}, Ef.Lv.eq(x, a), False{}, Equal.sym(Bool, Ef.Lv.eq(x, a), True{}, eh), nx))
+          Logic.absurd_true({Ef.fwd.go(x <> List.append(&2, Ef.Lv, r, a <> post), a, top, True{}) == Some{Ef.first(post, top)} : Maybe<&2, Ef.Lv>}, Equal.trans(Bool, True{}, Ef.Lv.eq(x, a), False{}, Equal.sym(Bool, Ef.Lv.eq(x, a), True{}, eh), nx))
         case False{}:
           pe.fwd_go(r, a, post, top, Ef.at(List.append(&2, Ef.Lv, r, a <> post), a), {==}, pe.or_false_r(Ef.Lv.eq(x, a), Ef.has(r, a), out))
 
@@ -459,7 +445,7 @@ def pe.bwd_go(pre: List<&2, Ef.Lv>, +a: Ef.Lv, +b: Ef.Lv, +post: List<&2, Ef.Lv>
     case Nil{}:
       match hit:
         case True{}:
-          pe.absurd({Ef.bwd.go(a <> b <> post, b, prev, True{}) == Some{a} : Maybe<&2, Ef.Lv>}, Equal.trans(Bool, True{}, Ef.Lv.eq(a, b), False{}, Equal.sym(Bool, Ef.Lv.eq(a, b), True{}, eh), ne))
+          Logic.absurd_true({Ef.bwd.go(a <> b <> post, b, prev, True{}) == Some{a} : Maybe<&2, Ef.Lv>}, Equal.trans(Bool, True{}, Ef.Lv.eq(a, b), False{}, Equal.sym(Bool, Ef.Lv.eq(a, b), True{}, eh), ne))
         case False{}:
           %pe.lv_refl(b) : {Ef.bwd.go(b <> post, b, a, _) == Some{a} : Maybe<&2, Ef.Lv>}
           {==}
@@ -467,7 +453,7 @@ def pe.bwd_go(pre: List<&2, Ef.Lv>, +a: Ef.Lv, +b: Ef.Lv, +post: List<&2, Ef.Lv>
       match hit:
         case True{}:
           +nx = pe.or_false_l(Ef.Lv.eq(x, b), Ef.has(r, b), out)
-          pe.absurd({Ef.bwd.go(x <> List.append(&2, Ef.Lv, r, a <> b <> post), b, prev, True{}) == Some{a} : Maybe<&2, Ef.Lv>}, Equal.trans(Bool, True{}, Ef.Lv.eq(x, b), False{}, Equal.sym(Bool, Ef.Lv.eq(x, b), True{}, eh), nx))
+          Logic.absurd_true({Ef.bwd.go(x <> List.append(&2, Ef.Lv, r, a <> b <> post), b, prev, True{}) == Some{a} : Maybe<&2, Ef.Lv>}, Equal.trans(Bool, True{}, Ef.Lv.eq(x, b), False{}, Equal.sym(Bool, Ef.Lv.eq(x, b), True{}, eh), nx))
         case False{}:
           pe.bwd_go(r, a, b, post, x, Ef.at(List.append(&2, Ef.Lv, r, a <> b <> post), b), {==}, pe.or_false_r(Ef.Lv.eq(x, b), Ef.has(r, b), out), ne)
 
@@ -544,7 +530,7 @@ def pe.spost(xs: List<&2, Ef.Lv>, +l: Ef.Lv, hit: Bool) -> List<&2, Ef.Lv>:
 def pe.split(xs: List<&2, Ef.Lv>, +l: Ef.Lv, hit: Bool, eh: {Ef.at(xs, l) == hit : Bool}, in: {Ef.has(xs, l) == True{} : Bool}) -> {xs == List.append(&2, Ef.Lv, pe.spre(xs, l, hit), l <> pe.spost(xs, l, hit)) : List<&2, Ef.Lv>}:
   match xs:
     case Nil{}:
-      pe.absurdF({Nil{} == [l] : List<&2, Ef.Lv>}, in)
+      Logic.absurd({Nil{} == [l] : List<&2, Ef.Lv>}, in)
     case +x <> +r:
       match hit:
         case True{}:

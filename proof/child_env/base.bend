@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area child_env share
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/child_env.bend as Env
 import ../../bend/ffi_child_env.bend as FEnv
 import ../../bend/wire.bend as Wr
@@ -38,39 +39,24 @@ import ../base/wire.bend as LWire
 # Logic
 # -----
 
-def pce.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def pce.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : pce.BD(_, Unit, A)
-  Unit{}
-
-def pce.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : pce.BD(_, A, Unit)
-  Unit{}
-
 def pce.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      pce.absurdF({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 def pce.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      pce.absurdF({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def pce.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      pce.absurdF({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 

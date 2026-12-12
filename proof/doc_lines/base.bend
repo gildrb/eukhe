@@ -12,17 +12,6 @@ import ../../bend/doc_lines.bend as Dl
 # Logic and lists
 # ---------------
 
-def pdl.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def pdl.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : pdl.BD(_, Unit, A)
-  Unit{}
-
 # Lines: the proof-side views
 # ---------------------------
 

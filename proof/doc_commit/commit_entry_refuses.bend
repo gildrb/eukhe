@@ -5,6 +5,7 @@
 # (wire_nat_not_err); so an answer that opens with 'E' is the error form.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm
 import ../../bend/ffi_doc_commit.bend as FCm
 import ../../bend/wire.bend as Wr
@@ -62,7 +63,7 @@ def dcw.refuse(d: Wr.Dec<FCm.Req>, bad: {LawsBase.wire_opens_err(FCm.ffi.got(d))
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          LA.dcw.tf({FCm.answer(q) == Wr.err("doc_commit: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FCm.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FCm.answer(q)), True{}, bad), dcw.answer_ok(q)))
+          Logic.absurd_true({FCm.answer(q) == Wr.err("doc_commit: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FCm.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FCm.answer(q)), True{}, bad), dcw.answer_ok(q)))
         case SCon{x, y}:
           {==}
     case Wr.Bad{}:

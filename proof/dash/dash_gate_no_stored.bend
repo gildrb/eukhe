@@ -5,6 +5,7 @@
 # so the check refuses with "no pairing token" (pa.check_none).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../laws/dash.bend as Dash
 import ./base.bend as LA
@@ -16,7 +17,7 @@ import ./dash_stored_spec.bend as PDashStoredSpec
 def gt.of(m: Maybe<&2, List<&2, Nat>>, e: Bool, +f: Da.Disk, +b: Bool, hm: {Dash.sp_has(m) == True{} : Bool}) -> {Da.gate.shown(Dash.sp_shown.of(m, e), f, b) == Da.check(Da.stored(f), b) : Da.Pass}:
   match m:
     case None{}:
-      LA.dashboard_auth.pa.absurdF({Da.gate.shown(Dash.sp_shown.of(None{}, e), f, b) == Da.check(Da.stored(f), b) : Da.Pass}, hm)
+      Logic.absurd({Da.gate.shown(Dash.sp_shown.of(None{}, e), f, b) == Da.check(Da.stored(f), b) : Da.Pass}, hm)
     case Some{bs}:
       {==}
 

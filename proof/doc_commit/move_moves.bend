@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW move_moves
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit.bend as DocCommit
 import ./base.bend as LA
@@ -10,9 +11,9 @@ def pc.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LA.documents.pc.absurd({0n == 1n+q : Nat}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({0n == 1n+q : Nat}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+p 0n:
-      LA.documents.pc.absurd({1n+p == 0n : Nat}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({1n+p == 0n : Nat}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+p 1n+q:
       %pc.eq_true(p, q, h) : {1n+p == 1n+_ : Nat}
       {==}
@@ -27,14 +28,14 @@ def documents.pc.eq_refl(+a: Nat) -> {Nat.is_eq(a, a) == True{} : Bool}:
 def pc.or_false_l(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      LA.documents.pc.absurd({True{} == False{} : Bool}, h)
+      Logic.absurd_true({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
 def documents.pc.or_false_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      LA.documents.pc.absurd({b == False{} : Bool}, h)
+      Logic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 

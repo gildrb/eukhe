@@ -23,18 +23,6 @@ import ../base/wire.bend as LWire
 # Logic
 # -----
 
-def ptg.BT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# True is not False
-def ptg.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : ptg.BT(_, G)
-  Unit{}
-
 # Reply
 # -----
 

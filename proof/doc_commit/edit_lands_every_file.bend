@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW edit_lands_every_file
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit.bend as DocCommit
 import ./base.bend as LA
@@ -14,7 +15,7 @@ def pc.lands_put(x: Cm.Fault, k: Cm.Op, -rest: List<&2, Cm.Doc>, +n: Nat, ok: {B
       %ih(ok) : {n <> Cm.landed.go(rest, 1n+n) == n <> _ : List<&2, Nat>}
       {==}
     case Cm.Publish{}:
-      LA.documents.pc.absurd({Cm.landed.put(n, Cm.landed.go(rest, 1n+n), Cm.Failed{}) == n <> Cm.ids(rest, 1n+n) : List<&2, Nat>}, ok)
+      Logic.absurd_true({Cm.landed.put(n, Cm.landed.go(rest, 1n+n), Cm.Failed{}) == n <> Cm.ids(rest, 1n+n) : List<&2, Nat>}, ok)
     case Cm.Remove{}:
       match k:
         case Cm.Update{}:

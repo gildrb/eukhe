@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW edit_keeps_untouched_bytes
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines
 import ./base.bend as LA
@@ -20,7 +21,7 @@ def pdl.le_add(s: Nat, +k: Nat, n: Nat, h: {Nat.is_le(Nat.add(s, k), n) == True{
     case 0n 1n+m:
       {==}
     case 1n+p 0n:
-      LA.pdl.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({Nat.is_le(1n+p, 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+p 1n+m:
       pdl.le_add(p, k, m, h)
 
@@ -145,7 +146,7 @@ def pdl.drop_pieces(ls: Dl.Lines, j: Nat, h: {Nat.is_le(j, pdl.count(ls)) == Tru
         case 0n:
           {==}
         case 1n+m:
-          LA.pdl.absurd({Dl.pieces(pdl.drop(Dl.Last{t}, 1n+m)) == List.drop(&2, Dl.Piece, Dl.pieces(Dl.Last{t}), 1n+m) : List<&2, Dl.Piece>}, Equal.sym(Bool, False{}, True{}, h))
+          Logic.absurd_true({Dl.pieces(pdl.drop(Dl.Last{t}, 1n+m)) == List.drop(&2, Dl.Piece, Dl.pieces(Dl.Last{t}), 1n+m) : List<&2, Dl.Piece>}, Equal.sym(Bool, False{}, True{}, h))
 
 # the first s pieces persist as the bytes of the first s lines, with any
 # carry
@@ -163,7 +164,7 @@ def pdl.take_head(ls: Dl.Lines, s: Nat, +c: Dl.End, +z: List<&2, Dl.B>, h: {Nat.
         case 0n:
           {==}
         case 1n+m:
-          LA.pdl.absurd({pdl.head(Dl.Last{t}, 1n+m, z) == pdl.pre(List.take(&2, Dl.Piece, Dl.pieces(Dl.Last{t}), 1n+m), c, z) : List<&2, Dl.B>}, Equal.sym(Bool, False{}, True{}, h))
+          Logic.absurd_true({pdl.head(Dl.Last{t}, 1n+m, z) == pdl.pre(List.take(&2, Dl.Piece, Dl.pieces(Dl.Last{t}), 1n+m), c, z) : List<&2, Dl.B>}, Equal.sym(Bool, False{}, True{}, h))
 
 def pdl.head0(ls: Dl.Lines, +z: List<&2, Dl.B>) -> {z == pdl.head(ls, 0n, z) : List<&2, Dl.B>}:
   match ls:

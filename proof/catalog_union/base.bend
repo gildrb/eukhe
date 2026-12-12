@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area catalog_union share
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 
@@ -23,25 +24,14 @@ import ../../laws/catalog_union.bend as CatalogUnion
 # Logic
 # -----
 
-def pcu.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def pcu.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : pcu.BD(_, A, Unit)
-  Unit{}
-
 def pcu.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      pcu.absurdF({0n == 1n+q : Nat}, h)
+      Logic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      pcu.absurdF({1n+p == 0n : Nat}, h)
+      Logic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, x => 1n+x, p, q, pcu.eq_true(p, q, h))
 
@@ -238,14 +228,14 @@ def pcu.or_false_l(x: Bool, y: Bool, h: {Bool.or(x, y) == False{} : Bool}) -> {x
     case False{}:
       {==}
     case True{}:
-      pcu.absurdF({True{} == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
+      Logic.absurd({True{} == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
 
 def pcu.or_false_r(x: Bool, y: Bool, h: {Bool.or(x, y) == False{} : Bool}) -> {y == False{} : Bool}:
   match x:
     case False{}:
       h
     case True{}:
-      pcu.absurdF({y == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
+      Logic.absurd({y == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
 
 def pcu.take_zero(xs: List<&2, CU.Ent>) -> {List.take(&2, CU.Ent, xs, 0n) == Nil{} : List<&2, CU.Ent>}:
   match xs:

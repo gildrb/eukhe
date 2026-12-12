@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW grep_line_is_read_line
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines
 import ./base.bend as LA
@@ -32,7 +33,7 @@ def pdl.split_ne(bs: List<&2, Dl.B>) -> {List.is_empty(&2, List<&2, Dl.B>, Dl.sp
 def pdl.lines_x(+x: List<&2, Dl.B>, ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl.B>, ps) == False{} : Bool}) -> {Dl.stripR(x) <> Dl.lines(ps) == Dl.lines(x <> ps) : List<&2, List<&2, Dl.B>>}:
   match ps:
     case Nil{}:
-      LA.pdl.absurd({Dl.stripR(x) <> Dl.lines(Nil{}) == Dl.lines(x <> Nil{}) : List<&2, List<&2, Dl.B>>}, h)
+      Logic.absurd_true({Dl.stripR(x) <> Dl.lines(Nil{}) == Dl.lines(x <> Nil{}) : List<&2, List<&2, Dl.B>>}, h)
     case q <> m:
       {==}
 
@@ -128,7 +129,7 @@ def pdl.lr_step(y: Dl.B, ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, Lis
     case Dl.A{}:
       match ps:
         case Nil{}:
-          LA.pdl.absurd({Dl.step(Dl.A{}, Dl.lastrow(Nil{})) == Dl.lastrow(Dl.step(Dl.A{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
+          Logic.absurd_true({Dl.step(Dl.A{}, Dl.lastrow(Nil{})) == Dl.lastrow(Dl.step(Dl.A{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
         case q <> m:
           match q:
             case Nil{}:
@@ -146,7 +147,7 @@ def pdl.lr_step(y: Dl.B, ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, Lis
     case Dl.R{}:
       match ps:
         case Nil{}:
-          LA.pdl.absurd({Dl.step(Dl.R{}, Dl.lastrow(Nil{})) == Dl.lastrow(Dl.step(Dl.R{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
+          Logic.absurd_true({Dl.step(Dl.R{}, Dl.lastrow(Nil{})) == Dl.lastrow(Dl.step(Dl.R{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
         case q <> m:
           match q:
             case Nil{}:
@@ -164,7 +165,7 @@ def pdl.lr_step(y: Dl.B, ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, Lis
     case Dl.N{}:
       match ps:
         case Nil{}:
-          LA.pdl.absurd({Dl.step(Dl.N{}, Dl.lastrow(Nil{})) == Dl.lastrow(Dl.step(Dl.N{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
+          Logic.absurd_true({Dl.step(Dl.N{}, Dl.lastrow(Nil{})) == Dl.lastrow(Dl.step(Dl.N{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
         case q <> m:
           {==}
 
@@ -200,27 +201,27 @@ def pdl.two_step(c: Dl.B, ps: List<&2, List<&2, Dl.B>>, h: {pdl.two(ps) == True{
     case Dl.A{}:
       match ps:
         case Nil{}:
-          LA.pdl.absurd({pdl.two(Dl.step(Dl.A{}, Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+          Logic.absurd_true({pdl.two(Dl.step(Dl.A{}, Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
         case p <> m:
           match m:
             case Nil{}:
-              LA.pdl.absurd({pdl.two(Dl.step(Dl.A{}, p <> Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+              Logic.absurd_true({pdl.two(Dl.step(Dl.A{}, p <> Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
             case q <> r:
               {==}
     case Dl.R{}:
       match ps:
         case Nil{}:
-          LA.pdl.absurd({pdl.two(Dl.step(Dl.R{}, Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+          Logic.absurd_true({pdl.two(Dl.step(Dl.R{}, Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
         case p <> m:
           match m:
             case Nil{}:
-              LA.pdl.absurd({pdl.two(Dl.step(Dl.R{}, p <> Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+              Logic.absurd_true({pdl.two(Dl.step(Dl.R{}, p <> Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
             case q <> r:
               {==}
     case Dl.N{}:
       match ps:
         case Nil{}:
-          LA.pdl.absurd({pdl.two(Dl.step(Dl.N{}, Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+          Logic.absurd_true({pdl.two(Dl.step(Dl.N{}, Nil{})) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
         case p <> m:
           {==}
 
@@ -230,9 +231,9 @@ def pdl.ends_two(more: List<&2, Dl.B>, c: Dl.B, h: {Dl.endsN.go(more, c) == True
     case Nil{}:
       match c:
         case Dl.A{}:
-          LA.pdl.absurd({pdl.two(Dl.splitN([Dl.A{}])) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+          Logic.absurd_true({pdl.two(Dl.splitN([Dl.A{}])) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
         case Dl.R{}:
-          LA.pdl.absurd({pdl.two(Dl.splitN([Dl.R{}])) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+          Logic.absurd_true({pdl.two(Dl.splitN([Dl.R{}])) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
         case Dl.N{}:
           {==}
     case +d <> +m:
@@ -247,11 +248,11 @@ def pdl.fin_step(y: Dl.B, e: Bool, ps: List<&2, List<&2, Dl.B>>, h: {List.is_emp
         case True{}:
           match ps:
             case Nil{}:
-              LA.pdl.absurd({Dl.step(Dl.A{}, Dl.fin(True{}, Nil{})) == Dl.fin(True{}, Dl.step(Dl.A{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
+              Logic.absurd_true({Dl.step(Dl.A{}, Dl.fin(True{}, Nil{})) == Dl.fin(True{}, Dl.step(Dl.A{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
             case q <> m:
               match m:
                 case Nil{}:
-                  LA.pdl.absurd({Dl.step(Dl.A{}, Dl.fin(True{}, q <> Nil{})) == Dl.fin(True{}, Dl.step(Dl.A{}, q <> Nil{})) : List<&2, List<&2, Dl.B>>}, Equal.sym(Bool, False{}, True{}, tw({==})))
+                  Logic.absurd_true({Dl.step(Dl.A{}, Dl.fin(True{}, q <> Nil{})) == Dl.fin(True{}, Dl.step(Dl.A{}, q <> Nil{})) : List<&2, List<&2, Dl.B>>}, Equal.sym(Bool, False{}, True{}, tw({==})))
                 case q2 <> m2:
                   {==}
     case Dl.R{}:
@@ -261,11 +262,11 @@ def pdl.fin_step(y: Dl.B, e: Bool, ps: List<&2, List<&2, Dl.B>>, h: {List.is_emp
         case True{}:
           match ps:
             case Nil{}:
-              LA.pdl.absurd({Dl.step(Dl.R{}, Dl.fin(True{}, Nil{})) == Dl.fin(True{}, Dl.step(Dl.R{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
+              Logic.absurd_true({Dl.step(Dl.R{}, Dl.fin(True{}, Nil{})) == Dl.fin(True{}, Dl.step(Dl.R{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
             case q <> m:
               match m:
                 case Nil{}:
-                  LA.pdl.absurd({Dl.step(Dl.R{}, Dl.fin(True{}, q <> Nil{})) == Dl.fin(True{}, Dl.step(Dl.R{}, q <> Nil{})) : List<&2, List<&2, Dl.B>>}, Equal.sym(Bool, False{}, True{}, tw({==})))
+                  Logic.absurd_true({Dl.step(Dl.R{}, Dl.fin(True{}, q <> Nil{})) == Dl.fin(True{}, Dl.step(Dl.R{}, q <> Nil{})) : List<&2, List<&2, Dl.B>>}, Equal.sym(Bool, False{}, True{}, tw({==})))
                 case q2 <> m2:
                   {==}
     case Dl.N{}:
@@ -275,7 +276,7 @@ def pdl.fin_step(y: Dl.B, e: Bool, ps: List<&2, List<&2, Dl.B>>, h: {List.is_emp
         case True{}:
           match ps:
             case Nil{}:
-              LA.pdl.absurd({Dl.step(Dl.N{}, Dl.fin(True{}, Nil{})) == Dl.fin(True{}, Dl.step(Dl.N{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
+              Logic.absurd_true({Dl.step(Dl.N{}, Dl.fin(True{}, Nil{})) == Dl.fin(True{}, Dl.step(Dl.N{}, Nil{})) : List<&2, List<&2, Dl.B>>}, h)
             case q <> m:
               {==}
 
@@ -298,7 +299,7 @@ def pdl.read_rows(t: List<&2, Dl.B>, +y: Dl.B) -> {pdl.rows(t, y) == Dl.fin(Dl.e
 def pdl.rows_same(ys: List<&2, Dl.B>, h: {List.is_empty(&2, Dl.B, ys) == False{} : Bool}) -> {Dl.lastrow(Dl.splitN(ys)) == Dl.fin(Dl.endsN(ys), Dl.splitN(ys)) : List<&2, List<&2, Dl.B>>}:
   match ys:
     case Nil{}:
-      LA.pdl.absurd({Dl.lastrow(Dl.splitN(Nil{})) == Dl.fin(Dl.endsN(Nil{}), Dl.splitN(Nil{})) : List<&2, List<&2, Dl.B>>}, h)
+      Logic.absurd_true({Dl.lastrow(Dl.splitN(Nil{})) == Dl.fin(Dl.endsN(Nil{}), Dl.splitN(Nil{})) : List<&2, List<&2, Dl.B>>}, h)
     case +y <> +t:
       Equal.trans(List<&2, List<&2, Dl.B>>, Dl.lastrow(Dl.splitN(y <> t)), pdl.rows(t, y), Dl.fin(Dl.endsN(y <> t), Dl.splitN(y <> t)), Equal.sym(List<&2, List<&2, Dl.B>>, pdl.rows(t, y), Dl.lastrow(Dl.splitN(y <> t)), pdl.grep_rows(t, y)), pdl.read_rows(t, y))
 

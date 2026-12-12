@@ -5,6 +5,7 @@
 # holds none, a record this build cannot read has none.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
 import ../../laws/cron_file/pass.bend as CronFile
 import ../../laws/cron_file/entry.bend as CronFileEntry
@@ -40,7 +41,7 @@ def cfi.ok(+s: Cr.S) -> Bool:
 def cfi.lt_ne(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      LCfl.cfl.absurdF({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
@@ -53,7 +54,7 @@ def cfi.lt_up(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_
     case 0n b:
       {==}
     case 1n+p 0n:
-      LCfl.cfl.absurdF({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       cfi.lt_up(p, q, h)
 

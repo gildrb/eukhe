@@ -10,6 +10,7 @@
 # its start, index 0, which is x's.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color
 import ./base/word.bend as LCw
@@ -43,7 +44,7 @@ def cnf.nb_l(b: Bool, -rest: Bool, e: {cnf.nb(b, rest) == True{} : Bool}) -> {b 
 def cnf.nb_r(b: Bool, -rest: Bool, e: {cnf.nb(b, rest) == True{} : Bool}) -> {rest == True{} : Bool}:
   match b:
     case True{}:
-      LCw.cw.ft({rest == True{} : Bool}, e)
+      Logic.absurd({rest == True{} : Bool}, e)
     case False{}:
       e
 

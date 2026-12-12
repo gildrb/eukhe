@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area bound share
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
 import ../../bend/wire.bend as Wr
@@ -9,23 +10,6 @@ import ../../laws/wire.bend as Wire
 
 # Logic
 # -----
-
-def bnd.BD(b: Bool, A: Type, B: Type) -> Type:
-  match b:
-    case True{}:
-      A
-    case False{}:
-      B
-
-# True is not False: anything follows
-def bnd.tf(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : bnd.BD(_, Unit, A)
-  Unit{}
-
-# False is not True: anything follows
-def bnd.ft(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : bnd.BD(_, A, Unit)
-  Unit{}
 
 # a or False is False only when a is
 def bnd.or_f(a: Bool, e: {Bool.or(a, False{}) == False{} : Bool}) -> {a == False{} : Bool}:
@@ -100,9 +84,9 @@ def bnd.le_trans(a: Nat, b: Nat, c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool},
     case 0n b c:
       bnd.le0(c)
     case 1n++p 0n c:
-      bnd.ft({Nat.is_le(1n+p, c) == True{} : Bool}, ab)
+      Logic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, ab)
     case 1n++p 1n++q 0n:
-      bnd.ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, bc)
+      Logic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, bc)
     case 1n++p 1n++q 1n++r:
       bnd.le_trans(p, q, r, ab, bc)
 
@@ -129,7 +113,7 @@ def bnd.add_sub(a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.
     case 0n +b:
       bnd.sub_zero(b)
     case 1n++p 0n:
-      bnd.ft({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, h)
+      Logic.absurd({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, h)
     case 1n++p 1n++q:
       Equal.cong(Nat, Nat, x => 1n+x, Nat.add(p, Nat.sub(q, p)), q, bnd.add_sub(p, q, h))
 
@@ -140,7 +124,7 @@ def bnd.sub_add(a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.
       %Equal.sym(Nat, Nat.sub(b, 0n), b, bnd.sub_zero(b)) : {Nat.add(_, 0n) == b : Nat}
       bnd.add_zero(b)
     case 1n++p 0n:
-      bnd.ft({Nat.add(Nat.sub(0n, 1n+p), 1n+p) == 0n : Nat}, h)
+      Logic.absurd({Nat.add(Nat.sub(0n, 1n+p), 1n+p) == 0n : Nat}, h)
     case 1n++p 1n++q:
       %Equal.sym(Nat, Nat.add(Nat.sub(q, p), 1n+p), 1n+Nat.add(Nat.sub(q, p), p), bnd.add_succ(Nat.sub(q, p), p)) : {_ == 1n+q : Nat}
       Equal.cong(Nat, Nat, x => 1n+x, Nat.add(Nat.sub(q, p), p), q, bnd.sub_add(p, q, h))
@@ -152,7 +136,7 @@ def bnd.le_add_sub(x: Nat, +w: Nat, +b: Nat, hx: {Nat.is_le(x, b) == True{} : Bo
       %bnd.sub_zero(b) : {Nat.is_le(w, _) == True{} : Bool}
       hw
     case 1n++p 0n:
-      bnd.ft({Nat.is_le(Nat.add(1n+p, w), 0n) == True{} : Bool}, hx)
+      Logic.absurd({Nat.is_le(Nat.add(1n+p, w), 0n) == True{} : Bool}, hx)
     case 1n++p 1n++q:
       bnd.le_add_sub(p, w, q, hx, hw)
 
@@ -162,7 +146,7 @@ def bnd.le_add_l(x: Nat, +t: Nat, +b: Nat, h: {Nat.is_le(Nat.add(x, t), b) == Tr
     case 0n +b:
       bnd.le0(b)
     case 1n++p 0n:
-      bnd.ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n++p 1n++q:
       bnd.le_add_l(p, t, q, h)
 
@@ -172,7 +156,7 @@ def bnd.le_add_r(x: Nat, +t: Nat, +b: Nat, h: {Nat.is_le(Nat.add(x, t), b) == Tr
       %Equal.sym(Nat, Nat.sub(b, 0n), b, bnd.sub_zero(b)) : {Nat.is_le(t, _) == True{} : Bool}
       h
     case 1n++p 0n:
-      bnd.ft({Nat.is_le(t, Nat.sub(0n, 1n+p)) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(t, Nat.sub(0n, 1n+p)) == True{} : Bool}, h)
     case 1n++p 1n++q:
       bnd.le_add_r(p, t, q, h)
 
@@ -308,7 +292,7 @@ def bnd.nlt_le(a: Nat, x: Nat, e: {Nat.is_lt(a, x) == False{} : Bool}) -> {Nat.i
     case a 0n:
       bnd.le0(a)
     case 0n 1n+q:
-      bnd.tf({Nat.is_le(1n+q, 0n) == True{} : Bool}, e)
+      Logic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, e)
     case 1n+p 1n+q:
       bnd.nlt_le(p, q, e)
 
@@ -316,9 +300,9 @@ def bnd.nlt_le(a: Nat, x: Nat, e: {Nat.is_lt(a, x) == False{} : Bool}) -> {Nat.i
 def bnd.nle_le(a: Nat, x: Nat, e: {Nat.is_le(a, x) == False{} : Bool}) -> {Nat.is_le(x, a) == True{} : Bool}:
   match a x:
     case 0n 0n:
-      bnd.tf({Nat.is_le(0n, 0n) == True{} : Bool}, e)
+      Logic.absurd_true({Nat.is_le(0n, 0n) == True{} : Bool}, e)
     case 0n 1n+q:
-      bnd.tf({Nat.is_le(1n+q, 0n) == True{} : Bool}, e)
+      Logic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, e)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -330,7 +314,7 @@ def bnd.sub_succ(l: Nat, s: Nat, h: {Nat.is_le(s, l) == True{} : Bool}) -> {Nat.
     case 0n 0n:
       {==}
     case 0n 1n+t:
-      bnd.ft({Nat.sub(1n, 1n+t) == 1n+Nat.sub(0n, 1n+t) : Nat}, h)
+      Logic.absurd({Nat.sub(1n, 1n+t) == 1n+Nat.sub(0n, 1n+t) : Nat}, h)
     case 1n++p 0n:
       {==}
     case 1n++p 1n++t:
@@ -342,7 +326,7 @@ def bnd.sub_sub(a: Nat, m: Nat, h: {Nat.is_le(m, a) == True{} : Bool}) -> {Nat.s
     case 0n 0n:
       {==}
     case 0n 1n+t:
-      bnd.ft({Nat.sub(0n, Nat.sub(0n, 1n+t)) == 1n+t : Nat}, h)
+      Logic.absurd({Nat.sub(0n, Nat.sub(0n, 1n+t)) == 1n+t : Nat}, h)
     case 1n++l 0n:
       bnd.sub_self(1n+l)
     case 1n++l 1n++t:
@@ -525,9 +509,9 @@ def bnd.read(+xs: List<&2, Nat>, h: {Bound.bd_fits(xs) == True{} : Bool}) -> {Wr
 def bnd.bit_none(n: Nat, e: {Nat.is_le(n, 1n) == False{} : Bool}) -> {None{} == FBd.bit(n) : Maybe<&2, Bool>}:
   match n:
     case 0n:
-      bnd.tf({None{} == FBd.bit(0n) : Maybe<&2, Bool>}, e)
+      Logic.absurd_true({None{} == FBd.bit(0n) : Maybe<&2, Bool>}, e)
     case 1n:
-      bnd.tf({None{} == FBd.bit(1n) : Maybe<&2, Bool>}, e)
+      Logic.absurd_true({None{} == FBd.bit(1n) : Maybe<&2, Bool>}, e)
     case 2n+x:
       {==}
 

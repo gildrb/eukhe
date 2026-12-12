@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW union_fast
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
@@ -189,13 +190,13 @@ def pcu.lt_pred(q: Nat, g: Nat, h: {Nat.is_lt(1n+q, g) == True{} : Bool}) -> {Na
     case 0n:
       match g:
         case 0n:
-          LA.pcu.absurdF({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+          Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
         case 1n+g2:
           {==}
     case 1n+q2:
       match g:
         case 0n:
-          LA.pcu.absurdF({Nat.is_lt(1n+q2, 0n) == True{} : Bool}, h)
+          Logic.absurd({Nat.is_lt(1n+q2, 0n) == True{} : Bool}, h)
         case 1n+g2:
           pcu.lt_pred(q2, g2, h)
 
@@ -208,13 +209,13 @@ def pcu.lt_hf(m: Nat, f: Nat, h: {Nat.is_lt(m, f) == True{} : Bool}) -> {Nat.is_
         case 0n:
           match f:
             case 0n:
-              LA.pcu.absurdF({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+              Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
             case 1n+g:
               {==}
         case 1n++q:
           match f:
             case 0n:
-              LA.pcu.absurdF({Nat.is_lt(1n+pcu.hf(q), 0n) == True{} : Bool}, h)
+              Logic.absurd({Nat.is_lt(1n+pcu.hf(q), 0n) == True{} : Bool}, h)
             case 1n++g:
               pcu.lt_hf(q, g, pcu.lt_pred(q, g, h))
 
@@ -242,9 +243,9 @@ def pcu.put_look(fuel: Nat, t: CU.Tab, +k: Nat, +j: Nat, +ok: Bool, +oj: Bool, +
     case 0n:
       match k:
         case 0n:
-          LA.pcu.absurdF({CU.look(CU.put(0n, t, 0n, CU.key.z(0n), ok, e), j, CU.key.z(j), oj) == pcu.sel(Nat.is_eq(0n, j), CU.keep(CU.look(t, j, CU.key.z(j), oj), e), CU.look(t, j, CU.key.z(j), oj)) : Maybe<&2, CU.Ent>}, lt)
+          Logic.absurd({CU.look(CU.put(0n, t, 0n, CU.key.z(0n), ok, e), j, CU.key.z(j), oj) == pcu.sel(Nat.is_eq(0n, j), CU.keep(CU.look(t, j, CU.key.z(j), oj), e), CU.look(t, j, CU.key.z(j), oj)) : Maybe<&2, CU.Ent>}, lt)
         case 1n+m:
-          LA.pcu.absurdF({CU.look(CU.put(0n, t, 1n+m, CU.key.z(1n+m), ok, e), j, CU.key.z(j), oj) == pcu.sel(Nat.is_eq(1n+m, j), CU.keep(CU.look(t, j, CU.key.z(j), oj), e), CU.look(t, j, CU.key.z(j), oj)) : Maybe<&2, CU.Ent>}, lt)
+          Logic.absurd({CU.look(CU.put(0n, t, 1n+m, CU.key.z(1n+m), ok, e), j, CU.key.z(j), oj) == pcu.sel(Nat.is_eq(1n+m, j), CU.keep(CU.look(t, j, CU.key.z(j), oj), e), CU.look(t, j, CU.key.z(j), oj)) : Maybe<&2, CU.Ent>}, lt)
     case 1n++f:
       match t:
         case CU.TNil{}:

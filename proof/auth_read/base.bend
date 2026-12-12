@@ -6,6 +6,7 @@
 # entry answers is its one error form (ar.refuse).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F
 import ../../bend/ffi_auth_read.bend as FR
 import ../../bend/wire.bend as Wr
@@ -20,18 +21,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 
 # Logic
 # -----
-
-def ar.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# True is not False
-def ar.absurd(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : ar.BD(_, Unit, G)
-  Unit{}
 
 # both halves hold
 def ar.and(+a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
@@ -322,9 +311,9 @@ def ar.top(-s: String, d: Wr.Dec<F.Query>, rp: ar.RP(s, d), ok: {LawsBase.wire_o
         case SNil{}:
           ar.top_q(s, q, rp)
         case SCon{y, z}:
-          ar.absurd(ar.T(s), ok)
+          Logic.absurd_true(ar.T(s), ok)
     case Wr.Bad{}:
-      ar.absurd(ar.T(s), ok)
+      Logic.absurd_true(ar.T(s), ok)
 
 # an answer that opens with 'E' is the one error form
 def ar.refuse(d: Wr.Dec<F.Query>, bad: {LawsBase.wire_opens_err(FR.ffi.go(d)) == True{} : Bool}) -> {FR.ffi.go(d) == Wr.err("auth_read: malformed request") : String}:
@@ -332,7 +321,7 @@ def ar.refuse(d: Wr.Dec<F.Query>, bad: {LawsBase.wire_opens_err(FR.ffi.go(d)) ==
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          ar.absurd({FR.put_verdict(F.judge(q)) == Wr.err("auth_read: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FR.put_verdict(F.judge(q))), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FR.put_verdict(F.judge(q))), True{}, bad), ar.verdict_ok(F.judge(q))))
+          Logic.absurd_true({FR.put_verdict(F.judge(q)) == Wr.err("auth_read: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FR.put_verdict(F.judge(q))), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FR.put_verdict(F.judge(q))), True{}, bad), ar.verdict_ok(F.judge(q))))
         case SCon{y, z}:
           {==}
     case Wr.Bad{}:

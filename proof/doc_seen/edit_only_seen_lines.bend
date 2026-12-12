@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW edit_only_seen_lines
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen
 import ./base.bend as LA
@@ -31,7 +32,7 @@ def pv.applied_nil(+seen: List<&2, Ds.Iv>, u: List<&2, Nat>, w: Bool, h: {Ds.Ste
     case Nil{}:
       {==}
     case x <> rest:
-      LA.documents.pv.absurd({x <> rest == Nil{} : List<&2, Nat>}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({x <> rest == Nil{} : List<&2, Nat>}, Equal.sym(Bool, False{}, True{}, h))
 
 def pv.lines_nil(us: List<&2, Ds.At>, h: {Ds.lines(us) == Nil{} : List<&2, Nat>}) -> {us == Nil{} : List<&2, Ds.At>}:
   match us:

@@ -4,6 +4,7 @@
 # sweep's indices around one entry and the prefix tests
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/doc_commit.bend as Cm
 import ../../../laws/base.bend as LawsBase
 import ../../../laws/doc_commit.bend as DocCommit
@@ -49,7 +50,7 @@ def dcq.ne_refl(+c: Char, +d: Char, de: {d == c : Char}, eb: {Char.is_eq(c, d) =
 def dcq.sym_f(+c: Char, +d: Char, eb: {Char.is_eq(c, d) == False{} : Bool}, b: Bool, e2: {Char.is_eq(d, c) == b : Bool}) -> {Char.is_eq(d, c) == False{} : Bool}:
   match b:
     case True{}:
-      LA.dcw.tf({Char.is_eq(d, c) == False{} : Bool}, Equal.trans(Bool, True{}, Char.is_eq(c, c), False{}, Equal.sym(Bool, Char.is_eq(c, c), True{}, LStg.stg.char_refl(c)), dcq.ne_refl(c, d, LStg.stg.char_sound(d, c, e2), eb)))
+      Logic.absurd_true({Char.is_eq(d, c) == False{} : Bool}, Equal.trans(Bool, True{}, Char.is_eq(c, c), False{}, Equal.sym(Bool, Char.is_eq(c, c), True{}, LStg.stg.char_refl(c)), dcq.ne_refl(c, d, LStg.stg.char_sound(d, c, e2), eb)))
     case False{}:
       e2
 
@@ -149,14 +150,14 @@ def dcq.isf(b: Bool, -fs: List<&2, Cm.Fate>) -> {DocCommitChoices.is_failure(Cm.
 def dcq.notes_go(b: Bool, +fs: List<&2, Cm.Fate>, ok: {DocCommitChoices.is_failure(Cm.answer.go(b, fs)) == False{} : Bool}) -> {DocCommitChoices.notes_of(Cm.answer.go(b, fs)) == Cm.reports(fs, Cm.first.failed(fs, 0n)) : List<&2, Cm.Note>}:
   match b:
     case True{}:
-      LA.dcw.tf({DocCommitChoices.notes_of(Cm.answer.go(True{}, fs)) == Cm.reports(fs, Cm.first.failed(fs, 0n)) : List<&2, Cm.Note>}, ok)
+      Logic.absurd_true({DocCommitChoices.notes_of(Cm.answer.go(True{}, fs)) == Cm.reports(fs, Cm.first.failed(fs, 0n)) : List<&2, Cm.Note>}, ok)
     case False{}:
       {==}
 
 def dcq.partial_go(b: Bool, +fs: List<&2, Cm.Fate>, ok: {DocCommitChoices.is_failure(Cm.answer.go(b, fs)) == False{} : Bool}) -> {DocCommitChoices.partial_of(Cm.answer.go(b, fs)) == Cm.unwritten(fs) : Bool}:
   match b:
     case True{}:
-      LA.dcw.tf({DocCommitChoices.partial_of(Cm.answer.go(True{}, fs)) == Cm.unwritten(fs) : Bool}, ok)
+      Logic.absurd_true({DocCommitChoices.partial_of(Cm.answer.go(True{}, fs)) == Cm.unwritten(fs) : Bool}, ok)
     case False{}:
       {==}
 
@@ -399,7 +400,7 @@ def dcq.pf_step(b: Bool, -x: Bool, -ts: Bool, ne: {Bool.and(b, ts) == False{} : 
 def dcq.pf(h: String, g: String, +rest: String, hd: {DocCommitChoices.dashless(h) == True{} : Bool}, gd: {DocCommitChoices.dashless(g) == True{} : Bool}, ne: {LawsBase.text_same(h, g) == False{} : Bool}) -> {Cm.starts(String.append(h, "-"), String.append(String.append(g, "-"), rest)) == False{} : Bool}:
   match h g:
     case SNil{} SNil{}:
-      LA.dcw.tf({Cm.starts(String.append(SNil{}, "-"), String.append(String.append(SNil{}, "-"), rest)) == False{} : Bool}, ne)
+      Logic.absurd_true({Cm.starts(String.append(SNil{}, "-"), String.append(String.append(SNil{}, "-"), rest)) == False{} : Bool}, ne)
     case SNil{} SCon{+d, +gt}:
       %Equal.sym(Bool, Char.is_eq('-', d), False{}, Equal.trans(Bool, Char.is_eq('-', d), Char.is_eq(d, '-'), False{}, dcq.char_sym(d, '-'), dcq.dash_head(d, gt, gd))) : {Bool.and(_, True{}) == False{} : Bool}
       {==}

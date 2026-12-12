@@ -9,6 +9,7 @@
 # read whole with nothing left: that input is the spelled request (dx.top).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa
 import ../../bend/wire.bend as Wr
@@ -283,9 +284,9 @@ def dx.top(-s: String, d: Wr.Dec<FDa.Req>, rp: dx.RP(s, d), ok: {LawsBase.wire_o
         case SNil{}:
           (q, rp)
         case SCon{x, y}:
-          LA.dashboard_auth.pa.absurdT(Sigma<&1, &1, FDa.Req, r2 => {s == Dash.sp_w_req(r2, "") : String} & {Dash.sp_fit_req(r2) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, FDa.Req, r2 => {s == Dash.sp_w_req(r2, "") : String} & {Dash.sp_fit_req(r2) == True{} : Bool}>, ok)
     case Wr.Bad{}:
-      LA.dashboard_auth.pa.absurdT(Sigma<&1, &1, FDa.Req, r2 => {s == Dash.sp_w_req(r2, "") : String} & {Dash.sp_fit_req(r2) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, FDa.Req, r2 => {s == Dash.sp_w_req(r2, "") : String} & {Dash.sp_fit_req(r2) == True{} : Bool}>, ok)
 
 def Dash.dash_entry_exact(s, ok):
   dx.top(s, FDa.get_req(s), dx.req(s), ok)

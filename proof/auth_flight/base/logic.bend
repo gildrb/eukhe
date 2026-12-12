@@ -2,6 +2,7 @@
 # desk: Bool, Nat and String facts (String.eq is equality).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
 import ../../../laws/auth_flight/entry.bend as S
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
@@ -23,7 +24,7 @@ def ad.and_r(+a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case True{}:
       h
     case False{}:
-      LAE.ae.ft({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def ad.and_tt(+a: Bool, +b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -56,9 +57,9 @@ def ad.eq_true(+a: Nat, +b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a ==
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LAE.ae.ft({0n == 1n+q : Nat}, h)
+      Logic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      LAE.ae.ft({1n+p == 0n : Nat}, h)
+      Logic.absurd({1n+p == 0n : Nat}, h)
     case 1n++p 1n++q:
       Equal.cong(Nat, Nat, x => 1n+x, p, q, ad.eq_true(p, q, h))
 
@@ -74,7 +75,7 @@ def ad.lt_succ(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is
     case 0n _:
       {==}
     case 1n+p 0n:
-      LAE.ae.ft({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       ad.lt_succ(p, q, h)
 
@@ -89,7 +90,7 @@ def ad.lt_self(n: Nat) -> {Nat.is_lt(n, 1n+n) == True{} : Bool}:
 def ad.lt_ne(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      LAE.ae.ft({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
@@ -111,9 +112,9 @@ def ad.le_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, 
     case 0n _ 1n+r:
       {==}
     case 1n+p 0n _:
-      LAE.ae.ft({Nat.is_le(1n+p, c) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, h1)
     case 1n+p 1n+q 0n:
-      LAE.ae.ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h2)
     case 1n+p 1n+q 1n+r:
       ad.le_trans(p, q, r, h1, h2)
 
@@ -189,7 +190,7 @@ def ad.cmp_fin(+x: U32, +y: U32, t1: String, t2: String, c: Cmp, ec: {U32.cmp(x,
   e: {String.order.go(t1, t2, c) == EQ{} : Cmp}) -> {SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}:
   match c:
     case LT{}:
-      LAE.ae.ft({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, Equal.trans(Cmp, LT{}, String.order.go(t1, t2, LT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, LT{}), LT{}, ad.go_lt(t1, t2)), e)))
+      Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, Equal.trans(Cmp, LT{}, String.order.go(t1, t2, LT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, LT{}), LT{}, ad.go_lt(t1, t2)), e)))
     case EQ{}:
       +ex = PWireBoolExact.wr_cmp_eq(x, y)(ec)
       +et = rec(e)
@@ -197,27 +198,27 @@ def ad.cmp_fin(+x: U32, +y: U32, t1: String, t2: String, c: Cmp, ec: {U32.cmp(x,
       %et : {SCon{Chr{x}, t1} == SCon{Chr{x}, _} : String}
       {==}
     case GT{}:
-      LAE.ae.ft({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, Equal.trans(Cmp, GT{}, String.order.go(t1, t2, GT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, GT{}), GT{}, ad.go_gt(t1, t2)), e)))
+      Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, Equal.trans(Cmp, GT{}, String.order.go(t1, t2, GT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, GT{}), GT{}, ad.go_gt(t1, t2)), e)))
 
 def ad.str_go_eq(+a: String, +b: String) -> {String.order.go(a, b, EQ{}) == EQ{} : Cmp} -> {a == b : String}:
   match a b:
     case SNil{} SNil{}:
       e => {==}
     case SNil{} SCon{h, t}:
-      e => LAE.ae.ft({SNil{} == SCon{h, t} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, e))
+      e => Logic.absurd({SNil{} == SCon{h, t} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, e))
     case SCon{h, t} SNil{}:
-      e => LAE.ae.ft({SCon{h, t} == SNil{} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, e))
+      e => Logic.absurd({SCon{h, t} == SNil{} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, e))
     case SCon{Chr{+x}, +t1} SCon{Chr{+y}, +t2}:
       e => ad.cmp_fin(x, y, t1, t2, U32.cmp(x, y), {==}, ad.str_go_eq(t1, t2), e)
 
 def ad.str_fin(+a: String, +b: String, c: Cmp, ec: {String.order(a, b) == c : Cmp}, e: {Cmp.is_eq(c) == True{} : Bool}) -> {a == b : String}:
   match c:
     case LT{}:
-      LAE.ae.ft({a == b : String}, e)
+      Logic.absurd({a == b : String}, e)
     case EQ{}:
       ad.str_go_eq(a, b)(ec)
     case GT{}:
-      LAE.ae.ft({a == b : String}, e)
+      Logic.absurd({a == b : String}, e)
 
 # String.eq is equality
 def ad.str_sound(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
@@ -262,7 +263,7 @@ def ad.str_sym_fin(+a: String, +b: String, v: Bool, +ev: {String.eq(a, b) == v :
     case True{}:
       +eab = ad.str_sound(a, b, ev)
       +x = Equal.trans(Bool, String.eq(b, b), String.eq(b, a), False{}, Equal.cong(String, Bool, s => String.eq(b, s), b, a, Equal.sym(String, a, b, eab)), h)
-      LAE.ae.tf({String.eq(a, b) == False{} : Bool}, Equal.trans(Bool, True{}, String.eq(b, b), False{}, Equal.sym(Bool, String.eq(b, b), True{}, ad.str_refl(b)), x))
+      Logic.absurd_true({String.eq(a, b) == False{} : Bool}, Equal.trans(Bool, True{}, String.eq(b, b), False{}, Equal.sym(Bool, String.eq(b, b), True{}, ad.str_refl(b)), x))
     case False{}:
       ev
 

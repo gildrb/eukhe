@@ -8,6 +8,7 @@
 # recurses gets the recursion as a function.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/child_env.bend as Env
 import ../../../laws/child_env.bend as ChildEnv
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
@@ -26,7 +27,7 @@ def pcn.or_r(a: Bool, -b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == Tr
 def pcn.or_l_false(a: Bool, -b: Bool, ea: {a == False{} : Bool}, h: {Bool.or(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
-      LA.pce.absurd({b == True{} : Bool}, ea)
+      Logic.absurd_true({b == True{} : Bool}, ea)
     case False{}:
       h
 
@@ -133,7 +134,7 @@ def pcn.cmp_fin(+x: U32, +y: U32, t1: String, t2: String, c: Cmp, ec: {U32.cmp(x
   e: {String.order.go(t1, t2, c) == EQ{} : Cmp}) -> {SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}:
   match c:
     case LT{}:
-      LA.pce.absurdF({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, Equal.trans(Cmp, LT{}, String.order.go(t1, t2, LT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, LT{}), LT{}, pcn.go_lt(t1, t2)), e)))
+      Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, Equal.trans(Cmp, LT{}, String.order.go(t1, t2, LT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, LT{}), LT{}, pcn.go_lt(t1, t2)), e)))
     case EQ{}:
       +ex = PWireBoolExact.wr_cmp_eq(x, y)(ec)
       +et = rec(e)
@@ -141,27 +142,27 @@ def pcn.cmp_fin(+x: U32, +y: U32, t1: String, t2: String, c: Cmp, ec: {U32.cmp(x
       %et : {SCon{Chr{x}, t1} == SCon{Chr{x}, _} : String}
       {==}
     case GT{}:
-      LA.pce.absurdF({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, Equal.trans(Cmp, GT{}, String.order.go(t1, t2, GT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, GT{}), GT{}, pcn.go_gt(t1, t2)), e)))
+      Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, Equal.trans(Cmp, GT{}, String.order.go(t1, t2, GT{}), EQ{}, Equal.sym(Cmp, String.order.go(t1, t2, GT{}), GT{}, pcn.go_gt(t1, t2)), e)))
 
 def pcn.str_go_eq(+a: String, +b: String) -> {String.order.go(a, b, EQ{}) == EQ{} : Cmp} -> {a == b : String}:
   match a b:
     case SNil{} SNil{}:
       e => {==}
     case SNil{} SCon{h, t}:
-      e => LA.pce.absurdF({SNil{} == SCon{h, t} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, e))
+      e => Logic.absurd({SNil{} == SCon{h, t} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), LT{}, EQ{}, e))
     case SCon{h, t} SNil{}:
-      e => LA.pce.absurdF({SCon{h, t} == SNil{} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, e))
+      e => Logic.absurd({SCon{h, t} == SNil{} : String}, Equal.cong(Cmp, Bool, k => Cmp.is_eq(k), GT{}, EQ{}, e))
     case SCon{Chr{+x}, +t1} SCon{Chr{+y}, +t2}:
       e => pcn.cmp_fin(x, y, t1, t2, U32.cmp(x, y), {==}, pcn.str_go_eq(t1, t2), e)
 
 def pcn.str_fin(+a: String, +b: String, c: Cmp, ec: {String.order(a, b) == c : Cmp}, e: {Cmp.is_eq(c) == True{} : Bool}) -> {a == b : String}:
   match c:
     case LT{}:
-      LA.pce.absurdF({a == b : String}, e)
+      Logic.absurd({a == b : String}, e)
     case EQ{}:
       pcn.str_go_eq(a, b)(ec)
     case GT{}:
-      LA.pce.absurdF({a == b : String}, e)
+      Logic.absurd({a == b : String}, e)
 
 # String.eq is equality
 def pcn.str_sound(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
@@ -206,7 +207,7 @@ def pcn.listed_only_step(b: Bool, +r: String, +rest: List<&2, String>, +u: Strin
 def pcn.listed_only(ns: List<&2, String>, +u: String, h: {Env.listed(ns, u) == True{} : Bool}) -> pcn.Split(ns, u):
   match ns:
     case Nil{}:
-      LA.pce.absurdF(pcn.Split(Nil{}, u), h)
+      Logic.absurd(pcn.Split(Nil{}, u), h)
     case +r <> +rest:
       pcn.listed_only_step(String.eq(r, u), r, rest, u, {==}, h, x => pcn.listed_only(rest, u, x))
 
@@ -316,7 +317,7 @@ def pcn.matched_sound_step(b: Bool, +q: String, +rest: List<&2, String>, +u: Str
 def pcn.matched_sound(ps: List<&2, String>, +u: String, h: {Env.matched(ps, u) == True{} : Bool}) -> pcn.Hit(ps, u):
   match ps:
     case Nil{}:
-      LA.pce.absurdF(pcn.Hit(Nil{}, u), h)
+      Logic.absurd(pcn.Hit(Nil{}, u), h)
     case +q <> +rest:
       pcn.matched_sound_step(String.contains(u, q), q, rest, u, {==}, h, x => pcn.matched_sound(rest, u, x))
 
@@ -337,7 +338,7 @@ def pcn.sw_sound_step(b: Bool, +y: Char, +yt: String, +x: Char, +xt: String, eb:
     case True{}:
       pcn.starts_cons(x, y, yt, xt, pcn.char_sound(x, y, eb), ih(h))
     case False{}:
-      LA.pce.absurdF(pcn.Starts(SCon{y, yt}, SCon{x, xt}), h)
+      Logic.absurd(pcn.Starts(SCon{y, yt}, SCon{x, xt}), h)
 
 # a text that starts with p is p, then a text
 def pcn.sw_sound(p: String, +s: String, h: {String.starts_with.go(p, s) == True{} : Bool}) -> pcn.Starts(p, s):
@@ -347,7 +348,7 @@ def pcn.sw_sound(p: String, +s: String, h: {String.starts_with.go(p, s) == True{
     case SCon{+y, +yt}:
       match s:
         case SNil{}:
-          LA.pce.absurdF(pcn.Starts(SCon{y, yt}, SNil{}), h)
+          Logic.absurd(pcn.Starts(SCon{y, yt}, SNil{}), h)
         case SCon{+x, +xt}:
           pcn.sw_sound_step(Char.is_eq(x, y), y, yt, x, xt, {==}, h, z => pcn.sw_sound(yt, xt, z))
 
@@ -378,7 +379,7 @@ def pcn.contains_sound(s: String, +p: String, h: {String.contains(s, p) == True{
         case SNil{}:
           (SNil{}, (SNil{}, {==}))
         case SCon{y, yt}:
-          LA.pce.absurdF(pcn.Mid(SCon{y, yt}, SNil{}), h)
+          Logic.absurd(pcn.Mid(SCon{y, yt}, SNil{}), h)
     case SCon{+x, +t}:
       pcn.contains_sound_step(String.starts_with(SCon{x, t}, p), x, t, p, {==}, h, z => pcn.contains_sound(t, p, z))
 

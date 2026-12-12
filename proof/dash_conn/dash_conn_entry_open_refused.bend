@@ -4,6 +4,7 @@
 # (computes); the empty input contradicts the premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_dash.bend as FDa
 import ../../laws/dash_conn.bend as DashConn
 import ./base.bend as LA
@@ -11,7 +12,7 @@ import ./base.bend as LA
 def dcor.go(s: String, h: {String.is_empty(s) == False{} : Bool}) -> {FDa.open(s) == (FDa.Refused{}, SCon{'E', SCon{' ', "dash: the open takes no input"}}) : FDa.St & String}:
   match s:
     case SNil{}:
-      LA.dcn.absurdT({FDa.open(SNil{}) == (FDa.Refused{}, SCon{'E', SCon{' ', "dash: the open takes no input"}}) : FDa.St & String}, h)
+      Logic.absurd_true({FDa.open(SNil{}) == (FDa.Refused{}, SCon{'E', SCon{' ', "dash: the open takes no input"}}) : FDa.St & String}, h)
     case SCon{c, t}:
       {==}
 

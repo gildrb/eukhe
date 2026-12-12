@@ -3,6 +3,7 @@
 # leaves it unset (a switch takes the new model), and a set is excluded.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
@@ -16,7 +17,7 @@ def us.go(acts: List<&2, Ef.Act>, mo: Maybe<&2, Ef.Mdl>, noset: {Effort.effort_n
         case Ef.Switch{m}:
           us.go(rest, Some{m}, noset)
         case Ef.SetLevel{l}:
-          LA.pe.absurdF({Ef.shown(Ef.run(rest, Ef.act(Ef.SetLevel{l}, Ef.Sess{mo, None{}}))) == Ef.Default{} : Ef.Shown}, noset)
+          Logic.absurd({Ef.shown(Ef.run(rest, Ef.act(Ef.SetLevel{l}, Ef.Sess{mo, None{}}))) == Ef.Default{} : Ef.Shown}, noset)
         case Ef.Step{d}:
           us.go(rest, mo, noset)
 

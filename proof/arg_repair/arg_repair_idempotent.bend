@@ -12,6 +12,7 @@
 # is not needed (arg_repair_idempotent_any).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
 import ../../laws/arg_repair.bend as ArgRepair
 import ./base.bend as AB
@@ -46,7 +47,7 @@ def id.is_rep(v: Ar.Verdict) -> Bool:
 
 # a refusal is no repair
 def id.no(-G: Type, -x: Ar.Refusal, -os: List<&2, Ar.Out>, -xs: List<&2, Ar.Record>, e: {Ar.Rejected{x} == Ar.Repaired{os, xs} : Ar.Verdict}) -> G:
-  AB.ab.absurd(G, Equal.cong(Ar.Verdict, Bool, w => id.is_rep(w), Ar.Rejected{x}, Ar.Repaired{os, xs}, e))
+  Logic.absurd(G, Equal.cong(Ar.Verdict, Bool, w => id.is_rep(w), Ar.Rejected{x}, Ar.Repaired{os, xs}, e))
 
 # Names taken
 # -----------
@@ -71,7 +72,7 @@ def id.fo_has(+c: String, ss: List<&2, Ar.Seen>, h: {Ar.first_of(c, ss) == None{
 def id.has_at(b: Bool, -k: String, -r: Maybe<&2, String>, -hh: Bool, h: {Bool.or(b, hh) == False{} : Bool}, ih: {hh == False{} : Bool} -> {r == None{} : Maybe<&2, String>}) -> {Ar.pick.at(b, k, r) == None{} : Maybe<&2, String>}:
   match b:
     case True{}:
-      AB.ab.absurd_tf({Ar.pick.at(True{}, k, r) == None{} : Maybe<&2, String>}, h)
+      Logic.absurd_true({Ar.pick.at(True{}, k, r) == None{} : Maybe<&2, String>}, h)
     case False{}:
       ih(h)
 
@@ -105,17 +106,17 @@ def id.ci(k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val, r: Maybe<&2, Ar.To>, er: {
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TNum{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TStr{y}:
               {==}
             case Ar.TOne{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TObj{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TArr{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KString{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
     case Ar.KBoolean{}:
       match r:
         case None{}:
@@ -125,15 +126,15 @@ def id.ci(k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val, r: Maybe<&2, Ar.To>, er: {
             case Ar.TBool{b}:
               {==}
             case Ar.TNum{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TStr{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TOne{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TObj{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TArr{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KBoolean{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
     case Ar.KInteger{}:
       match r:
         case None{}:
@@ -141,17 +142,17 @@ def id.ci(k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val, r: Maybe<&2, Ar.To>, er: {
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TNum{y}:
               {==}
             case Ar.TStr{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TOne{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TObj{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TArr{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KInteger{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
     case Ar.KNumber{}:
       match r:
         case None{}:
@@ -159,17 +160,17 @@ def id.ci(k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val, r: Maybe<&2, Ar.To>, er: {
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TNum{y}:
               {==}
             case Ar.TStr{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TOne{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TObj{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TArr{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KNumber{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
     case Ar.KObject{}:
       match r:
         case None{}:
@@ -177,17 +178,17 @@ def id.ci(k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val, r: Maybe<&2, Ar.To>, er: {
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TNum{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TStr{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TOne{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TObj{}:
               {==}
             case Ar.TArr{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KObject{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
     case Ar.KArray{}:
       match r:
         case None{}:
@@ -195,15 +196,15 @@ def id.ci(k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val, r: Maybe<&2, Ar.To>, er: {
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KArray{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KArray{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TNum{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KArray{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KArray{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TStr{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KArray{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KArray{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TOne{}:
               {==}
             case Ar.TObj{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KArray{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KArray{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TArr{}:
               {==}
     case Ar.KOther{}:
@@ -213,17 +214,17 @@ def id.ci(k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val, r: Maybe<&2, Ar.To>, er: {
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TBool{b}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TNum{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TNum{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TStr{y}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TStr{y}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TOne{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TOne{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TObj{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TObj{}})) == None{} : Maybe<&2, Ar.To>}, hok)
             case Ar.TArr{}:
-              AB.ab.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
+              Logic.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
 
 # a value as read reads as nothing more
 def id.cp(p: Maybe<&2, Ar.Prop>, +v: Ar.Val) -> {Ar.coerce(p, ArgRepair.ar_value(v, Ar.coerce(p, v))) == None{} : Maybe<&2, Ar.To>}:

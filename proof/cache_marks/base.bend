@@ -4,6 +4,7 @@
 # encoders are the spec's spellings
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cache_marks.bend as Cm
 import ../../bend/ffi_cache_marks.bend as FCm
 import ../../bend/wire.bend as Wr
@@ -13,30 +14,6 @@ import ../log/base.bend as LLog
 
 # Logic
 # -----
-
-def cmb.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def cmb.IfT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# a premise False == True proves anything
-def cmb.absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : cmb.IfF(_, G)
-  Unit{}
-
-# a premise True == False proves anything
-def cmb.absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : cmb.IfT(_, G)
-  Unit{}
 
 # Numbers
 # -------
@@ -69,7 +46,7 @@ def cmb.lt_up(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_
     case 0n _:
       {==}
     case 1n+p 0n:
-      cmb.absurd_ft({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       cmb.lt_up(p, q, h)
 
@@ -94,7 +71,7 @@ def cmb.ge_up(k: Nat, n: Nat, h: {Nat.is_lt(k, n) == False{} : Bool}) -> {Nat.is
     case _ 0n:
       {==}
     case 0n 1n+m:
-      cmb.absurd_tf({Nat.is_lt(1n, 1n+m) == False{} : Bool}, h)
+      Logic.absurd_true({Nat.is_lt(1n, 1n+m) == False{} : Bool}, h)
     case 1n+j 1n+m:
       cmb.ge_up(j, m, h)
 

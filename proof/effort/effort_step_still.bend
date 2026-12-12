@@ -2,6 +2,7 @@
 # Case by case on the model and the stored level.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
@@ -19,7 +20,7 @@ def sl.go(mo: Maybe<&2, Ef.Mdl>, st: Maybe<&2, Ef.Lv>, +d: Ef.Dir, idle: {Bool.o
         case None{}:
           {==}
         case Some{l}:
-          LA.pe.absurdF({Ef.act(Ef.Step{d}, Ef.Sess{Some{m}, Some{l}}) == Ef.Sess{Some{m}, Some{l}} : Ef.Sess}, idle)
+          Logic.absurd({Ef.act(Ef.Step{d}, Ef.Sess{Some{m}, Some{l}}) == Ef.Sess{Some{m}, Some{l}} : Ef.Sess}, idle)
 
 def Effort.effort_step_still(mo, st, d, idle):
   sl.go(mo, st, d, idle)

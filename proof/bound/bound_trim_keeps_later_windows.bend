@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW bound_trim_keeps_later_windows: the tail window of a text, read from its end, takes whole lines from the end while they fit in the cap's bytes and lines; what Rust keeps is the end of the stored text (its last lines, then a piece of the line before), so the window of what it keeps then any later output reads the same lines as the window of the whole stored text then that output: either the stored text is kept whole, or what is kept holds more than the cap's bytes (the window stops on a line at or before the piece, which fits on neither side), or what is kept holds at least as many whole last lines as the cap (the window stops before the piece)
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
 import ../../bend/wire.bend as Wr
@@ -29,7 +30,7 @@ def tk.use(b: Bool, -G: Type, h: {b == True{} : Bool}, x: tk.If(b, G)) -> G:
     case True{}:
       x
     case False{}:
-      LBound.bnd.ft(G, h)
+      Logic.absurd(G, h)
 
 # Nats
 # ----
@@ -65,27 +66,27 @@ def tk.pos_add(r: Nat, +u: Nat) -> {Nat.is_lt(0n, Nat.add(r, 1n+u)) == True{} : 
 def tk.pos_add2(+r: Nat, v: Nat, h: {Nat.is_lt(0n, v) == True{} : Bool}) -> {Nat.is_lt(0n, Nat.add(r, v)) == True{} : Bool}:
   match v:
     case 0n:
-      LBound.bnd.ft({Nat.is_lt(0n, Nat.add(r, 0n)) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(0n, Nat.add(r, 0n)) == True{} : Bool}, h)
     case 1n++u:
       tk.pos_add(r, u)
 
 def tk.lt_nle(c: Nat, s: Nat, h: {Nat.is_lt(c, s) == True{} : Bool}) -> {Nat.is_le(s, c) == False{} : Bool}:
   match c s:
     case 0n 0n:
-      LBound.bnd.ft({Nat.is_le(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_le(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+t:
       {==}
     case 1n+d 0n:
-      LBound.bnd.ft({Nat.is_le(0n, 1n+d) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_le(0n, 1n+d) == False{} : Bool}, h)
     case 1n+d 1n+t:
       tk.lt_nle(d, t, h)
 
 def tk.nle_lt(a: Nat, b: Nat, e: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.is_lt(b, a) == True{} : Bool}:
   match a b:
     case 0n 0n:
-      LBound.bnd.tf({Nat.is_lt(0n, 0n) == True{} : Bool}, e)
+      Logic.absurd_true({Nat.is_lt(0n, 0n) == True{} : Bool}, e)
     case 0n 1n+y:
-      LBound.bnd.tf({Nat.is_lt(1n+y, 0n) == True{} : Bool}, e)
+      Logic.absurd_true({Nat.is_lt(1n+y, 0n) == True{} : Bool}, e)
     case 1n+x 0n:
       {==}
     case 1n+x 1n+y:
@@ -94,32 +95,32 @@ def tk.nle_lt(a: Nat, b: Nat, e: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.is
 def tk.lt_le(a: Nat, b: Nat, c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case 0n 0n c:
-      LBound.bnd.ft({Nat.is_lt(0n, c) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_lt(0n, c) == True{} : Bool}, h1)
     case 0n 1n+y 0n:
-      LBound.bnd.ft({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
     case 0n 1n+y 1n+z:
       {==}
     case 1n+x 0n c:
-      LBound.bnd.ft({Nat.is_lt(1n+x, c) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_lt(1n+x, c) == True{} : Bool}, h1)
     case 1n+x 1n+y 0n:
-      LBound.bnd.ft({Nat.is_lt(1n+x, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_lt(1n+x, 0n) == True{} : Bool}, h2)
     case 1n+x 1n+y 1n+z:
       tk.lt_le(x, y, z, h1, h2)
 
 def tk.le_lt(a: Nat, b: Nat, c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, h2: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case 0n 0n 0n:
-      LBound.bnd.ft({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
     case 0n 0n 1n+z:
       {==}
     case 0n 1n+y 0n:
-      LBound.bnd.ft({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
     case 0n 1n+y 1n+z:
       {==}
     case 1n+x 0n c:
-      LBound.bnd.ft({Nat.is_lt(1n+x, c) == True{} : Bool}, h1)
+      Logic.absurd({Nat.is_lt(1n+x, c) == True{} : Bool}, h1)
     case 1n+x 1n+y 0n:
-      LBound.bnd.ft({Nat.is_lt(1n+x, 0n) == True{} : Bool}, h2)
+      Logic.absurd({Nat.is_lt(1n+x, 0n) == True{} : Bool}, h2)
     case 1n+x 1n+y 1n+z:
       tk.le_lt(x, y, z, h1, h2)
 
@@ -128,7 +129,7 @@ def tk.lt_imp_le(b: Nat, c: Nat, h: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.
     case 0n c:
       LBound.bnd.le0(c)
     case 1n+y 0n:
-      LBound.bnd.ft({Nat.is_le(1n+y, 0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+y, 0n) == True{} : Bool}, h)
     case 1n+y 1n+z:
       tk.lt_imp_le(y, z, h)
 
@@ -143,9 +144,9 @@ def tk.lt_sub(r: Nat, c: Nat, s: Nat, hrc: {Nat.is_le(r, c) == True{} : Bool}, h
       %Equal.sym(Nat, Nat.sub(s, 0n), s, LBound.bnd.sub_zero(s)) : {Nat.is_lt(c, _) == True{} : Bool}
       hcs
     case 1n+x 0n s:
-      LBound.bnd.ft({Nat.is_lt(Nat.sub(0n, 1n+x), Nat.sub(s, 1n+x)) == True{} : Bool}, hrc)
+      Logic.absurd({Nat.is_lt(Nat.sub(0n, 1n+x), Nat.sub(s, 1n+x)) == True{} : Bool}, hrc)
     case 1n+x 1n+y 0n:
-      LBound.bnd.ft({Nat.is_lt(Nat.sub(1n+y, 1n+x), Nat.sub(0n, 1n+x)) == True{} : Bool}, hcs)
+      Logic.absurd({Nat.is_lt(Nat.sub(1n+y, 1n+x), Nat.sub(0n, 1n+x)) == True{} : Bool}, hcs)
     case 1n+x 1n+y 1n+z:
       tk.lt_sub(x, y, z, hrc, hcs)
 
@@ -175,7 +176,7 @@ def tk.sub_le0(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.su
     case 0n b:
       {==}
     case 1n+x 0n:
-      LBound.bnd.ft({Nat.sub(1n+x, 0n) == 0n : Nat}, h)
+      Logic.absurd({Nat.sub(1n+x, 0n) == 0n : Nat}, h)
     case 1n+x 1n+y:
       tk.sub_le0(x, y, h)
 
@@ -227,7 +228,7 @@ def tk.lp_app(a: List<&2, Nat>, +ys: List<&2, Nat>, ha: {Bound.bd_lines_pos(a) =
     case h <> t:
       match h:
         case 0n:
-          LBound.bnd.ft({Bound.bd_lines_pos(List.append(&2, Nat, 0n <> t, ys)) == True{} : Bool}, ha)
+          Logic.absurd({Bound.bd_lines_pos(List.append(&2, Nat, 0n <> t, ys)) == True{} : Bool}, ha)
         case 1n++g:
           tk.lp_app(t, ys, ha, hy)
 
@@ -238,7 +239,7 @@ def tk.lp_rev(xs: List<&2, Nat>, h: {Bound.bd_lines_pos(xs) == True{} : Bool}) -
     case x <> +r:
       match x:
         case 0n:
-          LBound.bnd.ft({Bound.bd_lines_pos(Bound.bd_rev(0n <> r)) == True{} : Bool}, h)
+          Logic.absurd({Bound.bd_lines_pos(Bound.bd_rev(0n <> r)) == True{} : Bool}, h)
         case 1n++g:
           tk.lp_app(Bound.bd_rev(r), [1n+g], tk.lp_rev(r, h), {==})
 
@@ -251,7 +252,7 @@ def tk.sfx_all(R: List<&2, Nat>, lp: {Bound.bd_lines_pos(R) == True{} : Bool}) -
     case r <> +rest:
       match r:
         case 0n:
-          LBound.bnd.ft({Bound.bd_sfx(0n <> rest, Bound.bd_total(0n <> rest)) == 0n <> rest : List<&2, Nat>}, lp)
+          Logic.absurd({Bound.bd_sfx(0n <> rest, Bound.bd_total(0n <> rest)) == 0n <> rest : List<&2, Nat>}, lp)
         case 1n++g:
           +t = Bound.bd_total(rest)
           %Equal.sym(Bool, Nat.is_le(g, Nat.add(g, t)), True{}, tk.le_add(g, t)) : {Bound.bd_sfx.pick(_, 1n+g, 1n+Nat.add(g, t), Bound.bd_sfx(rest, Nat.sub(Nat.add(g, t), g))) == (1n+g) <> rest : List<&2, Nat>}
@@ -373,7 +374,7 @@ def tk.gl.v(+r: Nat, +rest: List<&2, Nat>, +p: Nat, +j: Nat, +c: Nat, v: Nat, ih
   match v:
     case 0n:
       (pos, eq) = ih
-      LBound.bnd.ft(tk.LGY(Some{Nat.add(r, 0n)}, r <> rest, Nil{}, p, 1n+j, c), pos)
+      Logic.absurd(tk.LGY(Some{Nat.add(r, 0n)}, r <> rest, Nil{}, p, 1n+j, c), pos)
     case 1n++u:
       (pos, eq) = ih
       (tk.pos_add(r, u), tk.gl.eq(r, rest, p, j, c, u, eq))
@@ -406,7 +407,7 @@ def tk.gl(R: List<&2, Nat>, q: Nat, +p: Nat, n: Nat, +c: Nat, nq: {Nat.is_le(n, 
             case 0n:
               ({==}, tk.fill_zero(Bound.bd_glue(p, Bound.bd_sfx(r <> rest, 1n)), c))
             case 1n++j:
-              LBound.bnd.ft(tk.LGY(Some{1n}, r <> rest, Nil{}, p, 1n+j, c), nq)
+              Logic.absurd(tk.LGY(Some{1n}, r <> rest, Nil{}, p, 1n+j, c), nq)
         case 1n++q2:
           match n:
             case 0n:
@@ -489,11 +490,11 @@ def tk.knone(A: List<&2, Nat>, B: List<&2, Nat>, +w: Nat, h: {tk.nil(A) == tk.ni
         case Nil{}:
           {==}
         case y <> ys:
-          LBound.bnd.tf({Bd.keep.none(Nil{}, w) == Bd.keep.none(y <> ys, w) : Bd.Win}, h)
+          Logic.absurd_true({Bd.keep.none(Nil{}, w) == Bd.keep.none(y <> ys, w) : Bd.Win}, h)
     case x <> xs:
       match B:
         case Nil{}:
-          LBound.bnd.ft({Bd.keep.none(x <> xs, w) == Bd.keep.none(Nil{}, w) : Bd.Win}, h)
+          Logic.absurd({Bd.keep.none(x <> xs, w) == Bd.keep.none(Nil{}, w) : Bd.Win}, h)
         case y <> ys:
           {==}
 
@@ -522,7 +523,7 @@ def tk.core_full(+R: List<&2, Nat>, +S: Nat, +Y: List<&2, Nat>, +p: Nat, +k: Nat
 def tk.core_bytes(+j: Nat, +q0: Nat, S: Nat, +R: List<&2, Nat>, +Y: List<&2, Nat>, +p: Nat, +w: Nat, lt: {Nat.is_lt(1n+q0, S) == True{} : Bool}) -> tk.G(R, S, Y, p, 1n+j, 1n+q0, w):
   match S:
     case 0n:
-      LBound.bnd.ft(tk.G(R, 0n, Y, p, 1n+j, 1n+q0, w), lt)
+      Logic.absurd(tk.G(R, 0n, Y, p, 1n+j, 1n+q0, w), lt)
     case 1n++s:
       +lt2 = tk.lt_le(1n+q0, 1n+s, Nat.add(p, 1n+s), lt, tk.le_addl(p, 1n+s))
       tk.keep_eq(List.append(&2, Nat, Y, Bound.bd_glue(p, Bound.bd_sfx(R, 1n+s))), List.append(&2, Nat, Y, Bound.bd_glue(p, R)), j, q0, w, tk.fyb(Y, R, 1n+s, p, 1n+j, 1n+q0, lt2), tk.nil_e(R, s, Y, p))
@@ -532,7 +533,7 @@ def tk.core_v(+j: Nat, +q0: Nat, v: Nat, +R: List<&2, Nat>, +Y: List<&2, Nat>, +
   match v:
     case 0n:
       (pos, eq) = lg
-      LBound.bnd.ft(tk.G(R, 0n, Y, p, 1n+j, 1n+q0, w), pos)
+      Logic.absurd(tk.G(R, 0n, Y, p, 1n+j, 1n+q0, w), pos)
     case 1n++s:
       (pos, eq) = lg
       tk.keep_eq(List.append(&2, Nat, Y, Bound.bd_glue(p, Bound.bd_sfx(R, 1n+s))), List.append(&2, Nat, Y, Bound.bd_glue(p, R)), j, q0, w, eq, tk.nil_e(R, s, Y, p))

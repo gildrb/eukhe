@@ -8,6 +8,7 @@
 # (dash_conn_refused_runs_nothing).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../laws/dash_conn.bend as DashConn
 import ./dash_conn_refused_runs_nothing.bend as PDashConnRefusedRunsNothing
@@ -51,7 +52,7 @@ def dum.refused_w(e: Da.CEv, h: {DashConn.cv_matches(e) == False{} : Bool}) -> {
     case Da.CFirst{x, f, m}:
       match m:
         case True{}:
-          LA.dcn.absurdT({DashConn.cv_is_refuse(DashConn.cv_verdict(Da.cstep(Da.Waiting{}, Da.CFirst{x, f, True{}}))) == True{} : Bool}, h)
+          Logic.absurd_true({DashConn.cv_is_refuse(DashConn.cv_verdict(Da.cstep(Da.Waiting{}, Da.CFirst{x, f, True{}}))) == True{} : Bool}, h)
         case False{}:
           dum.gate(x, f)
     case Da.CFrame{f, m}:
@@ -64,7 +65,7 @@ def dum.refused_p(e: Da.CEv, h: {DashConn.cv_matches(e) == False{} : Bool}) -> {
     case Da.CFrame{f, m}:
       match m:
         case True{}:
-          LA.dcn.absurdT({DashConn.cv_is_refuse(DashConn.cv_verdict(Da.cstep(Da.Paired{}, Da.CFrame{f, True{}}))) == True{} : Bool}, h)
+          Logic.absurd_true({DashConn.cv_is_refuse(DashConn.cv_verdict(Da.cstep(Da.Paired{}, Da.CFrame{f, True{}}))) == True{} : Bool}, h)
         case False{}:
           dum.check_later(Da.stored(f))
 
@@ -72,9 +73,9 @@ def dum.refused_p(e: Da.CEv, h: {DashConn.cv_matches(e) == False{} : Bool}) -> {
 def dum.quiet(v: Da.Verdict, h: {DashConn.cv_is_refuse(v) == True{} : Bool}) -> {Bool.or(DashConn.cv_is_run(v), DashConn.cv_is_paired(v)) == False{} : Bool}:
   match v:
     case Da.VPaired{}:
-      LA.dcn.absurdF({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case Da.VRun{}:
-      LA.dcn.absurdF({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case Da.VRefuse{t}:
       {==}
     case Da.VClosed{}:

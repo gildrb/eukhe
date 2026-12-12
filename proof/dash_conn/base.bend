@@ -7,6 +7,7 @@
 # socket answers only `closed` (dcr.closed_run).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa
 import ../../bend/wire.bend as Wr
@@ -19,24 +20,9 @@ import ../base/wire.bend as LWire
 # Logic
 # -----
 
-def dcn.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def dcn.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : dcn.BD(_, A, Unit)
-  Unit{}
-
-def dcn.absurdT(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : dcn.BD(_, Unit, A)
-  Unit{}
-
 # x is False and True
 def dcn.contra(-A: Type, -x: Bool, a: {x == False{} : Bool}, b: {x == True{} : Bool}) -> A:
-  dcn.absurdF(A, Equal.trans(Bool, False{}, x, True{}, Equal.sym(Bool, x, False{}, a), b))
+  Logic.absurd(A, Equal.trans(Bool, False{}, x, True{}, Equal.sym(Bool, x, False{}, a), b))
 
 def dcn.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -50,7 +36,7 @@ def dcn.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case True{}:
       h
     case False{}:
-      dcn.absurdF({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 # The encoder is the speller
 # --------------------------
@@ -157,14 +143,14 @@ def dcr.later_not_paired(p: Da.Pass) -> {DashConn.cv_is_paired(DashConn.cv_verdi
 def dcr.first_closes(p: Da.Pass, h: {DashConn.cv_is_refuse(DashConn.cv_verdict(Da.first.pass(p))) == True{} : Bool}) -> {DashConn.cv_is_closed(DashConn.cv_conn(Da.first.pass(p))) == True{} : Bool}:
   match p:
     case Da.Admit{}:
-      dcn.absurdF({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
     case Da.Refuse{t}:
       {==}
 
 def dcr.later_closes(p: Da.Pass, h: {DashConn.cv_is_refuse(DashConn.cv_verdict(Da.frame.pass(p))) == True{} : Bool}) -> {DashConn.cv_is_closed(DashConn.cv_conn(Da.frame.pass(p))) == True{} : Bool}:
   match p:
     case Da.Admit{}:
-      dcn.absurdF({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
     case Da.Refuse{t}:
       {==}
 
@@ -179,9 +165,9 @@ def dcr.closed_run(es: List<&2, Da.CEv>) -> {DashConn.cv_any_live(DashConn.cv_ru
 def dcr.closed_quiet(c: Da.Conn, es: List<&2, Da.CEv>, h: {DashConn.cv_is_closed(c) == True{} : Bool}) -> {DashConn.cv_any_live(DashConn.cv_run(es, c)) == False{} : Bool}:
   match c:
     case Da.Waiting{}:
-      dcn.absurdF({DashConn.cv_any_live(DashConn.cv_run(es, Da.Waiting{})) == False{} : Bool}, h)
+      Logic.absurd({DashConn.cv_any_live(DashConn.cv_run(es, Da.Waiting{})) == False{} : Bool}, h)
     case Da.Paired{}:
-      dcn.absurdF({DashConn.cv_any_live(DashConn.cv_run(es, Da.Paired{})) == False{} : Bool}, h)
+      Logic.absurd({DashConn.cv_any_live(DashConn.cv_run(es, Da.Paired{})) == False{} : Bool}, h)
     case Da.Closed{}:
       dcr.closed_run(es)
 
@@ -221,7 +207,7 @@ def drt.pass_text(p: Da.Pass) -> String:
 def drt.first_refuse(p: Da.Pass, +w: String, hp: {p == Da.Refuse{w} : Da.Pass}) -> {Da.first.pass(p) == (Da.Closed{}, Da.VRefuse{w}) : Da.Conn & Da.Verdict}:
   match p:
     case Da.Admit{}:
-      dcn.absurdT({Da.first.pass(Da.Admit{}) == (Da.Closed{}, Da.VRefuse{w}) : Da.Conn & Da.Verdict}, Equal.cong(Da.Pass, Bool, z => drt.pass_admit(z), Da.Admit{}, Da.Refuse{w}, hp))
+      Logic.absurd_true({Da.first.pass(Da.Admit{}) == (Da.Closed{}, Da.VRefuse{w}) : Da.Conn & Da.Verdict}, Equal.cong(Da.Pass, Bool, z => drt.pass_admit(z), Da.Admit{}, Da.Refuse{w}, hp))
     case Da.Refuse{+x}:
       Equal.cong(String, Da.Conn & Da.Verdict, z => (Da.Closed{}, Da.VRefuse{z}), x, w, Equal.cong(Da.Pass, String, z => drt.pass_text(z), Da.Refuse{x}, Da.Refuse{w}, hp))
 
@@ -229,7 +215,7 @@ def drt.first_refuse(p: Da.Pass, +w: String, hp: {p == Da.Refuse{w} : Da.Pass}) 
 def drt.frame_refuse(p: Da.Pass, +w: String, hp: {p == Da.Refuse{w} : Da.Pass}) -> {Da.frame.pass(p) == (Da.Closed{}, Da.VRefuse{w}) : Da.Conn & Da.Verdict}:
   match p:
     case Da.Admit{}:
-      dcn.absurdT({Da.frame.pass(Da.Admit{}) == (Da.Closed{}, Da.VRefuse{w}) : Da.Conn & Da.Verdict}, Equal.cong(Da.Pass, Bool, z => drt.pass_admit(z), Da.Admit{}, Da.Refuse{w}, hp))
+      Logic.absurd_true({Da.frame.pass(Da.Admit{}) == (Da.Closed{}, Da.VRefuse{w}) : Da.Conn & Da.Verdict}, Equal.cong(Da.Pass, Bool, z => drt.pass_admit(z), Da.Admit{}, Da.Refuse{w}, hp))
     case Da.Refuse{+x}:
       Equal.cong(String, Da.Conn & Da.Verdict, z => (Da.Closed{}, Da.VRefuse{z}), x, w, Equal.cong(Da.Pass, String, z => drt.pass_text(z), Da.Refuse{x}, Da.Refuse{w}, hp))
 
@@ -263,4 +249,4 @@ def drt.and3(x: Bool, -y: Bool, -z: Bool, hx: {x == True{} : Bool}, hyz: {Bool.a
     case True{}:
       hyz
     case False{}:
-      dcn.absurdF({Bool.and(Bool.and(False{}, y), z) == True{} : Bool}, hx)
+      Logic.absurd({Bool.and(Bool.and(False{}, y), z) == True{} : Bool}, hx)

@@ -3,6 +3,7 @@
 # cut, a set, an unwait or a wake, and who a wake names.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
 import ../../../laws/auth_flight/entry.bend as S
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
@@ -160,7 +161,7 @@ def ad.desc_unwait(+p: String, cs: List<&2, F.Cl>, h: {ad.desc(cs) == True{} : B
 def ad.lt_ne2(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      LAE.ae.ft({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
@@ -183,7 +184,7 @@ def ad.below_dead(+k: Nat, cs: List<&2, F.Cl>, h: {ad.below(k, cs) == True{} : B
 def ad.or_false(+b: Bool, +x: Bool, eb: {b == False{} : Bool}, h: {Bool.or(b, x) == True{} : Bool}) -> {x == True{} : Bool}:
   match b:
     case True{}:
-      LAE.ae.tf({x == True{} : Bool}, eb)
+      Logic.absurd_true({x == True{} : Bool}, eb)
     case False{}:
       h
 
@@ -200,7 +201,7 @@ def ad.live_below_at(v: Bool, +j: Nat, +k: Nat, +m: Nat, +t: List<&2, F.Cl>, +ev
 def ad.live_below(+k: Nat, +m: Nat, cs: List<&2, F.Cl>, hb: {ad.below(m, cs) == True{} : Bool}, hl: {SS.af_live(k, cs) == True{} : Bool}) -> {Nat.is_lt(k, m) == True{} : Bool}:
   match cs:
     case Nil{}:
-      LAE.ae.ft({Nat.is_lt(k, m) == True{} : Bool}, hl)
+      Logic.absurd({Nat.is_lt(k, m) == True{} : Bool}, hl)
     case x <> +t:
       match x:
         case F.Cl{+j, p, a}:
@@ -218,7 +219,7 @@ def ad.nor_l(+b: Bool, +x: Bool, h: {Bool.or(b, x) == False{} : Bool}) -> {b == 
 def ad.nor_r(+b: Bool, +x: Bool, h: {Bool.or(b, x) == False{} : Bool}) -> {x == False{} : Bool}:
   match b:
     case True{}:
-      LAE.ae.tf({x == False{} : Bool}, h)
+      Logic.absurd_true({x == False{} : Bool}, h)
     case False{}:
       h
 
@@ -409,7 +410,7 @@ def ad.live_cut_sub_v(v: Bool, +j: Nat, +k: Nat, +cs: List<&2, F.Cl>, +ev: {SS.a
     case True{}:
       ev
     case False{}:
-      LAE.ae.tf({SS.af_live(j, cs) == True{} : Bool}, Equal.trans(Bool, True{}, SS.af_live(j, D.af_cut(k, cs)), False{}, Equal.sym(Bool, SS.af_live(j, D.af_cut(k, cs)), True{}, h), ad.dead_cut(j, k, cs, ev)))
+      Logic.absurd_true({SS.af_live(j, cs) == True{} : Bool}, Equal.trans(Bool, True{}, SS.af_live(j, D.af_cut(k, cs)), False{}, Equal.sym(Bool, SS.af_live(j, D.af_cut(k, cs)), True{}, h), ad.dead_cut(j, k, cs, ev)))
 
 # a caller live after a cut was live before it
 def ad.live_cut_sub(+j: Nat, +k: Nat, +cs: List<&2, F.Cl>, h: {SS.af_live(j, D.af_cut(k, cs)) == True{} : Bool}) -> {SS.af_live(j, cs) == True{} : Bool}:
@@ -454,7 +455,7 @@ def ad.live_or_ends_at(hit: Bool, v: Bool, +j0: Nat, +q: String, +o: F.At, +t: L
 def ad.live_or_ends(+j: Nat, +p: String, +a: F.Act, cs: List<&2, F.Cl>, +ea: {SS.af_ending(a) == True{} : Bool}, h: {SS.af_live(j, cs) == True{} : Bool}) -> {Bool.or(SS.af_live(j, D.af_unwait(p, cs)), Nat.is_lt(0n, SS.af_ends_in(j, D.af_wake(p, a, cs)))) == True{} : Bool}:
   match cs:
     case Nil{}:
-      LAE.ae.ft({Bool.or(SS.af_live(j, D.af_unwait(p, Nil{})), Nat.is_lt(0n, SS.af_ends_in(j, D.af_wake(p, a, Nil{})))) == True{} : Bool}, h)
+      Logic.absurd({Bool.or(SS.af_live(j, D.af_unwait(p, Nil{})), Nat.is_lt(0n, SS.af_ends_in(j, D.af_wake(p, a, Nil{})))) == True{} : Bool}, h)
     case x <> +t:
       match x:
         case F.Cl{+j0, +q, +o}:
@@ -476,7 +477,7 @@ def ad.wake_once_at(hit: Bool, v: Bool, +j0: Nat, +q: String, +o: F.At, +t: List
       +e = AL.ad.eq_true(j0, k, ev)
       +dt = ad.below_dead(k, t, Equal.trans(Bool, ad.below(k, t), ad.below(j0, t), True{}, Equal.cong(Nat, Bool, y => ad.below(y, t), k, j0, Equal.sym(Nat, j0, k, e)), hb))
       +w0 = ad.dead_wake(k, p, a, t, dt)
-      LAE.ae.ft(({SS.af_names_in(k, D.af_wake(p, a, t)) == 1n : Nat} & {SS.af_live(k, F.Cl{j0, q, o} <> D.af_unwait(p, t)) == False{} : Bool}), Equal.trans(Bool, False{}, Nat.is_lt(0n, SS.af_names_in(k, D.af_wake(p, a, t))), True{}, Equal.cong(Nat, Bool, y => Nat.is_lt(0n, y), 0n, SS.af_names_in(k, D.af_wake(p, a, t)), Equal.sym(Nat, SS.af_names_in(k, D.af_wake(p, a, t)), 0n, w0)), named))
+      Logic.absurd(({SS.af_names_in(k, D.af_wake(p, a, t)) == 1n : Nat} & {SS.af_live(k, F.Cl{j0, q, o} <> D.af_unwait(p, t)) == False{} : Bool}), Equal.trans(Bool, False{}, Nat.is_lt(0n, SS.af_names_in(k, D.af_wake(p, a, t))), True{}, Equal.cong(Nat, Bool, y => Nat.is_lt(0n, y), 0n, SS.af_names_in(k, D.af_wake(p, a, t)), Equal.sym(Nat, SS.af_names_in(k, D.af_wake(p, a, t)), 0n, w0)), named))
     case False{} False{}:
       %Equal.sym(Bool, Nat.is_eq(j0, k), False{}, ev) : ({SS.af_names_in(k, D.af_wake(p, a, t)) == 1n : Nat} & {Bool.or(_, SS.af_live(k, D.af_unwait(p, t))) == False{} : Bool})
       ih(named)
@@ -486,7 +487,7 @@ def ad.wake_once_at(hit: Bool, v: Bool, +j0: Nat, +q: String, +o: F.At, +t: List
 def ad.wake_once(+k: Nat, +p: String, +a: F.Act, cs: List<&2, F.Cl>, h: {ad.desc(cs) == True{} : Bool}, named: {Nat.is_lt(0n, SS.af_names_in(k, D.af_wake(p, a, cs))) == True{} : Bool}) -> ({SS.af_names_in(k, D.af_wake(p, a, cs)) == 1n : Nat} & {SS.af_live(k, D.af_unwait(p, cs)) == False{} : Bool}):
   match cs:
     case Nil{}:
-      LAE.ae.ft(({SS.af_names_in(k, D.af_wake(p, a, Nil{})) == 1n : Nat} & {SS.af_live(k, D.af_unwait(p, Nil{})) == False{} : Bool}), named)
+      Logic.absurd(({SS.af_names_in(k, D.af_wake(p, a, Nil{})) == 1n : Nat} & {SS.af_live(k, D.af_unwait(p, Nil{})) == False{} : Bool}), named)
     case x <> +t:
       match x:
         case F.Cl{+j0, +q, +o}:

@@ -572,23 +572,6 @@ def ae.answers(+d: F.Desk, +e: F.DEv, +fits: {AuthFlightEntry.af_ev_fits(e) == T
 # Absurd premises
 # ---------------
 
-def ae.BB(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# False is not True
-def ae.ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : ae.BB(_, G, Unit)
-  Unit{}
-
-# True is not False
-def ae.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : ae.BB(_, Unit, G)
-  Unit{}
-
 # a spelled event that fits steps the desk as the laws' desk, turned
 # around (to rewrite the entry's step into the laws' desk)
 def ae.answers_r(+d: F.Desk, +e: F.DEv, fits: {AuthFlightEntry.af_ev_fits(e) == True{} : Bool}) -> {AuthFlightEntry.af_step_of(D.af_desk(d, e)) == FA.step(FA.Open{d}, AuthFlightEntry.af_spell_ev(e, "")) : FA.St & String}:

@@ -5,6 +5,7 @@
 # that opens with 'E' is that error form.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa
 import ../../bend/wire.bend as Wr
@@ -45,7 +46,7 @@ def df.refuse(d: Wr.Dec<FDa.Req>, bad: {LawsBase.wire_opens_err(FDa.ffi.got(d)) 
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          LA.dashboard_auth.pa.absurdT({FDa.answer(q) == Wr.err("dash: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FDa.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FDa.answer(q)), True{}, bad), df.answer_ok(q)))
+          Logic.absurd_true({FDa.answer(q) == Wr.err("dash: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FDa.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FDa.answer(q)), True{}, bad), df.answer_ok(q)))
         case SCon{x, y}:
           {==}
     case Wr.Bad{}:

@@ -7,6 +7,7 @@
 # stored level, else of the default.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
@@ -43,7 +44,7 @@ def sf.nil(lad: List<&2, Ef.Lv>, h: {Nat.is_eq(List.length(&2, Ef.Lv, lad), 0n) 
     case Nil{}:
       {==}
     case x <> rest:
-      LA.pe.absurdF({x <> rest == [] : List<&2, Ef.Lv>}, h)
+      Logic.absurd({x <> rest == [] : List<&2, Ef.Lv>}, h)
 
 def sf.of_at(b: Bool, +lad: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, eb: {Effort.effort_lands(lad, l, k) == b : Bool}, +h: {Bool.or(b, Bool.and(Nat.is_eq(List.length(&2, Ef.Lv, lad), 0n), Nat.is_eq(Effort.effort_rank(k), 0n))) == True{} : Bool}) -> {Ef.clamp.in(lad, l) == k : Ef.Lv}:
   match b:

@@ -6,6 +6,7 @@
 # never opens with 'E' (Wire.wire_nat_not_err), against the premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F
 import ../../bend/ffi_auth_flight.bend as FA
 import ../../bend/wire.bend as Wr
@@ -101,7 +102,7 @@ def ark.desk(d: F.Desk, e: F.DEv) -> ark.Keeps(d, F.desk.step(d, e)):
 
 # a number first never opens with 'E', against the premise
 def ark.num(-G: Type, +n: Nat, +rest: String, err: {LawsBase.wire_opens_err(Wr.put_nat(n, rest)) == True{} : Bool}) -> G:
-  LAE.ae.ft(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), False{}, Wire.wire_nat_not_err(n, rest)), err))
+  Logic.absurd(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), False{}, Wire.wire_nat_not_err(n, rest)), err))
 
 def ark.put(+d: F.Desk, r: F.DRes, k: ark.Keeps(d, r), err: {LawsBase.wire_opens_err(AuthFlightEntry.af_reply(FA.step.put(r))) == True{} : Bool}) -> {AuthFlightEntry.af_state(FA.step.put(r)) == FA.Open{d} : FA.St}:
   match r:

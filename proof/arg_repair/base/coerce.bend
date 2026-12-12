@@ -7,6 +7,7 @@
 # sees them (ac.dig_*, ac.digits_*, ac.canon_*).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/arg_repair.bend as Ar
 import ../../../laws/arg_repair/coerce.bend as ArgRepairCoerce
 import ../base.bend as AB
@@ -24,7 +25,7 @@ def ac.or_false(b: Bool) -> {Bool.or(b, False{}) == b : Bool}:
 def ac.not_t(a: Bool, h: {Bool.not(a) == True{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      AB.ab.absurd({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
@@ -33,7 +34,7 @@ def ac.and2(a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool
     case True{}:
       hb
     case False{}:
-      AB.ab.absurd({Bool.and(False{}, b) == True{} : Bool}, ha)
+      Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ha)
 
 # White_Space
 # -----------
@@ -409,7 +410,7 @@ def ac.gt_ne(x: String) -> {Cmp.is_eq(String.order.go(x, SNil{}, GT{})) == False
 def ac.nz_text(d: ArgRepairCoerce.Dig, +x: String, nz: {ArgRepairCoerce.sp_zero(d) == False{} : Bool}) -> {String.eq(SCon{ArgRepairCoerce.sp_dig(d), x}, "0") == False{} : Bool}:
   match d:
     case ArgRepairCoerce.D0{}:
-      AB.ab.absurd_tf({String.eq(SCon{'0', x}, "0") == False{} : Bool}, nz)
+      Logic.absurd_true({String.eq(SCon{'0', x}, "0") == False{} : Bool}, nz)
     case ArgRepairCoerce.D1{}:
       ac.gt_ne(x)
     case ArgRepairCoerce.D2{}:

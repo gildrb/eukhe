@@ -5,6 +5,7 @@
 # too long for the wire is junk at once.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../laws/dash.bend as Dash
 import ./base.bend as LA
@@ -13,11 +14,11 @@ import ./dash_token_spec.bend as PDashTokenSpec
 def gnt.junk(m: Maybe<&2, List<&2, Nat>>, e: Bool, +f: Da.Disk, +b: Bool, hm: {Dash.sp_has(m) == False{} : Bool}, he: {e == False{} : Bool}) -> {Da.gate.shown(Dash.sp_shown.of(m, e), f, b) == Da.Refuse{Dash.sp_wrong()} : Da.Pass}:
   match m:
     case Some{bs}:
-      LA.dashboard_auth.pa.absurdT({Da.gate.shown(Dash.sp_shown.of(Some{bs}, e), f, b) == Da.Refuse{Dash.sp_wrong()} : Da.Pass}, hm)
+      Logic.absurd_true({Da.gate.shown(Dash.sp_shown.of(Some{bs}, e), f, b) == Da.Refuse{Dash.sp_wrong()} : Da.Pass}, hm)
     case None{}:
       match e:
         case True{}:
-          LA.dashboard_auth.pa.absurdT({Da.gate.shown(Dash.sp_shown.of(None{}, True{}), f, b) == Da.Refuse{Dash.sp_wrong()} : Da.Pass}, he)
+          Logic.absurd_true({Da.gate.shown(Dash.sp_shown.of(None{}, True{}), f, b) == Da.Refuse{Dash.sp_wrong()} : Da.Pass}, he)
         case False{}:
           {==}
 

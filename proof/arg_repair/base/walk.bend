@@ -6,6 +6,7 @@
 # what the names taken say of a later name (aw.first_*).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/arg_repair.bend as Ar
 import ../../../spec/harness/arguments.bend as ArgSpec
 import ../../../laws/arg_repair.bend as ArgRepair
@@ -19,21 +20,21 @@ import ./look.bend as PSpec
 def aw.or_fl(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      AB.ab.absurd_tf({True{} == False{} : Bool}, h)
+      Logic.absurd_true({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
 def aw.or_fr(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      AB.ab.absurd_tf({b == False{} : Bool}, h)
+      Logic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 
 def aw.not_t(a: Bool, h: {Bool.not(a) == True{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      AB.ab.absurd({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
@@ -47,14 +48,14 @@ def aw.head(xs: List<&2, String>) -> String:
 def aw.pick_none(b: Bool, -k: String, -r: Maybe<&2, String>, hb: {b == False{} : Bool}, hr: {r == None{} : Maybe<&2, String>}) -> {Ar.pick.at(b, k, r) == None{} : Maybe<&2, String>}:
   match b:
     case True{}:
-      AB.ab.absurd_tf({Ar.pick.at(True{}, k, r) == None{} : Maybe<&2, String>}, hb)
+      Logic.absurd_true({Ar.pick.at(True{}, k, r) == None{} : Maybe<&2, String>}, hb)
     case False{}:
       hr
 
 def aw.pick_skip(b: Bool, -k: String, -r: Maybe<&2, String>, hb: {b == False{} : Bool}) -> {Ar.pick.at(b, k, r) == r : Maybe<&2, String>}:
   match b:
     case True{}:
-      AB.ab.absurd_tf({Ar.pick.at(True{}, k, r) == r : Maybe<&2, String>}, hb)
+      Logic.absurd_true({Ar.pick.at(True{}, k, r) == r : Maybe<&2, String>}, hb)
     case False{}:
       {==}
 
@@ -173,7 +174,7 @@ def aw.ne_at(b: Bool, +n: String, +m: String, +taken: List<&2, String>, eb: {Str
     case True{}:
       +enm = AB.ab.str_eq(n, m, eb)
       +f2 = Equal.trans(Bool, Bool.not(ArgSpec.member(n, taken)), Bool.not(ArgSpec.member(m, taken)), True{}, Equal.cong(String, Bool, z => Bool.not(ArgSpec.member(z, taken)), n, m, enm), f1)
-      AB.ab.absurd({True{} == False{} : Bool}, Equal.trans(Bool, False{}, Bool.not(ArgSpec.member(n, taken)), True{}, Equal.cong(Bool, Bool, z => Bool.not(z), True{}, ArgSpec.member(n, taken), Equal.sym(Bool, ArgSpec.member(n, taken), True{}, hin)), f2))
+      Logic.absurd({True{} == False{} : Bool}, Equal.trans(Bool, False{}, Bool.not(ArgSpec.member(n, taken)), True{}, Equal.cong(Bool, Bool, z => Bool.not(z), True{}, ArgSpec.member(n, taken), Equal.sym(Bool, ArgSpec.member(n, taken), True{}, hin)), f2))
     case False{}:
       {==}
 
@@ -230,7 +231,7 @@ def aw.next(st: Ar.Step, +ss: List<&2, Ar.Seen>, +s: Ar.Seen, e: {aw.seen_of(st)
     case Ar.StepOk{o, r, +s2}:
       Equal.cong(Ar.Seen, List<&2, Ar.Seen>, z => z <> ss, s2, s, Equal.cong(Maybe<&2, Ar.Seen>, Ar.Seen, m => aw.unsome(m, s), Some{s2}, Some{s}, e))
     case Ar.StepNo{x}:
-      AB.ab.absurd({Ar.seen.next(Ar.StepNo{x}, ss) == s <> ss : List<&2, Ar.Seen>}, Equal.cong(Maybe<&2, Ar.Seen>, Bool, m => Maybe.is_some(&2, Ar.Seen, m), None{}, Some{s}, e))
+      Logic.absurd({Ar.seen.next(Ar.StepNo{x}, ss) == s <> ss : List<&2, Ar.Seen>}, Equal.cong(Maybe<&2, Ar.Seen>, Bool, m => Maybe.is_some(&2, Ar.Seen, m), None{}, Some{s}, e))
 
 def aw.rej_cons(st: Ar.Step, -rest: Ar.Verdict, -s: Ar.Seen, -x: Ar.Refusal, e: {aw.seen_of(st) == Some{s} : Maybe<&2, Ar.Seen>}, hr: {rest == Ar.Rejected{x} : Ar.Verdict}) -> {Ar.go.cons(st, rest) == Ar.Rejected{x} : Ar.Verdict}:
   match st:
@@ -238,21 +239,21 @@ def aw.rej_cons(st: Ar.Step, -rest: Ar.Verdict, -s: Ar.Seen, -x: Ar.Refusal, e: 
       %Equal.sym(Ar.Verdict, rest, Ar.Rejected{x}, hr) : {Ar.go.cons(Ar.StepOk{o, r, s2}, _) == Ar.Rejected{x} : Ar.Verdict}
       {==}
     case Ar.StepNo{y}:
-      AB.ab.absurd({Ar.go.cons(Ar.StepNo{y}, rest) == Ar.Rejected{x} : Ar.Verdict}, Equal.cong(Maybe<&2, Ar.Seen>, Bool, m => Maybe.is_some(&2, Ar.Seen, m), None{}, Some{s}, e))
+      Logic.absurd({Ar.go.cons(Ar.StepNo{y}, rest) == Ar.Rejected{x} : Ar.Verdict}, Equal.cong(Maybe<&2, Ar.Seen>, Bool, m => Maybe.is_some(&2, Ar.Seen, m), None{}, Some{s}, e))
 
 def aw.rep_rest(-o: Ar.Out, -r: List<&2, Ar.Record>, -s2: Ar.Seen, rest: Ar.Verdict, hr: {ArgRepair.ar_rejected(rest) == False{} : Bool}) -> {ArgRepair.ar_rejected(Ar.go.cons(Ar.StepOk{o, r, s2}, rest)) == False{} : Bool}:
   match rest:
     case Ar.Repaired{os, xs}:
       {==}
     case Ar.Rejected{x}:
-      AB.ab.absurd_tf({ArgRepair.ar_rejected(Ar.go.cons(Ar.StepOk{o, r, s2}, Ar.Rejected{x})) == False{} : Bool}, hr)
+      Logic.absurd_true({ArgRepair.ar_rejected(Ar.go.cons(Ar.StepOk{o, r, s2}, Ar.Rejected{x})) == False{} : Bool}, hr)
 
 def aw.rep_cons(st: Ar.Step, rest: Ar.Verdict, -s: Ar.Seen, e: {aw.seen_of(st) == Some{s} : Maybe<&2, Ar.Seen>}, hr: {ArgRepair.ar_rejected(rest) == False{} : Bool}) -> {ArgRepair.ar_rejected(Ar.go.cons(st, rest)) == False{} : Bool}:
   match st:
     case Ar.StepOk{o, r, s2}:
       aw.rep_rest(o, r, s2, rest, hr)
     case Ar.StepNo{y}:
-      AB.ab.absurd({ArgRepair.ar_rejected(Ar.go.cons(Ar.StepNo{y}, rest)) == False{} : Bool}, Equal.cong(Maybe<&2, Ar.Seen>, Bool, m => Maybe.is_some(&2, Ar.Seen, m), None{}, Some{s}, e))
+      Logic.absurd({ArgRepair.ar_rejected(Ar.go.cons(Ar.StepNo{y}, rest)) == False{} : Bool}, Equal.cong(Maybe<&2, Ar.Seen>, Bool, m => Maybe.is_some(&2, Ar.Seen, m), None{}, Some{s}, e))
 
 # each argument of xs, from ss on, repairs taking its seen
 def aw.OKS(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, xs: List<&2, Ar.Arg>) -> Type:
@@ -296,9 +297,9 @@ def aw.rep(xs: List<&2, Ar.Arg>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&
 def aw.key_n(n: Ar.Named, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ss: List<&2, Ar.Seen>, +r0: List<&2, Ar.Record>, +k: String, +v: Ar.Val, hn: {SV.sv.nok(Ar.lookup(k, rs), Ar.lookup(k, als), Ar.found(Ar.prop(k, ps)), cl, k, n) == True{} : Bool}, h1: {Bool.not(ArgRepair.ar_rejected(Ar.go.cons(Ar.step.named(n, ps, Nil{}, Nil{}, k, v), Ar.Repaired{Nil{}, Nil{}}))) == True{} : Bool}, h2: {ArgSpec.member(ArgSpec.name_of(ps, als, k), aw.names(ss)) == False{} : Bool}) -> {aw.seen_of(Ar.step.named(n, ps, ss, r0, k, v)) == Some{Ar.Seen{ArgSpec.name_of(ps, als, k), k}} : Maybe<&2, Ar.Seen>}:
   match n:
     case Ar.NRefused{j, x}:
-      AB.ab.absurd({aw.seen_of(Ar.step.named(Ar.NRefused{j, x}, ps, ss, r0, k, v)) == Some{Ar.Seen{ArgSpec.name_of(ps, als, k), k}} : Maybe<&2, Ar.Seen>}, h1)
+      Logic.absurd({aw.seen_of(Ar.step.named(Ar.NRefused{j, x}, ps, ss, r0, k, v)) == Some{Ar.Seen{ArgSpec.name_of(ps, als, k), k}} : Maybe<&2, Ar.Seen>}, h1)
     case Ar.NUnknown{j, ns}:
-      AB.ab.absurd({aw.seen_of(Ar.step.named(Ar.NUnknown{j, ns}, ps, ss, r0, k, v)) == Some{Ar.Seen{ArgSpec.name_of(ps, als, k), k}} : Maybe<&2, Ar.Seen>}, h1)
+      Logic.absurd({aw.seen_of(Ar.step.named(Ar.NUnknown{j, ns}, ps, ss, r0, k, v)) == Some{Ar.Seen{ArgSpec.name_of(ps, als, k), k}} : Maybe<&2, Ar.Seen>}, h1)
     case Ar.NAs{+c}:
       +nm = ArgSpec.name_of(ps, als, k)
       +ec = aw.name_n(ps, cl, als, rs, k, c, hn)
@@ -357,7 +358,7 @@ def aw.no_n(n: Ar.Named, +ps: List<&2, Ar.Prop>, -ss: List<&2, Ar.Seen>, -r0: Li
     case Ar.NUnknown{+j, +ns}:
       Equal.cong(Ar.Verdict, Ar.Step, w => aw.no_of(w), Ar.Rejected{Ar.Unknown{j, ns}}, Ar.Rejected{x}, h)
     case Ar.NAs{+c}:
-      AB.ab.absurd({Ar.step.named(Ar.NAs{c}, ps, ss, r0, k, v) == Ar.StepNo{x} : Ar.Step}, Equal.cong(Ar.Verdict, Bool, w => ArgRepair.ar_rejected(w), Ar.go.cons(Ar.step.named(Ar.NAs{c}, ps, Nil{}, Nil{}, k, v), Ar.Repaired{Nil{}, Nil{}}), Ar.Rejected{x}, h))
+      Logic.absurd({Ar.step.named(Ar.NAs{c}, ps, ss, r0, k, v) == Ar.StepNo{x} : Ar.Step}, Equal.cong(Ar.Verdict, Bool, w => ArgRepair.ar_rejected(w), Ar.go.cons(Ar.step.named(Ar.NAs{c}, ps, Nil{}, Nil{}, k, v), Ar.Repaired{Nil{}, Nil{}}), Ar.Rejected{x}, h))
 
 def aw.no_dm(dm: Maybe<&2, String>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ss: List<&2, Ar.Seen>, +k: String, +v: Ar.Val, -x: Ar.Refusal, h: {Ar.repair(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, [Ar.Arg{ArgRepair.ar_cur(dm, k), None{}, v}]) == Ar.Rejected{x} : Ar.Verdict}) -> {Ar.step.read(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ss, k, dm, v) == Ar.StepNo{x} : Ar.Step}:
   match dm:

@@ -8,6 +8,7 @@
 # before a part that holds a `\n` leaves its last byte alone.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines
 import ./base.bend as LA
@@ -49,7 +50,7 @@ def ecs.count(bs: List<&2, Dl.B>, n: Nat, fits: {Nat.is_le(n, Dl.lfs(bs)) == Tru
         case 0n:
           {==}
         case 1n+m:
-          LA.pdl.absurd({Dl.lfs(Dl.upto(Nil{}, 1n+m)) == 1n+m : Nat}, Equal.sym(Bool, False{}, True{}, fits))
+          Logic.absurd_true({Dl.lfs(Dl.upto(Nil{}, 1n+m)) == 1n+m : Nat}, Equal.sym(Bool, False{}, True{}, fits))
     case b <> rest:
       match b:
         case Dl.A{}:
@@ -114,7 +115,7 @@ def ecs.closed(bs: List<&2, Dl.B>, n: Nat, fits: {Nat.is_le(n, Dl.lfs(bs)) == Tr
         case 0n:
           {==}
         case 1n+m:
-          LA.pdl.absurd({DocLines.lines.Closed(Dl.upto(Nil{}, 1n+m)) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, fits))
+          Logic.absurd_true({DocLines.lines.Closed(Dl.upto(Nil{}, 1n+m)) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, fits))
     case b <> +rest:
       match b:
         case Dl.A{}:

@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW doc_plan_ffi_exact
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_plan.bend as Dp
 import ../../bend/ffi_doc_plan.bend as FDp
 import ../../bend/wire.bend as Wr
@@ -25,16 +26,16 @@ def dp.ex_end(-s: String, r: String, +q: FDp.Req, pr: {s == DocPlan.spell_req(q,
     case SCon{h, t}:
       match q:
         case FDp.QContent{st, v, o}:
-          LADocPlan.dp.absurd_t(Sigma<&1, &1, FDp.Req, q => {s == DocPlan.spell_req(q, "") : String} & {DocPlan.req_fits(q) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, FDp.Req, q => {s == DocPlan.spell_req(q, "") : String} & {DocPlan.req_fits(q) == True{} : Bool}>, ok)
         case FDp.QPublishes{re, c, w}:
-          LADocPlan.dp.absurd_t(Sigma<&1, &1, FDp.Req, q => {s == DocPlan.spell_req(q, "") : String} & {DocPlan.req_fits(q) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, FDp.Req, q => {s == DocPlan.spell_req(q, "") : String} & {DocPlan.req_fits(q) == True{} : Bool}>, ok)
 
 def dp.ex(-s: String, d: Wr.Dec<FDp.Req>, pr: LADocPlan.dp.PR(s, d), ok: {LawsBase.wire_opens_err(FDp.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FDp.Req, q => {s == DocPlan.spell_req(q, "") : String} & {DocPlan.req_fits(q) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, +r}:
       dp.ex_end(s, r, q, pr, ok)
     case Wr.Bad{}:
-      LADocPlan.dp.absurd_t(Sigma<&1, &1, FDp.Req, q => {s == DocPlan.spell_req(q, "") : String} & {DocPlan.req_fits(q) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, FDp.Req, q => {s == DocPlan.spell_req(q, "") : String} & {DocPlan.req_fits(q) == True{} : Bool}>, ok)
 
 def DocPlan.doc_plan_ffi_exact(s, ok):
   dp.ex(s, FDp.get_req(Wr.get_nat(s)), LADocPlan.dp.pr(s), ok)

@@ -7,30 +7,7 @@
 # the bits; none reads a word as a natural.
 
 import Base
-
-def cw.T(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# False is not True
-def cw.ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : cw.T(_, G)
-  Unit{}
-
-def cw.F(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# True is not False
-def cw.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : cw.F(_, G)
-  Unit{}
+import ../../base/logic/logic.bend as Logic
 
 # The flip
 # --------
@@ -266,9 +243,9 @@ def cw.top(a: U32) -> {U32.is_le(a, 4294967295) == True{} : Bool}:
 def cw.le_gt.go(p: Cmp, q: Cmp, r: Cmp, t: cw.Tr(cw.flip(p), q, r), h1: {Cmp.is_le(q) == True{} : Bool}, h2: {Cmp.is_gt(p) == True{} : Bool}) -> {Cmp.is_gt(cw.flip(r)) == True{} : Bool}:
   match p:
     case LT{}:
-      cw.ft({Cmp.is_gt(cw.flip(r)) == True{} : Bool}, h2)
+      Logic.absurd({Cmp.is_gt(cw.flip(r)) == True{} : Bool}, h2)
     case EQ{}:
-      cw.ft({Cmp.is_gt(cw.flip(r)) == True{} : Bool}, h2)
+      Logic.absurd({Cmp.is_gt(cw.flip(r)) == True{} : Bool}, h2)
     case GT{}:
       match q:
         case LT{}:
@@ -278,7 +255,7 @@ def cw.le_gt.go(p: Cmp, q: Cmp, r: Cmp, t: cw.Tr(cw.flip(p), q, r), h1: {Cmp.is_
           %Equal.sym(Cmp, r, LT{}, t) : {Cmp.is_gt(cw.flip(_)) == True{} : Bool}
           {==}
         case GT{}:
-          cw.ft({Cmp.is_gt(cw.flip(r)) == True{} : Bool}, h1)
+          Logic.absurd({Cmp.is_gt(cw.flip(r)) == True{} : Bool}, h1)
 
 # x <= y and x > k give y > k
 def cw.le_gt(+x: U32, +y: U32, +k: U32, h1: {U32.is_le(x, y) == True{} : Bool}, h2: {U32.is_gt(x, k) == True{} : Bool}) -> {U32.is_gt(y, k) == True{} : Bool}:
@@ -292,7 +269,7 @@ def cw.le_nlt.go(c: Cmp, h: {Cmp.is_le(c) == True{} : Bool}) -> {Cmp.is_lt(cw.fl
     case EQ{}:
       {==}
     case GT{}:
-      cw.ft({Cmp.is_lt(cw.flip(GT{})) == False{} : Bool}, h)
+      Logic.absurd({Cmp.is_lt(cw.flip(GT{})) == False{} : Bool}, h)
 
 # a <= b gives not b < a
 def cw.le_nlt(+a: U32, +b: U32, h: {U32.is_le(a, b) == True{} : Bool}) -> {U32.is_lt(b, a) == False{} : Bool}:
@@ -310,11 +287,11 @@ def cw.lt_top.go(p: Cmp, q: Cmp, r: Cmp, t: cw.Tr(p, q, r), h: {Cmp.is_lt(p) == 
           %Equal.sym(Cmp, r, LT{}, t) : {Cmp.is_lt(_) == True{} : Bool}
           {==}
         case GT{}:
-          cw.ft({Cmp.is_lt(r) == True{} : Bool}, hq)
+          Logic.absurd({Cmp.is_lt(r) == True{} : Bool}, hq)
     case EQ{}:
-      cw.ft({Cmp.is_lt(r) == True{} : Bool}, h)
+      Logic.absurd({Cmp.is_lt(r) == True{} : Bool}, h)
     case GT{}:
-      cw.ft({Cmp.is_lt(r) == True{} : Bool}, h)
+      Logic.absurd({Cmp.is_lt(r) == True{} : Bool}, h)
 
 # a < b gives a < 4294967295
 def cw.lt_top(+a: U32, +b: U32, h: {U32.is_lt(a, b) == True{} : Bool}) -> {U32.is_lt(a, 4294967295) == True{} : Bool}:
@@ -331,7 +308,7 @@ def cw.le_ntop.go(q: Cmp, p: Cmp, r: Cmp, t: cw.Tr(p, q, r), h1: {Cmp.is_le(p) =
           %t : {Cmp.is_lt(_) == False{} : Bool}
           h2
         case GT{}:
-          cw.ft({Cmp.is_lt(LT{}) == False{} : Bool}, h1)
+          Logic.absurd({Cmp.is_lt(LT{}) == False{} : Bool}, h1)
     case EQ{}:
       {==}
     case GT{}:
@@ -383,12 +360,12 @@ def cw.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case True{}:
       e
     case False{}:
-      cw.ft({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 # a Bool is not both True and False
 def cw.clash(-G: Type, b: Bool, h1: {b == True{} : Bool}, h2: {b == False{} : Bool}) -> G:
   match b:
     case True{}:
-      cw.tf(G, h2)
+      Logic.absurd_true(G, h2)
     case False{}:
-      cw.ft(G, h1)
+      Logic.absurd(G, h1)

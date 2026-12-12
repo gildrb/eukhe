@@ -7,6 +7,7 @@
 # (dash_closed_runs_nothing).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa
 import ../../bend/wire.bend as Wr
@@ -46,9 +47,9 @@ def drj.reply(r: Da.Conn & Da.Verdict, +t: String, h: {DashConn.cs_out(FDa.step.
 def drj.conn(c: Da.Conn, v: Da.Verdict, h: {DashConn.cv_is_closed(c) == True{} : Bool}) -> {DashConn.cs_st(FDa.step.reply((c, v))) == FDa.Live{Da.Closed{}} : FDa.St}:
   match c:
     case Da.Waiting{}:
-      LA.dcn.absurdF({DashConn.cs_st(FDa.step.reply((Da.Waiting{}, v))) == FDa.Live{Da.Closed{}} : FDa.St}, h)
+      Logic.absurd({DashConn.cs_st(FDa.step.reply((Da.Waiting{}, v))) == FDa.Live{Da.Closed{}} : FDa.St}, h)
     case Da.Paired{}:
-      LA.dcn.absurdF({DashConn.cs_st(FDa.step.reply((Da.Paired{}, v))) == FDa.Live{Da.Closed{}} : FDa.St}, h)
+      Logic.absurd({DashConn.cs_st(FDa.step.reply((Da.Paired{}, v))) == FDa.Live{Da.Closed{}} : FDa.St}, h)
     case Da.Closed{}:
       {==}
 

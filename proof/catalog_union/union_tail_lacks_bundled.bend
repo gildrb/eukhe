@@ -5,6 +5,7 @@
 # (pcu.has_in), so not k, which the bundle has.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
@@ -18,7 +19,7 @@ def pui.go(seen: Bool, hit: Bool, +ck: Nat, +ca: Nat, +cd: Nat, +ct: Maybe<&2, N
     case False{} True{}:
       +h1 = LA.pcu.has_at(bs, CU.Ent{ck, ca, cd, ct, cc, cf, ch}, k, False{}, es, eh)
       +h2 = LA.pcu.has_in(bs, k)
-      LA.pcu.absurdF({CatalogUnion.cu_times(CatalogUnion.cu_keys(CU.extra.go(CU.Ent{ck, ca, cd, ct, cc, cf, ch} <> rest, bs, False{})), k) == 0n : Nat}, Equal.trans(Bool, False{}, CU.has(bs, k), True{}, Equal.sym(Bool, CU.has(bs, k), False{}, h1), Equal.trans(Bool, CU.has(bs, k), CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), True{}, h2, hb)))
+      Logic.absurd({CatalogUnion.cu_times(CatalogUnion.cu_keys(CU.extra.go(CU.Ent{ck, ca, cd, ct, cc, cf, ch} <> rest, bs, False{})), k) == 0n : Nat}, Equal.trans(Bool, False{}, CU.has(bs, k), True{}, Equal.sym(Bool, CU.has(bs, k), False{}, h1), Equal.trans(Bool, CU.has(bs, k), CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), True{}, h2, hb)))
     case False{} False{}:
       %Equal.sym(Bool, Nat.is_eq(ck, k), False{}, eh) : {CatalogUnion.cu_bump(_, CatalogUnion.cu_times(CatalogUnion.cu_keys(CU.extra(rest, bs)), k)) == 0n : Nat}
       ih

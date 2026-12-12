@@ -7,6 +7,7 @@
 # other pair contradicts a premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/entry.bend as S
 import ../../laws/auth_flight/desk.bend as AuthFlightDesk
@@ -49,87 +50,87 @@ def pfm.fit(a: F.At, fd: F.Fd, +k: Nat, +p: String, +pre: List<&2, F.Cl>, +post:
         case F.LoadFailed{}:
           pfm.done(k, p, F.Loads{}, pre, post, n, nl)
         case F.CheckFresh{}:
-          LAE.ae.ft(pfm.G(F.Loads{}, F.CheckFresh{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Loads{}, F.CheckFresh{}, k, p, pre, post, n), answers)
         case F.CheckExpired{}:
-          LAE.ae.ft(pfm.G(F.Loads{}, F.CheckExpired{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Loads{}, F.CheckExpired{}, k, p, pre, post, n), answers)
         case F.FetchOk{}:
-          LAE.ae.ft(pfm.G(F.Loads{}, F.FetchOk{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Loads{}, F.FetchOk{}, k, p, pre, post, n), answers)
         case F.FetchFailed{}:
-          LAE.ae.ft(pfm.G(F.Loads{}, F.FetchFailed{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Loads{}, F.FetchFailed{}, k, p, pre, post, n), answers)
         case F.Stored{}:
-          LAE.ae.ft(pfm.G(F.Loads{}, F.Stored{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Loads{}, F.Stored{}, k, p, pre, post, n), answers)
     case F.Checks{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(pfm.G(F.Checks{}, F.LoadFresh{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Checks{}, F.LoadFresh{}, k, p, pre, post, n), answers)
         case F.LoadExpired{}:
-          LAE.ae.ft(pfm.G(F.Checks{}, F.LoadExpired{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Checks{}, F.LoadExpired{}, k, p, pre, post, n), answers)
         case F.LoadFailed{}:
-          LAE.ae.ft(pfm.G(F.Checks{}, F.LoadFailed{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Checks{}, F.LoadFailed{}, k, p, pre, post, n), answers)
         case F.CheckFresh{}:
-          LAE.ae.tf(pfm.G(F.Checks{}, F.CheckFresh{}, k, p, pre, post, n), stays)
+          Logic.absurd_true(pfm.G(F.Checks{}, F.CheckFresh{}, k, p, pre, post, n), stays)
         case F.CheckExpired{}:
           pfm.set(k, p, F.Checks{}, F.Fetches{}, F.DoFetch{}, pre, post, n, nl, {==})
         case F.FetchOk{}:
-          LAE.ae.ft(pfm.G(F.Checks{}, F.FetchOk{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Checks{}, F.FetchOk{}, k, p, pre, post, n), answers)
         case F.FetchFailed{}:
-          LAE.ae.ft(pfm.G(F.Checks{}, F.FetchFailed{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Checks{}, F.FetchFailed{}, k, p, pre, post, n), answers)
         case F.Stored{}:
-          LAE.ae.ft(pfm.G(F.Checks{}, F.Stored{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Checks{}, F.Stored{}, k, p, pre, post, n), answers)
     case F.Fetches{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(pfm.G(F.Fetches{}, F.LoadFresh{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Fetches{}, F.LoadFresh{}, k, p, pre, post, n), answers)
         case F.LoadExpired{}:
-          LAE.ae.ft(pfm.G(F.Fetches{}, F.LoadExpired{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Fetches{}, F.LoadExpired{}, k, p, pre, post, n), answers)
         case F.LoadFailed{}:
-          LAE.ae.ft(pfm.G(F.Fetches{}, F.LoadFailed{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Fetches{}, F.LoadFailed{}, k, p, pre, post, n), answers)
         case F.CheckFresh{}:
-          LAE.ae.ft(pfm.G(F.Fetches{}, F.CheckFresh{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Fetches{}, F.CheckFresh{}, k, p, pre, post, n), answers)
         case F.CheckExpired{}:
-          LAE.ae.ft(pfm.G(F.Fetches{}, F.CheckExpired{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Fetches{}, F.CheckExpired{}, k, p, pre, post, n), answers)
         case F.FetchOk{}:
           pfm.set(k, p, F.Fetches{}, F.Stores{}, F.DoStore{}, pre, post, n, nl, {==})
         case F.FetchFailed{}:
-          LAE.ae.tf(pfm.G(F.Fetches{}, F.FetchFailed{}, k, p, pre, post, n), stays)
+          Logic.absurd_true(pfm.G(F.Fetches{}, F.FetchFailed{}, k, p, pre, post, n), stays)
         case F.Stored{}:
-          LAE.ae.ft(pfm.G(F.Fetches{}, F.Stored{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Fetches{}, F.Stored{}, k, p, pre, post, n), answers)
     case F.Stores{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(pfm.G(F.Stores{}, F.LoadFresh{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Stores{}, F.LoadFresh{}, k, p, pre, post, n), answers)
         case F.LoadExpired{}:
-          LAE.ae.ft(pfm.G(F.Stores{}, F.LoadExpired{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Stores{}, F.LoadExpired{}, k, p, pre, post, n), answers)
         case F.LoadFailed{}:
-          LAE.ae.ft(pfm.G(F.Stores{}, F.LoadFailed{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Stores{}, F.LoadFailed{}, k, p, pre, post, n), answers)
         case F.CheckFresh{}:
-          LAE.ae.ft(pfm.G(F.Stores{}, F.CheckFresh{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Stores{}, F.CheckFresh{}, k, p, pre, post, n), answers)
         case F.CheckExpired{}:
-          LAE.ae.ft(pfm.G(F.Stores{}, F.CheckExpired{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Stores{}, F.CheckExpired{}, k, p, pre, post, n), answers)
         case F.FetchOk{}:
-          LAE.ae.ft(pfm.G(F.Stores{}, F.FetchOk{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Stores{}, F.FetchOk{}, k, p, pre, post, n), answers)
         case F.FetchFailed{}:
-          LAE.ae.ft(pfm.G(F.Stores{}, F.FetchFailed{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Stores{}, F.FetchFailed{}, k, p, pre, post, n), answers)
         case F.Stored{}:
-          LAE.ae.tf(pfm.G(F.Stores{}, F.Stored{}, k, p, pre, post, n), stays)
+          Logic.absurd_true(pfm.G(F.Stores{}, F.Stored{}, k, p, pre, post, n), stays)
     case F.Waits{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(pfm.G(F.Waits{}, F.LoadFresh{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Waits{}, F.LoadFresh{}, k, p, pre, post, n), answers)
         case F.LoadExpired{}:
-          LAE.ae.ft(pfm.G(F.Waits{}, F.LoadExpired{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Waits{}, F.LoadExpired{}, k, p, pre, post, n), answers)
         case F.LoadFailed{}:
-          LAE.ae.ft(pfm.G(F.Waits{}, F.LoadFailed{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Waits{}, F.LoadFailed{}, k, p, pre, post, n), answers)
         case F.CheckFresh{}:
-          LAE.ae.ft(pfm.G(F.Waits{}, F.CheckFresh{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Waits{}, F.CheckFresh{}, k, p, pre, post, n), answers)
         case F.CheckExpired{}:
-          LAE.ae.ft(pfm.G(F.Waits{}, F.CheckExpired{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Waits{}, F.CheckExpired{}, k, p, pre, post, n), answers)
         case F.FetchOk{}:
-          LAE.ae.ft(pfm.G(F.Waits{}, F.FetchOk{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Waits{}, F.FetchOk{}, k, p, pre, post, n), answers)
         case F.FetchFailed{}:
-          LAE.ae.ft(pfm.G(F.Waits{}, F.FetchFailed{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Waits{}, F.FetchFailed{}, k, p, pre, post, n), answers)
         case F.Stored{}:
-          LAE.ae.ft(pfm.G(F.Waits{}, F.Stored{}, k, p, pre, post, n), answers)
+          Logic.absurd(pfm.G(F.Waits{}, F.Stored{}, k, p, pre, post, n), answers)
 
 def AuthFlightDesk.flight_found_moves(pre, post, n, k, p, a, first, fd, answers, stays):
   +nl = first

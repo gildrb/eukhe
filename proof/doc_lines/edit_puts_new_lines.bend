@@ -12,6 +12,7 @@
 # first ending is again scanned byte by byte.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines
 import ./base.bend as LA
@@ -53,7 +54,7 @@ def epn.carry_take(ls: Dl.Lines, m: Nat, +c: Dl.End, h: {Nat.is_le(1n+m, PEK.pdl
         case 1n+p:
           epn.carry_take(r, p, e, h)
     case Dl.Last{t}:
-      LA.pdl.absurd({PEK.pdl.carry(List.take(&2, Dl.Piece, Dl.pieces(Dl.Last{t}), 1n+m), c) == Dl.first(PEK.pdl.drop(Dl.Last{t}, m)) : Dl.End}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({PEK.pdl.carry(List.take(&2, Dl.Piece, Dl.pieces(Dl.Last{t}), 1n+m), c) == Dl.first(PEK.pdl.drop(Dl.Last{t}, m)) : Dl.End}, Equal.sym(Bool, False{}, True{}, h))
 
 # the lines of the bytes after the j-th `\n` are the lines after the
 # first j

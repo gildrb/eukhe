@@ -8,6 +8,7 @@
 # which is off (cn.first_off). An offered l is k itself (cn.self_eq).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
@@ -21,7 +22,7 @@ def cn.contra(+l: Ef.Lv, +k: Ef.Lv, -y: Ef.Lv, -x: Ef.Lv, eq: {y == x : Ef.Lv}, 
 def cn.clear_out.at(+y: Ef.Lv, +x: Ef.Lv, b: Bool, e: {Ef.Lv.eq(y, x) == b : Bool}, rest: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, hy: {Bool.not(Effort.effort_skipped(l, k, y)) == True{} : Bool}, sk: {Effort.effort_skipped(l, k, x) == True{} : Bool}, ih: {Ef.has(rest, x) == False{} : Bool}) -> {Bool.or(Ef.Lv.eq(y, x), Ef.has(rest, x)) == False{} : Bool}:
   match b:
     case True{}:
-      LA.pe.absurdF({Bool.or(Ef.Lv.eq(y, x), Ef.has(rest, x)) == False{} : Bool}, cn.contra(l, k, y, x, LA.pe.lv_true(y, x, e), hy, sk))
+      Logic.absurd({Bool.or(Ef.Lv.eq(y, x), Ef.has(rest, x)) == False{} : Bool}, cn.contra(l, k, y, x, LA.pe.lv_true(y, x, e), hy, sk))
     case False{}:
       %Equal.sym(Bool, Ef.Lv.eq(y, x), False{}, e) : {Bool.or(_, Ef.has(rest, x)) == False{} : Bool}
       ih
@@ -294,23 +295,23 @@ def cn.sk_off(l: Ef.Lv, y: Ef.Lv, el: {Ef.Lv.eq(l, Ef.Off{}) == False{} : Bool},
     case Ef.Off{}:
       match y:
         case Ef.Off{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, el)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, el)
         case Ef.Minimal{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Minimal{}) == True{} : Bool}, el)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Minimal{}) == True{} : Bool}, el)
         case Ef.Low{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Low{}) == True{} : Bool}, el)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Low{}) == True{} : Bool}, el)
         case Ef.Medium{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Medium{}) == True{} : Bool}, el)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Medium{}) == True{} : Bool}, el)
         case Ef.High{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.High{}) == True{} : Bool}, el)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.High{}) == True{} : Bool}, el)
         case Ef.Xhigh{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Xhigh{}) == True{} : Bool}, el)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Xhigh{}) == True{} : Bool}, el)
         case Ef.Max{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Max{}) == True{} : Bool}, el)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Off{}, Ef.Off{}, Ef.Max{}) == True{} : Bool}, el)
     case Ef.Minimal{}:
       match y:
         case Ef.Off{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Minimal{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Minimal{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
         case Ef.Minimal{}:
           {==}
         case Ef.Low{}:
@@ -326,7 +327,7 @@ def cn.sk_off(l: Ef.Lv, y: Ef.Lv, el: {Ef.Lv.eq(l, Ef.Off{}) == False{} : Bool},
     case Ef.Low{}:
       match y:
         case Ef.Off{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Low{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Low{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
         case Ef.Minimal{}:
           {==}
         case Ef.Low{}:
@@ -342,7 +343,7 @@ def cn.sk_off(l: Ef.Lv, y: Ef.Lv, el: {Ef.Lv.eq(l, Ef.Off{}) == False{} : Bool},
     case Ef.Medium{}:
       match y:
         case Ef.Off{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Medium{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Medium{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
         case Ef.Minimal{}:
           {==}
         case Ef.Low{}:
@@ -358,7 +359,7 @@ def cn.sk_off(l: Ef.Lv, y: Ef.Lv, el: {Ef.Lv.eq(l, Ef.Off{}) == False{} : Bool},
     case Ef.High{}:
       match y:
         case Ef.Off{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.High{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
+          Logic.absurd_true({Effort.effort_skipped(Ef.High{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
         case Ef.Minimal{}:
           {==}
         case Ef.Low{}:
@@ -374,7 +375,7 @@ def cn.sk_off(l: Ef.Lv, y: Ef.Lv, el: {Ef.Lv.eq(l, Ef.Off{}) == False{} : Bool},
     case Ef.Xhigh{}:
       match y:
         case Ef.Off{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Xhigh{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Xhigh{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
         case Ef.Minimal{}:
           {==}
         case Ef.Low{}:
@@ -390,7 +391,7 @@ def cn.sk_off(l: Ef.Lv, y: Ef.Lv, el: {Ef.Lv.eq(l, Ef.Off{}) == False{} : Bool},
     case Ef.Max{}:
       match y:
         case Ef.Off{}:
-          LA.pe.absurd({Effort.effort_skipped(Ef.Max{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
+          Logic.absurd_true({Effort.effort_skipped(Ef.Max{}, Ef.Off{}, Ef.Off{}) == True{} : Bool}, ey)
         case Ef.Minimal{}:
           {==}
         case Ef.Low{}:
@@ -410,7 +411,7 @@ def cn.first_off.y(+y: Ef.Lv, +r: List<&2, Ef.Lv>, +l: Ef.Lv, c: Bool, ec: {Ef.L
       LA.pe.lv_true(y, Ef.Off{}, ec)
     case False{}:
       +hy = cn.clear_out(y <> r, l, Ef.Off{}, y, hc, cn.sk_off(l, y, el, ec))
-      LA.pe.absurd({y == Ef.Off{} : Ef.Lv}, cn.refl_contra(y, r, hy))
+      Logic.absurd_true({y == Ef.Off{} : Ef.Lv}, cn.refl_contra(y, r, hy))
 
 # with every level but off skipped, and l not in lad, lad starts at off
 def cn.first_off(lad: List<&2, Ef.Lv>, +l: Ef.Lv, c: Bool, ec: {Ef.Lv.eq(l, Ef.Off{}) == c : Bool}, hc: {Effort.effort_clear(lad, l, Ef.Off{}) == True{} : Bool}, hl: {Ef.has(lad, l) == False{} : Bool}, ho: {Ef.has(lad, Ef.Off{}) == True{} : Bool}) -> {Ef.first(lad, Ef.Off{}) == Ef.Off{} : Ef.Lv}:
@@ -420,7 +421,7 @@ def cn.first_off(lad: List<&2, Ef.Lv>, +l: Ef.Lv, c: Bool, ec: {Ef.Lv.eq(l, Ef.O
     case +y <> +r:
       match c:
         case True{}:
-          LA.pe.absurdF({Ef.first(y <> r, Ef.Off{}) == Ef.Off{} : Ef.Lv}, cn.off_contra(y <> r, l, LA.pe.lv_true(l, Ef.Off{}, ec), hl, ho))
+          Logic.absurd({Ef.first(y <> r, Ef.Off{}) == Ef.Off{} : Ef.Lv}, cn.off_contra(y <> r, l, LA.pe.lv_true(l, Ef.Off{}, ec), hl, ho))
         case False{}:
           cn.first_off.y(y, r, l, Ef.Lv.eq(y, Ef.Off{}), {==}, ec, hc)
 
@@ -460,7 +461,7 @@ def cn.self_eq(+lad: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, c: Bool, ec: {Ef.Lv.
     case False{}:
       +sk = LA.pe.or_l_false(Ef.Lv.eq(l, k), Effort.effort_skipped(l, k, l), ec, cn.self(l, k))
       +hx = cn.clear_out(lad, l, k, l, hc, sk)
-      LA.pe.absurdF({l == k : Ef.Lv}, Equal.trans(Bool, False{}, Ef.has(lad, l), True{}, Equal.sym(Bool, Ef.has(lad, l), False{}, hx), eb))
+      Logic.absurd({l == k : Ef.Lv}, Equal.trans(Bool, False{}, Ef.has(lad, l), True{}, Equal.sym(Bool, Ef.has(lad, l), False{}, hx), eb))
 
 def cn.clamp_at(b: Bool, +lad: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, eb: {Ef.has(lad, l) == b : Bool}, +hk: {Ef.has(lad, k) == True{} : Bool}, +hc: {Effort.effort_clear(lad, l, k) == True{} : Bool}) -> {Ef.clamp.at(b, l, lad) == k : Ef.Lv}:
   match b:

@@ -1,6 +1,7 @@
 # eukhe: lemmas of the proofs of area doc_plan
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_plan.bend as Dp
 import ../../bend/ffi_doc_plan.bend as FDp
 import ../../bend/wire.bend as Wr
@@ -17,34 +18,19 @@ import ../../laws/doc_plan.bend as DocPlan
 
 # ---- logic ----
 
-def dp.BD(b: Bool, T: Type, F: Type) -> Type:
-  match b:
-    case True{}:
-      T
-    case False{}:
-      F
-
-def dp.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : dp.BD(_, G, Unit)
-  Unit{}
-
-def dp.absurd_t(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : dp.BD(_, Unit, G)
-  Unit{}
-
 def dp.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      dp.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def dp.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      dp.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def dp.and2(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}

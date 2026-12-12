@@ -6,6 +6,7 @@
 # as Maybe.or does (pas.fills: the api test is True, pcu.is_eq_refl).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
@@ -22,7 +23,7 @@ def pas.fill_or(t: Maybe<&2, Nat>, +c: Maybe<&2, Nat>) -> {CU.fill(t, c, True{})
 def pas.fills(s: Bool, +k: Nat, +a: Nat, +d: Nat, +t: Maybe<&2, Nat>, +cm: Maybe<&2, Nat>, +ft: Maybe<&2, Nat>, +hd: Maybe<&2, Nat>, +ct: Maybe<&2, Nat>, +cc: Maybe<&2, Nat>, +cf: Maybe<&2, Nat>, +ch: Maybe<&2, Nat>, hs: {s == True{} : Bool}) -> {CU.Ent{k, a, d, CU.fill(t, ct, s), CU.fill(cm, cc, s), CU.fill(ft, cf, s), CU.fill(hd, ch, s)} == CU.Ent{k, a, d, Maybe.or(&2, Nat, t, ct), Maybe.or(&2, Nat, cm, cc), Maybe.or(&2, Nat, ft, cf), Maybe.or(&2, Nat, hd, ch)} : CU.Ent}:
   match s:
     case False{}:
-      LA.pcu.absurdF({CU.Ent{k, a, d, CU.fill(t, ct, False{}), CU.fill(cm, cc, False{}), CU.fill(ft, cf, False{}), CU.fill(hd, ch, False{})} == CU.Ent{k, a, d, Maybe.or(&2, Nat, t, ct), Maybe.or(&2, Nat, cm, cc), Maybe.or(&2, Nat, ft, cf), Maybe.or(&2, Nat, hd, ch)} : CU.Ent}, hs)
+      Logic.absurd({CU.Ent{k, a, d, CU.fill(t, ct, False{}), CU.fill(cm, cc, False{}), CU.fill(ft, cf, False{}), CU.fill(hd, ch, False{})} == CU.Ent{k, a, d, Maybe.or(&2, Nat, t, ct), Maybe.or(&2, Nat, cm, cc), Maybe.or(&2, Nat, ft, cf), Maybe.or(&2, Nat, hd, ch)} : CU.Ent}, hs)
     case True{}:
       %Equal.sym(Maybe<&2, Nat>, CU.fill(t, ct, True{}), Maybe.or(&2, Nat, t, ct), pas.fill_or(t, ct)) : {CU.Ent{k, a, d, _, CU.fill(cm, cc, True{}), CU.fill(ft, cf, True{}), CU.fill(hd, ch, True{})} == CU.Ent{k, a, d, Maybe.or(&2, Nat, t, ct), Maybe.or(&2, Nat, cm, cc), Maybe.or(&2, Nat, ft, cf), Maybe.or(&2, Nat, hd, ch)} : CU.Ent}
       %Equal.sym(Maybe<&2, Nat>, CU.fill(cm, cc, True{}), Maybe.or(&2, Nat, cm, cc), pas.fill_or(cm, cc)) : {CU.Ent{k, a, d, Maybe.or(&2, Nat, t, ct), _, CU.fill(ft, cf, True{}), CU.fill(hd, ch, True{})} == CU.Ent{k, a, d, Maybe.or(&2, Nat, t, ct), Maybe.or(&2, Nat, cm, cc), Maybe.or(&2, Nat, ft, cf), Maybe.or(&2, Nat, hd, ch)} : CU.Ent}

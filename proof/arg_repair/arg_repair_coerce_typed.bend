@@ -6,6 +6,7 @@
 # declared type (ct.typed).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
 import ../../laws/arg_repair.bend as ArgRepair
 import ./base.bend as AB
@@ -157,17 +158,17 @@ def ct.typed(k: Ar.Ty, +t: String, -n: String, -it: Maybe<&2, String>, r: Maybe<
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
             case Ar.TNum{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
             case Ar.TStr{y}:
               hk
             case Ar.TOne{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
             case Ar.TObj{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
             case Ar.TArr{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
     case Ar.KBoolean{}:
       match r:
         case None{}:
@@ -177,15 +178,15 @@ def ct.typed(k: Ar.Ty, +t: String, -n: String, -it: Maybe<&2, String>, r: Maybe<
             case Ar.TBool{b}:
               hk
             case Ar.TNum{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
             case Ar.TStr{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
             case Ar.TOne{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
             case Ar.TObj{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
             case Ar.TArr{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
     case Ar.KInteger{}:
       match r:
         case None{}:
@@ -193,17 +194,17 @@ def ct.typed(k: Ar.Ty, +t: String, -n: String, -it: Maybe<&2, String>, r: Maybe<
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
             case Ar.TNum{y}:
               ct.or_l(String.eq(t, "integer"), String.eq(t, "number"), hk)
             case Ar.TStr{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
             case Ar.TOne{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
             case Ar.TObj{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
             case Ar.TArr{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
     case Ar.KNumber{}:
       match r:
         case None{}:
@@ -211,17 +212,17 @@ def ct.typed(k: Ar.Ty, +t: String, -n: String, -it: Maybe<&2, String>, r: Maybe<
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
             case Ar.TNum{y}:
               ct.or_r(String.eq(t, "integer"), String.eq(t, "number"), hk)
             case Ar.TStr{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
             case Ar.TOne{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
             case Ar.TObj{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
             case Ar.TArr{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
     case Ar.KObject{}:
       match r:
         case None{}:
@@ -229,17 +230,17 @@ def ct.typed(k: Ar.Ty, +t: String, -n: String, -it: Maybe<&2, String>, r: Maybe<
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
             case Ar.TNum{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
             case Ar.TStr{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
             case Ar.TOne{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
             case Ar.TObj{}:
               hk
             case Ar.TArr{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
     case Ar.KArray{}:
       match r:
         case None{}:
@@ -247,15 +248,15 @@ def ct.typed(k: Ar.Ty, +t: String, -n: String, -it: Maybe<&2, String>, r: Maybe<
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
             case Ar.TNum{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
             case Ar.TStr{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
             case Ar.TOne{}:
               hk
             case Ar.TObj{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
             case Ar.TArr{}:
               hk
     case Ar.KOther{}:
@@ -265,17 +266,17 @@ def ct.typed(k: Ar.Ty, +t: String, -n: String, -it: Maybe<&2, String>, r: Maybe<
         case Some{x}:
           match x:
             case Ar.TBool{b}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TBool{b}}) == True{} : Bool}, hr)
             case Ar.TNum{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TNum{y}}) == True{} : Bool}, hr)
             case Ar.TStr{y}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TStr{y}}) == True{} : Bool}, hr)
             case Ar.TOne{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TOne{}}) == True{} : Bool}, hr)
             case Ar.TObj{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TObj{}}) == True{} : Bool}, hr)
             case Ar.TArr{}:
-              AB.ab.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
+              Logic.absurd({ArgRepair.ar_typed(Some{Ar.Prop{n, Some{t}, it}}, Some{Ar.TArr{}}) == True{} : Bool}, hr)
 
 def ct.kind_of(+t: String, s: Bool, b: Bool, i: Bool, n: Bool, o: Bool, a: Bool, es: {String.eq(t, "string") == s : Bool}, eb: {String.eq(t, "boolean") == b : Bool}, ei: {String.eq(t, "integer") == i : Bool}, en: {String.eq(t, "number") == n : Bool}, eo: {String.eq(t, "object") == o : Bool}, ea: {String.eq(t, "array") == a : Bool}) -> {ct.kind_ok(t, Ar.kind.of(t, s, b, i, n, o, a)) == True{} : Bool}:
   match s:

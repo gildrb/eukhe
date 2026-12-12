@@ -5,6 +5,7 @@
 # its key (pcu.has_in), so never one with key k, which the bundle lacks.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
@@ -14,7 +15,7 @@ def puo.go(seen: Bool, hit: Bool, +ck: Nat, +ca: Nat, +cd: Nat, +ct: Maybe<&2, N
     case True{} True{}:
       +h1 = LA.pcu.has_at(bs, CU.Ent{ck, ca, cd, ct, cc, cf, ch}, k, True{}, es, eh)
       +h2 = LA.pcu.has_in(bs, k)
-      LA.pcu.absurdF({CatalogUnion.cu_times(CatalogUnion.cu_keys(CU.extra.go(CU.Ent{ck, ca, cd, ct, cc, cf, ch} <> rest, bs, True{})), k) == CatalogUnion.cu_bump(True{}, CatalogUnion.cu_times(CatalogUnion.cu_keys(rest), k)) : Nat}, Equal.trans(Bool, False{}, CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), True{}, Equal.sym(Bool, CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), False{}, hb), Equal.trans(Bool, CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), CU.has(bs, k), True{}, Equal.sym(Bool, CU.has(bs, k), CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), h2), h1)))
+      Logic.absurd({CatalogUnion.cu_times(CatalogUnion.cu_keys(CU.extra.go(CU.Ent{ck, ca, cd, ct, cc, cf, ch} <> rest, bs, True{})), k) == CatalogUnion.cu_bump(True{}, CatalogUnion.cu_times(CatalogUnion.cu_keys(rest), k)) : Nat}, Equal.trans(Bool, False{}, CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), True{}, Equal.sym(Bool, CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), False{}, hb), Equal.trans(Bool, CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), CU.has(bs, k), True{}, Equal.sym(Bool, CU.has(bs, k), CatalogUnion.cu_in(CatalogUnion.cu_keys(bs), k), h2), h1)))
     case True{} False{}:
       ih
     case False{} True{}:

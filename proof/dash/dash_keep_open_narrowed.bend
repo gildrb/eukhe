@@ -8,6 +8,7 @@
 # not 0 (kn.low, computed per digit pair), so the file is narrowed.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../laws/dash.bend as Dash
 import ./base.bend as LA
@@ -41,16 +42,16 @@ def km.shift(u: Nat, +r: Nat, +d: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(Nat.
 def kn.lt0(-G: Type, q: Nat, e: {Nat.is_lt(q, 0n) == True{} : Bool}) -> G:
   match q:
     case 0n:
-      LA.dashboard_auth.pa.absurdF(G, e)
+      Logic.absurd(G, e)
     case 1n+p:
-      LA.dashboard_auth.pa.absurdF(G, e)
+      Logic.absurd(G, e)
 
 def kn.low(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_lt(o, 8n) == True{} : Bool}, open: {Nat.is_eq(Nat.add(g, o), 0n) == False{} : Bool}) -> {Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(g, 8n), o), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}:
   match g:
     case 0n:
       match o:
         case 0n:
-          LA.dashboard_auth.pa.absurdT({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(0n, 8n), 0n), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, open)
+          Logic.absurd_true({Da.keep.private(Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(0n, 8n), 0n), 63n, 0n, 0n)), 0n)) == Da.Restrict{} : Da.Keep}, open)
         case 1n:
           {==}
         case 2n:

@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area doc_seen share
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen
 
@@ -13,30 +14,19 @@ import ../../laws/doc_seen.bend as DocSeen
 # Logic and numbers
 # -----------------
 
-def documents.pv.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def documents.pv.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : documents.pv.BD(_, Unit, A)
-  Unit{}
-
 def documents.pv.and_l(p: Bool, q: Bool, h: {Bool.and(p, q) == True{} : Bool}) -> {p == True{} : Bool}:
   match p:
     case True{}:
       {==}
     case False{}:
-      documents.pv.absurd({False{} == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({False{} == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
 
 def documents.pv.and_r(p: Bool, q: Bool, h: {Bool.and(p, q) == True{} : Bool}) -> {q == True{} : Bool}:
   match p:
     case True{}:
       h
     case False{}:
-      documents.pv.absurd({q == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({q == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
 
 def pv.and_tt(p: Bool, q: Bool, hp: {p == True{} : Bool}, hq: {q == True{} : Bool}) -> {Bool.and(p, q) == True{} : Bool}:
   %Equal.sym(Bool, p, True{}, hp) : {Bool.and(_, q) == True{} : Bool}
@@ -196,7 +186,7 @@ def dsr.take_all(xs: List<&2, Ds.At>, n: Nat, h: {Nat.is_le(List.length(&2, Ds.A
     case Nil{} m:
       {==}
     case +x <> t 0n:
-      documents.pv.absurd({List.take(&2, Ds.At, x <> t, 0n) == x <> t : List<&2, Ds.At>}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({List.take(&2, Ds.At, x <> t, 0n) == x <> t : List<&2, Ds.At>}, Equal.sym(Bool, False{}, True{}, h))
     case +x <> +t 1n+p:
       %Equal.sym(List<&2, Ds.At>, List.take(&2, Ds.At, t, p), t, dsr.take_all(t, p, h)) : {x <> _ == x <> t : List<&2, Ds.At>}
       {==}
@@ -238,7 +228,7 @@ def dsr.le_succ(a: Nat, m: Nat, h: {Nat.is_le(1n+a, m) == True{} : Bool}) -> {Na
     case 0n 1n+j:
       {==}
     case 1n+k 0n:
-      documents.pv.absurd({Nat.is_le(1n+k, 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({Nat.is_le(1n+k, 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+k 1n+j:
       dsr.le_succ(k, j, h)
 
@@ -249,7 +239,7 @@ def dsr.le_add_l(a: Nat, -b: Nat, m: Nat, h: {Nat.is_le(Nat.add(a, b), m) == Tru
     case 0n 1n+j:
       {==}
     case 1n+k 0n:
-      documents.pv.absurd({Nat.is_le(1n+k, 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({Nat.is_le(1n+k, 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+k 1n+j:
       dsr.le_add_l(k, b, j, h)
 

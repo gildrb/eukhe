@@ -8,6 +8,7 @@
 # other pair contradicts the premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F
 import ../../bend/ffi_auth_flight.bend as FA
 import ../../laws/auth_flight/entry.bend as AuthFlightEntry
@@ -36,45 +37,45 @@ def afm.fit(a: F.At, fd: F.Fd, +k: Nat, +p: String, +cs: List<&2, F.Cl>, +n: Nat
         case F.LoadFailed{}:
           (Nil{}, {==})
         case F.CheckFresh{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.CheckFresh{}), F.CheckFresh{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.CheckFresh{}), F.CheckFresh{}, k, p, cs, n, c, f, w), takes)
         case F.CheckExpired{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.CheckExpired{}), F.CheckExpired{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.CheckExpired{}), F.CheckExpired{}, k, p, cs, n, c, f, w), takes)
         case F.FetchOk{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.FetchOk{}), F.FetchOk{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.FetchOk{}), F.FetchOk{}, k, p, cs, n, c, f, w), takes)
         case F.FetchFailed{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.FetchFailed{}), F.FetchFailed{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.FetchFailed{}), F.FetchFailed{}, k, p, cs, n, c, f, w), takes)
         case F.Stored{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.Stored{}), F.Stored{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Loads{}, F.Stored{}), F.Stored{}, k, p, cs, n, c, f, w), takes)
     case F.Checks{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.LoadFresh{}), F.LoadFresh{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.LoadFresh{}), F.LoadFresh{}, k, p, cs, n, c, f, w), takes)
         case F.LoadExpired{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.LoadExpired{}), F.LoadExpired{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.LoadExpired{}), F.LoadExpired{}, k, p, cs, n, c, f, w), takes)
         case F.LoadFailed{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.LoadFailed{}), F.LoadFailed{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.LoadFailed{}), F.LoadFailed{}, k, p, cs, n, c, f, w), takes)
         case F.CheckFresh{}:
           (D.af_wake(p, F.DoDone{}, D.af_cut(k, cs)), {==})
         case F.CheckExpired{}:
           (Nil{}, {==})
         case F.FetchOk{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.FetchOk{}), F.FetchOk{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.FetchOk{}), F.FetchOk{}, k, p, cs, n, c, f, w), takes)
         case F.FetchFailed{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.FetchFailed{}), F.FetchFailed{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.FetchFailed{}), F.FetchFailed{}, k, p, cs, n, c, f, w), takes)
         case F.Stored{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.Stored{}), F.Stored{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Checks{}, F.Stored{}), F.Stored{}, k, p, cs, n, c, f, w), takes)
     case F.Fetches{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.LoadFresh{}), F.LoadFresh{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.LoadFresh{}), F.LoadFresh{}, k, p, cs, n, c, f, w), takes)
         case F.LoadExpired{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.LoadExpired{}), F.LoadExpired{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.LoadExpired{}), F.LoadExpired{}, k, p, cs, n, c, f, w), takes)
         case F.LoadFailed{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.LoadFailed{}), F.LoadFailed{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.LoadFailed{}), F.LoadFailed{}, k, p, cs, n, c, f, w), takes)
         case F.CheckFresh{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.CheckFresh{}), F.CheckFresh{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.CheckFresh{}), F.CheckFresh{}, k, p, cs, n, c, f, w), takes)
         case F.CheckExpired{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.CheckExpired{}), F.CheckExpired{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.CheckExpired{}), F.CheckExpired{}, k, p, cs, n, c, f, w), takes)
         case F.FetchOk{}:
           match w:
             case F.W{s, fl, ld, m}:
@@ -84,23 +85,23 @@ def afm.fit(a: F.At, fd: F.Fd, +k: Nat, +p: String, +cs: List<&2, F.Cl>, +n: Nat
             case F.W{s, fl, ld, m}:
               (D.af_wake(p, F.DoDone{}, D.af_cut(k, cs)), {==})
         case F.Stored{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.Stored{}), F.Stored{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Fetches{}, F.Stored{}), F.Stored{}, k, p, cs, n, c, f, w), takes)
     case F.Stores{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.LoadFresh{}), F.LoadFresh{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.LoadFresh{}), F.LoadFresh{}, k, p, cs, n, c, f, w), takes)
         case F.LoadExpired{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.LoadExpired{}), F.LoadExpired{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.LoadExpired{}), F.LoadExpired{}, k, p, cs, n, c, f, w), takes)
         case F.LoadFailed{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.LoadFailed{}), F.LoadFailed{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.LoadFailed{}), F.LoadFailed{}, k, p, cs, n, c, f, w), takes)
         case F.CheckFresh{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.CheckFresh{}), F.CheckFresh{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.CheckFresh{}), F.CheckFresh{}, k, p, cs, n, c, f, w), takes)
         case F.CheckExpired{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.CheckExpired{}), F.CheckExpired{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.CheckExpired{}), F.CheckExpired{}, k, p, cs, n, c, f, w), takes)
         case F.FetchOk{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.FetchOk{}), F.FetchOk{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.FetchOk{}), F.FetchOk{}, k, p, cs, n, c, f, w), takes)
         case F.FetchFailed{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.FetchFailed{}), F.FetchFailed{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Stores{}, F.FetchFailed{}), F.FetchFailed{}, k, p, cs, n, c, f, w), takes)
         case F.Stored{}:
           match w:
             case F.W{s, fl, ld, m}:
@@ -114,21 +115,21 @@ def afm.fit(a: F.At, fd: F.Fd, +k: Nat, +p: String, +cs: List<&2, F.Cl>, +n: Nat
     case F.Waits{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.LoadFresh{}), F.LoadFresh{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.LoadFresh{}), F.LoadFresh{}, k, p, cs, n, c, f, w), takes)
         case F.LoadExpired{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.LoadExpired{}), F.LoadExpired{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.LoadExpired{}), F.LoadExpired{}, k, p, cs, n, c, f, w), takes)
         case F.LoadFailed{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.LoadFailed{}), F.LoadFailed{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.LoadFailed{}), F.LoadFailed{}, k, p, cs, n, c, f, w), takes)
         case F.CheckFresh{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.CheckFresh{}), F.CheckFresh{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.CheckFresh{}), F.CheckFresh{}, k, p, cs, n, c, f, w), takes)
         case F.CheckExpired{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.CheckExpired{}), F.CheckExpired{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.CheckExpired{}), F.CheckExpired{}, k, p, cs, n, c, f, w), takes)
         case F.FetchOk{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.FetchOk{}), F.FetchOk{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.FetchOk{}), F.FetchOk{}, k, p, cs, n, c, f, w), takes)
         case F.FetchFailed{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.FetchFailed{}), F.FetchFailed{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.FetchFailed{}), F.FetchFailed{}, k, p, cs, n, c, f, w), takes)
         case F.Stored{}:
-          LAE.ae.ft(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.Stored{}), F.Stored{}, k, p, cs, n, c, f, w), takes)
+          Logic.absurd(afm.G(AuthFlightEntry.af_takes(F.Waits{}, F.Stored{}), F.Stored{}, k, p, cs, n, c, f, w), takes)
 
 def AuthFlightEntry.flight_step_is_model(cs, n, k, fits, j, p, a, at, fd, c, f, w, takes):
   %LAE.ae.answers_r(F.Desk{cs, n}, F.Found{k, fd}, fits) : &rest: List<&2, F.To> -> {AuthFlightEntry.af_reply(_) == AuthFlightEntry.af_spell_out(F.Acts{F.To{k, AuthFlightEntry.af_model_fd(fd, AuthFlightEntry.af_inflight(p, cs), c, f, w)} <> rest}) : String}

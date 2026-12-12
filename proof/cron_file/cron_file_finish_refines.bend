@@ -9,6 +9,7 @@
 # changes nothing either (`cfn.noop`).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
 import ../../bend/cron_file.bend as CF
@@ -187,7 +188,7 @@ def cfn.untouched_rows(t: List<&2, Cr.Rec>, +u: Nat) -> {CronFileView.finish_row
 def cfn.names_away(k: Maybe<&2, Nat>, +i: Nat, +x: Nat, g: {CronFile.names_spec(i, k) == True{} : Bool}, ne: {Nat.is_eq(i, x) == False{} : Bool}) -> {CronFile.names_spec(x, k) == False{} : Bool}:
   match k:
     case None{}:
-      LCfl.cfl.absurdF({False{} == False{} : Bool}, g)
+      Logic.absurd({False{} == False{} : Bool}, g)
     case Some{+y}:
       +iy = LCfl.cfl.eq_of(i, y, g)
       %iy : {Nat.is_eq(x, _) == False{} : Bool}
@@ -567,7 +568,7 @@ def cfn.id_finish(+p: Nat, +c: Nat, +o: Cr.Out, +j: Cr.Job) -> {CronFileView.id_
 def cfn.on_own(+v: Nat, +p: Nat, +c: Nat, +o: Cr.Out, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, Nat>, +k: Nat, cl: Maybe<&2, Cr.Claim>, +ru: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, +r3: List<&2, Nat>, +rd: List<&2, Nat>, +eqo: {cfn.owned(p, Cr.Job{i, s, st, nx, k, cl, ru, ss, h}) == True{} : Bool}) -> {(Some{CronFileView.fin_row(CronStore.finish_spec(1n+v, Cron.fact_of(Cr.Job{i, s, st, nx, k, cl, ru, ss, h}, 1n+v), Cron.ran_of(o), Cron.failed_of(o), Nat.mul(c, 1n+v)), Cr.Job{i, s, st, nx, k, cl, ru, ss, h}, 1n+v)}, (Nil{}, (r3, rd))) == (Some{CronFileView.row_of(Cr.finish(p, c, o, Cr.Job{i, s, st, nx, k, cl, ru, ss, h}), 1n+v)}, (LCfd.cfd.own(Cr.finish(p, c, o, Cr.Job{i, s, st, nx, k, cl, ru, ss, h}), 1n+v), (r3, rd))) : CronFileView.Obs()}:
   match cl:
     case None{}:
-      LCfl.cfl.absurdF({(Some{CronFileView.fin_row(CronStore.finish_spec(1n+v, Cron.fact_of(Cr.Job{i, s, st, nx, k, None{}, ru, ss, h}, 1n+v), Cron.ran_of(o), Cron.failed_of(o), Nat.mul(c, 1n+v)), Cr.Job{i, s, st, nx, k, None{}, ru, ss, h}, 1n+v)}, (Nil{}, (r3, rd))) == (Some{CronFileView.row_of(Cr.finish(p, c, o, Cr.Job{i, s, st, nx, k, None{}, ru, ss, h}), 1n+v)}, (LCfd.cfd.own(Cr.finish(p, c, o, Cr.Job{i, s, st, nx, k, None{}, ru, ss, h}), 1n+v), (r3, rd))) : CronFileView.Obs()}, eqo)
+      Logic.absurd({(Some{CronFileView.fin_row(CronStore.finish_spec(1n+v, Cron.fact_of(Cr.Job{i, s, st, nx, k, None{}, ru, ss, h}, 1n+v), Cron.ran_of(o), Cron.failed_of(o), Nat.mul(c, 1n+v)), Cr.Job{i, s, st, nx, k, None{}, ru, ss, h}, 1n+v)}, (Nil{}, (r3, rd))) == (Some{CronFileView.row_of(Cr.finish(p, c, o, Cr.Job{i, s, st, nx, k, None{}, ru, ss, h}), 1n+v)}, (LCfd.cfd.own(Cr.finish(p, c, o, Cr.Job{i, s, st, nx, k, None{}, ru, ss, h}), 1n+v), (r3, rd))) : CronFileView.Obs()}, eqo)
     case Some{c0}:
       match c0:
         case Cr.Claim{+oc, +w}:

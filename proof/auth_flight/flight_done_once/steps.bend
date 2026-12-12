@@ -6,6 +6,7 @@
 # (pq).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
 import ../../../laws/auth_flight/entry.bend as S
 import ../../../laws/auth_flight/safety.bend as SS
@@ -182,92 +183,92 @@ def pen.fit(a: F.At, fd: F.Fd, +k: Nat, -j: Nat, +p: String, +cs: List<&2, F.Cl>
         case F.LoadFailed{}:
           MV.mv.end_done(i, k, cs, n, F.Cl{j, p, F.Loads{}}, at, hi, en)
         case F.CheckFresh{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.CheckExpired{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.FetchOk{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.FetchFailed{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.Stored{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
     case F.Checks{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.LoadExpired{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.LoadFailed{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.CheckFresh{}:
           MV.mv.end_land(i, k, p, cs, n, F.Cl{j, p, F.Checks{}}, at, hi, en)
         case F.CheckExpired{}:
           MV.mv.no_end1(MV.mv.EndGoal(i, F.DRes{F.Desk{D.af_set(k, F.Fetches{}, cs), n}, F.Acts{[F.To{k, F.DoFetch{}}]}}), Nat.is_eq(k, i), en)
         case F.FetchOk{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.FetchFailed{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.Stored{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
     case F.Fetches{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.LoadExpired{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.LoadFailed{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.CheckFresh{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.CheckExpired{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.FetchOk{}:
           MV.mv.no_end1(MV.mv.EndGoal(i, F.DRes{F.Desk{D.af_set(k, F.Stores{}, cs), n}, F.Acts{[F.To{k, F.DoStore{}}]}}), Nat.is_eq(k, i), en)
         case F.FetchFailed{}:
           MV.mv.end_land(i, k, p, cs, n, F.Cl{j, p, F.Fetches{}}, at, hi, en)
         case F.Stored{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
     case F.Stores{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.LoadExpired{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.LoadFailed{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.CheckFresh{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.CheckExpired{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.FetchOk{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.FetchFailed{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.Stored{}:
           MV.mv.end_land(i, k, p, cs, n, F.Cl{j, p, F.Stores{}}, at, hi, en)
     case F.Waits{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.LoadExpired{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.LoadFailed{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.CheckFresh{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.CheckExpired{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.FetchOk{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.FetchFailed{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
         case F.Stored{}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
 
 def pen.found(m: Maybe<&2, F.Cl>, +fd: F.Fd, +k: Nat, +cs: List<&2, F.Cl>, +n: Nat, +at: {S.af_find(k, cs) == m : Maybe<&2, F.Cl>}, +i: Nat, hi: {MV.mv.ids(F.Desk{cs, n}) == True{} : Bool}, en: {SS.af_ends(i, SS.af_out(D.af_found_at(m, fd, k, cs, n))) == True{} : Bool}) -> MV.mv.EndGoal(i, D.af_found_at(m, fd, k, cs, n)):
   match m:
     case None{}:
-      LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+      Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
     case Some{x}:
       match x:
         case F.Cl{+j, +p, +a}:
@@ -276,13 +277,13 @@ def pen.found(m: Maybe<&2, F.Cl>, +fd: F.Fd, +k: Nat, +cs: List<&2, F.Cl>, +n: N
 def pen.unwind(m: Maybe<&2, F.Cl>, +k: Nat, +cs: List<&2, F.Cl>, +n: Nat, +at: {S.af_find(k, cs) == m : Maybe<&2, F.Cl>}, +i: Nat, hi: {MV.mv.ids(F.Desk{cs, n}) == True{} : Bool}, en: {SS.af_ends(i, SS.af_out(D.af_unwind_at(m, k, cs, n))) == True{} : Bool}) -> MV.mv.EndGoal(i, D.af_unwind_at(m, k, cs, n)):
   match m:
     case None{}:
-      LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
+      Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Off{}}), en)
     case Some{x}:
       match x:
         case F.Cl{+j, +p, a}:
           match a:
             case F.Loads{}:
-              LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{D.af_cut(k, cs), n}, F.Acts{Nil{}}}), en)
+              Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{D.af_cut(k, cs), n}, F.Acts{Nil{}}}), en)
             case F.Checks{}:
               MV.mv.end_unwind(i, k, p, cs, n, hi, en)
             case F.Fetches{}:
@@ -290,7 +291,7 @@ def pen.unwind(m: Maybe<&2, F.Cl>, +k: Nat, +cs: List<&2, F.Cl>, +n: Nat, +at: {
             case F.Stores{}:
               MV.mv.end_unwind(i, k, p, cs, n, hi, en)
             case F.Waits{}:
-              LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{D.af_cut(k, cs), n}, F.Acts{Nil{}}}), en)
+              Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{D.af_cut(k, cs), n}, F.Acts{Nil{}}}), en)
 
 def pen.step(d: F.Desk, e: F.DEv, +i: Nat, hi: {MV.mv.ids(d) == True{} : Bool}, en: {SS.af_ends(i, SS.af_out(D.af_desk(d, e))) == True{} : Bool}) -> MV.mv.EndGoal(i, D.af_desk(d, e)):
   match d:
@@ -303,7 +304,7 @@ def pen.step(d: F.Desk, e: F.DEv, +i: Nat, hi: {MV.mv.ids(d) == True{} : Bool}, 
         case F.Unwinds{+k}:
           pen.unwind(S.af_find(k, cs), k, cs, n, {==}, i, hi, en)
         case F.Joiners{+p}:
-          LAE.ae.ft(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Joined{D.af_joiners(S.af_inflight(p, cs), p, cs)}}), en)
+          Logic.absurd(MV.mv.EndGoal(i, F.DRes{F.Desk{cs, n}, F.Joined{D.af_joiners(S.af_inflight(p, cs), p, cs)}}), en)
 
 
 

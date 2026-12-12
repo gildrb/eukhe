@@ -6,21 +6,11 @@
 # fill instantiates it once at 2^16.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../base/nat.bend as LNat
 
 # Truth
 # -----
-
-def cw.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def cw.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : cw.If(_, G)
-  Unit{}
 
 # Products
 # --------
@@ -104,7 +94,7 @@ def cw.lt_of_le(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.i
     case 0n _:
       {==}
     case 1n+p 0n:
-      cw.absurd({Nat.is_lt(1n+p, 1n+0n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(1n+p, 1n+0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       cw.lt_of_le(p, q, h)
 
@@ -176,7 +166,7 @@ def cw.lex_lo(b: Nat, k: Nat, +X: Nat, +d: Nat, hb: {Nat.is_lt(b, 1n+k) == True{
     case 0n _:
       {==}
     case 1n+bp 0n:
-      cw.absurd({Nat.is_le(1n+bp, 1n+Nat.add(Nat.add(0n, X), d)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(bp, 0n), True{}, LNat.pu.lt_zero_f(bp), hb))
+      Logic.absurd({Nat.is_le(1n+bp, 1n+Nat.add(Nat.add(0n, X), d)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(bp, 0n), True{}, LNat.pu.lt_zero_f(bp), hb))
     case 1n+bp 1n+kp:
       cw.lex_lo(bp, kp, X, d, hb)
 
@@ -186,7 +176,7 @@ def cw.lex_hi(d: Nat, k: Nat, +X: Nat, +b: Nat, hd: {Nat.is_lt(d, 1n+k) == True{
     case 0n _:
       {==}
     case 1n+dp 0n:
-      cw.absurd({Nat.is_le(1n+Nat.add(Nat.add(0n, X), b), 1n+dp) == False{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(dp, 0n), True{}, LNat.pu.lt_zero_f(dp), hd))
+      Logic.absurd({Nat.is_le(1n+Nat.add(Nat.add(0n, X), b), 1n+dp) == False{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(dp, 0n), True{}, LNat.pu.lt_zero_f(dp), hd))
     case 1n+dp 1n+kp:
       cw.lex_hi(dp, kp, X, b, hd)
 

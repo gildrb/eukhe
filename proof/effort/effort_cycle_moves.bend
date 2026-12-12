@@ -7,6 +7,7 @@
 # (cm.cycle_in): the scan gives a level of the list or one of its ends.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
@@ -115,7 +116,7 @@ def cm.bwd_in(xs: List<&2, Ef.Lv>, +lad: List<&2, Ef.Lv>, +c: Ef.Lv, prev: Ef.Lv
 def cm.fwd_some(xs: List<&2, Ef.Lv>, +c: Ef.Lv, top: Ef.Lv, hit: Bool, eh: {Ef.at(xs, c) == hit : Bool}, in: {Ef.has(xs, c) == True{} : Bool}) -> {Maybe.is_some(&2, Ef.Lv, Ef.fwd.go(xs, c, top, hit)) == True{} : Bool}:
   match xs:
     case Nil{}:
-      LA.pe.absurdF({Maybe.is_some(&2, Ef.Lv, Ef.fwd.go(Nil{}, c, top, hit)) == True{} : Bool}, in)
+      Logic.absurd({Maybe.is_some(&2, Ef.Lv, Ef.fwd.go(Nil{}, c, top, hit)) == True{} : Bool}, in)
     case x <> +rest:
       match hit:
         case True{}:
@@ -126,7 +127,7 @@ def cm.fwd_some(xs: List<&2, Ef.Lv>, +c: Ef.Lv, top: Ef.Lv, hit: Bool, eh: {Ef.a
 def cm.bwd_some(xs: List<&2, Ef.Lv>, +c: Ef.Lv, prev: Ef.Lv, hit: Bool, eh: {Ef.at(xs, c) == hit : Bool}, in: {Ef.has(xs, c) == True{} : Bool}) -> {Maybe.is_some(&2, Ef.Lv, Ef.bwd.go(xs, c, prev, hit)) == True{} : Bool}:
   match xs:
     case Nil{}:
-      LA.pe.absurdF({Maybe.is_some(&2, Ef.Lv, Ef.bwd.go(Nil{}, c, prev, hit)) == True{} : Bool}, in)
+      Logic.absurd({Maybe.is_some(&2, Ef.Lv, Ef.bwd.go(Nil{}, c, prev, hit)) == True{} : Bool}, in)
     case +x <> +rest:
       match hit:
         case True{}:
@@ -138,7 +139,7 @@ def cm.bwd_some(xs: List<&2, Ef.Lv>, +c: Ef.Lv, prev: Ef.Lv, hit: Bool, eh: {Ef.
 def cm.ne(lad: List<&2, Ef.Lv>, tw: {Ef.two(lad) == True{} : Bool}) -> {Ef.empty(lad) == False{} : Bool}:
   match lad:
     case Nil{}:
-      LA.pe.absurdF({Ef.empty(Nil{}) == False{} : Bool}, tw)
+      Logic.absurd({Ef.empty(Nil{}) == False{} : Bool}, tw)
     case x <> rest:
       {==}
 
@@ -161,14 +162,14 @@ def cm.at_some(b: Bool, +lad: List<&2, Ef.Lv>, +l: Ef.Lv, d: Ef.Dir, eb: {Ef.two
 def cm.first_end(lad: List<&2, Ef.Lv>, tw: {Ef.two(lad) == True{} : Bool}) -> {Ef.has(lad, Ef.first(lad, Ef.Off{})) == True{} : Bool}:
   match lad:
     case Nil{}:
-      LA.pe.absurdF({Ef.has(Nil{}, Ef.Off{}) == True{} : Bool}, tw)
+      Logic.absurd({Ef.has(Nil{}, Ef.Off{}) == True{} : Bool}, tw)
     case +x <> +rest:
       LA.pe.and_l(Ef.has(x <> rest, x), cm.allin(rest, x <> rest), cm.allin_self(x <> rest))
 
 def cm.last_end(lad: List<&2, Ef.Lv>, tw: {Ef.two(lad) == True{} : Bool}) -> {Ef.has(lad, Ef.last(lad, Ef.Off{})) == True{} : Bool}:
   match lad:
     case Nil{}:
-      LA.pe.absurdF({Ef.has(Nil{}, Ef.Off{}) == True{} : Bool}, tw)
+      Logic.absurd({Ef.has(Nil{}, Ef.Off{}) == True{} : Bool}, tw)
     case +x <> +rest:
       +all = cm.allin_self(x <> rest)
       cm.last_in(rest, x <> rest, x, LA.pe.and_r(Ef.has(x <> rest, x), cm.allin(rest, x <> rest), all), LA.pe.and_l(Ef.has(x <> rest, x), cm.allin(rest, x <> rest), all))

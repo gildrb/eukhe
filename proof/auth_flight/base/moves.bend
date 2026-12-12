@@ -4,6 +4,7 @@
 # property. The proofs split each event into these moves.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
 import ../../../laws/auth_flight/entry.bend as S
 import ../../../laws/auth_flight/safety.bend as SS
@@ -138,9 +139,9 @@ def mv.EndGoal(+i: Nat, +r: F.DRes) -> Type:
 def mv.no_end1(-G: Type, +b: Bool, h: {Nat.is_lt(0n, Nat.add(S.af_bit(Bool.and(b, False{})), 0n)) == True{} : Bool}) -> G:
   match b:
     case True{}:
-      LAE.ae.ft(G, h)
+      Logic.absurd(G, h)
     case False{}:
-      LAE.ae.ft(G, h)
+      Logic.absurd(G, h)
 
 def mv.end_done_v(v: Bool, +i: Nat, +k: Nat, +cs: List<&2, F.Cl>, +n: Nat, -x: F.Cl, +at: {S.af_find(k, cs) == Some{x} : Maybe<&2, F.Cl>}, +hb: {AC.ad.below(n, cs) == True{} : Bool}, +hd: {AC.ad.desc(cs) == True{} : Bool}, +ev: {Nat.is_eq(k, i) == v : Bool}, en: {Nat.is_lt(0n, Nat.add(S.af_bit(Bool.and(v, True{})), 0n)) == True{} : Bool}) -> mv.EndGoal(i, F.DRes{F.Desk{D.af_cut(k, cs), n}, F.Acts{[F.To{k, F.DoDone{}}]}}):
   match v:
@@ -150,7 +151,7 @@ def mv.end_done_v(v: Bool, +i: Nat, +k: Nat, +cs: List<&2, F.Cl>, +n: Nat, -x: F
       %e : ({1n == 1n : Nat} & {SS.af_live(_, D.af_cut(k, cs)) == False{} : Bool} & {Nat.is_lt(_, n) == True{} : Bool})
       ({==}, AC.ad.gone_cut(k, cs, hd), AC.ad.live_below(k, n, cs, hb, AC.ad.find_live(k, cs, x, at)))
     case False{}:
-      LAE.ae.ft(mv.EndGoal(i, F.DRes{F.Desk{D.af_cut(k, cs), n}, F.Acts{[F.To{k, F.DoDone{}}]}}), en)
+      Logic.absurd(mv.EndGoal(i, F.DRes{F.Desk{D.af_cut(k, cs), n}, F.Acts{[F.To{k, F.DoDone{}}]}}), en)
 
 # a caller done at its load is named once, leaves, and was numbered
 # below the next caller
@@ -165,7 +166,7 @@ def mv.named_live_v(v: Bool, +i: Nat, +p: String, +a: F.Act, +l: List<&2, F.Cl>,
       ev
     case False{}:
       +z = AC.ad.dead_wake(i, p, a, l, ev)
-      LAE.ae.ft({SS.af_live(i, l) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(0n, SS.af_names_in(i, D.af_wake(p, a, l))), True{}, Equal.cong(Nat, Bool, y => Nat.is_lt(0n, y), 0n, SS.af_names_in(i, D.af_wake(p, a, l)), Equal.sym(Nat, SS.af_names_in(i, D.af_wake(p, a, l)), 0n, z)), named))
+      Logic.absurd({SS.af_live(i, l) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(0n, SS.af_names_in(i, D.af_wake(p, a, l))), True{}, Equal.cong(Nat, Bool, y => Nat.is_lt(0n, y), 0n, SS.af_names_in(i, D.af_wake(p, a, l)), Equal.sym(Nat, SS.af_names_in(i, D.af_wake(p, a, l)), 0n, z)), named))
 
 def mv.named_live(+i: Nat, +p: String, +a: F.Act, +l: List<&2, F.Cl>, named: {Nat.is_lt(0n, SS.af_names_in(i, D.af_wake(p, a, l))) == True{} : Bool}) -> {SS.af_live(i, l) == True{} : Bool}:
   mv.named_live_v(SS.af_live(i, l), i, p, a, l, {==}, named)
@@ -222,7 +223,7 @@ def mv.live_ne_v(v: Bool, +k: Nat, +i: Nat, +cs: List<&2, F.Cl>, +ev: {Nat.is_eq
     case True{}:
       +e = AL.ad.eq_true(k, i, ev)
       +lk2 = Equal.trans(Bool, SS.af_live(i, cs), SS.af_live(k, cs), True{}, Equal.cong(Nat, Bool, y => SS.af_live(y, cs), i, k, Equal.sym(Nat, k, i, e)), lk)
-      LAE.ae.ft({Nat.is_eq(k, i) == False{} : Bool}, Equal.trans(Bool, False{}, SS.af_live(i, cs), True{}, Equal.sym(Bool, SS.af_live(i, cs), False{}, di), lk2))
+      Logic.absurd({Nat.is_eq(k, i) == False{} : Bool}, Equal.trans(Bool, False{}, SS.af_live(i, cs), True{}, Equal.sym(Bool, SS.af_live(i, cs), False{}, di), lk2))
     case False{}:
       ev
 

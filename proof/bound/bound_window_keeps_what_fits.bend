@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW bound_window_keeps_what_fits: lines within the cap all fit, so the window is all of them; the reverse holds the same bytes and lines
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
 import ../../bend/wire.bend as Wr
@@ -14,7 +15,7 @@ def bk.fill(ys: List<&2, Nat>, k: Nat, +b: Nat, +hb: {Nat.is_le(Bound.bd_total(y
     case +y <> +r:
       match k:
         case 0n:
-          LBound.bnd.ft({Bd.fill(y <> r, 0n, b) == Bd.Win{Bound.bd_total(y <> r), List.length(&2, Nat, y <> r)} : Bd.Win}, hl)
+          Logic.absurd({Bd.fill(y <> r, 0n, b) == Bd.Win{Bound.bd_total(y <> r), List.length(&2, Nat, y <> r)} : Bd.Win}, hl)
         case 1n++j:
           +ih = bk.fill(r, j, Nat.sub(b, y), LBound.bnd.le_add_r(y, Bound.bd_total(r), b, hb), hl)
           %Equal.sym(Bool, Nat.is_le(y, b), True{}, LBound.bnd.le_add_l(y, Bound.bd_total(r), b, hb)) : {Bd.fill.pick(_, y, Bd.fill(r, j, Nat.sub(b, y))) == Bd.Win{Nat.add(y, Bound.bd_total(r)), 1n+List.length(&2, Nat, r)} : Bd.Win}
@@ -28,11 +29,11 @@ def bk.keep(k: Nat, b: Nat, +ys: List<&2, Nat>, +c: Nat, some: {Nat.is_lt(0n, b)
         case Nil{}:
           {==}
         case +y <> +r:
-          LBound.bnd.ft({Bd.keep(y <> r, 0n, b, c) == Bd.Win{Bound.bd_total(y <> r), List.length(&2, Nat, y <> r)} : Bd.Win}, hl)
+          Logic.absurd({Bd.keep(y <> r, 0n, b, c) == Bd.Win{Bound.bd_total(y <> r), List.length(&2, Nat, y <> r)} : Bd.Win}, hl)
     case 1n++j:
       match b:
         case 0n:
-          LBound.bnd.ft({Bd.keep(ys, 1n+j, 0n, c) == Bd.Win{Bound.bd_total(ys), List.length(&2, Nat, ys)} : Bd.Win}, some)
+          Logic.absurd({Bd.keep(ys, 1n+j, 0n, c) == Bd.Win{Bound.bd_total(ys), List.length(&2, Nat, ys)} : Bd.Win}, some)
         case 1n++q:
           match ys:
             case Nil{}:

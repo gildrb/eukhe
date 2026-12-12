@@ -9,6 +9,7 @@
 # read whole with nothing left: that input is the spelled request.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm
 import ../../bend/ffi_doc_commit.bend as FCm
 import ../../bend/wire.bend as Wr
@@ -151,9 +152,9 @@ def dcw.top(-s: String, d: Wr.Dec<FCm.Req>, rp: dcw.RP(s, d), ok: {LawsBase.wire
         case SNil{}:
           (q, rp)
         case SCon{x, y}:
-          LA.dcw.tf(Sigma<&1, &1, FCm.Req, r2 => {s == DocCommit.sp_w_req(r2, "") : String} & {DocCommit.sp_fit_req(r2) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, FCm.Req, r2 => {s == DocCommit.sp_w_req(r2, "") : String} & {DocCommit.sp_fit_req(r2) == True{} : Bool}>, ok)
     case Wr.Bad{}:
-      LA.dcw.tf(Sigma<&1, &1, FCm.Req, r2 => {s == DocCommit.sp_w_req(r2, "") : String} & {DocCommit.sp_fit_req(r2) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, FCm.Req, r2 => {s == DocCommit.sp_w_req(r2, "") : String} & {DocCommit.sp_fit_req(r2) == True{} : Bool}>, ok)
 
 def DocCommit.commit_entry_exact(s, ok):
   dcw.top(s, FCm.get_req(s), dcw.req(s), ok)

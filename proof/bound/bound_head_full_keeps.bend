@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW bound_head_full_keeps: a fill reads only its first k lines, and one that runs out of bytes inside what was stored stops the same on the whole output
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
 import ../../bend/wire.bend as Wr
@@ -17,26 +18,26 @@ def hf.or_t(a: Bool, e: {Bool.or(a, False{}) == True{} : Bool}) -> {a == True{} 
 def hf.lt_not_le(b: Nat, a: Nat, h: {Nat.is_lt(b, a) == True{} : Bool}) -> {Nat.is_le(a, b) == False{} : Bool}:
   match b a:
     case 0n 0n:
-      LBound.bnd.ft({Nat.is_le(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_le(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+s:
       {==}
     case 1n+r 0n:
-      LBound.bnd.ft({Nat.is_le(0n, 1n+r) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_le(0n, 1n+r) == False{} : Bool}, h)
     case 1n+r 1n+s:
       hf.lt_not_le(r, s, h)
 
 def hf.lt_le(b: Nat, a: Nat, x: Nat, h: {Nat.is_lt(b, a) == True{} : Bool}, ha: {Nat.is_le(a, x) == True{} : Bool}) -> {Nat.is_lt(b, x) == True{} : Bool}:
   match b a x:
     case 0n 0n x:
-      LBound.bnd.ft({Nat.is_lt(0n, x) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(0n, x) == True{} : Bool}, h)
     case 0n 1n+s 0n:
-      LBound.bnd.ft({Nat.is_lt(0n, 0n) == True{} : Bool}, ha)
+      Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, ha)
     case 0n 1n+s 1n+y:
       {==}
     case 1n+r 0n x:
-      LBound.bnd.ft({Nat.is_lt(1n+r, x) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(1n+r, x) == True{} : Bool}, h)
     case 1n+r 1n+s 0n:
-      LBound.bnd.ft({Nat.is_lt(1n+r, 0n) == True{} : Bool}, ha)
+      Logic.absurd({Nat.is_lt(1n+r, 0n) == True{} : Bool}, ha)
     case 1n+r 1n+s 1n+y:
       hf.lt_le(r, s, y, h, ha)
 
@@ -46,7 +47,7 @@ def hf.lt_sub(y: Nat, b: Nat, +s: Nat, hy: {Nat.is_le(y, b) == True{} : Bool}, h
       %Equal.sym(Nat, Nat.sub(b, 0n), b, LBound.bnd.sub_zero(b)) : {Nat.is_lt(_, s) == True{} : Bool}
       h
     case 1n+p 0n:
-      LBound.bnd.ft({Nat.is_lt(Nat.sub(0n, 1n+p), s) == True{} : Bool}, hy)
+      Logic.absurd({Nat.is_lt(Nat.sub(0n, 1n+p), s) == True{} : Bool}, hy)
     case 1n+p 1n+q:
       hf.lt_sub(p, q, s, hy, h)
 
@@ -69,7 +70,7 @@ def hf.take(ys: List<&2, Nat>, +a: List<&2, Nat>, +z: List<&2, Nat>, k: Nat, +b:
         case 0n:
           Equal.trans(Bd.Win, Bd.fill(a, 0n, b), Bd.Win{0n, 0n}, Bd.fill(z, 0n, b), hf.zero(a, b), Equal.sym(Bd.Win, Bd.fill(z, 0n, b), Bd.Win{0n, 0n}, hf.zero(z, b)))
         case 1n+j:
-          LBound.bnd.ft({Bd.fill(a, 1n+j, b) == Bd.fill(z, 1n+j, b) : Bd.Win}, h)
+          Logic.absurd({Bd.fill(a, 1n+j, b) == Bd.fill(z, 1n+j, b) : Bd.Win}, h)
     case +y <> +r:
       match k:
         case 0n:
@@ -102,9 +103,9 @@ def hf.over(ys: List<&2, Nat>, +p: Nat, +x: Nat, +rest: List<&2, Nat>, k: Nat, +
         case 0n:
           match b:
             case 0n:
-              LBound.bnd.ft({Bd.fill(Nil{}, k, 0n) == Bd.fill(x <> rest, k, 0n) : Bd.Win}, h)
+              Logic.absurd({Bd.fill(Nil{}, k, 0n) == Bd.fill(x <> rest, k, 0n) : Bd.Win}, h)
             case 1n+r:
-              LBound.bnd.ft({Bd.fill(Nil{}, k, 1n+r) == Bd.fill(x <> rest, k, 1n+r) : Bd.Win}, h)
+              Logic.absurd({Bd.fill(Nil{}, k, 1n+r) == Bd.fill(x <> rest, k, 1n+r) : Bd.Win}, h)
         case 1n+q:
           hf.last(q, x, rest, k, b, part, h)
     case +y <> +r:
@@ -124,7 +125,7 @@ def hf.of(w: Bd.Win, ys: List<&2, Nat>, p: Nat, +x: Nat, +rest: List<&2, Nat>, +
             case Nil{}:
               match p:
                 case 0n:
-                  LBound.bnd.ft({Bd.keep.of(Bd.Win{wb, 0n}, Nil{}, c) == Bd.keep.of(Bd.Win{wb, 0n}, x <> rest, c) : Bd.Win}, ne)
+                  Logic.absurd({Bd.keep.of(Bd.Win{wb, 0n}, Nil{}, c) == Bd.keep.of(Bd.Win{wb, 0n}, x <> rest, c) : Bd.Win}, ne)
                 case 1n+q:
                   {==}
             case +y <> +r:
@@ -139,9 +140,9 @@ def hf.ne_bytes(ys: List<&2, Nat>, p: Nat, b: Nat, h: {Nat.is_lt(b, Nat.add(Boun
         case 0n:
           match b:
             case 0n:
-              LBound.bnd.ft({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+              Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
             case 1n+r:
-              LBound.bnd.ft({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+              Logic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
         case 1n+q:
           {==}
     case +y <> +r:
@@ -150,7 +151,7 @@ def hf.ne_bytes(ys: List<&2, Nat>, p: Nat, b: Nat, h: {Nat.is_lt(b, Nat.add(Boun
 def hf.ne_lines(ys: List<&2, Nat>, p: Nat, j: Nat, h: {Nat.is_le(1n+j, List.length(&2, Nat, ys)) == True{} : Bool}) -> {Nat.is_lt(0n, Nat.add(List.length(&2, Nat, ys), p)) == True{} : Bool}:
   match ys:
     case Nil{}:
-      LBound.bnd.ft({Nat.is_lt(0n, Nat.add(0n, p)) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(0n, Nat.add(0n, p)) == True{} : Bool}, h)
     case +y <> +r:
       {==}
 

@@ -3,6 +3,7 @@
 # the corrupt one exactly when there was one (Cr.heal), which is what the
 # decision on a corrupt file read for an update (move it aside) does.
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
 import ../../laws/cron_store.bend as CronStore
@@ -35,7 +36,7 @@ def cfo.alive(b: Bool, +x: List<&2, Cr.Rec>, +n2: Nat, +bad: Maybe<&2, Nat>, +rs
     case False{}:
       (cfo.heal(bad, aside), {==})
     case True{}:
-      LCfl.cfl.absurd(({CronFileView.aside_after(bad, True{}, aside) == Cr.S.aside(Cr.S{bad, rs, rd, dead, c, n, aside}) : List<&2, Nat>} & {Cr.S.bad(Cr.S{bad, rs, rd, dead, c, n, aside}) == None{} : Maybe<&2, Nat>}), e)
+      Logic.absurd_true(({CronFileView.aside_after(bad, True{}, aside) == Cr.S.aside(Cr.S{bad, rs, rd, dead, c, n, aside}) : List<&2, Nat>} & {Cr.S.bad(Cr.S{bad, rs, rd, dead, c, n, aside}) == None{} : Maybe<&2, Nat>}), e)
 
 def CronFileView.cron_open_refines(s, e, p, by, alive, up):
   match s:
@@ -50,26 +51,26 @@ def CronFileView.cron_open_refines(s, e, p, by, alive, up):
         case Cr.Finish{+q, +i, +o}:
           cfo.alive(Cr.has(q, dead), Cr.recs(Cr.Finish{q, i, o}, c, dead, rs), n, bad, rs, rd, dead, c, n, aside, cfo.has(q, p, dead, by, alive))
         case Cr.Abort{+q}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Abort{q})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Abort{q})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Abort{q})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Abort{q})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.Die{+q}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Die{q})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Die{q})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Die{q})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Die{q})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.Cancel{+q, +i}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Cancel{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Cancel{q, i})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Cancel{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Cancel{q, i})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.Resume{+q, +i}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Resume{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Resume{q, i})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Resume{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Resume{q, i})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.Tick{+d}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Tick{d})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Tick{d})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Tick{d})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Tick{d})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.RawJob{+t}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.RawJob{t})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.RawJob{t})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.RawJob{t})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.RawJob{t})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.RawClaim{+t}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.RawClaim{t})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.RawClaim{t})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.RawClaim{t})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.RawClaim{t})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.Corrupt{+t}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Corrupt{t})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Corrupt{t})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Corrupt{t})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Corrupt{t})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.Pause{+q, +i}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Pause{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Pause{q, i})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Pause{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Pause{q, i})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.Stop{+q, +i}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Stop{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Stop{q, i})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Stop{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Stop{q, i})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.Delete{+q, +i}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Delete{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Delete{q, i})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Delete{q, i})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Delete{q, i})) == None{} : Maybe<&2, Nat>}), up)
         case Cr.Edit{+q, +i, +k}:
-          LCfl.cfl.absurdF(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Edit{q, i, k})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Edit{q, i, k})) == None{} : Maybe<&2, Nat>}), up)
+          Logic.absurd(({CronFileView.aside_after(bad, CronStore.open_spec(True{}), aside) == Cr.S.aside(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Edit{q, i, k})) : List<&2, Nat>} & {Cr.S.bad(Cr.step(Cr.S{bad, rs, rd, dead, c, n, aside}, Cr.Edit{q, i, k})) == None{} : Maybe<&2, Nat>}), up)

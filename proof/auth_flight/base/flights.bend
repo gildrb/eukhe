@@ -3,6 +3,7 @@
 # every waiting caller's provider stays in flight.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
 import ../../../laws/auth_flight/entry.bend as S
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
@@ -150,7 +151,7 @@ def ad.infl_cut_at(v: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, F.Cl>
 def ad.infl_cut(+q: String, +k: Nat, cs: List<&2, F.Cl>, -j: Nat, +p: String, +a: F.At, at: {S.af_find(k, cs) == Some{F.Cl{j, p, a}} : Maybe<&2, F.Cl>}, +nl: {Bool.and(S.af_leads(a), String.eq(p, q)) == False{} : Bool}, h: {S.af_inflight(q, cs) == True{} : Bool}) -> {S.af_inflight(q, D.af_cut(k, cs)) == True{} : Bool}:
   match cs:
     case Nil{}:
-      LAE.ae.ft({S.af_inflight(q, D.af_cut(k, Nil{})) == True{} : Bool}, h)
+      Logic.absurd({S.af_inflight(q, D.af_cut(k, Nil{})) == True{} : Bool}, h)
     case x <> +t:
       match x:
         case F.Cl{+j0, +p0, +o0}:
@@ -206,7 +207,7 @@ def ad.infl_set_at(v: Bool, +j0: Nat, +p0: String, +o0: F.At, +t: List<&2, F.Cl>
 def ad.infl_set(+q: String, +k: Nat, +a2: F.At, cs: List<&2, F.Cl>, -j: Nat, -p: String, +o: F.At, at: {S.af_find(k, cs) == Some{F.Cl{j, p, o}} : Maybe<&2, F.Cl>}, +keep: {Bool.or(Bool.not(S.af_leads(o)), S.af_leads(a2)) == True{} : Bool}, h: {S.af_inflight(q, cs) == True{} : Bool}) -> {S.af_inflight(q, D.af_set(k, a2, cs)) == True{} : Bool}:
   match cs:
     case Nil{}:
-      LAE.ae.ft({S.af_inflight(q, D.af_set(k, a2, Nil{})) == True{} : Bool}, h)
+      Logic.absurd({S.af_inflight(q, D.af_set(k, a2, Nil{})) == True{} : Bool}, h)
     case x <> +t:
       match x:
         case F.Cl{+j0, +p0, +o0}:

@@ -6,6 +6,7 @@
 # premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/desk.bend as AuthFlightDesk
 import ../../laws/auth_flight/safety.bend as SS
@@ -21,11 +22,11 @@ def pfo.fit(a: F.At, fd: F.Fd, +k: Nat, +p: String, +pre: List<&2, F.Cl>, +post:
     case F.Loads{}:
       match fd:
         case F.LoadFresh{}:
-          LAE.ae.tf(pfo.G(F.Loads{}, F.LoadFresh{}, k, p, pre, post, n), off)
+          Logic.absurd_true(pfo.G(F.Loads{}, F.LoadFresh{}, k, p, pre, post, n), off)
         case F.LoadExpired{}:
-          LAE.ae.tf(pfo.G(F.Loads{}, F.LoadExpired{}, k, p, pre, post, n), off)
+          Logic.absurd_true(pfo.G(F.Loads{}, F.LoadExpired{}, k, p, pre, post, n), off)
         case F.LoadFailed{}:
-          LAE.ae.tf(pfo.G(F.Loads{}, F.LoadFailed{}, k, p, pre, post, n), off)
+          Logic.absurd_true(pfo.G(F.Loads{}, F.LoadFailed{}, k, p, pre, post, n), off)
         case F.CheckFresh{}:
           {==}
         case F.CheckExpired{}:
@@ -45,9 +46,9 @@ def pfo.fit(a: F.At, fd: F.Fd, +k: Nat, +p: String, +pre: List<&2, F.Cl>, +post:
         case F.LoadFailed{}:
           {==}
         case F.CheckFresh{}:
-          LAE.ae.tf(pfo.G(F.Checks{}, F.CheckFresh{}, k, p, pre, post, n), off)
+          Logic.absurd_true(pfo.G(F.Checks{}, F.CheckFresh{}, k, p, pre, post, n), off)
         case F.CheckExpired{}:
-          LAE.ae.tf(pfo.G(F.Checks{}, F.CheckExpired{}, k, p, pre, post, n), off)
+          Logic.absurd_true(pfo.G(F.Checks{}, F.CheckExpired{}, k, p, pre, post, n), off)
         case F.FetchOk{}:
           {==}
         case F.FetchFailed{}:
@@ -67,9 +68,9 @@ def pfo.fit(a: F.At, fd: F.Fd, +k: Nat, +p: String, +pre: List<&2, F.Cl>, +post:
         case F.CheckExpired{}:
           {==}
         case F.FetchOk{}:
-          LAE.ae.tf(pfo.G(F.Fetches{}, F.FetchOk{}, k, p, pre, post, n), off)
+          Logic.absurd_true(pfo.G(F.Fetches{}, F.FetchOk{}, k, p, pre, post, n), off)
         case F.FetchFailed{}:
-          LAE.ae.tf(pfo.G(F.Fetches{}, F.FetchFailed{}, k, p, pre, post, n), off)
+          Logic.absurd_true(pfo.G(F.Fetches{}, F.FetchFailed{}, k, p, pre, post, n), off)
         case F.Stored{}:
           {==}
     case F.Stores{}:
@@ -89,7 +90,7 @@ def pfo.fit(a: F.At, fd: F.Fd, +k: Nat, +p: String, +pre: List<&2, F.Cl>, +post:
         case F.FetchFailed{}:
           {==}
         case F.Stored{}:
-          LAE.ae.tf(pfo.G(F.Stores{}, F.Stored{}, k, p, pre, post, n), off)
+          Logic.absurd_true(pfo.G(F.Stores{}, F.Stored{}, k, p, pre, post, n), off)
     case F.Waits{}:
       match fd:
         case F.LoadFresh{}:

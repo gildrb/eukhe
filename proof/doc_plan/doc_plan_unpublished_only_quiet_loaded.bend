@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW doc_plan_unpublished_only_quiet_loaded
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_plan.bend as Dp
 import ../../bend/ffi_doc_plan.bend as FDp
 import ../../bend/wire.bend as Wr
@@ -21,16 +22,16 @@ import ./base.bend as LADocPlan
 def DocPlan.doc_plan_unpublished_only_quiet_loaded(retire, c, w, no):
   match retire:
     case True{}:
-      LADocPlan.dp.absurd_t({True{} == False{} : Bool} & {c == Dp.OfLoaded{} : Dp.Change} & {w == False{} : Bool}, no)
+      Logic.absurd_true({True{} == False{} : Bool} & {c == Dp.OfLoaded{} : Dp.Change} & {w == False{} : Bool}, no)
     case False{}:
       match c:
         case Dp.NoChange{}:
-          LADocPlan.dp.absurd_t({False{} == False{} : Bool} & {Dp.NoChange{} == Dp.OfLoaded{} : Dp.Change} & {w == False{} : Bool}, no)
+          Logic.absurd_true({False{} == False{} : Bool} & {Dp.NoChange{} == Dp.OfLoaded{} : Dp.Change} & {w == False{} : Bool}, no)
         case Dp.Fresh{}:
-          LADocPlan.dp.absurd_t({False{} == False{} : Bool} & {Dp.Fresh{} == Dp.OfLoaded{} : Dp.Change} & {w == False{} : Bool}, no)
+          Logic.absurd_true({False{} == False{} : Bool} & {Dp.Fresh{} == Dp.OfLoaded{} : Dp.Change} & {w == False{} : Bool}, no)
         case Dp.OfLoaded{}:
           match w:
             case True{}:
-              LADocPlan.dp.absurd_t({False{} == False{} : Bool} & {Dp.OfLoaded{} == Dp.OfLoaded{} : Dp.Change} & {True{} == False{} : Bool}, no)
+              Logic.absurd_true({False{} == False{} : Bool} & {Dp.OfLoaded{} == Dp.OfLoaded{} : Dp.Change} & {True{} == False{} : Bool}, no)
             case False{}:
               ({==}, ({==}, {==}))

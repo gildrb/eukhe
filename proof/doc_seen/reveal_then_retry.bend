@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW reveal_then_retry
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen
 import ./base.bend as LA
@@ -17,7 +18,7 @@ def pv.le_succ(m: Nat, k: Nat, h: {Nat.is_le(m, k) == True{} : Bool}) -> {Nat.is
     case 0n k:
       {==}
     case 1n+p 0n:
-      LA.documents.pv.absurd({Nat.is_le(1n+p, 1n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({Nat.is_le(1n+p, 1n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+p 1n+q:
       pv.le_succ(p, q, h)
 
@@ -88,7 +89,7 @@ def pv.short(+seen: List<&2, Ds.Iv>, ats: List<&2, Ds.At>, n: Nat, h: {Nat.is_le
     case Nil{} 1n+k:
       {==}
     case +a <> rest 0n:
-      LA.documents.pv.absurd({Nat.is_le(List.length(&2, Ds.At, Ds.unseen(seen, a <> rest)), 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({Nat.is_le(List.length(&2, Ds.At, Ds.unseen(seen, a <> rest)), 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case +a <> +rest 1n+(+k):
       pv.short.go(a, Ds.unseen(seen, rest), k, Ds.mem(Ds.At.line(a), seen), pv.short(seen, rest, k, h))
 

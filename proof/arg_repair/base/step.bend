@@ -9,6 +9,7 @@
 # again when sent (sv.fix).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/arg_repair.bend as Ar
 import ../../../laws/arg_repair.bend as ArgRepair
 import ../base.bend as AB
@@ -128,7 +129,7 @@ def sv.as_name(n: Ar.Named) -> String:
 
 # a refusal is no name
 def sv.no_as(-G: Type, -n: Ar.Named, -c: String, e: {n == Ar.NAs{c} : Ar.Named}, hn: {sv.is_as(n) == False{} : Bool}) -> G:
-  AB.ab.absurd(G, Equal.trans(Bool, False{}, sv.is_as(n), True{}, Equal.sym(Bool, sv.is_as(n), False{}, hn), Equal.cong(Ar.Named, Bool, w => sv.is_as(w), n, Ar.NAs{c}, e)))
+  Logic.absurd(G, Equal.trans(Bool, False{}, sv.is_as(n), True{}, Equal.sym(Bool, sv.is_as(n), False{}, hn), Equal.cong(Ar.Named, Bool, w => sv.is_as(w), n, Ar.NAs{c}, e)))
 
 def sv.as_eq(-a: String, -c: String, e: {Ar.NAs{a} == Ar.NAs{c} : Ar.Named}) -> {a == c : String}:
   Equal.cong(Ar.Named, String, w => sv.as_name(w), Ar.NAs{a}, Ar.NAs{c}, e)

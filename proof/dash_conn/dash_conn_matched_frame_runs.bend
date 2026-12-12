@@ -5,6 +5,7 @@
 # the socket stays paired (dmf.holds).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
 import ../../laws/dash.bend as Dash
 import ../../laws/dash_conn.bend as DashConn
@@ -14,7 +15,7 @@ import ./base.bend as LA
 def dmf.holds(mm: Maybe<&2, List<&2, Nat>>, h: {Maybe.is_some(&2, List<&2, Nat>, mm) == True{} : Bool}) -> {Da.frame.pass(Da.check(mm, True{})) == (Da.Paired{}, Da.VRun{}) : Da.Conn & Da.Verdict}:
   match mm:
     case None{}:
-      LA.dcn.absurdF({Da.frame.pass(Da.check(None{}, True{})) == (Da.Paired{}, Da.VRun{}) : Da.Conn & Da.Verdict}, h)
+      Logic.absurd({Da.frame.pass(Da.check(None{}, True{})) == (Da.Paired{}, Da.VRun{}) : Da.Conn & Da.Verdict}, h)
     case Some{bs}:
       {==}
 

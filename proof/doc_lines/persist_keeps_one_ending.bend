@@ -7,6 +7,7 @@
 # associativity of append, the bytes of e).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines
 import ./base.bend as LA
@@ -53,11 +54,11 @@ def pko.emit(ps: List<&2, Dl.Piece>, p: Dl.Piece, +e: Dl.End, h: {DocLines.lines
                     case Dl.Lf{}:
                       pko.chain(t, Dl.Lf{}, q, more, pko.emit(more, q, Dl.Lf{}, h))
                     case Dl.CrLf{}:
-                      LA.pdl.absurd({List.append(&2, Dl.B, Dl.emit(q <> more, Dl.CrLf{}, Dl.Piece{t, Some{Dl.Lf{}}}), DocLines.lines.EndBytes(Dl.CrLf{})) == DocLines.lines.Each(DocLines.lines.Texts(Dl.Piece{t, Some{Dl.Lf{}}} <> (q <> more)), DocLines.lines.EndBytes(Dl.CrLf{})) : List<&2, Dl.B>}, Equal.sym(Bool, False{}, True{}, h))
+                      Logic.absurd_true({List.append(&2, Dl.B, Dl.emit(q <> more, Dl.CrLf{}, Dl.Piece{t, Some{Dl.Lf{}}}), DocLines.lines.EndBytes(Dl.CrLf{})) == DocLines.lines.Each(DocLines.lines.Texts(Dl.Piece{t, Some{Dl.Lf{}}} <> (q <> more)), DocLines.lines.EndBytes(Dl.CrLf{})) : List<&2, Dl.B>}, Equal.sym(Bool, False{}, True{}, h))
                 case Dl.CrLf{}:
                   match e:
                     case Dl.Lf{}:
-                      LA.pdl.absurd({List.append(&2, Dl.B, Dl.emit(q <> more, Dl.Lf{}, Dl.Piece{t, Some{Dl.CrLf{}}}), DocLines.lines.EndBytes(Dl.Lf{})) == DocLines.lines.Each(DocLines.lines.Texts(Dl.Piece{t, Some{Dl.CrLf{}}} <> (q <> more)), DocLines.lines.EndBytes(Dl.Lf{})) : List<&2, Dl.B>}, Equal.sym(Bool, False{}, True{}, h))
+                      Logic.absurd_true({List.append(&2, Dl.B, Dl.emit(q <> more, Dl.Lf{}, Dl.Piece{t, Some{Dl.CrLf{}}}), DocLines.lines.EndBytes(Dl.Lf{})) == DocLines.lines.Each(DocLines.lines.Texts(Dl.Piece{t, Some{Dl.CrLf{}}} <> (q <> more)), DocLines.lines.EndBytes(Dl.Lf{})) : List<&2, Dl.B>}, Equal.sym(Bool, False{}, True{}, h))
                     case Dl.CrLf{}:
                       pko.chain(t, Dl.CrLf{}, q, more, pko.emit(more, q, Dl.CrLf{}, h))
 

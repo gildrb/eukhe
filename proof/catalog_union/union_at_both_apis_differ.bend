@@ -6,6 +6,7 @@
 # as the bundle states it (pad.kept: the api test is False).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
@@ -22,7 +23,7 @@ def pad.fill_kept(t: Maybe<&2, Nat>, +c: Maybe<&2, Nat>) -> {CU.fill(t, c, False
 def pad.kept(s: Bool, +k: Nat, +a: Nat, +d: Nat, +t: Maybe<&2, Nat>, +cm: Maybe<&2, Nat>, +ft: Maybe<&2, Nat>, +hd: Maybe<&2, Nat>, +ct: Maybe<&2, Nat>, +cc: Maybe<&2, Nat>, +cf: Maybe<&2, Nat>, +ch: Maybe<&2, Nat>, hs: {s == False{} : Bool}) -> {CU.Ent{k, a, d, CU.fill(t, ct, s), CU.fill(cm, cc, s), CU.fill(ft, cf, s), CU.fill(hd, ch, s)} == CU.Ent{k, a, d, t, cm, ft, hd} : CU.Ent}:
   match s:
     case True{}:
-      LA.pcu.absurdF({CU.Ent{k, a, d, CU.fill(t, ct, True{}), CU.fill(cm, cc, True{}), CU.fill(ft, cf, True{}), CU.fill(hd, ch, True{})} == CU.Ent{k, a, d, t, cm, ft, hd} : CU.Ent}, Equal.sym(Bool, True{}, False{}, hs))
+      Logic.absurd({CU.Ent{k, a, d, CU.fill(t, ct, True{}), CU.fill(cm, cc, True{}), CU.fill(ft, cf, True{}), CU.fill(hd, ch, True{})} == CU.Ent{k, a, d, t, cm, ft, hd} : CU.Ent}, Equal.sym(Bool, True{}, False{}, hs))
     case False{}:
       %Equal.sym(Maybe<&2, Nat>, CU.fill(t, ct, False{}), t, pad.fill_kept(t, ct)) : {CU.Ent{k, a, d, _, CU.fill(cm, cc, False{}), CU.fill(ft, cf, False{}), CU.fill(hd, ch, False{})} == CU.Ent{k, a, d, t, cm, ft, hd} : CU.Ent}
       %Equal.sym(Maybe<&2, Nat>, CU.fill(cm, cc, False{}), cm, pad.fill_kept(cm, cc)) : {CU.Ent{k, a, d, t, _, CU.fill(ft, cf, False{}), CU.fill(hd, ch, False{})} == CU.Ent{k, a, d, t, cm, ft, hd} : CU.Ent}

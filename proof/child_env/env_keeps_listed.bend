@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW env_keeps_listed
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv
 import ./base.bend as LA
@@ -15,11 +16,11 @@ def pce.kept(x: Bool, l: Bool, r: Bool, kl: {l == True{} : Bool}, kr: {r == Fals
         case True{}:
           match r:
             case True{}:
-              LA.pce.absurd({Bool.not(True{}) == True{} : Bool}, kr)
+              Logic.absurd_true({Bool.not(True{}) == True{} : Bool}, kr)
             case False{}:
               {==}
         case False{}:
-          LA.pce.absurdF({Bool.and(False{}, Bool.not(r)) == True{} : Bool}, kl)
+          Logic.absurd({Bool.and(False{}, Bool.not(r)) == True{} : Bool}, kl)
 
 def pce.env_keeps_listed(+reg: List<&2, String>, +keep: List<&2, String>, base: List<&2, Env.Var>, over: List<&2, Env.Var>, +v: Env.Var, i: Env.In(v, Env.merge(base, over)), k: {Env.listed(keep, Env.Var.name(v)) == True{} : Bool}, r: {Env.registered(reg, Env.Var.name(v)) == False{} : Bool}) -> Env.In(v, Env.child(reg, keep, base, over)):
   +n = Env.Var.name(v)

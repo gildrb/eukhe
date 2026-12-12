@@ -5,6 +5,7 @@
 # af_waiters) and map (af_tell).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
 import ../../../laws/auth_flight/entry.bend as S
 import ../../../laws/auth_flight/safety.bend as SS
@@ -16,7 +17,7 @@ import ./entry.bend as LAE
 def fr.or_f1(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      LAE.ae.tf({True{} == False{} : Bool}, h)
+      Logic.absurd_true({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
@@ -24,7 +25,7 @@ def fr.or_f1(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == F
 def fr.or_f2(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      LAE.ae.tf({b == False{} : Bool}, h)
+      Logic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 

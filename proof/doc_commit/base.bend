@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area doc_commit share
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase
 import ../../laws/doc_commit.bend as DocCommit
@@ -24,17 +25,6 @@ import ../base/staging.bend as LStg
 # temporary files of its target, and all of them.
 # Logic and numbers
 # -----------------
-
-def documents.pc.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def documents.pc.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : documents.pc.BD(_, Unit, A)
-  Unit{}
 
 # Sweep
 # -----
@@ -64,21 +54,9 @@ def pc.kept(+pre: List<&2, Cm.Temp>, +n: Cm.Temp, +post: List<&2, Cm.Temp>, no: 
 # The writer's choices
 # --------------------
 
-def dcw.BT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# True is not False
-def dcw.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : dcw.BT(_, G)
-  Unit{}
-
 # False is not True
 def dcw.ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  dcw.tf(G, Equal.sym(Bool, False{}, True{}, e))
+  Logic.absurd_true(G, Equal.sym(Bool, False{}, True{}, e))
 
 def dcw.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -310,6 +288,6 @@ def dcl.put_src(+t: Nat, +m: Nat, +g: Nat, -r: List<&2, Cm.Entry>, b: Bool, eb: 
 def dcl.put_other(+t: Nat, +m: Nat, +g: Nat, -r: List<&2, Cm.Entry>, b: Bool, eb: {b == False{} : Bool}) -> {Cm.rename.put(t, m, g, r, b) == Cm.Entry{m, g} <> r : List<&2, Cm.Entry>}:
   match b:
     case True{}:
-      dcw.tf({Cm.rename.put(t, m, g, r, True{}) == Cm.Entry{m, g} <> r : List<&2, Cm.Entry>}, eb)
+      Logic.absurd_true({Cm.rename.put(t, m, g, r, True{}) == Cm.Entry{m, g} <> r : List<&2, Cm.Entry>}, eb)
     case False{}:
       {==}

@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW bound_head_keeps_most_lines: by induction on the lines: when m first lines fit, the first fits, so the fill takes it and then at least m - 1 of the rest; a cut keeps no fewer lines than an empty fill
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
 import ../../bend/wire.bend as Wr
@@ -35,7 +36,7 @@ def hm.z(m: Nat, +n: Nat, h: {Nat.is_le(m, 0n) == True{} : Bool}) -> {Nat.is_le(
     case 0n:
       LBound.bnd.le0(n)
     case 1n+p:
-      LBound.bnd.ft({Nat.is_le(1n+p, n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+p, n) == True{} : Bool}, h)
 
 def hm.of(w: Bd.Win, xs: List<&2, Nat>, c: Nat, +m: Nat, h: {Nat.is_le(m, Bound.bd_win_lines(w)) == True{} : Bool}) -> {Nat.is_le(m, Bound.bd_win_lines(Bd.keep.of(w, xs, c))) == True{} : Bool}:
   match w:

@@ -8,6 +8,7 @@
 # call (ba.rest).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec
 import ../../laws/arg_repair.bend as ArgRepair
@@ -53,30 +54,30 @@ def ba.target(h: Maybe<&2, String>, dec: Bool, cl: Bool, al: Maybe<&2, String>, 
         case True{}:
           match cl:
             case True{}:
-              AB.ab.absurd({ba.is_no(Ar.named.target(None{}, True{}, True{}, al, a, ps)) == True{} : Bool}, bad)
+              Logic.absurd({ba.is_no(Ar.named.target(None{}, True{}, True{}, al, a, ps)) == True{} : Bool}, bad)
             case False{}:
-              AB.ab.absurd({ba.is_no(Ar.named.target(None{}, True{}, False{}, al, a, ps)) == True{} : Bool}, bad)
+              Logic.absurd({ba.is_no(Ar.named.target(None{}, True{}, False{}, al, a, ps)) == True{} : Bool}, bad)
         case False{}:
           match cl:
             case True{}:
               {==}
             case False{}:
-              AB.ab.absurd({ba.is_no(Ar.named.target(None{}, False{}, False{}, al, a, ps)) == True{} : Bool}, bad)
+              Logic.absurd({ba.is_no(Ar.named.target(None{}, False{}, False{}, al, a, ps)) == True{} : Bool}, bad)
 
 def ba.alias(al: Maybe<&2, String>, dec: Bool, +cl: Bool, +ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, -k: String, bad: {Bool.and(Bool.not(dec), ArgRepair.ar_bad_target(ps, cl, rs, al)) == True{} : Bool}) -> {ba.is_no(Ar.named.alias(al, dec, cl, k, ps, als, rs)) == True{} : Bool}:
   match al:
     case Some{+a}:
       match dec:
         case True{}:
-          AB.ab.absurd({ba.is_no(Ar.named.alias(Some{a}, True{}, cl, k, ps, als, rs)) == True{} : Bool}, bad)
+          Logic.absurd({ba.is_no(Ar.named.alias(Some{a}, True{}, cl, k, ps, als, rs)) == True{} : Bool}, bad)
         case False{}:
           ba.target(Ar.lookup(a, rs), Ar.found(Ar.prop(a, ps)), cl, Ar.lookup(a, als), a, ps, Equal.trans(Bool, Bool.or(Maybe.is_some(&2, String, Ar.lookup(a, rs)), Bool.and(cl, Bool.not(Ar.found(Ar.prop(a, ps))))), ArgRepair.ar_bad_target(ps, cl, rs, Some{a}), True{}, ba.bt_eq(ps, cl, rs, a), bad))
     case None{}:
       match dec:
         case True{}:
-          AB.ab.absurd({ba.is_no(Ar.named.alias(None{}, True{}, cl, k, ps, als, rs)) == True{} : Bool}, bad)
+          Logic.absurd({ba.is_no(Ar.named.alias(None{}, True{}, cl, k, ps, als, rs)) == True{} : Bool}, bad)
         case False{}:
-          AB.ab.absurd({ba.is_no(Ar.named.alias(None{}, False{}, cl, k, ps, als, rs)) == True{} : Bool}, bad)
+          Logic.absurd({ba.is_no(Ar.named.alias(None{}, False{}, cl, k, ps, als, rs)) == True{} : Bool}, bad)
 
 def ba.hint(hr: Maybe<&2, String>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +k: String, bad: {Bool.and(Bool.not(Ar.found(Ar.prop(k, ps))), ArgRepair.ar_bad_target(ps, cl, rs, Ar.lookup(k, als))) == True{} : Bool}) -> {ba.is_no(Ar.named.hint(hr, Ar.Schema{ps, cl}, als, rs, k)) == True{} : Bool}:
   match hr:
@@ -100,7 +101,7 @@ def ba.no(n: Ar.Named, -ps: List<&2, Ar.Prop>, -ss: List<&2, Ar.Seen>, -r0: List
     case Ar.NUnknown{j, ns}:
       {==}
     case Ar.NAs{c}:
-      AB.ab.absurd({ArgRepair.ar_rejected(Ar.go.cons(Ar.step.named(Ar.NAs{c}, ps, ss, r0, k, v), rest)) == True{} : Bool}, e)
+      Logic.absurd({ArgRepair.ar_rejected(Ar.go.cons(Ar.step.named(Ar.NAs{c}, ps, ss, r0, k, v), rest)) == True{} : Bool}, e)
 
 def ba.read(dm: Maybe<&2, String>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ss: List<&2, Ar.Seen>, +k: String, +v: Ar.Val, -rest: Ar.Verdict, bad: {Bool.and(Bool.not(Ar.found(Ar.prop(ArgRepair.ar_cur(dm, k), ps))), ArgRepair.ar_bad_target(ps, cl, rs, Ar.lookup(ArgRepair.ar_cur(dm, k), als))) == True{} : Bool}) -> {ArgRepair.ar_rejected(Ar.go.cons(Ar.step.read(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ss, k, dm, v), rest)) == True{} : Bool}:
   match dm:
@@ -119,7 +120,7 @@ def ba.rest(st: Ar.Step, rest: Ar.Verdict, ih: {ArgRepair.ar_rejected(rest) == T
         case Ar.Rejected{x}:
           {==}
         case Ar.Repaired{os, xs}:
-          AB.ab.absurd({ArgRepair.ar_rejected(Ar.go.cons(Ar.StepOk{o, r, s}, Ar.Repaired{os, xs})) == True{} : Bool}, ih)
+          Logic.absurd({ArgRepair.ar_rejected(Ar.go.cons(Ar.StepOk{o, r, s}, Ar.Repaired{os, xs})) == True{} : Bool}, ih)
 
 def ba.or(b1: Bool, -b2: Bool, -G: Type, eb: {Bool.or(b1, b2) == True{} : Bool}, f1: {b1 == True{} : Bool} -> G, f2: {b2 == True{} : Bool} -> G) -> G:
   match b1:
@@ -131,7 +132,7 @@ def ba.or(b1: Bool, -b2: Bool, -G: Type, eb: {Bool.or(b1, b2) == True{} : Bool},
 def ba.go(args: List<&2, Ar.Arg>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, bad: {ArgRepair.ar_some_bad_alias.go(ps, cl, als, rs, ks, args) == True{} : Bool}) -> {ArgRepair.ar_rejected(Ar.go(args, Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss)) == True{} : Bool}:
   match args:
     case Nil{}:
-      AB.ab.absurd({ArgRepair.ar_rejected(Ar.Repaired{Nil{}, Nil{}}) == True{} : Bool}, bad)
+      Logic.absurd({ArgRepair.ar_rejected(Ar.Repaired{Nil{}, Nil{}}) == True{} : Bool}, bad)
     case +a <> +t:
       match a:
         case Ar.Arg{+k, +m, +v}:
