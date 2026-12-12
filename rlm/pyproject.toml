@@ -17,6 +17,8 @@ dependencies = []
 # packages the tests exercise, and the build backend of the editable skill
 # installs of that venv.
 dev = ["dill", "mcp>=2.2,<3", "pillow>=13", "tyro", "hatchling", "editables"]
+# The CLI mutation fixtures run `python3 -m pytest` with an isolated HOME.
+acceptance = ["pytest"]
 # Eukhe's package lock: every package a kernel may install, on demand, at
 # one exact version with hashes (uv.lock, exported to
 # requirements-kernel.txt by `make runtime-lock`). Nothing of it is

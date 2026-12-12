@@ -452,8 +452,13 @@ def workspace_tests() -> None:
     groups, .config/nextest.toml), then the doctests, which nextest does not
     run. The flaky tests (a failure, then a pass on the retry) are named
     from the JUnit report."""
+    env = clean_env()
+    venv = Path.cwd() / "target" / "acceptance-venv"
+    run("uv", "sync", "--no-config", "--locked", "--only-group", "acceptance",
+        "--python", "3.14", "--project", "rlm", env={**env, "UV_PROJECT_ENVIRONMENT": str(venv)})
+    env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env['PATH']}"
     code = exit_code(
-        subprocess.run(["cargo", "nextest", "run", "--workspace", "--locked", "--profile", "nightly"], env=clean_env()).returncode
+        subprocess.run(["cargo", "nextest", "run", "--workspace", "--locked", "--profile", "nightly"], env=env).returncode
     )
     junit = Path("target/nextest/nightly/junit.xml")
     if junit.is_file():

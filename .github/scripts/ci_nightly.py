@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""The nightly gate and release of eukhe. A systemd user timer runs it once
-a night.
+"""The check and release gates of eukhe, run by systemd user timers.
+
+  ci_nightly.py check   check the latest origin/main once, without publishing.
+  ci_nightly.py check-status  the result of the last check.
 
   ci_nightly.py run     the full gate (`make ci-local`) on origin/main, in
                         the gate worktree (<repo>-ci beside the main
@@ -36,10 +38,12 @@ from pathlib import Path
 # The checkout this script is in, as invoked (symlinks kept, as `cd` keeps
 # them): the gate worktree's path is the same every night.
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-USAGE = "usage: .github/scripts/ci_nightly.py run|status"
+USAGE = "usage: .github/scripts/ci_nightly.py check|check-status|run|status"
 STATE = Path.home() / ".eukhe" / "ci"
-SUMMARY = STATE / "nightly.log"
-LAST = STATE / "nightly-last.log"
+CHECK = sys.argv[1:2] in (["check"], ["check-status"])
+PREFIX = "check" if CHECK else "nightly"
+SUMMARY = STATE / f"{PREFIX}.log"
+LAST = STATE / f"{PREFIX}-last.log"
 RECORD = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T")
 FAILED = re.compile(r"gate '.*' FAILED|^ +(TRY 2 )?FAIL \[|^test .* FAILED$|^  flaky: ")
 FLAKY = re.compile(r"^  flaky: ")
@@ -72,7 +76,7 @@ def sorted_unique(lines: list[str]) -> list[str]:
 
 def status() -> int:
     if not SUMMARY.is_file() or SUMMARY.stat().st_size == 0:
-        print(f"no nightly run yet ({SUMMARY} is empty)")
+        print(f"no {PREFIX} run yet ({SUMMARY} is empty)")
         return 0
     # The last record: its result line and the detail lines under it.
     lines = SUMMARY.read_text(encoding="utf-8", errors="replace").split("\n")
@@ -105,7 +109,7 @@ def refresh_catalog(worktree: str) -> bool:
 
 
 def run() -> int:
-    if shutil.which("gh") is None:
+    if not CHECK and shutil.which("gh") is None:
         print("gh not installed: the release cannot start", file=sys.stderr)
         return 1
     STATE.mkdir(parents=True, exist_ok=True)
@@ -115,12 +119,21 @@ def run() -> int:
     # the gate leaves behind never holds the lock.
     lock = os.open(f"{common}/eukhe-ci-nightly.lock", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB if CHECK else fcntl.LOCK_EX)
     except BlockingIOError:
-        print("another nightly run is in progress", file=sys.stderr)
-        return 1
+        print("another gate is in progress")
+        return 0
     git("fetch", "--quiet", "--tags", "origin")
     sha = git("rev-parse", "origin/main")
+    if CHECK:
+        if git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
+            sha = git("rev-parse", f"{sha}^")
+        if SUMMARY.is_file():
+            records = SUMMARY.read_text(encoding="utf-8").splitlines()
+            previous_check = next((line for line in reversed(records) if RECORD.match(line)), "")
+            if previous_check.split()[1:2] == [sha]:
+                print(previous_check)
+                return int(" FAILED " in previous_check)
     if os.path.exists(f"{worktree}/.git"):
         git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
         git("-C", worktree, "clean", "--quiet", "-fdx", "-e", "/target/", "-e", "node_modules/")
@@ -128,20 +141,20 @@ def run() -> int:
         git("worktree", "prune")
         git("worktree", "add", "--quiet", "--detach", "--force", worktree, sha)
     try:
-        refreshed = refresh_catalog(worktree)
+        refreshed = not CHECK and refresh_catalog(worktree)
     except subprocess.CalledProcessError as error:
         tee([f"{datetime.now(timezone.utc).isoformat()} catalog refresh failed: {error}; keeping pin"])
         refreshed = False
     if refreshed:
         sha = git("-C", worktree, "rev-parse", "HEAD")
-    else:
+    elif not CHECK:
         if git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
             sha = git("rev-parse", f"{sha}^")
         git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     released = git("tag", "--points-at", sha, "--list", "eukhe-v*")
     if released:
-        tee([f"{stamp} {sha[:12]} skipped: already released as {released.replace(chr(10), ', ')}"])
+        tee([f"{stamp} {sha} skipped: already released as {released.replace(chr(10), ', ')}"])
         return 0
     previous = subprocess.run(
         ["git", "describe", "--tags", "--abbrev=0", "--match", "eukhe-v*", sha],
@@ -149,9 +162,13 @@ def run() -> int:
         stderr=subprocess.DEVNULL,
         text=True,
     ).stdout.rstrip("\n")
-    # Every night builds from an empty build dir: cargo never deletes stale
-    # build files, and one day of gate runs grew this dir to 410 GB.
-    subprocess.run(["cargo", "clean", "--quiet"], cwd=worktree, stdin=subprocess.DEVNULL, check=True)
+    # Keep compiled dependencies across fixes. Bound stale Cargo artifacts
+    # before the next build without removing the target subvolume itself.
+    target = Path(worktree) / "target"
+    if target.is_dir():
+        kib = int(subprocess.check_output(["du", "-sk", target], text=True).split()[0])
+        if kib > 120 * 1024**2 or shutil.disk_usage(target).free < 200 * 1024**3:
+            subprocess.run(["cargo", "clean", "--profile", "dev"], cwd=worktree, check=True)
     start = time.monotonic()
     env = dict(os.environ, CI_LOCAL_SECRETS_RANGE=f"{previous}..{sha}" if previous else sha)
     with LAST.open("w") as last:
@@ -165,8 +182,11 @@ def run() -> int:
     minutes = int(time.monotonic() - start) // 60
     if code:
         failed = [re.sub(r"^ *", "  ", line, count=1) for line in matching(FAILED)]
-        tee([f"{stamp} {sha[:12]} FAILED after {minutes} min: no release (full output: {LAST})", *sorted_unique(failed)])
+        tee([f"{stamp} {sha} FAILED after {minutes} min: no release (full output: {LAST})", *sorted_unique(failed)])
         return 1
+    if CHECK:
+        tee([f"{stamp} {sha} passed in {minutes} min", *sorted_unique(matching(FLAKY))])
+        return 0
     if refreshed:
         for remote in ("origin", "github"):
             git("-C", worktree, "push", remote, f"{sha}:refs/heads/main")
@@ -184,7 +204,7 @@ def main() -> int:
         print(USAGE, file=sys.stderr)
         return 1
     os.chdir(ROOT)
-    modes = {"run": run, "status": status}
+    modes = {"run": run, "check": run, "status": status, "check-status": status}
     if sys.argv[1] not in modes:
         print(USAGE, file=sys.stderr)
         return 2

@@ -192,9 +192,9 @@ debug = false
 # the decoder restores file:line offline and ships as a SEPARATE release
 # asset, never install payload (assemble_artifacts.py hard-fails on decoder
 # sidecars). .dynsym survives stripping, so dynamic linking and the GLIBC
-# baseline gate are unaffected. macOS: the release workflow builds darwin
-# with CARGO_PROFILE_DIST_STRIP=debuginfo (the debug map naming the runner's
-# object files goes, function names stay).
+# baseline gate are unaffected. The macOS release job overrides dist with
+# per-crate LTO, 16 units and no debug info. It ships no decoder and keeps
+# function names.
 [profile.dist]
 inherits = "release"
 lto = "fat"

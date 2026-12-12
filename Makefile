@@ -5,7 +5,7 @@ check:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	@command -v uv >/dev/null 2>&1 || { echo "uv not installed: the real-kernel tests build their venv from rlm/uv.lock"; exit 1; }
-	cargo nextest run --workspace --locked
+	UV_PROJECT_ENVIRONMENT=$(CURDIR)/target/acceptance-venv uv run --no-config --locked --only-group acceptance --python 3.14 --project rlm cargo nextest run --workspace --locked
 	cargo test --workspace --doc --locked
 	$(MAKE) runtime-test
 	cargo build --release --workspace --locked
@@ -46,6 +46,9 @@ nightly:
 
 nightly-status:
 	@python3 .github/scripts/ci_nightly.py status
+
+check-status:
+	@python3 .github/scripts/ci_nightly.py check-status
 
 hooks:
 	@command -v prek >/dev/null 2>&1 || { echo "prek not installed (mise use -g github:j178/prek@0.5.7)"; exit 1; }
@@ -191,6 +194,12 @@ RELEASE_PACKAGE_FLAGS = --binary $(RELEASE_BINARY) --decoder $(RELEASE_DECODER) 
 GLIBC_BINARY = $(RELEASE_BINARY)
 RELEASE_LINK_FLAGS = -C link-arg=-Wl,--build-id
 else
+ifeq ($(TARGET),aarch64-apple-darwin)
+export CARGO_PROFILE_DIST_LTO = false
+export CARGO_PROFILE_DIST_CODEGEN_UNITS = 16
+export CARGO_PROFILE_DIST_DEBUG = 0
+export CARGO_PROFILE_DIST_STRIP = debuginfo
+endif
 RELEASE_ASSEMBLE_FLAGS =
 RELEASE_SPLIT = :
 RELEASE_VERIFY_DECODER = :
@@ -295,4 +304,4 @@ sdk-ts:
 	cd crates/eukhe-sdk/ts && npm ci --no-audit --no-fund && npm run check && \
 		EUKHE_E2E_BIN=$(CURDIR)/target/debug/eukhe EUKHE_KERNEL_PYTHON=$(SDK_TS_VENV)/bin/python npm test
 
-.PHONY: check ci-fast ci-local lock nightly nightly-status hooks runtime-test nix-test nix-check nix-vendor laws bend-core bend-core-check embedded-js embedded-js-check dashboard-tokens deny actionlint glibc-gate release-dry-run audit-build package catalog-assets models-dev-pin catalog-assets-gates runtime-lock runtime-lock-check dashboard-ui sdk-ts
+.PHONY: check ci-fast ci-local lock nightly nightly-status check-status hooks runtime-test nix-test nix-check nix-vendor laws bend-core bend-core-check embedded-js embedded-js-check dashboard-tokens deny actionlint glibc-gate release-dry-run audit-build package catalog-assets models-dev-pin catalog-assets-gates runtime-lock runtime-lock-check dashboard-ui sdk-ts

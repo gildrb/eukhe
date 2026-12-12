@@ -1,4 +1,4 @@
-# eukhe releases: the four Unix targets built and packaged with the
+# eukhe releases: the three Unix targets built and packaged with the
 # repository's own release scripts, published as a GitHub release.
 #
 # A release starts only from .github/scripts/ci_nightly.py (`gh workflow run
@@ -35,6 +35,7 @@
 # build itself runs offline (--frozen); publish attests build provenance
 # for every release asset.
 name: eukhe-release
+run-name: Release ${{ inputs.sha }}
 
 on:
   workflow_dispatch:
@@ -285,11 +286,14 @@ jobs:
       - name: Fetch dependencies (locked, checksummed)
         run: cargo fetch --locked --target "${TARGET}"
       - name: Build (dist profile, frozen, offline)
-        # The build identity names the released commit. STRIP=debuginfo
-        # drops the debug map (stabs naming the runner's object files, which
-        # no user machine has): 7.8 MB of the executable; function names stay.
+        # macOS has no split decoder. Avoid the serial whole-program LLVM
+        # pass and generating line tables only to strip them at link time.
+        # Keep function names for backtraces.
         env:
           EUKHE_BUILD_COMMIT: ${{ needs.version.outputs.sha }}
+          CARGO_PROFILE_DIST_LTO: "false"
+          CARGO_PROFILE_DIST_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_DIST_DEBUG: "0"
           CARGO_PROFILE_DIST_STRIP: debuginfo
         run: cargo build --profile dist --frozen --target "${TARGET}" -j 4 -p eukhe-cli --bin eukhe
       - name: "Livecheck: --version prints the release version"
