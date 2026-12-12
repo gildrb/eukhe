@@ -32,9 +32,9 @@
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod mock_supervisor;
 mod supervisor_wire;
-use std::os::unix::net::UnixListener;
-use std::path::Path;
+use mock_supervisor::MockSupervisor;
 use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -46,25 +46,11 @@ use eukhe_tui::interactive::HeadlessStep;
 use headless::options;
 use serde_json::json;
 
-struct MockSupervisor {
-    listener: UnixListener,
-}
-
 impl MockSupervisor {
-    fn bind(socket: &Path) -> Self {
-        MockSupervisor {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-        }
-    }
-
     /// Serve one connection: attach an empty session and ack every
     /// command. The plan never submits — the editor state is the subject.
     fn serve(self) {
-        let (stream, _) = self.listener.accept().expect("accept");
-        let writer = stream.try_clone().expect("clone mock socket");
-        let mut writer = writer;
-
-        write_json(&mut writer, &supervisor_wire::hello(json!([])));
+        let (stream, mut writer) = self.accept(&[]);
 
         for request in commands::read(stream) {
             let (id, command_type, _) = request.parts();

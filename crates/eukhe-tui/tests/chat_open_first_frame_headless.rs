@@ -35,8 +35,9 @@
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod mock_supervisor;
 mod supervisor_wire;
-use std::os::unix::net::UnixListener;
+use mock_supervisor::MockSupervisor;
 use std::path::PathBuf;
 use supervisor_wire::write_json;
 
@@ -54,29 +55,12 @@ use serde_json::{json, Value};
 /// the attach's bounded waits.
 const DOCK_DATA_DELAY_MS: u64 = 300;
 
-struct MockSupervisor {
-    listener: UnixListener,
-}
-
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockSupervisor {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-        }
-    }
-
     /// Serve one connection: attach one session (with or without
     /// transcript messages), subscribe the roster, and answer the dock
     /// data requests after the delay.
     fn serve(self, with_content: bool) {
-        let (stream, _) = self.listener.accept().expect("accept");
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
-
-        write_json(
-            &mut writer,
-            &supervisor_wire::hello(json!(["kernel_bash_activity"])),
-        );
+        let (stream, mut writer) = self.accept(&["kernel_bash_activity"]);
 
         for request in commands::read(stream) {
             let (id, command_type, _) = request.parts();

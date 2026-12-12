@@ -33,8 +33,9 @@
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
+mod mock_supervisor;
 mod supervisor_wire;
-use std::os::unix::net::UnixListener;
+use mock_supervisor::MockSupervisor;
 use std::path::PathBuf;
 use supervisor_wire::write_json;
 
@@ -44,10 +45,6 @@ mod plan;
 
 use eukhe_tui::interactive::{HeadlessStep, InteractiveOptions};
 use serde_json::{json, Value};
-
-struct MockSupervisor {
-    listener: UnixListener,
-}
 
 /// The `OpenRouter` catalog entry as the daemon's `get_model_catalog` answer
 /// carries it: the model plus the levels and tiers the daemon serves for
@@ -72,20 +69,10 @@ fn openrouter_model_value() -> Value {
 }
 
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockSupervisor {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-        }
-    }
-
     /// Serve one connection: attach an OpenRouter-model session, answer
     /// `set_service_tier`, and report the applied tier on `get_state`.
     fn serve(self) {
-        let (stream, _) = self.listener.accept().expect("accept");
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
-
-        write_json(&mut writer, &supervisor_wire::hello(json!([])));
+        let (stream, mut writer) = self.accept(&[]);
 
         for request in commands::read(stream) {
             let (id, command_type, _) = request.parts();

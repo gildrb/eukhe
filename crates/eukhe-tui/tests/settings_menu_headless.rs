@@ -32,7 +32,8 @@
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
-use std::os::unix::net::UnixListener;
+mod mock_supervisor;
+use mock_supervisor::MockSupervisor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -53,26 +54,12 @@ use serde_json::json;
 /// borders, the detail block's separator).
 const RULE: &str = "-";
 
-struct MockSupervisor {
-    listener: UnixListener,
-}
-
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockSupervisor {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-        }
-    }
-
     /// Serve one connection: attach an empty session, then answer the
     /// loop's requests. The connection state carries the session's
     /// thinking levels (the Models tab's submenu rows read them).
     fn serve(self) {
-        let (stream, _) = self.listener.accept().expect("accept");
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
-
-        write_json(&mut writer, &supervisor_wire::hello(json!([])));
+        let (stream, mut writer) = self.accept(&[]);
 
         for request in commands::read(stream) {
             let (id, command_type, _) = request.parts();

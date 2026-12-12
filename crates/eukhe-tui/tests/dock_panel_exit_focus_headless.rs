@@ -30,7 +30,8 @@
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
-use std::os::unix::net::UnixListener;
+mod mock_supervisor;
+use mock_supervisor::MockSupervisor;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod empty_session;
@@ -45,33 +46,16 @@ use eukhe_tui::interactive::{
 use headless::options;
 use serde_json::json;
 
-struct MockSupervisor {
-    listener: UnixListener,
-}
-
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockSupervisor {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-        }
-    }
-
     /// Serve one connection: attach the session, and answer the loop's
     /// requests (the heartbeat catalog, the kernel-bash registry, the
     /// stats fetch, the detach on exit).
     fn serve(self) {
-        let (stream, _) = self.listener.accept().expect("accept");
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
-
         // The hello advertises the kernel-bash activity capability: the
         // registry poll is capability-gated (the dock and the shells view
         // stay empty without it), and this battery's shells cases read the
         // registry's rows.
-        write_json(
-            &mut writer,
-            &supervisor_wire::hello(json!(["kernel_bash_activity"])),
-        );
+        let (stream, mut writer) = self.accept(&["kernel_bash_activity"]);
 
         for request in commands::read(stream) {
             let (id, command_type, _) = request.parts();

@@ -33,7 +33,9 @@
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
+mod mock_supervisor;
+use mock_supervisor::MockSupervisor;
 
 mod empty_session;
 mod headless;
@@ -47,25 +49,11 @@ use eukhe_tui::interactive::HeadlessStep;
 use headless::options;
 use serde_json::{json, Value};
 
-struct MockSupervisor {
-    listener: UnixListener,
-}
-
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockSupervisor {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-        }
-    }
-
     /// Serve one connection: attach an empty session, then stream one
     /// scripted assistant turn per prompt.
     fn serve(self) {
-        let (stream, _) = self.listener.accept().expect("accept");
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
-
-        write_json(&mut writer, &supervisor_wire::hello(json!([])));
+        let (stream, mut writer) = self.accept(&[]);
 
         for request in commands::read(stream) {
             let (id, command_type, _) = request.parts();

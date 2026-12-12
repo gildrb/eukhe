@@ -30,7 +30,9 @@
 #![allow(clippy::unnecessary_wraps)]
 
 mod commands;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
+mod mock_supervisor;
+use mock_supervisor::MockSupervisor;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod empty_session;
@@ -45,17 +47,7 @@ use eukhe_tui::interactive::HeadlessStep;
 use headless::options;
 use serde_json::{json, Value};
 
-struct MockSupervisor {
-    listener: UnixListener,
-}
-
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockSupervisor {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-        }
-    }
-
     /// Serve one connection: attach an empty session, list one heartbeat
     /// (the dock's heartbeats group is selectable while no subagents
     /// exist — the session shape that must not steal the prompt's Down),
@@ -63,11 +55,7 @@ impl MockSupervisor {
     /// events, so the transcript never echoes the prompts and the
     /// recalled text renders only in the prompt box.
     fn serve(self) {
-        let (stream, _) = self.listener.accept().expect("accept");
-        let writer = stream.try_clone().expect("clone mock socket");
-        let mut writer = writer;
-
-        write_json(&mut writer, &supervisor_wire::hello(json!([])));
+        let (stream, mut writer) = self.accept(&[]);
 
         for request in commands::read(stream) {
             let (id, command_type, _) = request.parts();
