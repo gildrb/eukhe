@@ -20,6 +20,7 @@ pub mod cvar_agent;
 mod deps;
 pub mod directors;
 mod discovery;
+mod document_updates;
 pub mod documents;
 pub(crate) mod editor_permission;
 mod entries;
