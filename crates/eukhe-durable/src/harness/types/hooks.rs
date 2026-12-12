@@ -10,7 +10,9 @@ use std::sync::Arc;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, to_json};
 use eukhe_types::input_origin::InputOrigin;
-use eukhe_types::pi_ai::{AssistantMessage, JsonObject as PiJsonObject, Message, ToolCall};
+use eukhe_types::pi_ai::{
+    AssistantMessage, AssistantMessageEvent, JsonObject as PiJsonObject, Message, ToolCall,
+};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use serde::de::DeserializeOwned;
@@ -141,6 +143,29 @@ pub type BeforePrepareHook =
 /// Before every request attempt, including recovery.
 pub type BeforeRequestHook =
     Arc<dyn Fn(&RequestMessages, &HookApi, &Context) -> HookFuture<RequestMessages> + Send + Sync>;
+
+/// One attempt's checks. An interrupt discards the response and retries with
+/// the returned entry. A review keeps the response and delivers its entry
+/// after the answer or all tool results. The first decision of each kind wins.
+pub struct ResponseMonitor {
+    /// Fast synchronous check for events carrying a live partial.
+    pub interrupt: Option<InterruptResponse>,
+    /// Last interrupt opportunity, including responses fetched after deferral
+    /// and calls the harness recovered from text.
+    pub complete: Option<ReviewResponse>,
+    /// Non-interrupting review of the response the harness chose to keep.
+    pub review: Option<ReviewResponse>,
+}
+
+pub type InterruptResponse =
+    Box<dyn FnMut(&AssistantMessageEvent) -> HookResult<EntryDraft> + Send + Sync>;
+pub type ReviewResponse = Box<dyn Fn(&AssistantMessage) -> HookFuture<EntryDraft> + Send + Sync>;
+
+/// Set up checks for one request. Receives the feedback that directly
+/// prompted this generation, if any, to bound corrective continuations.
+pub type MonitorResponseHook =
+    Arc<dyn Fn(Option<&EntryRecord>, &Context) -> HookFuture<ResponseMonitor> + Send + Sync>;
+
 /// Every terminal provider message, before classification.
 pub type AfterResponseHook =
     Arc<dyn Fn(&AssistantMessage, &HookApi, &Context) -> HookDone + Send + Sync>;
@@ -175,6 +200,8 @@ pub struct GenerationHooks {
     /// Before every request attempt, including recovery; the result is used
     /// for that request only.
     pub before_request: Option<BeforeRequestHook>,
+    /// Checks the stream before the response can produce side effects.
+    pub monitor_response: Option<MonitorResponseHook>,
     /// Every terminal provider message, before classification.
     pub after_response: Option<AfterResponseHook>,
     /// A final answer; the first `continue` appends a user message and
@@ -197,6 +224,7 @@ impl fmt::Debug for GenerationHooks {
             .debug_struct("GenerationHooks")
             .field("before_prepare", &self.before_prepare.is_some())
             .field("before_request", &self.before_request.is_some())
+            .field("monitor_response", &self.monitor_response.is_some())
             .field("after_response", &self.after_response.is_some())
             .field("on_yield", &self.on_yield.is_some())
             .field("on_truncated", &self.on_truncated.is_some())

@@ -78,6 +78,48 @@ pub(crate) fn split_sections(input: &str, cwd: &Path) -> Result<Vec<PatchSection
     merge_same_path_sections(split_raw_sections(input, cwd)?)
 }
 
+/// Literal additions per file in a possibly unfinished edit, in payload order.
+/// A partial header ends the previous file's scope. Inspecting a stream must
+/// neither read files nor expand the edit's deletion ranges.
+#[must_use]
+pub fn section_digests(input: &str) -> Vec<(String, String)> {
+    let mut files = Vec::<(String, String)>::new();
+    let mut current: Option<usize> = None;
+    for line in input.strip_prefix('\u{feff}').unwrap_or(input).lines() {
+        if let Some(added) = line.strip_prefix('+') {
+            if let Some(index) = current {
+                let content = &mut files[index].1;
+                content.push_str(added);
+                content.push('\n');
+            }
+            continue;
+        }
+        let row = unbracket_envelope_markers(line.trim_end());
+        if matches!(row, END_PATCH_MARKER | ABORT_MARKER) {
+            break;
+        }
+        if row.starts_with('[') {
+            let Ok(Some(header)) = parse_header_line(row, Path::new("")) else {
+                current = None;
+                continue;
+            };
+            let index = files
+                .iter()
+                .position(|(path, _)| path == &header.path)
+                .unwrap_or_else(|| {
+                    files.push((header.path, String::new()));
+                    files.len() - 1
+                });
+            current = Some(index);
+        }
+    }
+    files.retain_mut(|(_, content)| {
+        content.pop();
+        !content.is_empty()
+    });
+    files
+}
+
 fn unquote(path: &str) -> &str {
     if path.len() >= 2
         && ((path.starts_with('"') && path.ends_with('"'))

@@ -16,7 +16,9 @@ use serde::Deserialize;
 const GREP_CONTEXT_BEFORE: u32 = 1;
 const GREP_CONTEXT_AFTER: u32 = 3;
 
-const PATH_ALIASES: &[&str] = &["file_path", "filepath", "file", "filename"];
+pub(in crate::durable) const PATH_ALIASES: &[&str] = &["file_path", "filepath", "file", "filename"];
+pub(in crate::durable) const WRITE_ALIASES: &[&str] = &["text", "contents", "data", "body"];
+pub(in crate::durable) const EDIT_ALIASES: &[&str] = &["patch", "diff", "edits", "payload"];
 
 const READ_DESCRIPTION: &str = "Read a file or directory. Line ranges go in `path`, never in separate offset/limit parameters (`notes.txt:450-455`); repeat the selector on every ranged call.
 Selectors: `:50`/`:50-` from line 50; `:50-200` inclusive; `:50+150` 150 lines; commas join ranges or lines (`:5-16,960-973`, `:19,59`). One non-raw range also shows 1 line before and 3 after. `:raw` verbatim without prefixes (`:2-4:raw` exactly those lines).
@@ -130,20 +132,18 @@ impl Function {
             Self::Read => dialect.alias("path", PATH_ALIASES),
             Self::Write => dialect
                 .alias("path", PATH_ALIASES)
-                .alias("content", &["text", "contents", "data", "body"]),
-            Self::Edit => dialect
-                .alias("input", &["patch", "diff", "edits", "payload"])
-                .refuse(
-                    &[
-                        "old_string",
-                        "new_string",
-                        "old_str",
-                        "new_str",
-                        "old",
-                        "new",
-                    ],
-                    EXACT_STRING_HINT,
-                ),
+                .alias("content", WRITE_ALIASES),
+            Self::Edit => dialect.alias("input", EDIT_ALIASES).refuse(
+                &[
+                    "old_string",
+                    "new_string",
+                    "old_str",
+                    "new_str",
+                    "old",
+                    "new",
+                ],
+                EXACT_STRING_HINT,
+            ),
             Self::Grep => dialect
                 .alias("pattern", &["regex", "query", "pat"])
                 .alias("path", PATH_ALIASES)

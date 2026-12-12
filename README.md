@@ -26,6 +26,10 @@ eukhe -p --accept-cmd 'npm test' "fix the failing tests"
 
 In a session, `/accept cmd --protect tests/app.test.js npm test` sets a check. Then type the task. `eukhe --help` shows all commands.
 
+`/rules <complaint>` asks the active model for a correction and checks its trigger against earlier replies, reasoning summaries and tool calls. Matching output interrupts generation before tools run. A `question` uses the judge model after generation and warns instead.
+
+Rules live in `.eukhe/rules/` or, with `/rules --global <complaint>`, `~/.eukhe/rules/`. `/rules --amend <name> <feedback>` revises a rule. `/rules --save-unmatched <complaint>` allows a trigger without a match in the conversation. Structural triggers require `ast-grep` on `PATH`.
+
 The chat suggests words from the draft and recent prompts. After a reply, an installed local text model can suggest a follow-up (`eukhe tiny-models download lfm2.5-350m`; requires ONNX Runtime 1.24 or newer). Tab or Right inserts the dim text, Esc dismisses it, Enter sends the draft.
 
 ## Checks

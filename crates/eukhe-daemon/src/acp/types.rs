@@ -203,7 +203,7 @@ pub enum AcpSessionUpdate {
         #[serde(skip_serializing_if = "Option::is_none")]
         cost: Option<UsageCost>,
     },
-    /// The commands a prompt may start with (`/compact`, templates, skills).
+    /// The commands a prompt may start with (`/compact`, `/rules`, templates, skills).
     #[serde(rename = "available_commands_update")]
     AvailableCommandsUpdate {
         #[serde(rename = "availableCommands")]

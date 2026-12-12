@@ -35,8 +35,9 @@ use crate::harness::types::{
 use crate::session::{SessionResult, Tx};
 use crate::tasks::AnyTask;
 use crate::types::{
-    ContextEdit, ContextEditAction, DocumentReaderExt, EntryDraft, EntryHead, EntryId, JoinPolicy,
-    SubmissionSettlement, TaskId, TaskOptions, TaskOutcome, TaskOwnership, TypedEntryDraft,
+    ContextEdit, ContextEditAction, ConversationId, DocumentReaderExt, EntryDraft, EntryHead,
+    EntryId, JoinPolicy, SubmissionSettlement, TaskId, TaskOptions, TaskOutcome, TaskOwnership,
+    TypedEntryDraft,
 };
 
 pub(super) fn queue_modes(runtime: &Runtime) -> QueueModes {
@@ -120,6 +121,7 @@ pub(super) async fn start_next_call(
     tools: Vec<TaskId>,
     next: String,
     rest: Vec<String>,
+    warning: Option<Box<EntryDraft>>,
     cx: &Context,
 ) -> SessionResult<()> {
     let conversation_id = runtime.conversation_id();
@@ -156,6 +158,7 @@ pub(super) async fn start_next_call(
                         assistant,
                         tools,
                         pending: rest,
+                        warning,
                     },
                     on: vec![task_id],
                     policy: JoinPolicy::AllSettled,
@@ -206,6 +209,37 @@ async fn truncated_rows(
     Ok(rows)
 }
 
+/// A corrective continuation gets a new generation (and hence a fresh
+/// request key) but keeps the run and its tool-round count. Appending the
+/// feedback and retiring the partial are one cancellable commit.
+pub(super) async fn retry_with_feedback(
+    runtime: &Runtime,
+    feedback: EntryDraft,
+    cx: &Context,
+) -> SessionResult<()> {
+    let conversation = runtime.conversation_id();
+    let task = runtime.task_id().erase();
+    let generation = runtime.registry().builtins().generation.clone();
+    runtime
+        .commit(
+            move |tx, current| async move {
+                let live = tx.doc(&LIVE_DOC, conversation).await?;
+                let entry = tx.append_entry(conversation, feedback).await?;
+                let input = GenerationInput {
+                    feedback: Some(entry.id),
+                    ..current.input
+                };
+                let next =
+                    create_generation(&tx, &generation, conversation, to_json(&input)?).await?;
+                hand_over(&live, task, next)?;
+                live.delete("generation")?;
+                Ok(Some(completed(entry.id)))
+            },
+            cx,
+        )
+        .await
+}
+
 /// A final answer; the final boundary places queued items (spec §6). The
 /// first `onYield` continuation appends a user message and hands the run to
 /// a successor generation, but only when the boundary selected no user item
@@ -219,9 +253,14 @@ pub(super) async fn answer(
     runtime: &Runtime,
     message: AssistantMessage,
     dropped: bool,
+    warning: Option<EntryDraft>,
     cx: &Context,
 ) -> SessionResult<()> {
-    let continuation = yield_continuation(runtime, &message, cx).await?;
+    let continuation = if warning.is_none() {
+        yield_continuation(runtime, &message, cx).await?
+    } else {
+        None
+    };
     let warnings = if dropped {
         Vec::new()
     } else {
@@ -233,7 +272,7 @@ pub(super) async fn answer(
     let commit_runtime = runtime.clone();
     runtime
         .commit(
-            move |tx, _current| async move {
+            move |tx, current| async move {
                 let runtime = commit_runtime;
                 // Queue modes are read on the Session line, when the boundary
                 // is decided.
@@ -242,18 +281,7 @@ pub(super) async fn answer(
                 let live = tx.doc(&LIVE_DOC, conversation_id).await?;
                 let entry = append_assistant(&tx, conversation_id, message).await?;
                 if dropped {
-                    tx.append_typed_entry(
-                        &DROP_ENTRY,
-                        conversation_id,
-                        TypedEntryDraft {
-                            edits: Some(vec![ContextEdit {
-                                target: entry.id,
-                                action: ContextEditAction::Omit,
-                            }]),
-                            ..TypedEntryDraft::default()
-                        },
-                    )
-                    .await?;
+                    omit_reply(&tx, conversation_id, entry.id).await?;
                 }
                 for warning in warnings {
                     tx.append_entry(conversation_id, warning).await?;
@@ -266,6 +294,21 @@ pub(super) async fn answer(
                     timestamp(runtime.now()?)?,
                 )
                 .await?;
+                if let Some(warning) =
+                    warning.filter(|_| outcome.users.is_empty() && !outcome.reset)
+                {
+                    let feedback = tx.append_entry(conversation_id, warning).await?;
+                    let input = GenerationInput {
+                        feedback: Some(feedback.id),
+                        ..current.input
+                    };
+                    let next =
+                        create_generation(&tx, &generation, conversation_id, to_json(&input)?)
+                            .await?;
+                    hand_over(&live, task_id, next)?;
+                    live.delete("generation")?;
+                    return Ok(Some(result));
+                }
                 if let Some(YieldContinuation {
                     r#continue: content,
                     origin,
@@ -315,6 +358,26 @@ pub(super) async fn answer(
             cx,
         )
         .await
+}
+
+async fn omit_reply(
+    tx: &Tx,
+    conversation_id: ConversationId,
+    target: EntryId,
+) -> SessionResult<()> {
+    tx.append_typed_entry(
+        &DROP_ENTRY,
+        conversation_id,
+        TypedEntryDraft {
+            edits: Some(vec![ContextEdit {
+                target,
+                action: ContextEditAction::Omit,
+            }]),
+            ..TypedEntryDraft::default()
+        },
+    )
+    .await?;
+    Ok(())
 }
 
 /// The continuation of the first `onYield` hook that returns one, if any.
@@ -370,6 +433,7 @@ pub(super) async fn start_tool_round(
     request: Request,
     message: AssistantMessage,
     calls: Vec<ToolCall>,
+    warning: Option<EntryDraft>,
     cx: &Context,
 ) -> SessionResult<()> {
     let conversation_id = runtime.conversation_id();
@@ -471,6 +535,7 @@ pub(super) async fn start_tool_round(
                         assistant: entry.id,
                         tools,
                         pending,
+                        warning: warning.map(Box::new),
                     },
                     on,
                     policy: JoinPolicy::AllSettled,
@@ -514,6 +579,7 @@ pub(super) async fn finish_tool_round(
     assistant: EntryId,
     tools: Vec<TaskId>,
     rounds: Rounds,
+    warning: Option<Box<EntryDraft>>,
     cx: &Context,
 ) -> SessionResult<()> {
     let conversation_id = runtime.conversation_id();
@@ -664,7 +730,11 @@ pub(super) async fn finish_tool_round(
                                 .collect::<Result<Vec<_>, _>>()?;
                             inputs.push(users)?;
                         }
-                        let input = to_json(&GenerationInput { rounds })?;
+                        let feedback = match warning {
+                            Some(row) => Some(tx.append_entry(conversation_id, *row).await?.id),
+                            None => None,
+                        };
+                        let input = to_json(&GenerationInput { rounds, feedback })?;
                         let next =
                             create_generation(&tx, &generation, conversation_id, input).await?;
                         hand_over(&live, task_id, next)?;

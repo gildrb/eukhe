@@ -63,10 +63,11 @@ use self::leak::{scan, Leak, LeakParseError};
 use self::note::{NoteCause, Recovery, RepeatedCall, RetryNote, ARGUMENTS_SHOWN};
 use self::repeat::{canonical_arguments, rounds_in_a_row};
 use self::round::{
-    answer, finish_tool_round, queue_modes, read_calls, start_next_call, start_tool_round,
+    answer, finish_tool_round, queue_modes, read_calls, retry_with_feedback, start_next_call,
+    start_tool_round,
 };
 use self::stop::{Cut, Facts, Pick};
-use self::stream::{request_context, stream_response};
+use self::stream::{request_context, stream_response, Monitors};
 use crate::entries::SYSTEM_ENTRY;
 use crate::harness::compaction::{context_tokens, last_turn_tokens, plan, select_cut};
 use crate::harness::effects::note_unknown;
@@ -93,8 +94,8 @@ use crate::harness::types::{
 use crate::session::{SessionError, SessionResult, Tx};
 use crate::tasks::{define_task, NextTaskState, RunningTask, Task, TaskDefinition, TaskRuntime};
 use crate::types::{
-    EntryId, EntryQuery, JoinPolicy, SubmissionSettlement, TaskAbortReason, TaskId, TaskOutcome,
-    TaskOutcomeError,
+    EntryDraft, EntryId, EntryQuery, JoinPolicy, SubmissionSettlement, TaskAbortReason, TaskId,
+    TaskOutcome, TaskOutcomeError,
 };
 
 pub use self::force::ForcedToolError;
@@ -106,6 +107,10 @@ pub use self::resend::IDEMPOTENCY_KEY_HEADER;
 pub struct GenerationInput {
     #[serde(default, skip_serializing_if = "Rounds::is_first")]
     pub(crate) rounds: Rounds,
+    /// The corrective entry that prompted this generation. Only a
+    /// continuation from a monitor carries it, never a new user turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    feedback: Option<EntryId>,
 }
 
 /// Checkpoint of `pi.generation`.
@@ -231,6 +236,9 @@ pub enum GenerationCheckpoint {
         tools: Vec<TaskId>,
         /// Calls of a sequential round not started yet, in call order.
         pending: Vec<String>,
+        /// Delivered after the last result, never between a call and its result.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        warning: Option<Box<EntryDraft>>,
     },
 }
 
@@ -733,6 +741,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
             .await;
         }
     }
+    let mut monitors = Monitors::open(&runtime, task.input, &cx).await?;
     let provider_session = ensure_provider_session_id(&runtime, &cx).await?;
     // Every send of this request carries one idempotency key (spec O7): the
     // provider's session, then the generation and its attempt. The first
@@ -886,7 +895,19 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     // A remote provider sees tokens, not the memory's text, and its answer
     // comes back restored: the provider runtime scrubs every stream request
     // and restores its terminal message (`privacy.anonymizeRemote`).
-    let message = stream_response(&runtime, &model, messages, options, attempt, &cx).await?;
+    let (message, interruption) = stream_response(
+        &runtime,
+        &model,
+        messages,
+        options,
+        attempt,
+        &mut monitors,
+        &cx,
+    )
+    .await?;
+    if let Some(feedback) = interruption {
+        return retry_with_feedback(&runtime, feedback, &cx).await;
+    }
     let request = Request {
         attempt,
         compacted,
@@ -901,7 +922,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
         note,
         streams,
     };
-    classify(&runtime, request, message, &cx).await?;
+    classify(&runtime, request, message, monitors, &cx).await?;
     kill_point("request", "finished");
     Ok(())
 }
@@ -998,7 +1019,15 @@ async fn poll(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()>
         note,
         streams,
     };
-    classify(&runtime, request, message, &cx).await
+    let monitors = if matches!(
+        message.stop_reason,
+        StopReason::Stop | StopReason::ToolUse | StopReason::Length
+    ) {
+        Monitors::open(&runtime, task.input, &cx).await?
+    } else {
+        Monitors::default()
+    };
+    classify(&runtime, request, message, monitors, &cx).await
 }
 
 /// Cancel the deferred job of `handle` at its provider. A failed
@@ -1033,16 +1062,27 @@ async fn tools(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()
         assistant,
         tools,
         pending,
+        warning,
     } = task.checkpoint
     else {
         return Err(phase_mismatch("tools"));
     };
     let mut pending = pending.into_iter();
     let Some(next) = pending.next() else {
-        return finish_tool_round(&runtime, assistant, tools, task.input.rounds, &cx).await;
+        return finish_tool_round(&runtime, assistant, tools, task.input.rounds, warning, &cx)
+            .await;
     };
     // Sequential round: start the next call and wait for it.
-    start_next_call(&runtime, assistant, tools, next, pending.collect(), &cx).await
+    start_next_call(
+        &runtime,
+        assistant,
+        tools,
+        next,
+        pending.collect(),
+        warning,
+        &cx,
+    )
+    .await
 }
 
 async fn abort(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()> {
@@ -1405,6 +1445,7 @@ async fn classify(
     runtime: &Runtime,
     mut request: Request,
     mut message: AssistantMessage,
+    monitors: Monitors,
     cx: &Context,
 ) -> SessionResult<()> {
     // An abort mark or close: the abort invocation or the reopened run
@@ -1422,6 +1463,17 @@ async fn classify(
     } else {
         None
     };
+    if matches!(
+        message.stop_reason,
+        StopReason::Stop | StopReason::Length | StopReason::ToolUse
+    ) {
+        if let Some(feedback) = monitors
+            .decide(runtime, &message, |m| m.complete.as_ref())
+            .await?
+        {
+            return retry_with_feedback(runtime, feedback, cx).await;
+        }
+    }
     if deferred.is_none() {
         let api = runtime.hook_api();
         runtime
@@ -1584,6 +1636,12 @@ async fn classify(
                     .content
                     .extend(calls.iter().cloned().map(AssistantContentBlock::ToolCall));
                 message.stop_reason = StopReason::ToolUse;
+                if let Some(feedback) = monitors
+                    .decide(runtime, &message, |m| m.complete.as_ref())
+                    .await?
+                {
+                    return retry_with_feedback(runtime, feedback, cx).await;
+                }
             }
         }
         let text = message.content.iter().any(|content| match content {
@@ -2121,8 +2179,22 @@ async fn classify(
             );
             fail_model_error(runtime, text, cx).await
         }
-        Step::Tools => start_tool_round(runtime, request, message, calls, cx).await,
-        Step::Answer => answer(runtime, message, dropped, cx).await,
+        Step::Tools => {
+            let warning = monitors
+                .decide(runtime, &message, |m| m.review.as_ref())
+                .await?;
+            start_tool_round(runtime, request, message, calls, warning, cx).await
+        }
+        Step::Answer => {
+            let warning = if dropped {
+                None
+            } else {
+                monitors
+                    .decide(runtime, &message, |m| m.review.as_ref())
+                    .await?
+            };
+            answer(runtime, message, dropped, warning, cx).await
+        }
         Step::Compact => {
             let text = shrink
                 .or_else(|| message.error_message.clone())

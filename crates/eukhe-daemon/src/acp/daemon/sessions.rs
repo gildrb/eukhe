@@ -799,8 +799,7 @@ pub(super) async fn handle_authenticate(
     let _ = tx.send(reply);
 }
 
-/// Publish the commands a prompt may start with: `/compact`, the prompt
-/// templates and the skills.
+/// Publish `/compact`, `/rules`, prompt templates and skills.
 async fn publish_available_commands(link: &DaemonLink, session: &str, producer: &UpdateProducer) {
     let Ok(data) = data(
         link,
@@ -821,7 +820,18 @@ async fn publish_available_commands(link: &DaemonLink, session: &str, producer: 
             hint: "instructions for the summary".to_string(),
         }),
     };
-    let commands = std::iter::once(compact)
+    let rules = eukhe_types::slash_commands::SlashCommandRegistry::builtin_cached()
+        .get("rules")
+        .expect("rules is a builtin");
+    let rules = types::AvailableCommand {
+        name: rules.name.to_string(),
+        description: rules.description.to_string(),
+        input: rules.argument_hint.map(|hint| types::CommandInput {
+            hint: hint.to_string(),
+        }),
+    };
+    let commands = [compact, rules]
+        .into_iter()
         .chain(
             data.get("commands")
                 .and_then(Value::as_array)

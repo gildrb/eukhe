@@ -35,8 +35,9 @@ pub use extension::{
 pub use hooks::{
     AfterResponseHook, AfterToolHook, AfterToolsHook, BeforeCompactHook, BeforePrepareHook,
     BeforeRequestHook, BeforeToolDecision, BeforeToolHook, CompactionDecision, CompactionHooks,
-    CompactionRequest, GenerationHooks, HookApi, HookDone, HookFuture, HookResult, OnTruncatedHook,
-    OnYieldHook, PendingWorkHook, PlaceQueued, RequestMessages, ToolCallParent, ToolHookCall,
+    CompactionRequest, GenerationHooks, HookApi, HookDone, HookFuture, HookResult,
+    InterruptResponse, MonitorResponseHook, OnTruncatedHook, OnYieldHook, PendingWorkHook,
+    PlaceQueued, RequestMessages, ResponseMonitor, ReviewResponse, ToolCallParent, ToolHookCall,
     ToolHooks, YieldContinuation,
 };
 pub(crate) use registry::BuiltinTasks;

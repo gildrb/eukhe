@@ -64,6 +64,8 @@ const GATED: &[(&str, &str, usize, &str)] = &[
     ("crates/eukhe-core/src/durable/open.rs", "create_pi_models(", 1, SESSION),
     ("crates/eukhe-core/src/durable/rlm/query.rs", ".complete_simple(", 1, SESSION),
     ("crates/eukhe-core/src/durable/rlm/refine.rs", ".complete_simple(", 1, SESSION),
+    ("crates/eukhe-core/src/durable/stream_rules/generate.rs", ".complete_simple(", 1, SESSION),
+    ("crates/eukhe-core/src/durable/stream_rules/judge.rs", ".classify(", 1, SESSION),
     ("crates/eukhe-core/src/memory/compactor.rs", ".complete(", 1, "a Summarizer: SettingsSummarizer or the scripted one, each gated"),
     ("crates/eukhe-core/src/memory/summarizer.rs", ".stream_simple(", 1, "the summarizer's own collection, gated per call with its gate"),
     ("crates/eukhe-core/src/memory/summarizer.rs", "SettingsSummarizer::new(", 1, "SettingsSummarizer::in_process: the daemon gate until for_session"),

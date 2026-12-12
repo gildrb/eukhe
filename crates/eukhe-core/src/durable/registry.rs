@@ -101,6 +101,7 @@ pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
     // First of the `before_request` hooks: the `/skill:` tokens of the
     // user messages expand before the run-shaping hooks read the request.
     install(skill_expand::extension(deps))?;
+    install(super::stream_rules::extension(deps))?;
     // A top-level session's turn snapshots start at the first request
     // preparation and hold its tools until taken.
     if let Some(snapshots) = &deps.turn_snapshots {

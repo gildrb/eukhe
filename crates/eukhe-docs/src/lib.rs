@@ -54,8 +54,9 @@ pub use gate::{Access, AccessGate, AccessRefusal};
 pub use glob::{GlobError, GlobMatch, GlobOutput, GlobRequest};
 pub use grep::{ContextLine, GrepAccount, GrepError, GrepFile, GrepMatch, GrepOutput, GrepRequest};
 pub use hashline::{
-    apply_hashline, section_paths, Basis, EditWriter, FileChange, FileOutcome, HashlineOptions,
-    HashlineOutcome, HashlineParseError, Published, WriteOp, WriteRequest, HASHLINE_DESCRIPTION,
+    apply_hashline, section_digests, section_paths, Basis, EditWriter, FileChange, FileOutcome,
+    HashlineOptions, HashlineOutcome, HashlineParseError, Published, WriteOp, WriteRequest,
+    HASHLINE_DESCRIPTION,
 };
 pub use notice::{Notice, NoticeKind, Omitted, Severity, Unit};
 pub use path::{lexical_normalize, resolve};

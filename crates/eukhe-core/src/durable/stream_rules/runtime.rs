@@ -1,0 +1,471 @@
+//! A monitor belongs to one generation attempt. Only the durable feedback
+//! entry that started a correction carries suppression into its successor.
+//! Side requests (rule generation, judgments, summaries) never enter this hook.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use eukhe_ai::utils::json_parse::parse_streaming_json_object;
+use eukhe_chord::context::Context;
+use eukhe_chord::json::from_json;
+use eukhe_durable::harness::define::{define_extension, hook};
+use eukhe_durable::harness::types::{
+    Extension, GenerationHooks, HookResult, InterruptResponse, ResponseMonitor, ReviewResponse,
+};
+use eukhe_durable::harness::GENERATION_TASK;
+use eukhe_durable::session::SessionError;
+use eukhe_durable::types::{EntryDraft, EntryRecord};
+use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessageEvent, UserContent};
+use futures::FutureExt;
+use serde_json::json;
+
+use super::outputs::{tool_outputs, Output};
+use super::{judge, load, outputs, Rule};
+use crate::durable::entries::{custom_entry_draft, CustomEntryData, CUSTOM_ENTRY};
+use crate::durable::rlm::now_millis;
+use crate::durable::HostDeps;
+
+const INJECTION: &str = "ttsr-injection";
+
+pub(in crate::durable) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
+    let deps = Arc::clone(deps);
+    let hooks = GenerationHooks {
+        monitor_response: Some(Arc::new(move |entry, cx| {
+            let deps = Arc::clone(&deps);
+            let cx = cx.clone();
+            let previous = entry.map_or_else(Vec::new, injected);
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let mut rules = load(&deps.cwd, &deps.agent_dir);
+                    rules.retain(|rule| !previous.contains(&rule.name));
+                    if rules.is_empty() {
+                        return None;
+                    }
+                    Some(monitor(Arc::new(Active { rules, previous }), deps, cx))
+                })
+                .await
+                .map_err(SessionError::other)
+            }
+            .boxed()
+        })),
+        ..GenerationHooks::default()
+    };
+    define_extension(Extension {
+        hooks: vec![hook(&*GENERATION_TASK, hooks)],
+        ..Extension::named("eukhe.stream-rules")
+    })
+}
+
+fn injected(entry: &EntryRecord) -> Vec<String> {
+    if entry.kind != CUSTOM_ENTRY.kind() {
+        return Vec::new();
+    }
+    let Some(data) = entry
+        .data
+        .as_ref()
+        .and_then(|value| from_json::<CustomEntryData>(value).ok())
+    else {
+        return Vec::new();
+    };
+    let Some(details) = data.details.filter(|_| data.custom_type == INJECTION) else {
+        return Vec::new();
+    };
+    ["previous", "rules"]
+        .into_iter()
+        .filter_map(|field| details[field].as_array())
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect()
+}
+
+struct Active {
+    rules: Vec<Rule>,
+    previous: Vec<String>,
+}
+
+fn monitor(active: Arc<Active>, deps: Arc<HostDeps>, cx: Context) -> ResponseMonitor {
+    let interrupt = active
+        .rules
+        .iter()
+        .any(Rule::has_regex)
+        .then(|| streaming(Arc::clone(&active)));
+    let complete = active
+        .rules
+        .iter()
+        .any(|rule| rule.question.is_none())
+        .then(|| completed(Arc::clone(&active)));
+    let review = active
+        .rules
+        .iter()
+        .any(|rule| rule.question.is_some())
+        .then(|| judged(active, deps, cx));
+    ResponseMonitor {
+        interrupt,
+        complete,
+        review,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Feedback {
+    Interrupt,
+    Warning,
+}
+
+impl Active {
+    fn watches(&self, scope: &str) -> bool {
+        self.rules
+            .iter()
+            .any(|rule| rule.has_regex() && rule.allows_scope(scope))
+    }
+
+    fn partial(&self, outputs: &[Output]) -> HookResult<EntryDraft> {
+        self.feedback(
+            Feedback::Interrupt,
+            self.rules
+                .iter()
+                .filter(|rule| outputs.iter().any(|output| rule.matches_regex(output))),
+        )
+    }
+
+    fn feedback<'a>(
+        &self,
+        kind: Feedback,
+        matched: impl Iterator<Item = &'a Rule>,
+    ) -> HookResult<EntryDraft> {
+        let (tag, instruction) = match kind {
+            Feedback::Interrupt => ("system-interrupt", "Output interrupted: violated a user-defined rule. Retry the response and comply with the rule below."),
+            Feedback::Warning => ("system-reminder", "A rule judge flagged the preceding output. It was not interrupted. Check it against the rule below and fix any real violation now. If the flag was a false positive, continue."),
+        };
+        let mut content = String::new();
+        let mut names = Vec::new();
+        for rule in matched {
+            names.push(&rule.name);
+            if !content.is_empty() {
+                content.push_str("\n\n");
+            }
+            let _ = write!(
+                content,
+                "<{tag} reason=\"rule_violation\" rule=\"{}\">\n{instruction}\n\n{}\n</{tag}>",
+                rule.name, rule.body
+            );
+        }
+        if names.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(custom_entry_draft(
+            INJECTION,
+            UserContent::Text(content),
+            /*display*/ false,
+            Some(json!({"rules": names, "previous": self.previous})),
+            now_millis(),
+        )?))
+    }
+}
+
+/// Stream-local bytes only. The provider's live partial is shared and may
+/// already be several events ahead, so never append its content to a delta.
+struct Buffer {
+    output: Output,
+    next_scan: usize,
+}
+
+impl Buffer {
+    fn new(scope: String) -> Self {
+        Self {
+            output: Output {
+                scope,
+                path: None,
+                content: String::new(),
+            },
+            next_scan: 0,
+        }
+    }
+
+    /// Check short outputs immediately. Geometric rescans bound the work
+    /// on long blocks; end events and final snapshots are always exact.
+    fn push(&mut self, delta: &str) -> bool {
+        self.output.content.push_str(delta);
+        let len = self.output.content.len();
+        if len < self.next_scan {
+            return false;
+        }
+        if len >= 4096 {
+            self.next_scan = len + len / 4;
+        }
+        true
+    }
+}
+
+fn streaming(active: Arc<Active>) -> InterruptResponse {
+    use AssistantMessageEvent as Event;
+
+    let mut buffers: HashMap<usize, Option<Buffer>> = HashMap::new();
+    Box::new(move |event| {
+        let (index, scope, chunk) = match event {
+            Event::Start { .. } => {
+                buffers.clear();
+                return Ok(None);
+            }
+            Event::TextDelta {
+                content_index,
+                delta,
+                ..
+            } => (*content_index, "text", delta),
+            Event::ThinkingDelta {
+                content_index,
+                delta,
+                ..
+            } => (*content_index, "thinking", delta),
+            Event::TextEnd {
+                content_index,
+                content,
+                ..
+            } => (*content_index, "text", content),
+            Event::ThinkingEnd {
+                content_index,
+                content,
+                ..
+            } => (*content_index, "thinking", content),
+            Event::ToolCallDelta {
+                content_index,
+                delta,
+                partial,
+            } => {
+                let buffer = buffers.entry(*content_index).or_insert_with(|| {
+                    let scope =
+                        partial.read(|message| match message.content.get(*content_index) {
+                            Some(AssistantContentBlock::ToolCall(call)) => {
+                                Some(format!("tool:{}", call.name))
+                            }
+                            Some(
+                                AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_),
+                            )
+                            | None => None,
+                        })?;
+                    active.watches(&scope).then(|| Buffer::new(scope))
+                });
+                if let Some(buffer) = buffer {
+                    if buffer.push(delta) {
+                        let arguments = parse_streaming_json_object(Some(&buffer.output.content));
+                        return active
+                            .partial(&tool_outputs(&buffer.output.scope[5..], &arguments));
+                    }
+                }
+                return Ok(None);
+            }
+            Event::ToolCallEnd {
+                content_index,
+                tool_call,
+                ..
+            } => {
+                buffers.remove(content_index);
+                return active.partial(&tool_outputs(&tool_call.name, &tool_call.arguments));
+            }
+            Event::TextStart { .. }
+            | Event::ThinkingStart { .. }
+            | Event::ToolCallStart { .. }
+            | Event::PromptProgress { .. }
+            | Event::Done { .. }
+            | Event::Error { .. } => return Ok(None),
+        };
+        let end = matches!(event, Event::TextEnd { .. } | Event::ThinkingEnd { .. });
+        let buffer = buffers
+            .entry(index)
+            .or_insert_with(|| active.watches(scope).then(|| Buffer::new(scope.to_owned())));
+        let Some(buffer) = buffer else {
+            return Ok(None);
+        };
+        if end {
+            buffer.output.content.clone_from(chunk);
+        } else if !buffer.push(chunk) {
+            return Ok(None);
+        }
+        let result = active.partial(std::slice::from_ref(&buffer.output));
+        if end {
+            buffers.remove(&index);
+        }
+        result
+    })
+}
+
+/// Include reconstructed arguments even for providers that omit tool deltas
+/// and end events. Structural checks run off the async worker, never per token.
+fn completed(active: Arc<Active>) -> ReviewResponse {
+    Box::new(move |message| {
+        let complete = outputs(message);
+        let active = Arc::clone(&active);
+        async move {
+            tokio::task::spawn_blocking(move || {
+                active.feedback(
+                    Feedback::Interrupt,
+                    active.rules.iter().filter(|rule| {
+                        rule.question.is_none()
+                            && complete.iter().any(|output| rule.matches(output))
+                    }),
+                )
+            })
+            .await
+            .map_err(SessionError::other)?
+        }
+        .boxed()
+    })
+}
+
+fn judged(active: Arc<Active>, deps: Arc<HostDeps>, cx: Context) -> ReviewResponse {
+    Box::new(move |message| {
+        let complete = outputs(message);
+        let session_model = format!("{}/{}", message.provider, message.model);
+        let deps = Arc::clone(&deps);
+        let active = Arc::clone(&active);
+        let cx = cx.clone();
+        async move {
+            let (active, complete, candidates) = tokio::task::spawn_blocking(move || {
+                let mut candidates = Vec::new();
+                for (i, rule) in active
+                    .rules
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, rule)| rule.question.is_some())
+                {
+                    for (j, output) in complete.iter().enumerate() {
+                        if rule.matches(output) {
+                            candidates.push((i, j));
+                        }
+                    }
+                }
+                (active, complete, candidates)
+            })
+            .await
+            .map_err(SessionError::other)?;
+            let mut flagged = Vec::new();
+            let mut last = None;
+            for (i, j) in candidates {
+                if last == Some(i) {
+                    continue;
+                }
+                let rule = &active.rules[i];
+                let Some(question) = &rule.question else {
+                    continue;
+                };
+                match judge(
+                    &deps.models,
+                    &deps.settings.manager(),
+                    &deps.agent_dir,
+                    &session_model,
+                    question,
+                    &complete[j],
+                    &cx,
+                )
+                .await
+                {
+                    Ok(true) => {
+                        flagged.push(rule);
+                        last = Some(i);
+                    }
+                    Ok(false) => (),
+                    Err(error) => tracing::warn!(rule = %rule.name, %error, "rule judgment failed"),
+                }
+            }
+            active.feedback(Feedback::Warning, flagged.into_iter())
+        }
+        .boxed()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eukhe_ai::providers::faux::{
+        faux_assistant_message, faux_tool_call, FauxAssistantMessageOptions,
+    };
+    use eukhe_types::pi_ai::{AssistantMessageEvent as Event, JsonObject, Partial};
+
+    fn active(scope: &str) -> Arc<Active> {
+        let rule = Rule::parse(&json!({
+            "name": "avoid", "description": "Avoid unsafe casts", "body": "Narrow the type first.",
+            "scope": scope, "condition": "as any"
+        }).to_string()).unwrap();
+        Arc::new(Active {
+            rules: vec![rule],
+            previous: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn failover_resets_prose_and_thinking_is_independent() {
+        let mut check = streaming(active("thinking"));
+        let partial = Partial::new(faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions::default(),
+        ));
+        let thinking = |delta: &str| Event::ThinkingDelta {
+            content_index: 0,
+            delta: delta.to_owned(),
+            partial: partial.clone(),
+        };
+        assert!(check(&thinking("as ")).unwrap().is_none());
+        assert!(check(&Event::Start {
+            partial: partial.clone()
+        })
+        .unwrap()
+        .is_none());
+        assert!(check(&thinking("any")).unwrap().is_none());
+        assert!(check(&Event::TextDelta {
+            content_index: 1,
+            delta: "as any".to_owned(),
+            partial: partial.clone(),
+        })
+        .unwrap()
+        .is_none());
+        assert!(check(&thinking(" as ")).unwrap().is_none());
+        assert!(check(&thinking("any")).unwrap().is_some());
+    }
+
+    #[test]
+    fn interleaved_calls_match_only_their_own_paths_and_payloads() {
+        let mut check = streaming(active("tool:write(*.ts)"));
+        let partial = Partial::new(faux_assistant_message(
+            vec![
+                faux_tool_call("write", JsonObject::new(), Some("a".to_owned())),
+                faux_tool_call("write", JsonObject::new(), Some("b".to_owned())),
+            ],
+            FauxAssistantMessageOptions::default(),
+        ));
+        let mut send = |content_index, delta: &str| {
+            check(&Event::ToolCallDelta {
+                content_index,
+                delta: delta.to_owned(),
+                partial: partial.clone(),
+            })
+            .unwrap()
+        };
+        assert!(send(0, r#"{"path":"app.ts","content":"value as "#).is_none());
+        assert!(send(1, r#"{"path":"notes.md","content":"value as any"}"#).is_none());
+        assert!(send(0, r#"any"}"#).is_some());
+    }
+
+    #[tokio::test]
+    async fn final_only_calls_are_checked_but_question_prefilters_do_not_interrupt() {
+        let message = faux_assistant_message(
+            faux_tool_call(
+                "write",
+                JsonObject::from_iter([
+                    ("path".to_owned(), json!("main.ts")),
+                    ("content".to_owned(), json!("return value as any;")),
+                ]),
+                Some("call".to_owned()),
+            ),
+            FauxAssistantMessageOptions::default(),
+        );
+        let mut rules = active("tool:write(*.ts)");
+        assert!(completed(Arc::clone(&rules))(&message)
+            .await
+            .unwrap()
+            .is_some());
+        Arc::get_mut(&mut rules).unwrap().rules[0].question =
+            Some("Does it bypass type checking?".to_owned());
+        assert!(completed(rules)(&message).await.unwrap().is_none());
+    }
+}

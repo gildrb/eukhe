@@ -126,11 +126,15 @@ fn the_phone_gets_the_help_and_the_faux_models_answer() {
     let help = phone.say("/help");
     let reply = phone.wait_reply(&help, "/status");
     assert!(
-        ["/help", "/new", "/stop", "/model"]
+        ["/help", "/new", "/stop", "/model", "/rules"]
             .iter()
             .all(|command| reply.contains(command)),
         "the help lists the phone commands: {reply}"
     );
+
+    let missing = phone.say("/rules --global");
+    let usage = phone.wait_reply(&missing, "Usage: /rules");
+    assert!(usage.contains("--global") && usage.contains("complaint"));
 
     let prompt = phone.say("What is two plus two?");
     assert_eq!(
