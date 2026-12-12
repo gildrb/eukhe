@@ -7,15 +7,36 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-pub(crate) struct Client<const LINE_SECS: u64, const RESPONSE_SECS: u64> {
+pub(crate) struct Client<
+    const LINE_SECS: u64,
+    const RESPONSE_SECS: u64,
+    const CONNECT_SECS: u64 = 0,
+> {
     pub(super) reader: BufReader<UnixStream>,
     writer: UnixStream,
 }
 
-impl<const LINE_SECS: u64, const RESPONSE_SECS: u64> Client<LINE_SECS, RESPONSE_SECS> {
+impl<const LINE_SECS: u64, const RESPONSE_SECS: u64, const CONNECT_SECS: u64>
+    Client<LINE_SECS, RESPONSE_SECS, CONNECT_SECS>
+{
+    #[allow(dead_code)] // Other suites inspect the hello frame themselves.
+    pub(super) fn connect_checked(socket: &Path) -> Self {
+        let (client, hello) = Self::connect(socket);
+        assert_eq!(hello["type"], "daemon_hello");
+        client
+    }
+
     pub(super) fn connect(socket: &Path) -> (Self, Value) {
-        let stream =
-            eukhe_types::platform::transport::connect_std(socket).expect("connect supervisor");
+        let deadline = Instant::now() + Duration::from_secs(CONNECT_SECS);
+        let stream = loop {
+            match eukhe_types::platform::transport::connect_std(socket) {
+                Ok(stream) => break stream,
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(error) => panic!("connect supervisor: {error}"),
+            }
+        };
         let write_stream = stream.try_clone().expect("clone socket");
         let mut client = Self {
             reader: BufReader::new(stream),

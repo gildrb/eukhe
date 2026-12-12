@@ -29,10 +29,8 @@
     clippy::struct_excessive_bools,
     clippy::struct_field_names
 )]
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -54,81 +52,9 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
     )
 }
 
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Self {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let stream = loop {
-            match eukhe_types::platform::transport::connect_std(socket) {
-                Ok(stream) => break stream,
-                Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(error) => panic!("connect supervisor: {error}"),
-            }
-        };
-        let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer: write_stream,
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let mut line = serde_json::to_string(&json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }))
-        .expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => {
-                    return serde_json::from_str(line.trim()).expect("parse response line");
-                }
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(|v| v.as_str()) == Some(id) {
-                return line;
-            }
-        }
-    }
-}
+#[path = "support/command_client.rs"]
+mod command_client;
+type Client = command_client::Client<20, 20, 5>;
 
 fn write_script(dir: &Path, responses: &[&str]) -> PathBuf {
     let script_path = dir.join("script.json");
@@ -199,7 +125,7 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
     });
 
     // One session exists so the refusal targets a real file.
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let (worker_id, _created) = create_session(&mut client, "c1", &create_config);
     let session_file = session_file_of(&mut client, &worker_id, "s1");
 

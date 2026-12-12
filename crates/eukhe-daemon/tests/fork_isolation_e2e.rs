@@ -33,8 +33,6 @@
     clippy::struct_excessive_bools,
     clippy::struct_field_names
 )]
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 #[path = "support/daemon.rs"]
@@ -55,81 +53,11 @@ fn spawn_daemon(socket: &std::path::Path, agent_dir: &std::path::Path) -> Daemon
     )
 }
 
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
+#[path = "support/command_client.rs"]
+mod command_client;
+type Client = command_client::Client<20, 30, 5>;
 
 impl Client {
-    fn connect(socket: &std::path::Path) -> Self {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let stream = loop {
-            match eukhe_types::platform::transport::connect_std(socket) {
-                Ok(stream) => break stream,
-                Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(error) => panic!("connect supervisor: {error}"),
-            }
-        };
-        let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer: write_stream,
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn send_command(&mut self, id: &str, command: &serde_json::Value) {
-        let mut line = serde_json::to_string(&serde_json::json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }))
-        .expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> serde_json::Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => {
-                    return serde_json::from_str(line.trim()).expect("parse response line");
-                }
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn read_response(&mut self, id: &str) -> serde_json::Value {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(|v| v.as_str()) == Some(id) {
-                return line;
-            }
-        }
-    }
-
     /// The first `roster_update` push whose changed entries satisfy
     /// `accept` (the roster observer's convergence wait).
     fn next_roster_update<F>(&mut self, mut accept: F) -> serde_json::Value
@@ -238,7 +166,7 @@ fn the_fork_is_a_fully_detached_session() {
     // Client A owns the ORIGINAL session, drives the fork, and stays
     // attached to the fork (the client that ran /fork keeps its worker
     // address and sees the forked session).
-    let mut client_a = Client::connect(&socket);
+    let mut client_a = Client::connect_checked(&socket);
     client_a.send_command(
         "c1",
         &serde_json::json!({ "type": "create", "config": {
@@ -273,7 +201,7 @@ fn the_fork_is_a_fully_detached_session() {
 
     // The roster observer: the agents-view surface that must keep seeing
     // both sessions, each owned by the worker that serves it.
-    let mut observer = Client::connect(&socket);
+    let mut observer = Client::connect_checked(&socket);
     observer.send_command("r1", &serde_json::json!({ "type": "roster_subscribe" }));
     let subscribed = observer.read_response("r1");
     assert_eq!(subscribed["success"], true, "roster_subscribe failed");
@@ -377,7 +305,7 @@ fn the_fork_is_a_fully_detached_session() {
     // THE ISOLATION PIN: a create over the ORIGINAL file opens the
     // ORIGINAL — a worker of its own, not the fork worker reused for the
     // path it no longer serves.
-    let mut client_b = Client::connect(&socket);
+    let mut client_b = Client::connect_checked(&socket);
     client_b.send_command(
         "c2",
         &serde_json::json!({
@@ -579,12 +507,12 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
 
     // Supervisor A: the original session, the fork, the failed persist.
     let mut supervisor_a = spawn_daemon(&socket, &agent_dir);
-    let mut client_a = Client::connect(&socket);
+    let mut client_a = Client::connect_checked(&socket);
     // The roster observer: the fork's supervisor-side convergence signal
     // (the worker's roster push carries the identity follow; the pins
     // assert the settled state, so the test waits for the row like every
     // other roster-observing surface).
-    let mut observer = Client::connect(&socket);
+    let mut observer = Client::connect_checked(&socket);
     observer.send_command("r1", &serde_json::json!({ "type": "roster_subscribe" }));
     assert_eq!(
         observer.read_response("r1")["success"],
@@ -685,7 +613,7 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
 
     // The LIVE isolation still holds with the failed persist (the
     // in-memory identity follows the worker).
-    let mut prober = Client::connect(&socket);
+    let mut prober = Client::connect_checked(&socket);
     prober.send_command(
         "c2",
         &serde_json::json!({
@@ -723,7 +651,7 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
 
     // The boot adopts the live worker and reconciles from its live state
     // BEFORE the routing opens: the address serves the FORK.
-    let mut client_b = Client::connect(&socket);
+    let mut client_b = Client::connect_checked(&socket);
     let deadline = Instant::now() + Duration::from_secs(15);
     let restarted = loop {
         assert!(Instant::now() < deadline, "the worker never re-registered");
@@ -757,7 +685,7 @@ fn a_restart_after_a_failed_identity_persist_serves_the_moved_session() {
 
     // THE ISOLATION AT BOOT: the original's routes still open the
     // original, never the fork worker.
-    let mut client_c = Client::connect(&socket);
+    let mut client_c = Client::connect_checked(&socket);
     client_c.send_command(
         "c3",
         &serde_json::json!({

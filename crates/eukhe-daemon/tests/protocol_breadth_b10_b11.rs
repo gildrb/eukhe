@@ -28,8 +28,6 @@
     clippy::struct_excessive_bools,
     clippy::struct_field_names
 )]
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
@@ -60,85 +58,12 @@ fn spawn_daemon(socket: &std::path::Path, agent_dir: &std::path::Path) -> Daemon
     )
 }
 
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
+#[path = "support/command_client.rs"]
+mod command_client;
+type Client = command_client::Client<15, 20, 5>;
 
-#[allow(dead_code)]
+#[allow(dead_code)] // Each protocol slice uses a subset of the frame selectors.
 impl Client {
-    fn connect(socket: &std::path::Path) -> (Self, serde_json::Value) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let stream = loop {
-            match eukhe_types::platform::transport::connect_std(socket) {
-                Ok(stream) => break stream,
-                Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(error) => panic!("connect supervisor: {error}"),
-            }
-        };
-        let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer: write_stream,
-        };
-        let hello = client.read_line();
-        (client, hello)
-    }
-
-    fn send(&mut self, value: &serde_json::Value) {
-        let mut line = serde_json::to_string(value).expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn send_command(&mut self, id: &str, command: &serde_json::Value) {
-        self.send(&serde_json::json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }));
-    }
-
-    fn read_line(&mut self) -> serde_json::Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => {
-                    return serde_json::from_str(line.trim()).expect("parse response line");
-                }
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Read lines until one answers the given command id.
-    fn read_response(&mut self, id: &str) -> serde_json::Value {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(|v| v.as_str()) == Some(id) {
-                return line;
-            }
-        }
-    }
-
     /// Read until the response for `id`, buffering the outbound lines seen
     /// first: the daemon emits events before the command reply (TS order),
     /// so a bare `read_response` would discard them.

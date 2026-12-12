@@ -15,8 +15,6 @@
 // vacuously — skip the suite there instead of reporting a false green.
 #![cfg(target_os = "linux")]
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -46,85 +44,13 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
         socket,
         Duration::from_secs(10),
     );
-    drop(Client::connect(socket));
+    drop(Client::connect_checked(socket));
     daemon
 }
 
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Self {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let stream = loop {
-            match eukhe_types::platform::transport::connect_std(socket) {
-                Ok(stream) => break stream,
-                Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(error) => panic!("connect supervisor: {error}"),
-            }
-        };
-        let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer: write_stream,
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let mut line = serde_json::to_string(&json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }))
-        .expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(70);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if !line.trim().is_empty() => {
-                    return serde_json::from_str(line.trim()).expect("parse response line");
-                }
-                Ok(_) => line.clear(),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(70);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(|value| value.as_str()) == Some(id) {
-                return line;
-            }
-        }
-    }
-}
+#[path = "support/command_client.rs"]
+mod command_client;
+type Client = command_client::Client<70, 70, 5>;
 
 fn write_script(dir: &Path, responses: &[&str]) -> PathBuf {
     let script_path = dir.join(format!("script-{}.json", std::process::id()));
@@ -368,7 +294,7 @@ fn a_descriptorless_leftover_dies_and_its_session_resumes() {
 
     let mut daemon = spawn_daemon(&socket, &agent_dir);
     let daemon_pid = daemon.child.id();
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let script_path = write_script(dir.path(), &["first scripted", "resumed turn"]);
     let create_config = json!({
         "cwd": dir.path().to_string_lossy(),
@@ -418,7 +344,7 @@ fn a_descriptorless_leftover_dies_and_its_session_resumes() {
         panic!("the descriptorless leftover worker survived the next daemon cycle (the registration heal or the boot reap must clear it)");
     }
 
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     client.send_command(
         "r1",
         &json!({
@@ -440,7 +366,7 @@ fn a_descriptorless_leftover_dies_and_its_session_resumes() {
     run_one_turn(&mut client, &resumed_id, "p2");
 
     // Teardown: the resumed worker dies with the daemon's guard.
-    let _ = client.writer.shutdown(std::net::Shutdown::Both);
+    let _ = client.reader.get_ref().shutdown(std::net::Shutdown::Both);
     drop(daemon2);
 }
 
@@ -462,7 +388,7 @@ fn an_owned_stop_kills_a_worker_that_missed_the_shutdown() {
 
     let daemon = spawn_daemon(&socket, &agent_dir);
     let daemon_pid = daemon.child.id();
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let script_path = write_script(dir.path(), &["first scripted", "resumed turn"]);
     let create_config = json!({
         "cwd": dir.path().to_string_lossy(),
@@ -585,6 +511,6 @@ fn an_owned_stop_kills_a_worker_that_missed_the_shutdown() {
     run_one_turn(&mut client, &resumed_id, "p2");
 
     // Teardown: the resumed worker dies with the daemon's guard.
-    let _ = client.writer.shutdown(std::net::Shutdown::Both);
+    let _ = client.reader.get_ref().shutdown(std::net::Shutdown::Both);
     drop(daemon);
 }

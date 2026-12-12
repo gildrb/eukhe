@@ -8,10 +8,8 @@
 //! preparation with the failure on its (captured) stderr, and the
 //! supervisor's probe budget runs out against a dead worker — no
 //! test-only fault hook, just the real bind path failing.
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -35,81 +33,9 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path, (key, value): (&str, &str)) -> 
     )
 }
 
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Self {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let stream = loop {
-            match eukhe_types::platform::transport::connect_std(socket) {
-                Ok(stream) => break stream,
-                Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(error) => panic!("connect supervisor: {error}"),
-            }
-        };
-        let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer: write_stream,
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let mut line = serde_json::to_string(&json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }))
-        .expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => {
-                    return serde_json::from_str(line.trim()).expect("parse response line");
-                }
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(|v| v.as_str()) == Some(id) {
-                return line;
-            }
-        }
-    }
-}
+#[path = "support/command_client.rs"]
+mod command_client;
+type Client = command_client::Client<20, 20, 5>;
 
 /// The active session id a create response answered (the summary's `id`,
 /// the same id that names the worker's stderr log).
@@ -172,7 +98,7 @@ fn worker_stderr_lands_in_the_per_worker_log_and_prunes_retention() {
         "sessionDir": agent_dir.join("sessions").to_string_lossy(),
         "script": script_path.to_string_lossy(),
     });
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let session_id = create_session(&mut client, "c1", &create_config);
 
     let log_path = agent_dir
@@ -242,7 +168,7 @@ fn never_ready_worker_failure_carries_the_captured_stderr_tail() {
     } else {
         socket
     };
-    let mut client = Client::connect(&served_socket);
+    let mut client = Client::connect_checked(&served_socket);
     client.send_command("c1", &json!({ "type": "create", "config": create_config }));
     let failed = client.read_response("c1");
     assert_eq!(failed["success"], false, "create must fail: {failed}");

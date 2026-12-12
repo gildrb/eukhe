@@ -8,8 +8,6 @@
 //! from an ancestor environment) and the dead-worker rebind on the create
 //! path (the #2575 supersede, driven by an open of the superseded file),
 //! and the create's budget on an open of a live session.
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -39,81 +37,11 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path, poison_lease_owner: Option<&str
     Daemon::spawn_bound(&mut command, socket, Duration::from_secs(10))
 }
 
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
+#[path = "support/command_client.rs"]
+mod command_client;
+type Client = command_client::Client<20, 20, 5>;
 
 impl Client {
-    fn connect(socket: &Path) -> Self {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let stream = loop {
-            match eukhe_types::platform::transport::connect_std(socket) {
-                Ok(stream) => break stream,
-                Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(error) => panic!("connect supervisor: {error}"),
-            }
-        };
-        let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer: write_stream,
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let mut line = serde_json::to_string(&json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }))
-        .expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => {
-                    return serde_json::from_str(line.trim()).expect("parse response line");
-                }
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(|v| v.as_str()) == Some(id) {
-                return line;
-            }
-        }
-    }
-
     /// Read lines until one has the given `type`; other lines are skipped.
     fn read_line_of_type(&mut self, line_type: &str) -> Value {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -235,7 +163,7 @@ fn create_over_a_live_worker_answers_the_live_binding() {
     });
 
     // The session's first worker: one pane creates it and attaches.
-    let mut first_pane = Client::connect(&socket);
+    let mut first_pane = Client::connect_checked(&socket);
     let (first_id, _created) = create_session(&mut first_pane, "c1", &create_config);
     first_pane.send_command(
         "a1",
@@ -253,7 +181,7 @@ fn create_over_a_live_worker_answers_the_live_binding() {
     // The reproducer: a second pane opens the SAME saved session. The
     // daemon must answer the live binding (an attach), not reject the
     // create with `Session is already active in <stale id>`.
-    let mut second_pane = Client::connect(&socket);
+    let mut second_pane = Client::connect_checked(&socket);
     second_pane.send_command(
         "c2",
         &json!({
@@ -331,7 +259,7 @@ fn the_lease_owner_names_the_live_worker_not_a_stale_inherited_id() {
         "sessionDir": agent_dir.join("sessions").to_string_lossy(),
         "script": script_path.to_string_lossy(),
     });
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let (worker_id, _created) = create_session(&mut client, "c1", &create_config);
     let session_file = session_file_of(&mut client, &worker_id, "s1");
 
@@ -385,7 +313,7 @@ fn create_over_a_dead_workers_file_launches_and_rebinds() {
         "script": script_path.to_string_lossy(),
     });
 
-    let mut first_pane = Client::connect(&socket);
+    let mut first_pane = Client::connect_checked(&socket);
     let (first_id, _created) = create_session(&mut first_pane, "c1", &create_config);
     first_pane.send_command(
         "a1",
@@ -402,7 +330,7 @@ fn create_over_a_dead_workers_file_launches_and_rebinds() {
 
     // The worker dies (registry entry and descriptor gone): the binding
     // left behind is stale.
-    let mut driver = Client::connect(&socket);
+    let mut driver = Client::connect_checked(&socket);
     driver.send_command("k1", &json!({ "type": "kill", "activeSessionId": old_id }));
     let killed = driver.read_response("k1");
     assert_eq!(killed["success"], true, "kill failed: {killed}");
@@ -482,8 +410,8 @@ fn concurrent_creates_for_one_file_share_a_single_launch() {
 
     // Two panes open the SAME file concurrently: both requests are in
     // flight before either answers.
-    let mut first = Client::connect(&socket);
-    let mut second = Client::connect(&socket);
+    let mut first = Client::connect_checked(&socket);
+    let mut second = Client::connect_checked(&socket);
     first.send_command(
         "c-first",
         &json!({
@@ -580,7 +508,7 @@ fn create_over_a_live_worker_gives_it_each_creates_budget() {
             "budget": budget,
         })
     };
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let (live_id, created) = create_session(&mut client, "c1", &config(Value::Null));
     let session_id = created["data"]["sessionId"]
         .as_str()
