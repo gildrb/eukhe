@@ -29,232 +29,24 @@ def HeadlessTask.headless_task_zero_only_when_finished(f):
                 case Ht.RUnjudged{}:
                   {==}
             case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+              {==}
         case Hx.CCommandFailed{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
         case Hx.CGaveUp{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
         case Hx.CRunFailed{x}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
         case Hx.CProviderError{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
         case Hx.CAborted{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
         case Hx.CUnfinished{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
         case Hx.CSlashFailed{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
         case Hx.CCompactionFailed{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
         case Hx.CBudgetLimited{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
         case Hx.CBudgetUnanswered{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
+          {==}
