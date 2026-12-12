@@ -5,6 +5,7 @@
 # opens with 'E' (LX.axe.answer_ok).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St
 import ../../bend/attack.bend as At
@@ -22,7 +23,7 @@ def afr.refuse(d: Wr.Dec<FA.Req>, bad: {LawsBase.wire_opens_err(FA.ffi.got(d)) =
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          SX.sx.absurdT({FA.answer(q) == Wr.err("attack: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FA.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FA.answer(q)), True{}, bad), LX.axe.answer_ok(q)))
+          Logic.absurd_true({FA.answer(q) == Wr.err("attack: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FA.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FA.answer(q)), True{}, bad), LX.axe.answer_ok(q)))
         case SCon{x, y}:
           {==}
     case Wr.Bad{}:

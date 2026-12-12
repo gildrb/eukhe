@@ -7,6 +7,7 @@
 # terminal owner contradicts a premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp
 import ../../laws/task_life.bend as TaskLife
@@ -44,12 +45,12 @@ def TaskLife.task_life_cascade_restart(s, rs, i, k, row, live, calm):
             case Tl.RCompleted{}:
               tlc.rst(rs, i, k, row)
             case Tl.RFailed{}:
-              LB.tlb.absurd_tf(tlc.SG(Tl.Completing{Tl.Outcome{Tl.RFailed{}, h}}, rs, i, k), calm)
+              Logic.absurd_true(tlc.SG(Tl.Completing{Tl.Outcome{Tl.RFailed{}, h}}, rs, i, k), calm)
             case Tl.RAborted{}:
-              LB.tlb.absurd_tf(tlc.SG(Tl.Completing{Tl.Outcome{Tl.RAborted{}, h}}, rs, i, k), calm)
+              Logic.absurd_true(tlc.SG(Tl.Completing{Tl.Outcome{Tl.RAborted{}, h}}, rs, i, k), calm)
             case Tl.ROrphaned{}:
-              LB.tlb.absurd_tf(tlc.SG(Tl.Completing{Tl.Outcome{Tl.ROrphaned{}, h}}, rs, i, k), calm)
+              Logic.absurd_true(tlc.SG(Tl.Completing{Tl.Outcome{Tl.ROrphaned{}, h}}, rs, i, k), calm)
             case Tl.RFaulted{}:
-              LB.tlb.absurd_tf(tlc.SG(Tl.Completing{Tl.Outcome{Tl.RFaulted{}, h}}, rs, i, k), calm)
+              Logic.absurd_true(tlc.SG(Tl.Completing{Tl.Outcome{Tl.RFaulted{}, h}}, rs, i, k), calm)
     case Tl.Terminal{o}:
-      LB.tlb.absurd_tf(tlc.SG(Tl.Terminal{o}, rs, i, k), live)
+      Logic.absurd_true(tlc.SG(Tl.Terminal{o}, rs, i, k), live)

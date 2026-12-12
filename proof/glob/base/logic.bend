@@ -2,33 +2,11 @@
 # (a <= b and b <= a is a == b, through Word.cmp turned around), lists
 
 import Base
+import ../../base/logic/logic.bend as Logic
 
 # Bool
 # ----
 
-def gl.BF(b: Bool, A: Type) -> Type:
-  match b:
-    case True{}:
-      A
-    case False{}:
-      Unit
-
-# False is not True: anything follows
-def gl.ft(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : gl.BF(_, A)
-  Unit{}
-
-def gl.BT(b: Bool, A: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      A
-
-# True is not False: anything follows
-def gl.tf(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : gl.BT(_, A)
-  Unit{}
 
 def gl.or_false(b: Bool) -> {Bool.or(b, False{}) == b : Bool}:
   match b:
@@ -70,28 +48,28 @@ def gl.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == T
     case True{}:
       {==}
     case False{}:
-      gl.ft({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def gl.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      gl.ft({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def gl.and_t(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case True{}:
       eb
     case False{}:
-      gl.ft({Bool.and(False{}, b) == True{} : Bool}, ea)
+      Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
 def gl.or_l(a: Bool, -b: Bool, e: {a == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      gl.ft({Bool.or(False{}, b) == True{} : Bool}, e)
+      Logic.absurd({Bool.or(False{}, b) == True{} : Bool}, e)
 
 def gl.or_r(a: Bool, -b: Bool, e: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -103,14 +81,14 @@ def gl.or_r(a: Bool, -b: Bool, e: {b == True{} : Bool}) -> {Bool.or(a, b) == Tru
 def gl.or_ff(a: Bool, -b: Bool, e: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      gl.tf({True{} == False{} : Bool}, e)
+      Logic.absurd_true({True{} == False{} : Bool}, e)
     case False{}:
       {==}
 
 def gl.or_fr(a: Bool, -b: Bool, e: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      gl.tf({b == False{} : Bool}, e)
+      Logic.absurd_true({b == False{} : Bool}, e)
     case False{}:
       e
 

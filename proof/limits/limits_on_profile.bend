@@ -3,6 +3,7 @@
 # PROOF: a dimension neither set nor given by a preset goes by the toggle (lmb.by_set, lmb.none_case); on, a given profile value is taken (lop.v).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
@@ -13,7 +14,7 @@ import ./base.bend as LB
 def lop.v(v: L.Val, -tb: L.Val, h: {S.given(v) == True{} : Bool}) -> {L.Pick{L.Pick.v(L.on.profile(v, tb)), L.Pick.src(L.on.profile(v, tb))} == L.Pick{v, L.Profile{}} : L.Pick}:
   match v:
     case L.Unset{}:
-      LB.lmb.absurd_ft({L.Pick{L.Pick.v(L.on.profile(L.Unset{}, tb)), L.Pick.src(L.on.profile(L.Unset{}, tb))} == L.Pick{L.Unset{}, L.Profile{}} : L.Pick}, h)
+      Logic.absurd({L.Pick{L.Pick.v(L.on.profile(L.Unset{}, tb)), L.Pick.src(L.on.profile(L.Unset{}, tb))} == L.Pick{L.Unset{}, L.Profile{}} : L.Pick}, h)
     case L.At{x}:
       {==}
     case L.Unlimited{}:

@@ -4,6 +4,7 @@
 # the reader per char: LCl.pcl.of says what each char is)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
@@ -38,13 +39,13 @@ def pri.long_hex(+c: Char, e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym
 def pri.long_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -s: List<&2, Ip.Sym>, -acc: Ip.Acc, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {Ip.read(y <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}:
   match y:
     case Ip.Dig{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Dig{c} <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Dig{c} <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}, h)
     case Ip.Hx{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Hx{c} <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Hx{c} <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}, h)
     case Ip.Col{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Col{} <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Col{} <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}, h)
     case Ip.Dot{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Dot{} <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Dot{} <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}, h)
     case Ip.Let{}:
       {==}
     case Ip.Und{}:
@@ -106,13 +107,13 @@ def pri.open_col(ys: List<&2, Ip.Sym>, -acc: Ip.Acc) -> {Ip.read(Ip.Col{} <> ys,
 def pri.col_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -m: Ip.Mode, -acc: Ip.Acc, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {Ip.read(Ip.Col{} <> (y <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (y <> ys)) : Ip.Read}:
   match y:
     case Ip.Dig{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Col{} <> (Ip.Dig{c} <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (Ip.Dig{c} <> ys)) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Col{} <> (Ip.Dig{c} <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (Ip.Dig{c} <> ys)) : Ip.Read}, h)
     case Ip.Hx{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Col{} <> (Ip.Hx{c} <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (Ip.Hx{c} <> ys)) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Col{} <> (Ip.Hx{c} <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (Ip.Hx{c} <> ys)) : Ip.Read}, h)
     case Ip.Col{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Col{} <> (Ip.Col{} <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (Ip.Col{} <> ys)) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Col{} <> (Ip.Col{} <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (Ip.Col{} <> ys)) : Ip.Read}, h)
     case Ip.Dot{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Col{} <> (Ip.Dot{} <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (Ip.Dot{} <> ys)) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Col{} <> (Ip.Dot{} <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (Ip.Dot{} <> ys)) : Ip.Read}, h)
     case Ip.Let{}:
       {==}
     case Ip.Und{}:

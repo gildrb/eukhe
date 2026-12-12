@@ -2,35 +2,13 @@
 # Some's injectivity, and the flags and counts of the join's lists
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp
 
 # Logic
 # -----
 
-def tlb.IfT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-def tlb.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# a premise True == False proves anything
-def tlb.absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : tlb.IfT(_, G)
-  Unit{}
-
-# a premise False == True proves anything
-def tlb.absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : tlb.IfF(_, G)
-  Unit{}
 
 def tlb.IfSome(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
@@ -64,7 +42,7 @@ def tlb.succ_zero(-n: Nat, -G: Type, e: {1n+n == 0n : Nat}) -> G:
 def tlb.not_true(b: Bool, e: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      tlb.absurd_ft({True{} == False{} : Bool}, e)
+      Logic.absurd({True{} == False{} : Bool}, e)
     case False{}:
       {==}
 
@@ -85,7 +63,7 @@ def tlb.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == 
     case True{}:
       {==}
     case False{}:
-      tlb.absurd_ft({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 # the right side of a true and is true
 def tlb.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
@@ -93,7 +71,7 @@ def tlb.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case True{}:
       h
     case False{}:
-      tlb.absurd_ft({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 # Nat.is_eq says equal
 def tlb.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
@@ -101,9 +79,9 @@ def tlb.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == 
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      tlb.absurd_ft({0n == 1n+q : Nat}, h)
+      Logic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      tlb.absurd_ft({1n+p == 0n : Nat}, h)
+      Logic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       %tlb.eq_true(p, q, h) : {1n+p == 1n+_ : Nat}
       {==}

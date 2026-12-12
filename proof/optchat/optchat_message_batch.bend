@@ -6,6 +6,7 @@
 # none it takes its sawtooth step (LAC.ch.saw).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/bits.bend as OBits
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/info.bend as OInfo
@@ -41,7 +42,7 @@ def mb.go(grow: Bool, +cfg: OState.Cfg, +t: List<&2, Bool>, +info: OInfo.Info, +
   -> mb.Q(OStep.msg.go(grow, cfg, t, info, view, cv, ready, busy), cfg, info, view, cv):
   match grow:
     case False{}:
-      LA.cover.absurd(mb.Q(OStep.msg.go(False{}, cfg, t, info, view, cv, ready, busy), cfg, info, view, cv), eg)
+      Logic.absurd(mb.Q(OStep.msg.go(False{}, cfg, t, info, view, cv, ready, busy), cfg, info, view, cv), eg)
     case True{}:
       mb.batch(OFit.fit(OFit.Last{}, t, OState.Cfg.floor(cfg), OState.Cfg.ph(cfg), info, view), cfg, t, info, view, cv, ready, busy, LAC.ch.fit(OFit.Last{}, t, OState.Cfg.floor(cfg), OState.Cfg.ph(cfg), info, view))
 

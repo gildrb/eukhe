@@ -5,6 +5,7 @@
 # (str.never_answers), and a row of kept rounds (str.rep_*).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/run/state.bend as RnState
 import ../../../bend/run/step.bend as RnStep
 import ../../../bend/run/recovery.bend as RnRecovery
@@ -14,20 +15,6 @@ import ../../../laws/stop/recover.bend as StopRecover
 # Logic
 # -----
 
-def str.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def str.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : str.BD(_, A, Unit)
-  Unit{}
-
-def str.absurd_t(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : str.BD(_, Unit, A)
-  Unit{}
 
 def str.and_and_false(a: Bool, b: Bool) -> {Bool.and(a, Bool.and(b, False{})) == False{} : Bool}:
   match a:
@@ -76,11 +63,11 @@ def str.succ_not_eq(+m: Nat) -> {Nat.is_eq(1n+m, m) == False{} : Bool}:
 def str.lt_not_le(+a: Nat, +b: Nat, e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      str.absurd({Nat.is_le(0n, 0n) == False{} : Bool}, e)
+      Logic.absurd({Nat.is_le(0n, 0n) == False{} : Bool}, e)
     case 0n 1n++q:
       {==}
     case 1n++p 0n:
-      str.absurd({Nat.is_le(0n, 1n+p) == False{} : Bool}, e)
+      Logic.absurd({Nat.is_le(0n, 1n+p) == False{} : Bool}, e)
     case 1n++p 1n++q:
       str.lt_not_le(p, q, e)
 
@@ -147,11 +134,11 @@ def str.past(+a: Nat, +x: Nat) -> {RnRecovery.below(Nat.add(a, x), a) == False{}
 def str.below_pred(+a: Nat, +b: Nat, h: {RnRecovery.below(1n+a, b) == True{} : Bool}) -> {RnRecovery.below(a, b) == True{} : Bool}:
   match a b:
     case 0n 0n:
-      str.absurd({RnRecovery.below(0n, 0n) == True{} : Bool}, h)
+      Logic.absurd({RnRecovery.below(0n, 0n) == True{} : Bool}, h)
     case 0n 1n++q:
       {==}
     case 1n++p 0n:
-      str.absurd({RnRecovery.below(1n+p, 0n) == True{} : Bool}, h)
+      Logic.absurd({RnRecovery.below(1n+p, 0n) == True{} : Bool}, h)
     case 1n++p 1n++q:
       str.below_pred(p, q, h)
 
@@ -239,7 +226,7 @@ def str.think_first(k: RnRecovery.Rk, +row: Nat, long: Nat, +le: Nat, +re: Nat, 
         case 1n++q:
           {==}
     case RnRecovery.Longs{}:
-      str.absurd_t({RnDecision.decide.recover(RnRecovery.RCfg{long, le, re, rp}, RnDecision.Thought{w, c, p, o, False{}, lower}, RnRecovery.Longs{}, row) == RnDecision.decide.recover(RnRecovery.RCfg{long, le, re, rp}, RnDecision.Thought{w, c, p, o, False{}, lower}, RnRecovery.Longs{}, 0n) : RnDecision.Help}, other)
+      Logic.absurd_true({RnDecision.decide.recover(RnRecovery.RCfg{long, le, re, rp}, RnDecision.Thought{w, c, p, o, False{}, lower}, RnRecovery.Longs{}, row) == RnDecision.decide.recover(RnRecovery.RCfg{long, le, re, rp}, RnDecision.Thought{w, c, p, o, False{}, lower}, RnRecovery.Longs{}, 0n) : RnDecision.Help}, other)
     case RnRecovery.Leaks{}:
       match long:
         case 0n:
@@ -302,7 +289,7 @@ def str.lt_zero(+a: Nat, e: {Nat.is_lt(a, 0n) == True{} : Bool}) -> {False{} == 
 def str.bound_room(+w: Nat, +c: Nat, +p: Nat, +o: Nat, room: {Nat.is_lt(Nat.add(Nat.add(p, o), 8192n), w) == True{} : Bool}) -> {RnRecovery.bound(w, c, p, o) == False{} : Bool}:
   match w:
     case 0n:
-      str.absurd({RnRecovery.bound(0n, c, p, o) == False{} : Bool}, str.lt_zero(Nat.add(Nat.add(p, o), 8192n), room))
+      Logic.absurd({RnRecovery.bound(0n, c, p, o) == False{} : Bool}, str.lt_zero(Nat.add(Nat.add(p, o), 8192n), room))
     case 1n++v:
       %Equal.sym(Bool, Nat.is_le(1n+v, Nat.add(Nat.add(p, o), 8192n)), False{}, str.lt_not_le(Nat.add(Nat.add(p, o), 8192n), 1n+v, room)) : {Bool.or(Nat.is_eq(1n+v, 0n), Bool.and(Nat.is_lt(o, c), _)) == False{} : Bool}
       str.and_false(Nat.is_lt(o, c))
@@ -319,7 +306,7 @@ def str.no_shrink(+rc: RnRecovery.RCfg, +w: Nat, +c: Nat, +p: Nat, +o: Nat, +low
 def str.never_answers(a: RnRecovery.Act, +q: RnState.Reply, +cfg: RnState.Cfg, +r: Nat, c: Nat, aa: Nat, n: Nat, +pp: Nat, helps: {RnRecovery.Act.helps(a) == True{} : Bool}) -> {StopRecover.is_answer(RnDecision.Then.ph(RnDecision.Reply.noted(RnRecovery.Act.reply(a, q)), RnState.St.ph(RnStep.call(cfg, RnRecovery.Act.reply(a, q), r, c, aa, n, pp)))) == False{} : Bool}:
   match a:
     case RnRecovery.Pass{}:
-      str.absurd({StopRecover.is_answer(RnDecision.Then.ph(RnDecision.Reply.noted(q), RnState.St.ph(RnStep.call(cfg, q, r, c, aa, n, pp)))) == False{} : Bool}, helps)
+      Logic.absurd({StopRecover.is_answer(RnDecision.Then.ph(RnDecision.Reply.noted(q), RnState.St.ph(RnStep.call(cfg, q, r, c, aa, n, pp)))) == False{} : Bool}, helps)
     case RnRecovery.Exec{}:
       {==}
     case RnRecovery.Redo{}:

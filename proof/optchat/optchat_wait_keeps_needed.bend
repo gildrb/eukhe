@@ -6,6 +6,7 @@
 # (wk.need); each call lands in exactly one of the two lists (wk.sum).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/info.bend as OInfo
 import ../../bend/optchat/state.bend as OState
@@ -43,7 +44,7 @@ def wk.notnot(x: Bool) -> {Bool.not(Bool.not(x)) == x : Bool}:
 def wk.step(kb: Bool, ks: Bool, z: Bool, -cr: Nat, -c: Nat, ih: {cr == S.zero_if(z, c) : Nat}, link: {ks == True{} : Bool} -> {kb == Bool.not(z) : Bool}) -> {wk.kc(kb, ks, cr) == S.zero_if(z, S.one_if(ks, c)) : Nat}:
   match kb ks z:
     case True{} True{} True{}:
-      LA.cover.absurd({1n+cr == 0n : Nat}, Equal.sym(Bool, True{}, False{}, link({==})))
+      Logic.absurd({1n+cr == 0n : Nat}, Equal.sym(Bool, True{}, False{}, link({==})))
     case True{} True{} False{}:
       Equal.cong(Nat, Nat, x => 1n+x, cr, c, ih)
     case True{} False{} _:
@@ -51,7 +52,7 @@ def wk.step(kb: Bool, ks: Bool, z: Bool, -cr: Nat, -c: Nat, ih: {cr == S.zero_if
     case False{} True{} True{}:
       ih
     case False{} True{} False{}:
-      LA.cover.absurd({cr == 1n+c : Nat}, link({==}))
+      Logic.absurd({cr == 1n+c : Nat}, link({==}))
     case False{} False{} _:
       ih
 

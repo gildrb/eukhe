@@ -5,6 +5,7 @@
 # held or terminal one the premise live (Some{q} == None).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp
 import ../../laws/task_life.bend as TaskLife
@@ -18,7 +19,7 @@ def TaskLife.task_life_only_running_commits(s, n, h, live, idle):
     case Tl.Pending{x}:
       ({==}, {==})
     case Tl.Running{x}:
-      LB.tlb.absurd_tf(tlo.G(Tl.Running{x}, n, h), idle)
+      Logic.absurd_true(tlo.G(Tl.Running{x}, n, h), idle)
     case Tl.Waiting{x, p}:
       ({==}, {==})
     case Tl.Completing{q}:

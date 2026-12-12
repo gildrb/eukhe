@@ -8,6 +8,7 @@
 # next; a note that is no redirect note counts no redirect note.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../bend/run/decision.bend as RnDecision
 import ../../laws/run/recover.bend as RunRecover
@@ -67,7 +68,7 @@ def rl.first0(k: RnRecovery.Rk, +row: Nat, +l0: Nat, +le: Nat, re: Nat, +rp: Nat
         case 1n+z:
           {==}
     case RnRecovery.Loops{}:
-      LR.str.absurd_t({RunRecover.rec_helps(1n+re, RnRecovery.RCfg{l0, le, re, rp}, RnRecovery.Ran{h, kept}, RnRecovery.rec.ran(False{}, RnRecovery.below(row, re), kept, RnRecovery.again(s, l, h), h, row, s, l, RnRecovery.Rec{RnRecovery.Loops{}, row, s, l})) == RunRecover.rec_helps(1n+re, RnRecovery.RCfg{l0, le, re, rp}, RnRecovery.Ran{h, kept}, RnRecovery.rec.ran(False{}, RnRecovery.below(0n, re), kept, RnRecovery.again(s, l, h), h, 0n, s, l, RnRecovery.Rec{RnRecovery.Loops{}, 0n, s, l})) : List<&2, RnDecision.Help>}, other)
+      Logic.absurd_true({RunRecover.rec_helps(1n+re, RnRecovery.RCfg{l0, le, re, rp}, RnRecovery.Ran{h, kept}, RnRecovery.rec.ran(False{}, RnRecovery.below(row, re), kept, RnRecovery.again(s, l, h), h, row, s, l, RnRecovery.Rec{RnRecovery.Loops{}, row, s, l})) == RunRecover.rec_helps(1n+re, RnRecovery.RCfg{l0, le, re, rp}, RnRecovery.Ran{h, kept}, RnRecovery.rec.ran(False{}, RnRecovery.below(0n, re), kept, RnRecovery.again(s, l, h), h, 0n, s, l, RnRecovery.Rec{RnRecovery.Loops{}, 0n, s, l})) : List<&2, RnDecision.Help>}, other)
     case RnRecovery.Empties{}:
       match re:
         case 0n:

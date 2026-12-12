@@ -6,6 +6,7 @@
 # its mark (tlc.quiet, by induction).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp
 import ../../laws/task_life.bend as TaskLife
@@ -29,13 +30,13 @@ def tlc.calm_res(r: Tl.Res, +h: Nat, +rs: List<&2, Tl.Row>, calm: {Bool.or(False
     case Tl.RCompleted{}:
       tlc.quiet(Tl.Request{}, rs)
     case Tl.RFailed{}:
-      LB.tlb.absurd_ft(tlc.NG(Tl.Completing{Tl.Outcome{Tl.RFailed{}, h}}, Tl.Clear{}, rs), calm)
+      Logic.absurd(tlc.NG(Tl.Completing{Tl.Outcome{Tl.RFailed{}, h}}, Tl.Clear{}, rs), calm)
     case Tl.RAborted{}:
-      LB.tlb.absurd_ft(tlc.NG(Tl.Completing{Tl.Outcome{Tl.RAborted{}, h}}, Tl.Clear{}, rs), calm)
+      Logic.absurd(tlc.NG(Tl.Completing{Tl.Outcome{Tl.RAborted{}, h}}, Tl.Clear{}, rs), calm)
     case Tl.ROrphaned{}:
-      LB.tlb.absurd_ft(tlc.NG(Tl.Completing{Tl.Outcome{Tl.ROrphaned{}, h}}, Tl.Clear{}, rs), calm)
+      Logic.absurd(tlc.NG(Tl.Completing{Tl.Outcome{Tl.ROrphaned{}, h}}, Tl.Clear{}, rs), calm)
     case Tl.RFaulted{}:
-      LB.tlb.absurd_ft(tlc.NG(Tl.Completing{Tl.Outcome{Tl.RFaulted{}, h}}, Tl.Clear{}, rs), calm)
+      Logic.absurd(tlc.NG(Tl.Completing{Tl.Outcome{Tl.RFaulted{}, h}}, Tl.Clear{}, rs), calm)
 
 def TaskLife.task_life_cascade_needs_intent(s, m, rs, calm):
   match s:
@@ -46,25 +47,25 @@ def TaskLife.task_life_cascade_needs_intent(s, m, rs, calm):
         case Tl.Clear{}:
           tlc.quiet(Tl.Request{}, rs)
         case Tl.Restart{}:
-          LB.tlb.absurd_ft(tlc.NG(Tl.Pending{c}, Tl.Restart{}, rs), calm)
+          Logic.absurd(tlc.NG(Tl.Pending{c}, Tl.Restart{}, rs), calm)
         case Tl.Request{}:
-          LB.tlb.absurd_ft(tlc.NG(Tl.Pending{c}, Tl.Request{}, rs), calm)
+          Logic.absurd(tlc.NG(Tl.Pending{c}, Tl.Request{}, rs), calm)
     case Tl.Running{c}:
       match m:
         case Tl.Clear{}:
           tlc.quiet(Tl.Request{}, rs)
         case Tl.Restart{}:
-          LB.tlb.absurd_ft(tlc.NG(Tl.Running{c}, Tl.Restart{}, rs), calm)
+          Logic.absurd(tlc.NG(Tl.Running{c}, Tl.Restart{}, rs), calm)
         case Tl.Request{}:
-          LB.tlb.absurd_ft(tlc.NG(Tl.Running{c}, Tl.Request{}, rs), calm)
+          Logic.absurd(tlc.NG(Tl.Running{c}, Tl.Request{}, rs), calm)
     case Tl.Waiting{c, p}:
       match m:
         case Tl.Clear{}:
           tlc.quiet(Tl.Request{}, rs)
         case Tl.Restart{}:
-          LB.tlb.absurd_ft(tlc.NG(Tl.Waiting{c, p}, Tl.Restart{}, rs), calm)
+          Logic.absurd(tlc.NG(Tl.Waiting{c, p}, Tl.Restart{}, rs), calm)
         case Tl.Request{}:
-          LB.tlb.absurd_ft(tlc.NG(Tl.Waiting{c, p}, Tl.Request{}, rs), calm)
+          Logic.absurd(tlc.NG(Tl.Waiting{c, p}, Tl.Request{}, rs), calm)
     case Tl.Completing{o}:
       match o:
         case Tl.Outcome{r, h}:
@@ -72,6 +73,6 @@ def TaskLife.task_life_cascade_needs_intent(s, m, rs, calm):
             case Tl.Clear{}:
               tlc.calm_res(r, h, rs, calm)
             case Tl.Restart{}:
-              LB.tlb.absurd_ft(tlc.NG(Tl.Completing{Tl.Outcome{r, h}}, Tl.Restart{}, rs), calm)
+              Logic.absurd(tlc.NG(Tl.Completing{Tl.Outcome{r, h}}, Tl.Restart{}, rs), calm)
             case Tl.Request{}:
-              LB.tlb.absurd_ft(tlc.NG(Tl.Completing{Tl.Outcome{r, h}}, Tl.Request{}, rs), calm)
+              Logic.absurd(tlc.NG(Tl.Completing{Tl.Outcome{r, h}}, Tl.Request{}, rs), calm)

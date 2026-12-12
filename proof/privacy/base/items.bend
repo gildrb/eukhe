@@ -3,6 +3,7 @@
 # last, a `::` between the groups before it and after it)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
@@ -139,7 +140,7 @@ def pit.more_open(rest: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +g: String, +a
             case Ip.Quad{+a, +b, +c, +d}:
               match a:
                 case SNil{}:
-                  LIp.pip.absurd_ft({Ip.read(Ip.Sym.list(S.join(List.append(&2, String, [g], [S.quad_text(Ip.Quad{SNil{}, b, c, d}, "")]), t)), Ip.Open{}, acc) == Ip.finish(pit.pushes([g], acc), Some{Ip.Quad{SNil{}, b, c, d}}, Ip.Sym.list(t)) : Ip.Read}, hq)
+                  Logic.absurd({Ip.read(Ip.Sym.list(S.join(List.append(&2, String, [g], [S.quad_text(Ip.Quad{SNil{}, b, c, d}, "")]), t)), Ip.Open{}, acc) == Ip.finish(pit.pushes([g], acc), Some{Ip.Quad{SNil{}, b, c, d}}, Ip.Sym.list(t)) : Ip.Read}, hq)
                 case SCon{+c2, +a2}:
                   +ha = LIp.pip.and_l(S.octet(SCon{c2, a2}), S.octet(b), LIp.pip.and_l(Bool.and(S.octet(SCon{c2, a2}), S.octet(b)), Bool.and(S.octet(c), S.octet(d)), hq))
                   +hd = LIp.pip.and_l(S.dec(c2), S.all_dec(a2), LQd.pqd.f_dec(SCon{c2, a2}, LQd.pqd.facts(SCon{c2, a2}, ha)))
@@ -148,7 +149,7 @@ def pit.more_open(rest: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +g: String, +a
     case g2 <> +rest2:
       match g2:
         case SNil{}:
-          LIp.pip.absurd_ft({Ip.read(Ip.Sym.list(S.join(List.append(&2, String, g <> (SNil{} <> rest2), S.quad_items(q)), t)), Ip.Open{}, acc) == Ip.finish(pit.pushes(g <> (SNil{} <> rest2), acc), q, Ip.Sym.list(t)) : Ip.Read}, hr)
+          Logic.absurd({Ip.read(Ip.Sym.list(S.join(List.append(&2, String, g <> (SNil{} <> rest2), S.quad_items(q)), t)), Ip.Open{}, acc) == Ip.finish(pit.pushes(g <> (SNil{} <> rest2), acc), q, Ip.Sym.list(t)) : Ip.Read}, hr)
         case SCon{+c2, +y}:
           +hg2 = LIp.pip.and_l(S.group(SCon{c2, y}), S.groups(rest2), hr)
           +hc = LIp.pip.and_l(S.hex(c2), S.all_hex(y), LIp.pip.and_l(S.all_hex(SCon{c2, y}), Bool.and(Nat.is_le(1n, String.length(SCon{c2, y})), Nat.is_le(String.length(SCon{c2, y}), 4n)), hg2))
@@ -183,7 +184,7 @@ def pit.more_begin(rest: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +g: String, +
             case Ip.Quad{+a, +b, +c, +d}:
               match a:
                 case SNil{}:
-                  LIp.pip.absurd_ft({Ip.read(Ip.Sym.list(S.join(List.append(&2, String, [g], [S.quad_text(Ip.Quad{SNil{}, b, c, d}, "")]), t)), Ip.Begin{}, acc) == Ip.finish(pit.pushes([g], acc), Some{Ip.Quad{SNil{}, b, c, d}}, Ip.Sym.list(t)) : Ip.Read}, hq)
+                  Logic.absurd({Ip.read(Ip.Sym.list(S.join(List.append(&2, String, [g], [S.quad_text(Ip.Quad{SNil{}, b, c, d}, "")]), t)), Ip.Begin{}, acc) == Ip.finish(pit.pushes([g], acc), Some{Ip.Quad{SNil{}, b, c, d}}, Ip.Sym.list(t)) : Ip.Read}, hq)
                 case SCon{+c2, +a2}:
                   +ha = LIp.pip.and_l(S.octet(SCon{c2, a2}), S.octet(b), LIp.pip.and_l(Bool.and(S.octet(SCon{c2, a2}), S.octet(b)), Bool.and(S.octet(c), S.octet(d)), hq))
                   +hd = LIp.pip.and_l(S.dec(c2), S.all_dec(a2), LQd.pqd.f_dec(SCon{c2, a2}, LQd.pqd.facts(SCon{c2, a2}, ha)))
@@ -192,7 +193,7 @@ def pit.more_begin(rest: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +g: String, +
     case g2 <> +rest2:
       match g2:
         case SNil{}:
-          LIp.pip.absurd_ft({Ip.read(Ip.Sym.list(S.join(List.append(&2, String, g <> (SNil{} <> rest2), S.quad_items(q)), t)), Ip.Begin{}, acc) == Ip.finish(pit.pushes(g <> (SNil{} <> rest2), acc), q, Ip.Sym.list(t)) : Ip.Read}, hr)
+          Logic.absurd({Ip.read(Ip.Sym.list(S.join(List.append(&2, String, g <> (SNil{} <> rest2), S.quad_items(q)), t)), Ip.Begin{}, acc) == Ip.finish(pit.pushes(g <> (SNil{} <> rest2), acc), q, Ip.Sym.list(t)) : Ip.Read}, hr)
         case SCon{+c2, +y}:
           +hg2 = LIp.pip.and_l(S.group(SCon{c2, y}), S.groups(rest2), hr)
           +hc = LIp.pip.and_l(S.hex(c2), S.all_hex(y), LIp.pip.and_l(S.all_hex(SCon{c2, y}), Bool.and(Nat.is_le(1n, String.length(SCon{c2, y})), Nat.is_le(String.length(SCon{c2, y}), 4n)), hg2))
@@ -218,7 +219,7 @@ def pit.left_open(rest: List<&2, String>, +g: String, +J: String, +l0: List<&2, 
     case g2 <> +rest2:
       match g2:
         case SNil{}:
-          LIp.pip.absurd_ft({Ip.read(Ip.Sym.list(S.join(g <> (SNil{} <> rest2), SCon{':', SCon{':', J}})), Ip.Open{}, Ip.Acc{False{}, l0, r0}) == Ip.read(Ip.Sym.list(J), Ip.Open{}, Ip.Acc{True{}, List.append(&2, String, l0, g <> (SNil{} <> rest2)), r0}) : Ip.Read}, LIp.pip.and_l(S.group(SNil{}), S.groups(rest2), LIp.pip.and_r(S.group(g), S.groups(SNil{} <> rest2), hg)))
+          Logic.absurd({Ip.read(Ip.Sym.list(S.join(g <> (SNil{} <> rest2), SCon{':', SCon{':', J}})), Ip.Open{}, Ip.Acc{False{}, l0, r0}) == Ip.read(Ip.Sym.list(J), Ip.Open{}, Ip.Acc{True{}, List.append(&2, String, l0, g <> (SNil{} <> rest2)), r0}) : Ip.Read}, LIp.pip.and_l(S.group(SNil{}), S.groups(rest2), LIp.pip.and_r(S.group(g), S.groups(SNil{} <> rest2), hg)))
         case SCon{+c2, +y}:
           +hgg = LIp.pip.and_l(S.group(g), S.groups(SCon{c2, y} <> rest2), hg)
           +hr = LIp.pip.and_r(S.group(g), S.groups(SCon{c2, y} <> rest2), hg)
@@ -247,7 +248,7 @@ def pit.left_begin(rest: List<&2, String>, +g: String, +J: String, +l0: List<&2,
     case g2 <> +rest2:
       match g2:
         case SNil{}:
-          LIp.pip.absurd_ft({Ip.read(Ip.Sym.list(S.join(g <> (SNil{} <> rest2), SCon{':', SCon{':', J}})), Ip.Begin{}, Ip.Acc{False{}, l0, r0}) == Ip.read(Ip.Sym.list(J), Ip.Open{}, Ip.Acc{True{}, List.append(&2, String, l0, g <> (SNil{} <> rest2)), r0}) : Ip.Read}, LIp.pip.and_l(S.group(SNil{}), S.groups(rest2), LIp.pip.and_r(S.group(g), S.groups(SNil{} <> rest2), hg)))
+          Logic.absurd({Ip.read(Ip.Sym.list(S.join(g <> (SNil{} <> rest2), SCon{':', SCon{':', J}})), Ip.Begin{}, Ip.Acc{False{}, l0, r0}) == Ip.read(Ip.Sym.list(J), Ip.Open{}, Ip.Acc{True{}, List.append(&2, String, l0, g <> (SNil{} <> rest2)), r0}) : Ip.Read}, LIp.pip.and_l(S.group(SNil{}), S.groups(rest2), LIp.pip.and_r(S.group(g), S.groups(SNil{} <> rest2), hg)))
         case SCon{+c2, +y}:
           +hgg = LIp.pip.and_l(S.group(g), S.groups(SCon{c2, y} <> rest2), hg)
           +hr = LIp.pip.and_r(S.group(g), S.groups(SCon{c2, y} <> rest2), hg)

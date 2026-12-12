@@ -9,6 +9,7 @@
 # span is at or past end (thr.not_lt).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S
 import ../../laws/thread.bend as Thread
@@ -54,12 +55,12 @@ def thl.sel_t(b: Bool, -x: Bool, -y: Bool, eb: {b == True{} : Bool}, hx: {x == T
     case True{}:
       hx
     case False{}:
-      LA.thb.absurd_ft({S.sel(False{}, x, y) == True{} : Bool}, eb)
+      Logic.absurd({S.sel(False{}, x, y) == True{} : Bool}, eb)
 
 def thl.sel_f(b: Bool, -x: Bool, -y: Bool, eb: {b == False{} : Bool}, hy: {y == True{} : Bool}) -> {S.sel(b, x, y) == True{} : Bool}:
   match b:
     case True{}:
-      LA.thb.absurd_tf({S.sel(True{}, x, y) == True{} : Bool}, eb)
+      Logic.absurd_true({S.sel(True{}, x, y) == True{} : Bool}, eb)
     case False{}:
       hy
 

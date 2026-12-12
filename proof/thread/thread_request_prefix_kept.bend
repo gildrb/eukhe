@@ -12,6 +12,7 @@
 # (tpk.drop_app), whose turns come last (tpk.turns_app, tpk.assoc).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S
 import ../../laws/thread.bend as Thread
@@ -76,7 +77,7 @@ def tpk.take_app(xs: List<&2, Th.Msg>, +ys: List<&2, Th.Msg>, c: Nat, h: {Nat.is
     case Nil{} 0n:
       tpk.take_zero(ys)
     case Nil{} 1n+p:
-      LA.thb.absurd_ft({List.take(&2, Th.Msg, ys, 1n+p) == Nil{} : List<&2, Th.Msg>}, h)
+      Logic.absurd({List.take(&2, Th.Msg, ys, 1n+p) == Nil{} : List<&2, Th.Msg>}, h)
     case x <> t 0n:
       {==}
     case +x <> +t 1n++p:
@@ -89,7 +90,7 @@ def tpk.drop_app(xs: List<&2, Th.Msg>, +ys: List<&2, Th.Msg>, e: Nat, h: {Nat.is
     case Nil{} 0n:
       tpk.drop_zero(ys)
     case Nil{} 1n+p:
-      LA.thb.absurd_ft({List.drop(&2, Th.Msg, ys, 1n+p) == ys : List<&2, Th.Msg>}, h)
+      Logic.absurd({List.drop(&2, Th.Msg, ys, 1n+p) == ys : List<&2, Th.Msg>}, h)
     case x <> t 0n:
       {==}
     case x <> +t 1n+p:
@@ -104,7 +105,7 @@ def tpk.line(st: Nat, ch: List<&2, Th.Msg>, +ys: List<&2, Th.Msg>, +c: Nat, h: {
     case 0n x <> t:
       tpk.take_app(x <> t, ys, c, h)
     case 1n+p Nil{}:
-      LA.thb.absurd_ft({List.take(&2, Th.Msg, List.drop(&2, Th.Msg, ys, 1n+p), c) == Nil{} : List<&2, Th.Msg>}, h)
+      Logic.absurd({List.take(&2, Th.Msg, List.drop(&2, Th.Msg, ys, 1n+p), c) == Nil{} : List<&2, Th.Msg>}, h)
     case 1n+p x <> t:
       tpk.line(p, t, ys, c, h)
 

@@ -9,6 +9,7 @@
 # so the take holds exactly end messages (tnv.sub_le, tnv.len_take).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S
 import ../../laws/thread.bend as Thread
@@ -53,7 +54,7 @@ def tnv.le_step(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.i
     case 0n _:
       {==}
     case 1n+x 0n:
-      LA.thb.absurd_ft({Nat.is_le(1n+x, 1n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_le(1n+x, 1n) == True{} : Bool}, h)
     case 1n+x 1n+y:
       tnv.le_step(x, y, h)
 
@@ -73,7 +74,7 @@ def tnv.len_take(xs: List<&2, Th.Msg>, n: Nat, h: {Nat.is_le(n, List.length(&2, 
     case Nil{} 0n:
       {==}
     case Nil{} 1n+p:
-      LA.thb.absurd_ft({List.length(&2, Th.Msg, List.take(&2, Th.Msg, Nil{}, 1n+p)) == 1n+p : Nat}, h)
+      Logic.absurd({List.length(&2, Th.Msg, List.take(&2, Th.Msg, Nil{}, 1n+p)) == 1n+p : Nat}, h)
     case x <> t 0n:
       {==}
     case x <> +t 1n+p:

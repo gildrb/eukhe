@@ -232,16 +232,6 @@ def ri.drive(rest: List<&2, Nat>, +g: Nat, +d: Nat, +last: Nat, +k: Nat, +hk: {N
 # The stepper (bend/ffi_retry_idle.bend)
 # --------------------------------------
 
-def ri.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def ri.absurd(-G: Type, h: {False{} == True{} : Bool}) -> G:
-  %h : ri.BD(_, G, Unit)
-  Unit{}
 
 def ri.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -255,7 +245,7 @@ def ri.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case True{}:
       h
     case False{}:
-      ri.absurd({b == True{} : Bool}, h)
+      LLogicLogic.absurd({b == True{} : Bool}, h)
 
 def ri.MD(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
@@ -337,9 +327,9 @@ def ri.eqn(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : N
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      ri.absurd({0n == 1n+q : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      ri.absurd({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n++p 1n++q:
       Equal.cong(Nat, Nat, x => 1n+x, p, q, ri.eqn(p, q, h))
 
@@ -364,7 +354,7 @@ def ri.nlt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      ri.absurd({Nat.is_le(1n+q, 0n) == True{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
+      LLogicLogic.absurd({Nat.is_le(1n+q, 0n) == True{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -378,7 +368,7 @@ def ri.le_ngt(c: Cmp, h: {Cmp.is_le(c) == True{} : Bool}) -> {Cmp.is_gt(c) == Fa
     case EQ{}:
       {==}
     case GT{}:
-      ri.absurd({Cmp.is_gt(GT{}) == False{} : Bool}, h)
+      LLogicLogic.absurd({Cmp.is_gt(GT{}) == False{} : Bool}, h)
 
 # the timer's decision is every answer fire_ok calls right
 def ri.wake_ok(held: Bool, +since: Nat, +d: Nat, w: R.Wake, ok: {RetryIdle.fire_ok(held, since, d, w) == True{} : Bool}) -> {R.idle.wake(held, since, d) == w : R.Wake}:
@@ -386,7 +376,7 @@ def ri.wake_ok(held: Bool, +since: Nat, +d: Nat, w: R.Wake, ok: {RetryIdle.fire_
     case True{}:
       match w:
         case R.WakeStall{}:
-          ri.absurd({R.idle.wake(True{}, since, d) == R.WakeStall{} : R.Wake}, ok)
+          LLogicLogic.absurd({R.idle.wake(True{}, since, d) == R.WakeStall{} : R.Wake}, ok)
         case R.WakeSleep{+s}:
           Equal.cong(Nat, R.Wake, x => R.WakeSleep{x}, d, s, Equal.sym(Nat, s, d, ri.eqn(s, d, ok)))
     case False{}:
@@ -454,9 +444,6 @@ def ri.open_spelled(+nan: Bool, +neg: Bool, +whole: Nat, +frac: Bool, +d: Nat, +
 # What the entry reads is spelled
 # -------------------------------
 
-def ri.absurd_t(-G: Type, h: {True{} == False{} : Bool}) -> G:
-  %h : ri.BD(_, Unit, G)
-  Unit{}
 
 def ri.and2(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}

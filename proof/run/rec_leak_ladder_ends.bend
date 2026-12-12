@@ -6,6 +6,7 @@
 # next; a note that is no leak note counts no leak note.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../bend/run/decision.bend as RnDecision
 import ../../laws/run/recover.bend as RunRecover
@@ -55,7 +56,7 @@ def lk.first(k: RnRecovery.Rk, +row: Nat, +long: Nat, le: Nat, +re: Nat, +rp: Na
         case 1n+z:
           {==}
     case RnRecovery.Leaks{}:
-      LR.str.absurd_t({RunRecover.rec_helps(1n+le, RnRecovery.RCfg{long, le, re, rp}, RnRecovery.Leak{False{}, h, kept}, RnRecovery.Rec.step(RnRecovery.RCfg{long, le, re, rp}, RnRecovery.Leak{False{}, h, kept}, RnRecovery.Rec{RnRecovery.Leaks{}, row, s, l})) == RunRecover.rec_helps(1n+le, RnRecovery.RCfg{long, le, re, rp}, RnRecovery.Leak{False{}, h, kept}, RnRecovery.Rec.step(RnRecovery.RCfg{long, le, re, rp}, RnRecovery.Leak{False{}, h, kept}, RnRecovery.Rec{RnRecovery.Leaks{}, 0n, s, l})) : List<&2, RnDecision.Help>}, other)
+      Logic.absurd_true({RunRecover.rec_helps(1n+le, RnRecovery.RCfg{long, le, re, rp}, RnRecovery.Leak{False{}, h, kept}, RnRecovery.Rec.step(RnRecovery.RCfg{long, le, re, rp}, RnRecovery.Leak{False{}, h, kept}, RnRecovery.Rec{RnRecovery.Leaks{}, row, s, l})) == RunRecover.rec_helps(1n+le, RnRecovery.RCfg{long, le, re, rp}, RnRecovery.Leak{False{}, h, kept}, RnRecovery.Rec.step(RnRecovery.RCfg{long, le, re, rp}, RnRecovery.Leak{False{}, h, kept}, RnRecovery.Rec{RnRecovery.Leaks{}, 0n, s, l})) : List<&2, RnDecision.Help>}, other)
     case RnRecovery.Loops{}:
       match le:
         case 0n:

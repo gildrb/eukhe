@@ -3,6 +3,7 @@
 # (al.trim), and one pattern's verdict on a trimmed pattern (al.e).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/glob/parse.bend as GParse
 import ../../../bend/glob/items.bend as GItems
 import ../../../bend/glob/match.bend as GMatch
@@ -110,7 +111,7 @@ def al.keep(+c: Char, +t: String, h: {Glob.sp_ws(c) == False{} : Bool}) -> {GQue
 def al.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      GL.gl.ft({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 

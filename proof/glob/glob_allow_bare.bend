@@ -5,6 +5,7 @@
 # with no `/` at all it finds none and the selector is kept.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/glob/queries.bend as GQuery
 import ../../laws/glob.bend as Glob
 import ./base/logic.bend as GL
@@ -12,7 +13,7 @@ import ./base/logic.bend as GL
 def gab.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      GL.gl.ft({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 

@@ -11,6 +11,7 @@
 # pairs so far in front (lpr.pre).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
 import ../../spec/budget/limits.bend as S
@@ -418,7 +419,7 @@ def lpr.word(w: String, +y: String, hw: {S.dense(w) == True{} : Bool}, hy: {lpr.
 def lpr.gap_spaces(g: String, h: {S.gap(g) == True{} : Bool}) -> {S.spaces(g) == True{} : Bool}:
   match g:
     case SNil{}:
-      LB.lmb.absurd_ft({S.spaces(SNil{}) == True{} : Bool}, h)
+      Logic.absurd({S.spaces(SNil{}) == True{} : Bool}, h)
     case SCon{c, u}:
       h
 
@@ -432,7 +433,7 @@ def lpr.at_trail(t: String, ht: {S.spaces(t) == True{} : Bool}) -> {lpr.at_gap(t
 def lpr.at_gap_app(g: String, -y: String, h: {S.gap(g) == True{} : Bool}) -> {lpr.at_gap(String.append(g, y)) == True{} : Bool}:
   match g:
     case SNil{}:
-      LB.lmb.absurd_ft({lpr.at_gap(y) == True{} : Bool}, h)
+      Logic.absurd({lpr.at_gap(y) == True{} : Bool}, h)
     case SCon{+c, +u}:
       LB.lmb.and_l(S.space(c), S.spaces(u), h)
 
@@ -474,7 +475,7 @@ def lpr.main(xs: List<&2, S.Item>, +t: String, +ns: List<&2, String>, +ks: List<
         case S.Item{+g, w}:
           match w:
             case SNil{}:
-              LB.lmb.absurd_ft({L.go(S.spell(Con{S.Item{g, SNil{}}, rest}, t), L.Gap{ks, ps}, ns) == lpr.pre(ks, ps, S.prefix_of(Con{S.Item{g, SNil{}}, rest}, t, ns, ps)) : L.Prefix}, LB.lmb.and_r(S.gap(g), Bool.and(False{}, S.items(rest)), hx))
+              Logic.absurd({L.go(S.spell(Con{S.Item{g, SNil{}}, rest}, t), L.Gap{ks, ps}, ns) == lpr.pre(ks, ps, S.prefix_of(Con{S.Item{g, SNil{}}, rest}, t, ns, ps)) : L.Prefix}, LB.lmb.and_r(S.gap(g), Bool.and(False{}, S.items(rest)), hx))
             case SCon{+c, +u}:
               +h0 = hx
               +ht0 = ht

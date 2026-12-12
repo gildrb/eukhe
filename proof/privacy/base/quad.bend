@@ -2,6 +2,7 @@
 # octet and an IPv4 as the spec writes them, read by the grammar
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
@@ -13,7 +14,7 @@ def pqd.and_i(a: Bool, -b: Bool, +ea: {a == True{} : Bool}, +eb: {b == True{} : 
     case True{}:
       eb
     case False{}:
-      LIp.pip.absurd_ft({Bool.and(False{}, b) == True{} : Bool}, ea)
+      Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
 # a decimal digit is a hex digit
 def pqd.dec_hex(c: Char, +h: {S.dec(c) == True{} : Bool}) -> {S.hex(c) == True{} : Bool}:
@@ -43,7 +44,7 @@ def pqd.facts3(+a: Char, +b: Char, +c: Char, +h: {S.octet(SCon{a, SCon{b, SCon{c
 def pqd.facts(o: String, +h: {S.octet(o) == True{} : Bool}) -> pqd.Facts(o):
   match o:
     case SNil{}:
-      LIp.pip.absurd_ft(pqd.Facts(SNil{}), h)
+      Logic.absurd(pqd.Facts(SNil{}), h)
     case SCon{+a, t1}:
       match t1:
         case SNil{}:
@@ -61,7 +62,7 @@ def pqd.facts(o: String, +h: {S.octet(o) == True{} : Bool}) -> pqd.Facts(o):
                 case SNil{}:
                   pqd.facts3(a, b, c, h)
                 case SCon{d, t4}:
-                  LIp.pip.absurd_ft(pqd.Facts(SCon{a, SCon{b, SCon{c, SCon{d, t4}}}}), h)
+                  Logic.absurd(pqd.Facts(SCon{a, SCon{b, SCon{c, SCon{d, t4}}}}), h)
 
 def pqd.app_nil_cut(+o: String, +X: List<&2, Ip.Sym>, +hx: {Ip.drun(X) == Ip.Cut{SNil{}, X} : Ip.Cut}) -> {Ip.Cut{String.append(o, LRd.prd.cut_s(Ip.drun(X))), LRd.prd.cut_rest(Ip.drun(X))} == Ip.Cut{o, X} : Ip.Cut}:
   %Equal.sym(Ip.Cut, Ip.drun(X), Ip.Cut{SNil{}, X}, hx) : {Ip.Cut{String.append(o, LRd.prd.cut_s(_)), LRd.prd.cut_rest(_)} == Ip.Cut{o, X} : Ip.Cut}

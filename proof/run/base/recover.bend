@@ -4,6 +4,7 @@
 # row lemmas of the stop area's proofs (LR.str.*) do the arithmetic
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/run/state.bend as RnState
 import ../../../bend/run/recovery.bend as RnRecovery
 import ../../../bend/run/decision.bend as RnDecision
@@ -52,7 +53,7 @@ def rr.leak_first(k: RnRecovery.Rk, +row: Nat, +long: Nat, le: Nat, +re: Nat, +r
         case 1n+z:
           {==}
     case RnRecovery.Leaks{}:
-      LR.str.absurd_t({RnDecision.decide.recover(RnRecovery.RCfg{long, le, re, rp}, RnDecision.Leaked{}, RnRecovery.Leaks{}, row) == RnDecision.decide.recover(RnRecovery.RCfg{long, le, re, rp}, RnDecision.Leaked{}, RnRecovery.Leaks{}, 0n) : RnDecision.Help}, other)
+      Logic.absurd_true({RnDecision.decide.recover(RnRecovery.RCfg{long, le, re, rp}, RnDecision.Leaked{}, RnRecovery.Leaks{}, row) == RnDecision.decide.recover(RnRecovery.RCfg{long, le, re, rp}, RnDecision.Leaked{}, RnRecovery.Leaks{}, 0n) : RnDecision.Help}, other)
     case RnRecovery.Loops{}:
       match le:
         case 0n:
@@ -86,7 +87,7 @@ def rr.le_not_below(+a: Nat, +b: Nat, e: {Nat.is_le(b, a) == True{} : Bool}) -> 
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LR.str.absurd({RnRecovery.below(0n, 1n+q) == False{} : Bool}, e)
+      Logic.absurd({RnRecovery.below(0n, 1n+q) == False{} : Bool}, e)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -154,7 +155,7 @@ def rr.rep_first(k: RnRecovery.Rk, +row: Nat, +before: Nat, +l0: Nat, +le: Nat, 
     case RnRecovery.Leaks{}:
       rr.rep_first_at(RnRecovery.Leaks{}, row, before, l0, le, re, rp, rep, {==})
     case RnRecovery.Loops{}:
-      LR.str.absurd_t({RnDecision.decide.recover(RnRecovery.RCfg{l0, le, re, rp}, RnDecision.Repeats{before}, RnRecovery.Loops{}, row) == RnDecision.decide.recover(RnRecovery.RCfg{l0, le, re, rp}, RnDecision.Repeats{before}, RnRecovery.Loops{}, 0n) : RnDecision.Help}, other)
+      Logic.absurd_true({RnDecision.decide.recover(RnRecovery.RCfg{l0, le, re, rp}, RnDecision.Repeats{before}, RnRecovery.Loops{}, row) == RnDecision.decide.recover(RnRecovery.RCfg{l0, le, re, rp}, RnDecision.Repeats{before}, RnRecovery.Loops{}, 0n) : RnDecision.Help}, other)
     case RnRecovery.Empties{}:
       rr.rep_first_at(RnRecovery.Empties{}, row, before, l0, le, re, rp, rep, {==})
 

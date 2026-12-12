@@ -3,6 +3,7 @@
 # its time fits the wire (LA.ri.pe); a reply that is no error form has
 # nothing after the event, so the input is the spelled event.
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R
 import ../../bend/wire.bend as Wr
@@ -29,9 +30,9 @@ def rs.got(+s: R.IdleSt, -i: String, d: Wr.Dec<R.IdleEv>, pe: LA.ri.PE(i, d), ok
         case SNil{}:
           rs.fin(i, e, pe)
         case SCon{h, t}:
-          LA.ri.absurd_t(Sigma<&1, &1, R.IdleEv, e => {i == RetryIdle.spell_ev(e) : String} & {RetryIdle.ev_fits(e) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, R.IdleEv, e => {i == RetryIdle.spell_ev(e) : String} & {RetryIdle.ev_fits(e) == True{} : Bool}>, ok)
     case Wr.Bad{}:
-      LA.ri.absurd_t(Sigma<&1, &1, R.IdleEv, e => {i == RetryIdle.spell_ev(e) : String} & {RetryIdle.ev_fits(e) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, R.IdleEv, e => {i == RetryIdle.spell_ev(e) : String} & {RetryIdle.ev_fits(e) == True{} : Bool}>, ok)
 
 def RetryIdle.retry_idle_step_reads_spelled(s, i, ok):
   rs.got(s, i, Fi.get_ev(i), LA.ri.pe(i), ok)

@@ -25,40 +25,29 @@ import ../../base/optchat.bend as LOptchat
 # Logic
 # -----
 
-# a type picked by a Bool: a rewrite through it refutes False == True
-def cover.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def cover.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : cover.BD(_, A, Unit)
-  Unit{}
 
 def cover.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      cover.absurd({False{} == True{} : Bool}, e)
+      LLogicLogic.absurd({False{} == True{} : Bool}, e)
 
 def cover.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      cover.absurd({b == True{} : Bool}, e)
+      LLogicLogic.absurd({b == True{} : Bool}, e)
 
 def cover.eq_of_is_eq(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      cover.absurd({0n == 1n+q : Nat}, e)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, e)
     case 1n+p 0n:
-      cover.absurd({1n+p == 0n : Nat}, e)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, e)
     case 1n+p 1n+q:
       %cover.eq_of_is_eq(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
@@ -120,7 +109,7 @@ def cover.val_up(i: List<&2, Bool>, lowf: {Bool.not(OBits.Bits.low(i)) == True{}
     case False{} <> r:
       {==}
     case True{} <> r:
-      cover.absurd({OBits.Bits.val(True{} <> r) == Nat.double(OBits.Bits.val(r)) : Nat}, lowf)
+      LLogicLogic.absurd({OBits.Bits.val(True{} <> r) == Nat.double(OBits.Bits.val(r)) : Nat}, lowf)
 
 # message t's line ends at t + 1
 def cover.leaf_end(+t: List<&2, Bool>) -> {Nat.add(OBits.Bits.val(t), ONode.Node.count(ONode.Node.leaf(t))) == OBits.Bits.val(OBits.Bits.inc(t)) : Nat}:

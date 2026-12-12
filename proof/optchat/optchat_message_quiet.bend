@@ -4,6 +4,7 @@
 # and the compaction view's sawtooth step (LAC.ch.saw).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/bits.bend as OBits
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/info.bend as OInfo
@@ -23,7 +24,7 @@ def mq.go(grow: Bool, +cfg: OState.Cfg, +t: List<&2, Bool>, +info: OInfo.Info, +
   -> mq.Q(OStep.msg.go(grow, cfg, t, info, view, cv, ready, busy), cfg, info, view, cv):
   match grow:
     case True{}:
-      LA.cover.absurd(mq.Q(OStep.msg.go(True{}, cfg, t, info, view, cv, ready, busy), cfg, info, view, cv), Equal.sym(Bool, True{}, False{}, eg))
+      Logic.absurd(mq.Q(OStep.msg.go(True{}, cfg, t, info, view, cv, ready, busy), cfg, info, view, cv), Equal.sym(Bool, True{}, False{}, eg))
     case False{}:
       ({==}, ({==}, ({==}, LAC.ch.saw(cfg, t, info, cv))))
 

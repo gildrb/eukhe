@@ -3,6 +3,7 @@
 # PROOF: a spent dimension renews by its limit (lmb.free); without a number it keeps what is free (luk.v); time holds no amount.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
@@ -15,7 +16,7 @@ def luk.v(v: L.Val, -f: Nat, -x: Nat, h: {S.is_at(v) == False{} : Bool}) -> {L.r
     case L.Unset{}:
       {==}
     case L.At{n}:
-      LB.lmb.absurd_tf({L.renew.dim(L.At{n}, f, x) == f : Nat}, h)
+      Logic.absurd_true({L.renew.dim(L.At{n}, f, x) == f : Nat}, h)
     case L.Unlimited{}:
       {==}
 

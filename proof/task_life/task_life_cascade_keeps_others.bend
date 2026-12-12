@@ -6,6 +6,7 @@
 # the last row both sides are None.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp
 import ../../laws/task_life.bend as TaskLife
@@ -22,7 +23,7 @@ def tlc.row_keep(go: Bool, by: Tl.Mark, r: Tl.Row, idle: {Sp.row_hit(r) == False
                 case True{}:
                   {==}
                 case False{}:
-                  LB.tlb.absurd_tf({Some{Tl.cascade.row(True{}, by, Tl.Row{True{}, False{}, k})} == Some{k} : Maybe<&2, Tl.Mark>}, idle)
+                  Logic.absurd_true({Some{Tl.cascade.row(True{}, by, Tl.Row{True{}, False{}, k})} == Some{k} : Maybe<&2, Tl.Mark>}, idle)
             case False{}:
               {==}
     case False{}:

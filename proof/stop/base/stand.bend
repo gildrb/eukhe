@@ -5,6 +5,7 @@
 # such a reply never answers the run (sts.never).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/run/decision.bend as RnDecision
 import ../../../bend/run/recovery.bend as RnRecovery
 import ../../../bend/run/request.bend as RnRequest
@@ -134,11 +135,11 @@ def sts.overflow(cut: Bool, -r: Nat, c: Nat, -a: Nat, -n: Nat, -p: Nat) -> {Stop
 def sts.never(+cfg: RnState.Cfg, q: RnState.Reply, +r: Nat, +c: Nat, +a: Nat, +n: Nat, +p: Nat, h: {Stop.retried(q) == True{} : Bool}) -> {Stop.answered(RnState.St.ph(RnStep.call(cfg, q, r, c, a, n, p))) == False{} : Bool}:
   match q:
     case RnState.Plain{}:
-      LA.stb.absurd({Stop.answered(RnState.St.ph(RnStep.call(cfg, RnState.Plain{}, r, c, a, n, p))) == False{} : Bool}, h)
+      Logic.absurd({Stop.answered(RnState.St.ph(RnStep.call(cfg, RnState.Plain{}, r, c, a, n, p))) == False{} : Bool}, h)
     case RnState.Calls{}:
-      LA.stb.absurd({Stop.answered(RnState.St.ph(RnStep.call(cfg, RnState.Calls{}, r, c, a, n, p))) == False{} : Bool}, h)
+      Logic.absurd({Stop.answered(RnState.St.ph(RnStep.call(cfg, RnState.Calls{}, r, c, a, n, p))) == False{} : Bool}, h)
     case RnState.Deferred{}:
-      LA.stb.absurd({Stop.answered(RnState.St.ph(RnStep.call(cfg, RnState.Deferred{}, r, c, a, n, p))) == False{} : Bool}, h)
+      Logic.absurd({Stop.answered(RnState.St.ph(RnStep.call(cfg, RnState.Deferred{}, r, c, a, n, p))) == False{} : Bool}, h)
     case RnState.Error{retryable, noted}:
       sts.error(cfg, retryable, noted, r, c, a, n, p)
     case RnState.Overflow{cut}:

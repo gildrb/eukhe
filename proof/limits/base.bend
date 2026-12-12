@@ -1,34 +1,12 @@
 # eukhe: lemmas shared by the proofs of area limits
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
 import ../../spec/budget/limits.bend as S
 import ../../spec/budget/ledger.bend as SL
 
-def lmb.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def lmb.IfT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# a premise False == True proves anything
-def lmb.absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : lmb.IfF(_, G)
-  Unit{}
-
-# a premise True == False proves anything
-def lmb.absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : lmb.IfT(_, G)
-  Unit{}
 
 def lmb.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -42,12 +20,12 @@ def lmb.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b ==
     case True{}:
       e
     case False{}:
-      lmb.absurd_ft({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def lmb.not_t(b: Bool, e: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      lmb.absurd_ft({True{} == False{} : Bool}, e)
+      Logic.absurd({True{} == False{} : Bool}, e)
     case False{}:
       {==}
 
@@ -189,9 +167,9 @@ def lmb.by_set(v: L.Val, -d: B.Dim, -t: L.Toggle, -ps: List<&2, L.Lims>, -own: L
     case L.Unset{}:
       k
     case L.At{n}:
-      lmb.absurd_tf(G(L.by_set(L.At{n}, d, t, ps, own, table)), g)
+      Logic.absurd_true(G(L.by_set(L.At{n}, d, t, ps, own, table)), g)
     case L.Unlimited{}:
-      lmb.absurd_tf(G(L.by_set(L.Unlimited{}, d, t, ps, own, table)), g)
+      Logic.absurd_true(G(L.by_set(L.Unlimited{}, d, t, ps, own, table)), g)
 
 # a dimension no preset gives goes by the toggle and the profiles
 def lmb.none_case(-G: L.Pick -> Type, +d: B.Dim, +ps: List<&2, L.Lims>, -t: L.Toggle, -o: L.Val, -tb: L.Val, e: {S.last(d, ps) == None{} : Maybe<&2, L.Pick>}, k: G(L.unset(t, o, tb))) -> G(L.by_preset(L.last(d, ps, 0n, None{}), t, o, tb)):
@@ -305,7 +283,7 @@ def lmb.free(d: B.Dim, l: L.Lims, f: B.Amt, u: B.Amt, sd: {S.spent_dim(d) == Tru
         case L.Lims{c, k, m, n, r} B.Amt{f1, f2, f3, f4} B.Amt{u1, u2, u3, u4}:
           {==}
     case B.Time{}:
-      lmb.absurd_ft({SL.at(B.Time{}, L.renew.free(l, f, u)) == L.renew.dim(S.dim(B.Time{}, l), SL.at(B.Time{}, f), SL.at(B.Time{}, u)) : Nat}, sd)
+      Logic.absurd({SL.at(B.Time{}, L.renew.free(l, f, u)) == L.renew.dim(S.dim(B.Time{}, l), SL.at(B.Time{}, f), SL.at(B.Time{}, u)) : Nat}, sd)
 
 # (n - x) + x is the larger of n and x
 def lmb.sub_add_max(+n: Nat, +x: Nat) -> {Nat.add(Nat.sub(n, x), x) == Nat.max(n, x) : Nat}:

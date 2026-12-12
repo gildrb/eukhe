@@ -3,6 +3,7 @@
 # PROOF: per dimension, a given limit picks the arm of set (lsw.v).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
@@ -13,7 +14,7 @@ import ./base.bend as LB
 def lsw.v(v: L.Val, -d: B.Dim, -t: L.Toggle, -ps: List<&2, L.Lims>, -own: L.Lims, -table: L.Lims, g: {S.given(v) == True{} : Bool}) -> {L.Pick{L.Pick.v(L.by_set(v, d, t, ps, own, table)), L.Pick.src(L.by_set(v, d, t, ps, own, table))} == L.Pick{v, L.Set{}} : L.Pick}:
   match v:
     case L.Unset{}:
-      LB.lmb.absurd_ft({L.Pick{L.Pick.v(L.by_set(L.Unset{}, d, t, ps, own, table)), L.Pick.src(L.by_set(L.Unset{}, d, t, ps, own, table))} == L.Pick{L.Unset{}, L.Set{}} : L.Pick}, g)
+      Logic.absurd({L.Pick{L.Pick.v(L.by_set(L.Unset{}, d, t, ps, own, table)), L.Pick.src(L.by_set(L.Unset{}, d, t, ps, own, table))} == L.Pick{L.Unset{}, L.Set{}} : L.Pick}, g)
     case L.At{x}:
       {==}
     case L.Unlimited{}:

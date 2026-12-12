@@ -7,6 +7,7 @@
 # 0: no start is counted, and that start is at or past end (thr.not_lt).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S
 import ../../laws/thread.bend as Thread
@@ -18,7 +19,7 @@ def thr.not_lt(x: Nat, e: Nat, h: {Nat.is_lt(x, e) == False{} : Bool}) -> {Nat.i
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LA.thb.absurd_tf({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
+      Logic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:

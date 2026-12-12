@@ -3,6 +3,7 @@
 # PROOF: the calls are fresh (the premise), so they run, and results that changed start a row of 1 (ran.same).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/run/recovery.bend as RnRecovery
 import ./base/recover.bend as LR
 import ../../laws/stop/recover.bend as StopRecover
@@ -13,7 +14,7 @@ def str.ran_fresh(fresh: Bool, under: Bool, +m: Nat, +h: Nat, +n: Nat, +same: Na
     case True{}:
       {==}
     case False{}:
-      LR.str.absurd({RnRecovery.rec.ran(False{}, under, False{}, m, h, n, same, last, r) == RnRecovery.Dec{RnRecovery.Exec{}, RnRecovery.Rec{RnRecovery.Free{}, 0n, 1n, h}} : RnRecovery.Dec}, e)
+      Logic.absurd({RnRecovery.rec.ran(False{}, under, False{}, m, h, n, same, last, r) == RnRecovery.Dec{RnRecovery.Exec{}, RnRecovery.Rec{RnRecovery.Free{}, 0n, 1n, h}} : RnRecovery.Dec}, e)
 
 def StopRecover.stop_repeat_progress_restarts(rc, h, k, row, same, last, fresh):
   match rc:

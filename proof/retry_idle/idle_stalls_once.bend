@@ -6,6 +6,7 @@
 # answers every spelled event `0,`.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R
 import ../../bend/wire.bend as Wr
@@ -14,7 +15,7 @@ import ./base.bend as LA
 
 # a reply String.eq tells apart from a stall is not a stall
 def so.ne(+x: String, -G: Type, h: {x == "1,0," : String}, ne: {String.eq(x, "1,0,") == False{} : Bool}) -> G:
-  LA.ri.absurd(G, Equal.trans(Bool, False{}, String.eq(x, "1,0,"), True{}, Equal.sym(Bool, String.eq(x, "1,0,"), False{}, ne), Equal.cong(String, Bool, y => String.eq(y, "1,0,"), x, "1,0,", h)))
+  Logic.absurd(G, Equal.trans(Bool, False{}, String.eq(x, "1,0,"), True{}, Equal.sym(Bool, String.eq(x, "1,0,"), False{}, ne), Equal.cong(String, Bool, y => String.eq(y, "1,0,"), x, "1,0,", h)))
 
 def so.end(+d: Nat, +l: Nat, +h: Nat, b: Bool, e: R.IdleEv) -> {Fi.Live{R.IdleSt{d, l, h, True{}}} == RetryIdle.ri_state(Fi.step.end(b, R.IdleSt{d, l, h, True{}}, e)) : Fi.St}:
   match b:

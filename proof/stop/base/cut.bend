@@ -6,6 +6,7 @@
 # ladder compacts at a full window (stc.compacts).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/run/decision.bend as RnDecision
 import ../../../bend/run/recovery.bend as RnRecovery
 import ../../../bend/run/state.bend as RnState
@@ -34,7 +35,7 @@ def stc.full(+w: Nat, +ca: Nat, +pr: Nat, +o: Nat, cu: Bool, full: {StSpec.full(
 def stc.kept(sp: Bool, -b: Bool, -p: Bool, -rc: RnRecovery.RCfg, -k: RnRecovery.Rk, -row: Nat, -w: Nat, -ca: Nat, -pr: Nat, -o: Nat, -cu: Bool, -lo: Bool, e: {sp == False{} : Bool}) -> {Stop.stop_reply(S.walk(S.Facts{True{}, True{}, b, p, sp, cu}), S.Facts{True{}, True{}, b, p, sp, cu}, rc, k, row, w, ca, pr, o, cu, lo) == RnState.Plain{} : RnState.Reply}:
   match sp:
     case True{}:
-      LA.stb.absurd({Stop.stop_reply(S.walk(S.Facts{True{}, True{}, b, p, True{}, cu}), S.Facts{True{}, True{}, b, p, True{}, cu}, rc, k, row, w, ca, pr, o, cu, lo) == RnState.Plain{} : RnState.Reply}, Equal.sym(Bool, True{}, False{}, e))
+      Logic.absurd({Stop.stop_reply(S.walk(S.Facts{True{}, True{}, b, p, True{}, cu}), S.Facts{True{}, True{}, b, p, True{}, cu}, rc, k, row, w, ca, pr, o, cu, lo) == RnState.Plain{} : RnState.Reply}, Equal.sym(Bool, True{}, False{}, e))
     case False{}:
       {==}
 
@@ -45,7 +46,7 @@ def stc.drops(sp: Bool, -b: Bool, -p: Bool, e: {sp == True{} : Bool}) -> {S.walk
     case True{}:
       {==}
     case False{}:
-      LA.stb.absurd({S.walk(S.Facts{True{}, True{}, b, p, False{}, False{}}) == S.Drops{} : S.Pick}, e)
+      Logic.absurd({S.walk(S.Facts{True{}, True{}, b, p, False{}, False{}}) == S.Drops{} : S.Pick}, e)
 
 # ... and the run reads the dropped reply as its end, as at an answer
 def stc.dropped(sp: Bool, -b: Bool, -p: Bool, -rc: RnRecovery.RCfg, -k: RnRecovery.Rk, -row: Nat, -w: Nat, -ca: Nat, -pr: Nat, -o: Nat, -lo: Bool, e: {sp == True{} : Bool}) -> {Stop.stop_reply(S.walk(S.Facts{True{}, True{}, b, p, sp, False{}}), S.Facts{True{}, True{}, b, p, sp, False{}}, rc, k, row, w, ca, pr, o, False{}, lo) == RnState.Plain{} : RnState.Reply}:
@@ -53,7 +54,7 @@ def stc.dropped(sp: Bool, -b: Bool, -p: Bool, -rc: RnRecovery.RCfg, -k: RnRecove
     case True{}:
       {==}
     case False{}:
-      LA.stb.absurd({Stop.stop_reply(S.walk(S.Facts{True{}, True{}, b, p, False{}, False{}}), S.Facts{True{}, True{}, b, p, False{}, False{}}, rc, k, row, w, ca, pr, o, False{}, lo) == RnState.Plain{} : RnState.Reply}, e)
+      Logic.absurd({Stop.stop_reply(S.walk(S.Facts{True{}, True{}, b, p, False{}, False{}}), S.Facts{True{}, True{}, b, p, False{}, False{}}, rc, k, row, w, ca, pr, o, False{}, lo) == RnState.Plain{} : RnState.Reply}, e)
 
 # at a full window the ladder's first rung compacts, whatever the caps,
 # the row and the levels

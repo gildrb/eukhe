@@ -7,6 +7,7 @@
 # exit code by cases
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/verify.bend as V
 import ../../../bend/strength.bend as St
 import ../../../bend/attack.bend as At
@@ -32,12 +33,12 @@ def am.not_true(x: Bool, e: {x == True{} : Bool}) -> {Bool.not(x) == False{} : B
     case True{}:
       {==}
     case False{}:
-      LS.sg.absurd({Bool.not(False{}) == False{} : Bool}, e)
+      Logic.absurd({Bool.not(False{}) == False{} : Bool}, e)
 
 def am.or_ff(a: Bool, -b: Bool, ea: {a == False{} : Bool}, eb: {b == False{} : Bool}) -> {Bool.or(a, b) == False{} : Bool}:
   match a:
     case True{}:
-      LS.sg.absurd_t({Bool.or(True{}, b) == False{} : Bool}, ea)
+      Logic.absurd_true({Bool.or(True{}, b) == False{} : Bool}, ea)
     case False{}:
       eb
 
@@ -149,7 +150,7 @@ def am.cert_survivor(-now: Nat, -gs: List<&2, St.Gauge>, pre: List<&2, At.Outcom
 def am.blocked(cl: Bool, x: Bool, sh: Bool, -k: Bool, e: {cl == False{} : Bool}) -> {Bool.and(x, Bool.or(Bool.and(sh, cl), Bool.and(cl, k))) == False{} : Bool}:
   match cl:
     case True{}:
-      LS.sg.absurd_t({Bool.and(x, Bool.or(Bool.and(sh, True{}), Bool.and(True{}, k))) == False{} : Bool}, e)
+      Logic.absurd_true({Bool.and(x, Bool.or(Bool.and(sh, True{}), Bool.and(True{}, k))) == False{} : Bool}, e)
     case False{}:
       match x:
         case True{}:
@@ -168,13 +169,13 @@ def am.cert_none(+now: Nat, +gs: List<&2, St.Gauge>) -> {At.certified(now, gs, N
 def am.judge(sh: Bool, cl: Bool, -x: Bool, -k: Bool, esh: {sh == False{} : Bool}, ecl: {cl == True{} : Bool}) -> {Bool.and(x, Bool.or(Bool.and(sh, cl), Bool.and(cl, k))) == Bool.and(x, k) : Bool}:
   match sh:
     case True{}:
-      LS.sg.absurd_t({Bool.and(x, Bool.or(Bool.and(True{}, cl), Bool.and(cl, k))) == Bool.and(x, k) : Bool}, esh)
+      Logic.absurd_true({Bool.and(x, Bool.or(Bool.and(True{}, cl), Bool.and(cl, k))) == Bool.and(x, k) : Bool}, esh)
     case False{}:
       match cl:
         case True{}:
           {==}
         case False{}:
-          LS.sg.absurd({Bool.and(x, Bool.or(Bool.and(False{}, False{}), Bool.and(False{}, k))) == Bool.and(x, k) : Bool}, ecl)
+          Logic.absurd({Bool.and(x, Bool.or(Bool.and(False{}, False{}), Bool.and(False{}, k))) == Bool.and(x, k) : Bool}, ecl)
 
 # no check strong on the state now: none is shown
 def am.shown_false(+now: Nat, +gs: List<&2, St.Gauge>, none: {S.strongs(now, gs) == 0n : Nat}) -> {St.shown(now, gs) == False{} : Bool}:
@@ -211,11 +212,11 @@ def am.label_unc(p: Bool, c: Bool, -l: V.Label, ep: {p == True{} : Bool}, ec: {c
     case True{}:
       match c:
         case True{}:
-          LS.sg.absurd_t({St.label.pass(True{}, True{}, l) == St.Uncertified{} : St.Label}, ec)
+          Logic.absurd_true({St.label.pass(True{}, True{}, l) == St.Uncertified{} : St.Label}, ec)
         case False{}:
           {==}
     case False{}:
-      LS.sg.absurd({St.label.pass(False{}, c, l) == St.Uncertified{} : St.Label}, ep)
+      Logic.absurd({St.label.pass(False{}, c, l) == St.Uncertified{} : St.Label}, ep)
 
 def am.exit.all(h: Bool, +base: Nat, +now: Nat, +slots: List<&2, V.Slot>, +gs: List<&2, St.Gauge>, +os: List<&2, At.Outcome>) -> {At.exit.held(h, base, now, slots, gs, os) == SA.exit.all(h, base, now, slots, gs, os) : Nat}:
   match h:
@@ -243,7 +244,7 @@ def am.exit_none(h: Bool, +base: Nat, +now: Nat, +slots: List<&2, V.Slot>, +gs: 
 def am.ecert_false(ok: Bool, base: Nat, e: {ok == False{} : Bool}) -> {Nat.is_eq(St.exit.cert(ok, base), 0n) == False{} : Bool}:
   match ok:
     case True{}:
-      LS.sg.absurd_t({Nat.is_eq(St.exit.cert(True{}, base), 0n) == False{} : Bool}, e)
+      Logic.absurd_true({Nat.is_eq(St.exit.cert(True{}, base), 0n) == False{} : Bool}, e)
     case False{}:
       match base:
         case 0n:

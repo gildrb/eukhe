@@ -3,6 +3,7 @@
 # PROOF: the entry answers either a reply, which opens with a Nat (never 'E'), or the one error form; so an answer that opens with 'E' is that error form.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
@@ -94,7 +95,7 @@ def ler.refuse(d: Wr.Dec<FL.Req>, bad: {LawsBase.wire_opens_err(FL.ffi.got(d)) =
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          LB.lmb.absurd_tf({FL.answer(q) == Wr.err("limits: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FL.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FL.answer(q)), True{}, bad), ler.answer(q)))
+          Logic.absurd_true({FL.answer(q) == Wr.err("limits: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FL.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FL.answer(q)), True{}, bad), ler.answer(q)))
         case SCon{x, y}:
           {==}
     case Wr.Bad{}:

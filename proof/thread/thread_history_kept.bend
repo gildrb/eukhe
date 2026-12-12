@@ -8,6 +8,7 @@
 # before end, thk.le_lt), so the spec keeps nothing more.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S
 import ../../laws/thread.bend as Thread
@@ -53,9 +54,9 @@ def thk.le_lt(a: Nat, b: Nat, e: Nat, hab: {Nat.is_le(a, b) == True{} : Bool}, h
     case _ _ 0n:
       thk.lt_zero(b)
     case 0n _ 1n+f:
-      LA.thb.absurd_tf({Nat.is_lt(b, 1n+f) == False{} : Bool}, hae)
+      Logic.absurd_true({Nat.is_lt(b, 1n+f) == False{} : Bool}, hae)
     case 1n+p 0n 1n+f:
-      LA.thb.absurd_ft({Nat.is_lt(0n, 1n+f) == False{} : Bool}, hab)
+      Logic.absurd({Nat.is_lt(0n, 1n+f) == False{} : Bool}, hab)
     case 1n+p 1n+q 1n+f:
       thk.le_lt(p, q, f, hab, hae)
 

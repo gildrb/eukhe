@@ -5,6 +5,7 @@
 # compaction view's sawtooth step under the new sizes (LAC.ch.saw).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/info.bend as OInfo
 import ../../bend/optchat/state.bend as OState
@@ -18,7 +19,7 @@ import ./base/chain.bend as LAC
 def bn.info(info: OInfo.Info, n: ONode.Node, +z: Nat, m: ONode.Node, map: {S.is_map(info) == True{} : Bool}) -> {OInfo.Info.get(OInfo.Info.set(info, n, z), m) == S.info_after(n, z, m, OInfo.Info.get(info, m)) : Maybe<&2, Nat>}:
   match info:
     case OInfo.All{a}:
-      LA.cover.absurd({OInfo.Info.get(OInfo.Info.set(OInfo.All{a}, n, z), m) == S.info_after(n, z, m, OInfo.Info.get(OInfo.All{a}, m)) : Maybe<&2, Nat>}, map)
+      Logic.absurd({OInfo.Info.get(OInfo.Info.set(OInfo.All{a}, n, z), m) == S.info_after(n, z, m, OInfo.Info.get(OInfo.All{a}, m)) : Maybe<&2, Nat>}, map)
     case OInfo.Lvls{ts}:
       match n m:
         case ONode.Node{l, +i} ONode.Node{k, +j}:

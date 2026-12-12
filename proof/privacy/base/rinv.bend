@@ -4,6 +4,7 @@
 # and the address it answers when it stops
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
@@ -203,9 +204,9 @@ def pri.nh(y: Ip.Sym) -> Bool:
 def pri.run_nh(y: Ip.Sym, -ys: List<&2, Ip.Sym>, +h: {pri.nh(y) == True{} : Bool}) -> {Ip.run(y <> ys) == Ip.Cut{SNil{}, y <> ys} : Ip.Cut}:
   match y:
     case Ip.Dig{c}:
-      LIp.pip.absurd_ft({Ip.run(Ip.Dig{c} <> ys) == Ip.Cut{SNil{}, Ip.Dig{c} <> ys} : Ip.Cut}, h)
+      Logic.absurd({Ip.run(Ip.Dig{c} <> ys) == Ip.Cut{SNil{}, Ip.Dig{c} <> ys} : Ip.Cut}, h)
     case Ip.Hx{c}:
-      LIp.pip.absurd_ft({Ip.run(Ip.Hx{c} <> ys) == Ip.Cut{SNil{}, Ip.Hx{c} <> ys} : Ip.Cut}, h)
+      Logic.absurd({Ip.run(Ip.Hx{c} <> ys) == Ip.Cut{SNil{}, Ip.Hx{c} <> ys} : Ip.Cut}, h)
     case Ip.Col{}:
       {==}
     case Ip.Dot{}:
@@ -226,9 +227,9 @@ def pri.nh_eq(+c: Char, -y: Ip.Sym, +ey: {Ip.Sym.of(c) == y : Ip.Sym}, +hy: {pri
 def pri.nh_stop(y: Ip.Sym, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {pri.nh(y) == True{} : Bool}:
   match y:
     case Ip.Dig{c}:
-      LIp.pip.absurd_ft({pri.nh(Ip.Dig{c}) == True{} : Bool}, h)
+      Logic.absurd({pri.nh(Ip.Dig{c}) == True{} : Bool}, h)
     case Ip.Hx{c}:
-      LIp.pip.absurd_ft({pri.nh(Ip.Hx{c}) == True{} : Bool}, h)
+      Logic.absurd({pri.nh(Ip.Hx{c}) == True{} : Bool}, h)
     case Ip.Col{}:
       {==}
     case Ip.Dot{}:

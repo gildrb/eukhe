@@ -5,6 +5,7 @@
 # sets mark i for a live task i that did not fail (tlj.ao_hit).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp
 import ../../laws/task_life.bend as TaskLife
@@ -13,7 +14,7 @@ import ./base.bend as LB
 def tlj.at_any(fs: List<&2, Bool>, j: Nat, e: {Sp.at(fs, j) == True{} : Bool}) -> {Tl.any(fs) == True{} : Bool}:
   match fs:
     case Nil{}:
-      LB.tlb.absurd_ft({Tl.any(Nil{}) == True{} : Bool}, e)
+      Logic.absurd({Tl.any(Nil{}) == True{} : Bool}, e)
     case x <> t:
       match x:
         case True{}:
@@ -21,14 +22,14 @@ def tlj.at_any(fs: List<&2, Bool>, j: Nat, e: {Sp.at(fs, j) == True{} : Bool}) -
         case False{}:
           match j:
             case 0n:
-              LB.tlb.absurd_ft({Tl.any(False{} <> t) == True{} : Bool}, e)
+              Logic.absurd({Tl.any(False{} <> t) == True{} : Bool}, e)
             case 1n+q:
               tlj.at_any(t, q, e)
 
 def tlj.ao_hit(live: List<&2, Bool>, failed: List<&2, Bool>, i: Nat, up: {Sp.at(live, i) == True{} : Bool}, ok: {Sp.at(failed, i) == False{} : Bool}) -> {Sp.at(Tl.abort_others(live, failed), i) == True{} : Bool}:
   match live:
     case Nil{}:
-      LB.tlb.absurd_ft({Sp.at(Tl.abort_others(Nil{}, failed), i) == True{} : Bool}, up)
+      Logic.absurd({Sp.at(Tl.abort_others(Nil{}, failed), i) == True{} : Bool}, up)
     case +l <> t:
       match failed:
         case Nil{}:

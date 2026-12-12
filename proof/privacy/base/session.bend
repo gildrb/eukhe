@@ -9,6 +9,7 @@
 # step (psn.hstep).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/token.bend as Tk
 import ../../../spec/harness/privacy.bend as S
 import ../../../spec/harness/privacy_map.bend as Sm
@@ -58,14 +59,14 @@ def psn.or_t(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
 def psn.or_fl(a: Bool, -b: Bool, e: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      LMp.pmp.absurd({True{} == False{} : Bool}, Equal.sym(Bool, True{}, False{}, e))
+      Logic.absurd({True{} == False{} : Bool}, Equal.sym(Bool, True{}, False{}, e))
     case False{}:
       {==}
 
 def psn.or_fr(a: Bool, -b: Bool, e: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      LMp.pmp.absurd({b == False{} : Bool}, Equal.sym(Bool, True{}, False{}, e))
+      Logic.absurd({b == False{} : Bool}, Equal.sym(Bool, True{}, False{}, e))
     case False{}:
       e
 
@@ -353,7 +354,7 @@ def psn.has_app_f(K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +
 def psn.has_app_t(K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String) -> {Ses.has(K, c, v) == True{} : Bool} -> {Ses.has(List.append(&2, Tk.Piece, K, Y), c, v) == True{} : Bool}:
   match K:
     case Nil{}:
-      h => LMp.pmp.absurd({Ses.has(Y, c, v) == True{} : Bool}, h)
+      h => Logic.absurd({Ses.has(Y, c, v) == True{} : Bool}, h)
     case x <> rest:
       match x:
         case Tk.Plain{s}:
@@ -386,7 +387,7 @@ def psn.bt_at(hit: Bool, d: Tk.Class, w: String, -rest: List<&2, Tk.Piece>, -Y: 
 def psn.bs_t(K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String) -> {Ses.has(K, c, v) == True{} : Bool} -> {Ses.before(K, c, v) == Ses.before(List.append(&2, Tk.Piece, K, Y), c, v) : List<&2, Tk.Piece>}:
   match K:
     case Nil{}:
-      h => LMp.pmp.absurd({Nil{} == Ses.before(Y, c, v) : List<&2, Tk.Piece>}, h)
+      h => Logic.absurd({Nil{} == Ses.before(Y, c, v) : List<&2, Tk.Piece>}, h)
     case x <> rest:
       match x:
         case Tk.Plain{+s}:

@@ -10,6 +10,7 @@
 # view fitted down to cfloor (LAC.ch.fitted).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_optchat.bend as FOc
 import ../../bend/optchat/bits.bend as OBits
@@ -68,7 +69,7 @@ def ol.bs_ne(r: Bool, +a: Nat, +b: Nat, er: {S.bits_same(OBits.Bits.of(a), OBits
       +ob = LCs.cs.bits_eq(OBits.Bits.of(a), OBits.Bits.of(b), er)
       +ab = Equal.trans(Nat, a, OBits.Bits.val(OBits.Bits.of(a)), b, Equal.sym(Nat, OBits.Bits.val(OBits.Bits.of(a)), a, LAB.ob.val_of(a)), Equal.trans(Nat, OBits.Bits.val(OBits.Bits.of(a)), OBits.Bits.val(OBits.Bits.of(b)), b, Equal.cong(List<&2, Bool>, Nat, q => OBits.Bits.val(q), OBits.Bits.of(a), OBits.Bits.of(b), ob), LAB.ob.val_of(b)))
       +tt = ol.eq_t(a, b, ab)
-      LA.cover.absurd({S.bits_same(OBits.Bits.of(a), OBits.Bits.of(b)) == False{} : Bool}, Equal.trans(Bool, False{}, Nat.is_eq(a, b), True{}, Equal.sym(Bool, Nat.is_eq(a, b), False{}, eq), tt))
+      Logic.absurd({S.bits_same(OBits.Bits.of(a), OBits.Bits.of(b)) == False{} : Bool}, Equal.trans(Bool, False{}, Nat.is_eq(a, b), True{}, Equal.sym(Bool, Nat.is_eq(a, b), False{}, eq), tt))
 
 def ol.bs_at(q: Bool, +a: Nat, +b: Nat, eq: {Nat.is_eq(a, b) == q : Bool}) -> {S.bits_same(OBits.Bits.of(a), OBits.Bits.of(b)) == q : Bool}:
   match q:

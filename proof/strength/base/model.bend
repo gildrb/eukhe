@@ -6,6 +6,7 @@
 # code by cases
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/verify.bend as V
 import ../../../bend/strength.bend as St
 import ../../../bend/headless_task.bend as Ht
@@ -137,32 +138,16 @@ def sv.exit(ok: Bool, base: Nat) -> {V.exit.code(ok, base) == SV.exit.of(ok, bas
 # Bool and Nat
 # ------------
 
-def sg.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# a premise False == True proves anything
-def sg.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : sg.BD(_, A, Unit)
-  Unit{}
-
-# a premise True == False proves anything
-def sg.absurd_t(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : sg.BD(_, Unit, A)
-  Unit{}
 
 # a number below another is not at least it
 def sg.lt_not_le(a: Nat, b: Nat, e: {Nat.is_lt(a, b) == True{} : Bool}) -> {False{} == Nat.is_le(b, a) : Bool}:
   match a b:
     case 0n 0n:
-      sg.absurd({False{} == Nat.is_le(0n, 0n) : Bool}, e)
+      Logic.absurd({False{} == Nat.is_le(0n, 0n) : Bool}, e)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      sg.absurd({False{} == Nat.is_le(0n, 1n+p) : Bool}, e)
+      Logic.absurd({False{} == Nat.is_le(0n, 1n+p) : Bool}, e)
     case 1n+p 1n+q:
       sg.lt_not_le(p, q, e)
 
@@ -376,9 +361,9 @@ def sg.done(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, done: {S.is_done(St
     case V.Verified{}:
       sg.done.cert(St.certified(now, gs), V.Verified{}, done)
     case V.Failed{}:
-      sg.absurd({St.certified(now, gs) == True{} : Bool}, done)
+      Logic.absurd({St.certified(now, gs) == True{} : Bool}, done)
     case V.Unverified{}:
-      sg.absurd({St.certified(now, gs) == True{} : Bool}, done)
+      Logic.absurd({St.certified(now, gs) == True{} : Bool}, done)
     case V.Passed{}:
       sg.done.cert(St.certified(now, gs), V.Passed{}, done)
 
@@ -459,7 +444,7 @@ def sg.ends.due(d: Maybe<&2, Nat>, +l: V.Label, +now: Nat, +gs: List<&2, St.Gaug
     case None{}:
       sg.done(l, now, gs, e)
     case Some{i}:
-      sg.absurd({St.certified(now, gs) == True{} : Bool}, e)
+      Logic.absurd({St.certified(now, gs) == True{} : Bool}, e)
 
 # a step that ends done has done certified
 def sg.ends(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, done: {S.ends_done(St.settle(l, now, gs)) == True{} : Bool}) -> {St.certified(now, gs) == True{} : Bool}:
@@ -467,9 +452,9 @@ def sg.ends(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, done: {S.ends_done(
     case V.Verified{}:
       sg.ends.due(St.due(now, gs, 0n), V.Verified{}, now, gs, done)
     case V.Failed{}:
-      sg.absurd({St.certified(now, gs) == True{} : Bool}, done)
+      Logic.absurd({St.certified(now, gs) == True{} : Bool}, done)
     case V.Unverified{}:
-      sg.absurd({St.certified(now, gs) == True{} : Bool}, done)
+      Logic.absurd({St.certified(now, gs) == True{} : Bool}, done)
     case V.Passed{}:
       sg.ends.due(St.due(now, gs, 0n), V.Passed{}, now, gs, done)
 
@@ -526,13 +511,13 @@ def sg.put_some(i: Nat, -m: St.Mark, gs: List<&2, St.Gauge>, has: {Nat.is_lt(i, 
     case 0n:
       match gs:
         case Nil{}:
-          sg.absurd({Some{sg.set(0n, m, Nil{})} == St.put(0n, m, Nil{}) : Maybe<&2, List<&2, St.Gauge>>}, has)
+          Logic.absurd({Some{sg.set(0n, m, Nil{})} == St.put(0n, m, Nil{}) : Maybe<&2, List<&2, St.Gauge>>}, has)
         case Con{h, t}:
           {==}
     case 1n+p:
       match gs:
         case Nil{}:
-          sg.absurd({Some{sg.set(1n+p, m, Nil{})} == St.put(1n+p, m, Nil{}) : Maybe<&2, List<&2, St.Gauge>>}, has)
+          Logic.absurd({Some{sg.set(1n+p, m, Nil{})} == St.put(1n+p, m, Nil{}) : Maybe<&2, List<&2, St.Gauge>>}, has)
         case Con{h, t}:
           %sg.put_some(p, m, t, has) : {Some{h <> sg.set(p, m, t)} == St.put.cons(h, _) : Maybe<&2, List<&2, St.Gauge>>}
           {==}

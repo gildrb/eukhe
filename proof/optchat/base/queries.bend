@@ -3,6 +3,7 @@
 # (spec/memory/optchat.bend)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/optchat/bits.bend as OBits
 import ../../../bend/optchat/node.bend as ONode
 import ../../../bend/optchat/info.bend as OInfo
@@ -18,17 +19,6 @@ import ./step.bend as LA
 # Logic and Nat
 # -------------
 
-def oq.FT(b: Bool, G: Type) -> Type:
-  match b:
-    case False{}:
-      Unit
-    case True{}:
-      G
-
-# False is not True
-def oq.false_true(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : oq.FT(_, G)
-  Unit{}
 
 def oq.sub0(r: Nat) -> {Nat.sub(r, 0n) == r : Nat}:
   match r:
@@ -50,7 +40,7 @@ def oq.ge_add(u: Nat, j: Nat, +x: Nat, e: {Nat.is_ge(u, j) == True{} : Bool}) ->
     case 0n 0n:
       oq.ge_zero(x)
     case 0n 1n+q:
-      oq.false_true({Nat.is_ge(x, 1n+q) == True{} : Bool}, e)
+      Logic.absurd({Nat.is_ge(x, 1n+q) == True{} : Bool}, e)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:

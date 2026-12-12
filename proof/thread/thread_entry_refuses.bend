@@ -5,6 +5,7 @@
 # with 'E' is that error form.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
 import ../../bend/ffi_thread.bend as FTh
 import ../../bend/wire.bend as Wr
@@ -24,7 +25,7 @@ def tef.refuse(d: Wr.Dec<FTh.Req>, bad: {LawsBase.wire_opens_err(FTh.ffi.got(d))
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          LA.thb.absurd_tf({FTh.answer(q) == Wr.err("thread: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FTh.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FTh.answer(q)), True{}, bad), tef.answer_ok(q)))
+          Logic.absurd_true({FTh.answer(q) == Wr.err("thread: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FTh.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FTh.answer(q)), True{}, bad), tef.answer_ok(q)))
         case SCon{x, y}:
           {==}
     case Wr.Bad{}:

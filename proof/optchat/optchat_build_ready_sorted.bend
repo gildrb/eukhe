@@ -8,6 +8,7 @@
 # its parent.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/bits.bend as OBits
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/info.bend as OInfo
@@ -48,14 +49,14 @@ def bt.split(x: Bool, -y: Bool, h: {Bool.or(x, y) == True{} : Bool}) -> Or({x ==
 def bt.nor_l(x: Bool, -y: Bool, h: {Bool.or(x, y) == False{} : Bool}) -> {x == False{} : Bool}:
   match x:
     case True{}:
-      LA.cover.absurd({True{} == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
+      Logic.absurd({True{} == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
     case False{}:
       {==}
 
 def bt.nor_r(x: Bool, -y: Bool, h: {Bool.or(x, y) == False{} : Bool}) -> {y == False{} : Bool}:
   match x:
     case True{}:
-      LA.cover.absurd({y == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
+      Logic.absurd({y == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
     case False{}:
       h
 
@@ -65,7 +66,7 @@ def bt.and_on(x: Bool, -y: Bool, -z: Bool, hx: {x == True{} : Bool}, h: {Bool.an
     case True{}:
       h
     case False{}:
-      LA.cover.absurd({y == z : Bool}, hx)
+      Logic.absurd({y == z : Bool}, hx)
 
 # Nat
 # ---
@@ -77,9 +78,9 @@ def bt.lt_trans(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool
 def bt.tri(a: Nat, b: Nat, h1: {Nat.is_lt(a, b) == False{} : Bool}, h2: {Nat.is_eq(a, b) == False{} : Bool}) -> {Nat.is_lt(b, a) == True{} : Bool}:
   match a b:
     case 0n 0n:
-      LA.cover.absurd({False{} == True{} : Bool}, Equal.sym(Bool, True{}, False{}, h2))
+      Logic.absurd({False{} == True{} : Bool}, Equal.sym(Bool, True{}, False{}, h2))
     case 0n 1n+q:
-      LA.cover.absurd({Nat.is_lt(1n+q, 0n) == True{} : Bool}, Equal.sym(Bool, True{}, False{}, h1))
+      Logic.absurd({Nat.is_lt(1n+q, 0n) == True{} : Bool}, Equal.sym(Bool, True{}, False{}, h1))
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:

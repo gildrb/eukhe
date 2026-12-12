@@ -6,6 +6,7 @@
 # patterns' matches (GQ.gq.texts).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/glob/items.bend as GItems
 import ../../bend/glob/queries.bend as GQuery
 import ../../laws/glob.bend as Glob
@@ -15,9 +16,9 @@ import ./base/query.bend as GQ
 def gge.get(ks: List<&2, Nat>, +xs: List<&2, List<&2, GItems.It>>, +ss: List<&2, String>, j: Nat, h: {Nat.is_lt(j, List.length(&2, Nat, ks)) == True{} : Bool}) -> {List.get(&2, Bool, GQuery.groups(ks, xs, ss), j) == Some{GQuery.hit_any(Glob.sp_group(ss, ks, j), xs)} : Maybe<&2, Bool>}:
   match ks j:
     case Nil{} 0n:
-      GL.gl.ft({List.get(&2, Bool, GQuery.groups(Nil{}, xs, ss), 0n) == Some{GQuery.hit_any(Glob.sp_group(ss, Nil{}, 0n), xs)} : Maybe<&2, Bool>}, h)
+      Logic.absurd({List.get(&2, Bool, GQuery.groups(Nil{}, xs, ss), 0n) == Some{GQuery.hit_any(Glob.sp_group(ss, Nil{}, 0n), xs)} : Maybe<&2, Bool>}, h)
     case Nil{} 1n+m:
-      GL.gl.ft({List.get(&2, Bool, GQuery.groups(Nil{}, xs, ss), 1n+m) == Some{GQuery.hit_any(Glob.sp_group(ss, Nil{}, 1n+m), xs)} : Maybe<&2, Bool>}, h)
+      Logic.absurd({List.get(&2, Bool, GQuery.groups(Nil{}, xs, ss), 1n+m) == Some{GQuery.hit_any(Glob.sp_group(ss, Nil{}, 1n+m), xs)} : Maybe<&2, Bool>}, h)
     case +k <> r 0n:
       %Equal.sym(List<&2, String>, List.drop(&2, String, ss, 0n), ss, GQ.gq.drop0(ss)) : {Some{GQuery.hit_any(List.take(&2, String, ss, k), xs)} == Some{GQuery.hit_any(List.take(&2, String, _, k), xs)} : Maybe<&2, Bool>}
       {==}

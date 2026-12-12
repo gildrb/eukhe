@@ -3,6 +3,7 @@
 # and an octet, four octets), followed by the rest of the text
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
@@ -104,7 +105,7 @@ def pqi.octet3(a: Char, b: Char, c: Char, +h1: {Ip.oct_ok(SCon{a, SCon{b, SCon{c
 def pqi.octet(d: String, +h1: {Ip.oct_ok(d) == True{} : Bool}, +h2: {S.all_dec(d) == True{} : Bool}) -> {S.octet(d) == True{} : Bool}:
   match d:
     case SNil{}:
-      LIp.pip.absurd_ft({S.octet(SNil{}) == True{} : Bool}, h1)
+      Logic.absurd({S.octet(SNil{}) == True{} : Bool}, h1)
     case SCon{+a, t1}:
       match t1:
         case SNil{}:
@@ -120,7 +121,7 @@ def pqi.octet(d: String, +h1: {Ip.oct_ok(d) == True{} : Bool}, +h2: {S.all_dec(d
                 case SNil{}:
                   pqi.octet3(a, b, c, h1, h2)
                 case SCon{e, t4}:
-                  LIp.pip.absurd_ft({S.octet(SCon{a, SCon{b, SCon{c, SCon{e, t4}}}}) == True{} : Bool}, h1)
+                  Logic.absurd({S.octet(SCon{a, SCon{b, SCon{c, SCon{e, t4}}}}) == True{} : Bool}, h1)
 
 def pqi.oct_ok(-s: String, +d: String, +rest: List<&2, Ip.Sym>, b: Bool, +eb: {Ip.oct_ok(d) == b : Bool}, dp: pqi.DP(s, Ip.Cut{d, rest})) -> pqi.OP(s, Ip.oct.ok(b, d, rest)):
   match b:

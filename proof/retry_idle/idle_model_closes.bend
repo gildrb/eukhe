@@ -2,6 +2,7 @@
 # By induction on the gaps: a gap at most d is not above d, so the model
 # goes on; the accumulated time is last plus the gaps so far (associativity).
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R
 import ../../bend/wire.bend as Wr
@@ -17,7 +18,7 @@ def mc.le_ngt(g: Nat, d: Nat, e: {Nat.is_le(g, d) == True{} : Bool}) -> {Nat.is_
     case 1n+p:
       match d:
         case 0n:
-          LA.ri.absurd({Nat.is_gt(1n+p, 0n) == False{} : Bool}, e)
+          Logic.absurd({Nat.is_gt(1n+p, 0n) == False{} : Bool}, e)
         case 1n+q:
           mc.le_ngt(p, q, e)
 

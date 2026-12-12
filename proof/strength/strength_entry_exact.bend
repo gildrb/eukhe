@@ -6,6 +6,7 @@
 # request read whole with nothing left (sxe.top).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St
 import ../../bend/ffi_strength.bend as FS
@@ -22,9 +23,9 @@ def sxe.top(-s: String, d: Wr.Dec<FS.Req>, rp: SX.sx.QP(s, d), ok: {LawsBase.wir
         case SNil{}:
           (q, rp)
         case SCon{x, y}:
-          SX.sx.absurdT(Sigma<&1, &1, FS.Req, v2 => {s == SW.w_req(v2, "") : String} & {SW.fit_req(v2) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, FS.Req, v2 => {s == SW.w_req(v2, "") : String} & {SW.fit_req(v2) == True{} : Bool}>, ok)
     case Wr.Bad{}:
-      SX.sx.absurdT(Sigma<&1, &1, FS.Req, v2 => {s == SW.w_req(v2, "") : String} & {SW.fit_req(v2) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, FS.Req, v2 => {s == SW.w_req(v2, "") : String} & {SW.fit_req(v2) == True{} : Bool}>, ok)
 
 def Strength.strength_entry_exact(s, ok):
   sxe.top(s, FS.get_req(Wr.get_nat(s)), SX.sx.req(s), ok)

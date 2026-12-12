@@ -6,6 +6,7 @@
 # that opens with 'E' is that error form.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl
 import ../../bend/wire.bend as Wr
@@ -76,7 +77,7 @@ def tef.refuse(d: Wr.Dec<FTl.Req>, bad: {LawsBase.wire_opens_err(FTl.ffi.got(d))
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          LB.tlb.absurd_tf({FTl.answer(q) == Wr.err("task_life: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FTl.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FTl.answer(q)), True{}, bad), tef.answer_ok(q)))
+          Logic.absurd_true({FTl.answer(q) == Wr.err("task_life: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FTl.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FTl.answer(q)), True{}, bad), tef.answer_ok(q)))
         case SCon{x, y}:
           {==}
     case Wr.Bad{}:

@@ -3,6 +3,7 @@
 # the text an address writes (a group, an IPv4, the items of an address)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
@@ -98,7 +99,7 @@ def prd.hex3(b: Bool, +x: U32, +h: {b == True{} : Bool}) -> Either<&1, &1, {Ip.S
     case True{}:
       Inr{{==}}
     case False{}:
-      LIp.pip.absurd_ft(Either<&1, &1, {Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{}))))))) == Ip.Dig{Chr{x}} : Ip.Sym}, {Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{}))))))) == Ip.Hx{Chr{x}} : Ip.Sym}>, h)
+      Logic.absurd(Either<&1, &1, {Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{}))))))) == Ip.Dig{Chr{x}} : Ip.Sym}, {Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{}))))))) == Ip.Hx{Chr{x}} : Ip.Sym}>, h)
 
 def prd.hex2(b: Bool, +x: U32, +h: {Bool.or(b, S.in(x, 65, 70)) == True{} : Bool}) -> Either<&1, &1, {Ip.Sym.when(b, Ip.Hx{Chr{x}}, Ip.Sym.when(Cx.in(x, 65, 70), Ip.Hx{Chr{x}}, Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{}))))))))) == Ip.Dig{Chr{x}} : Ip.Sym}, {Ip.Sym.when(b, Ip.Hx{Chr{x}}, Ip.Sym.when(Cx.in(x, 65, 70), Ip.Hx{Chr{x}}, Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{}))))))))) == Ip.Hx{Chr{x}} : Ip.Sym}>:
   match b:
@@ -163,13 +164,13 @@ def prd.run_hex(g: String, +X: List<&2, Ip.Sym>, +h: {S.all_hex(g) == True{} : B
 def prd.run_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {Ip.run(y <> ys) == Ip.Cut{SNil{}, y <> ys} : Ip.Cut}:
   match y:
     case Ip.Dig{c}:
-      LIp.pip.absurd_ft({Ip.run(Ip.Dig{c} <> ys) == Ip.Cut{SNil{}, Ip.Dig{c} <> ys} : Ip.Cut}, h)
+      Logic.absurd({Ip.run(Ip.Dig{c} <> ys) == Ip.Cut{SNil{}, Ip.Dig{c} <> ys} : Ip.Cut}, h)
     case Ip.Hx{c}:
-      LIp.pip.absurd_ft({Ip.run(Ip.Hx{c} <> ys) == Ip.Cut{SNil{}, Ip.Hx{c} <> ys} : Ip.Cut}, h)
+      Logic.absurd({Ip.run(Ip.Hx{c} <> ys) == Ip.Cut{SNil{}, Ip.Hx{c} <> ys} : Ip.Cut}, h)
     case Ip.Col{}:
-      LIp.pip.absurd_ft({Ip.run(Ip.Col{} <> ys) == Ip.Cut{SNil{}, Ip.Col{} <> ys} : Ip.Cut}, h)
+      Logic.absurd({Ip.run(Ip.Col{} <> ys) == Ip.Cut{SNil{}, Ip.Col{} <> ys} : Ip.Cut}, h)
     case Ip.Dot{}:
-      LIp.pip.absurd_ft({Ip.run(Ip.Dot{} <> ys) == Ip.Cut{SNil{}, Ip.Dot{} <> ys} : Ip.Cut}, h)
+      Logic.absurd({Ip.run(Ip.Dot{} <> ys) == Ip.Cut{SNil{}, Ip.Dot{} <> ys} : Ip.Cut}, h)
     case Ip.Let{}:
       {==}
     case Ip.Und{}:
@@ -199,7 +200,7 @@ def prd.drun_dec(g: String, +X: List<&2, Ip.Sym>, +h: {S.all_dec(g) == True{} : 
 def prd.drun_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, +h: {S.k_dec(LIp.pip.kind(y)) == False{} : Bool}) -> {Ip.drun(y <> ys) == Ip.Cut{SNil{}, y <> ys} : Ip.Cut}:
   match y:
     case Ip.Dig{c}:
-      LIp.pip.absurd_ft({Ip.drun(Ip.Dig{c} <> ys) == Ip.Cut{SNil{}, Ip.Dig{c} <> ys} : Ip.Cut}, Equal.sym(Bool, True{}, False{}, h))
+      Logic.absurd({Ip.drun(Ip.Dig{c} <> ys) == Ip.Cut{SNil{}, Ip.Dig{c} <> ys} : Ip.Cut}, Equal.sym(Bool, True{}, False{}, h))
     case Ip.Hx{c}:
       {==}
     case Ip.Col{}:
@@ -236,7 +237,7 @@ def prd.read_hexes(g: String, +X: List<&2, Ip.Sym>, +s: List<&2, Ip.Sym>, room: 
     case SCon{+c, +t}:
       match room:
         case 0n:
-          LIp.pip.absurd_ft({Ip.read(List.append(&2, Ip.Sym, Ip.Sym.list(SCon{c, t}), X), Ip.Grp{s, 0n}, acc) == Ip.read(X, Ip.Grp{s, Nat.sub(0n, String.length(SCon{c, t}))}, acc) : Ip.Read}, hl)
+          Logic.absurd({Ip.read(List.append(&2, Ip.Sym, Ip.Sym.list(SCon{c, t}), X), Ip.Grp{s, 0n}, acc) == Ip.read(X, Ip.Grp{s, Nat.sub(0n, String.length(SCon{c, t}))}, acc) : Ip.Read}, hl)
         case 1n++p:
           +hc = LIp.pip.and_l(S.hex(c), S.all_hex(t), h)
           +ht = LIp.pip.and_r(S.hex(c), S.all_hex(t), h)
@@ -272,7 +273,7 @@ def prd.room(g: String) -> Nat:
 def prd.group_open(g: String, +X: List<&2, Ip.Sym>, +acc: Ip.Acc, +h: {S.group(g) == True{} : Bool}) -> {Ip.read(List.append(&2, Ip.Sym, Ip.Sym.list(g), X), Ip.Open{}, acc) == Ip.read(X, Ip.Grp{List.append(&2, Ip.Sym, Ip.Sym.list(g), X), prd.room(g)}, acc) : Ip.Read}:
   match g:
     case SNil{}:
-      LIp.pip.absurd_ft({Ip.read(X, Ip.Open{}, acc) == Ip.read(X, Ip.Grp{X, 3n}, acc) : Ip.Read}, h)
+      Logic.absurd({Ip.read(X, Ip.Open{}, acc) == Ip.read(X, Ip.Grp{X, 3n}, acc) : Ip.Read}, h)
     case SCon{+c, +t}:
       +hx = LIp.pip.and_l(S.all_hex(SCon{c, t}), Bool.and(Nat.is_le(1n, String.length(SCon{c, t})), Nat.is_le(String.length(SCon{c, t}), 4n)), h)
       +hl = LIp.pip.and_r(Nat.is_le(1n, String.length(SCon{c, t})), Nat.is_le(String.length(SCon{c, t}), 4n), LIp.pip.and_r(S.all_hex(SCon{c, t}), Bool.and(Nat.is_le(1n, String.length(SCon{c, t})), Nat.is_le(String.length(SCon{c, t}), 4n)), h))
@@ -285,7 +286,7 @@ def prd.group_open(g: String, +X: List<&2, Ip.Sym>, +acc: Ip.Acc, +h: {S.group(g
 def prd.group_begin(g: String, +X: List<&2, Ip.Sym>, +acc: Ip.Acc, +h: {S.group(g) == True{} : Bool}) -> {Ip.read(List.append(&2, Ip.Sym, Ip.Sym.list(g), X), Ip.Begin{}, acc) == Ip.read(X, Ip.Grp{List.append(&2, Ip.Sym, Ip.Sym.list(g), X), prd.room(g)}, acc) : Ip.Read}:
   match g:
     case SNil{}:
-      LIp.pip.absurd_ft({Ip.read(X, Ip.Begin{}, acc) == Ip.read(X, Ip.Grp{X, 3n}, acc) : Ip.Read}, h)
+      Logic.absurd({Ip.read(X, Ip.Begin{}, acc) == Ip.read(X, Ip.Grp{X, 3n}, acc) : Ip.Read}, h)
     case SCon{+c, +t}:
       +hx = LIp.pip.and_l(S.all_hex(SCon{c, t}), Bool.and(Nat.is_le(1n, String.length(SCon{c, t})), Nat.is_le(String.length(SCon{c, t}), 4n)), h)
       +hl = LIp.pip.and_r(Nat.is_le(1n, String.length(SCon{c, t})), Nat.is_le(String.length(SCon{c, t}), 4n), LIp.pip.and_r(S.all_hex(SCon{c, t}), Bool.and(Nat.is_le(1n, String.length(SCon{c, t})), Nat.is_le(String.length(SCon{c, t}), 4n)), h))
@@ -306,13 +307,13 @@ def prd.group_is(+g: String, +X: List<&2, Ip.Sym>, +h: {S.all_hex(g) == True{} :
 def prd.grp_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -start: List<&2, Ip.Sym>, -r: Nat, -acc: Ip.Acc, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {Ip.read(y <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, y <> ys) : Ip.Read}:
   match y:
     case Ip.Dig{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Dig{c} <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, Ip.Dig{c} <> ys) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Dig{c} <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, Ip.Dig{c} <> ys) : Ip.Read}, h)
     case Ip.Hx{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Hx{c} <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, Ip.Hx{c} <> ys) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Hx{c} <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, Ip.Hx{c} <> ys) : Ip.Read}, h)
     case Ip.Col{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Col{} <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, Ip.Col{} <> ys) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Col{} <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, Ip.Col{} <> ys) : Ip.Read}, h)
     case Ip.Dot{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Dot{} <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, Ip.Dot{} <> ys) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Dot{} <> ys, Ip.Grp{start, r}, acc) == Ip.finish(Ip.Acc.push(acc, Ip.group(start)), None{}, Ip.Dot{} <> ys) : Ip.Read}, h)
     case Ip.Let{}:
       {==}
     case Ip.Und{}:
@@ -325,13 +326,13 @@ def prd.grp_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -start: List<&2, Ip.Sym>, -r:
 def prd.open_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -acc: Ip.Acc, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {Ip.read(y <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, y <> ys) : Ip.Read}:
   match y:
     case Ip.Dig{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Dig{c} <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, Ip.Dig{c} <> ys) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Dig{c} <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, Ip.Dig{c} <> ys) : Ip.Read}, h)
     case Ip.Hx{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Hx{c} <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, Ip.Hx{c} <> ys) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Hx{c} <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, Ip.Hx{c} <> ys) : Ip.Read}, h)
     case Ip.Col{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Col{} <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, Ip.Col{} <> ys) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Col{} <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, Ip.Col{} <> ys) : Ip.Read}, h)
     case Ip.Dot{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Dot{} <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, Ip.Dot{} <> ys) : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Dot{} <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, Ip.Dot{} <> ys) : Ip.Read}, h)
     case Ip.Let{}:
       {==}
     case Ip.Und{}:
@@ -344,13 +345,13 @@ def prd.open_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -acc: Ip.Acc, +h: {S.k_stop6
 def prd.begin_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -acc: Ip.Acc, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {Ip.read(y <> ys, Ip.Begin{}, acc) == Ip.Bad{} : Ip.Read}:
   match y:
     case Ip.Dig{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Dig{c} <> ys, Ip.Begin{}, acc) == Ip.Bad{} : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Dig{c} <> ys, Ip.Begin{}, acc) == Ip.Bad{} : Ip.Read}, h)
     case Ip.Hx{c}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Hx{c} <> ys, Ip.Begin{}, acc) == Ip.Bad{} : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Hx{c} <> ys, Ip.Begin{}, acc) == Ip.Bad{} : Ip.Read}, h)
     case Ip.Col{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Col{} <> ys, Ip.Begin{}, acc) == Ip.Bad{} : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Col{} <> ys, Ip.Begin{}, acc) == Ip.Bad{} : Ip.Read}, h)
     case Ip.Dot{}:
-      LIp.pip.absurd_ft({Ip.read(Ip.Dot{} <> ys, Ip.Begin{}, acc) == Ip.Bad{} : Ip.Read}, h)
+      Logic.absurd({Ip.read(Ip.Dot{} <> ys, Ip.Begin{}, acc) == Ip.Bad{} : Ip.Read}, h)
     case Ip.Let{}:
       {==}
     case Ip.Und{}:
@@ -405,7 +406,7 @@ def prd.grp_sep(+c: Char, e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym}
 def prd.stop6_dec(k: S.CKind, +h: {S.k_stop6(k) == True{} : Bool}) -> {S.k_dec(k) == False{} : Bool}:
   match k:
     case S.KDec{}:
-      LIp.pip.absurd_ft({S.k_dec(S.KDec{}) == False{} : Bool}, h)
+      Logic.absurd({S.k_dec(S.KDec{}) == False{} : Bool}, h)
     case S.KHex{}:
       {==}
     case S.KCol{}:
@@ -424,7 +425,7 @@ def prd.stop6_dec(k: S.CKind, +h: {S.k_stop6(k) == True{} : Bool}) -> {S.k_dec(k
 def prd.not_true(b: Bool, +h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      LIp.pip.absurd_ft({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 

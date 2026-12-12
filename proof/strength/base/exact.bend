@@ -36,17 +36,6 @@ def sx.and_t(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bo
   %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
   eb
 
-def sx.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# a premise True == False proves anything
-def sx.absurdT(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : sx.BD(_, Unit, A)
-  Unit{}
 
 # Numbers, Bools
 # --------------

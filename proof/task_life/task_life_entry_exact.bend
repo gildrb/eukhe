@@ -11,6 +11,7 @@
 # that input is the spelled request (tx.top).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl
 import ../../bend/wire.bend as Wr
@@ -35,7 +36,7 @@ def tx.and(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}
     case True{}:
       eb
     case False{}:
-      LB.tlb.absurd_ft({Bool.and(False{}, b) == True{} : Bool}, ea)
+      Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
 # Predicates: what a decoder's answer says about its input s
 # -----------------------------------------------------------
@@ -635,9 +636,9 @@ def tx.top(-s: String, d: Wr.Dec<FTl.Req>, rp: tx.RP(s, d), ok: {LawsBase.wire_o
         case SNil{}:
           (q, rp)
         case SCon{x, y}:
-          LB.tlb.absurd_tf(tx.G(s), ok)
+          Logic.absurd_true(tx.G(s), ok)
     case Wr.Bad{}:
-      LB.tlb.absurd_tf(tx.G(s), ok)
+      Logic.absurd_true(tx.G(s), ok)
 
 def TaskLife.task_life_entry_exact(s, ok):
   tx.top(s, FTl.get_req(Wr.get_nat(s)), tx.req(s, Wr.get_nat(s), {==}), ok)

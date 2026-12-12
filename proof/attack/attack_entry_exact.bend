@@ -6,6 +6,7 @@
 # request read whole with nothing left (axe.top).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St
 import ../../bend/attack.bend as At
@@ -25,9 +26,9 @@ def axe.top(-s: String, d: Wr.Dec<FA.Req>, rp: LX.axe.QP(s, d), ok: {LawsBase.wi
         case SNil{}:
           (q, rp)
         case SCon{x, y}:
-          SX.sx.absurdT(Sigma<&1, &1, FA.Req, v2 => {s == SAW.w_req(v2, "") : String} & {SAW.fit_req(v2) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, FA.Req, v2 => {s == SAW.w_req(v2, "") : String} & {SAW.fit_req(v2) == True{} : Bool}>, ok)
     case Wr.Bad{}:
-      SX.sx.absurdT(Sigma<&1, &1, FA.Req, v2 => {s == SAW.w_req(v2, "") : String} & {SAW.fit_req(v2) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, FA.Req, v2 => {s == SAW.w_req(v2, "") : String} & {SAW.fit_req(v2) == True{} : Bool}>, ok)
 
 def Attack.attack_entry_exact(s, ok):
   axe.top(s, FA.get_req(Wr.get_nat(s)), LX.axe.req(s), ok)

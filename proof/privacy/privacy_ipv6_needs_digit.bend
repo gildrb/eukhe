@@ -6,6 +6,7 @@
 # which the IPv4 grammar reads no quad (pnn.text6).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/privacy/ip.bend as Ip
 import ../../spec/harness/privacy.bend as S
 import ./base/chars.bend as LIp
@@ -29,7 +30,7 @@ def pnd.isq(a: Ip.Addr, nd: {S.digit(a) == False{} : Bool}) -> {LNn.pnn.isq(a) =
             case None{}:
               {==}
             case Some{x}:
-              LIp.pip.absurd_ft({LNn.pnn.isq(Ip.Full{Nil{}, Some{x}}) == False{} : Bool}, Equal.sym(Bool, True{}, False{}, nd))
+              Logic.absurd({LNn.pnn.isq(Ip.Full{Nil{}, Some{x}}) == False{} : Bool}, Equal.sym(Bool, True{}, False{}, nd))
         case g <> rest:
           {==}
     case Ip.Gap{l, r, q}:

@@ -5,6 +5,7 @@
 # (ig.irs_take).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/glob/parse.bend as GParse
 import ../../../bend/glob/items.bend as GItems
 import ../../../bend/glob/match.bend as GMatch
@@ -146,7 +147,7 @@ def ig.dir(s: String) -> {GQuery.split_dir(String.append(s, "/")) == (s, True{})
 def ig.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      GL.gl.ft({True{} == False{} : Bool}, h)
+      Logic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
@@ -174,8 +175,8 @@ def ig.irs_snoc(ps: List<&2, String>, cs: List<&2, Nat>, +p: String, +c: Nat, ac
     case Nil{} Nil{}:
       {==}
     case Nil{} c2 <> cr:
-      GL.gl.ft({GQuery.irs(List.append(&2, String, Nil{}, [p]), List.append(&2, Nat, c2 <> cr, [c]), acc) == GQuery.ir(p, c) <> GQuery.irs(Nil{}, c2 <> cr, acc) : List<&2, GQuery.IR>}, h)
+      Logic.absurd({GQuery.irs(List.append(&2, String, Nil{}, [p]), List.append(&2, Nat, c2 <> cr, [c]), acc) == GQuery.ir(p, c) <> GQuery.irs(Nil{}, c2 <> cr, acc) : List<&2, GQuery.IR>}, h)
     case p2 <> pr Nil{}:
-      GL.gl.ft({GQuery.irs(List.append(&2, String, p2 <> pr, [p]), List.append(&2, Nat, Nil{}, [c]), acc) == GQuery.ir(p, c) <> GQuery.irs(p2 <> pr, Nil{}, acc) : List<&2, GQuery.IR>}, h)
+      Logic.absurd({GQuery.irs(List.append(&2, String, p2 <> pr, [p]), List.append(&2, Nat, Nil{}, [c]), acc) == GQuery.ir(p, c) <> GQuery.irs(p2 <> pr, Nil{}, acc) : List<&2, GQuery.IR>}, h)
     case +p2 <> pr +c2 <> cr:
       ig.irs_snoc(pr, cr, p, c, GQuery.ir(p2, c2) <> acc, h)

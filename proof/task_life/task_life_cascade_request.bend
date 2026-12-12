@@ -6,6 +6,7 @@
 # for every k (tlc.req_merge). Every other case contradicts a premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp
 import ../../laws/task_life.bend as TaskLife
@@ -35,9 +36,9 @@ def tlc.req_res(r: Tl.Res, +h: Nat, +m: Tl.Mark, +rs: List<&2, Tl.Row>, +i: Nat,
         case Tl.Request{}:
           tlc.req(rs, i, k, row)
         case Tl.Clear{}:
-          LB.tlb.absurd_ft(tlc.RG(Tl.Completing{Tl.Outcome{Tl.RCompleted{}, h}}, Tl.Clear{}, rs, i), why)
+          Logic.absurd(tlc.RG(Tl.Completing{Tl.Outcome{Tl.RCompleted{}, h}}, Tl.Clear{}, rs, i), why)
         case Tl.Restart{}:
-          LB.tlb.absurd_ft(tlc.RG(Tl.Completing{Tl.Outcome{Tl.RCompleted{}, h}}, Tl.Restart{}, rs, i), why)
+          Logic.absurd(tlc.RG(Tl.Completing{Tl.Outcome{Tl.RCompleted{}, h}}, Tl.Restart{}, rs, i), why)
     case Tl.RFailed{}:
       match m:
         case Tl.Clear{}:
@@ -78,28 +79,28 @@ def TaskLife.task_life_cascade_request(s, m, rs, i, k, row, live, why):
         case Tl.Request{}:
           tlc.req(rs, i, k, row)
         case Tl.Clear{}:
-          LB.tlb.absurd_ft(tlc.RG(Tl.Pending{c}, Tl.Clear{}, rs, i), why)
+          Logic.absurd(tlc.RG(Tl.Pending{c}, Tl.Clear{}, rs, i), why)
         case Tl.Restart{}:
-          LB.tlb.absurd_ft(tlc.RG(Tl.Pending{c}, Tl.Restart{}, rs, i), why)
+          Logic.absurd(tlc.RG(Tl.Pending{c}, Tl.Restart{}, rs, i), why)
     case Tl.Running{c}:
       match m:
         case Tl.Request{}:
           tlc.req(rs, i, k, row)
         case Tl.Clear{}:
-          LB.tlb.absurd_ft(tlc.RG(Tl.Running{c}, Tl.Clear{}, rs, i), why)
+          Logic.absurd(tlc.RG(Tl.Running{c}, Tl.Clear{}, rs, i), why)
         case Tl.Restart{}:
-          LB.tlb.absurd_ft(tlc.RG(Tl.Running{c}, Tl.Restart{}, rs, i), why)
+          Logic.absurd(tlc.RG(Tl.Running{c}, Tl.Restart{}, rs, i), why)
     case Tl.Waiting{c, p}:
       match m:
         case Tl.Request{}:
           tlc.req(rs, i, k, row)
         case Tl.Clear{}:
-          LB.tlb.absurd_ft(tlc.RG(Tl.Waiting{c, p}, Tl.Clear{}, rs, i), why)
+          Logic.absurd(tlc.RG(Tl.Waiting{c, p}, Tl.Clear{}, rs, i), why)
         case Tl.Restart{}:
-          LB.tlb.absurd_ft(tlc.RG(Tl.Waiting{c, p}, Tl.Restart{}, rs, i), why)
+          Logic.absurd(tlc.RG(Tl.Waiting{c, p}, Tl.Restart{}, rs, i), why)
     case Tl.Completing{o}:
       match o:
         case Tl.Outcome{r, h}:
           tlc.req_res(r, h, m, rs, i, k, row, why)
     case Tl.Terminal{o}:
-      LB.tlb.absurd_tf(tlc.RG(Tl.Terminal{o}, m, rs, i), live)
+      Logic.absurd_true(tlc.RG(Tl.Terminal{o}, m, rs, i), live)

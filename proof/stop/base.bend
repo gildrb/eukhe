@@ -5,6 +5,7 @@
 # (stb.sub_*), and the model's row test against Nat's order (stb.below).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/stop.bend as S
 import ../../bend/ffi_stop.bend as FS
 import ../../bend/wire.bend as Wr
@@ -19,16 +20,6 @@ import ../../bend/run/recovery.bend as RnRecovery
 # Logic
 # -----
 
-def stb.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def stb.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : stb.BD(_, A, Unit)
-  Unit{}
 
 def stb.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -42,7 +33,7 @@ def stb.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case True{}:
       h
     case False{}:
-      stb.absurd({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 # The verdicts and the walk
 # -------------------------
@@ -269,9 +260,9 @@ def stb.eq_not_below(+a: Nat, +b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) ->
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      stb.absurd({RnRecovery.below(0n, 1n+q) == False{} : Bool}, h)
+      Logic.absurd({RnRecovery.below(0n, 1n+q) == False{} : Bool}, h)
     case 1n+p 0n:
-      stb.absurd({RnRecovery.below(1n+p, 0n) == False{} : Bool}, h)
+      Logic.absurd({RnRecovery.below(1n+p, 0n) == False{} : Bool}, h)
     case 1n+p 1n+q:
       stb.eq_not_below(p, q, h)
 
@@ -304,21 +295,21 @@ def stb.think_left(s: Bool, u: Bool, l: Bool, -x: Nat, -same: Nat, -last: Nat, -
             case True{}:
               {==}
             case False{}:
-              stb.absurd({Stop.quits(RnRecovery.Dec.act(RnRecovery.rec.think(False{}, False{}, False{}, x, same, last, r))) == False{} : Bool}, h)
+              Logic.absurd({Stop.quits(RnRecovery.Dec.act(RnRecovery.rec.think(False{}, False{}, False{}, x, same, last, r))) == False{} : Bool}, h)
 
 # with every rung spent the run fails, the row as it was
 def stb.think_spent(s: Bool, u: Bool, l: Bool, -x: Nat, -same: Nat, -last: Nat, +r: RnRecovery.Rec, h: {Bool.or(s, Bool.or(u, l)) == False{} : Bool}) -> {RnRecovery.rec.think(s, u, l, x, same, last, r) == RnRecovery.Dec{RnRecovery.Quit{}, r} : RnRecovery.Dec}:
   match s:
     case True{}:
-      stb.absurd({RnRecovery.rec.think(True{}, u, l, x, same, last, r) == RnRecovery.Dec{RnRecovery.Quit{}, r} : RnRecovery.Dec}, Equal.sym(Bool, True{}, False{}, h))
+      Logic.absurd({RnRecovery.rec.think(True{}, u, l, x, same, last, r) == RnRecovery.Dec{RnRecovery.Quit{}, r} : RnRecovery.Dec}, Equal.sym(Bool, True{}, False{}, h))
     case False{}:
       match u:
         case True{}:
-          stb.absurd({RnRecovery.rec.think(False{}, True{}, l, x, same, last, r) == RnRecovery.Dec{RnRecovery.Quit{}, r} : RnRecovery.Dec}, Equal.sym(Bool, True{}, False{}, h))
+          Logic.absurd({RnRecovery.rec.think(False{}, True{}, l, x, same, last, r) == RnRecovery.Dec{RnRecovery.Quit{}, r} : RnRecovery.Dec}, Equal.sym(Bool, True{}, False{}, h))
         case False{}:
           match l:
             case True{}:
-              stb.absurd({RnRecovery.rec.think(False{}, False{}, True{}, x, same, last, r) == RnRecovery.Dec{RnRecovery.Quit{}, r} : RnRecovery.Dec}, Equal.sym(Bool, True{}, False{}, h))
+              Logic.absurd({RnRecovery.rec.think(False{}, False{}, True{}, x, same, last, r) == RnRecovery.Dec{RnRecovery.Quit{}, r} : RnRecovery.Dec}, Equal.sym(Bool, True{}, False{}, h))
             case False{}:
               {==}
 

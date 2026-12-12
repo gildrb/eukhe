@@ -3,6 +3,7 @@
 # octets, then no `.`)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
@@ -41,7 +42,7 @@ def pnn.dot(rest: List<&2, Ip.Sym>, h: {pnn.nodot(rest) == True{} : Bool}) -> {I
     case y <> t:
       match y:
         case Ip.Dot{}:
-          LIp.pip.absurd_ft({Ip.dot_oct(Ip.Dot{} <> t) == None{} : Maybe<&2, Ip.Cut>}, h)
+          Logic.absurd({Ip.dot_oct(Ip.Dot{} <> t) == None{} : Maybe<&2, Ip.Cut>}, h)
         case Ip.Dig{c}:
           {==}
         case Ip.Hx{c}:
@@ -120,7 +121,7 @@ def pnn.v4_at(+before: String, +X: String, +h: {Ip.quad(Ip.Sym.list(X)) == None{
 def pnn.nodot_y(y: Ip.Sym, -ys: List<&2, Ip.Sym>, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {pnn.nodot(y <> ys) == True{} : Bool}:
   match y:
     case Ip.Dot{}:
-      LIp.pip.absurd_ft({pnn.nodot(Ip.Dot{} <> ys) == True{} : Bool}, h)
+      Logic.absurd({pnn.nodot(Ip.Dot{} <> ys) == True{} : Bool}, h)
     case Ip.Dig{c}:
       {==}
     case Ip.Hx{c}:
@@ -151,17 +152,17 @@ def pnn.free_stop_k(k: S.CKind, +h: {S.k_free(k) == True{} : Bool}) -> {S.k_stop
     case S.KOth{}:
       {==}
     case S.KDec{}:
-      LIp.pip.absurd_ft({S.k_stop6(S.KDec{}) == True{} : Bool}, h)
+      Logic.absurd({S.k_stop6(S.KDec{}) == True{} : Bool}, h)
     case S.KHex{}:
-      LIp.pip.absurd_ft({S.k_stop6(S.KHex{}) == True{} : Bool}, h)
+      Logic.absurd({S.k_stop6(S.KHex{}) == True{} : Bool}, h)
     case S.KLet{}:
       {==}
     case S.KUnd{}:
       {==}
     case S.KCol{}:
-      LIp.pip.absurd_ft({S.k_stop6(S.KCol{}) == True{} : Bool}, h)
+      Logic.absurd({S.k_stop6(S.KCol{}) == True{} : Bool}, h)
     case S.KDot{}:
-      LIp.pip.absurd_ft({S.k_stop6(S.KDot{}) == True{} : Bool}, h)
+      Logic.absurd({S.k_stop6(S.KDot{}) == True{} : Bool}, h)
 
 def pnn.free_stop(t: String, +h: {S.free(S.first(t)) == True{} : Bool}) -> {S.stops6(t) == True{} : Bool}:
   match t:
@@ -206,7 +207,7 @@ def pnn.text6(a: Ip.Addr, +t: String, +sh: {S.shaped(a) == True{} : Bool}, +st: 
             case None{}:
               pnn.hex_quad(SNil{}, t, {==}, LRd.prd.stops6_4(t, st), pnn.stop_nodot(t, st))
             case Some{x}:
-              LIp.pip.absurd_ft({Ip.quad(Ip.Sym.list(S.text6(Ip.Full{Nil{}, Some{x}}, t))) == None{} : Maybe<&2, Ip.QCut>}, Equal.sym(Bool, True{}, False{}, hn))
+              Logic.absurd({Ip.quad(Ip.Sym.list(S.text6(Ip.Full{Nil{}, Some{x}}, t))) == None{} : Maybe<&2, Ip.QCut>}, Equal.sym(Bool, True{}, False{}, hn))
         case +g <> +rest:
           +hg = pnn.grp_hex(g, rest, LIp.pip.and_l(S.groups(g <> rest), S.mquad_ok(q), sh))
           pnn.join_quad(g, List.append(&2, String, rest, S.quad_items(q)), t, hg, LRd.prd.stops6_4(t, st), pnn.stop_nodot(t, st))

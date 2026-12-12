@@ -17,6 +17,7 @@
 # (ch.go).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/optchat/bits.bend as OBits
 import ../../../bend/optchat/node.bend as ONode
 import ../../../bend/optchat/info.bend as OInfo
@@ -51,10 +52,10 @@ def ch.isn(m: Maybe<&2, ONode.Node>) -> Bool:
       False{}
 
 def ch.none_some(-G: Type, -a: ONode.Node, h: {None{} == Some{a} : Maybe<&2, ONode.Node>}) -> G:
-  LA.cover.absurd(G, Equal.cong(Maybe<&2, ONode.Node>, Bool, q => ch.isn(q), Some{a}, None{}, Equal.sym(Maybe<&2, ONode.Node>, None{}, Some{a}, h)))
+  Logic.absurd(G, Equal.cong(Maybe<&2, ONode.Node>, Bool, q => ch.isn(q), Some{a}, None{}, Equal.sym(Maybe<&2, ONode.Node>, None{}, Some{a}, h)))
 
 def ch.some_none(-G: Type, -a: ONode.Node, h: {Some{a} == None{} : Maybe<&2, ONode.Node>}) -> G:
-  LA.cover.absurd(G, Equal.cong(Maybe<&2, ONode.Node>, Bool, q => ch.isn(q), Some{a}, None{}, h))
+  Logic.absurd(G, Equal.cong(Maybe<&2, ONode.Node>, Bool, q => ch.isn(q), Some{a}, None{}, h))
 
 def ch.snd(-A: Type, -B: Type, p: A & B) -> B:
   (a, b) = p
@@ -109,7 +110,7 @@ def ch.ne_at(b: Bool, +m: OFit.Age, +t: List<&2, Bool>, +a: ONode.Node, +x: ONod
       eb
     case True{}:
       +sx = Equal.trans(Bool, S.same(x, a), ONode.Node.eq(x, a), True{}, Equal.sym(Bool, ONode.Node.eq(x, a), S.same(x, a), LQ.oq.eq(x, a)), eb)
-      LA.cover.absurd({ONode.Node.eq(x, a) == False{} : Bool}, Equal.trans(Bool, False{}, S.more_due(m, t, a, x), True{}, Equal.sym(Bool, S.more_due(m, t, a, x), False{}, LD.du.md_same(m, t, a, x, sx)), h))
+      Logic.absurd({ONode.Node.eq(x, a) == False{} : Bool}, Equal.trans(Bool, False{}, S.more_due(m, t, a, x), True{}, Equal.sym(Bool, S.more_due(m, t, a, x), False{}, LD.du.md_same(m, t, a, x, sx)), h))
 
 def ch.ne(+m: OFit.Age, +t: List<&2, Bool>, +a: ONode.Node, +x: ONode.Node, h: {S.more_due(m, t, a, x) == True{} : Bool}) -> {ONode.Node.eq(x, a) == False{} : Bool}:
   ch.ne_at(ONode.Node.eq(x, a), m, t, a, x, {==}, h)
@@ -136,7 +137,7 @@ def ch.at_keep(hit: Bool, eh: {hit == False{} : Bool}, +m: OFit.Age, +t: List<&2
   -> S.At(m, t, info, a, x <> y <> more, OFit.merge.pick(hit, x, y, more, OFit.merge(info, y <> more, a))):
   match hit:
     case True{}:
-      LA.cover.absurd(S.At(m, t, info, a, x <> y <> more, ONode.Node.parent(x) <> more), Equal.sym(Bool, True{}, False{}, eh))
+      Logic.absurd(S.At(m, t, info, a, x <> y <> more, ONode.Node.parent(x) <> more), Equal.sym(Bool, True{}, False{}, eh))
     case False{}:
       Inr{({==}, (imp, at))}
 
@@ -146,7 +147,7 @@ def ch.at_hit(hit: Bool, eh: {hit == True{} : Bool}, +m: OFit.Age, +t: List<&2, 
   -> S.At(m, t, info, a, x <> y <> more, OFit.merge.pick(hit, x, y, more, OFit.merge(info, y <> more, a))):
   match hit:
     case False{}:
-      LA.cover.absurd(S.At(m, t, info, a, x <> y <> more, x <> OFit.merge(info, y <> more, a)), eh)
+      Logic.absurd(S.At(m, t, info, a, x <> y <> more, x <> OFit.merge(info, y <> more, a)), eh)
     case True{}:
       Inl{(xa, (mg, (LB.ob.parent(x), ({==}, nm))))}
 
@@ -354,7 +355,7 @@ def ch.stop0(+info: OInfo.Info, +budget: Nat, +ph: Nat, v: List<&2, ONode.Node>,
     case Nil{}:
       Inr{{==}}
     case x <> r:
-      LA.cover.absurd(S.Stop(info, budget, ph, x <> r), len)
+      Logic.absurd(S.Stop(info, budget, ph, x <> r), len)
 
 def ch.at_if(ov: Bool, +m: OFit.Age, +t: List<&2, Bool>, +budget: Nat, +ph: Nat, +info: OInfo.Info, +v: List<&2, ONode.Node>, +a: ONode.Node,
   eov: {OFit.over(ph, info, v, budget) == ov : Bool}, ec: {OFit.choose.if(ov, m, t, info, v) == Some{a} : Maybe<&2, ONode.Node>})

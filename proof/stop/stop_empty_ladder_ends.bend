@@ -5,6 +5,7 @@
 # and the failed run; a row of 3 + x is not below 3 (x is 0 or more).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../bend/run/decision.bend as RnDecision
@@ -22,7 +23,7 @@ def se.ladder(+rc: RnRecovery.RCfg, +k: RnRecovery.Rk, +row: Nat, +same: Nat, +l
     case RnRecovery.Loops{}:
       {==}
     case RnRecovery.Empties{}:
-      LR.str.absurd_t({StopRecover.empty_helps(4n, rc, RnRecovery.Rec{RnRecovery.Empties{}, row, same, last}) == [RnDecision.Redoes{1n}, RnDecision.Redoes{2n}, RnDecision.Redoes{3n}, RnDecision.Quits{}] : List<&2, RnDecision.Help>}, other)
+      Logic.absurd_true({StopRecover.empty_helps(4n, rc, RnRecovery.Rec{RnRecovery.Empties{}, row, same, last}) == [RnDecision.Redoes{1n}, RnDecision.Redoes{2n}, RnDecision.Redoes{3n}, RnDecision.Quits{}] : List<&2, RnDecision.Help>}, other)
 
 def se.past(+rc: RnRecovery.RCfg, +same: Nat, +last: Nat, +x: Nat) -> {RnRecovery.Dec.act(RnRecovery.Rec.step(rc, RnRecovery.Empty{}, RnRecovery.Rec{RnRecovery.Empties{}, 3n+x, same, last})) == RnRecovery.Quit{} : RnRecovery.Act}:
   match x:

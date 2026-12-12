@@ -3,6 +3,7 @@
 # error form either way (LA.ri.reply_ok); every other input shuts the
 # stepper with the malformed open.
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R
 import ../../bend/wire.bend as Wr
@@ -21,7 +22,7 @@ def orf.armed(b: Bool, +d: Nat) -> {LawsBase.wire_opens_err(RetryIdle.ri_reply(F
 def orf.fin(o: Fi.Open, err: {LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.open.end(True{}, o))) == True{} : Bool}) -> {Fi.open.end(True{}, o) == (Fi.Shut{}, Wr.err("retry_idle: malformed open")) : Fi.St & String}:
   match o:
     case Fi.Open{+nan, +neg, +whole, +frac, +dd}:
-      LA.ri.absurd({Fi.open.end(True{}, Fi.Open{nan, neg, whole, frac, dd}) == (Fi.Shut{}, Wr.err("retry_idle: malformed open")) : Fi.St & String}, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.open.armed(R.idle.arm(nan, neg, whole, frac), dd))), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.open.armed(R.idle.arm(nan, neg, whole, frac), dd))), False{}, orf.armed(R.idle.arm(nan, neg, whole, frac), dd)), err))
+      Logic.absurd({Fi.open.end(True{}, Fi.Open{nan, neg, whole, frac, dd}) == (Fi.Shut{}, Wr.err("retry_idle: malformed open")) : Fi.St & String}, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.open.armed(R.idle.arm(nan, neg, whole, frac), dd))), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.open.armed(R.idle.arm(nan, neg, whole, frac), dd))), False{}, orf.armed(R.idle.arm(nan, neg, whole, frac), dd)), err))
 
 def orf.got(d: Wr.Dec<Fi.Open>, err: {LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.open.go(d))) == True{} : Bool}) -> {Fi.open.go(d) == (Fi.Shut{}, Wr.err("retry_idle: malformed open")) : Fi.St & String}:
   match d:

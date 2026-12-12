@@ -10,6 +10,7 @@
 # the other (du.md_same).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/optchat/bits.bend as OBits
 import ../../../bend/optchat/node.bend as ONode
 import ../../../bend/optchat/fit.bend as OFit
@@ -98,7 +99,7 @@ def du.asym(a: Nat, b: Nat, e: {Nat.is_gt(a, b) == True{} : Bool}) -> {Nat.is_gt
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LA.cover.absurd({Nat.is_gt(1n+q, 0n) == False{} : Bool}, e)
+      Logic.absurd({Nat.is_gt(1n+q, 0n) == False{} : Bool}, e)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -111,17 +112,17 @@ def du.cgl(c: Cmp, e: {Cmp.is_gt(c) == False{} : Bool}) -> {Cmp.is_le(c) == True
     case EQ{}:
       {==}
     case GT{}:
-      LA.cover.absurd({False{} == True{} : Bool}, Equal.sym(Bool, True{}, False{}, e))
+      Logic.absurd({False{} == True{} : Bool}, Equal.sym(Bool, True{}, False{}, e))
 
 # x >= y > z gives x > z
 def du.le_gt(x: Nat, y: Nat, z: Nat, a: {Nat.is_le(y, x) == True{} : Bool}, b: {Nat.is_gt(y, z) == True{} : Bool}) -> {Nat.is_gt(x, z) == True{} : Bool}:
   match x y z:
     case _ 0n 0n:
-      LA.cover.absurd({Nat.is_gt(x, 0n) == True{} : Bool}, b)
+      Logic.absurd({Nat.is_gt(x, 0n) == True{} : Bool}, b)
     case _ 0n 1n+r:
-      LA.cover.absurd({Nat.is_gt(x, 1n+r) == True{} : Bool}, b)
+      Logic.absurd({Nat.is_gt(x, 1n+r) == True{} : Bool}, b)
     case 0n 1n+q _:
-      LA.cover.absurd({Nat.is_gt(0n, z) == True{} : Bool}, a)
+      Logic.absurd({Nat.is_gt(0n, z) == True{} : Bool}, a)
     case 1n+p 1n+q 0n:
       {==}
     case 1n+p 1n+q 1n+r:

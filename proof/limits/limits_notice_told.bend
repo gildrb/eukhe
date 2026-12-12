@@ -9,6 +9,7 @@
 # it (lnd.labels).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
 import ../../spec/budget/limits.bend as S
@@ -22,9 +23,9 @@ def lnd.eq(+a: String, +b: String, e: {S.same(a, b) == True{} : Bool}) -> {a == 
     case SNil{} SNil{}:
       {==}
     case SNil{} SCon{y, v}:
-      LB.lmb.absurd_ft({SNil{} == SCon{y, v} : String}, e)
+      Logic.absurd({SNil{} == SCon{y, v} : String}, e)
     case SCon{x, u} SNil{}:
-      LB.lmb.absurd_ft({SCon{x, u} == SNil{} : String}, e)
+      Logic.absurd({SCon{x, u} == SNil{} : String}, e)
     case SCon{Chr{+p}, +u} SCon{Chr{+q}, +v}:
       +h0 = e
       +ep = ALine.al.eq_sound(p, q, LB.lmb.and_l(U32.is_eq(p, q), S.same(u, v), h0))

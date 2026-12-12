@@ -3,6 +3,7 @@
 # PROOF: the floor is budget's lack; a dimension without a number asks 0 of 0 there, which fits (lfu.hit), and no other dimension's check names it (lfu.not).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
 import ../../laws/limits.bend as Limits
@@ -16,7 +17,7 @@ def lfu.hit(-d: B.Dim, b: Bool, -rest: Maybe<&2, B.Dim>, hb: {b == True{} : Bool
     case True{}:
       k
     case False{}:
-      LB.lmb.absurd_ft({S.names(d, B.lack.at(False{}, d, rest)) == False{} : Bool}, hb)
+      Logic.absurd({S.names(d, B.lack.at(False{}, d, rest)) == False{} : Bool}, hb)
 
 # another dimension's check never names d
 def lfu.not(-d: B.Dim, b: Bool, -e: B.Dim, -rest: Maybe<&2, B.Dim>, ne: {S.dim_is(d, e) == False{} : Bool}, k: {S.names(d, rest) == False{} : Bool}) -> {S.names(d, B.lack.at(b, e, rest)) == False{} : Bool}:
@@ -60,7 +61,7 @@ def lfu.at(d: B.Dim, +c1: Nat, +c2: Nat, +c3: Nat, +c4: Nat, +cm: Nat, +k1: Nat,
         case L.Unlimited{}:
           lfu.cost(B.need(B.Work{}, B.Ask{B.zero(), 0n}, L.bounded(L.Lims{L.Unlimited{}, v2, v3, v4, v5}, B.Ask{B.Amt{k1, k2, k3, k4}, km}), L.bounded(L.Lims{L.Unlimited{}, v2, v3, v4, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm})), L.caps(L.Lims{L.Unlimited{}, v2, v3, v4, v5}), 0n, L.cap(L.Lims.ms(L.Lims{L.Unlimited{}, v2, v3, v4, v5})), {==})
         case L.At{x}:
-          LB.lmb.absurd_tf({S.names(B.Cost{}, L.floor(L.Lims{L.At{x}, v2, v3, v4, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
+          Logic.absurd_true({S.names(B.Cost{}, L.floor(L.Lims{L.At{x}, v2, v3, v4, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
     case B.Tok{}:
       match v2:
         case L.Unset{}:
@@ -68,7 +69,7 @@ def lfu.at(d: B.Dim, +c1: Nat, +c2: Nat, +c3: Nat, +c4: Nat, +cm: Nat, +k1: Nat,
         case L.Unlimited{}:
           lfu.tok(B.need(B.Work{}, B.Ask{B.zero(), 0n}, L.bounded(L.Lims{v1, L.Unlimited{}, v3, v4, v5}, B.Ask{B.Amt{k1, k2, k3, k4}, km}), L.bounded(L.Lims{v1, L.Unlimited{}, v3, v4, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm})), L.caps(L.Lims{v1, L.Unlimited{}, v3, v4, v5}), 0n, L.cap(L.Lims.ms(L.Lims{v1, L.Unlimited{}, v3, v4, v5})), {==})
         case L.At{x}:
-          LB.lmb.absurd_tf({S.names(B.Tok{}, L.floor(L.Lims{v1, L.At{x}, v3, v4, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
+          Logic.absurd_true({S.names(B.Tok{}, L.floor(L.Lims{v1, L.At{x}, v3, v4, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
     case B.Time{}:
       match v3:
         case L.Unset{}:
@@ -76,7 +77,7 @@ def lfu.at(d: B.Dim, +c1: Nat, +c2: Nat, +c3: Nat, +c4: Nat, +cm: Nat, +k1: Nat,
         case L.Unlimited{}:
           lfu.time(B.need(B.Work{}, B.Ask{B.zero(), 0n}, L.bounded(L.Lims{v1, v2, L.Unlimited{}, v4, v5}, B.Ask{B.Amt{k1, k2, k3, k4}, km}), L.bounded(L.Lims{v1, v2, L.Unlimited{}, v4, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm})), L.caps(L.Lims{v1, v2, L.Unlimited{}, v4, v5}), 0n, L.cap(L.Lims.ms(L.Lims{v1, v2, L.Unlimited{}, v4, v5})), {==})
         case L.At{x}:
-          LB.lmb.absurd_tf({S.names(B.Time{}, L.floor(L.Lims{v1, v2, L.At{x}, v4, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
+          Logic.absurd_true({S.names(B.Time{}, L.floor(L.Lims{v1, v2, L.At{x}, v4, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
     case B.Calls{}:
       match v4:
         case L.Unset{}:
@@ -84,7 +85,7 @@ def lfu.at(d: B.Dim, +c1: Nat, +c2: Nat, +c3: Nat, +c4: Nat, +cm: Nat, +k1: Nat,
         case L.Unlimited{}:
           lfu.calls(B.need(B.Work{}, B.Ask{B.zero(), 0n}, L.bounded(L.Lims{v1, v2, v3, L.Unlimited{}, v5}, B.Ask{B.Amt{k1, k2, k3, k4}, km}), L.bounded(L.Lims{v1, v2, v3, L.Unlimited{}, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm})), L.caps(L.Lims{v1, v2, v3, L.Unlimited{}, v5}), 0n, L.cap(L.Lims.ms(L.Lims{v1, v2, v3, L.Unlimited{}, v5})), {==})
         case L.At{x}:
-          LB.lmb.absurd_tf({S.names(B.Calls{}, L.floor(L.Lims{v1, v2, v3, L.At{x}, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
+          Logic.absurd_true({S.names(B.Calls{}, L.floor(L.Lims{v1, v2, v3, L.At{x}, v5}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
     case B.Reqs{}:
       match v5:
         case L.Unset{}:
@@ -92,7 +93,7 @@ def lfu.at(d: B.Dim, +c1: Nat, +c2: Nat, +c3: Nat, +c4: Nat, +cm: Nat, +k1: Nat,
         case L.Unlimited{}:
           lfu.reqs(B.need(B.Work{}, B.Ask{B.zero(), 0n}, L.bounded(L.Lims{v1, v2, v3, v4, L.Unlimited{}}, B.Ask{B.Amt{k1, k2, k3, k4}, km}), L.bounded(L.Lims{v1, v2, v3, v4, L.Unlimited{}}, B.Ask{B.Amt{c1, c2, c3, c4}, cm})), L.caps(L.Lims{v1, v2, v3, v4, L.Unlimited{}}), 0n, L.cap(L.Lims.ms(L.Lims{v1, v2, v3, v4, L.Unlimited{}})), {==})
         case L.At{x}:
-          LB.lmb.absurd_tf({S.names(B.Reqs{}, L.floor(L.Lims{v1, v2, v3, v4, L.At{x}}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
+          Logic.absurd_true({S.names(B.Reqs{}, L.floor(L.Lims{v1, v2, v3, v4, L.At{x}}, B.Ask{B.Amt{c1, c2, c3, c4}, cm}, B.Ask{B.Amt{k1, k2, k3, k4}, km})) == False{} : Bool}, h)
 
 def Limits.limits_floor_unbounded(l, c, keep, d, h):
   match l c keep:

@@ -4,6 +4,7 @@
 # checks kept; the verifier contradicts the premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St
 import ../../bend/headless_task.bend as Ht
@@ -19,4 +20,4 @@ def Strength.strength_record_needs_verifier(who, i, m, gs, no):
     case V.Worker{}:
       {==}
     case V.Verifier{}:
-      LS.sg.absurd_t({St.record(V.Verifier{}, i, m, gs) == (False{}, gs) : Bool & List<&2, St.Gauge>}, no)
+      Logic.absurd_true({St.record(V.Verifier{}, i, m, gs) == (False{}, gs) : Bool & List<&2, St.Gauge>}, no)

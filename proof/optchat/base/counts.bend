@@ -8,6 +8,7 @@
 # n one copy when it had none (cs.add).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/optchat/bits.bend as OBits
 import ../../../bend/optchat/node.bend as ONode
 import ../../../spec/memory/optchat.bend as S
@@ -19,7 +20,7 @@ import ./queries.bend as LQ
 # -----
 
 def cs.ne(-G: Type, -x: Bool, e1: {x == True{} : Bool}, e2: {x == False{} : Bool}) -> G:
-  LA.cover.absurd(G, Equal.trans(Bool, False{}, x, True{}, Equal.sym(Bool, x, False{}, e2), e1))
+  Logic.absurd(G, Equal.trans(Bool, False{}, x, True{}, Equal.sym(Bool, x, False{}, e2), e1))
 
 def cs.zero0(b: Bool) -> {S.zero_if(b, 0n) == 0n : Nat}:
   match b:
@@ -81,9 +82,9 @@ def cs.bit_eq(x: Bool, y: Bool, e: {S.bit_same(x, y) == True{} : Bool}) -> {x ==
     case True{} True{}:
       {==}
     case True{} False{}:
-      LA.cover.absurd({True{} == False{} : Bool}, e)
+      Logic.absurd({True{} == False{} : Bool}, e)
     case False{} True{}:
-      LA.cover.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
     case False{} False{}:
       {==}
 
@@ -92,9 +93,9 @@ def cs.bits_eq(a: List<&2, Bool>, b: List<&2, Bool>, +e: {S.bits_same(a, b) == T
     case Nil{} Nil{}:
       {==}
     case Nil{} y <> ys:
-      LA.cover.absurd({Nil{} == y <> ys : List<&2, Bool>}, e)
+      Logic.absurd({Nil{} == y <> ys : List<&2, Bool>}, e)
     case x <> xs Nil{}:
-      LA.cover.absurd({x <> xs == Nil{} : List<&2, Bool>}, e)
+      Logic.absurd({x <> xs == Nil{} : List<&2, Bool>}, e)
     case +x <> +xs +y <> +ys:
       +hx = cs.bit_eq(x, y, LA.cover.and_l(S.bit_same(x, y), S.bits_same(xs, ys), e))
       +hxs = cs.bits_eq(xs, ys, LA.cover.and_r(S.bit_same(x, y), S.bits_same(xs, ys), e))

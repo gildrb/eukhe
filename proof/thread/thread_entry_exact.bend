@@ -9,6 +9,7 @@
 # whole with nothing left: that input is the spelled request (tex.top).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_thread.bend as FTh
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -53,9 +54,9 @@ def tex.top(-s: String, d: Wr.Dec<FTh.Req>, rp: tex.RP(s, d), ok: {LawsBase.wire
         case SNil{}:
           (q, rp)
         case SCon{x, y}:
-          LA.thb.absurd_tf(Sigma<&1, &1, FTh.Req, r2 => {s == Thread.sp_w_req(r2, "") : String} & {Thread.sp_fit_req(r2) == True{} : Bool}>, ok)
+          Logic.absurd_true(Sigma<&1, &1, FTh.Req, r2 => {s == Thread.sp_w_req(r2, "") : String} & {Thread.sp_fit_req(r2) == True{} : Bool}>, ok)
     case Wr.Bad{}:
-      LA.thb.absurd_tf(Sigma<&1, &1, FTh.Req, r2 => {s == Thread.sp_w_req(r2, "") : String} & {Thread.sp_fit_req(r2) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, FTh.Req, r2 => {s == Thread.sp_w_req(r2, "") : String} & {Thread.sp_fit_req(r2) == True{} : Bool}>, ok)
 
 def Thread.thread_entry_exact(s, ok):
   tex.top(s, FTh.get_req(s), tex.got(s, Wr.get_list(~Nat, ~Wr.get_nat, s), {==}), ok)

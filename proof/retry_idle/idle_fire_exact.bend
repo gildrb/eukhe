@@ -7,6 +7,7 @@
 # calls right (LA.ri.fire_ok).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R
 import ../../bend/wire.bend as Wr
@@ -24,7 +25,7 @@ def fe.opened(+d: Nat, fits: {LawsBase.wire_fits(d) == True{} : Bool}, positive:
 def fe.slept(w: R.Wake, +d: Nat, +l: Nat, +h: Nat, q: {Bool.not(String.eq(RetryIdle.ri_reply(Fi.reply(R.idle.fired(d, l, h, w))), "1,0,")) == True{} : Bool}) -> {Fi.Live{R.IdleSt{d, l, h, False{}}} == RetryIdle.ri_state(Fi.reply(R.idle.fired(d, l, h, w))) : Fi.St}:
   match w:
     case R.WakeStall{}:
-      LA.ri.absurd({Fi.Live{R.IdleSt{d, l, h, False{}}} == RetryIdle.ri_state(Fi.reply(R.idle.fired(d, l, h, R.WakeStall{}))) : Fi.St}, q)
+      Logic.absurd({Fi.Live{R.IdleSt{d, l, h, False{}}} == RetryIdle.ri_state(Fi.reply(R.idle.fired(d, l, h, R.WakeStall{}))) : Fi.St}, q)
     case R.WakeSleep{us}:
       {==}
 

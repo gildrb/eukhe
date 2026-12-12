@@ -5,6 +5,7 @@
 # before pre).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/glob/items.bend as GItems
 import ../../bend/glob/match.bend as GMatch
 import ../../laws/glob.bend as Glob
@@ -32,7 +33,7 @@ def cie.step(+a: U32, +b: U32, +t: List<&2, GItems.BR>, +x: U32, q: Bool, eq: {B
 def cie.go(rs: List<&2, GItems.BR>, +x: U32, h: {GMatch.in_rs(rs, x) == True{} : Bool}) -> cie.Ex(rs, x):
   match rs:
     case Nil{}:
-      GL.gl.ft(cie.Ex(Nil{}, x), h)
+      Logic.absurd(cie.Ex(Nil{}, x), h)
     case r <> +t:
       match r:
         case GItems.BR{+a, +b}:

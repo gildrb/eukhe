@@ -3,6 +3,7 @@
 # char), the char before a position, and the logic the IP proofs use
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
@@ -10,31 +11,20 @@ import ../../../spec/harness/privacy.bend as S
 # Logic
 # -----
 
-def pip.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# a premise False == True proves anything
-def pip.absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : pip.IfF(_, G)
-  Unit{}
 
 def pip.and_l(a: Bool, -b: Bool, +h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      pip.absurd_ft({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 def pip.and_r(a: Bool, -b: Bool, +h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      pip.absurd_ft({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def pip.and_false(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
   match a:
@@ -253,9 +243,9 @@ def pip.word_not_free(k: S.CKind, h: {S.k_word(k) == True{} : Bool}) -> {S.k_fre
     case S.KDot{}:
       {==}
     case S.KDash{}:
-      pip.absurd_ft({S.k_free(S.KDash{}) == False{} : Bool}, h)
+      Logic.absurd({S.k_free(S.KDash{}) == False{} : Bool}, h)
     case S.KOth{}:
-      pip.absurd_ft({S.k_free(S.KOth{}) == False{} : Bool}, h)
+      Logic.absurd({S.k_free(S.KOth{}) == False{} : Bool}, h)
 
 def pip.word_not_edge4(k: S.CKind, h: {S.k_word(k) == True{} : Bool}) -> {S.k_edge4(k) == False{} : Bool}:
   match k:
@@ -268,13 +258,13 @@ def pip.word_not_edge4(k: S.CKind, h: {S.k_word(k) == True{} : Bool}) -> {S.k_ed
     case S.KUnd{}:
       {==}
     case S.KCol{}:
-      pip.absurd_ft({S.k_edge4(S.KCol{}) == False{} : Bool}, h)
+      Logic.absurd({S.k_edge4(S.KCol{}) == False{} : Bool}, h)
     case S.KDot{}:
       {==}
     case S.KDash{}:
-      pip.absurd_ft({S.k_edge4(S.KDash{}) == False{} : Bool}, h)
+      Logic.absurd({S.k_edge4(S.KDash{}) == False{} : Bool}, h)
     case S.KOth{}:
-      pip.absurd_ft({S.k_edge4(S.KOth{}) == False{} : Bool}, h)
+      Logic.absurd({S.k_edge4(S.KOth{}) == False{} : Bool}, h)
 
 # The line before a position
 # --------------------------

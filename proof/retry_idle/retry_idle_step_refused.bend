@@ -3,6 +3,7 @@
 # (LA.ri.reply_ok); every other input keeps the state and answers the
 # malformed event.
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R
 import ../../bend/wire.bend as Wr
@@ -15,7 +16,7 @@ def sf.got(+s: R.IdleSt, d: Wr.Dec<R.IdleEv>, err: {LawsBase.wire_opens_err(Retr
     case Wr.Got{+e, r}:
       match r:
         case SNil{}:
-          LA.ri.absurd({Fi.step.ev(s, Wr.Got{e, SNil{}}) == (Fi.Live{s}, Wr.err("retry_idle: malformed event")) : Fi.St & String}, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.reply(R.idle.step(s, e)))), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.reply(R.idle.step(s, e)))), False{}, LA.ri.reply_ok(R.idle.step(s, e))), err))
+          Logic.absurd({Fi.step.ev(s, Wr.Got{e, SNil{}}) == (Fi.Live{s}, Wr.err("retry_idle: malformed event")) : Fi.St & String}, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.reply(R.idle.step(s, e)))), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.reply(R.idle.step(s, e)))), False{}, LA.ri.reply_ok(R.idle.step(s, e))), err))
         case SCon{h, t}:
           {==}
     case Wr.Bad{}:

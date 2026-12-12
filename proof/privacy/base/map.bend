@@ -6,6 +6,7 @@
 # (copied from proof/arg_repair/base.bend, prefix pmp.)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/token.bend as Tk
 import ../../../spec/harness/privacy.bend as S
 import ../../../spec/harness/privacy_map.bend as Sm
@@ -14,16 +15,6 @@ import ../../../laws/privacy/token.bend as PrivacyToken
 # Logic
 # -----
 
-def pmp.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def pmp.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : pmp.BD(_, A, Unit)
-  Unit{}
 
 def pmp.fst(-A: Type, -B: Type, p: A & B) -> A:
   (a, b) = p
@@ -34,23 +25,23 @@ def pmp.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a ==
     case True{}:
       {==}
     case False{}:
-      pmp.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def pmp.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      pmp.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 # String.eq is equality
 # ---------------------
 
 def pmp.lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
-  pmp.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
+  Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
 
 def pmp.gt_eq(-G: Type, e: {GT{} == EQ{} : Cmp}) -> G:
-  pmp.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
+  Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
 
 def pmp.cmp_eq_fin(-p: Nat, -at: Word(p), -bt: Word(p), t: Cmp, +ab: Bool, +bb: Bool,
   et: {Word.cmp(p, at, bt) == t : Cmp},
@@ -101,35 +92,35 @@ def pmp.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(
     case SNil{} SNil{}:
       match c:
         case LT{}:
-          pmp.absurd({SNil{} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
         case EQ{}:
           ({==}, {==})
         case GT{}:
-          pmp.absurd({SNil{} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
     case SNil{} SCon{h, t}:
       match c:
         case LT{}:
-          pmp.absurd({SNil{} == SCon{h, t} : String} & {LT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SCon{h, t} : String} & {LT{} == EQ{} : Cmp}, e)
         case EQ{}:
-          pmp.absurd({SNil{} == SCon{h, t} : String} & {EQ{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SCon{h, t} : String} & {EQ{} == EQ{} : Cmp}, e)
         case GT{}:
-          pmp.absurd({SNil{} == SCon{h, t} : String} & {GT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SNil{} == SCon{h, t} : String} & {GT{} == EQ{} : Cmp}, e)
     case SCon{h, t} SNil{}:
       match c:
         case LT{}:
-          pmp.absurd({SCon{h, t} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{h, t} == SNil{} : String} & {LT{} == EQ{} : Cmp}, e)
         case EQ{}:
-          pmp.absurd({SCon{h, t} == SNil{} : String} & {EQ{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{h, t} == SNil{} : String} & {EQ{} == EQ{} : Cmp}, e)
         case GT{}:
-          pmp.absurd({SCon{h, t} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{h, t} == SNil{} : String} & {GT{} == EQ{} : Cmp}, e)
     case SCon{Chr{+x}, +t1} SCon{Chr{+y}, +t2}:
       match c:
         case LT{}:
-          pmp.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {LT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {LT{} == EQ{} : Cmp}, e)
         case EQ{}:
           pmp.str_cons(x, y, t1, t2, pmp.str_sound(t1, t2, U32.cmp(x, y), e))
         case GT{}:
-          pmp.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
+          Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
 
 def pmp.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
   pmp.fst({a == b : String}, {EQ{} == EQ{} : Cmp}, pmp.str_sound(a, b, EQ{}, e))
@@ -206,129 +197,129 @@ def pmp.class_eq(c: Tk.Class, d: Tk.Class, h: {Sm.same_class(c, d) == True{} : B
     case Tk.Person{} Tk.Person{}:
       {==}
     case Tk.Person{} Tk.Email{}:
-      pmp.absurd({Tk.Person{} == Tk.Email{} : Tk.Class}, h)
+      Logic.absurd({Tk.Person{} == Tk.Email{} : Tk.Class}, h)
     case Tk.Person{} Tk.Phone{}:
-      pmp.absurd({Tk.Person{} == Tk.Phone{} : Tk.Class}, h)
+      Logic.absurd({Tk.Person{} == Tk.Phone{} : Tk.Class}, h)
     case Tk.Person{} Tk.Ip{}:
-      pmp.absurd({Tk.Person{} == Tk.Ip{} : Tk.Class}, h)
+      Logic.absurd({Tk.Person{} == Tk.Ip{} : Tk.Class}, h)
     case Tk.Person{} Tk.Id{}:
-      pmp.absurd({Tk.Person{} == Tk.Id{} : Tk.Class}, h)
+      Logic.absurd({Tk.Person{} == Tk.Id{} : Tk.Class}, h)
     case Tk.Person{} Tk.ApiKey{}:
-      pmp.absurd({Tk.Person{} == Tk.ApiKey{} : Tk.Class}, h)
+      Logic.absurd({Tk.Person{} == Tk.ApiKey{} : Tk.Class}, h)
     case Tk.Person{} Tk.Card{}:
-      pmp.absurd({Tk.Person{} == Tk.Card{} : Tk.Class}, h)
+      Logic.absurd({Tk.Person{} == Tk.Card{} : Tk.Class}, h)
     case Tk.Person{} Tk.Iban{}:
-      pmp.absurd({Tk.Person{} == Tk.Iban{} : Tk.Class}, h)
+      Logic.absurd({Tk.Person{} == Tk.Iban{} : Tk.Class}, h)
     case Tk.Email{} Tk.Person{}:
-      pmp.absurd({Tk.Email{} == Tk.Person{} : Tk.Class}, h)
+      Logic.absurd({Tk.Email{} == Tk.Person{} : Tk.Class}, h)
     case Tk.Email{} Tk.Email{}:
       {==}
     case Tk.Email{} Tk.Phone{}:
-      pmp.absurd({Tk.Email{} == Tk.Phone{} : Tk.Class}, h)
+      Logic.absurd({Tk.Email{} == Tk.Phone{} : Tk.Class}, h)
     case Tk.Email{} Tk.Ip{}:
-      pmp.absurd({Tk.Email{} == Tk.Ip{} : Tk.Class}, h)
+      Logic.absurd({Tk.Email{} == Tk.Ip{} : Tk.Class}, h)
     case Tk.Email{} Tk.Id{}:
-      pmp.absurd({Tk.Email{} == Tk.Id{} : Tk.Class}, h)
+      Logic.absurd({Tk.Email{} == Tk.Id{} : Tk.Class}, h)
     case Tk.Email{} Tk.ApiKey{}:
-      pmp.absurd({Tk.Email{} == Tk.ApiKey{} : Tk.Class}, h)
+      Logic.absurd({Tk.Email{} == Tk.ApiKey{} : Tk.Class}, h)
     case Tk.Email{} Tk.Card{}:
-      pmp.absurd({Tk.Email{} == Tk.Card{} : Tk.Class}, h)
+      Logic.absurd({Tk.Email{} == Tk.Card{} : Tk.Class}, h)
     case Tk.Email{} Tk.Iban{}:
-      pmp.absurd({Tk.Email{} == Tk.Iban{} : Tk.Class}, h)
+      Logic.absurd({Tk.Email{} == Tk.Iban{} : Tk.Class}, h)
     case Tk.Phone{} Tk.Person{}:
-      pmp.absurd({Tk.Phone{} == Tk.Person{} : Tk.Class}, h)
+      Logic.absurd({Tk.Phone{} == Tk.Person{} : Tk.Class}, h)
     case Tk.Phone{} Tk.Email{}:
-      pmp.absurd({Tk.Phone{} == Tk.Email{} : Tk.Class}, h)
+      Logic.absurd({Tk.Phone{} == Tk.Email{} : Tk.Class}, h)
     case Tk.Phone{} Tk.Phone{}:
       {==}
     case Tk.Phone{} Tk.Ip{}:
-      pmp.absurd({Tk.Phone{} == Tk.Ip{} : Tk.Class}, h)
+      Logic.absurd({Tk.Phone{} == Tk.Ip{} : Tk.Class}, h)
     case Tk.Phone{} Tk.Id{}:
-      pmp.absurd({Tk.Phone{} == Tk.Id{} : Tk.Class}, h)
+      Logic.absurd({Tk.Phone{} == Tk.Id{} : Tk.Class}, h)
     case Tk.Phone{} Tk.ApiKey{}:
-      pmp.absurd({Tk.Phone{} == Tk.ApiKey{} : Tk.Class}, h)
+      Logic.absurd({Tk.Phone{} == Tk.ApiKey{} : Tk.Class}, h)
     case Tk.Phone{} Tk.Card{}:
-      pmp.absurd({Tk.Phone{} == Tk.Card{} : Tk.Class}, h)
+      Logic.absurd({Tk.Phone{} == Tk.Card{} : Tk.Class}, h)
     case Tk.Phone{} Tk.Iban{}:
-      pmp.absurd({Tk.Phone{} == Tk.Iban{} : Tk.Class}, h)
+      Logic.absurd({Tk.Phone{} == Tk.Iban{} : Tk.Class}, h)
     case Tk.Ip{} Tk.Person{}:
-      pmp.absurd({Tk.Ip{} == Tk.Person{} : Tk.Class}, h)
+      Logic.absurd({Tk.Ip{} == Tk.Person{} : Tk.Class}, h)
     case Tk.Ip{} Tk.Email{}:
-      pmp.absurd({Tk.Ip{} == Tk.Email{} : Tk.Class}, h)
+      Logic.absurd({Tk.Ip{} == Tk.Email{} : Tk.Class}, h)
     case Tk.Ip{} Tk.Phone{}:
-      pmp.absurd({Tk.Ip{} == Tk.Phone{} : Tk.Class}, h)
+      Logic.absurd({Tk.Ip{} == Tk.Phone{} : Tk.Class}, h)
     case Tk.Ip{} Tk.Ip{}:
       {==}
     case Tk.Ip{} Tk.Id{}:
-      pmp.absurd({Tk.Ip{} == Tk.Id{} : Tk.Class}, h)
+      Logic.absurd({Tk.Ip{} == Tk.Id{} : Tk.Class}, h)
     case Tk.Ip{} Tk.ApiKey{}:
-      pmp.absurd({Tk.Ip{} == Tk.ApiKey{} : Tk.Class}, h)
+      Logic.absurd({Tk.Ip{} == Tk.ApiKey{} : Tk.Class}, h)
     case Tk.Ip{} Tk.Card{}:
-      pmp.absurd({Tk.Ip{} == Tk.Card{} : Tk.Class}, h)
+      Logic.absurd({Tk.Ip{} == Tk.Card{} : Tk.Class}, h)
     case Tk.Ip{} Tk.Iban{}:
-      pmp.absurd({Tk.Ip{} == Tk.Iban{} : Tk.Class}, h)
+      Logic.absurd({Tk.Ip{} == Tk.Iban{} : Tk.Class}, h)
     case Tk.Id{} Tk.Person{}:
-      pmp.absurd({Tk.Id{} == Tk.Person{} : Tk.Class}, h)
+      Logic.absurd({Tk.Id{} == Tk.Person{} : Tk.Class}, h)
     case Tk.Id{} Tk.Email{}:
-      pmp.absurd({Tk.Id{} == Tk.Email{} : Tk.Class}, h)
+      Logic.absurd({Tk.Id{} == Tk.Email{} : Tk.Class}, h)
     case Tk.Id{} Tk.Phone{}:
-      pmp.absurd({Tk.Id{} == Tk.Phone{} : Tk.Class}, h)
+      Logic.absurd({Tk.Id{} == Tk.Phone{} : Tk.Class}, h)
     case Tk.Id{} Tk.Ip{}:
-      pmp.absurd({Tk.Id{} == Tk.Ip{} : Tk.Class}, h)
+      Logic.absurd({Tk.Id{} == Tk.Ip{} : Tk.Class}, h)
     case Tk.Id{} Tk.Id{}:
       {==}
     case Tk.Id{} Tk.ApiKey{}:
-      pmp.absurd({Tk.Id{} == Tk.ApiKey{} : Tk.Class}, h)
+      Logic.absurd({Tk.Id{} == Tk.ApiKey{} : Tk.Class}, h)
     case Tk.Id{} Tk.Card{}:
-      pmp.absurd({Tk.Id{} == Tk.Card{} : Tk.Class}, h)
+      Logic.absurd({Tk.Id{} == Tk.Card{} : Tk.Class}, h)
     case Tk.Id{} Tk.Iban{}:
-      pmp.absurd({Tk.Id{} == Tk.Iban{} : Tk.Class}, h)
+      Logic.absurd({Tk.Id{} == Tk.Iban{} : Tk.Class}, h)
     case Tk.ApiKey{} Tk.Person{}:
-      pmp.absurd({Tk.ApiKey{} == Tk.Person{} : Tk.Class}, h)
+      Logic.absurd({Tk.ApiKey{} == Tk.Person{} : Tk.Class}, h)
     case Tk.ApiKey{} Tk.Email{}:
-      pmp.absurd({Tk.ApiKey{} == Tk.Email{} : Tk.Class}, h)
+      Logic.absurd({Tk.ApiKey{} == Tk.Email{} : Tk.Class}, h)
     case Tk.ApiKey{} Tk.Phone{}:
-      pmp.absurd({Tk.ApiKey{} == Tk.Phone{} : Tk.Class}, h)
+      Logic.absurd({Tk.ApiKey{} == Tk.Phone{} : Tk.Class}, h)
     case Tk.ApiKey{} Tk.Ip{}:
-      pmp.absurd({Tk.ApiKey{} == Tk.Ip{} : Tk.Class}, h)
+      Logic.absurd({Tk.ApiKey{} == Tk.Ip{} : Tk.Class}, h)
     case Tk.ApiKey{} Tk.Id{}:
-      pmp.absurd({Tk.ApiKey{} == Tk.Id{} : Tk.Class}, h)
+      Logic.absurd({Tk.ApiKey{} == Tk.Id{} : Tk.Class}, h)
     case Tk.ApiKey{} Tk.ApiKey{}:
       {==}
     case Tk.ApiKey{} Tk.Card{}:
-      pmp.absurd({Tk.ApiKey{} == Tk.Card{} : Tk.Class}, h)
+      Logic.absurd({Tk.ApiKey{} == Tk.Card{} : Tk.Class}, h)
     case Tk.ApiKey{} Tk.Iban{}:
-      pmp.absurd({Tk.ApiKey{} == Tk.Iban{} : Tk.Class}, h)
+      Logic.absurd({Tk.ApiKey{} == Tk.Iban{} : Tk.Class}, h)
     case Tk.Card{} Tk.Person{}:
-      pmp.absurd({Tk.Card{} == Tk.Person{} : Tk.Class}, h)
+      Logic.absurd({Tk.Card{} == Tk.Person{} : Tk.Class}, h)
     case Tk.Card{} Tk.Email{}:
-      pmp.absurd({Tk.Card{} == Tk.Email{} : Tk.Class}, h)
+      Logic.absurd({Tk.Card{} == Tk.Email{} : Tk.Class}, h)
     case Tk.Card{} Tk.Phone{}:
-      pmp.absurd({Tk.Card{} == Tk.Phone{} : Tk.Class}, h)
+      Logic.absurd({Tk.Card{} == Tk.Phone{} : Tk.Class}, h)
     case Tk.Card{} Tk.Ip{}:
-      pmp.absurd({Tk.Card{} == Tk.Ip{} : Tk.Class}, h)
+      Logic.absurd({Tk.Card{} == Tk.Ip{} : Tk.Class}, h)
     case Tk.Card{} Tk.Id{}:
-      pmp.absurd({Tk.Card{} == Tk.Id{} : Tk.Class}, h)
+      Logic.absurd({Tk.Card{} == Tk.Id{} : Tk.Class}, h)
     case Tk.Card{} Tk.ApiKey{}:
-      pmp.absurd({Tk.Card{} == Tk.ApiKey{} : Tk.Class}, h)
+      Logic.absurd({Tk.Card{} == Tk.ApiKey{} : Tk.Class}, h)
     case Tk.Card{} Tk.Card{}:
       {==}
     case Tk.Card{} Tk.Iban{}:
-      pmp.absurd({Tk.Card{} == Tk.Iban{} : Tk.Class}, h)
+      Logic.absurd({Tk.Card{} == Tk.Iban{} : Tk.Class}, h)
     case Tk.Iban{} Tk.Person{}:
-      pmp.absurd({Tk.Iban{} == Tk.Person{} : Tk.Class}, h)
+      Logic.absurd({Tk.Iban{} == Tk.Person{} : Tk.Class}, h)
     case Tk.Iban{} Tk.Email{}:
-      pmp.absurd({Tk.Iban{} == Tk.Email{} : Tk.Class}, h)
+      Logic.absurd({Tk.Iban{} == Tk.Email{} : Tk.Class}, h)
     case Tk.Iban{} Tk.Phone{}:
-      pmp.absurd({Tk.Iban{} == Tk.Phone{} : Tk.Class}, h)
+      Logic.absurd({Tk.Iban{} == Tk.Phone{} : Tk.Class}, h)
     case Tk.Iban{} Tk.Ip{}:
-      pmp.absurd({Tk.Iban{} == Tk.Ip{} : Tk.Class}, h)
+      Logic.absurd({Tk.Iban{} == Tk.Ip{} : Tk.Class}, h)
     case Tk.Iban{} Tk.Id{}:
-      pmp.absurd({Tk.Iban{} == Tk.Id{} : Tk.Class}, h)
+      Logic.absurd({Tk.Iban{} == Tk.Id{} : Tk.Class}, h)
     case Tk.Iban{} Tk.ApiKey{}:
-      pmp.absurd({Tk.Iban{} == Tk.ApiKey{} : Tk.Class}, h)
+      Logic.absurd({Tk.Iban{} == Tk.ApiKey{} : Tk.Class}, h)
     case Tk.Iban{} Tk.Card{}:
-      pmp.absurd({Tk.Iban{} == Tk.Card{} : Tk.Class}, h)
+      Logic.absurd({Tk.Iban{} == Tk.Card{} : Tk.Class}, h)
     case Tk.Iban{} Tk.Iban{}:
       {==}
 
@@ -419,7 +410,7 @@ def pmp.fresh_none(m: Maybe<&2, Nat>, h: {Sm.fresh(m) == True{} : Bool}) -> {m =
     case None{}:
       {==}
     case Some{i}:
-      pmp.absurd({Some{i} == None{} : Maybe<&2, Nat>}, h)
+      Logic.absurd({Some{i} == None{} : Maybe<&2, Nat>}, h)
 
 # find
 # ----
