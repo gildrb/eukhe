@@ -42,12 +42,10 @@ use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::{read_main_transcript, SessionLocation};
 use serde_json::{json, Value};
 
-#[path = "support/daemon.rs"]
-mod daemon;
-#[path = "support/process.rs"]
-mod process;
-use daemon::supervisor_command;
-use process::Daemon;
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::process::Daemon;
+use supervisor::spawn_supervisor;
 
 /// A mock OpenAI-completions provider that records every request body and
 /// answers one fixed SSE stream. No network beyond loopback.
@@ -142,24 +140,6 @@ fn serve(mut stream: TcpStream, bodies: &Arc<Mutex<Vec<Value>>>) -> std::io::Res
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload}"
         )
         .as_bytes(),
-    )
-}
-
-fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
-    std::fs::create_dir_all(agent_dir).expect("agent dir");
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            .env_remove("EUKHE_CODING_AGENT_DIR")
-            // A supervisor killed at teardown must not leak its session workers
-            // into later test binaries: the worker's supervisor-lost exit (TS
-            // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-            // instead of the 5-minute default.
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(10),
     )
 }
 

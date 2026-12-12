@@ -11,34 +11,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-#[path = "support/daemon.rs"]
-mod daemon;
-#[path = "support/process.rs"]
-mod process;
-use daemon::supervisor_command;
-use process::Daemon;
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::process::Daemon;
+use supervisor::spawn_supervisor;
 
 // The durable session storage reader the CLI e2e suites share.
 #[path = "../../eukhe-cli/tests/support/durable_store.rs"]
 mod durable_store;
-
-fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
-    std::fs::create_dir_all(agent_dir).expect("agent dir");
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            .env_remove("EUKHE_CODING_AGENT_DIR")
-            // A supervisor killed at teardown must not leak its session workers
-            // into later test binaries: the worker's supervisor-lost exit (TS
-            // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-            // instead of the 5-minute default.
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(10),
-    )
-}
 
 /// One client connection: request/response plus every session event that
 /// streamed while the response was outstanding.

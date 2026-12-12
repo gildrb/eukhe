@@ -51,28 +51,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-#[path = "support/daemon.rs"]
-mod daemon;
-#[path = "support/process.rs"]
-mod process;
-use daemon::supervisor_command;
-use process::Daemon;
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::spawn_supervisor;
 
 const TASK: &str = "keep the lane alive until merged";
-
-fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
-    std::fs::create_dir_all(agent_dir).expect("agent dir");
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            .env_remove("EUKHE_CODING_AGENT_DIR")
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(10),
-    )
-}
 
 /// One client connection over the supervisor socket.
 struct Client {
