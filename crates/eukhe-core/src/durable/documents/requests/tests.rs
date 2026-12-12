@@ -7,10 +7,16 @@ use crate::skills::{create_synthetic_source_info, Skill, SkillKind, SourceScope}
 /// The documents of a session whose workspace (`repo://`) is `dir/ws` and
 /// whose one skill `notes` lives in `dir/skills/notes`.
 fn registry(dir: &std::path::Path) -> HostRequestRegistry {
+    session(dir, "test").0
+}
+
+fn session(dir: &Path, name: &str) -> (HostRequestRegistry, Arc<Claims>) {
+    let claims = Arc::new(Claims::new(&dir.join("agent"), name));
     let registry = HostRequestRegistry::default();
     let skill_dir = dir.join("skills/notes");
     let host = DocumentsHost {
         documents: eukhe_docs::Documents::new(dir.join("locks"), None),
+        claims: Arc::clone(&claims),
         workspace: dir.join("ws"),
         resources: Arc::new(LoadedResources {
             skills: vec![Skill {
@@ -41,7 +47,7 @@ fn registry(dir: &std::path::Path) -> HostRequestRegistry {
         },
     };
     register(&registry, &Arc::new(host));
-    registry
+    (registry, claims)
 }
 
 async fn call(
@@ -110,6 +116,78 @@ async fn write_then_read_share_one_store() {
             "shown": [[1, 2]],
             "warnings": [],
         })
+    );
+}
+
+#[tokio::test]
+async fn another_session_can_read_but_not_overwrite_until_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let (first, claims) = session(cwd, "first");
+    let (second, _) = session(cwd, "second");
+    let written = call(
+        &first,
+        "fs.write",
+        cwd,
+        json!({"path": "x.txt", "content": "first\n"}),
+    )
+    .await;
+    assert_eq!(written["outcome"], "done");
+    let read = call(&second, "fs.read", cwd, json!({"path": "x.txt"})).await;
+    assert_eq!(read["text"], "first\n");
+
+    let overwrite = || {
+        call(
+            &second,
+            "fs.write",
+            cwd,
+            json!({"path": "x.txt", "content": "second\n"}),
+        )
+    };
+    assert_eq!(overwrite().await["outcome"], "rejected");
+    assert_eq!(
+        std::fs::read_to_string(cwd.join("x.txt")).unwrap(),
+        "first\n"
+    );
+    claims.release();
+    assert_eq!(overwrite().await["outcome"], "done");
+    assert_eq!(
+        std::fs::read_to_string(cwd.join("x.txt")).unwrap(),
+        "second\n"
+    );
+}
+
+#[tokio::test]
+async fn an_edit_claims_deleted_paths_and_both_ends_of_a_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let (first, _) = session(cwd, "first");
+    let (second, _) = session(cwd, "second");
+    for path in ["a.txt", "b.txt"] {
+        std::fs::write(cwd.join(path), "old\n").unwrap();
+        call(&first, "fs.read", cwd, json!({"path": path})).await;
+    }
+    let tag = eukhe_docs::file_hash("old\n");
+    let input = format!("[a.txt#{tag}]\nMV moved.txt\n[b.txt#{tag}]\nREM");
+    let edited = call(&first, "fs.edit", cwd, json!({"input": input})).await;
+    assert_eq!(edited["outcome"], "done");
+    let read = call(&second, "fs.read", cwd, json!({"path": "moved.txt"})).await;
+    assert_eq!(read["text"], "old\n");
+    for path in ["a.txt", "b.txt", "moved.txt"] {
+        let reply = call(
+            &second,
+            "fs.write",
+            cwd,
+            json!({"path": path, "content": "other\n"}),
+        )
+        .await;
+        assert_eq!(reply["outcome"], "rejected", "{path}: {reply}");
+    }
+    assert!(!cwd.join("a.txt").exists());
+    assert!(!cwd.join("b.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(cwd.join("moved.txt")).unwrap(),
+        "old\n"
     );
 }
 

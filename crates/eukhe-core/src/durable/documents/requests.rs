@@ -13,8 +13,8 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_docs::{
-    AccessGate, Documents, EditError, FileChange, GlobError, GlobOutput, GrepError, GrepOutput,
-    HashlineOutcome, Notice, ReadContent, ReadError, ReadView, Row, Unwitnessed, Url, UrlError,
+    AccessGate, Change, Documents, EditError, FileChange, GlobError, GlobOutput, GrepError,
+    GrepOutput, HashlineOutcome, Notice, ReadContent, ReadError, ReadView, Row, Url, UrlError,
     Witness, WriteDisposition, WriteError, WriteOutcome,
 };
 use eukhe_durable::harness::types::{OmittedAt, OmittedOutput, ToolExecutionApi};
@@ -29,6 +29,7 @@ use tokio::task::JoinError;
 use super::contract::{EditArgs, Function, GlobArgs, GrepArgs, ReadArgs, WriteArgs};
 use super::probe::ProbeWitness;
 use super::{urls, DocumentsHost};
+use crate::durable::claims::Claims;
 use crate::durable::path_policy::{AccessRan, RecordingGate};
 use crate::durable::{ran_effects, HostCall, HostRequestRegistry};
 
@@ -589,6 +590,27 @@ fn decode<T: DeserializeOwned>(function: Function, args: JsonObject) -> Result<T
     })
 }
 
+/// Both entry points claim the full batch under the document path locks,
+/// including both ends of a move. Only a wire call also needs a crash probe.
+struct SessionWitness<'a> {
+    claims: &'a Claims,
+    probe: Option<ProbeWitness>,
+}
+
+impl Witness for SessionWitness<'_> {
+    fn changing(&self, changes: &[Change<'_>]) -> std::io::Result<()> {
+        let paths: Vec<_> = changes
+            .iter()
+            .map(|change| change.real.to_path_buf())
+            .collect();
+        self.claims.claim(&paths).map_err(std::io::Error::other)?;
+        if let Some(probe) = &self.probe {
+            probe.changing(changes)?;
+        }
+        Ok(())
+    }
+}
+
 /// Run one call on `documents`, resolving relative paths against `cwd`,
 /// each path access through `gate`, each write recorded by `witness`
 /// before it lands. Blocking: file I/O, and the witness for its record.
@@ -645,7 +667,7 @@ pub(super) enum Caller {
     /// recorded in the call's task before it lands ([`ProbeWitness`]).
     Tool(Arc<dyn ToolExecutionApi>),
     /// A kernel `fs.*` request, from inside the tool call it runs in (if
-    /// any); nothing records its writes.
+    /// any); it claims its writes without recording a crash probe.
     Kernel(Option<Arc<dyn ToolExecutionApi>>),
 }
 
@@ -665,7 +687,7 @@ pub(super) async fn perform(
     caller: Caller,
     cx: &Context,
 ) -> Result<Result<Performed, Rejection>, JoinError> {
-    let (api, witness) = match caller {
+    let (api, probe) = match caller {
         Caller::Tool(api) => (Some(Arc::clone(&api)), Some(ProbeWitness::new(api, cx))),
         Caller::Kernel(api) => (api, None),
     };
@@ -684,12 +706,12 @@ pub(super) async fn perform(
             let blocking = Arc::clone(host);
             let (done, accesses) = tokio::task::spawn_blocking(move || {
                 let gate = RecordingGate::new(gate);
-                let witness: &dyn Witness = match &witness {
-                    Some(probe) => probe,
-                    None => &Unwitnessed,
+                let witness = SessionWitness {
+                    claims: &blocking.claims,
+                    probe,
                 };
                 let done =
-                    perform_blocking(&blocking.documents, function, &cwd, args, &gate, witness);
+                    perform_blocking(&blocking.documents, function, &cwd, args, &gate, &witness);
                 (done, gate.into_ran())
             })
             .await?;

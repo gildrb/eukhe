@@ -18,6 +18,7 @@ use super::requests::{perform, Caller, Performed};
 use super::tool::bounded;
 use super::DocumentsHost;
 use crate::durable::bounded_output::BoundedOutput;
+use crate::durable::claims::Claims;
 use crate::resources::LoadedResources;
 
 const FILE: &str = "long.txt";
@@ -26,6 +27,7 @@ const LINES: u64 = 2000;
 fn host(dir: &Path) -> Arc<DocumentsHost> {
     Arc::new(DocumentsHost {
         documents: eukhe_docs::Documents::new(dir.join("locks"), None),
+        claims: Arc::new(Claims::new(&dir.join("agent"), "test")),
         workspace: dir.to_path_buf(),
         resources: Arc::new(LoadedResources::default()),
         memory: None,

@@ -3,8 +3,9 @@
 //! directory. Every step runs unasked but one that writes an own path
 //! (eukhe's own config and credentials, the session record, a protected
 //! file of a check under acceptance), or an irreversible step the editor
-//! attached through ACP rejects ([`HostDeps::editor_permission`]): that
-//! step and the steps after it do not run, and the model reads why.
+//! attached through ACP rejects ([`HostDeps::editor_permission`]), or a
+//! pipeline whose outputs another session has claimed: that pipeline
+//! and the steps after it do not run, and the model reads why.
 //!
 //! The tool obeys the S2 limits. Its output streams through one
 //! [`BoundedOutput`] under the call's [`Truncation`](eukhe_durable::harness::Truncation):
@@ -132,6 +133,16 @@ impl Steps for CallSteps {
         )
     }
 
+    fn claim(&self, paths: Vec<PathBuf>) -> impl Future<Output = Result<(), String>> + Send {
+        let claims = Arc::clone(&self.deps.claims);
+        async move {
+            tokio::task::spawn_blocking(move || claims.claim(&paths))
+                .await
+                .map_err(|error| format!("could not check write claims: {error}"))?
+                .map_err(|error| format!("{error:#}"))
+        }
+    }
+
     fn ran(&self, ran: &StepRun) -> impl Future<Output = ()> + Send {
         let classes = EffectClass::of_shell(ran.effects);
         let draft = eukhe_bend::rules::irreversible::is_irreversible(&classes).then(|| {
@@ -170,7 +181,9 @@ pub(crate) const VERSION: &str = "bash@1";
 const DESCRIPTION: &str = "Run a bash script in the cwd. Steps: simple commands joined by `;`, \
 newlines, `&&`, `||`, `|`, with redirections. Every step runs at once; a step that writes \
 eukhe's own config and credentials, the session record or a check's protected files is refused \
-and stops the script. `git` commands that can run repo programs (status, diff, commit, ...) count \
+and stops the script. A pipeline also stops before starting if another session has claimed \
+a redirection or known command's output path. `git` commands that can run repo programs \
+(status, diff, commit, ...) count \
 as exec. cat, ls, head, tail, wc, echo, pwd, mkdir, rm, rmdir, touch, cp, mv, grep run in \
 process; control flow, functions, subshells or `$(...)` run the whole script in bash as one exec \
 step. A file you will edit: `read` it, since `edit` needs the `[path#TAG]` header `cat` does not \
@@ -371,6 +384,8 @@ async fn execute(
         api.call_id().to_owned(),
         Some(api.call_id().to_owned()),
     ));
+    // A detached script can still be writing after the turn goes idle.
+    let hold = deps.claims.hold();
     let mut running = {
         let env = local_env(&session_env(deps));
         let (script, transcript, call_steps) = (
@@ -434,6 +449,7 @@ async fn execute(
             let settled_id = id.clone();
             let call_steps = Arc::clone(&call_steps);
             tokio::spawn(async move {
+                let _hold = hold;
                 let (status, event) = match running.await {
                     Ok(ran) => {
                         let (status, code) = settle(&ran, &transcript);
@@ -472,7 +488,10 @@ async fn execute(
     };
     // The script ran; its result is not durable yet.
     kill_point(EffectKind::Tool.name(), "ran");
-    let refused = matches!(ran.end, End::Refused { .. } | End::Rejected { .. });
+    let refused = matches!(
+        ran.end,
+        End::Refused { .. } | End::Rejected { .. } | End::Unclaimed { .. }
+    );
     settle(&ran, &transcript);
     transcript.push(
         &super::ran_effects::tool_notes(&call_steps.recorded()),
@@ -515,6 +534,11 @@ async fn execute(
             "step": step,
             "command": command,
             "effects": effects,
+        }),
+        End::Unclaimed { step, reason } => serde_json::json!({
+            "kind": "unclaimed",
+            "step": step,
+            "reason": reason,
         }),
     };
     let details = serde_json::json!({ "version": VERSION, "steps": steps, "end": end });
@@ -563,6 +587,15 @@ fn settle(ran: &Ran, transcript: &Transcript) -> (CellStatus, i32) {
                 &format!(
                     "[stopped at step {step} ({}): `{command}` and the steps after it did not run: {EDITOR_REFUSED}.]\n",
                     effects.names(),
+                ),
+                true,
+            );
+            (CellStatus::Error, 1)
+        }
+        End::Unclaimed { step, reason } => {
+            transcript.push(
+                &format!(
+                    "[stopped before step {step}: the pipeline and later steps did not run: {reason}]\n"
                 ),
                 true,
             );

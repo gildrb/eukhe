@@ -170,6 +170,7 @@ pub(crate) async fn run(
             "`{command}` did not run: {}.",
             crate::durable::editor_permission::EDITOR_REFUSED
         )),
+        End::Unclaimed { reason, .. } => RunEnd::Refused(reason),
     })
 }
 

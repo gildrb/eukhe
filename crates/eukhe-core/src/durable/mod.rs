@@ -12,6 +12,7 @@ pub mod bounded_output;
 pub mod branch_summary;
 pub mod budget;
 pub mod children;
+pub(crate) mod claims;
 mod codemode;
 pub mod compaction;
 mod computer;

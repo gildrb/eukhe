@@ -395,6 +395,48 @@ did not run: {} is part of eukhe's own config and credentials; no agent may writ
     session.close(cx()).await.expect("close");
 }
 
+/// Reading a peer's file (even in a step that writes elsewhere) is fine.
+/// A conflicted command or redirect must stop the *whole* pipeline before
+/// the first stage can truncate a file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_claim_stops_the_pipeline_before_any_output_opens() {
+    let fixture = Fixture::new();
+    let work = fixture.dir.path().join("work");
+    let peer = crate::durable::claims::Claims::new(&fixture.dir.path().join("agent"), "peer");
+    std::fs::write(work.join("shared"), "original\n").unwrap();
+    peer.claim(&[work.join("shared")]).unwrap();
+    fixture.faux.set_responses(vec![
+        bash(
+            "b1",
+            "cp shared copy; echo shared > label; cat < shared >> copy; \
+             echo x > partial | tee shared; touch later",
+        ),
+        bash("b2", "echo x > partial | cat > shared; touch later"),
+        text("done"),
+    ]);
+    let session = fixture.open_configured(|_| {}).await;
+    let id = submit(&session, "go").await;
+    tokio::time::timeout(Duration::from_millis(WAIT_MS), settle(&session, id))
+        .await
+        .expect("the turn ends");
+    let calls = results(&entries(&session).await);
+    assert_eq!(calls.len(), 2);
+    for call in &calls {
+        let output = result_text(call);
+        assert!(
+            call.is_error && output.contains("peer") && output.contains("shared"),
+            "{output}"
+        );
+    }
+    let read = |file: &str| std::fs::read_to_string(work.join(file)).unwrap();
+    assert_eq!(read("shared"), "original\n");
+    assert_eq!(read("copy"), "original\noriginal\n");
+    assert_eq!(read("label"), "shared\n");
+    assert!(!work.join("partial").exists());
+    assert!(!work.join("later").exists());
+    session.close(cx()).await.expect("close");
+}
+
 #[test]
 fn a_script_names_git_by_the_word_or_a_path_ending_in_it() {
     let scripts = [

@@ -543,6 +543,7 @@ pub struct HostDeps {
     pub agent_dir: PathBuf,
     pub cwd: PathBuf,
     pub session_id: String,
+    pub(crate) claims: Arc<super::claims::Claims>,
     /// The durable storage directory; `None` for memory storage.
     pub storage_dir: Option<PathBuf>,
     pub role: SessionRole,
@@ -675,6 +676,10 @@ impl HostDeps {
             agent_dir: config.agent_dir.clone(),
             cwd: config.cwd.clone(),
             session_id: config.session_id.clone(),
+            claims: Arc::new(super::claims::Claims::new(
+                &config.agent_dir,
+                &config.session_id,
+            )),
             storage_dir: services.storage_dir,
             role: config.role.clone(),
             shape: SessionShape::of(&config.role, &services.settings.manager()),

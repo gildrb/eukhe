@@ -12,14 +12,13 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eukhe_tui::interactive::{
-    run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, ModelSelection,
-    SessionSelection, UiMode,
-};
+mod headless;
+
+use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
+use headless::options;
 use serde_json::{json, Value};
 
 /// The summary the settled message gives: 6,144 uncached prompt tokens
@@ -203,44 +202,6 @@ fn play_turn(writer: &Writer) {
     event(json!({ "type": "message_end", "message": settled }));
     event(json!({ "type": "turn_end" }));
     event(json!({ "type": "agent_end", "messages": [] }));
-}
-
-fn options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        budget: None,
-        models: None,
-        socket_path: socket,
-        cwd: PathBuf::from("/tmp"),
-        session_dir: None,
-        script_path: None,
-        model_selection: ModelSelection::default(),
-        model_catalog: Vec::new(),
-        model_configured_providers: std::collections::HashSet::default(),
-        model_recent_models: Vec::new(),
-        default_thinking_level: None,
-        no_session: false,
-        session: SessionSelection::New,
-        initial_message: None,
-        show_images: true,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        layout: eukhe_tui::studio::Layout::Terminal,
-        theme: "forge".to_string(),
-        code_block_indent: "  ".to_string(),
-        tree_filter_mode: String::new(),
-        branch_summary_skip_prompt: false,
-        version: "0.0.0".to_string(),
-        client_auth: None,
-        provider_auth: None,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        session_rlm_depth: None,
-        prompt_stash: std::sync::Arc::default(),
-        session_has_children: false,
-        restore_dock_focus: false,
-        client_settings: None,
-        dictation: None,
-        daemon_launcher: None,
-        restart: None,
-    }
 }
 
 fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {

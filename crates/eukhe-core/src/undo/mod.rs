@@ -130,6 +130,8 @@ pub enum UndoError {
     /// A run is going on the session: `/undo` would race its tools.
     #[error("A run is going: /undo is refused until it ends")]
     RunInProgress,
+    #[error("Cannot reserve the workspace for /undo: {0}")]
+    Workspace(String),
     /// The session keeps no snapshots (a subagent, a session without
     /// storage).
     #[error("This session keeps no workspace snapshots")]
@@ -198,6 +200,7 @@ enum Pending {
 /// The workspace snapshots of one top-level session.
 pub struct TurnSnapshots {
     store: Store,
+    agent_dir: PathBuf,
     /// One git operation on the store at a time.
     gate: tokio::sync::Mutex<()>,
     pending: Mutex<Pending>,
@@ -233,6 +236,7 @@ impl TurnSnapshots {
         let state = [agent_dir.to_path_buf(), work_root];
         Some(Self {
             store: Store::new(git_dir, workspace.to_path_buf(), &state),
+            agent_dir: agent_dir.to_owned(),
             gate: tokio::sync::Mutex::new(()),
             pending: Mutex::new(Pending::Idle),
         })
@@ -356,6 +360,18 @@ impl TurnSnapshots {
         };
         kept(&old, turn)?;
         let not_undone = not_undone(ledger, self.store.run_of(turn)?)?;
+        // A restore can remove any file added since the snapshot. Reserve
+        // the tree before comparing, not just the paths already changed.
+        let agent_dir = self.agent_dir.clone();
+        let workspace = self.store.workspace().to_owned();
+        let _lease = tokio::task::spawn_blocking(move || {
+            let claims = crate::durable::claims::Claims::new(&agent_dir, "/undo");
+            claims.claim(&[workspace])?;
+            Ok::<_, anyhow::Error>(claims)
+        })
+        .await
+        .map_err(|error| UndoError::Workspace(error.to_string()))?
+        .map_err(|error| UndoError::Workspace(error.to_string()))?;
         let entries = self.compare(turn).await?;
         let fixes = rules::fixes(&rows_of(&entries))?;
         let restored = restore::apply(&self.store, &entries, &fixes).await?;

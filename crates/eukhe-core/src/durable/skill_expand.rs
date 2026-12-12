@@ -11,7 +11,12 @@
 //! names and tokens inside quotes or fences stay literal; the expansion
 //! is idempotent, so a recovery attempt expands the same message again
 //! without change.
+//!
+//! The same hook appends the current peer claims after expansion, so
+//! filenames cannot invoke skills. Each attempt starts from committed
+//! messages, never from a previous attempt's notice.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
@@ -20,63 +25,99 @@ use eukhe_durable::harness::types::{
     Extension, GenerationHooks, HookApi, HookRegistration, RequestMessages,
 };
 use eukhe_durable::harness::GENERATION_TASK;
+use eukhe_durable::session::SessionError;
 use eukhe_types::pi_ai::{Message, UserContent, UserMessage};
 use eukhe_types::slash_commands::expand_skill_invocations;
 use futures::FutureExt;
 
+use super::claims::Claims;
 use super::deps::HostDeps;
+use crate::resources::LoadedResources;
 use crate::skills::{skill_block, Skill};
 
-/// The extension: its `pi.generation` hook over the session's skills.
+/// Registered even when the session has no skills.
 pub(crate) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
     define_extension(Extension {
-        hooks: vec![hook_registration(deps.resources.skills.clone().into())],
+        hooks: vec![hook_registration(
+            Arc::clone(&deps.resources),
+            Arc::clone(&deps.claims),
+            &deps.cwd,
+        )],
         ..Extension::named("eukhe.skill-expand")
     })
 }
 
-/// The request with every user text message expanded; `None` when no
-/// message changed (the hook keeps the request).
-fn expand_request(request: &RequestMessages, skills: &[Skill]) -> Option<RequestMessages> {
-    let mut messages: Option<Vec<Arc<Message>>> = None;
-    for (at, message) in request.messages.iter().enumerate() {
-        let Message::User(user) = message.as_ref() else {
-            continue;
-        };
-        let UserContent::Text(text) = &user.content else {
-            continue;
-        };
-        let Some(expanded) = expand_skill_invocations(text, |name| {
-            skills
-                .iter()
-                .find(|skill| skill.name == name)
-                .and_then(skill_block)
-        }) else {
-            continue;
-        };
-        let replaced = Message::User(UserMessage {
-            content: UserContent::Text(expanded),
-            timestamp: user.timestamp,
-        });
-        let messages = messages.get_or_insert_with(|| request.messages.clone());
-        messages[at] = Arc::new(replaced);
-    }
-    messages.map(|messages| RequestMessages {
-        messages,
-        force_tool: request.force_tool.clone(),
-    })
+fn expand_user(message: &Message, skills: &[Skill]) -> Option<Message> {
+    let Message::User(user) = message else {
+        return None;
+    };
+    let UserContent::Text(text) = &user.content else {
+        return None;
+    };
+    let expanded = expand_skill_invocations(text, |name| {
+        skills
+            .iter()
+            .find(|skill| skill.name == name)
+            .and_then(skill_block)
+    })?;
+    Some(Message::User(UserMessage {
+        content: UserContent::Text(expanded),
+        timestamp: user.timestamp,
+    }))
 }
 
-/// The registration alone, over an explicit skill list: the harness tests
-/// install it beside their own extensions.
-pub(crate) fn hook_registration(skills: Arc<[Skill]>) -> HookRegistration {
+fn expand_request(
+    mut request: RequestMessages,
+    skills: &[Skill],
+    notice: Option<String>,
+) -> Option<RequestMessages> {
+    let mut changed = false;
+    if !skills.is_empty() {
+        for message in &mut request.messages {
+            if let Some(expanded) = expand_user(message, skills) {
+                *message = Arc::new(expanded);
+                changed = true;
+            }
+        }
+    }
+    // Keep tool calls and their results together and the cached prefix intact.
+    if let Some(text) = notice {
+        request.messages.push(Arc::new(Message::User(UserMessage {
+            content: UserContent::Text(text),
+            timestamp: 0,
+        })));
+        changed = true;
+    }
+    changed.then_some(request)
+}
+
+fn hook_registration(
+    resources: Arc<LoadedResources>,
+    claims: Arc<Claims>,
+    cwd: &Path,
+) -> HookRegistration {
+    let cwd = Arc::<Path>::from(cwd);
     hook(
         &*GENERATION_TASK,
         GenerationHooks {
             before_request: Some(Arc::new(move |request, _api: &HookApi, _cx: &Context| {
                 let request = request.clone();
-                let skills = Arc::clone(&skills);
-                async move { Ok(expand_request(&request, &skills)) }.boxed()
+                let resources = Arc::clone(&resources);
+                let claims = Arc::clone(&claims);
+                let cwd = Arc::clone(&cwd);
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        // The notice is advisory. Writes still require a successful claim.
+                        let notice = claims.notice(&cwd).unwrap_or_else(|error| {
+                            tracing::warn!(%error, "could not read peer claims");
+                            None
+                        });
+                        expand_request(request, &resources.skills, notice)
+                    })
+                    .await
+                    .map_err(SessionError::other)
+                }
+                .boxed()
             })),
             ..GenerationHooks::default()
         },
@@ -153,8 +194,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let skills = vec![skill("web-search", dir.path())];
         let expanded = expand_request(
-            &user_request("please use /skill:web-search to plan"),
+            user_request("please use /skill:web-search to plan"),
             &skills,
+            /*notice*/ None,
         )
         .expect("expands");
         let text = text_of(&expanded);
@@ -173,8 +215,12 @@ mod tests {
         std::fs::create_dir_all(&one).expect("mkdir one");
         std::fs::create_dir_all(&two).expect("mkdir two");
         let skills = vec![skill("one", &one), skill("two", &two)];
-        let expanded =
-            expand_request(&user_request("a /skill:one b /skill:two c"), &skills).expect("expands");
+        let expanded = expand_request(
+            user_request("a /skill:one b /skill:two c"),
+            &skills,
+            /*notice*/ None,
+        )
+        .expect("expands");
         let text = text_of(&expanded);
         assert_eq!(text.matches("<skill name=").count(), 2, "{text}");
         assert!(text.find("\"one\"") < text.find("\"two\""), "{text}");
@@ -187,7 +233,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let skills = vec![skill("web-search", dir.path())];
         let request = user_request("talk to /skill:gone about it");
-        assert_eq!(expand_request(&request, &skills), None);
+        assert_eq!(expand_request(request, &skills, /*notice*/ None), None);
     }
 
     /// The bare command line expands into the block alone.
@@ -195,11 +241,86 @@ mod tests {
     fn a_bare_line_expands_into_the_block_alone() {
         let dir = tempfile::tempdir().expect("tempdir");
         let skills = vec![skill("web-search", dir.path())];
-        let expanded =
-            expand_request(&user_request("/skill:web-search"), &skills).expect("expands");
+        let expanded = expand_request(
+            user_request("/skill:web-search"),
+            &skills,
+            /*notice*/ None,
+        )
+        .expect("expands");
         let (bare, used) = expand_skill_command("/skill:web-search", &skills);
         assert_eq!(used.map(|skill| skill.name.as_str()), Some("web-search"));
         assert_eq!(text_of(&expanded), bare);
+    }
+
+    #[test]
+    fn peer_paths_cannot_invoke_skills() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let skills = vec![skill("web-search", dir.path())];
+        let notice = "Peer path: files /skill:web-search notes";
+        let request = expand_request(user_request("plan"), &skills, Some(notice.to_owned()))
+            .expect("peer notice");
+        assert_eq!(request.messages[1], user_request(notice).messages[0]);
+    }
+
+    fn test_extension(dir: &Path, skills: Vec<Skill>) -> Arc<Extension> {
+        let resources = Arc::new(LoadedResources {
+            skills,
+            ..LoadedResources::default()
+        });
+        let claims = Arc::new(Claims::new(dir, "current"));
+        define_extension(Extension {
+            hooks: vec![hook_registration(resources, claims, dir)],
+            ..Extension::named("test.skill-expand")
+        })
+    }
+
+    #[tokio::test]
+    async fn peer_claims_refresh_without_skills_and_stay_out_of_storage() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cwd = dir.path().canonicalize().expect("resolved cwd");
+        let peer = Claims::new(&cwd, "peer");
+        peer.claim(&[cwd.join("shared.rs")]).expect("peer claim");
+        let setup = setup_with(|_| vec![test_extension(&cwd, Vec::new())]);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let record = FauxResponseStep::factory(move |context, _, _, _| {
+            let count = context
+                .messages()
+                .iter()
+                .filter_map(|message| {
+                    let Message::User(UserMessage {
+                        content: UserContent::Text(text),
+                        ..
+                    }) = message
+                    else {
+                        return None;
+                    };
+                    Some(text.matches("shared.rs").count())
+                })
+                .sum::<usize>();
+            recorded
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(count);
+            Ok(faux_assistant_message(
+                "done",
+                FauxAssistantMessageOptions::default(),
+            ))
+        });
+        setup.faux.set_responses(vec![record; 3]);
+        let (_, root) = setup.open(Arc::new(MemoryStorage::new())).await;
+        submit(&root, "first").await;
+        submit(&root, "second").await;
+        peer.release();
+        submit(&root, "third").await;
+        assert_eq!(
+            user_texts(&entries(&root).await),
+            ["first", "second", "third"]
+        );
+        assert_eq!(
+            *seen.lock().unwrap_or_else(PoisonError::into_inner),
+            [1, 1, 0]
+        );
     }
 
     /// On the session's Harness: the stored entry keeps the typed text
@@ -207,15 +328,10 @@ mod tests {
     #[tokio::test]
     async fn storage_keeps_the_typed_text_the_request_expands() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let skills: Arc<[Skill]> = vec![skill("web-search", dir.path())].into();
+        let skills = vec![skill("web-search", dir.path())];
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
         let recorded = Arc::clone(&seen);
-        let setup = setup_with(|_| {
-            vec![define_extension(Extension {
-                hooks: vec![hook_registration(Arc::clone(&skills))],
-                ..Extension::named("test.skill-expand")
-            })]
-        });
+        let setup = setup_with(|_| vec![test_extension(dir.path(), skills)]);
         setup
             .faux
             .set_responses(vec![FauxResponseStep::Factory(Arc::new(

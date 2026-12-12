@@ -73,6 +73,10 @@ Eukhe settles an interrupted step from its evidence: the file content, the git r
 
 Each child works on its own files in its own copy. A parent can set the checks of a child.
 
+Sessions sharing the same Eukhe home tell each other which files they are changing. A run reserves paths before a document write, edit or recognized shell write. Other runs can read those paths and work on separate files. `/undo` refuses a restore while another run holds a path in the workspace.
+
+These reservations cover active work. External programs can write paths that the shell cannot identify. Separate checkouts isolate builds, Git operations and scripts that change the same files.
+
 ## Report
 
 Each step runs without a question in the terminal, the browser, the phone and a script. After the agent acts, a separate model request reads its final answer; when that request finds work of the task left in the answer, or a question whether to go on, the run continues with that work, also after the checks pass. At the end, one report gives the agent's final answer and the result of each check, and one message lists each irreversible effect that ran, such as a push.

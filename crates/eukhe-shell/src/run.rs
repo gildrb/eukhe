@@ -26,7 +26,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use crate::coreutils::{self, Io};
-use crate::effect::{classify, reads_cwd, shallow_list};
+use crate::effect::{classify, reads_cwd, shallow_list, targets};
 use crate::expand::Scope;
 use crate::parse::{self, Command, Link, Pipeline, RedirectOp};
 use crate::shown::quote;
@@ -63,6 +63,14 @@ pub trait Steps: Sync {
         command: &str,
         effects: ShellEffects,
     ) -> impl Future<Output = bool> + Send;
+
+    /// Reserve all known output paths together after every step passed
+    /// `allows`, before opening any redirection or starting a command.
+    /// The caller resolves aliases when reserving paths.
+    /// An error stops the script with the caller's explanation.
+    fn claim(&self, _paths: Vec<PathBuf>) -> impl Future<Output = Result<(), String>> + Send {
+        std::future::ready(Ok(()))
+    }
 
     /// `ran` ended (each step of a pipeline once the pipeline ended, in
     /// step order); the next step starts after this returns.
@@ -120,6 +128,9 @@ pub enum End {
         command: String,
         effects: ShellEffects,
     },
+    /// The pipeline starting at `step` could not reserve its outputs.
+    /// No part of it or any later step ran.
+    Unclaimed { step: u64, reason: String },
 }
 
 /// How a script ran: the steps that ran, in order, and how it ended.
@@ -135,6 +146,13 @@ pub struct Ran {
 enum Place {
     Alone,
     Piped,
+}
+
+/// All commands and output paths of a pipeline, preflighted together.
+#[derive(Default)]
+struct Plan {
+    stages: Vec<Planned>,
+    outputs: Vec<PathBuf>,
 }
 
 /// One command of a pipeline, expanded and classified.
@@ -324,9 +342,11 @@ impl Shell {
                     writes_own: false,
                 }];
                 let mut own = None;
+                let mut plan = Plan::default();
                 for part in parse::parts(script) {
                     let (assigns, mut argv, redirects) = self.expand(&part);
-                    let (more, written) = self.parts(&assigns, &mut argv, &redirects, paths);
+                    let (more, written) =
+                        self.parts(&assigns, &mut argv, &redirects, paths, &mut plan.outputs);
                     parts.extend(more);
                     own = own.or(written);
                 }
@@ -341,7 +361,7 @@ impl Shell {
                     .map(|word| quote(word))
                     .collect::<Vec<_>>()
                     .join(" ");
-                let whole = Planned {
+                plan.stages.push(Planned {
                     step: 0,
                     argv,
                     assigns: Vec::new(),
@@ -349,8 +369,8 @@ impl Shell {
                     command,
                     effects,
                     own: refused(verdict, own),
-                };
-                let end = self.pipeline(vec![whole], hooks, sink, &mut steps).await;
+                });
+                let end = self.pipeline(plan, hooks, sink, &mut steps).await;
                 return Ran {
                     steps,
                     end: end.unwrap_or(End::Finished {
@@ -441,8 +461,10 @@ impl Shell {
         argv: &mut Vec<String>,
         redirects: &[(u32, RedirectOp, String)],
         paths: &PathPolicy,
+        outputs: &mut Vec<PathBuf>,
     ) -> (Vec<StepPart>, Option<OwnWrite>) {
         let cwd_read = reads_cwd(argv);
+        targets::collect(&self.cwd, argv, outputs);
         let mut own_written = None;
         let mut parts = vec![StepPart {
             own: classify(assigns, argv),
@@ -457,7 +479,8 @@ impl Shell {
                 }
                 RedirectOp::Write(_) | RedirectOp::Append(_) | RedirectOp::Dup(_) => continue,
             };
-            let real = resolve(&self.cwd.join(target));
+            let path = self.cwd.join(target);
+            let real = resolve(&path);
             let class = crate::paths::judge(paths, &real).class;
             let written = writes
                 .then(|| crate::paths::own_write(paths, &real, class))
@@ -468,6 +491,9 @@ impl Shell {
                 writes_own: written.is_some(),
             });
             own_written = own_written.or(written);
+            if writes && !target.is_empty() {
+                outputs.push(path);
+            }
         }
         let writes = parts
             .iter()
@@ -520,11 +546,15 @@ impl Shell {
     }
 
     /// Expand and classify a pipeline's commands, numbered from `first`.
-    fn plan(&self, pipeline: &Pipeline, first: u64, paths: &PathPolicy) -> Vec<Planned> {
-        let mut planned = Vec::with_capacity(pipeline.commands.len());
+    fn plan(&self, pipeline: &Pipeline, first: u64, paths: &PathPolicy) -> Plan {
+        let mut plan = Plan {
+            stages: Vec::with_capacity(pipeline.commands.len()),
+            outputs: Vec::new(),
+        };
         for (step, command) in (first..).zip(&pipeline.commands) {
             let (assigns, mut argv, redirects) = self.expand(command);
-            let (parts, own) = self.parts(&assigns, &mut argv, &redirects, paths);
+            let (parts, own) =
+                self.parts(&assigns, &mut argv, &redirects, paths, &mut plan.outputs);
             let (effects, verdict) = gate::verdict(&parts);
             let mut words: Vec<String> = assigns
                 .iter()
@@ -551,7 +581,7 @@ impl Shell {
                 };
                 words.push(format!("{prefix}{sign}{target}"));
             }
-            planned.push(Planned {
+            plan.stages.push(Planned {
                 step,
                 argv,
                 assigns,
@@ -561,7 +591,7 @@ impl Shell {
                 own: refused(verdict, own),
             });
         }
-        planned
+        plan
     }
 
     /// Run a pipeline's commands together unless one is refused (an own
@@ -570,11 +600,15 @@ impl Shell {
     /// that ran goes to `hooks` before the next one starts.
     async fn pipeline(
         &mut self,
-        planned: Vec<Planned>,
+        plan: Plan,
         hooks: &impl Steps,
         sink: &impl Sink,
         steps: &mut Vec<StepRun>,
     ) -> Option<End> {
+        let Plan {
+            stages: planned,
+            outputs,
+        } = plan;
         if let Some((stage, own)) = planned
             .iter()
             .find_map(|stage| stage.own.clone().map(|own| (stage, own)))
@@ -595,6 +629,14 @@ impl Shell {
                     step: stage.step,
                     command: stage.command.clone(),
                     effects: stage.effects,
+                });
+            }
+        }
+        if !outputs.is_empty() {
+            if let Err(reason) = hooks.claim(outputs).await {
+                return Some(End::Unclaimed {
+                    step: planned[0].step,
+                    reason,
                 });
             }
         }

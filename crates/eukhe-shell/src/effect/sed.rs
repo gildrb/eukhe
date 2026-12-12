@@ -18,12 +18,12 @@ const SED_LONG: &[&str] = &[
     "zero-terminated",
 ];
 
-/// The scripts given by option, the first operand and the in-place flag
-/// of a `sed` step's arguments.
+/// The scripts given by option, operands and in-place flag.
 struct SedCall<'a> {
     scripts: Vec<&'a str>,
-    first_operand: Option<&'a str>,
+    operands: Vec<&'a str>,
     in_place: bool,
+    script_file: bool,
 }
 
 /// The effects of `sed` with `args`: every script must be a known-safe
@@ -32,9 +32,12 @@ pub(super) fn classify(args: &[String]) -> ShellEffects {
     let Some(mut call) = sed_call(args) else {
         return ShellEffects::of(&[ShellEffect::Exec]);
     };
+    if call.script_file {
+        return ShellEffects::of(&[ShellEffect::Exec]);
+    }
     // Without `-e`, the first operand is the script.
     if call.scripts.is_empty() {
-        match call.first_operand {
+        match call.operands.first() {
             Some(script) => call.scripts.push(script),
             None => return ShellEffects::of(&[ShellEffect::Read]),
         }
@@ -48,19 +51,31 @@ pub(super) fn classify(args: &[String]) -> ShellEffects {
     }
 }
 
+/// Only file operands of an in-place edit, never the script.
+pub(super) fn in_place_files(args: &[String]) -> impl Iterator<Item = &str> {
+    sed_call(args)
+        .filter(|call| call.in_place)
+        .into_iter()
+        .flat_map(|call| {
+            let skip = usize::from(call.scripts.is_empty() && !call.script_file);
+            call.operands.into_iter().skip(skip)
+        })
+}
+
 /// The options and operands of `args`; `None` when an option is unknown
 /// or `-e` lacks its script.
 fn sed_call(args: &[String]) -> Option<SedCall<'_>> {
     let mut call = SedCall {
         scripts: Vec::new(),
-        first_operand: None,
+        operands: Vec::new(),
         in_place: false,
+        script_file: false,
     };
     let mut options_end = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         if options_end || arg == "-" || !arg.starts_with('-') {
-            call.first_operand.get_or_insert(arg);
+            call.operands.push(arg);
         } else if arg == "--" {
             options_end = true;
         } else if arg.starts_with("--") {
@@ -70,6 +85,11 @@ fn sed_call(args: &[String]) -> Option<SedCall<'_>> {
                 match arg.split_once('=') {
                     Some((_, script)) => call.scripts.push(script),
                     None => call.scripts.push(rest.next()?),
+                }
+            } else if long(arg, "file") {
+                call.script_file = true;
+                if !arg.contains('=') {
+                    rest.next()?;
                 }
             } else if !SED_LONG.iter().any(|name| long(arg, name)) {
                 return None;
@@ -82,6 +102,13 @@ fn sed_call(args: &[String]) -> Option<SedCall<'_>> {
                     // The rest of the word is the backup suffix.
                     'i' => {
                         call.in_place = true;
+                        break;
+                    }
+                    'f' => {
+                        call.script_file = true;
+                        if flags[at + 1..].is_empty() {
+                            rest.next()?;
+                        }
                         break;
                     }
                     // The rest of the word, else the next word, is the

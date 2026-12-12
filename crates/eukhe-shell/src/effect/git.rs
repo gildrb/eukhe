@@ -86,7 +86,7 @@ const GIT_PRETTY: &[&str] = &[
 /// diffing subcommand with `--no-ext-diff --no-textconv`): its class holds
 /// only with them.
 pub(super) fn classify(words: &mut Vec<String>) -> ShellEffects {
-    let Some(at) = subcommand_at(words) else {
+    let Some((at, false)) = subcommand_at(words) else {
         return ShellEffects::of(&[ShellEffect::Exec]);
     };
     let Some(sub) = words.get(at) else {
@@ -107,17 +107,26 @@ pub(super) fn classify(words: &mut Vec<String>) -> ShellEffects {
     effects
 }
 
-/// The place of the subcommand in `words`, past the global options (`-C`
-/// takes a value); `None` when a global option can set configuration or a
-/// program.
-fn subcommand_at(words: &[String]) -> Option<usize> {
+/// The subcommand position and whether a global option can configure the
+/// repository. A configured command is always `Exec`, but its explicit
+/// worktree writes can still be reserved.
+pub(super) fn subcommand_at(words: &[String]) -> Option<(usize, bool)> {
     let mut at = 1;
+    let mut configured = false;
     loop {
         match words.get(at).map(String::as_str) {
             Some("-C") => at += 2,
+            Some("-c") => {
+                configured = true;
+                at += 2;
+            }
+            Some(arg) if arg.starts_with("-c") || arg.starts_with("--config-env=") => {
+                configured = true;
+                at += 1;
+            }
             Some(arg) if GIT_GLOBAL.contains(&arg) => at += 1,
             Some(arg) if arg.starts_with('-') => return None,
-            Some(_) | None => return Some(at),
+            Some(_) | None => return Some((at, configured)),
         }
     }
 }

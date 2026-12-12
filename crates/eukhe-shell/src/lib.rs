@@ -8,9 +8,10 @@
 //! writes an own path (eukhe's own config and credentials, the session
 //! record, a protected file of a check; the compiled core's verdict,
 //! `eukhe_bend::rules::shell::verdict`) or the caller's [`Steps`] refuses
-//! it (the editor's say on an irreversible step). A refused step stops
-//! the script there: the steps before it ran and their effects stand, it
-//! and every later step did not run. Each step that ran goes to the
+//! it (the editor's say on an irreversible step and the pipeline's shared
+//! write claims). A refusal stops the script: earlier pipelines ran and
+//! their effects stand; the refused pipeline and every later step did
+//! not run. Each step that ran goes to the
 //! caller's [`Steps`] at its own end (the ledger of irreversible effects).
 //!
 //! The common commands run in process with their common options (`cat`,

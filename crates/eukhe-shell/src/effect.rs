@@ -5,6 +5,7 @@
 
 mod git;
 mod sed;
+pub(crate) mod targets;
 
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 
@@ -191,19 +192,23 @@ fn short(arg: &str, letter: char) -> bool {
 /// option not in `valued`) counts as an operand: the count is never lower
 /// than the command's.
 fn operands(args: &[String], valued: &[&str]) -> usize {
-    let mut count = 0;
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        if arg == "--" {
-            return count + rest.count();
+    operand_words(args, valued).count()
+}
+
+fn operand_words<'a>(args: &'a [String], valued: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
+    let mut rest = args.iter().map(String::as_str);
+    let mut ended = false;
+    std::iter::from_fn(move || loop {
+        let arg = rest.next()?;
+        if ended || arg == "-" || !arg.starts_with('-') {
+            return Some(arg);
         }
-        if arg == "-" || !arg.starts_with('-') {
-            count += 1;
-        } else if valued.contains(&arg.as_str()) {
+        if arg == "--" {
+            ended = true;
+        } else if valued.contains(&arg) {
             rest.next();
         }
-    }
-    count
+    })
 }
 
 /// The effects of a step with the assignments `assigns` and the expanded

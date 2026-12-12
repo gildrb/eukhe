@@ -156,6 +156,15 @@ async fn undo_restores_a_plain_directory() {
         (diff.paths, diff.skipped, diff.diff.contains("-one\n+two\n")),
         (names(&CHANGED), Vec::new(), true)
     );
+    let peer = crate::durable::claims::Claims::new(&f.agent, "peer");
+    peer.claim(&[f.workspace.join("mod.txt")]).unwrap();
+    let working = tree(&f.workspace);
+    assert!(matches!(
+        f.snapshots.undo(&ledger()).await,
+        Err(UndoError::Workspace(_))
+    ));
+    assert_eq!(tree(&f.workspace), working);
+    peer.release();
     let reply = f.snapshots.undo(&ledger()).await.unwrap();
     let mut expected = before;
     expected.insert(

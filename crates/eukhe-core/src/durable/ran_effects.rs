@@ -226,6 +226,47 @@ async fn mcp_call_ran(deps: Weak<HostDeps>, call: HostCall) -> anyhow::Result<Va
 /// Start the run service of a root session (one that records in its own
 /// ledger) when it opens.
 pub(crate) fn install(deps: &Arc<HostDeps>) {
+    // Observe the actual transition, not the coalesced ledger ticks: a
+    // new run may already be writing by the time the ledger catches up.
+    deps.add_service(Box::new(|opened| {
+        async move {
+            let main = opened.main.id();
+            let claims = Arc::clone(&opened.deps.claims);
+            let commits = opened.harness.subscribe_commits(Arc::new(
+                move |publication: &CommitPublication, _: &Context| {
+                    for change in &publication.changes {
+                        let CommitChange::Document(DocumentCommitChange::Document {
+                            record,
+                            conversation_id,
+                            value,
+                            ..
+                        }) = change
+                        else {
+                            continue;
+                        };
+                        if *conversation_id == Some(main)
+                            && record.kind == LIVE_DOC.definition().kind
+                        {
+                            if value.as_ref().is_some_and(|live| live.contains_key("run")) {
+                                claims.begin();
+                            } else {
+                                claims.release();
+                            }
+                        }
+                    }
+                },
+            ))?;
+            let stop: ServiceStop = Box::new(move || {
+                async move {
+                    commits.unsubscribe();
+                    opened.deps.claims.release();
+                }
+                .boxed()
+            });
+            Ok(Some(stop))
+        }
+        .boxed()
+    }));
     if deps.ran_effect_relay.is_some() {
         return;
     }

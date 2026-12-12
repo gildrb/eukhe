@@ -37,6 +37,8 @@ use crate::prompts::system_prompt::{
     build_system_prompt, system_prompt_breakdown, BuildSystemPromptOptions,
 };
 
+mod peers;
+
 /// The captured request: the system prompt text and the offered tool names.
 type Captured = Arc<Mutex<Option<(String, Vec<String>)>>>;
 

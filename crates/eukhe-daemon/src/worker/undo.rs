@@ -65,6 +65,7 @@ fn answer<T: serde::Serialize>(command: &str, result: Result<T, UndoError>) -> D
         UndoError::NothingToDiff => Some(DaemonErrorInfo::NothingToDiff),
         UndoError::RunInProgress => Some(DaemonErrorInfo::RunInProgress),
         UndoError::NoSnapshots
+        | UndoError::Workspace(_)
         | UndoError::NoTurnSnapshot { .. }
         | UndoError::Unread { .. }
         | UndoError::TooLarge { .. }

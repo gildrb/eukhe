@@ -180,6 +180,10 @@ fn own(layout: &Layout<'_>) -> Vec<OwnRule> {
             OwnPath::Tree(layout.agent_dir.join(PROFILE_DIR)),
             OwnKind::Config,
         ),
+        rule(
+            OwnPath::Tree(layout.agent_dir.join("locks")),
+            OwnKind::SessionRecord,
+        ),
     ];
     own.extend(
         layout

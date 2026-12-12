@@ -368,11 +368,13 @@ impl ChildWorkspace {
     #[tracing::instrument(skip(self, units, scope), fields(root = %self.root.display()))]
     pub async fn hand_back_scoped(
         &self,
+        agent_dir: &Path,
         units: &[String],
         scope: &[bool],
     ) -> anyhow::Result<ScopedHandback> {
         let (root, units, scope) = (self.root.clone(), units.to_vec(), scope.to_vec());
-        tokio::task::spawn_blocking(move || hand_back_at(&root, &units, &scope)).await?
+        let claims = crate::durable::claims::Claims::new(agent_dir, "child hand-back");
+        tokio::task::spawn_blocking(move || hand_back_at(&root, &units, &scope, &claims)).await?
     }
 
     /// End a handed-back workspace: drop the base and the child's copy,
@@ -556,7 +558,12 @@ fn blocked(parent: &Path, path: &Path) -> io::Result<bool> {
 }
 
 /// The scoped hand-back of the workspace at `root`.
-fn hand_back_at(root: &Path, units: &[String], scope: &[bool]) -> anyhow::Result<ScopedHandback> {
+fn hand_back_at(
+    root: &Path,
+    units: &[String],
+    scope: &[bool],
+    claims: &crate::durable::claims::Claims,
+) -> anyhow::Result<ScopedHandback> {
     if units.len() != scope.len() {
         anyhow::bail!(
             "a scope of {} entries over {} units",
@@ -578,6 +585,17 @@ fn hand_back_at(root: &Path, units: &[String], scope: &[bool]) -> anyhow::Result
     let changed = changes(&base, &tree)?;
     let patch = unit_patch(units, &changed);
     let overlay = agent_tree::overlay(&vec![None; units.len()], &patch, scope);
+    let applies = |path: &Path| {
+        unit_of(units, path)
+            .and_then(|unit| overlay.patch.get(unit))
+            .is_some_and(Option::is_some)
+    };
+    let targets: Vec<_> = changed
+        .iter()
+        .filter(|path| applies(path))
+        .map(|path| parent.join(path))
+        .collect();
+    claims.claim(&targets)?;
     let keep = |path: &Path| files::replace(&tree.join(path), &root.join(CONFLICTS).join(path));
     let mut handback = ScopedHandback {
         taken: Vec::new(),
@@ -588,10 +606,7 @@ fn hand_back_at(root: &Path, units: &[String], scope: &[bool]) -> anyhow::Result
     };
     for path in &changed {
         let name = path.to_string_lossy().into_owned();
-        let applies = unit_of(units, path)
-            .and_then(|unit| overlay.patch.get(unit))
-            .is_some_and(Option::is_some);
-        if !applies {
+        if !applies(path) {
             keep(path)?;
             handback.outside.push(name);
             continue;

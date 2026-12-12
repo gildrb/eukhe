@@ -28,6 +28,7 @@ use eukhe_durable::harness::define::define_extension;
 use eukhe_durable::harness::types::{Extension, ToolExecutionApi};
 
 use self::contract::Function;
+use super::claims::Claims;
 use super::path_policy::{call_policy, session_policy, DocumentsGate, EditorAsk};
 use super::settings::EukheSettings;
 use super::HostDeps;
@@ -43,6 +44,7 @@ pub const EDIT_TOOL_NAME: &str = Function::Edit.name();
 /// What the requests and the tools share.
 pub(crate) struct DocumentsHost {
     documents: Documents,
+    claims: Arc<Claims>,
     /// The root of `repo://`: the session's working directory.
     workspace: PathBuf,
     /// The skills `skill://` serves.
@@ -114,6 +116,7 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
     };
     let host = Arc::new(DocumentsHost {
         documents,
+        claims: Arc::clone(&deps.claims),
         workspace: deps.cwd.clone(),
         resources: Arc::clone(&deps.resources),
         memory: deps.memory.clone(),

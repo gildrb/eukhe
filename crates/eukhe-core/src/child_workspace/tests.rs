@@ -207,7 +207,10 @@ async fn a_childs_copy_is_known_by_its_directory_until_its_hand_back() {
         ChildWorkspace::of_tree(workspace.root()),
     );
     let (units, scope) = whole();
-    workspace.hand_back_scoped(&units, &scope).await.unwrap();
+    workspace
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     assert_eq!(
         (found, ChildWorkspace::of_tree(&workspace.tree())),
         ((Some(workspace), None, None), None)
@@ -311,7 +314,10 @@ async fn a_child_sees_only_its_own_changes_in_git_and_none_of_the_parents_reposi
         )
     );
     let (units, scope) = whole();
-    let handback = workspace.hand_back_scoped(&units, &scope).await.unwrap();
+    let handback = workspace
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     assert_eq!(
         (
             handback.taken,
@@ -372,7 +378,10 @@ async fn a_hand_back_takes_the_childs_changes_and_reports_conflicts() {
     write(&parent, "b.txt", "b-parent");
     write(&parent, "c.txt", "c-parent");
     let (units, scope) = whole();
-    let handback = workspace.hand_back_scoped(&units, &scope).await.unwrap();
+    let handback = workspace
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     let kept = workspace.root().join(CONFLICTS);
     assert_eq!(
         (handback, snapshot(&parent), snapshot(&kept)),
@@ -438,8 +447,14 @@ async fn a_hand_back_keeps_each_doc_above_its_item_or_reports_the_conflict() {
     write(&second.tree(), "src/lib.rs", &second_lib);
     write(&second.tree(), "src/b.rs", second_b);
     let (units, scope) = whole();
-    let first_back = first.hand_back_scoped(&units, &scope).await.unwrap();
-    let second_back = second.hand_back_scoped(&units, &scope).await.unwrap();
+    let first_back = first
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
+    let second_back = second
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     let kept = second.root().join(CONFLICTS);
     assert_eq!(
         (first_back, second_back, snapshot(&parent), snapshot(&kept)),
@@ -485,7 +500,18 @@ async fn a_scoped_hand_back_applies_only_the_childs_scope() {
     let units = names(&["", "src", "docs"]);
     let scope = vec![false, true, false];
     let changed = workspace.changed().await.unwrap();
-    let handback = workspace.hand_back_scoped(&units, &scope).await.unwrap();
+    let peer = crate::durable::claims::Claims::new(dir.path(), "peer");
+    peer.claim(&[parent.join("src/old.rs")]).unwrap();
+    assert!(workspace
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .is_err());
+    assert_eq!(fs::read_to_string(parent.join("src/a.rs")).unwrap(), "a0");
+    peer.release();
+    let handback = workspace
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     let kept = workspace.root().join(CONFLICTS);
     assert_eq!(
         (changed, handback, snapshot(&parent), snapshot(&kept)),
@@ -553,10 +579,19 @@ async fn a_scoped_hand_back_cut_by_a_crash_runs_again_to_the_same_result() {
     assert!(!cut.root().join(HANDBACK).exists());
     let units = names(&["src", "docs"]);
     let scope = vec![true, false];
-    let clean_back = clean.hand_back_scoped(&units, &scope).await.unwrap();
-    let cut_back = cut.hand_back_scoped(&units, &scope).await.unwrap();
+    let clean_back = clean
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
+    let cut_back = cut
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     // A repeat after the record returns the record.
-    let again = cut.hand_back_scoped(&units, &scope).await.unwrap();
+    let again = cut
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     let relative = |back: ScopedHandback, root: &Path| ScopedHandback {
         kept: back.kept.map(|kept| {
             Path::new(&kept)
@@ -616,7 +651,10 @@ async fn a_hand_back_after_a_crash_removes_the_copy_the_crash_left_beside_a_path
         "a-child",
     );
     let (units, scope) = whole();
-    let handback = workspace.hand_back_scoped(&units, &scope).await.unwrap();
+    let handback = workspace
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     assert_eq!(
         (handback, snapshot(&parent)),
         (
@@ -647,7 +685,10 @@ async fn a_path_the_parent_holds_as_a_directory_or_under_a_file_is_a_conflict() 
     write(&parent, "p/inner", "inner-parent");
     write(&parent, "q", "q-parent");
     let (units, scope) = whole();
-    let handback = workspace.hand_back_scoped(&units, &scope).await.unwrap();
+    let handback = workspace
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     let kept = workspace.root().join(CONFLICTS);
     assert_eq!(
         (handback, snapshot(&parent), snapshot(&kept)),
@@ -1135,7 +1176,10 @@ async fn a_childs_copy_keeps_the_mise_trust_its_parent_has() {
     // The child's check runs in its copy after the hand-back, with the
     // trust; the close ends it.
     let (units, scope) = whole();
-    workspace.hand_back_scoped(&units, &scope).await.unwrap();
+    workspace
+        .hand_back_scoped(dir.path(), &units, &scope)
+        .await
+        .unwrap();
     let handed_back = tool_env(&tree);
     workspace.close().await.unwrap();
     assert_eq!(

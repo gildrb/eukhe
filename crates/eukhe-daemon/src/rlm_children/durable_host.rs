@@ -996,7 +996,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             // The integration waits for no check: the checks run after it
             // (`check`), in the copies it leaves.
             let handback = workspace
-                .hand_back_scoped(&request.units, &request.scope)
+                .hand_back_scoped(&this.agent_dir, &request.units, &request.scope)
                 .await
                 .with_context(|| {
                     format!(
@@ -1055,7 +1055,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             };
             // The hand-back's record (a repeat returns it, taking nothing).
             let handback = workspace
-                .hand_back_scoped(&request.units, &request.scope)
+                .hand_back_scoped(&this.agent_dir, &request.units, &request.scope)
                 .await
                 .with_context(|| {
                     format!(
