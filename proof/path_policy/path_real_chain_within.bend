@@ -12,49 +12,7 @@ import ../../bend/tools.bend as Tl
 import ../../laws/path_policy/policy.bend as PathPolicy
 import ./base.bend as LA
 import ./base/lemmas.bend as LAE
-import ../base/logic/logic.bend as LLogicLogic
-
-def pch.le_refl(n: Nat) -> {Nat.is_le(n, n) == True{} : Bool}:
-  match n:
-    case 0n:
-      {==}
-    case 1n+k:
-      pch.le_refl(k)
-
-def pch.le0(n: Nat) -> {Nat.is_le(0n, n) == True{} : Bool}:
-  match n:
-    case 0n:
-      {==}
-    case 1n+k:
-      {==}
-
-# 1 + a <= b gives a <= b
-def pch.le_pred(a: Nat, b: Nat, h: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
-  match a:
-    case 0n:
-      pch.le0(b)
-    case 1n+i:
-      match b:
-        case 0n:
-          h
-        case 1n+k:
-          pch.le_pred(i, k, h)
-
-# i <= k and k is not i: 1 + i <= k
-def pch.le_ne(i: Nat, k: Nat, h: {Nat.is_le(i, k) == True{} : Bool}, ne: {Nat.is_eq(k, i) == False{} : Bool}) -> {Nat.is_le(1n+i, k) == True{} : Bool}:
-  match i:
-    case 0n:
-      match k:
-        case 0n:
-          LLogicLogic.absurd_true({Nat.is_le(1n, 0n) == True{} : Bool}, ne)
-        case 1n+j:
-          pch.le0(j)
-    case 1n+a:
-      match k:
-        case 0n:
-          h
-        case 1n+j:
-          pch.le_ne(a, j, h, ne)
+import ./base/real.bend as Real
 
 # no link of a chain sits at /0
 def pch.find_none(k: Nat) -> {Pp.link.find(PathPolicy.pp_chain(k), [0n]) == None{} : Maybe<&2, Pp.Link>}:
@@ -71,7 +29,7 @@ def pch.fs_at(b: Bool, +k: Nat, +i: Nat, eb: {Nat.is_eq(k, i) == b : Bool}, le: 
       +e = LAE.pp.eq_true(k, i, eb)
       Equal.cong(Nat, Maybe<&2, Pp.Link>, z => Some{Pp.Link{[1n+z], True{}, [Tl.Name{z}]}}, k, i, e)
     case False{}:
-      ih(pch.le_ne(i, k, le, eb))
+      ih(Real.prw.le_ne(i, k, le, eb))
 
 # the first link of a chain of k links at /1+i (i < k) is the one to /i
 def pch.find_some(k: Nat, +i: Nat) -> {Nat.is_le(1n+i, k) == True{} : Bool} -> {Pp.link.find(PathPolicy.pp_chain(k), [1n+i]) == Some{Pp.Link{[1n+i], True{}, [Tl.Name{i}]}} : Maybe<&2, Pp.Link>}:
@@ -99,7 +57,7 @@ def pch.walk(i: Nat, f: Nat, +K: Nat, +iK: {Nat.is_le(i, K) == True{} : Bool}, f
         case 1n+g:
           +ea = Equal.sym(Maybe<&2, Pp.Link>, Pp.link.find(PathPolicy.pp_chain(K), [1n+a]), Some{Pp.Link{[1n+a], True{}, [Tl.Name{a}]}}, pch.find_some(K, a)(iK))
           %ea : {Pp.go(1n+g, [Tl.Name{1n+a}], PathPolicy.pp_chain(K), Nil{}, False{}, _) == Pp.Res{[0n], False{}} : Pp.Res}
-          pch.walk(a, g, K, pch.le_pred(a, K, iK), fi)
+          pch.walk(a, g, K, Real.prw.le_pred(a, K, iK), fi)
 
 def PathPolicy.path_real_chain_within(k, le):
-  pch.walk(k, 40n, k, pch.le_refl(k), le)
+  pch.walk(k, 40n, k, Real.prw.le_refl(k), le)
