@@ -580,6 +580,100 @@ pub(crate) fn detail_row(theme: &Theme, width: usize, content: &Line) -> Line {
     line
 }
 
+pub(crate) fn action_row(
+    theme: &Theme,
+    width: usize,
+    label: &str,
+    description: &str,
+    selected: bool,
+) -> Line {
+    let mut row = vec![Span::raw(if selected {
+        crate::glyphs::POINTER
+    } else {
+        " "
+    })];
+    row.push(Span::raw(" "));
+    if selected {
+        row.push(theme.bold(Span::raw(label.to_string())));
+    } else {
+        row.push(theme.fg_span(ThemeColor::Text, label.to_string()));
+    }
+    row.push(theme.fg_span(ThemeColor::Dim, format!("  {description}")));
+    hug_row(
+        &row,
+        str_width(label) + 2 + 2 + str_width(description),
+        selected,
+        width,
+        theme.selection_row_style(),
+    )
+}
+
+pub(crate) fn pane_header_lines(
+    theme: &Theme,
+    width: usize,
+    title: &str,
+    counts: &[(ThemeColor, String)],
+    subtitle: Option<&str>,
+) -> Vec<Line> {
+    let mut title_row = vec![
+        Span::raw("  "),
+        theme.fg_span(ThemeColor::Text, title.to_string()),
+    ];
+    if !counts.is_empty() {
+        let joined_width = counts
+            .iter()
+            .map(|(_, text)| str_width(text) + 3)
+            .sum::<usize>()
+            .saturating_sub(3);
+        let gap = width
+            .saturating_sub(2 + title.chars().count() + 2 + joined_width)
+            .max(2);
+        title_row.push(Span::raw(" ".repeat(gap)));
+        for (index, (color, text)) in counts.iter().enumerate() {
+            if index > 0 {
+                title_row.push(theme.fg_span(ThemeColor::Muted, crate::glyphs::SEP.to_string()));
+            }
+            title_row.push(theme.fg_span(*color, text.clone()));
+        }
+    }
+    let mut lines = vec![rule_row(theme, width), truncate_line(&title_row, width, "")];
+    if let Some(subtitle) = subtitle {
+        if !subtitle.is_empty() {
+            let line = vec![
+                Span::raw("  "),
+                theme.fg_span(ThemeColor::Muted, subtitle.to_string()),
+            ];
+            lines.push(truncate_line(&line, width, ""));
+        }
+    }
+    lines.push(Vec::new());
+    lines
+}
+
+pub(crate) fn pane_footer(
+    mut lines: Vec<Line>,
+    theme: &Theme,
+    width: usize,
+    error: Option<&str>,
+    hint: &str,
+) -> Vec<Line> {
+    let row = |color, text| {
+        truncate_line(
+            &vec![Span::raw("  "), theme.fg_span(color, text)],
+            width,
+            "",
+        )
+    };
+    if let Some(message) = error {
+        lines.push(Vec::new());
+        lines.push(row(ThemeColor::Error, format!("Error: {message}")));
+    }
+    lines.push(Vec::new());
+    lines.push(row(ThemeColor::Dim, hint.to_owned()));
+    lines.push(Vec::new());
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

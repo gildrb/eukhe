@@ -1,11 +1,9 @@
-//! The render concern (moved with its concern): the column geometry and its width
-//! caps, the list's header/hint/error chrome, the detail drill-in's pair block, the
-//! row's primary text, and the action rows the panes render with.
+//! Heartbeat columns and detail rows.
 
 use super::{
-    default_heartbeat_name, fill_row, hug_row, human_schedule, next_run_label, plain_cell,
-    session_label, single_line, source_label, status_dot, str_width, truncate_line, DeliveryMode,
-    HeartbeatEntry, Line, Span, Theme, ThemeColor,
+    default_heartbeat_name, fill_row, human_schedule, next_run_label, plain_cell, session_label,
+    single_line, source_label, status_dot, str_width, truncate_line, DeliveryMode, HeartbeatEntry,
+    Line, Span, Theme, ThemeColor,
 };
 
 /// The table's column width caps: the schedule expression and the label
@@ -226,105 +224,4 @@ impl Columns {
         // the agents view's rows carry.
         fill_row(&row, selected, width, theme.selection_row_style())
     }
-}
-
-/// One action row (the `/mcp` view's control pattern): the `>`-marker
-/// label with its dim description trailing, the selected row washed over
-/// its hug.
-pub(super) fn action_row(
-    theme: &Theme,
-    width: usize,
-    label: &str,
-    description: &str,
-    selected: bool,
-) -> Line {
-    let mut row = vec![Span::raw(if selected {
-        crate::glyphs::POINTER
-    } else {
-        " "
-    })];
-    row.push(Span::raw(" "));
-    if selected {
-        row.push(theme.bold(Span::raw(label.to_string())));
-    } else {
-        row.push(theme.fg_span(ThemeColor::Text, label.to_string()));
-    }
-    row.push(theme.fg_span(ThemeColor::Dim, format!("  {description}")));
-    hug_row(
-        &row,
-        str_width(label) + 2 + 2 + str_width(description),
-        selected,
-        width,
-        theme.selection_row_style(),
-    )
-}
-
-/// The pane's header block: a muted separator rule, then the title row --
-/// the title in plain text (the `/model` picker carries no accent color),
-/// the status counts trailing flush right, an optional muted subtitle,
-/// and a blank line.
-pub(super) fn pane_header_lines(
-    theme: &Theme,
-    width: usize,
-    title: &str,
-    counts: &[(ThemeColor, String)],
-    subtitle: Option<&str>,
-) -> Vec<Line> {
-    let mut title_row = vec![
-        Span::raw("  "),
-        theme.fg_span(ThemeColor::Text, title.to_string()),
-    ];
-    if !counts.is_empty() {
-        let joined_width = counts
-            .iter()
-            .map(|(_, text)| str_width(text) + 3)
-            .sum::<usize>()
-            .saturating_sub(3);
-        let gap = width
-            .saturating_sub(2 + title.chars().count() + 2 + joined_width)
-            .max(2);
-        title_row.push(Span::raw(" ".repeat(gap)));
-        for (index, (color, text)) in counts.iter().enumerate() {
-            if index > 0 {
-                title_row.push(theme.fg_span(ThemeColor::Muted, crate::glyphs::SEP.to_string()));
-            }
-            title_row.push(theme.fg_span(*color, text.clone()));
-        }
-    }
-    let mut lines = vec![
-        vec![theme.fg_span(
-            ThemeColor::BorderMuted,
-            crate::glyphs::RULE.repeat(width.max(1)),
-        )],
-        truncate_line(&title_row, width, ""),
-    ];
-    if let Some(subtitle) = subtitle {
-        if !subtitle.is_empty() {
-            let line = vec![
-                Span::raw("  "),
-                theme.fg_span(ThemeColor::Muted, subtitle.to_string()),
-            ];
-            lines.push(truncate_line(&line, width, ""));
-        }
-    }
-    lines.push(Vec::new());
-    lines
-}
-
-/// The hint row (TS `keyHint`: dim key text, muted ` description`).
-pub(super) fn hint_line(theme: &Theme, width: usize, hint: &str) -> Line {
-    let line = vec![
-        Span::raw("  "),
-        theme.fg_span(ThemeColor::Dim, hint.to_string()),
-    ];
-    truncate_line(&line, width, "")
-}
-
-/// An error line (TS `Error: <message>` in the error color).
-pub(super) fn error_line(theme: &Theme, width: usize, message: &str) -> Line {
-    let line = vec![
-        Span::raw("  "),
-        theme.fg_span(ThemeColor::Error, format!("Error: {message}")),
-    ];
-    truncate_line(&line, width, "")
 }

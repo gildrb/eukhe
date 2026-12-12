@@ -15,16 +15,13 @@
 use serde_json::Value;
 
 use crate::keybindings::{format_key_text, KeybindingsManager};
-use crate::menu_panel::{fill_row, hug_row, menu_list_layout, plain_cell, status_dot};
+use crate::menu_panel::{
+    action_row, fill_row, menu_list_layout, pane_footer, pane_header_lines, plain_cell, status_dot,
+};
 use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_line, wrap_text};
 use crate::{Line, Span};
 
-// The wire/parse + label layer (the cron-job and catalog shapes, the session scoping
-// and sort, the session/source/default labels, and the timestamp/countdown helpers)
-// moved to the child module at the same tree position (heartbeats_picker::data); the
-// facade re-exports keep every crate path stable (the wire contract rides the
-// facade, the composition-root pattern).
 mod data;
 
 pub use data::{
@@ -33,23 +30,13 @@ pub use data::{
     DeliveryMode, HeartbeatEntry, HeartbeatJob, JobSource, JobStatus,
 };
 
-// The cron interpreter (the field vocabulary, the day names, and the
-// human-readable schedule form) moved to the child module at the same tree
-// position (heartbeats_picker::schedule); the facade re-export keeps the pub API
-// path stable (human_schedule rides the facade).
 mod schedule;
 
 pub use schedule::human_schedule;
 
-// The pane chrome (the column geometry and its caps, the header/hint/error rows, the
-// detail drill-in's pair block, the row primary, and the action rows) moved to the
-// child module at the same tree position (heartbeats_picker::render); the facade
-// bindings keep the picker impl's bare call sites in scope.
 mod render;
 
-use render::{
-    action_row, detail_block_lines, detail_pairs, error_line, hint_line, pane_header_lines, Columns,
-};
+use render::{detail_block_lines, detail_pairs, Columns};
 
 /// The preferred visible rows of the list (TS
 /// `PREFERRED_VISIBLE_HEARTBEATS`).
@@ -453,7 +440,7 @@ impl HeartbeatsPicker {
                 ]);
             }
         }
-        lines.extend(self.pane_footer(theme, width, &Self::list_hint(kb)));
+        lines = self.finish_pane(lines, theme, width, &Self::list_hint(kb));
         // The budget math keeps every normal viewport exact; a terminal
         // shorter than the frame itself degrades by truncation -- the
         // pane never renders past its allocated rows.
@@ -498,8 +485,7 @@ impl HeartbeatsPicker {
                 Span::raw("  "),
                 theme.fg_span(ThemeColor::Muted, "This heartbeat is no longer available."),
             ]);
-            lines.extend(self.pane_footer(theme, width, &Self::detail_hint(kb)));
-            return lines;
+            return self.finish_pane(lines, theme, width, &Self::detail_hint(kb));
         };
         let name = entry
             .job
@@ -599,7 +585,7 @@ impl HeartbeatsPicker {
                 index == action_index,
             ));
         }
-        lines.extend(self.pane_footer(theme, width, &Self::detail_hint(kb)));
+        lines = self.finish_pane(lines, theme, width, &Self::detail_hint(kb));
         lines.truncate(self.viewport_rows.max(1));
         lines
     }
@@ -648,12 +634,13 @@ impl HeartbeatsPicker {
         )
     }
 
-    /// The pane footer: the fetch and action errors, a blank, the hint
-    /// line, and one blank line below the shortcuts (the operator's
-    /// 2026-09-24 ruling: no rule rides under the hint -- the /model
-    /// geometry, with the same single blank of spacing below).
-    fn pane_footer(&self, theme: &Theme, width: usize, hint: &str) -> Vec<Line> {
-        let mut lines = Vec::new();
+    fn finish_pane(
+        &self,
+        mut lines: Vec<Line>,
+        theme: &Theme,
+        width: usize,
+        hint: &str,
+    ) -> Vec<Line> {
         if let Some(fetch_error) = &self.fetch_error {
             lines.push(Vec::new());
             let line = vec![
@@ -665,20 +652,9 @@ impl HeartbeatsPicker {
             ];
             lines.push(truncate_line(&line, width, ""));
         }
-        if let Some(error) = &self.error {
-            lines.push(Vec::new());
-            lines.push(error_line(theme, width, error));
-        }
-        lines.push(Vec::new());
-        lines.push(hint_line(theme, width, hint));
-        lines.push(Vec::new());
-        lines
+        pane_footer(lines, theme, width, self.error.as_deref(), hint)
     }
 }
 
-// The unit battery moved with its concern to the child module at the same tree
-// position (heartbeats_picker::tests); the facade decl keeps the cfg(test) gate and
-// the descendant glob reaches every facade-resident item (the agents-view/interactive
-// stage-1 pattern).
 #[cfg(test)]
 mod tests;

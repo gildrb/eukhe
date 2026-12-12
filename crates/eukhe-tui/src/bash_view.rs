@@ -22,26 +22,18 @@ use serde_json::Value;
 
 use crate::keybindings::{format_key_text, KeybindingsManager};
 use crate::menu_panel::{
-    fill_row, hug_row, menu_list_layout, plain_cell, scrub_controls, status_dot,
+    action_row, fill_row, menu_list_layout, pane_footer, pane_header_lines, plain_cell,
+    scrub_controls, status_dot,
 };
 use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_line, wrap_text};
 use crate::{Line, Span};
 
-// The paint primitives (the columned table geometry and the row/line
-// shapers the pane's render methods assemble over) moved to the child
-// module at the same tree position (bash_view::render); the facade
-// bindings keep the render methods' and the key loop's bare paths in
-// scope, and the duration re-import keeps the unit battery's bare
-// duration calls in scope.
 mod render;
 
 #[cfg(test)]
 use render::format_duration;
-use render::{
-    action_row, clean_line, error_line, hint_line, marker_line, metadata_row, pane_header_lines,
-    Columns,
-};
+use render::{clean_line, marker_line, metadata_row, Columns};
 
 /// The preferred visible rows of the list.
 const PREFERRED_VISIBLE: usize = 8;
@@ -646,7 +638,13 @@ impl BashView {
                 ]);
             }
         }
-        lines.extend(self.pane_footer(theme, width, &Self::list_hint(kb)));
+        lines = pane_footer(
+            lines,
+            theme,
+            width,
+            self.error.as_deref(),
+            &Self::list_hint(kb),
+        );
         // The budget math keeps every normal viewport exact; a terminal
         // shorter than the frame itself degrades by truncation -- the
         // pane never renders past its allocated rows.
@@ -672,8 +670,13 @@ impl BashView {
                 Span::raw("  "),
                 theme.fg_span(ThemeColor::Muted, "This command is no longer available."),
             ]);
-            lines.extend(self.pane_footer(theme, width, &self.detail_hint(kb)));
-            return lines;
+            return pane_footer(
+                lines,
+                theme,
+                width,
+                self.error.as_deref(),
+                &self.detail_hint(kb),
+            );
         };
         // The drill-in's command block is the EXACT command -- embedded
         // newlines and spacing stay verbatim -- with the non-newline
@@ -809,7 +812,13 @@ impl BashView {
             let (label, description) = &actions[0];
             lines.push(action_row(theme, width, label, description, true));
         }
-        lines.extend(self.pane_footer(theme, width, &self.detail_hint(kb)));
+        lines = pane_footer(
+            lines,
+            theme,
+            width,
+            self.error.as_deref(),
+            &self.detail_hint(kb),
+        );
         lines.truncate(self.viewport_rows.max(1));
         // The key loop's scroll math walks the same region the pane
         // rendered: record its height after the truncation above (a
@@ -876,21 +885,6 @@ impl BashView {
                 key("tui.select.cancel", "Esc"),
             )
         }
-    }
-
-    /// The pane footer: the error block, a blank, the hint line, and one
-    /// blank line below the shortcuts (the operator's 2026-09-24 ruling:
-    /// no rule rides under the hint -- spacing, not a divider).
-    fn pane_footer(&self, theme: &Theme, width: usize, hint: &str) -> Vec<Line> {
-        let mut lines = Vec::new();
-        if let Some(error) = &self.error {
-            lines.push(Vec::new());
-            lines.push(error_line(theme, width, error));
-        }
-        lines.push(Vec::new());
-        lines.push(hint_line(theme, width, hint));
-        lines.push(Vec::new());
-        lines
     }
 }
 
