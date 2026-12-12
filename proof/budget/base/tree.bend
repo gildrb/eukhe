@@ -12,18 +12,6 @@ import ./reserve.bend as BR
 # Logic
 # -----
 
-def bt.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# a premise False == True proves anything
-def bt.absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : bt.IfF(_, G)
-  Unit{}
-
 def bt.IfNone(m: Maybe<&2, B.Dim>, G: Type) -> Type:
   match m:
     case None{}:
@@ -39,58 +27,10 @@ def bt.absurd_some(-G: Type, -d: B.Dim, e: {Some{d} == None{} : Maybe<&2, B.Dim>
 # Nat: sums
 # ---------
 
-def bt.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
-  match n:
-    case 0n:
-      {==}
-    case 1n+p:
-      %bt.add_zero(p) : {1n+Nat.add(p, 0n) == 1n+_ : Nat}
-      {==}
-
-def bt.add_succ(a: Nat, -b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Nat}:
-  match a:
-    case 0n:
-      {==}
-    case 1n+p:
-      %bt.add_succ(p, b) : {1n+Nat.add(p, 1n+b) == 1n+_ : Nat}
-      {==}
-
-def bt.add_assoc(a: Nat, -b: Nat, -c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.add(a, Nat.add(b, c)) : Nat}:
-  match a:
-    case 0n:
-      {==}
-    case 1n+p:
-      %bt.add_assoc(p, b, c) : {1n+Nat.add(Nat.add(p, b), c) == 1n+_ : Nat}
-      {==}
-
-def bt.add_comm(a: Nat, +b: Nat) -> {Nat.add(a, b) == Nat.add(b, a) : Nat}:
-  match a:
-    case 0n:
-      Equal.sym(Nat, Nat.add(b, 0n), b, bt.add_zero(b))
-    case 1n+p:
-      %Equal.sym(Nat, Nat.add(b, 1n+p), 1n+Nat.add(b, p), bt.add_succ(b, p)) : {1n+Nat.add(p, b) == _ : Nat}
-      %bt.add_comm(p, b) : {1n+Nat.add(p, b) == 1n+_ : Nat}
-      {==}
-
-# a + (b + c) = b + (a + c)
-def bt.add_lcomm(+a: Nat, +b: Nat, -c: Nat) -> {Nat.add(a, Nat.add(b, c)) == Nat.add(b, Nat.add(a, c)) : Nat}:
-  %bt.add_assoc(a, b, c) : {_ == Nat.add(b, Nat.add(a, c)) : Nat}
-  %Equal.sym(Nat, Nat.add(a, b), Nat.add(b, a), bt.add_comm(a, b)) : {Nat.add(_, c) == Nat.add(b, Nat.add(a, c)) : Nat}
-  bt.add_assoc(b, a, c)
-
-# (a + b) + c = (a + c) + b
-def bt.add_rcomm(a: Nat, +b: Nat, +c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.add(Nat.add(a, c), b) : Nat}:
-  match a:
-    case 0n:
-      bt.add_comm(b, c)
-    case 1n+p:
-      %bt.add_rcomm(p, b, c) : {1n+Nat.add(Nat.add(p, b), c) == 1n+_ : Nat}
-      {==}
-
 # b + (a + c) = (a + b) + c
 def bt.add_rot(+a: Nat, +b: Nat, -c: Nat) -> {Nat.add(b, Nat.add(a, c)) == Nat.add(Nat.add(a, b), c) : Nat}:
-  %bt.add_lcomm(a, b, c) : {_ == Nat.add(Nat.add(a, b), c) : Nat}
-  Equal.sym(Nat, Nat.add(Nat.add(a, b), c), Nat.add(a, Nat.add(b, c)), bt.add_assoc(a, b, c))
+  %BS.bs.add_lcomm(a, b, c) : {_ == Nat.add(Nat.add(a, b), c) : Nat}
+  Equal.sym(Nat, Nat.add(Nat.add(a, b), c), Nat.add(a, Nat.add(b, c)), BS.bs.add_assoc(a, b, c))
 
 def bt.pred(n: Nat) -> Nat:
   match n:
@@ -110,13 +50,6 @@ def bt.add_cancel(k: Nat, -a: Nat, -b: Nat, e: {Nat.add(k, a) == Nat.add(k, b) :
 # Nat: differences and order
 # --------------------------
 
-def bt.sub_zero(n: Nat) -> {Nat.sub(n, 0n) == n : Nat}:
-  match n:
-    case 0n:
-      {==}
-    case 1n+p:
-      {==}
-
 # n + (x - n) = x when n <= x
 def bt.sub_add(+n: Nat, +x: Nat, +e: {Nat.is_le(n, x) == True{} : Bool}) -> {Nat.add(n, Nat.sub(x, n)) == x : Nat}:
   match n x:
@@ -125,41 +58,15 @@ def bt.sub_add(+n: Nat, +x: Nat, +e: {Nat.is_le(n, x) == True{} : Bool}) -> {Nat
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      bt.absurd_ft({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, e)
+      BS.bs.absurd_ft({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, e)
     case 1n+p 1n+q:
       %bt.sub_add(p, q, e) : {1n+Nat.add(p, Nat.sub(q, p)) == 1n+_ : Nat}
       {==}
 
 # (x - n) + n = x when n <= x
 def bt.add_sub(+n: Nat, +x: Nat, +e: {Nat.is_le(n, x) == True{} : Bool}) -> {Nat.add(Nat.sub(x, n), n) == x : Nat}:
-  %bt.add_comm(n, Nat.sub(x, n)) : {_ == x : Nat}
+  %BS.bs.add_comm(n, Nat.sub(x, n)) : {_ == x : Nat}
   bt.sub_add(n, x, e)
-
-# (w + l) - w = l
-def bt.sub_add_l(w: Nat, +l: Nat) -> {Nat.sub(Nat.add(w, l), w) == l : Nat}:
-  match w:
-    case 0n:
-      bt.sub_zero(l)
-    case 1n+q:
-      bt.sub_add_l(q, l)
-
-# (l + w) - w = l
-def bt.sub_add_r(+l: Nat, +w: Nat) -> {Nat.sub(Nat.add(l, w), w) == l : Nat}:
-  %bt.add_comm(w, l) : {Nat.sub(_, w) == l : Nat}
-  bt.sub_add_l(w, l)
-
-# (a - c) + c = a + (c - a): the larger of the two
-def bt.max(a: Nat, c: Nat) -> {Nat.add(Nat.sub(a, c), c) == Nat.add(a, Nat.sub(c, a)) : Nat}:
-  match a c:
-    case 0n 0n:
-      {==}
-    case 0n 1n+q:
-      {==}
-    case 1n+p 0n:
-      {==}
-    case 1n++p 1n++q:
-      %bt.max(p, q) : {Nat.add(Nat.sub(p, q), 1n+q) == 1n+_ : Nat}
-      bt.add_succ(Nat.sub(p, q), q)
 
 # n <= x when n + z <= x
 def bt.le_add_l(+n: Nat, -z: Nat, +x: Nat, +e: {Nat.is_le(Nat.add(n, z), x) == True{} : Bool}) -> {Nat.is_le(n, x) == True{} : Bool}:
@@ -169,7 +76,7 @@ def bt.le_add_l(+n: Nat, -z: Nat, +x: Nat, +e: {Nat.is_le(Nat.add(n, z), x) == T
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      bt.absurd_ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
+      BS.bs.absurd_ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
     case 1n+p 1n+q:
       bt.le_add_l(p, z, q, e)
 
@@ -181,7 +88,7 @@ def bt.le_sub(+n: Nat, -z: Nat, +x: Nat, +e: {Nat.is_le(Nat.add(n, z), x) == Tru
     case 0n 1n+q:
       e
     case 1n+p 0n:
-      bt.absurd_ft({Nat.is_le(z, Nat.sub(0n, 1n+p)) == True{} : Bool}, e)
+      BS.bs.absurd_ft({Nat.is_le(z, Nat.sub(0n, 1n+p)) == True{} : Bool}, e)
     case 1n+p 1n+q:
       bt.le_sub(p, z, q, e)
 
@@ -192,7 +99,7 @@ def bt.le_sub(+n: Nat, -z: Nat, +x: Nat, +e: {Nat.is_le(Nat.add(n, z), x) == Tru
 def bt.ac1(a: Nat, +b: Nat, +y: Nat, +c: Nat) -> {Nat.add(Nat.add(Nat.add(a, b), y), c) == Nat.add(a, Nat.add(Nat.add(b, c), y)) : Nat}:
   match a:
     case 0n:
-      bt.add_rcomm(b, y, c)
+      BS.bs.add_rswap(b, y, c)
     case 1n+p:
       %bt.ac1(p, b, y, c) : {1n+Nat.add(Nat.add(Nat.add(p, b), y), c) == 1n+_ : Nat}
       {==}
@@ -201,7 +108,7 @@ def bt.ac1(a: Nat, +b: Nat, +y: Nat, +c: Nat) -> {Nat.add(Nat.add(Nat.add(a, b),
 def bt.swap_in(a: Nat, +g: Nat, +w: Nat, +y: Nat) -> {Nat.add(Nat.add(a, Nat.add(g, w)), y) == Nat.add(Nat.add(a, Nat.add(g, y)), w) : Nat}:
   match a:
     case 0n:
-      bt.add_rcomm(g, w, y)
+      BS.bs.add_rswap(g, w, y)
     case 1n+p:
       %bt.swap_in(p, g, w, y) : {1n+Nat.add(Nat.add(p, Nat.add(g, w)), y) == 1n+_ : Nat}
       {==}
@@ -209,11 +116,11 @@ def bt.swap_in(a: Nat, +g: Nat, +w: Nat, +y: Nat) -> {Nat.add(Nat.add(a, Nat.add
 # with co added on both sides: x + co is the larger of pf + cf and co, and
 # co + g is cf + cs
 def bt.core_co(+co: Nat, +x: Nat, +y: Nat, +g: Nat, +pf: Nat, +cf: Nat, +cs: Nat, m: {Nat.add(Nat.add(pf, cf), y) == Nat.add(x, co) : Nat}, t: {Nat.add(cf, cs) == Nat.add(co, g) : Nat}) -> {Nat.add(co, Nat.add(x, cs)) == Nat.add(co, Nat.add(pf, Nat.add(g, y))) : Nat}:
-  %bt.add_assoc(co, x, cs) : {_ == Nat.add(co, Nat.add(pf, Nat.add(g, y))) : Nat}
-  %bt.add_comm(x, co) : {Nat.add(_, cs) == Nat.add(co, Nat.add(pf, Nat.add(g, y))) : Nat}
+  %BS.bs.add_assoc(co, x, cs) : {_ == Nat.add(co, Nat.add(pf, Nat.add(g, y))) : Nat}
+  %BS.bs.add_comm(x, co) : {Nat.add(_, cs) == Nat.add(co, Nat.add(pf, Nat.add(g, y))) : Nat}
   %m : {Nat.add(_, cs) == Nat.add(co, Nat.add(pf, Nat.add(g, y))) : Nat}
-  %bt.add_lcomm(pf, co, Nat.add(g, y)) : {Nat.add(Nat.add(Nat.add(pf, cf), y), cs) == _ : Nat}
-  %bt.add_assoc(co, g, y) : {Nat.add(Nat.add(Nat.add(pf, cf), y), cs) == Nat.add(pf, _) : Nat}
+  %BS.bs.add_lcomm(pf, co, Nat.add(g, y)) : {Nat.add(Nat.add(Nat.add(pf, cf), y), cs) == _ : Nat}
+  %BS.bs.add_assoc(co, g, y) : {Nat.add(Nat.add(Nat.add(pf, cf), y), cs) == Nat.add(pf, _) : Nat}
   %t : {Nat.add(Nat.add(Nat.add(pf, cf), y), cs) == Nat.add(pf, Nat.add(_, y)) : Nat}
   bt.ac1(pf, cf, y, cs)
 
@@ -221,20 +128,20 @@ def bt.core_co(+co: Nat, +x: Nat, +y: Nat, +g: Nat, +pf: Nat, +cf: Nat, +cs: Nat
 # is the parent's free, what returns to lent and the new overrun, when the
 # child's overrun co is within what it was funded (cf + cs)
 def bt.core(+pf: Nat, +cf: Nat, +cs: Nat, +co: Nat, +e: {Nat.is_le(co, Nat.add(cf, cs)) == True{} : Bool}) -> {Nat.add(Nat.sub(Nat.add(pf, cf), co), cs) == Nat.add(pf, Nat.add(Nat.sub(Nat.add(cf, cs), co), Nat.sub(co, Nat.add(pf, cf)))) : Nat}:
-  bt.add_cancel(co, Nat.add(Nat.sub(Nat.add(pf, cf), co), cs), Nat.add(pf, Nat.add(Nat.sub(Nat.add(cf, cs), co), Nat.sub(co, Nat.add(pf, cf)))), bt.core_co(co, Nat.sub(Nat.add(pf, cf), co), Nat.sub(co, Nat.add(pf, cf)), Nat.sub(Nat.add(cf, cs), co), pf, cf, cs, Equal.sym(Nat, Nat.add(Nat.sub(Nat.add(pf, cf), co), co), Nat.add(Nat.add(pf, cf), Nat.sub(co, Nat.add(pf, cf))), bt.max(Nat.add(pf, cf), co)), Equal.sym(Nat, Nat.add(co, Nat.sub(Nat.add(cf, cs), co)), Nat.add(cf, cs), bt.sub_add(co, Nat.add(cf, cs), e))))
+  bt.add_cancel(co, Nat.add(Nat.sub(Nat.add(pf, cf), co), cs), Nat.add(pf, Nat.add(Nat.sub(Nat.add(cf, cs), co), Nat.sub(co, Nat.add(pf, cf)))), bt.core_co(co, Nat.sub(Nat.add(pf, cf), co), Nat.sub(co, Nat.add(pf, cf)), Nat.sub(Nat.add(cf, cs), co), pf, cf, cs, BS.bs.max(Nat.add(pf, cf), co), Equal.sym(Nat, Nat.add(co, Nat.sub(Nat.add(cf, cs), co)), Nat.add(cf, cs), bt.sub_add(co, Nat.add(cf, cs), e))))
 
 # (x + cs) + (hh + (ps + r)) = x + (hh + ((ps + cs) + r))
 def bt.lhs_shape(+x: Nat, +hh: Nat, +ps: Nat, +cs: Nat, +r: Nat) -> {Nat.add(Nat.add(x, cs), Nat.add(hh, Nat.add(ps, r))) == Nat.add(x, Nat.add(hh, Nat.add(Nat.add(ps, cs), r))) : Nat}:
   %bt.add_rot(ps, cs, r) : {Nat.add(Nat.add(x, cs), Nat.add(hh, Nat.add(ps, r))) == Nat.add(x, Nat.add(hh, _)) : Nat}
-  %bt.add_lcomm(cs, hh, Nat.add(ps, r)) : {Nat.add(Nat.add(x, cs), Nat.add(hh, Nat.add(ps, r))) == Nat.add(x, _) : Nat}
-  bt.add_assoc(x, cs, Nat.add(hh, Nat.add(ps, r)))
+  %BS.bs.add_lcomm(cs, hh, Nat.add(ps, r)) : {Nat.add(Nat.add(x, cs), Nat.add(hh, Nat.add(ps, r))) == Nat.add(x, _) : Nat}
+  BS.bs.add_assoc(x, cs, Nat.add(hh, Nat.add(ps, r)))
 
 # ((pf + (g + y)) + (hh + (ps + r))) + po = (pf + (hh + (ps + (g + r)))) + (po + y)
 def bt.rhs_shape(+pf: Nat, +hh: Nat, +ps: Nat, +g: Nat, +r: Nat, +po: Nat, +y: Nat) -> {Nat.add(Nat.add(Nat.add(pf, Nat.add(g, y)), Nat.add(hh, Nat.add(ps, r))), po) == Nat.add(Nat.add(pf, Nat.add(hh, Nat.add(ps, Nat.add(g, r)))), Nat.add(po, y)) : Nat}:
-  %bt.add_lcomm(g, ps, r) : {Nat.add(Nat.add(Nat.add(pf, Nat.add(g, y)), Nat.add(hh, Nat.add(ps, r))), po) == Nat.add(Nat.add(pf, Nat.add(hh, _)), Nat.add(po, y)) : Nat}
-  %bt.add_lcomm(g, hh, Nat.add(ps, r)) : {Nat.add(Nat.add(Nat.add(pf, Nat.add(g, y)), Nat.add(hh, Nat.add(ps, r))), po) == Nat.add(Nat.add(pf, _), Nat.add(po, y)) : Nat}
-  %bt.add_comm(y, po) : {Nat.add(Nat.add(Nat.add(pf, Nat.add(g, y)), Nat.add(hh, Nat.add(ps, r))), po) == Nat.add(Nat.add(pf, Nat.add(g, Nat.add(hh, Nat.add(ps, r)))), _) : Nat}
-  %bt.add_assoc(Nat.add(pf, Nat.add(g, Nat.add(hh, Nat.add(ps, r)))), y, po) : {Nat.add(Nat.add(Nat.add(pf, Nat.add(g, y)), Nat.add(hh, Nat.add(ps, r))), po) == _ : Nat}
+  %BS.bs.add_lcomm(g, ps, r) : {Nat.add(Nat.add(Nat.add(pf, Nat.add(g, y)), Nat.add(hh, Nat.add(ps, r))), po) == Nat.add(Nat.add(pf, Nat.add(hh, _)), Nat.add(po, y)) : Nat}
+  %BS.bs.add_lcomm(g, hh, Nat.add(ps, r)) : {Nat.add(Nat.add(Nat.add(pf, Nat.add(g, y)), Nat.add(hh, Nat.add(ps, r))), po) == Nat.add(Nat.add(pf, _), Nat.add(po, y)) : Nat}
+  %BS.bs.add_comm(y, po) : {Nat.add(Nat.add(Nat.add(pf, Nat.add(g, y)), Nat.add(hh, Nat.add(ps, r))), po) == Nat.add(Nat.add(pf, Nat.add(g, Nat.add(hh, Nat.add(ps, r)))), _) : Nat}
+  %BS.bs.add_assoc(Nat.add(pf, Nat.add(g, Nat.add(hh, Nat.add(ps, r)))), y, po) : {Nat.add(Nat.add(Nat.add(pf, Nat.add(g, y)), Nat.add(hh, Nat.add(ps, r))), po) == _ : Nat}
   %bt.swap_in(pf, g, Nat.add(hh, Nat.add(ps, r)), y) : {Nat.add(_, po) == Nat.add(Nat.add(Nat.add(pf, Nat.add(g, Nat.add(hh, Nat.add(ps, r)))), y), po) : Nat}
   {==}
 
@@ -266,12 +173,12 @@ def bt.amt_eq(-a1: Nat, -a2: Nat, -b1: Nat, -b2: Nat, -c1: Nat, -c2: Nat, -d1: N
 def bt.add4_zero(x: B.Amt) -> {B.add4(x, B.zero()) == x : B.Amt}:
   match x:
     case B.Amt{+a, +b, +c, +d}:
-      bt.amt_eq(Nat.add(a, 0n), a, Nat.add(b, 0n), b, Nat.add(c, 0n), c, Nat.add(d, 0n), d, bt.add_zero(a), bt.add_zero(b), bt.add_zero(c), bt.add_zero(d))
+      bt.amt_eq(Nat.add(a, 0n), a, Nat.add(b, 0n), b, Nat.add(c, 0n), c, Nat.add(d, 0n), d, BS.bs.add_zero(a), BS.bs.add_zero(b), BS.bs.add_zero(c), BS.bs.add_zero(d))
 
 # ((f - w) + w) - 0 = f when w <= f
 def bt.back(+f: Nat, +w: Nat, +e: {Nat.is_le(w, f) == True{} : Bool}) -> {Nat.sub(Nat.add(Nat.sub(f, w), w), 0n) == f : Nat}:
   %bt.add_sub(w, f, e) : {Nat.sub(Nat.add(Nat.sub(f, w), w), 0n) == _ : Nat}
-  bt.sub_zero(Nat.add(Nat.sub(f, w), w))
+  BS.bs.sub_zero(Nat.add(Nat.sub(f, w), w))
 
 # what was carved out of f and comes back whole is f, when w was within f
 def bt.give_back(f: B.Amt, w: B.Amt, +ea: {Nat.is_le(S.at(B.Cost{}, w), S.at(B.Cost{}, f)) == True{} : Bool}, +eb: {Nat.is_le(S.at(B.Tok{}, w), S.at(B.Tok{}, f)) == True{} : Bool}, +ec: {Nat.is_le(S.at(B.Calls{}, w), S.at(B.Calls{}, f)) == True{} : Bool}, +ed: {Nat.is_le(S.at(B.Reqs{}, w), S.at(B.Reqs{}, f)) == True{} : Bool}) -> {B.sub4(B.add4(B.sub4(f, w), w), B.zero()) == f : B.Amt}:
@@ -281,12 +188,12 @@ def bt.give_back(f: B.Amt, w: B.Amt, +ea: {Nat.is_le(S.at(B.Cost{}, w), S.at(B.C
 
 # w = (w + 0) - 0
 def bt.wz(+w: Nat) -> {w == Nat.sub(Nat.add(w, 0n), 0n) : Nat}:
-  Equal.sym(Nat, Nat.sub(Nat.add(w, 0n), 0n), w, Equal.trans(Nat, Nat.sub(Nat.add(w, 0n), 0n), Nat.add(w, 0n), w, bt.sub_zero(Nat.add(w, 0n)), bt.add_zero(w)))
+  Equal.sym(Nat, Nat.sub(Nat.add(w, 0n), 0n), w, Equal.trans(Nat, Nat.sub(Nat.add(w, 0n), 0n), Nat.add(w, 0n), w, BS.bs.sub_zero(Nat.add(w, 0n)), BS.bs.add_zero(w)))
 
 # (l + w) - ((w + 0) - 0) = l
 def bt.lback(+l: Nat, +w: Nat) -> {Nat.sub(Nat.add(l, w), Nat.sub(Nat.add(w, 0n), 0n)) == l : Nat}:
   %bt.wz(w) : {Nat.sub(Nat.add(l, w), _) == l : Nat}
-  bt.sub_add_r(l, w)
+  BS.bs.sub_add_r(l, w)
 
 # what was lent to a child that spent nothing and comes back is not lent
 def bt.lent_back(l: B.Amt, w: B.Amt) -> {B.sub4(B.add4(l, w), B.sub4(B.add4(w, B.zero()), B.zero())) == l : B.Amt}:
@@ -298,7 +205,7 @@ def bt.lent_back(l: B.Amt, w: B.Amt) -> {B.sub4(B.add4(l, w), B.sub4(B.add4(w, B
 def bt.over_back(o: B.Amt, x: B.Amt) -> {B.add4(o, B.sub4(B.zero(), x)) == o : B.Amt}:
   match o x:
     case B.Amt{+oa, +ob, +oc, +od} B.Amt{xa, xb, xc, xd}:
-      bt.amt_eq(Nat.add(oa, 0n), oa, Nat.add(ob, 0n), ob, Nat.add(oc, 0n), oc, Nat.add(od, 0n), od, bt.add_zero(oa), bt.add_zero(ob), bt.add_zero(oc), bt.add_zero(od))
+      bt.amt_eq(Nat.add(oa, 0n), oa, Nat.add(ob, 0n), ob, Nat.add(oc, 0n), oc, Nat.add(od, 0n), od, BS.bs.add_zero(oa), BS.bs.add_zero(ob), BS.bs.add_zero(oc), BS.bs.add_zero(od))
 
 # x is zero by the code's test exactly when it is by the spec's
 def bt.zero_none(x: B.Amt) -> {B.is_zero4(x) == S.none4(x) : Bool}:
@@ -365,12 +272,12 @@ def bt.fit_le(+d: B.Dim, +w: B.Amt, +b: B.Amt, +f: B.Amt, +now: Nat, +nm: Nat, +
 
 # the code's test of an amount is the spec's, whose reserve adds nothing
 def bt.le_z(+w: Nat, +b: Nat, +f: Nat) -> {Nat.is_le(Nat.add(w, b), f) == Nat.is_le(Nat.add(w, Nat.add(b, 0n)), f) : Bool}:
-  %Equal.sym(Nat, Nat.add(b, 0n), b, bt.add_zero(b)) : {Nat.is_le(Nat.add(w, b), f) == Nat.is_le(Nat.add(w, _), f) : Bool}
+  %Equal.sym(Nat, Nat.add(b, 0n), b, BS.bs.add_zero(b)) : {Nat.is_le(Nat.add(w, b), f) == Nat.is_le(Nat.add(w, _), f) : Bool}
   {==}
 
 # the code's test of the deadline is the spec's, whose reserve adds no time
 def bt.time_z(+now: Nat, +wm: Nat, +bm: Nat, +u: Nat) -> {Nat.is_le(Nat.add(now, Nat.add(wm, bm)), u) == Nat.is_le(Nat.add(now, Nat.add(wm, Nat.add(bm, 0n))), u) : Bool}:
-  %Equal.sym(Nat, Nat.add(bm, 0n), bm, bt.add_zero(bm)) : {Nat.is_le(Nat.add(now, Nat.add(wm, bm)), u) == Nat.is_le(Nat.add(now, Nat.add(wm, _)), u) : Bool}
+  %Equal.sym(Nat, Nat.add(bm, 0n), bm, BS.bs.add_zero(bm)) : {Nat.is_le(Nat.add(now, Nat.add(wm, bm)), u) == Nat.is_le(Nat.add(now, Nat.add(wm, _)), u) : Bool}
   {==}
 
 # five tests, each the same, are the same together
@@ -449,7 +356,7 @@ def bt.mv_keep(+d: B.Dim, +w: B.Amt, +b: B.Amt, +f: B.Amt, +fit: {Nat.is_le(Nat.
 
 # the child's deadline and the reserves' durations end by the parent's
 def bt.mv_time(+now: Nat, +wm: Nat, +bm: Nat, +u: Nat, e: {Nat.is_le(Nat.add(now, Nat.add(wm, bm)), u) == True{} : Bool}) -> {Nat.is_le(Nat.add(Nat.add(now, wm), bm), u) == True{} : Bool}:
-  %Equal.sym(Nat, Nat.add(Nat.add(now, wm), bm), Nat.add(now, Nat.add(wm, bm)), bt.add_assoc(now, wm, bm)) : {Nat.is_le(_, u) == True{} : Bool}
+  %Equal.sym(Nat, Nat.add(Nat.add(now, wm), bm), Nat.add(now, Nat.add(wm, bm)), BS.bs.add_assoc(now, wm, bm)) : {Nat.is_le(_, u) == True{} : Bool}
   e
 
 def bt.moves_fit(m: Maybe<&2, B.Dim>, +now: Nat, +wx: B.Amt, +wm: Nat, +bx: B.Amt, +bm: Nat, +f: B.Amt, -s: B.Amt, +l: B.Amt, -o: B.Amt, -h: List<&2, B.Hold>, +u: Nat, +d: B.Dim, +e: {B.lack(B.need(B.Final{}, B.Ask{bx, bm}, B.Ask{B.zero(), 0n}, B.Ask{wx, wm}), f, now, u) == m : Maybe<&2, B.Dim>}) -> bt.Moves(now, B.Ask{wx, wm}, B.Ask{bx, bm}, B.Acct{f, s, l, o, h, u}, d, B.carve.fit(m, now, B.Ask{wx, wm}, f, s, l, o, h, u)):
@@ -506,13 +413,13 @@ def bt.Returns(+p: B.Acct, +cf: B.Amt, +cs: B.Amt, +d: B.Dim, r: B.Close) -> Typ
 
 # less nothing of z in dimension d is all of x
 def bt.at_sub_clean(+d: B.Dim, +x: B.Amt, +z: B.Amt, clean: {S.at(d, z) == 0n : Nat}) -> {S.at(d, B.sub4(x, z)) == S.at(d, x) : Nat}:
-  %bt.sub_zero(S.at(d, x)) : {S.at(d, B.sub4(x, z)) == _ : Nat}
+  %BS.bs.sub_zero(S.at(d, x)) : {S.at(d, B.sub4(x, z)) == _ : Nat}
   %clean : {S.at(d, B.sub4(x, z)) == Nat.sub(S.at(d, x), _) : Nat}
   BA.ba.at_sub4(x, z, d)
 
 # nothing of z past y in dimension d adds nothing to o
 def bt.at_add_clean(+d: B.Dim, +o: B.Amt, +z: B.Amt, +y: B.Amt, clean: {S.at(d, z) == 0n : Nat}) -> {S.at(d, B.add4(o, B.sub4(z, y))) == S.at(d, o) : Nat}:
-  %bt.add_zero(S.at(d, o)) : {S.at(d, B.add4(o, B.sub4(z, y))) == _ : Nat}
+  %BS.bs.add_zero(S.at(d, o)) : {S.at(d, B.add4(o, B.sub4(z, y))) == _ : Nat}
   %clean : {S.at(d, B.add4(o, B.sub4(z, y))) == Nat.add(S.at(d, o), Nat.sub(_, S.at(d, y))) : Nat}
   %BA.ba.at_sub4(z, y, d) : {S.at(d, B.add4(o, B.sub4(z, y))) == Nat.add(S.at(d, o), _) : Nat}
   BA.ba.at_add4(o, B.sub4(z, y), d)
