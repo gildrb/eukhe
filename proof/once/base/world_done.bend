@@ -464,163 +464,19 @@ def od.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, k: Nat, n: Nat, d: Nat, x
         case False{}:
           LA.ob.self(od.inv(S.Wd{l, False{}, hit, n, k, d, x}))
     case S.Crash{}:
-      match live:
-        case True{}:
-          match hit:
-            case True{}:
-              match l:
-                case O.Absent{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Pending{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Running{again}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Ran{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Unsure{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Void{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-            case False{}:
-              match l:
-                case O.Absent{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Pending{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Running{again}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Ran{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Unsure{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Void{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-        case False{}:
-          match hit:
-            case True{}:
-              match l:
-                case O.Absent{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Pending{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Running{again}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Ran{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Unsure{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-                case O.Void{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
-            case False{}:
-              LA.ob.self(od.inv(S.Wd{l, False{}, False{}, n, k, d, x}))
+      match l:
+        case O.Absent{}:
+          LA.ob.or_true(Bool.not(od.flight(live, hit, k)))
+        case O.Pending{}:
+          LA.ob.or_true(Bool.not(od.flight(live, hit, k)))
+        case O.Running{again}:
+          LA.ob.or_true(Bool.not(od.flight(live, hit, k)))
+        case O.Ran{}:
+          LA.ob.self(Nat.is_le(1n, k))
+        case O.Unsure{}:
+          LA.ob.or_true(Bool.not(od.flight(live, hit, k)))
+        case O.Void{}:
+          LA.ob.or_true(Bool.not(od.flight(live, hit, k)))
 
 def od.stepw(w: S.World, e: S.Ev, p: O.Policy) -> {Bool.or(Bool.not(od.inv(w)), od.inv(Once.wd_step(w, e, p))) == True{} : Bool}:
   match w:

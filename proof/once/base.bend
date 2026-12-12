@@ -73,6 +73,13 @@ def ob.self(a: Bool) -> {Bool.or(Bool.not(a), a) == True{} : Bool}:
     case False{}:
       {==}
 
+def ob.drop_guard(a: Bool, b: Bool) -> {Bool.or(Bool.not(Bool.and(a, b)), b) == True{} : Bool}:
+  match a:
+    case True{}:
+      ob.self(b)
+    case False{}:
+      {==}
+
 # A stronger premise preserves the bound on a journal counter.
 def ob.under(a: Bool, b: Bool, c: Bool, h: {Bool.or(Bool.not(b), c) == True{} : Bool}) -> {Bool.or(Bool.not(Bool.and(a, b)), c) == True{} : Bool}:
   match a:
