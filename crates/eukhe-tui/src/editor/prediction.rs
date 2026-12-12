@@ -125,10 +125,10 @@ impl Predictions {
     }
 
     pub(super) fn update(&mut self, draft: &str, history: &[String]) {
-        self.word = self.complete(draft, history);
+        self.word = self.word_suffix(draft, history);
     }
 
-    fn complete(&self, draft: &str, history: &[String]) -> Option<String> {
+    fn word_suffix(&self, draft: &str, history: &[String]) -> Option<String> {
         let typed = draft.rsplit([' ', '\n']).next()?;
         if typed.chars().nth(1).is_none() || !typed.chars().all(letter) || !prose(draft) {
             return None;
