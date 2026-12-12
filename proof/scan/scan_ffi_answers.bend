@@ -10,294 +10,33 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../base/logic/logic.bend as LLogicLogic
 import ../../laws/scan.bend as Scan
 import ./base.bend as LAScan
+def sc_start(x: Sc.Start) -> {FSc.put_start(x) == Scan.spell_start(x) : String}:
+  match x:
+    case Sc.Begin{o, a}:
+      match o:
+        case Sc.Asc{}:
+          {==}
+        case Sc.Desc{}:
+          {==}
+    case Sc.Refuse{t}:
+      {==}
 
-# PROOF of LAW scan_ffi_answers: case on every field of the request: no field holds a number past a tag, so each spelled request decodes and answers by computation.
+def sc_id(x: Sc.Id) -> {FSc.put_id(x) == Scan.spell_id(x) : String}:
+  match x:
+    case Sc.NoId{}:
+      {==}
+    case Sc.UseId{}:
+      {==}
+    case Sc.RefuseId{t}:
+      {==}
+
+def sc_reply(q: FSc.Req) -> {FSc.answer(q) == Scan.spell_reply(q) : String}:
+  match q:
+    case FSc.QStart{a, c, f}:
+      sc_start(Sc.start(a, c, f))
+    case FSc.QId{c}:
+      sc_id(Sc.cursor_id(c))
 
 def Scan.scan_ffi_answers(q):
-  match q:
-    case FSc.QStart{asked, c, f}:
-      match asked:
-        case None{}:
-          match c:
-            case None{}:
-              match f:
-                case Sc.Asc{}:
-                  {==}
-                case Sc.Desc{}:
-                  {==}
-            case Some{k}:
-              match k:
-                case Sc.Cursor{a, m}:
-                  match a:
-                    case Sc.NoAfter{}:
-                      match m:
-                        case Sc.NoMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                        case Sc.AscMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                        case Sc.DescMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                        case Sc.BadMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                    case Sc.BadAfter{}:
-                      match m:
-                        case Sc.NoMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                        case Sc.AscMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                        case Sc.DescMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                        case Sc.BadMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                    case Sc.SafeAfter{}:
-                      match m:
-                        case Sc.NoMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                        case Sc.AscMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                        case Sc.DescMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-                        case Sc.BadMark{}:
-                          match f:
-                            case Sc.Asc{}:
-                              {==}
-                            case Sc.Desc{}:
-                              {==}
-        case Some{o}:
-          match o:
-            case Sc.Asc{}:
-              match c:
-                case None{}:
-                  match f:
-                    case Sc.Asc{}:
-                      {==}
-                    case Sc.Desc{}:
-                      {==}
-                case Some{k}:
-                  match k:
-                    case Sc.Cursor{a, m}:
-                      match a:
-                        case Sc.NoAfter{}:
-                          match m:
-                            case Sc.NoMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.AscMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.DescMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.BadMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                        case Sc.BadAfter{}:
-                          match m:
-                            case Sc.NoMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.AscMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.DescMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.BadMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                        case Sc.SafeAfter{}:
-                          match m:
-                            case Sc.NoMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.AscMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.DescMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.BadMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-            case Sc.Desc{}:
-              match c:
-                case None{}:
-                  match f:
-                    case Sc.Asc{}:
-                      {==}
-                    case Sc.Desc{}:
-                      {==}
-                case Some{k}:
-                  match k:
-                    case Sc.Cursor{a, m}:
-                      match a:
-                        case Sc.NoAfter{}:
-                          match m:
-                            case Sc.NoMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.AscMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.DescMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.BadMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                        case Sc.BadAfter{}:
-                          match m:
-                            case Sc.NoMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.AscMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.DescMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.BadMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                        case Sc.SafeAfter{}:
-                          match m:
-                            case Sc.NoMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.AscMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.DescMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-                            case Sc.BadMark{}:
-                              match f:
-                                case Sc.Asc{}:
-                                  {==}
-                                case Sc.Desc{}:
-                                  {==}
-    case FSc.QId{c}:
-      match c:
-        case None{}:
-          {==}
-        case Some{a}:
-          match a:
-            case Sc.NoAfter{}:
-              {==}
-            case Sc.BadAfter{}:
-              {==}
-            case Sc.SafeAfter{}:
-              {==}
+  %LAScan.sc_read(q, "") : {FSc.ffi.got(_) == Scan.spell_reply(q) : String}
+  sc_reply(q)

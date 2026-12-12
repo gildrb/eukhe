@@ -147,3 +147,75 @@ def sc_ex(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>}, ok
           LLogicLogic.absurd_true(Sigma<&1, &1, FSc.Req, q => {x == Scan.spell_req(q, "") : String}>, ok)
     case Wr.Bad{}:
       LLogicLogic.absurd_true(Sigma<&1, &1, FSc.Req, q => {x == Scan.spell_req(q, "") : String}>, ok)
+
+# Decode each field with an arbitrary suffix, then compose the stages.
+def sc_order(f: Sc.Order, rest: String) -> {Wr.Got{f, rest} == FSc.get_order(Wr.get_nat(Scan.spell_order(f, rest))) : Wr.Dec<Sc.Order>}:
+  match f:
+    case Sc.Asc{}:
+      {==}
+    case Sc.Desc{}:
+      {==}
+
+def sc_read_cursor(c: Maybe<&2, Sc.Cursor>, rest: String) -> {Wr.Got{c, rest} == FSc.get_cursor(Wr.get_nat(Scan.spell_cursor(c, rest))) : Wr.Dec<Maybe<&2, Sc.Cursor>>}:
+  match c:
+    case None{}:
+      {==}
+    case Some{k}:
+      match k:
+        case Sc.Cursor{a, m}:
+          match a m:
+            case Sc.NoAfter{} Sc.NoMark{}:
+              {==}
+            case Sc.NoAfter{} Sc.AscMark{}:
+              {==}
+            case Sc.NoAfter{} Sc.DescMark{}:
+              {==}
+            case Sc.NoAfter{} Sc.BadMark{}:
+              {==}
+            case Sc.SafeAfter{} Sc.NoMark{}:
+              {==}
+            case Sc.SafeAfter{} Sc.AscMark{}:
+              {==}
+            case Sc.SafeAfter{} Sc.DescMark{}:
+              {==}
+            case Sc.SafeAfter{} Sc.BadMark{}:
+              {==}
+            case Sc.BadAfter{} Sc.NoMark{}:
+              {==}
+            case Sc.BadAfter{} Sc.AscMark{}:
+              {==}
+            case Sc.BadAfter{} Sc.DescMark{}:
+              {==}
+            case Sc.BadAfter{} Sc.BadMark{}:
+              {==}
+
+def sc_read_asked(a: Maybe<&2, Sc.Order>, rest: String) -> {Wr.Got{a, rest} == FSc.get_asked(Wr.get_nat(Scan.spell_asked(a, rest))) : Wr.Dec<Maybe<&2, Sc.Order>>}:
+  match a:
+    case None{}:
+      {==}
+    case Some{o}:
+      match o:
+        case Sc.Asc{}:
+          {==}
+        case Sc.Desc{}:
+          {==}
+
+def sc_read(q: FSc.Req, +rest: String) -> {Wr.Got{q, rest} == FSc.get_req(Wr.get_nat(Scan.spell_req(q, rest))) : Wr.Dec<FSc.Req>}:
+  match q:
+    case FSc.QStart{+a, +c, +f}:
+      %sc_read_asked(a, Scan.spell_cursor(c, Scan.spell_order(f, rest))) : {Wr.Got{FSc.QStart{a, c, f}, rest} == FSc.get_start(_) : Wr.Dec<FSc.Req>}
+      %sc_read_cursor(c, Scan.spell_order(f, rest)) : {Wr.Got{FSc.QStart{a, c, f}, rest} == FSc.get_start.cursor(a, _) : Wr.Dec<FSc.Req>}
+      %sc_order(f, rest) : {Wr.Got{FSc.QStart{a, c, f}, rest} == FSc.get_start.fallback(a, c, _) : Wr.Dec<FSc.Req>}
+      {==}
+    case FSc.QId{c}:
+      match c:
+        case None{}:
+          {==}
+        case Some{a}:
+          match a:
+            case Sc.NoAfter{}:
+              {==}
+            case Sc.BadAfter{}:
+              {==}
+            case Sc.SafeAfter{}:
+              {==}
