@@ -40,14 +40,13 @@ use crate::types::{
     AssistantMessage, AssistantMessageEvent, CacheControlFormat, CacheRetention, DoneReason,
     ErrorReason, JsonValue, Model, ModelThinkingLevel, ProviderHeaders, ProviderResponse,
     ProviderStreamOptions, SimpleStreamOptions, StopReason, StreamOptions, ThinkingBudgets,
-    ThinkingLevel, ToolChoice, TranscriptContext, Usage,
+    ThinkingLevel, ToolChoice, TranscriptContext,
 };
 use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::headers_to_record;
 use crate::utils::js::js_to_string;
-use crate::utils::now_ms;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::stream_failure::{
@@ -200,29 +199,6 @@ fn create_client(
     })
 }
 
-fn empty_output(model: &Model) -> AssistantMessage {
-    AssistantMessage {
-        content: Vec::new(),
-        api: model.api.clone(),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Pending,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    }
-}
-
 fn aborted(signal: Option<&AbortSignal>) -> bool {
     signal.is_some_and(AbortSignal::aborted)
 }
@@ -299,13 +275,13 @@ async fn run(
     let (api_key, grammar_tool_input_properties) = match setup {
         Ok(setup) => setup,
         Err(error) => {
-            let mut output = empty_output(model);
+            let mut output = crate::api::pending_message(model, model.api.clone());
             fail(model, options, &mut output, &error.into(), stream);
             return;
         }
     };
     let mut state = StreamState::new(
-        empty_output(model),
+        crate::api::pending_message(model, model.api.clone()),
         stream,
         model,
         &grammar_tool_input_properties,
@@ -340,7 +316,10 @@ async fn run(
         }
         Err(error) => {
             state.apply_streamed_reasoning_details();
-            let mut output = std::mem::replace(&mut state.output, empty_output(model));
+            let mut output = std::mem::replace(
+                &mut state.output,
+                crate::api::pending_message(model, model.api.clone()),
+            );
             fail(model, options, &mut output, &error, stream);
         }
     }
@@ -577,7 +556,7 @@ pub fn stream(
         Ok(options) => stream_with_options(model, context, options),
         Err(error) => {
             let stream = AssistantMessageEventStream::new();
-            let mut output = empty_output(model);
+            let mut output = crate::api::pending_message(model, model.api.clone());
             fail(
                 model,
                 &OpenAICompletionsOptions::default(),

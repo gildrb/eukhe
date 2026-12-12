@@ -6,7 +6,6 @@
 use eukhe_types::pi_ai::Api;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
@@ -213,29 +212,6 @@ enum OpenBlock {
     Thinking,
 }
 
-fn empty_output(kind: GoogleApiKind, model: &Model) -> AssistantMessage {
-    AssistantMessage {
-        content: Vec::new(),
-        api: Api::parse(kind.api()),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Pending,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    }
-}
-
 /// TS `stream(model, context, options)` of both Google modules.
 /// `create_client` creates the SDK client for a request (TS `createClient...`).
 pub(crate) fn run_google_stream(
@@ -252,7 +228,7 @@ pub(crate) fn run_google_stream(
     let model = model.clone();
     let events = stream.clone();
     tokio::spawn(async move {
-        let mut output = empty_output(kind, &model);
+        let mut output = crate::api::pending_message(&model, Api::parse(kind.api()));
         let signal = options
             .as_ref()
             .ok()

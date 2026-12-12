@@ -37,7 +37,7 @@ use eukhe_types::pi_ai::IndexMap;
 use eukhe_types::pi_ai::{
     Api, AssistantMessage, AssistantMessageEvent, DiagnosticKind, DoneReason, ErrorReason,
     JsonObject, JsonValue, Model, ModelThinkingLevel, OpenAIResponsesCompat, StopReason,
-    TranscriptContext, Transport, Usage, UsageCost,
+    TranscriptContext, Transport,
 };
 
 use crate::api::constrained_sampling::create_grammar_tool_input_properties;
@@ -261,35 +261,7 @@ pub fn stream(
     let model = model.clone();
     let task_stream = event_stream.clone();
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: Api::parse(API),
-            provider: model.provider.clone(),
-            model: Arc::clone(&model.id),
-            response_model: None,
-            response_id: None,
-            provider_thinking_level: None,
-            thinking_level: None,
-            diagnostics: None,
-            usage: Usage {
-                input: 0,
-                output: 0,
-                cache_read: 0,
-                cache_write: 0,
-                cache_write_1h: None,
-                reasoning: None,
-                total_tokens: 0,
-                cost: UsageCost::default(),
-            },
-            stop_reason: StopReason::Pending,
-            deferred: None,
-            error_message: None,
-            raw_stop_reason: None,
-            end_turn: None,
-            timestamp: crate::utils::now_ms(),
-            duration_ms: None,
-            timing: None,
-        };
+        let mut output = crate::api::pending_message(&model, Api::parse(API));
 
         match run(
             &model,

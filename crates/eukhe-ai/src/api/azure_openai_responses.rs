@@ -34,13 +34,12 @@ use crate::models::clamp_thinking_level;
 use crate::types::{
     AssistantMessage, AssistantMessageEvent, DoneReason, JsonObject, JsonValue, Model,
     ModelThinkingLevel, OpenAIResponsesCompat, ProviderHeaders, ProviderResponse,
-    ProviderStreamOptions, SimpleStreamOptions, StopReason, TranscriptContext, Usage,
+    ProviderStreamOptions, SimpleStreamOptions, TranscriptContext,
 };
 use crate::utils::diagnostics::{thrown, ErrorObject, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::headers_to_record;
-use crate::utils::now_ms;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::transcript::{get_declared_tools, resolve_transcript, resolve_transcript_tools};
@@ -203,29 +202,6 @@ fn build_params(
     Ok(JsonValue::Object(params))
 }
 
-fn new_output(model: &Model) -> AssistantMessage {
-    AssistantMessage {
-        content: Vec::new(),
-        api: Api::parse("azure-openai-responses"),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Pending,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    }
-}
-
 async fn run(
     model: &Model,
     context: &TranscriptContext,
@@ -324,7 +300,7 @@ pub fn stream(
             &AzureEndpointOptions::from_extra(&options.extra),
             options.stream.request.env.as_ref(),
         );
-        let mut output = new_output(&model);
+        let mut output = crate::api::pending_message(&model, Api::parse("azure-openai-responses"));
         let mut request_id = None;
         let result = run(
             &model,

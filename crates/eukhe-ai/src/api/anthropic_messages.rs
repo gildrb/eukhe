@@ -30,7 +30,7 @@ use eukhe_types::pi_ai::{
     AnthropicMessagesCompat, AnthropicSessionAffinityFormat, AssistantMessage,
     AssistantMessageEvent, CacheRetention, DoneReason, ErrorReason, JsonObject, JsonValue, Model,
     ModelCompat, ModelThinkingLevel, ProviderHeaders, SessionAffinityFormat, StopReason,
-    ThinkingLevel, ToolChoice, TranscriptContext, Usage,
+    ThinkingLevel, ToolChoice, TranscriptContext,
 };
 use serde::Deserialize;
 
@@ -46,7 +46,6 @@ use crate::models::{adaptive_thinking, thinking_level_map};
 use crate::types::{FetchFunction, ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::now_ms;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::stream_failure::record_stream_failure;
 use crate::utils::transcript::{get_current_tools, resolve_transcript};
@@ -477,32 +476,9 @@ impl StreamFailure {
     }
 }
 
-fn empty_output(model: &Model) -> AssistantMessage {
-    AssistantMessage {
-        content: Vec::new(),
-        api: model.api.clone(),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Pending,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    }
-}
-
 /// A stream that fails before the request starts.
 fn error_stream(model: &Model, message: String) -> AssistantMessageEventStream {
-    let mut output = empty_output(model);
+    let mut output = crate::api::pending_message(model, model.api.clone());
     output.stop_reason = StopReason::Error;
     output.error_message = Some(message);
     let stream = AssistantMessageEventStream::new();
@@ -564,7 +540,7 @@ pub fn stream_anthropic(
     let model = model.clone();
     let target = stream.clone();
     tokio::spawn(async move {
-        let mut output = empty_output(&model);
+        let mut output = crate::api::pending_message(&model, model.api.clone());
         let result = run(&model, &normalized, &options, &mut output, &target).await;
         let signal = options.stream.request.signal.as_ref();
         match result {

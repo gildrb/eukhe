@@ -31,13 +31,12 @@ use crate::types::{
     AssistantMessage, AssistantMessageEvent, CacheRetention, ErrorReason, JsonObject, JsonValue,
     Model, ModelThinkingLevel, ProviderEnv, ProviderHeaders, ProviderResponse,
     ProviderStreamOptions, SimpleStreamOptions, StopReason, ThinkingFormat, ThinkingLevel,
-    TranscriptContext, Usage,
+    TranscriptContext,
 };
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::headers_to_record;
-use crate::utils::now_ms;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
@@ -544,29 +543,6 @@ fn insert_anthropic_cache_control(
     params.insert("cache_control".to_owned(), cache_control);
 }
 
-fn new_output(model: &Model) -> AssistantMessage {
-    AssistantMessage {
-        content: Vec::new(),
-        api: model.api.clone(),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Pending,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    }
-}
-
 /// The done reason of a successful stream.
 pub(crate) fn done_reason(stop_reason: StopReason) -> Option<crate::types::DoneReason> {
     use crate::types::DoneReason;
@@ -748,7 +724,7 @@ pub fn stream(
     let model = model.clone();
     let target = stream.clone();
     tokio::spawn(async move {
-        let mut output = new_output(&model);
+        let mut output = crate::api::pending_message(&model, model.api.clone());
         let mut request_id = None;
         let result = run(
             &model,

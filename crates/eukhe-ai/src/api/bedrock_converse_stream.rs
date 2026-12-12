@@ -37,7 +37,6 @@ use std::sync::Arc;
 use eukhe_types::pi_ai::{
     AssistantMessage, AssistantMessageEvent, DiagnosticKind, DoneReason, ErrorReason, JsonObject,
     JsonValue, Model, StopReason, ThinkingBudgets, ThinkingLevel, ToolChoice, TranscriptContext,
-    Usage,
 };
 use serde::Deserialize;
 
@@ -60,7 +59,6 @@ use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::js::{js_to_string, js_trim, json_stringify, utf16_len};
-use crate::utils::now_ms;
 use crate::utils::stream_failure::{
     record_stream_failure, stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
 };
@@ -381,29 +379,6 @@ fn error(message: impl Into<String>) -> BedrockFailure {
     BedrockFailure::Thrown(ErrorObject::new(message).thrown())
 }
 
-fn create_output(model: &Model) -> AssistantMessage {
-    AssistantMessage {
-        content: Vec::new(),
-        api: "bedrock-converse-stream".into(),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Pending,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    }
-}
-
 /// JS truthiness of a stream item value.
 fn truthy(value: &JsonValue) -> bool {
     match value {
@@ -710,7 +685,7 @@ pub fn stream(
         let mut run = StreamRun {
             model: &model,
             options: &options,
-            output: create_output(&model),
+            output: crate::api::pending_message(&model, "bedrock-converse-stream".into()),
             blocks: StreamBlocks::default(),
             target: &events,
             response_request_id: None,

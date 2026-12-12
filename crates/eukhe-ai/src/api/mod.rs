@@ -99,8 +99,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{
-    AssistantImages, ClassifierContext, ClassifierModel, ClassifierResult, DeferredHandle,
-    ImageModel, ImagesContext, Model, TranscriptContext,
+    Api, AssistantImages, AssistantMessage, ClassifierContext, ClassifierModel, ClassifierResult,
+    DeferredHandle, ImageModel, ImagesContext, Model, StopReason, TranscriptContext, Usage,
 };
 use futures::future::BoxFuture;
 
@@ -110,6 +110,29 @@ use crate::types::{
 };
 use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
+
+fn pending_message(model: &Model, api: Api) -> AssistantMessage {
+    AssistantMessage {
+        content: Vec::new(),
+        api,
+        provider: model.provider.clone(),
+        model: Arc::clone(&model.id),
+        response_model: None,
+        response_id: None,
+        provider_thinking_level: None,
+        thinking_level: None,
+        diagnostics: None,
+        usage: Usage::default(),
+        stop_reason: StopReason::Pending,
+        deferred: None,
+        error_message: None,
+        raw_stop_reason: None,
+        end_turn: None,
+        timestamp: crate::utils::now_ms(),
+        duration_ms: None,
+        timing: None,
+    }
+}
 
 /// Streams a chat request with full (API-specific) options: TS
 /// `ProviderStreams.stream`.

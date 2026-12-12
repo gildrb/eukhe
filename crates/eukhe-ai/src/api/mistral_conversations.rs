@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use eukhe_types::pi_ai::{
     AssistantMessage, AssistantMessageEvent, CacheRetention, DoneReason, ErrorReason, JsonValue,
-    Model, ModelThinkingLevel, StopReason, ToolChoice, TranscriptContext, Usage,
+    Model, ModelThinkingLevel, StopReason, ToolChoice, TranscriptContext,
 };
 
 use super::lazy::lazy_stream;
@@ -31,7 +31,6 @@ use crate::utils::error_body::{safe_json_stringify, truncate_error_text};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::hash::short_hash;
 use crate::utils::js::js_trim;
-use crate::utils::now_ms;
 use crate::utils::stream_failure::{
     record_stream_failure, stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
 };
@@ -226,30 +225,6 @@ impl ToolCallIdNormalizer {
     }
 }
 
-/// TS `createOutput`.
-fn create_output(model: &Model) -> AssistantMessage {
-    AssistantMessage {
-        content: Vec::new(),
-        api: model.api.clone(),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Pending,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    }
-}
-
 /// The body of the TS `stream` task up to `done`.
 async fn run_stream(
     model: &Model,
@@ -346,7 +321,7 @@ pub fn stream(
     let model = model.clone();
     let target = stream.clone();
     tokio::spawn(async move {
-        let mut output = create_output(&model);
+        let mut output = crate::api::pending_message(&model, model.api.clone());
         match run_stream(&model, &normalized_context, &options, &mut output, &target).await {
             Ok(reason) => {
                 target.push(AssistantMessageEvent::Done {
