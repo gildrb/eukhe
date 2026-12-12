@@ -241,41 +241,17 @@ def ov.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, k: Nat, n: Nat, d: Nat, x
             case False{}:
               match l:
                 case O.Absent{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n+qk:
-                      {==}
+                  {==}
                 case O.Pending{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n+qk:
-                      {==}
+                  {==}
                 case O.Running{again}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n+qk:
-                      {==}
+                  {==}
                 case O.Ran{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n+qk:
-                      {==}
+                  {==}
                 case O.Unsure{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n+qk:
-                      {==}
+                  {==}
                 case O.Void{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n+qk:
-                      {==}
+                  {==}
         case False{}:
           LA.ob.self(ov.inv(S.Wd{l, False{}, hit, n, k, d, x}))
     case S.End{}:

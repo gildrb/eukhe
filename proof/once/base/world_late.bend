@@ -336,41 +336,17 @@ def ot.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, x: Nat, k: Nat, n: Nat, d
             case False{}:
               match l:
                 case O.Absent{}:
-                  match x:
-                    case 0n:
-                      {==}
-                    case 1n+qx:
-                      {==}
+                  LA.ob.self(Nat.is_eq(x, 0n))
                 case O.Pending{}:
-                  match x:
-                    case 0n:
-                      {==}
-                    case 1n+qx:
-                      {==}
+                  LA.ob.self(Nat.is_eq(x, 0n))
                 case O.Running{again}:
-                  match x:
-                    case 0n:
-                      {==}
-                    case 1n+qx:
-                      {==}
+                  LA.ob.self(Nat.is_eq(x, 0n))
                 case O.Ran{}:
-                  match x:
-                    case 0n:
-                      {==}
-                    case 1n+qx:
-                      {==}
+                  {==}
                 case O.Unsure{}:
-                  match x:
-                    case 0n:
-                      {==}
-                    case 1n+qx:
-                      {==}
+                  {==}
                 case O.Void{}:
-                  match x:
-                    case 0n:
-                      {==}
-                    case 1n+qx:
-                      {==}
+                  {==}
         case False{}:
           LA.ob.self(ot.inv(S.Wd{l, False{}, hit, n, k, d, x}))
     case S.End{}:

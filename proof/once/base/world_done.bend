@@ -43,6 +43,13 @@ def od.inv(w: S.World) -> Bool:
         case O.Void{}:
           od.flight(live, hit, k)
 
+def od.landed(k: Nat) -> {Nat.is_le(1n, 1n+k) == True{} : Bool}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      {==}
+
 def od.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, k: Nat, n: Nat, d: Nat, x: Nat, p: O.Policy) -> {Bool.or(Bool.not(od.inv(S.Wd{l, live, hit, n, k, d, x})), od.inv(Once.wd_step(S.Wd{l, live, hit, n, k, d, x}, e, p))) == True{} : Bool}:
   match e:
     case S.Mean{}:
@@ -308,53 +315,21 @@ def od.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, k: Nat, n: Nat, d: Nat, x
             case False{}:
               match l:
                 case O.Absent{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  od.landed(k)
                 case O.Pending{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  od.landed(k)
                 case O.Running{again}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  od.landed(k)
                 case O.Ran{}:
                   match k:
                     case 0n:
                       {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                    case 1n+q:
+                      LA.ob.or_true(Bool.not(Nat.is_le(1n, 1n+q)))
                 case O.Unsure{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  od.landed(k)
                 case O.Void{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  od.landed(k)
         case False{}:
           LA.ob.self(od.inv(S.Wd{l, False{}, hit, n, k, d, x}))
     case S.End{}:
