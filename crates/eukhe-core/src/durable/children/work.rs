@@ -112,10 +112,10 @@ impl WorkLedger {
             .and_then(|place| entries.get(place));
         let mut request = Writer::new();
         request.tag(0);
-        match at {
-            None => request.none(),
-            Some(entry) => request.some().nat(entry.borrow().id.get().min(NAT_MAX)),
-        };
+        request.optional(
+            at.map(|entry| entry.borrow().id.get().min(NAT_MAX)),
+            Writer::nat,
+        );
         put_entries(&mut request, entries.get(self.read..).unwrap_or_default());
         self.send(request)
     }

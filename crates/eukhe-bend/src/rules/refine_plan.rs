@@ -280,9 +280,9 @@ pub fn back(id: &str, was: &[Was]) -> Back {
 pub fn norm(summary: Option<&str>, rationale: Option<&str>, outcome: Option<&str>) -> Texts {
     let mut writer = Writer::new();
     writer.tag(NORM);
-    maybe_str(&mut writer, summary);
-    maybe_str(&mut writer, rationale);
-    maybe_str(&mut writer, outcome);
+    writer.optional(summary, Writer::str);
+    writer.optional(rationale, Writer::str);
+    writer.optional(outcome, Writer::str);
     Entry::RefinePlan.evaluate(&mut writer, |reader| {
         Ok(Texts {
             summary: reader.str()?.to_string(),
@@ -340,33 +340,20 @@ pub fn fit(win: Win, conv: u64, search: Search, plen: u64) -> Step {
     })
 }
 
-fn maybe_str(writer: &mut Writer, value: Option<&str>) {
-    match value {
-        Some(value) => writer.some().str(value),
-        None => writer.none(),
-    };
-}
-
 fn put_ed(writer: &mut Writer, ed: &Ed) {
-    match ed.verb {
-        Some(verb) => writer.some().tag(verb_tag(verb)),
-        None => writer.none(),
-    };
-    match ed.comp {
-        Some(comp) => writer.some().tag(comp_tag(comp)),
-        None => writer.none(),
-    };
-    maybe_str(writer, ed.id.as_deref());
-    maybe_str(writer, ed.title.as_deref());
+    writer.optional(ed.verb.map(verb_tag), Writer::tag);
+    writer.optional(ed.comp.map(comp_tag), Writer::tag);
+    writer.optional(ed.id.as_deref(), Writer::str);
+    writer.optional(ed.title.as_deref(), Writer::str);
     writer.bool(ed.content);
     match &ed.pyref {
         Some(pyref) => {
             writer.some();
-            maybe_str(writer, pyref.ty.as_deref());
-            maybe_str(writer, pyref.import.as_deref());
-            maybe_str(writer, pyref.python_import.as_deref());
-            maybe_str(writer, pyref.callable.as_deref());
-            maybe_str(writer, pyref.call_pattern.as_deref());
+            writer.optional(pyref.ty.as_deref(), Writer::str);
+            writer.optional(pyref.import.as_deref(), Writer::str);
+            writer.optional(pyref.python_import.as_deref(), Writer::str);
+            writer.optional(pyref.callable.as_deref(), Writer::str);
+            writer.optional(pyref.call_pattern.as_deref(), Writer::str);
         }
         None => {
             writer.none();

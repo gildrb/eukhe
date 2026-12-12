@@ -71,14 +71,8 @@ pub struct Facts {
 pub fn retryable(facts: Facts) -> Result<bool, Error> {
     let mut request = Writer::new();
     request.tag(0).bool(facts.parked).bool(facts.limit);
-    match facts.status {
-        Some(status) => request.some().nat(u64::from(status)),
-        None => request.none(),
-    };
-    match facts.kind {
-        Some(kind) => request.some().nat(kind.tag()),
-        None => request.none(),
-    };
+    request.optional(facts.status.map(u64::from), Writer::nat);
+    request.optional(facts.kind.map(Cause::tag), Writer::nat);
     request.bool(facts.transient_text);
     Entry::Retry.query(&mut request, crate::wire::read_bool)
 }
@@ -122,10 +116,7 @@ pub fn wait(input: WaitInput) -> Result<Wait, Error> {
         .nat(u64::from(input.attempt))
         .nat(input.cap_ms.min(NAT_MAX))
         .nat(input.draw.min(NAT_MAX));
-    match input.server_ms {
-        Some(ms) => request.some().nat(ms.min(NAT_MAX)),
-        None => request.none(),
-    };
+    request.optional(input.server_ms.map(|ms| ms.min(NAT_MAX)), Writer::nat);
     Entry::Retry.query(&mut request, |reply| {
         Ok(if reply.tag_of(2, "a Delay")? == 0 {
             Wait::After(reply.nat()?)
@@ -173,10 +164,10 @@ pub fn next_switch(len: usize, tried: &[Tried], policy: Policy) -> Result<Option
     request.tag(2).count(len).count(tried.len());
     for attempt in tried {
         request.count(attempt.at);
-        match attempt.server_wait_ms {
-            Some(ms) => request.some().nat(ms.min(NAT_MAX)),
-            None => request.none(),
-        };
+        request.optional(
+            attempt.server_wait_ms.map(|ms| ms.min(NAT_MAX)),
+            Writer::nat,
+        );
     }
     request
         .nat(u64::from(policy.max_switches))

@@ -201,10 +201,7 @@ pub fn build_base_options(
     let cap = budgets_call(
         5,
         |writer| {
-            match base.max_tokens {
-                None => writer.none(),
-                Some(cap) => writer.some().nat(saturated(cap)),
-            };
+            writer.optional(base.max_tokens.map(saturated), Writer::nat);
             writer.nat(saturated(model.max_tokens)).bool(needs);
             write_window(writer, model, context);
         },
@@ -263,10 +260,7 @@ pub(crate) fn write_customs(writer: &mut Writer, custom: Option<&ThinkingBudgets
         [budgets.minimal, budgets.low, budgets.medium, budgets.high]
     });
     for budget in levels {
-        match budget {
-            None => writer.none(),
-            Some(budget) => writer.some().nat(saturated(budget)),
-        };
+        writer.optional(budget.map(saturated), Writer::nat);
     }
 }
 
@@ -366,10 +360,7 @@ pub fn adjust_max_tokens_for_thinking(
     let fit = budgets_call(
         2,
         |writer| {
-            match base_max_tokens {
-                None => writer.none(),
-                Some(base) => writer.some().nat(saturated(base)),
-            };
+            writer.optional(base_max_tokens.map(saturated), Writer::nat);
             writer
                 .nat(saturated(model.max_tokens))
                 .tag(level_tag(reasoning_level));

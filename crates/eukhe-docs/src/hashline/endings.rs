@@ -32,10 +32,7 @@ pub(crate) fn plan(runs: &[EndRun], carry: LineEnding) -> Vec<SepRun> {
     let mut request = Writer::new();
     request.count(runs.len());
     for run in runs {
-        match run.end {
-            Some(end) => request.some().tag(end.tag()),
-            None => request.none(),
-        };
+        request.optional(run.end.map(LineEnding::tag), Writer::tag);
         request.count(run.n);
     }
     request.tag(carry.tag());

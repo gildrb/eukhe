@@ -24,13 +24,6 @@ pub(super) struct SkillCheck {
     pub(super) messages: Vec<String>,
 }
 
-fn text(request: &mut Writer, value: Option<&str>) {
-    match value {
-        None => request.none(),
-        Some(value) => request.some().str(value),
-    };
-}
-
 /// The check of a skill file whose frontmatter has `name` and
 /// `description` (each when it is a string), in a dir named `parent`.
 ///
@@ -45,9 +38,9 @@ pub(super) fn check_skill(
 ) -> Result<SkillCheck, Error> {
     let mut request = Writer::new();
     request.tag(0);
-    text(&mut request, name);
+    request.optional(name, Writer::str);
     request.str(parent);
-    text(&mut request, description);
+    request.optional(description, Writer::str);
     let reply = eukhe_bend::call(Entry::SkillLoad, &request.finish()?)?;
     let mut reader = Reader::reply(&reply)?;
     let loaded = reader.bool()?;
@@ -74,7 +67,7 @@ pub(super) fn check_skill(
 pub(super) fn template_description(description: Option<&str>, body: &str) -> Result<String, Error> {
     let mut request = Writer::new();
     request.tag(1);
-    text(&mut request, description);
+    request.optional(description, Writer::str);
     request.str(body);
     let reply = eukhe_bend::call(Entry::SkillLoad, &request.finish()?)?;
     let mut reader = Reader::reply(&reply)?;

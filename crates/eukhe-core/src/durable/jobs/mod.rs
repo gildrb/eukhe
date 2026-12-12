@@ -152,10 +152,7 @@ impl JobState {
         let mut request = Writer::new();
         // The bound of the bytes kept plus dropped: the wire's largest Nat.
         request.nat(NAT_MAX);
-        match cap {
-            None => request.none(),
-            Some(cap) => request.some().nat(cap.min(NAT_MAX)),
-        };
+        request.optional(cap.map(|cap| cap.min(NAT_MAX)), Writer::nat);
         match self {
             Self::Live { kept, dropped } => {
                 request.tag(0).nat(kept).nat(dropped);
@@ -246,10 +243,7 @@ fn get_end(reply: &mut Reader<'_>) -> Result<JobEnd, WireError> {
 /// A commit as the core's `Maybe<Nat>` (a commit sequence counts commits,
 /// so it stays far below the wire's largest Nat).
 fn put_commit(request: &mut Writer, commit: Option<Seq>) {
-    match commit {
-        None => request.none(),
-        Some(seq) => request.some().nat(seq.get()),
-    };
+    request.optional(commit.map(Seq::get), Writer::nat);
 }
 
 /// The kills of a rewind to the entry committed at `target`, one per job

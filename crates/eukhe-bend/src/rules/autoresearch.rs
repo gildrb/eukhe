@@ -280,10 +280,7 @@ fn put_config(w: &mut Writer, c: &Config) {
     put_strs(w, &c.secondary);
     put_strs(w, &c.scope);
     put_strs(w, &c.off_limits);
-    match c.max_iterations {
-        None => w.none(),
-        Some(n) => w.some().u32(n),
-    };
+    w.optional(c.max_iterations, Writer::u32);
 }
 
 fn status_tag(s: Status) -> u32 {
@@ -328,10 +325,7 @@ fn put_event(w: &mut Writer, e: &Event) {
             deviations,
         } => {
             w.tag(4).tag(status_tag(*status)).str(description);
-            match justification {
-                None => w.none(),
-                Some(text) => w.some().str(text),
-            };
+            w.optional(justification.as_deref(), Writer::str);
             w.u32(*deviations);
         }
         Event::Flag { run, reason } => {

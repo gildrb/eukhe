@@ -28,10 +28,7 @@ pub(super) enum Tail {
 pub(super) fn tail(len: usize, last: Option<usize>) -> Result<Tail, Error> {
     let mut request = Writer::new();
     request.count(len);
-    match last {
-        Some(index) => request.some().count(index),
-        None => request.none(),
-    };
+    request.optional(last, Writer::count);
     let reply = call(Entry::Log, &request.finish()?)?;
     let mut reader = Reader::reply(&reply)?;
     let tag = reader.tag_of(3, "an open of a file")?;

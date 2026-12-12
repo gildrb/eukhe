@@ -62,10 +62,7 @@ pub fn parse(text: &str) -> Result<Pasted, Fail> {
 pub fn verify(code: &str, state: Option<&str>, expected: &str) -> Result<(String, String), Fail> {
     let mut writer = Writer::new();
     writer.tag(VERIFY).str(code);
-    match state {
-        Some(state) => writer.some().str(state),
-        None => writer.none(),
-    };
+    writer.optional(state, Writer::str);
     let Pasted { code, state } =
         Entry::RedirectInput.evaluate(writer.str(expected), read_answer)?;
     let state = expect_core(
@@ -88,10 +85,7 @@ pub fn text(fail: &Fail) -> String {
         Fail::StateMismatch => writer.tag(1),
         Fail::Provider { error, description } => {
             writer.tag(2).str(error);
-            match description {
-                Some(description) => writer.some().str(description),
-                None => writer.none(),
-            }
+            writer.optional(description.as_deref(), Writer::str)
         }
     };
     Entry::RedirectInput.evaluate(&mut writer, read_text)

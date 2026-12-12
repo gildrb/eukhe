@@ -151,8 +151,8 @@ where
     writer.count(schema.props.len());
     for prop in schema.props {
         writer.str(prop.name);
-        maybe_str(&mut writer, prop.kind);
-        maybe_str(&mut writer, prop.items);
+        writer.optional(prop.kind, Writer::str);
+        writer.optional(prop.items, Writer::str);
     }
     writer.bool(schema.closed);
     put_pairs(&mut writer, dialect.aliases);
@@ -160,7 +160,7 @@ where
     writer.count(args.len());
     for arg in args {
         writer.str(&arg.key);
-        maybe_str(&mut writer, arg.plain.as_deref());
+        writer.optional(arg.plain.as_deref(), Writer::str);
         put_value(&mut writer, &arg.value, &arg.reading);
     }
     writer.finish()
@@ -171,13 +171,6 @@ fn put_pairs<'a>(writer: &mut Writer, pairs: impl ExactSizeIterator<Item = (&'a 
     for (key, text) in pairs {
         writer.str(key).str(text);
     }
-}
-
-fn maybe_str(writer: &mut Writer, value: Option<&str>) {
-    match value {
-        Some(text) => writer.some().str(text),
-        None => writer.none(),
-    };
 }
 
 fn put_value(writer: &mut Writer, value: &JsonValue, reading: &Reading) {
@@ -194,11 +187,10 @@ fn put_value(writer: &mut Writer, value: &JsonValue, reading: &Reading) {
         JsonValue::String(text) => {
             writer.tag(3);
             let short = text.chars().nth(SPELL_MAX).is_none();
-            maybe_str(writer, short.then_some(text.as_str()));
-            match &reading.number {
-                Some(number) => writer.some().str(&number.to_string()),
-                None => writer.none(),
-            };
+            writer.optional(short.then_some(text.as_str()), Writer::str);
+            writer.optional(reading.number.as_ref(), |writer, number| {
+                writer.str(&number.to_string())
+            });
             match &reading.container {
                 Container::Plain => writer.tag(0),
                 Container::Brace(object) => writer.tag(1).bool(object.is_some()),

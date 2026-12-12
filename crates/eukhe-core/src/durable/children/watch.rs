@@ -161,10 +161,7 @@ fn ask(
 /// A progress token, saturated at the wire's largest Nat: a count of acts
 /// never comes near it.
 fn put_clock(request: &mut Writer, progress: Option<u64>) {
-    match progress {
-        None => request.none(),
-        Some(token) => request.some().nat(token.min(NAT_MAX)),
-    };
+    request.optional(progress.map(|token| token.min(NAT_MAX)), Writer::nat);
 }
 
 pub(super) fn get_report(reply: &mut Reader<'_>) -> Result<Report, WireError> {

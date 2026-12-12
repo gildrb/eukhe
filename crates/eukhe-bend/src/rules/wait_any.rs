@@ -189,10 +189,7 @@ pub fn step(wake: Wake, delivery: Delivery, event: Event) -> Stepped {
 pub fn timeout_secs(asked: Option<u64>) -> u64 {
     let mut request = Writer::new();
     request.tag(2);
-    match asked {
-        None => request.none(),
-        Some(secs) => request.some().nat(secs.min(NAT_MAX)),
-    };
+    request.optional(asked.map(|secs| secs.min(NAT_MAX)), Writer::nat);
     Entry::WaitAny.evaluate(&mut request, crate::wire::read_nat)
 }
 

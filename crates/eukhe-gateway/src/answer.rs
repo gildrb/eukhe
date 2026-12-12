@@ -22,14 +22,6 @@ pub(crate) enum Answer {
     Stopped,
 }
 
-/// An error that may be missing, on the wire.
-fn maybe(writer: &mut Writer, error: Option<&str>) {
-    match error {
-        Some(error) => writer.some().str(error),
-        None => writer.none(),
-    };
-}
-
 /// The answer `event` carries: a settled assistant message's text (none
 /// when it has no text), failure or stop; the error of a turn that
 /// faulted without an assistant message; or, for a run that ended with no
@@ -69,11 +61,11 @@ pub(crate) fn answer(event: &SessionEvent) -> Option<Answer> {
             for text in texts {
                 writer.str(text);
             }
-            maybe(&mut writer, message.error_message.as_deref());
+            writer.optional(message.error_message.as_deref(), Writer::str);
         }
         SessionEvent::TurnEnd { answer, error } => {
             writer.tag(2).bool(answer.is_some());
-            maybe(&mut writer, error.as_deref());
+            writer.optional(error.as_deref(), Writer::str);
         }
         SessionEvent::AgentStart
         | SessionEvent::TurnStart

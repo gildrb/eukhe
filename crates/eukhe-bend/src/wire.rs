@@ -158,6 +158,18 @@ impl Writer {
         }
     }
 
+    /// A `Maybe` tag followed by the payload only for `Some`.
+    pub fn optional<T>(
+        &mut self,
+        value: Option<T>,
+        write: impl FnOnce(&mut Writer, T) -> &mut Writer,
+    ) -> &mut Writer {
+        match value {
+            Some(item) => write(self.some(), item),
+            None => self.none(),
+        }
+    }
+
     /// `Maybe`: None.
     pub fn none(&mut self) -> &mut Writer {
         self.tag(0)

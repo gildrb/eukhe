@@ -232,10 +232,7 @@ fn put_fact(request: &mut Writer, fact: &Fact) {
         Plan::Every(ms) => request.tag(1).nat(time(ms)),
         Plan::Rule => request.tag(2),
     };
-    match fact.next {
-        None => request.none(),
-        Some(ms) => request.some().nat(time(ms)),
-    };
+    request.optional(fact.next.map(time), Writer::nat);
     request.nat(u64::from(fact.streak));
 }
 
@@ -354,10 +351,7 @@ pub fn edit(fact: &Fact, first: Option<u64>) -> Edit {
     let mut request = Writer::new();
     request.tag(7);
     put_fact(&mut request, fact);
-    match first {
-        None => request.none(),
-        Some(ms) => request.some().nat(time(ms)),
-    };
+    request.optional(first.map(time), Writer::nat);
     Entry::Cron.evaluate(&mut request, |reader| {
         Ok(match reader.tag_of(2, "an edit")? {
             0 => Edit::Locked,
@@ -406,13 +400,6 @@ fn put_slots(request: &mut Writer, slots: &[Slot]) {
     }
 }
 
-fn put_key(request: &mut Writer, key: Option<u64>) {
-    match key {
-        None => request.none(),
-        Some(key) => request.some().nat(key),
-    };
-}
-
 fn get_keeps(reader: &mut Reader<'_>) -> Result<Vec<bool>, WireError> {
     let n = reader.count()?;
     (0..n).map(|_| reader.bool()).collect()
@@ -428,7 +415,7 @@ pub fn take_all(slots: &[Slot], claims: &[Option<u64>], due: u64, now: u64) -> V
     put_slots(&mut request, slots);
     request.count(claims.len());
     for key in claims {
-        put_key(&mut request, *key);
+        request.optional(*key, Writer::nat);
     }
     request.nat(time(due)).nat(time(now));
     Entry::CronFile.evaluate(&mut request, |reader| {
@@ -449,7 +436,7 @@ pub fn recover_all(slots: &[Slot], claims: &[Hold]) -> Swept {
         match claim {
             Hold::Held { key, who } => {
                 request.tag(0);
-                put_key(&mut request, *key);
+                request.optional(*key, Writer::nat);
                 match who {
                     Who::Mine { running } => request.tag(0).bool(*running),
                     Who::Theirs { dead } => request.tag(1).bool(*dead),
@@ -493,7 +480,7 @@ pub fn finish_all(slots: &[Slot], claims: &[Pin], ran: bool, failed: bool, now: 
         match claim {
             Pin::Pinned { key, hit } => {
                 request.tag(0);
-                put_key(&mut request, *key);
+                request.optional(*key, Writer::nat);
                 request.bool(*hit);
             }
             Pin::Unpinned => {

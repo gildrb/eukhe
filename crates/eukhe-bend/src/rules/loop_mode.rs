@@ -120,10 +120,7 @@ pub fn step(state: &LoopState, event: &LoopEvent) -> Result<(LoopState, LoopAct)
                 Some(LoopLimit::Duration { duration_ms }) => w.tag(2).nat(*duration_ms),
             };
             put_condition(&mut w, condition.as_ref());
-            match prompt {
-                Some(text) => w.some().str(text),
-                None => w.none(),
-            };
+            w.optional(prompt.as_deref(), Writer::str);
             w.nat(*now_ms);
         }
         LoopEvent::Stop => {
@@ -355,13 +352,6 @@ fn read_end(r: &mut Reader<'_>) -> Result<LoopEnd, WireError> {
     })
 }
 
-fn put_maybe_nat(w: &mut Writer, value: Option<u64>) {
-    match value {
-        Some(n) => w.some().nat(n),
-        None => w.none(),
-    };
-}
-
 fn read_maybe_nat(r: &mut Reader<'_>) -> Result<Option<u64>, WireError> {
     Ok(if r.maybe()? { Some(r.nat()?) } else { None })
 }
@@ -376,8 +366,8 @@ fn put_state(w: &mut Writer, state: &LoopState) {
         LoopPhase::Ended { end } => w.tag(5).tag(end_tag(end)),
     };
     w.nat(state.iteration);
-    put_maybe_nat(w, state.remaining);
-    put_maybe_nat(w, state.deadline_ms);
+    w.optional(state.remaining, Writer::nat);
+    w.optional(state.deadline_ms, Writer::nat);
     put_condition(w, state.condition.as_ref());
     w.str(&state.prompt).nat(state.failures);
     match state.last_check {

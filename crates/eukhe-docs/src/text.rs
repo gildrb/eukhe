@@ -135,10 +135,7 @@ impl<'a> Projection<'a> {
         request.bool(self.bom).count(self.lines.len());
         for line in &self.lines {
             request.count(line.text.chars().count());
-            match line.end {
-                Some(end) => request.some().tag(end.tag()),
-                None => request.none(),
-            };
+            request.optional(line.end.map(LineEnding::tag), Writer::tag);
         }
     }
 }

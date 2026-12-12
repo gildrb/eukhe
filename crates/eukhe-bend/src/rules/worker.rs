@@ -158,10 +158,7 @@ pub fn forward_pick(
     for (seq, text) in messages {
         w.nat(*seq).str(text);
     }
-    match note {
-        Some(note) => w.some().str(note),
-        None => w.none(),
-    };
+    w.optional(note, Writer::str);
     let reply = call(Entry::Worker, &w.finish()?)?;
     let mut r = Reader::reply(&reply)?;
     let pick = ForwardPick {
@@ -186,10 +183,7 @@ fn put_state(w: &mut Writer, state: &PauseState) {
         PauseMode::Run => 0,
         PauseMode::Paused => 1,
     });
-    match state.parked {
-        Some(id) => w.some().nat(id),
-        None => w.none(),
-    };
+    w.optional(state.parked, Writer::nat);
     w.count(state.kept.len());
     for id in &state.kept {
         w.nat(*id);

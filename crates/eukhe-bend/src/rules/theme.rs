@@ -196,10 +196,7 @@ pub fn resolve(name: &str, sources: &[Source<'_>]) -> Resolution {
     w.tag(1).str(name).count(sources.len());
     for source in sources {
         w.bool(source.custom);
-        match source.stem {
-            Some(stem) => w.some().str(stem),
-            None => w.none(),
-        };
+        w.optional(source.stem, Writer::str);
         match &source.file {
             Some(file) => {
                 w.some();
@@ -284,10 +281,7 @@ fn put_json(w: &mut Writer, json: Json<'_>) {
     match json {
         Json::Str { text, var } => {
             w.tag(0).str(text);
-            match var {
-                Some(i) => w.some().count(i),
-                None => w.none(),
-            };
+            w.optional(var, Writer::count);
         }
         Json::Num(text) => {
             w.tag(1).str(text);
@@ -307,10 +301,7 @@ fn put_file(w: &mut Writer, file: &ThemeFile<'_>) {
     w.count(file.colors.len());
     for &(key, token, value) in &file.colors {
         w.str(key);
-        match token {
-            Some(t) => w.some().u32(t),
-            None => w.none(),
-        };
+        w.optional(token, Writer::u32);
         put_json(w, value);
     }
     for value in file.export {

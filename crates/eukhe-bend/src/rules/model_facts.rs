@@ -206,10 +206,7 @@ pub fn tier_row(rows: &[TierRow]) -> Option<usize> {
     let mut request = Writer::new();
     request.tag(3).count(rows.len());
     for (index, row) in rows.iter().enumerate() {
-        match row.model {
-            None => request.none(),
-            Some(this) => request.some().nat(u64::from(!this)),
-        };
+        request.optional(row.model.map(|this| u64::from(!this)), Writer::nat);
         // Each row carries its index as its multiplier: the reply names it.
         request
             .nat(u64::from(!row.tier))

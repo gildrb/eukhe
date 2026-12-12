@@ -327,10 +327,7 @@ pub(super) fn decide(facts: &AdmitFacts) -> Decision {
     let decided = (|| -> Result<Decision, eukhe_bend::Error> {
         let mut request = Writer::new();
         request.tag(0);
-        match facts.prior {
-            None => request.none(),
-            Some(status) => request.some().tag(status_tag(status)),
-        };
+        request.optional(facts.prior.map(status_tag), Writer::tag);
         request.count(facts.key).count(facts.rows.len());
         for &(key, status) in &facts.rows {
             request.count(key).tag(status_tag(status));

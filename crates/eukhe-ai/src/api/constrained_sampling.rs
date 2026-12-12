@@ -520,10 +520,7 @@ pub struct StrictCandidate {
 pub fn strict_plan(candidates: &[StrictCandidate], cap: Option<u32>) -> Result<Vec<bool>, usize> {
     let answer = || -> Result<Result<Vec<bool>, usize>, eukhe_bend::Error> {
         let mut writer = Writer::new();
-        match cap {
-            None => writer.none(),
-            Some(cap) => writer.some().u32(cap),
-        };
+        writer.optional(cap, Writer::u32);
         writer.count(candidates.len());
         for (id, candidate) in candidates.iter().enumerate() {
             writer.count(id).u32(candidate.priority);

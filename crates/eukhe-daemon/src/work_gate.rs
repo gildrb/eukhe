@@ -122,10 +122,7 @@ pub(crate) fn adopts(worker_build: Option<bool>) -> bool {
 fn adopt(worker_build: Option<bool>) -> Result<bool, Error> {
     let mut request = Writer::new();
     request.tag(3);
-    match worker_build {
-        None => request.none(),
-        Some(same) => request.some().nat(u64::from(!same)),
-    };
+    request.optional(worker_build.map(|same| u64::from(!same)), Writer::nat);
     let reply = eukhe_bend::call(Entry::Launcher, &request.finish()?)?;
     let mut reader = Reader::reply(&reply)?;
     let adopt = reader.tag_of(2, "an adoption verdict")? == 0;
@@ -168,10 +165,7 @@ fn orphan_call(
     work: Work,
 ) -> Result<(bool, OrphanExit), eukhe_bend::Error> {
     let mut request = eukhe_bend::wire::Writer::new();
-    match window_ms {
-        Some(window_ms) => request.some().nat(window_ms),
-        None => request.none(),
-    };
+    request.optional(window_ms, Writer::nat);
     request.nat(absent_ms).tag(match work {
         Work::Idle => 0,
         Work::Ongoing => 1,

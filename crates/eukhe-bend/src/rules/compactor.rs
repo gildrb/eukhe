@@ -78,10 +78,7 @@ impl Line {
             .nat(self.left)
             .nat(self.made)
             .nat(saturate(node));
-        match self.best {
-            None => request.none(),
-            Some(len) => request.some().nat(len),
-        };
+        request.optional(self.best, Writer::nat);
         match reply {
             Reply::Erred => request.tag(0),
             Reply::Says(len) => request.tag(1).nat(saturate(len)),

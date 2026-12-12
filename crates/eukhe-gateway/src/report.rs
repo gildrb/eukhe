@@ -74,10 +74,7 @@ pub(crate) fn step(held: Option<&Answer>, answer: Option<&Answer>, end: &End) ->
                 Work::Running => true,
                 Work::Settled => false,
             });
-            match left {
-                Some(left) => writer.some().str(left),
-                None => writer.none(),
-            };
+            writer.optional(left.as_deref(), Writer::str);
         }
     }
     let mut read_step = || -> Result<Step, Error> {

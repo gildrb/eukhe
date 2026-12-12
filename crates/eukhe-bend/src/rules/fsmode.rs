@@ -148,10 +148,7 @@ pub enum Cwd {
 pub fn session_cwd(cwd: Option<&str>, stat: Stat) -> Result<Cwd, Error> {
     let mut request = Writer::new();
     request.tag(3);
-    match cwd {
-        None => request.none(),
-        Some(path) => request.some().str(path),
-    };
+    request.optional(cwd, Writer::str);
     request.tag(match stat {
         Stat::Absent => 0,
         Stat::File => 1,

@@ -163,10 +163,7 @@ fn veto_call(
 ) -> Result<Option<RevivalVeto>, eukhe_bend::Error> {
     let mut request = Writer::new();
     request.bool(facts.failed).bool(facts.archived);
-    match facts.lease {
-        None => request.none(),
-        Some(pid) => request.some().nat(u64::from(pid)),
-    };
+    request.optional(facts.lease.map(u64::from), Writer::nat);
     match facts.busy {
         Busy::NoRecord => request.tag(0),
         Busy::Unread => request.tag(1),
