@@ -81,196 +81,104 @@ impl fmt::Debug for Color {
         self.0.fmt(f)
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ThemeColor {
-    Accent,
-    Border,
-    BorderAccent,
-    BorderMuted,
-    Success,
-    Error,
-    Warning,
-    Muted,
-    Dim,
-    Text,
-    ThinkingText,
-    UserMessageText,
-    CustomMessageText,
-    CustomMessageLabel,
-    RefinementHeader,
-    RefinementSummary,
-    ToolTitle,
-    ToolOutput,
-    MdBody,
-    MdHeading,
-    MdLink,
-    MdLinkUrl,
-    MdCode,
-    MdCodeBlock,
-    MdCodeBlockBorder,
-    MdQuote,
-    MdQuoteBorder,
-    MdHr,
-    MdListBullet,
-    ToolDiffAdded,
-    ToolDiffRemoved,
-    ToolDiffText,
-    ToolDiffContext,
-    SyntaxComment,
-    SyntaxKeyword,
-    SyntaxFunction,
-    SyntaxVariable,
-    SyntaxString,
-    SyntaxNumber,
-    SyntaxType,
-    SyntaxOperator,
-    SyntaxPunctuation,
-    ContextHigh,
-    BashMode,
+
+macro_rules! slots {
+    ($(#[$doc:meta])* $vis:vis enum $name:ident { $($slot:ident),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        $vis enum $name { $($slot),+ }
+
+        impl $name {
+            const COUNT: usize = [$(Self::$slot),+].len();
+        }
+    };
 }
 
-impl ThemeColor {
-    /// Every slot, in declaration order: `ALL[color as usize] == color`.
-    const ALL: [ThemeColor; 44] = [
-        ThemeColor::Accent,
-        ThemeColor::Border,
-        ThemeColor::BorderAccent,
-        ThemeColor::BorderMuted,
-        ThemeColor::Success,
-        ThemeColor::Error,
-        ThemeColor::Warning,
-        ThemeColor::Muted,
-        ThemeColor::Dim,
-        ThemeColor::Text,
-        ThemeColor::ThinkingText,
-        ThemeColor::UserMessageText,
-        ThemeColor::CustomMessageText,
-        ThemeColor::CustomMessageLabel,
-        ThemeColor::RefinementHeader,
-        ThemeColor::RefinementSummary,
-        ThemeColor::ToolTitle,
-        ThemeColor::ToolOutput,
-        ThemeColor::MdBody,
-        ThemeColor::MdHeading,
-        ThemeColor::MdLink,
-        ThemeColor::MdLinkUrl,
-        ThemeColor::MdCode,
-        ThemeColor::MdCodeBlock,
-        ThemeColor::MdCodeBlockBorder,
-        ThemeColor::MdQuote,
-        ThemeColor::MdQuoteBorder,
-        ThemeColor::MdHr,
-        ThemeColor::MdListBullet,
-        ThemeColor::ToolDiffAdded,
-        ThemeColor::ToolDiffRemoved,
-        ThemeColor::ToolDiffText,
-        ThemeColor::ToolDiffContext,
-        ThemeColor::SyntaxComment,
-        ThemeColor::SyntaxKeyword,
-        ThemeColor::SyntaxFunction,
-        ThemeColor::SyntaxVariable,
-        ThemeColor::SyntaxString,
-        ThemeColor::SyntaxNumber,
-        ThemeColor::SyntaxType,
-        ThemeColor::SyntaxOperator,
-        ThemeColor::SyntaxPunctuation,
-        ThemeColor::ContextHigh,
-        ThemeColor::BashMode,
-    ];
-
-    fn token(self) -> Token {
-        ROLES.fg[self as usize]
+slots! {
+    pub enum ThemeColor {
+        Accent,
+        Border,
+        BorderAccent,
+        BorderMuted,
+        Success,
+        Error,
+        Warning,
+        Muted,
+        Dim,
+        Text,
+        ThinkingText,
+        UserMessageText,
+        CustomMessageText,
+        CustomMessageLabel,
+        RefinementHeader,
+        RefinementSummary,
+        ToolTitle,
+        ToolOutput,
+        MdBody,
+        MdHeading,
+        MdLink,
+        MdLinkUrl,
+        MdCode,
+        MdCodeBlock,
+        MdCodeBlockBorder,
+        MdQuote,
+        MdQuoteBorder,
+        MdHr,
+        MdListBullet,
+        ToolDiffAdded,
+        ToolDiffRemoved,
+        ToolDiffText,
+        ToolDiffContext,
+        SyntaxComment,
+        SyntaxKeyword,
+        SyntaxFunction,
+        SyntaxVariable,
+        SyntaxString,
+        SyntaxNumber,
+        SyntaxType,
+        SyntaxOperator,
+        SyntaxPunctuation,
+        ContextHigh,
+        BashMode,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ThemeBg {
-    SelectedBg,
-    UserMessageBg,
-    CustomMessageBg,
-    ToolPendingBg,
-    ToolSuccessBg,
-    ToolErrorBg,
-    ToolDiffAddedBg,
-    ToolDiffRemovedBg,
-    ToolPanelBg,
-}
-
-impl ThemeBg {
-    /// Every slot, in declaration order: `ALL[bg as usize] == bg`.
-    const ALL: [ThemeBg; 9] = [
-        ThemeBg::SelectedBg,
-        ThemeBg::UserMessageBg,
-        ThemeBg::CustomMessageBg,
-        ThemeBg::ToolPendingBg,
-        ThemeBg::ToolSuccessBg,
-        ThemeBg::ToolErrorBg,
-        ThemeBg::ToolDiffAddedBg,
-        ThemeBg::ToolDiffRemovedBg,
-        ThemeBg::ToolPanelBg,
-    ];
-
-    fn token(self) -> Token {
-        ROLES.bg[self as usize]
+slots! {
+    pub enum ThemeBg {
+        SelectedBg,
+        UserMessageBg,
+        CustomMessageBg,
+        ToolPendingBg,
+        ToolSuccessBg,
+        ToolErrorBg,
+        ToolDiffAddedBg,
+        ToolDiffRemovedBg,
+        ToolPanelBg,
     }
 }
 
-/// The theme colors the terminal UI computes with instead of painting
-/// them as they are: the effort ramp's two ends, the two ends a selection
-/// band lifts toward, and the canvas (the theme's background) that the
-/// onboarding wash lifts from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum ThemeRgb {
-    EffortLow,
-    EffortHigh,
-    LiftLight,
-    LiftDark,
-    Canvas,
-}
-
-impl ThemeRgb {
-    /// Every slot, in declaration order: `ALL[slot as usize] == slot`.
-    const ALL: [ThemeRgb; 5] = [
-        ThemeRgb::EffortLow,
-        ThemeRgb::EffortHigh,
-        ThemeRgb::LiftLight,
-        ThemeRgb::LiftDark,
-        ThemeRgb::Canvas,
-    ];
-
-    fn token(self) -> Token {
-        ROLES.rgb[self as usize]
+slots! {
+    /// The theme colors the terminal UI computes with instead of painting
+    /// them as they are: the effort ramp's two ends, the two ends a selection
+    /// band lifts toward, and the canvas (the theme's background) that the
+    /// onboarding wash lifts from.
+    enum ThemeRgb {
+        EffortLow,
+        EffortHigh,
+        LiftLight,
+        LiftDark,
+        Canvas,
     }
 }
-
-// The slot tables index by discriminant: each `ALL` lists its enum in
-// declaration order.
-const _: () = {
-    let mut index = 0;
-    while index < ThemeColor::ALL.len() {
-        assert!(ThemeColor::ALL[index] as usize == index);
-        index += 1;
-    }
-    let mut index = 0;
-    while index < ThemeBg::ALL.len() {
-        assert!(ThemeBg::ALL[index] as usize == index);
-        index += 1;
-    }
-    let mut index = 0;
-    while index < ThemeRgb::ALL.len() {
-        assert!(ThemeRgb::ALL[index] as usize == index);
-        index += 1;
-    }
-};
 
 /// The theme token of every color slot, decided by the compiled core
 /// (`bend/tui_color.bend` `roles`, entry `bend/ffi_tui_color.bend`): the
 /// ink slots ([`ThemeColor`]), the surface slots ([`ThemeBg`]) and the
 /// colors the UI computes with ([`ThemeRgb`]), each in declaration order.
 struct Roles {
-    fg: [Token; ThemeColor::ALL.len()],
-    bg: [Token; ThemeBg::ALL.len()],
-    rgb: [Token; ThemeRgb::ALL.len()],
+    fg: [Token; ThemeColor::COUNT],
+    bg: [Token; ThemeBg::COUNT],
+    rgb: [Token; ThemeRgb::COUNT],
 }
 
 /// The roles, asked of the core once per process (they are constant).
@@ -287,8 +195,8 @@ impl Roles {
             .into_iter()
             .map(|index| Token::ALL[index])
             .collect();
-        let (fg, rest) = tokens.split_at(ThemeColor::ALL.len());
-        let (bg, rgb) = rest.split_at(ThemeBg::ALL.len());
+        let (fg, rest) = tokens.split_at(ThemeColor::COUNT);
+        let (bg, rgb) = rest.split_at(ThemeBg::COUNT);
         let slots = "the core names one token per color slot";
         Roles {
             fg: fg.try_into().expect(slots),
@@ -406,12 +314,12 @@ static NEXT_THEME_GENERATION: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Clone)]
 pub struct Theme {
     pub name: String,
-    fg: [Style; ThemeColor::ALL.len()],
-    bg: [Option<Color>; ThemeBg::ALL.len()],
+    fg: [Style; ThemeColor::COUNT],
+    bg: [Option<Color>; ThemeBg::COUNT],
     /// The colors the theme computes with ([`ThemeRgb`]), as the palette
     /// paints them (`Palette::rgb`): blends mix the true colors and
     /// quantize their result per [`Theme::mode`].
-    rgb: [Rgb; ThemeRgb::ALL.len()],
+    rgb: [Rgb; ThemeRgb::COUNT],
     /// Light or dark, by the background's luminance (never the name).
     canvas_mode: Mode,
     pub mode: ColorMode,
@@ -450,9 +358,9 @@ impl Theme {
         };
         Theme {
             name: palette.name().to_string(),
-            fg: ThemeColor::ALL.map(|slot| Style::default().fg(color(slot.token()))),
-            bg: ThemeBg::ALL.map(|slot| Some(color(slot.token()))),
-            rgb: ThemeRgb::ALL.map(|slot| palette.rgb(slot.token())),
+            fg: ROLES.fg.map(|token| Style::default().fg(color(token))),
+            bg: ROLES.bg.map(|token| Some(color(token))),
+            rgb: ROLES.rgb.map(|token| palette.rgb(token)),
             canvas_mode: palette.mode(),
             mode,
             generation: NEXT_THEME_GENERATION.fetch_add(1, Ordering::Relaxed),
