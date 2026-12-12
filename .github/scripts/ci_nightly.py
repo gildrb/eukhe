@@ -223,6 +223,9 @@ def run() -> int:
             if builder is not None and builder.poll() is None:
                 builder.terminate()
                 builder.wait()
+        # The Linux candidate is usable as soon as both local jobs pass.
+        # Atomic replacement keeps the last good build through a failed run.
+        archive = archive.replace(STATE / archive.name)
         try:
             dispatch(worktree, sha, refreshed, archive)
         except subprocess.CalledProcessError:
