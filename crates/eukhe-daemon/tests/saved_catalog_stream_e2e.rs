@@ -36,23 +36,9 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-#[path = "support/daemon.rs"]
-mod daemon;
-#[path = "support/process.rs"]
-mod process;
-use daemon::supervisor_command;
-use process::Daemon;
-
-fn spawn_daemon(socket: &std::path::Path, agent_dir: &std::path::Path) -> Daemon {
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir).env(
-            eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-            "15000",
-        ),
-        socket,
-        Duration::from_secs(10),
-    )
-}
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::spawn_daemon;
 
 struct Client {
     reader: BufReader<UnixStream>,

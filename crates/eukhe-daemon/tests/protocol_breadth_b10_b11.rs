@@ -35,28 +35,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-#[path = "support/daemon.rs"]
-mod daemon;
-#[path = "support/process.rs"]
-mod process;
-use daemon::supervisor_command;
-use process::Daemon;
-
-fn spawn_daemon(socket: &std::path::Path, agent_dir: &std::path::Path) -> Daemon {
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            // A supervisor killed at teardown must not leak its session workers
-            // into later test binaries: the worker's supervisor-lost exit (TS
-            // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-            // instead of the 5-minute default.
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(10),
-    )
-}
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::process::Daemon;
+use supervisor::spawn_daemon;
 
 #[path = "support/command_client.rs"]
 mod command_client;

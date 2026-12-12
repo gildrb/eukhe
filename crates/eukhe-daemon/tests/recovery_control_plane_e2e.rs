@@ -39,30 +39,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-#[path = "support/daemon.rs"]
-mod daemon;
-#[path = "support/process.rs"]
-mod process;
 #[path = "support/process_table.rs"]
 mod process_table;
-use daemon::supervisor_command;
-use process::Daemon;
+#[path = "support/supervisor.rs"]
+mod supervisor;
 use process_table::child_pids_of;
-
-fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
-    Daemon::spawn_listening(
-        supervisor_command(socket, agent_dir)
-            // A supervisor killed at teardown must not leak its session workers
-            // into later test binaries: the worker's supervisor-lost exit runs
-            // on this short window instead of the 5-minute default.
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(15),
-    )
-}
+use supervisor::spawn_listening as spawn_supervisor;
 
 /// Worker ids with a registration log line at or after `since` (the
 /// log line lands after the registry records the worker, so it is the

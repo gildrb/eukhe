@@ -42,28 +42,9 @@ use eukhe_daemon::rlm_children::{ParentIdentity, SupervisorChildSessions};
 use eukhe_daemon::supervisor_link::SupervisorLink;
 use serde_json::{json, Value};
 
-#[path = "support/daemon.rs"]
-mod daemon;
-#[path = "support/process.rs"]
-mod process;
-use daemon::supervisor_command;
-use process::Daemon;
-
-fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            // A supervisor killed at teardown must not leak its session workers
-            // into later test binaries: the worker's supervisor-lost exit (TS
-            // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-            // instead of the 5-minute default.
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(10),
-    )
-}
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::spawn_daemon;
 
 /// Minimal JSONL supervisor client (list / kill / `get_last_assistant_text`).
 struct Client {

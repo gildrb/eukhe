@@ -29,14 +29,13 @@
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-#[path = "../support/daemon.rs"]
-mod daemon;
-#[path = "../support/process.rs"]
-mod process;
 #[path = "../support/process_table.rs"]
 mod process_table;
-use daemon::supervisor_command;
-use process::Daemon;
+#[path = "../support/supervisor.rs"]
+mod supervisor;
+use supervisor::daemon::supervisor_command;
+use supervisor::process::Daemon;
+use supervisor::spawn_daemon;
 
 mod attach;
 mod compaction;
@@ -47,22 +46,6 @@ mod read_goldens;
 mod shutdown;
 mod side_questions;
 mod tool_results;
-
-fn spawn_daemon(socket: &std::path::Path, agent_dir: &std::path::Path) -> Daemon {
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            // A supervisor killed at teardown must not leak its session workers
-            // into later test binaries: the worker's supervisor-lost exit (TS
-            // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-            // instead of the 5-minute default.
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(10),
-    )
-}
 
 #[path = "../support/command_client.rs"]
 mod command_client;
