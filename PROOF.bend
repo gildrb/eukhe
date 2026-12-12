@@ -302,8 +302,6 @@ import ./proof/admission/adw_step_refused_keeps.bend as PAdwStepRefusedKeeps
 import ./proof/admission/adw_step_reads_only_ops.bend as PAdwStepReadsOnlyOps
 import ./proof/admission/adw_stepper_example.bend as PAdwStepperExample
 import ./proof/admission/base/entry.bend as LAAdmissionEntry
-import ./proof/admission/admission_step_exact/count.bend as LAAdmissionAdmissionStepExactCount
-import ./proof/admission/admission_step_exact/grant.bend as LAAdmissionAdmissionStepExactGrant
 import ./proof/admission/admission_step_exact.bend as PAdmissionStepExact
 import ./proof/admission/adw_step_exact.bend as PAdwStepExact
 import ./proof/admission/adw_step_spelled.bend as PAdwStepSpelled
