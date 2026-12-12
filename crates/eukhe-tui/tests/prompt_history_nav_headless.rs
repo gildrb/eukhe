@@ -35,7 +35,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod headless;
 
-use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
+mod plan;
+
+use eukhe_tui::interactive::HeadlessStep;
 use headless::options;
 use serde_json::{json, Value};
 
@@ -234,28 +236,7 @@ fn attach_data(id: &str) -> Value {
 
 /// Run a headless plan against a fresh mock supervisor; the captured
 /// frames show the editor surface (the prompt box) and the dock.
-fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
-    std::env::remove_var("TMUX");
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("tui.sock");
-    let supervisor = MockSupervisor::bind(&socket);
-    let handle = std::thread::spawn(move || supervisor.serve());
-
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let plan = HeadlessPlan {
-        steps,
-        width: 100,
-        height: 30,
-    };
-    let outcome = runtime
-        .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
-        .expect("interactive run");
-    handle.join().expect("mock supervisor finished");
-    outcome.frames
-}
+use plan::run_plan;
 
 /// Every step's condition wait must have been satisfied: a barrier that
 /// timed out renders its note, and the note would name the broken step.

@@ -34,9 +34,9 @@ use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod headless;
 
-use eukhe_tui::interactive::{
-    run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
-};
+mod plan;
+
+use eukhe_tui::interactive::{HeadlessStep, InteractiveOptions};
 use serde_json::{json, Value};
 
 struct MockSupervisor {
@@ -413,28 +413,7 @@ fn esc() -> HeadlessStep {
 /// each tree-selector mount lands as its own frame: a ladder that cycles
 /// contributes one "Session Tree" frame per cycle, a terminated ladder
 /// exactly one for the whole run.
-fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
-    std::env::remove_var("TMUX");
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("tui.sock");
-    let supervisor = MockSupervisor::bind(&socket);
-    let handle = std::thread::spawn(move || supervisor.serve());
-
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let plan = HeadlessPlan {
-        steps,
-        width: 100,
-        height: 30,
-    };
-    let outcome = runtime
-        .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
-        .expect("interactive run");
-    handle.join().expect("mock supervisor finished");
-    outcome.frames
-}
+use plan::run_plan;
 
 /// The tree-selector pane's title row (the mount's needle).
 const TREE_PANE: &str = "Session Tree";
