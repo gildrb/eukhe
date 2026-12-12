@@ -37,14 +37,13 @@
 mod commands;
 mod supervisor_wire;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+mod headless;
 use eukhe_tui::interactive::{
-    run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, ModelSelection,
-    SessionSelection, UiMode,
+    run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
 use serde_json::{json, Value};
 
@@ -358,44 +357,6 @@ fn attach_data(id: &str) -> Value {
     })
 }
 
-fn options_with_session(socket: PathBuf, session: SessionSelection) -> InteractiveOptions {
-    InteractiveOptions {
-        budget: None,
-        models: None,
-        socket_path: socket,
-        cwd: PathBuf::from("/tmp"),
-        session_dir: None,
-        script_path: None,
-        model_selection: ModelSelection::default(),
-        model_catalog: Vec::new(),
-        model_configured_providers: std::collections::HashSet::default(),
-        model_recent_models: Vec::new(),
-        default_thinking_level: None,
-        no_session: false,
-        session,
-        initial_message: None,
-        show_images: true,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        layout: eukhe_tui::studio::Layout::Terminal,
-        theme: "forge".to_string(),
-        code_block_indent: "  ".to_string(),
-        tree_filter_mode: String::new(),
-        branch_summary_skip_prompt: false,
-        version: "0.0.0".to_string(),
-        client_auth: None,
-        provider_auth: None,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        session_rlm_depth: None,
-        prompt_stash: Arc::default(),
-        session_has_children: false,
-        restore_dock_focus: false,
-        client_settings: None,
-        dictation: None,
-        daemon_launcher: None,
-        restart: None,
-    }
-}
-
 /// One alt+enter key event (the follow-up key, TS `app.message.followUp`).
 fn alt_enter() -> KeyEvent {
     KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)
@@ -454,7 +415,10 @@ fn run_plan(
         width: 100,
         height: 40,
     };
-    let options = options_with_session(socket, selection);
+    let options = InteractiveOptions {
+        session: selection,
+        ..headless::options(socket)
+    };
     let outcome = runtime.block_on(run_interactive(options, UiMode::Headless(plan)))?;
     let _ = handle.join();
     Ok(RunOutcome {
