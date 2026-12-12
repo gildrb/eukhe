@@ -178,9 +178,9 @@ mod worker;
 pub use budget::{BudgetAudit, BudgetAuditReply, BudgetLimitsReply, BudgetReply};
 pub use chat_view::{ChatViewReply, ChatViewSnapshot, CHAT_VIEW_CAPABILITY};
 pub use command::{
-    AdmissionPriority, AgentPeerScope, CycleDirection, DaemonClientKind, DaemonCommand,
-    DaemonCommandEnvelope, DaemonCommandFrameType, DaemonCommandWire, DaemonSessionLifecycle,
-    DetachReason, ForkPosition, PromptInput, StreamingBehavior,
+    command_plane, AdmissionPriority, AgentPeerScope, CycleDirection, DaemonClientKind,
+    DaemonCommand, DaemonCommandEnvelope, DaemonCommandFrameType, DaemonCommandWire,
+    DaemonSessionLifecycle, DetachReason, ForkPosition, PromptInput, StreamingBehavior,
 };
 pub use cvar::{CvarFailureData, CvarFailureKind, CvarReply, CvarValue};
 pub use memory::{
@@ -194,7 +194,7 @@ pub use outbound::{
     DaemonSessionClosedReason, DaemonSessionSnapshot, SnapshotPurpose, SocketIdentity, StopOutcome,
     KERNEL_NOT_RUNNING_MESSAGE,
 };
-pub use plane::{command_plane, is_session_plane_daemon_command, DaemonCommandPlane};
+pub use plane::{is_session_plane_daemon_command, DaemonCommandPlane};
 pub use session_event::{
     BashRun, CompactionReason, CompactionResult, ErrorSeverity, Failover, FailoverReason,
     SessionEvent, StreamUpdate, ToolOutput, TurnAnswer,

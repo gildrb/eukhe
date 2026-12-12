@@ -161,9 +161,18 @@ macro_rules! daemon_commands {
             $(#[$meta:meta])*
             $variant:ident $(
                 ( $(#[$attr:meta])* $session:ident: $session_type:ty $(,)? )
-            )? => $wire:literal $({ $($fields:tt)* })?,
+            )? => $plane:ident $wire:literal $({ $($fields:tt)* })?,
         )+
     ) => {
+        /// Every command declares its route. Unknown tags stay on the supervisor.
+        #[must_use]
+        pub fn command_plane(command_type: &str) -> super::DaemonCommandPlane {
+            match command_type {
+                $($wire => super::DaemonCommandPlane::$plane,)+
+                _ => super::DaemonCommandPlane::Control,
+            }
+        }
+
         /// Client commands, tagged by `type`. Every variant also carries `id` (when
         /// sent as a bare command) and a catch-all for unknown fields, so wire
         /// round-trips are lossless across schema revisions.
@@ -211,7 +220,7 @@ macro_rules! daemon_commands {
 }
 
 daemon_commands! {
-    List => "list" {
+    List => Control "list" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         all: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -226,7 +235,7 @@ daemon_commands! {
     ListSavedSessions(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "list_saved_sessions" {
+    ) => Control "list_saved_sessions" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,7 +243,7 @@ daemon_commands! {
         #[serde(default)]
         scope: Value,
     },
-    ListAgentPeers => "list_agent_peers" {
+    ListAgentPeers => Control "list_agent_peers" {
         /// The requester's worker token; optional on the wire (the TS
         /// supervisor arm reads an absent token as an authentication
         /// failure, not a parse one).
@@ -244,23 +253,23 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<AgentPeerScope>,
     },
-    GetDirectWorkerTransport(active_session_id: String) => "get_direct_worker_transport",
+    GetDirectWorkerTransport(active_session_id: String) => Control "get_direct_worker_transport",
     /// The supervisor's process-level liveness verdict on the worker that
     /// hosts one session ([`super::WorkerLiveness`]), answered by the
     /// supervisor from the worker's pid without routing to the worker: a
     /// parent whose requests to a child fail asks this before it treats
     /// the child as gone.
-    GetWorkerLiveness(active_session_id: String) => "get_worker_liveness",
+    GetWorkerLiveness(active_session_id: String) => Control "get_worker_liveness",
     /// Worker-to-worker peer ticket (thin-supervisor stage 3): a worker
     /// acting for its session asks the supervisor to mint a single-use
     /// `worker`-purpose grant for a target worker's direct socket so the
     /// delivery bypasses the supervisor's route plane. Authenticated by
     /// the requester's worker token, like `list_agent_peers`.
-    GetWorkerPeerTransport => "get_worker_peer_transport" {
+    GetWorkerPeerTransport => Control "get_worker_peer_transport" {
         worker_token: String,
         target_active_session_id: String,
     },
-    RosterSubscribe => "roster_subscribe",
+    RosterSubscribe => Control "roster_subscribe",
     /// Worker -> supervisor idle-passivation request (TS's whole-worker
     /// idle eviction, worker-driven): a parent-owned child worker whose
     /// park arm proved the idle state and whose idle clock crossed the
@@ -269,7 +278,7 @@ daemon_commands! {
     /// retirement, roster passivation). The supervisor verifies the worker
     /// token and the parent-owned descriptor before stopping. Clients
     /// never send this command; it rides the worker's supervisor link.
-    WorkerIdlePassivation => "worker_idle_passivation" {
+    WorkerIdlePassivation => Control "worker_idle_passivation" {
         worker_token: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         idle_minutes: Option<u64>,
@@ -278,7 +287,7 @@ daemon_commands! {
     /// `roster_delta` worker frame): the worker pushes its slim session
     /// summary so the supervisor's roster tracks live status without
     /// polling. Authenticated by the worker token, like `worker_register`.
-    WorkerRosterDelta => "worker_roster_delta" {
+    WorkerRosterDelta => Control "worker_roster_delta" {
         worker_token: String,
         summary: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -310,15 +319,15 @@ daemon_commands! {
     /// connection closes. A background slot an interactive request takes
     /// back gets a `provider_admission_preempted` frame. Authenticated by
     /// the worker token.
-    ProviderAdmissionAcquire => "provider_admission_acquire" {
+    ProviderAdmissionAcquire => Control "provider_admission_acquire" {
         worker_token: String,
         provider_id: String,
         /// Absent: interactive.
         #[serde(default)]
         priority: AdmissionPriority,
     },
-    RosterUnsubscribe => "roster_unsubscribe",
-    Create => "create" {
+    RosterUnsubscribe => Control "roster_unsubscribe",
+    Create => Control "create" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_path: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -339,7 +348,7 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         launch_env: Option<std::collections::BTreeMap<String, String>>,
     },
-    Attach(active_session_id: String) => "attach" {
+    Attach(active_session_id: String) => Session "attach" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_id: Option<DaemonClientId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -355,7 +364,7 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         launch_env: Option<std::collections::BTreeMap<String, String>>,
     },
-    Reattach(active_session_id: String) => "reattach" {
+    Reattach(active_session_id: String) => Control "reattach" {
         target_active_session_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_id: Option<DaemonClientId>,
@@ -373,14 +382,14 @@ daemon_commands! {
     Detach(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "detach" {
+    ) => Session "detach" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<DetachReason>,
     },
-    CompleteOwnedSession(active_session_id: String) => "complete_owned_session",
-    PromoteOwnedSession(active_session_id: String) => "promote_owned_session",
-    Kill(active_session_id: String) => "kill",
-    Rename(active_session_id: String) => "rename" {
+    CompleteOwnedSession(active_session_id: String) => Control "complete_owned_session",
+    PromoteOwnedSession(active_session_id: String) => Control "promote_owned_session",
+    Kill(active_session_id: String) => Control "kill",
+    Rename(active_session_id: String) => Control "rename" {
         name: String,
         /// Who directed the rename (`renamedBy` on the wire, TS
         /// `AgentFamilyRelationship` — only `"parent"` is sent): set when a
@@ -389,43 +398,43 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         renamed_by: Option<String>,
     },
-    Prompt(active_session_id: String) => "prompt" {
+    Prompt(active_session_id: String) => Session "prompt" {
         message: String,
         #[serde(flatten)]
         input: PromptInput,
     },
-    CancelPromptAdmission(active_session_id: String) => "cancel_prompt_admission" {
+    CancelPromptAdmission(active_session_id: String) => Session "cancel_prompt_admission" {
         admission_id: String,
         /// Cancel session-owned work too when it has not started delivery.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cancel_owned: Option<bool>,
     },
-    PromptAndWait(active_session_id: String) => "prompt_and_wait" {
+    PromptAndWait(active_session_id: String) => Session "prompt_and_wait" {
         message: String,
         #[serde(flatten)]
         input: PromptInput,
     },
-    Steer(active_session_id: String) => "steer" {
+    Steer(active_session_id: String) => Session "steer" {
         message: String,
         #[serde(flatten)]
         input: PromptInput,
     },
-    FollowUp(active_session_id: String) => "follow_up" {
+    FollowUp(active_session_id: String) => Session "follow_up" {
         message: String,
         #[serde(flatten)]
         input: PromptInput,
     },
-    RestoreNextTurn(active_session_id: String) => "restore_next_turn" {
+    RestoreNextTurn(active_session_id: String) => Session "restore_next_turn" {
         messages: Vec<AgentMessage>,
     },
-    RestoreActions(active_session_id: String) => "restore_actions" {
+    RestoreActions(active_session_id: String) => Session "restore_actions" {
         snapshot: Value,
     },
-    AppendCustomMessage(active_session_id: String) => "append_custom_message" {
+    AppendCustomMessage(active_session_id: String) => Session "append_custom_message" {
         message: Value,
     },
-    ResumeQueue(active_session_id: String) => "resume_queue",
-    SendMessage => "send_message" {
+    ResumeQueue(active_session_id: String) => Session "resume_queue",
+    SendMessage => Control "send_message" {
         target_active_session_id: String,
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -438,23 +447,23 @@ daemon_commands! {
     AgentMessagesStatus(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "agent_messages_status",
+    ) => Control "agent_messages_status",
     AgentMessagesPause(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "agent_messages_pause",
+    ) => Control "agent_messages_pause",
     AgentMessagesResume(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "agent_messages_resume",
-    AgentMessagesClear(active_session_id: String) => "agent_messages_clear",
-    Abort(active_session_id: String) => "abort",
+    ) => Control "agent_messages_resume",
+    AgentMessagesClear(active_session_id: String) => Control "agent_messages_clear",
+    Abort(active_session_id: String) => Session "abort",
     /// `pause_workers`: pause the worker tree of a session: every RLM child
     /// of it, recursively. Running model requests and tool calls finish; no
     /// new model request, tool call or spawn starts; each paused run parks
     /// at its next boundary. Nothing is cancelled. Reply: `{workers}`
     /// ([`super::SessionWorker`] rows).
-    PauseWorkers(active_session_id: String) => "pause_workers" {
+    PauseWorkers(active_session_id: String) => Control "pause_workers" {
         /// `true`: pause this session's own run too (a parent pausing its
         /// child's tree sets it; a client pausing a main session's workers
         /// leaves it absent, so main keeps talking).
@@ -464,7 +473,7 @@ daemon_commands! {
     /// `resume_workers`: wake the paused worker tree of a session; each
     /// parked run continues where it parked, and the messages kept while it
     /// was paused are placed in order. Reply: `{workers}`.
-    ResumeWorkers(active_session_id: String) => "resume_workers" {
+    ResumeWorkers(active_session_id: String) => Control "resume_workers" {
         /// `true`: resume this session's own run too.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         own_run: Option<bool>,
@@ -473,8 +482,8 @@ daemon_commands! {
     /// the active run and deliver the visible queued steering batch at the
     /// turn boundary; a plain abort when no steering is queued (TS
     /// `AgentSession.abortAndSendQueued`).
-    AbortAndSendQueued(active_session_id: String) => "abort_and_send_queued",
-    StartSideQuestion(active_session_id: String) => "start_side_question" {
+    AbortAndSendQueued(active_session_id: String) => Session "abort_and_send_queued",
+    StartSideQuestion(active_session_id: String) => Session "start_side_question" {
         // Optional on the wire (the TS runtime validates nothing at
         // parse; a routing miss answers before the payload is read).
         #[serde(default)]
@@ -484,12 +493,12 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         previous_turns: Option<Value>,
     },
-    AbortSideQuestion(active_session_id: String) => "abort_side_question" {
+    AbortSideQuestion(active_session_id: String) => Session "abort_side_question" {
         // Optional on the wire, like `start_side_question`'s payload.
         #[serde(default)]
         side_question_id: String,
     },
-    ExecuteBash(active_session_id: String) => "execute_bash" {
+    ExecuteBash(active_session_id: String) => Session "execute_bash" {
         command: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exclude_from_context: Option<bool>,
@@ -498,21 +507,21 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run_id: Option<String>,
     },
-    AbortBash(active_session_id: String) => "abort_bash",
+    AbortBash(active_session_id: String) => Session "abort_bash",
     /// Rust-native extension, advertised by the `kernel_bash_activity` capability.
-    ListKernelBash(active_session_id: String) => "list_kernel_bash",
-    TailKernelBash(active_session_id: String) => "tail_kernel_bash" {
+    ListKernelBash(active_session_id: String) => Session "list_kernel_bash",
+    TailKernelBash(active_session_id: String) => Session "tail_kernel_bash" {
         activity_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lines: Option<u32>,
     },
-    KillKernelBash(active_session_id: String) => "kill_kernel_bash" {
+    KillKernelBash(active_session_id: String) => Session "kill_kernel_bash" {
         activity_id: String,
     },
     /// The `/factory` view's bridge lane over the session kernel's factory
     /// executor (`graph`/`status`/`watch`/`run`/`stop`/`resume`).
     /// Rust-native extension, advertised by the `factory_activity` capability.
-    FactoryActivity(active_session_id: String) => "factory_activity" {
+    FactoryActivity(active_session_id: String) => Control "factory_activity" {
         action: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run_id: Option<String>,
@@ -524,41 +533,41 @@ daemon_commands! {
     /// The `/workflows` view's lane: the session's dynamic workflow runs
     /// (`Vec<WorkflowRunSnapshot>`), newest first. Advertised by the
     /// `workflow_activity` capability.
-    WorkflowActivity(active_session_id: String) => "workflow_activity",
+    WorkflowActivity(active_session_id: String) => Control "workflow_activity",
     /// Cancel one dynamic workflow run: its live agents stop and the run
     /// ends cancelled.
-    WorkflowCancel(active_session_id: String) => "workflow_cancel" {
+    WorkflowCancel(active_session_id: String) => Control "workflow_cancel" {
         run_id: String,
     },
-    CancelRlmChild(active_session_id: String) => "cancel_rlm_child" {
+    CancelRlmChild(active_session_id: String) => Session "cancel_rlm_child" {
         child_id: String,
     },
-    DeleteRlmSubagent(active_session_id: String) => "delete_rlm_subagent" {
+    DeleteRlmSubagent(active_session_id: String) => Session "delete_rlm_subagent" {
         child_id: String,
     },
-    WaitForIdle(active_session_id: String) => "wait_for_idle" {
+    WaitForIdle(active_session_id: String) => Session "wait_for_idle" {
         /// Also hold until every RLM child run of the session settled
         /// (the `wait_for_headless_completion` barrier of the same name).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wait_for_rlm_quiescence: Option<bool>,
     },
-    WaitForHeadlessCompletion(active_session_id: String) => "wait_for_headless_completion" {
+    WaitForHeadlessCompletion(active_session_id: String) => Session "wait_for_headless_completion" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wait_for_rlm_quiescence: Option<bool>,
     },
-    GetSessionHeader(active_session_id: String) => "get_session_header",
-    GetState(active_session_id: String) => "get_state",
-    GetConnectionState(active_session_id: String) => "get_connection_state",
-    GetMessages(active_session_id: String) => "get_messages",
-    GetRlmChildren(active_session_id: String) => "get_rlm_children",
-    GetSessionStats(active_session_id: String) => "get_session_stats",
+    GetSessionHeader(active_session_id: String) => Session "get_session_header",
+    GetState(active_session_id: String) => Session "get_state",
+    GetConnectionState(active_session_id: String) => Session "get_connection_state",
+    GetMessages(active_session_id: String) => Session "get_messages",
+    GetRlmChildren(active_session_id: String) => Session "get_rlm_children",
+    GetSessionStats(active_session_id: String) => Session "get_session_stats",
     /// Rust-native: the session's budget (reply: [`super::BudgetReply`],
     /// `budget` null for a session without one).
-    GetBudget(active_session_id: String) => "get_budget",
+    GetBudget(active_session_id: String) => Session "get_budget",
     /// Rust-native: set the limits of the session's running run, or,
     /// while it runs nothing, of its next run (reply:
     /// [`super::BudgetReply`]): a number or `unlimited` per dimension.
-    SetBudget(active_session_id: String) => "set_budget" {
+    SetBudget(active_session_id: String) => Session "set_budget" {
         limits: crate::budget::RunLimits,
         /// The session's standing limits instead (a create's `budget` on
         /// a live session it reuses, as a fresh create sets them): every
@@ -568,93 +577,93 @@ daemon_commands! {
     },
     /// Rust-native: turn the principal's limits (`budget.limits`) on or
     /// off (reply: [`super::BudgetLimitsReply`]).
-    SetBudgetLimits(active_session_id: String) => "set_budget_limits" {
+    SetBudgetLimits(active_session_id: String) => Session "set_budget_limits" {
         on: bool,
     },
     /// Rust-native: add `amounts` to the session's budget, so an exhausted
     /// session works again; a session without a budget gets `amounts` as
     /// its budget (reply: [`super::BudgetReply`]).
-    AddBudget(active_session_id: String) => "add_budget" {
+    AddBudget(active_session_id: String) => Session "add_budget" {
         amounts: crate::budget::BudgetAmounts,
     },
     /// Rust-native: replay the session's budget ledger and compare its
     /// settled spends with the reported total (reply:
     /// [`super::BudgetAuditReply`]).
-    AuditBudget(active_session_id: String) => "audit_budget",
+    AuditBudget(active_session_id: String) => Session "audit_budget",
     /// Rust-native: restore the workspace to its snapshot at the start of
     /// the newest turn not undone (reply: [`crate::undo::UndoReply`]).
     /// Refused while a run is going (`run_in_progress`) and when no
     /// snapshot is left (`nothing_to_undo`).
-    UndoTurn(active_session_id: String) => "undo_turn",
+    UndoTurn(active_session_id: String) => Session "undo_turn",
     /// Rust-native: the workspace's changes since the start of the newest
     /// turn not undone, or of the session's first turn (reply:
     /// [`crate::undo::TurnDiffReply`]; `nothing_to_diff` before the first
     /// turn).
-    GetTurnDiff(active_session_id: String) => "get_turn_diff" {
+    GetTurnDiff(active_session_id: String) => Session "get_turn_diff" {
         #[serde(default)]
         scope: crate::undo::DiffScope,
     },
-    GetContextTree(active_session_id: String) => "get_context_tree",
-    GetCommands(active_session_id: String) => "get_commands",
-    GetResourceSnapshot(active_session_id: String) => "get_resource_snapshot",
-    GetMcpConnections(active_session_id: String) => "get_mcp_connections",
+    GetContextTree(active_session_id: String) => Session "get_context_tree",
+    GetCommands(active_session_id: String) => Session "get_commands",
+    GetResourceSnapshot(active_session_id: String) => Session "get_resource_snapshot",
+    GetMcpConnections(active_session_id: String) => Session "get_mcp_connections",
     /// The inline paste flow: install a pasted static token for one
     /// pasteable catalog service (`server`), binding it to the service
     /// endpoint and verifying with a real MCP handshake.
-    SetMcpStaticToken(active_session_id: String) => "set_mcp_static_token" {
+    SetMcpStaticToken(active_session_id: String) => Control "set_mcp_static_token" {
         server: String,
         token: String,
     },
     /// Remove one MCP connection: its credential and its connection record
     /// (the durable endpoint pin), in one step.
-    RemoveMcpConnection(active_session_id: String) => "remove_mcp_connection" {
+    RemoveMcpConnection(active_session_id: String) => Control "remove_mcp_connection" {
         server: String,
     },
-    ReplaceAcpMcpServers(active_session_id: String) => "replace_acp_mcp_servers" {
+    ReplaceAcpMcpServers(active_session_id: String) => Session "replace_acp_mcp_servers" {
         owner_id: String,
         servers: Value,
     },
-    GetModelCatalog(active_session_id: String) => "get_model_catalog",
-    GetAvailableModels(active_session_id: String) => "get_available_models",
+    GetModelCatalog(active_session_id: String) => Session "get_model_catalog",
+    GetAvailableModels(active_session_id: String) => Session "get_available_models",
     /// Refresh the model lists of the signed-in providers (or the named
     /// `providers`) into the local overlay; the answer carries the report
     /// (`models_refresh::ModelsRefreshReport`), its text lines, and the
     /// catalog after it (the `get_model_catalog` payload).
-    RefreshModels(active_session_id: String) => "refresh_models" {
+    RefreshModels(active_session_id: String) => Session "refresh_models" {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         providers: Vec<String>,
     },
-    GetQueue(active_session_id: String) => "get_queue",
-    MutateQueuedMessage(active_session_id: String) => "mutate_queued_message" {
+    GetQueue(active_session_id: String) => Session "get_queue",
+    MutateQueuedMessage(active_session_id: String) => Session "mutate_queued_message" {
         lane: Value,
         index: u64,
         expected_text: String,
         mutation: Value,
     },
-    ClearQueue(active_session_id: String) => "clear_queue",
-    AbortAndClearQueue(active_session_id: String) => "abort_and_clear_queue",
-    AcquireSessionInputPause(active_session_id: String) => "acquire_session_input_pause" {
+    ClearQueue(active_session_id: String) => Session "clear_queue",
+    AbortAndClearQueue(active_session_id: String) => Session "abort_and_clear_queue",
+    AcquireSessionInputPause(active_session_id: String) => Session "acquire_session_input_pause" {
         lease_key: String,
     },
-    ReleaseSessionInputPause(active_session_id: String) => "release_session_input_pause" {
+    ReleaseSessionInputPause(active_session_id: String) => Session "release_session_input_pause" {
         pause_id: String,
     },
     CronList(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "cron_list" {
+    ) => Control "cron_list" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         include_inactive: Option<bool>,
     },
     HeartbeatsList(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "heartbeats_list",
-    HeartbeatManage(active_session_id: String) => "heartbeat_manage" {
+    ) => Control "heartbeats_list",
+    HeartbeatManage(active_session_id: String) => Control "heartbeat_manage" {
         job_id: String,
         action: Value,
     },
-    CronAdd(active_session_id: String) => "cron_add" {
+    CronAdd(active_session_id: String) => Control "cron_add" {
         schedule: String,
         prompt: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -663,11 +672,11 @@ daemon_commands! {
     CronCancel(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "cron_cancel" {
+    ) => Control "cron_cancel" {
         job_id: String,
     },
-    HeartbeatGet(active_session_id: String) => "heartbeat_get",
-    HeartbeatSet(active_session_id: String) => "heartbeat_set" {
+    HeartbeatGet(active_session_id: String) => Control "heartbeat_get",
+    HeartbeatSet(active_session_id: String) => Control "heartbeat_set" {
         schedule: String,
         prompt: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -675,65 +684,65 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         promote_owned_session: Option<bool>,
     },
-    HeartbeatUpdate(active_session_id: String) => "heartbeat_update" {
+    HeartbeatUpdate(active_session_id: String) => Control "heartbeat_update" {
         action: Value,
     },
-    SetModel(active_session_id: String) => "set_model" {
+    SetModel(active_session_id: String) => Session "set_model" {
         provider: String,
         model_id: String,
     },
-    CycleModel(active_session_id: String) => "cycle_model" {
+    CycleModel(active_session_id: String) => Session "cycle_model" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         direction: Option<CycleDirection>,
     },
-    SetScopedModels(active_session_id: String) => "set_scoped_models" {
+    SetScopedModels(active_session_id: String) => Session "set_scoped_models" {
         scoped_models: Value,
     },
-    SetThinkingLevel(active_session_id: String) => "set_thinking_level" {
+    SetThinkingLevel(active_session_id: String) => Session "set_thinking_level" {
         // Optional on the wire (the TS runtime reads it after routing).
         #[serde(default)]
         level: String,
     },
-    SetServiceTier(active_session_id: String) => "set_service_tier" {
+    SetServiceTier(active_session_id: String) => Session "set_service_tier" {
         service_tier: Option<crate::ai::ServiceTier>,
     },
-    CycleThinkingLevel(active_session_id: String) => "cycle_thinking_level" {
+    CycleThinkingLevel(active_session_id: String) => Session "cycle_thinking_level" {
         /// Absent: forward (the TS default).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         direction: Option<CycleDirection>,
     },
-    SetTransport(active_session_id: String) => "set_transport" {
+    SetTransport(active_session_id: String) => Session "set_transport" {
         transport: crate::ai::Transport,
     },
-    SetSteeringMode(active_session_id: String) => "set_steering_mode" {
+    SetSteeringMode(active_session_id: String) => Session "set_steering_mode" {
         mode: Value,
     },
-    SetFollowUpMode(active_session_id: String) => "set_follow_up_mode" {
+    SetFollowUpMode(active_session_id: String) => Session "set_follow_up_mode" {
         mode: Value,
     },
-    SetAutoCompaction(active_session_id: String) => "set_auto_compaction" {
+    SetAutoCompaction(active_session_id: String) => Session "set_auto_compaction" {
         enabled: bool,
     },
-    SetAutoRetry(active_session_id: String) => "set_auto_retry" {
+    SetAutoRetry(active_session_id: String) => Session "set_auto_retry" {
         enabled: bool,
     },
     /// Run a cvar command list (`eukhe_types::cvar`) for the session:
     /// its own sets and aliases, or with `global` the global config.cfg
     /// (`set` / `toggle` only). Answers `{ values, errors }`; a rejected
     /// command fails with `data: { kind, id?, message }` (`CvarFailureData`).
-    Cvar(active_session_id: String) => "cvar" {
+    Cvar(active_session_id: String) => Session "cvar" {
         line: String,
         #[serde(default)]
         global: bool,
     },
     /// Write the session's own sets of persisting cvars to its
     /// `agents/<agent>.cfg`.
-    CvarSave(active_session_id: String) => "cvar_save",
-    Compact(active_session_id: String) => "compact" {
+    CvarSave(active_session_id: String) => Session "cvar_save",
+    Compact(active_session_id: String) => Session "compact" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         custom_instructions: Option<String>,
     },
-    Refine(active_session_id: String) => "refine" {
+    Refine(active_session_id: String) => Session "refine" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instructions: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -741,28 +750,28 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         global: Option<bool>,
     },
-    AbortCompaction(active_session_id: String) => "abort_compaction",
-    AbortBranchSummary(active_session_id: String) => "abort_branch_summary",
-    AbortRetry(active_session_id: String) => "abort_retry",
-    ExecuteBashAndWait(active_session_id: String) => "execute_bash_and_wait" {
+    AbortCompaction(active_session_id: String) => Session "abort_compaction",
+    AbortBranchSummary(active_session_id: String) => Session "abort_branch_summary",
+    AbortRetry(active_session_id: String) => Session "abort_retry",
+    ExecuteBashAndWait(active_session_id: String) => Session "execute_bash_and_wait" {
         command: String,
     },
-    Reload(active_session_id: String) => "reload",
-    NewSession(active_session_id: String) => "new_session" {
+    Reload(active_session_id: String) => Session "reload",
+    NewSession(active_session_id: String) => Session "new_session" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_session: Option<String>,
     },
-    SwitchSession(active_session_id: String) => "switch_session" {
+    SwitchSession(active_session_id: String) => Session "switch_session" {
         session_path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd_override: Option<String>,
     },
-    Fork(active_session_id: String) => "fork" {
+    Fork(active_session_id: String) => Session "fork" {
         entry_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         position: Option<ForkPosition>,
     },
-    NavigateTree(active_session_id: String) => "navigate_tree" {
+    NavigateTree(active_session_id: String) => Session "navigate_tree" {
         target_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summarize: Option<bool>,
@@ -773,12 +782,12 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
-    ImportJsonl(active_session_id: String) => "import_jsonl" {
+    ImportJsonl(active_session_id: String) => Session "import_jsonl" {
         input_path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd_override: Option<String>,
     },
-    ExportHtml(active_session_id: String) => "export_html" {
+    ExportHtml(active_session_id: String) => Session "export_html" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output_path: Option<String>,
         /// The client's registered theme files (the resource system's
@@ -788,17 +797,17 @@ daemon_commands! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         theme_paths: Option<Vec<String>>,
     },
-    ExportJsonl(active_session_id: String) => "export_jsonl" {
+    ExportJsonl(active_session_id: String) => Session "export_jsonl" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output_path: Option<String>,
     },
-    SetSessionName(active_session_id: String) => "set_session_name" {
+    SetSessionName(active_session_id: String) => Control "set_session_name" {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker_token: Option<String>,
     },
-    GetRlmMaxDepthStatus(active_session_id: String) => "get_rlm_max_depth_status",
-    SetRlmMaxDepth(active_session_id: String) => "set_rlm_max_depth" {
+    GetRlmMaxDepthStatus(active_session_id: String) => Session "get_rlm_max_depth_status",
+    SetRlmMaxDepth(active_session_id: String) => Session "set_rlm_max_depth" {
         max_depth: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         global: Option<bool>,
@@ -806,31 +815,31 @@ daemon_commands! {
     RenameSavedSession(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "rename_saved_session" {
+    ) => Control "rename_saved_session" {
         session_path: String,
         name: String,
     },
     DeleteSavedSession(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-    ) => "delete_saved_session" {
+    ) => Control "delete_saved_session" {
         session_path: String,
     },
-    GetSessionContext(active_session_id: String) => "get_session_context",
-    GetSessionTree(active_session_id: String) => "get_session_tree",
-    GetUserMessagesForForking(active_session_id: String) => "get_user_messages_for_forking",
-    GetLastAssistantText(active_session_id: String) => "get_last_assistant_text",
+    GetSessionContext(active_session_id: String) => Session "get_session_context",
+    GetSessionTree(active_session_id: String) => Session "get_session_tree",
+    GetUserMessagesForForking(active_session_id: String) => Session "get_user_messages_for_forking",
+    GetLastAssistantText(active_session_id: String) => Session "get_last_assistant_text",
     /// Rust-native: the session's run outcome, read from its durable
     /// state (its run in flight, its last run's terminal, its pending
     /// background jobs); the parent's child-settle watch reads it.
-    GetRunOutcome(active_session_id: String) => "get_run_outcome",
+    GetRunOutcome(active_session_id: String) => Session "get_run_outcome",
     /// Rust-native: the session's ledger of steps a restart could not tell
     /// the outcome of and treated as not run, corrected or not (reply:
     /// [`crate::effects::UnknownEffectsReply`]).
-    GetUnknownEffects(active_session_id: String) => "get_unknown_effects",
+    GetUnknownEffects(active_session_id: String) => Session "get_unknown_effects",
     /// Rust-native: the root session's ledger of irreversible effects that
     /// ran, by id (reply: [`crate::effects::RanEffectsReply`]).
-    GetRanEffects(active_session_id: String) => "get_ran_effects",
+    GetRanEffects(active_session_id: String) => Session "get_ran_effects",
     /// Rust-native, worker to worker over the supervisor: a subagent
     /// session hands one irreversible effect that ran to its parent, which
     /// records it in its ledger when it is the root, else hands it on. The
@@ -838,12 +847,12 @@ daemon_commands! {
     RelayRanEffect(
         /// The parent session (its persisted id, else its live id).
         active_session_id: String,
-    ) => "relay_ran_effect" {
+    ) => Control "relay_ran_effect" {
         effect: crate::effects::RanEffectDraft,
     },
     /// Rust-native, advertised by the `editor_permission` capability: an
     /// editor's answer to one `editor_permission` frame.
-    AnswerEditorPermission(active_session_id: String) => "answer_editor_permission" {
+    AnswerEditorPermission(active_session_id: String) => Session "answer_editor_permission" {
         request_id: String,
         verdict: crate::effects::EditorVerdict,
     },
@@ -856,13 +865,13 @@ daemon_commands! {
     RelayEditorPermission(
         /// The parent session (its persisted id, else its live id).
         active_session_id: String,
-    ) => "relay_editor_permission" {
+    ) => Control "relay_editor_permission" {
         request: crate::effects::EditorPermissionRequest,
     },
     /// Rust-native: an optional correction of the uncorrected entry
     /// `effect_id` after looking at the world; nothing waits for one
     /// (reply: [`crate::effects::ResolvedEffectReply`]).
-    ResolveUnknownEffect(active_session_id: String) => "resolve_unknown_effect" {
+    ResolveUnknownEffect(active_session_id: String) => Session "resolve_unknown_effect" {
         effect_id: String,
         resolution: crate::effects::EffectResolution,
     },
@@ -871,7 +880,7 @@ daemon_commands! {
     /// (none clears them) and every verdict starts over; the intent check
     /// joins them unless `intent` is false. Answers the new
     /// `AcceptanceState`.
-    SetAcceptance(active_session_id: String) => "set_acceptance" {
+    SetAcceptance(active_session_id: String) => Session "set_acceptance" {
         /// The explicit checks.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         checks: Vec<CheckSpec>,
@@ -885,17 +894,17 @@ daemon_commands! {
     },
     /// Rust-native: the acceptance of the session's task (its
     /// `AcceptanceState`).
-    GetAcceptance(active_session_id: String) => "get_acceptance",
-    GetSystemPrompt(active_session_id: String) => "get_system_prompt",
+    GetAcceptance(active_session_id: String) => Session "get_acceptance",
+    GetSystemPrompt(active_session_id: String) => Session "get_system_prompt",
     /// Rust-native extension, advertised by the `chat_view` capability:
     /// the view the session's next turn starts from (its pinned call),
     /// for the interactive client's startup block (reply:
     /// [`super::ChatViewReply`]).
-    GetChatView(active_session_id: String) => "get_chat_view",
+    GetChatView(active_session_id: String) => Session "get_chat_view",
     /// Rust-native extension, advertised by the `memory` capability: the
     /// chat memory's status and view, or one zoom into it, for `/memory`
     /// and the status gauge (reply: [`super::MemoryReply`]).
-    GetMemory(active_session_id: String) => "get_memory" {
+    GetMemory(active_session_id: String) => Session "get_memory" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         zoom: Option<super::MemoryZoom>,
     },
@@ -904,14 +913,14 @@ daemon_commands! {
     /// line `node` opens into -- each line dated and with its message kinds,
     /// for the `/memory` tree and the dashboard (reply:
     /// [`super::MemoryTreeReply`]).
-    GetMemoryTree(active_session_id: String) => "get_memory_tree" {
+    GetMemoryTree(active_session_id: String) => Session "get_memory_tree" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<super::MemoryZoom>,
     },
     /// Rust-native extension, advertised by the `state_tree` capability:
     /// the session state tree, whole, or the records after the client
     /// cursor `since` (reply: [`super::StateTreeReply`]).
-    GetStateTree(active_session_id: String) => "get_state_tree" {
+    GetStateTree(active_session_id: String) => Control "get_state_tree" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<u64>,
     },
@@ -920,24 +929,24 @@ daemon_commands! {
     /// the `get_state_tree` reply (the snapshot, or the records after
     /// `since`); from then on the connection gets each new record batch as
     /// a `state_tree_update` frame (reply: [`super::StateTreeReply`]).
-    SubscribeStateTree(active_session_id: String) => "subscribe_state_tree" {
+    SubscribeStateTree(active_session_id: String) => Control "subscribe_state_tree" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<u64>,
     },
     /// Rust-native extension, advertised by the `state_tree` capability:
     /// end this connection's state tree subscription for the session. A
     /// closed connection ends its subscriptions too.
-    UnsubscribeStateTree(active_session_id: String) => "unsubscribe_state_tree",
+    UnsubscribeStateTree(active_session_id: String) => Control "unsubscribe_state_tree",
     /// Rust-native extension, advertised by the `state_tree` capability:
     /// what a rewind of the state tree to `cursor` does (reply:
     /// [`super::StateRewindPlanReply`]).
-    GetStateRewindPlan(active_session_id: String) => "get_state_rewind_plan" {
+    GetStateRewindPlan(active_session_id: String) => Control "get_state_rewind_plan" {
         cursor: u64,
     },
-    GetToolDefinition(active_session_id: String) => "get_tool_definition" {
+    GetToolDefinition(active_session_id: String) => Session "get_tool_definition" {
         name: String,
     },
-    SetSessionEntryLabel(active_session_id: String) => "set_session_entry_label" {
+    SetSessionEntryLabel(active_session_id: String) => Session "set_session_entry_label" {
         entry_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
@@ -950,7 +959,7 @@ daemon_commands! {
     /// per interactive-mode instance, so the TS protocol has no
     /// counterpart; an older daemon rejects the frame and the client
     /// degrades to its per-instance gate).
-    MarkAnthropicWarningShown(active_session_id: String) => "mark_anthropic_warning_shown",
+    MarkAnthropicWarningShown(active_session_id: String) => Control "mark_anthropic_warning_shown",
     /// Rust-native worker command: an agent's final answer to a user's
     /// `@name` message, delivered to the session the user sent it from.
     /// The session commits it as an `agent_reply` row once per `reply_id`
@@ -958,19 +967,19 @@ daemon_commands! {
     AgentReply(
         /// The session the user's message came from.
         active_session_id: String,
-    ) => "agent_reply" {
+    ) => Control "agent_reply" {
         /// The answering agent's display name.
         from: String,
         text: String,
         /// The owed reply's durable id (the row's dedupe key).
         reply_id: String,
     },
-    AckResult => "ack_result" {
+    AckResult => Control "ack_result" {
         command_id: String,
     },
-    RetryWorker(active_session_id: String) => "retry_worker",
-    Restart => "restart",
-    Shutdown => "shutdown" {
+    RetryWorker(active_session_id: String) => Control "retry_worker",
+    Restart => Control "restart",
+    Shutdown => Control "shutdown" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         force: Option<bool>,
         /// `true`: stop only when no session holds work. The supervisor
@@ -987,7 +996,7 @@ daemon_commands! {
     /// rebuild its roster; the same command re-registers the worker after a
     /// supervisor restart (the token was issued when the supervisor spawned
     /// or adopted the worker, so only the real worker can present it).
-    WorkerRegister(active_session_id: String) => "worker_register" {
+    WorkerRegister(active_session_id: String) => Control "worker_register" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
         socket_path: String,
@@ -1007,7 +1016,7 @@ daemon_commands! {
     /// connection (`headless_parent_delivery` frames, answered with
     /// [`DaemonCommand::HeadlessParentReceipt`]); the connection's close
     /// unregisters it and stops its resident children.
-    RegisterHeadlessParent => "register_headless_parent" {
+    RegisterHeadlessParent => Control "register_headless_parent" {
         session_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_name: Option<String>,
@@ -1020,7 +1029,7 @@ daemon_commands! {
     /// to the `headless_parent_delivery` frame `delivery_id`: the
     /// delivery receipt (the shape `worker_deliver_message` answers), or
     /// the error that refused the message.
-    HeadlessParentReceipt => "headless_parent_receipt" {
+    HeadlessParentReceipt => Control "headless_parent_receipt" {
         delivery_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         receipt: Option<Value>,
