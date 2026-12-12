@@ -9,6 +9,7 @@
 //! boundary. The cooldown and pending flag are session-memory, like TS
 //! `_lastAutoRefineReviewAt` / `_compactAutoRefinePending`.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::sync::{Mutex, PoisonError, Weak};
 
 use eukhe_ai::models::ModelsSimpleStreamOptions;
@@ -274,15 +275,7 @@ async fn review(
                     .complete_simple(&model, context, ModelsSimpleStreamOptions::from(options))
                     .await,
             )?;
-            Ok(reply
-                .content
-                .iter()
-                .filter_map(|block| match block {
-                    AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-                    AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n"))
+            Ok(reply.content.content_text("\n").into_owned())
         })
     });
     let review = review_auto_refine(

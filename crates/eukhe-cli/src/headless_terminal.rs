@@ -6,6 +6,7 @@
 //! first substantive entry (an assistant answer or a slash-command result)
 //! as the primary.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::collections::HashSet;
 
 use eukhe_ai::utils::retry::is_budget_refusal;
@@ -22,9 +23,7 @@ use eukhe_durable::entries::ASSISTANT_ENTRY;
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery};
 use eukhe_durable::types::{ContextEditAction, EntryId, EntryRecord};
 use eukhe_types::custom_type::OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE;
-use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Message, StopReason, UserContent,
-};
+use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason};
 
 /// Entries read per page while walking the transcript backwards.
 const PAGE: usize = 64;
@@ -54,14 +53,7 @@ impl HeadlessPrimary {
     /// Stdout content.
     pub(crate) fn stdout_text(&self) -> String {
         match self {
-            Self::Assistant(message) => message
-                .content
-                .iter()
-                .filter_map(|block| match block {
-                    AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-                    AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-                })
-                .collect(),
+            Self::Assistant(message) => message.content.content_text("").into_owned(),
             Self::SlashCommandResult { content, .. } => content.clone(),
         }
     }
@@ -289,7 +281,7 @@ fn step(entry: EntryRecord) -> Step {
         };
         let data = custom.data();
         let content = custom_entry_content(custom.entry().model.as_deref(), data)
-            .map_or_default(user_content_text);
+            .map_or_default(|content| content.content_text("").into_owned());
         let detail = |key: &str| data.details.as_ref().and_then(|details| details.get(key));
         let succeeded = || detail("success").and_then(serde_json::Value::as_bool) == Some(true);
         return match CustomKind::from(data.custom_type.as_str()) {
@@ -337,19 +329,6 @@ fn step(entry: EntryRecord) -> Step {
         Step::Stop(None)
     } else {
         Step::Skip
-    }
-}
-
-fn user_content_text(content: &UserContent) -> String {
-    match content {
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block {
-                eukhe_types::pi_ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                eukhe_types::pi_ai::UserContentBlock::Image(_) => None,
-            })
-            .collect(),
     }
 }
 

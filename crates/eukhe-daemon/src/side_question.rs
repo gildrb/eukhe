@@ -8,6 +8,7 @@
 //! level, system prompt, and tool declarations, so the provider-side cache
 //! prefix holds); nothing of the run enters the session.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -387,14 +388,7 @@ impl SideQuestionManager {
 
 /// The text blocks of an assistant message, joined.
 fn assistant_text(message: &AssistantMessage) -> String {
-    message
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect()
+    message.content.content_text("").into_owned()
 }
 
 fn user_message(text: String) -> Message {

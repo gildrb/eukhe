@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use eukhe_types::pi_ai::Usage;
+use eukhe_types::pi_ai::{AssistantContentBlock, Usage};
 
 use super::*;
 

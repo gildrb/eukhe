@@ -12,6 +12,7 @@
 //! is a no-billing boundary); with none available the outcome is
 //! [`Pick::Unavailable`].
 
+use eukhe_ai::utils::text::MessageContent;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -20,8 +21,7 @@ use eukhe_ai::types::{SimpleStreamOptions, StreamOptions};
 use eukhe_tiny::{CatalogModel, ChatRequest, ChatRole, Device, EngineOptions, FallbackChain};
 use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, Context as PiContext, Message, Model, StopReason, UserContent,
-    UserMessage,
+    Context as PiContext, Message, Model, StopReason, UserContent, UserMessage,
 };
 use serde_json::Value;
 
@@ -322,14 +322,7 @@ async fn run_remote(
         }
         StopReason::Stop | StopReason::Length | StopReason::ToolUse => {}
     }
-    let text: String = reply
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect();
+    let text = reply.content.content_text("");
     Ok(eukhe_tiny::remote_reply_text(request, &text))
 }
 

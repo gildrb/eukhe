@@ -23,6 +23,7 @@
 //! calls with the same results keeps its token, and its parent reports it
 //! stalled after `subagentStallMs`.
 
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::acceptance::acceptance_state;
 use eukhe_core::durable::children::{
@@ -141,15 +142,7 @@ fn work_progress(core: &mut SessionCore) -> u64 {
 /// [`RLM_CHILD_ANSWER_MAX_BYTES`] on a char boundary; `None` when it has
 /// no text.
 fn full_answer(message: &AssistantMessage) -> Option<String> {
-    let text = message
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let text = message.content.content_text("\n\n").into_owned();
     if text.trim().is_empty() {
         return None;
     }

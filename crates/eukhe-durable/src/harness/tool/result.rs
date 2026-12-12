@@ -1,6 +1,7 @@
 //! Result building of the tool task: Harness error results, truncation
 //! diagnostics, bounded content, and the `pi.tool-result` entry.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::fmt::Write as _;
 
 use eukhe_bend::rules::bound;
@@ -309,13 +310,7 @@ pub(super) fn bound_content(
         .enumerate()
         .filter_map(|(index, item)| matches!(item, UserContentBlock::Text(_)).then_some(index))
         .collect();
-    let joined: String = content
-        .iter()
-        .filter_map(|item| match item {
-            UserContentBlock::Text(text) => Some(text.text.as_ref()),
-            UserContentBlock::Image(_) => None,
-        })
-        .collect();
+    let joined = content.content_text("");
     let bounded = bound_output(&joined, limits);
     if bounded.dropped_bytes == 0 {
         return BoundedContent {

@@ -12,6 +12,7 @@ use eukhe_ai::auth::AuthOperationOptions;
 use eukhe_ai::models::ModelsSimpleStreamOptions;
 use eukhe_ai::types::{ProviderRequestOptions, SimpleStreamOptions, StreamOptions};
 use eukhe_ai::utils::context_tokens::model_tokenizer;
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::{AbortSignal, Context};
 use eukhe_core::durable::branch_summary::{
     branch_summary_request_tokens, build_branch_summary_request, finalize_branch_summary,
@@ -31,8 +32,8 @@ use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{EntryId, TypedEntryDraft};
 use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, Context as PiContext, Message, StopReason, TextContent, Usage,
-    UserContent, UserContentBlock, UserMessage,
+    Context as PiContext, Message, StopReason, TextContent, Usage, UserContent, UserContentBlock,
+    UserMessage,
 };
 use eukhe_types::session::FileEntry;
 use serde_json::Value;
@@ -254,14 +255,7 @@ pub(crate) async fn generate(
             }
             StopReason::Stop | StopReason::Length | StopReason::ToolUse | StopReason::Aborted => {}
         }
-        let text: String = reply
-            .content
-            .iter()
-            .filter_map(|block| match block {
-                AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-                AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-            })
-            .collect();
+        let text: String = reply.content.content_text("").into_owned();
         let finalized = finalize_branch_summary(&text, &preparation);
         SummaryOutcome::Complete(Box::new(BranchSummary {
             summary: finalized

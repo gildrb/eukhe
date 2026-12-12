@@ -14,13 +14,14 @@
 //! the `report` phase, which the abort does not reach. A run's end and its
 //! abort return every writing batch's nodes to the session.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
 use eukhe_chord::json::to_json;
 use eukhe_durable::codemode::{run_codemode_task, CodemodeToolOptions};
 use eukhe_durable::harness::types::{
-    ConversationHandle, InputSubmissionDraft, Submission, ToolExecutionResult, WhenBusy,
+    ConversationHandle, InputSubmissionDraft, Submission, WhenBusy,
 };
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::tasks::{
@@ -29,7 +30,7 @@ use eukhe_durable::tasks::{
 use eukhe_durable::types::{TaskId, TaskOptions, TaskOutcome, TaskOwnership};
 use eukhe_types::input_origin::{InputOrigin, Report};
 use eukhe_types::job::{CellStatus, JobId};
-use eukhe_types::pi_ai::{UserContent, UserContentBlock};
+use eukhe_types::pi_ai::UserContent;
 use eukhe_types::workflow::WorkflowRunState;
 use serde::{Deserialize, Serialize};
 
@@ -197,20 +198,6 @@ fn no_record(run_id: &str) -> SessionError {
     SessionError::error(format!("workflow run {run_id} has no record"))
 }
 
-/// The text of `result`'s output blocks.
-fn output_text(result: &ToolExecutionResult) -> String {
-    result
-        .output
-        .iter()
-        .flatten()
-        .filter_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.as_ref()),
-            UserContentBlock::Image(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// `run`: run the script to its end, then commit the run's end and move
 /// to `report`. A run that did not end done cancels its live agents. An
 /// abort or a close of the Harness stops the script and commits nothing:
@@ -250,7 +237,12 @@ async fn run(
             )
         }
         Ok(result) => {
-            let text = output_text(&result);
+            let text = result
+                .output
+                .as_deref()
+                .unwrap_or_default()
+                .content_text("\n")
+                .into_owned();
             match result.is_error {
                 Some(true) => (
                     WorkflowRunState::Failed {

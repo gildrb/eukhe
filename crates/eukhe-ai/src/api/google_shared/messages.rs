@@ -1,6 +1,7 @@
 //! `convertMessages` of `google-shared.ts`: transcript messages to Gemini
 //! `Content[]`.
 
+use crate::utils::text::MessageContent;
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, JsonObject, JsonValue, Message, Modality, Model,
     ToolResultMessage, TranscriptContext, UserContent, UserContentBlock, UserMessage,
@@ -188,15 +189,7 @@ fn convert_assistant(model: &Model, assistant: &AssistantMessage) -> Vec<JsonVal
 }
 
 fn convert_tool_result(model: &Model, result: &ToolResultMessage, contents: &mut Vec<JsonValue>) {
-    let text_result = result
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.as_ref()),
-            UserContentBlock::Image(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text_result = result.content.content_text("\n").into_owned();
     let image_parts: Vec<JsonValue> = if model.input.contains(&Modality::Image) {
         result
             .content

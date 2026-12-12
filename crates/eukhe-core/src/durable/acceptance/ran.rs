@@ -10,6 +10,7 @@
 //! read. Bounded: the newest runs only, each step's command and each
 //! output cut.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -18,7 +19,7 @@ use eukhe_durable::entries::TOOL_RESULT_ENTRY;
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery};
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::EntryRecord;
-use eukhe_types::pi_ai::{Message, UserContent, UserContentBlock};
+use eukhe_types::pi_ai::Message;
 use serde_json::Value;
 
 use crate::durable::entries::CUSTOM_ENTRY;
@@ -109,7 +110,7 @@ fn bash_run(entry: EntryRecord) -> Option<Run> {
     }
     Some(Run {
         details,
-        output: blocks_text(&result.content),
+        output: result.content.content_text("\n").into_owned(),
     })
 }
 
@@ -124,22 +125,10 @@ fn job_settled(entry: EntryRecord) -> Option<(String, Settled)> {
     let job = details.get("job").and_then(Value::as_str)?.to_owned();
     let status = details.get("status").and_then(Value::as_str)?.to_owned();
     let text = match &data.content {
-        Some(UserContent::Text(text)) => text.clone(),
-        Some(UserContent::Blocks(blocks)) => blocks_text(blocks),
+        Some(content) => content.content_text("\n").into_owned(),
         None => String::new(),
     };
     Some((job, Settled { status, text }))
-}
-
-fn blocks_text(blocks: &[UserContentBlock]) -> String {
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.as_ref()),
-            UserContentBlock::Image(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// The runs (`runs` newest first) as the judge reads them, oldest first;

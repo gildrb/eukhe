@@ -6,6 +6,7 @@
 //! cases; the daemon-attached transport serves them for real).
 
 use crate::types::{message_role, BlockKind, MessageRole};
+use eukhe_ai::utils::text::MessageContent;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use eukhe_durable::entries::USER_ENTRY;
 use eukhe_durable::harness::types::ContextOptions;
 use eukhe_durable::types::{EntryId, EntryRecord};
 use eukhe_types::daemon::SessionEvent;
-use eukhe_types::pi_ai::{Message, UserContent, UserContentBlock};
+use eukhe_types::pi_ai::Message;
 use serde_json::{json, Value};
 
 use super::commands::RpcState;
@@ -137,16 +138,7 @@ fn user_entry_text(entry: &EntryRecord) -> Option<String> {
         .as_ref()?
         .iter()
         .find_map(|message| match message {
-            Message::User(user) => Some(match &user.content {
-                UserContent::Text(text) => text.clone(),
-                UserContent::Blocks(blocks) => blocks
-                    .iter()
-                    .filter_map(|block| match block {
-                        UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                        UserContentBlock::Image(_) => None,
-                    })
-                    .collect(),
-            }),
+            Message::User(user) => Some(user.content.content_text("").into_owned()),
             _ => None,
         })
 }

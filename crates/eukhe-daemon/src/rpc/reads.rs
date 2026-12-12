@@ -3,6 +3,7 @@
 //! context as wire `AgentMessage` JSON, and its resolved model.
 
 use crate::types::{message_role, BlockKind, MessageRole};
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_chord::json::{from_json, JsonValue};
 use eukhe_core::durable::EukheSession;
@@ -12,7 +13,7 @@ use eukhe_durable::harness::{
 };
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{ConversationId, DocumentReaderExt, EntryRecord};
-use eukhe_types::pi_ai::{Model, UserContent, UserContentBlock};
+use eukhe_types::pi_ai::{Model, UserContent};
 use serde_json::Value;
 
 use super::error::DocReadError;
@@ -117,17 +118,7 @@ pub(crate) fn agent_model(session: &EukheSession, agent: &Agent) -> Option<Model
 /// One queued input's text preview: its text blocks joined by a space
 /// (the TS action-preview shape; images contribute nothing).
 pub(crate) fn content_preview(content: &UserContent) -> String {
-    match content {
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block {
-                UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                UserContentBlock::Image(_) => None,
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
-    }
+    content.content_text(" ").into_owned()
 }
 
 /// The concatenated text blocks of the last assistant message in
@@ -154,7 +145,7 @@ pub(crate) fn last_assistant_text(messages: &[Value]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eukhe_types::pi_ai::{ImageContent, TextContent};
+    use eukhe_types::pi_ai::{ImageContent, TextContent, UserContentBlock};
     use serde_json::json;
 
     #[test]

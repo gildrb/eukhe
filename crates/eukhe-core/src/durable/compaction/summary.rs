@@ -11,6 +11,7 @@
 //! settled view, so the context a summary would replace is dropped anyway
 //! (the threshold skip).
 
+use eukhe_ai::utils::text::MessageContent;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -28,8 +29,7 @@ use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::EntryRecord;
 use eukhe_tokens::Tokenizer;
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessageEvent, CacheRetention, Context as PiContext, Message,
-    StopReason,
+    AssistantMessageEvent, CacheRetention, Context as PiContext, Message, StopReason,
 };
 use eukhe_types::session::AgentMessage;
 use futures::{FutureExt, StreamExt};
@@ -300,17 +300,7 @@ async fn decide(
             }
             continue;
         }
-        carried = Some(
-            reply
-                .content
-                .iter()
-                .filter_map(|block| match block {
-                    AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-                    AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
+        carried = Some(reply.content.content_text("\n").into_owned());
     }
     let summary_text = carried.unwrap_or_default();
     // The parts the live stream never carried (the file-operations block

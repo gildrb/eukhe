@@ -15,14 +15,15 @@
 //! a provider error (or a model call past [`CALL_DEADLINE`]) fails the
 //! call.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use eukhe_bend::rules::compactor::{open, Fin, Next, Reply};
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, CacheBreakpoint, Context, Message, StopReason,
-    TextContent, UserContent, UserContentBlock, UserMessage,
+    AssistantMessage, CacheBreakpoint, Context, Message, StopReason, TextContent, UserContent,
+    UserContentBlock, UserMessage,
 };
 
 use super::prompts::compactor_system_prompt;
@@ -147,7 +148,7 @@ pub(crate) async fn build_line(
     };
     let (next, said, error) = match reply {
         Ok(reply) => {
-            let said = reply_text(&reply).trim().to_string();
+            let said = reply.content.content_text("").trim().to_string();
             (line.read(NODE, Reply::Says(said.len())), said, None)
         }
         Err(error) => (line.read(NODE, Reply::Erred), String::new(), Some(error)),
@@ -185,18 +186,6 @@ fn text_block(
         text_signature: None,
         cache_breakpoint,
     })
-}
-
-/// The reply's text blocks, concatenated (thinking is never part of a line).
-fn reply_text(reply: &AssistantMessage) -> String {
-    reply
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! its nested calls and their results, admission of a nested call, and the
 //! results and summaries a nested call settles with.
 
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{to_json, JsonValue};
 use eukhe_types::pi_ai::{JsonObject as PiJsonObject, JsonValue as PiJsonValue, ToolCall};
@@ -343,14 +344,7 @@ fn error_text_of(result: &NestedToolExecutionResult, output: &[UserContentBlock]
     if !errors.is_empty() {
         return errors.join("\n");
     }
-    output
-        .iter()
-        .filter_map(|item| match item {
-            UserContentBlock::Text(text) => Some(text.text.as_ref()),
-            UserContentBlock::Image(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    output.content_text("\n").into_owned()
 }
 
 /// Explicit nested call keys are path segments of the call ID, so IDs of

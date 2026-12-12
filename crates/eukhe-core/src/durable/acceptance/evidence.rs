@@ -10,6 +10,7 @@
 //! `eukhe.loop`): there the evidence also holds the turn's final answer,
 //! read as the worker's own account.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -24,9 +25,7 @@ use eukhe_durable::harness::Conversation;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, DocumentReaderExt};
 use eukhe_types::acceptance::{AcceptanceCheck, CheckResult, CheckSpec, ProtectedFile};
-use eukhe_types::pi_ai::{
-    AssistantContentBlock, Context as PiContext, Message, StopReason, UserContent, UserMessage,
-};
+use eukhe_types::pi_ai::{Context as PiContext, Message, StopReason, UserContent, UserMessage};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use sha2::{Digest, Sha256};
@@ -215,17 +214,9 @@ impl Judge for ModelJudge {
             options.options.stream.request.signal = cx.abort_signal();
             let reply = self.models.complete_simple(&model, context, options).await;
             match reply.stop_reason {
-                StopReason::Stop | StopReason::Length | StopReason::ToolUse => JudgeReply::Text(
-                    reply
-                        .content
-                        .iter()
-                        .filter_map(|block| match block {
-                            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-                            AssistantContentBlock::Thinking(_)
-                            | AssistantContentBlock::ToolCall(_) => None,
-                        })
-                        .collect(),
-                ),
+                StopReason::Stop | StopReason::Length | StopReason::ToolUse => {
+                    JudgeReply::Text(reply.content.content_text("").into_owned())
+                }
                 StopReason::Aborted => JudgeReply::Stopped,
                 StopReason::Error => JudgeReply::Unavailable(
                     reply

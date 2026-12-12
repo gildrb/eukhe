@@ -21,6 +21,7 @@
 //! cut by `max_bytes` is cut at a character boundary the core picks
 //! (`rlm_query::cut`).
 
+use eukhe_ai::utils::text::MessageContent;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{anyhow, bail};
@@ -30,8 +31,8 @@ use eukhe_chord::context::AbortController;
 use eukhe_durable::harness::types::ToolExecutionApi;
 use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Context, Message, StopReason, TextContent,
-    ThinkingLevel, UserContent, UserContentBlock, UserMessage,
+    AssistantMessage, Context, Message, StopReason, TextContent, ThinkingLevel, UserContent,
+    UserContentBlock, UserMessage,
 };
 use futures::future::join_all;
 use futures::FutureExt;
@@ -392,14 +393,7 @@ fn answer(reply: &AssistantMessage, max_bytes: Option<u64>) -> Value {
             });
         }
     };
-    let mut text: String = reply
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect();
+    let mut text: String = reply.content.content_text("").into_owned();
     let cut = match max_bytes {
         Some(max_bytes) => match rlm_query::cut(max_bytes, &text) {
             Cut::Fits => false,

@@ -2,10 +2,11 @@
 //! `pi.compaction` entry carries, its rendering (the entry's model text),
 //! what update mode reads from it, and the inputs the summarizer gets.
 
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::json::JsonError;
 use eukhe_durable::entries::{CompactionSummary, COMPACTION_ENTRY};
 use eukhe_durable::types::EntryRecord;
-use eukhe_types::pi_ai::{AssistantContentBlock, Message};
+use eukhe_types::pi_ai::Message;
 use eukhe_types::session::AgentMessage;
 
 use super::utils::format_file_operations;
@@ -100,17 +101,7 @@ pub fn recent_state_anchor(messages: &[&Message]) -> Option<String> {
         let Message::Assistant(assistant) = message else {
             continue;
         };
-        let text = assistant
-            .content
-            .iter()
-            .filter_map(|block| match block {
-                AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            .trim()
-            .to_owned();
+        let text = assistant.content.content_text("\n").trim().to_owned();
         if text.is_empty() {
             continue;
         }

@@ -7,6 +7,7 @@
 mod stream;
 pub(crate) mod tags;
 
+use crate::utils::text::MessageContent;
 use eukhe_bend::rules::model_facts;
 use eukhe_types::pi_ai::TextSignaturePhase;
 use serde_json::json;
@@ -68,14 +69,7 @@ fn parse_text_signature(signature: Option<&str>) -> Option<ParsedTextSignature> 
 }
 
 fn convert_tool_result_output(model: &Model, content: &[UserContentBlock]) -> JsonValue {
-    let text_result = content
-        .iter()
-        .filter_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.as_ref()),
-            UserContentBlock::Image(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text_result = content.content_text("\n").into_owned();
     let images: Vec<_> = content
         .iter()
         .filter_map(|block| match block {

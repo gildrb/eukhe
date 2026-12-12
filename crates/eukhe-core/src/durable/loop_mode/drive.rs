@@ -12,6 +12,7 @@
 //! Nothing here pauses a loop: a submission the session refuses, and a
 //! turn a take-up finds over without an answer, are failed turns.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -29,9 +30,7 @@ use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::loop_mode::{
     LoopCondition, LoopEnd, LoopEvidence, LoopLimit, LoopPhase, LoopState,
 };
-use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Message, StopReason, UserContent, UserContentBlock,
-};
+use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason, UserContent};
 use serde_json::json;
 
 use super::args::{enabled_message, end_message, CONDITION_TIMEOUT_MS};
@@ -76,15 +75,7 @@ pub(crate) struct LoopHost {
 
 /// The text of an answer: its text blocks.
 fn answer_text(message: &AssistantMessage) -> String {
-    message
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    message.content.content_text("\n").into_owned()
 }
 
 /// `text` cut to `max` chars.
@@ -114,21 +105,6 @@ pub(crate) enum Mode {
     Yield(TaskId),
     /// Outside a run: an iteration starts as a submission.
     Idle,
-}
-
-/// The text of a user message: its text blocks, joined by a newline.
-fn user_text(content: &UserContent) -> String {
-    match content {
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block {
-                UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                UserContentBlock::Image(_) => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-    }
 }
 
 /// What happened, before the facts the commit adds (the clock, the
@@ -213,7 +189,7 @@ async fn prompt_to_adopt(
     {
         return Ok(None);
     }
-    let text = user_text(&user.content);
+    let text = user.content.content_text("\n").into_owned();
     Ok((!text.trim().is_empty()).then_some(text))
 }
 

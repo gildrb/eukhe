@@ -18,6 +18,7 @@
 //! alone), and records the decision in `eukhe.directors` keyed by the
 //! generation, so a rerun after a crash repeats it.
 
+use eukhe_ai::utils::text::MessageContent;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -35,9 +36,7 @@ use eukhe_durable::harness::{
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, EntryData, EntryId, ScanOrder, SubmissionId, TaskId};
 use eukhe_types::input_origin::InputOrigin;
-use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Message, ToolResultMessage, UserContent,
-};
+use eukhe_types::pi_ai::{AssistantMessage, Message, ToolResultMessage, UserContent};
 use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 
@@ -451,15 +450,7 @@ pub async fn run_left(
 
 /// The text of a final answer, when it has any.
 fn answer_text(answer: &AssistantMessage) -> Option<String> {
-    let text = answer
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text = answer.content.content_text("\n").into_owned();
     (!text.trim().is_empty()).then_some(text)
 }
 

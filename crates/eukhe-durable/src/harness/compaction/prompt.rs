@@ -1,10 +1,9 @@
 //! The summarizer's request text (the coding agent's structured checkpoint
 //! format) and the classification of its answer (spec §8.7).
 
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::json::{JsonObject, JsonValue};
-use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Message, StopReason, UserContent, UserContentBlock,
-};
+use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message, StopReason};
 
 /// Longest tool result text, in UTF-16 code units, a serialized summary
 /// source keeps.
@@ -57,15 +56,7 @@ pub(super) fn summary_text(message: &AssistantMessage) -> Option<String> {
     if message.stop_reason != StopReason::Stop || has_tool_call(message) {
         return None;
     }
-    let text = message
-        .content
-        .iter()
-        .filter_map(|content| match content {
-            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text = message.content.content_text("\n");
     let text = text.trim_matches(is_js_whitespace);
     (!text.is_empty()).then(|| text.to_owned())
 }
@@ -120,7 +111,7 @@ pub fn serialize_conversation(messages: &[Message]) -> String {
     for message in messages {
         match message {
             Message::User(user) => {
-                let text = user_text(&user.content);
+                let text = user.content.content_text("\n");
                 if !text.is_empty() {
                     parts.push(format!("[User]: {text}"));
                 }
@@ -156,7 +147,7 @@ pub fn serialize_conversation(messages: &[Message]) -> String {
                 }
             }
             Message::ToolResult(result) => {
-                let text = block_text(&result.content);
+                let text = result.content.content_text("\n");
                 if !text.is_empty() {
                     parts.push(format!(
                         "[Tool result]: {}",
@@ -168,24 +159,6 @@ pub fn serialize_conversation(messages: &[Message]) -> String {
         }
     }
     parts.join("\n\n")
-}
-
-fn user_text(content: &UserContent) -> String {
-    match content {
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => block_text(blocks),
-    }
-}
-
-fn block_text(blocks: &[UserContentBlock]) -> String {
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.as_ref()),
-            UserContentBlock::Image(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// TS `text.slice(0, maxChars)` plus a note, counting UTF-16 code units; the
