@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for new OpenAI and Anthropic models
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/repos/eukhe
+Environment=PATH=%h/.local/share/mise/shims:%h/.nix-profile/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/bin
+ExecStart=/usr/bin/env python3 .github/scripts/release/models_dev.py priority
+TimeoutStartSec=2min

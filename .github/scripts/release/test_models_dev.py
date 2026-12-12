@@ -184,6 +184,17 @@ class Catalog(unittest.TestCase):
         self.assertEqual(catalog["schemaVersion"], 1)
         self.assertEqual(self.ids(catalog), ["fixed", "kept"])
 
+    def test_priority_release_only_for_new_first_party_ids(self):
+        previous = {"models": [{"provider": "openai", "id": "existing"}]}
+        current = {"models": [
+            {"provider": "openai", "id": "existing", "name": "Renamed"},
+            {"provider": "openrouter", "id": "anthropic/new"},
+        ]}
+        self.assertEqual(models_dev.priority_additions(previous, current), [])
+        current["models"].extend({"provider": p, "id": "new"} for p in ("openai", "anthropic"))
+        self.assertEqual(models_dev.priority_additions(previous, current),
+                         ["anthropic/new", "openai/new"])
+
     def test_new_astra_reaches_both_logins_without_exposing_api_variants(self):
         routes = models_dev.load_overrides()["providers"]
         providers = {key: routes[key] for key in ("openai", "openai-codex")}

@@ -371,11 +371,33 @@ def run(command: list, cwd: Path) -> str:
     return result.stdout.strip()
 
 
+def published_api() -> dict:
+    return json.loads(run(["curl", "--fail", "--silent", "--show-error",
+                           "--max-time", "60", PUBLISHED], ROOT))
+
+
+def priority_additions(previous: dict, current: dict) -> list[str]:
+    """New selectable first-party models, not price changes or gateway aliases."""
+    def keys(catalog):
+        return {f"{model['provider']}/{model['id']}" for model in catalog["models"]
+                if model["provider"] in ("openai", "openai-codex", "anthropic")}
+
+    return sorted(keys(current) - keys(previous))
+
+
+def check_priority() -> None:
+    run(["git", "fetch", "--quiet", "origin", "main"], ROOT)
+    previous = json.loads(run(["git", "show", f"origin/main:{FIXTURE.relative_to(ROOT)}"], ROOT))
+    current = generate_catalog(published_api(), load_overrides(), load_compiled())
+    additions = priority_additions(previous, current)
+    if additions:
+        print("Starting the release gate for " + ", ".join(additions))
+        run(["systemctl", "--user", "start", "--no-block", "eukhe-nightly.service"], ROOT)
+
+
 def refresh(ref: str | None) -> dict:
     if ref is None:
-        api = json.loads(run(["curl", "--fail", "--silent", "--show-error",
-                              "--max-time", "60", PUBLISHED], ROOT))
-        return save_snapshot(api, {"url": PUBLISHED})
+        return save_snapshot(published_api(), {"url": PUBLISHED})
     with tempfile.TemporaryDirectory() as scratch:
         checkout = Path(scratch) / "models.dev"
         run(["git", "init", "-q", str(checkout)], Path(scratch))
@@ -405,7 +427,7 @@ def save_snapshot(api: dict, source: dict) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("generate", "check", "refresh"))
+    parser.add_argument("command", choices=("generate", "check", "refresh", "priority"))
     parser.add_argument("--out", type=Path, default=None,
                         help="generate: write the catalog here (default: stdout)")
     source = parser.add_mutually_exclusive_group()
@@ -413,6 +435,9 @@ def main(argv=None) -> int:
                         help="refresh: the models.dev commit or ref (default: main)")
     source.add_argument("--published", action="store_true", help="refresh from the published API")
     args = parser.parse_args(argv)
+    if args.command == "priority":
+        check_priority()
+        return 0
     if args.command == "refresh":
         print(json.dumps(refresh(None if args.published else args.commit), indent=2))
         return 0

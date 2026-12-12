@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for priority model releases every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
