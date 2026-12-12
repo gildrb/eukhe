@@ -1,8 +1,6 @@
 # eukhe: a lemma of the proofs of area rebase: the rule (bend/rebase.bend)
 # computes what the spec (spec/harness/rebase.bend) computes, rr.refines.
-# No law states it: the spec restates the rule's steps (S4's step order
-# and landing offset are the rule's), so the laws state requirements
-# instead, and their proofs reason on the spec through this lemma.
+# The other rebase proofs use this equality to reason on the spec.
 #
 # PROOF: step by step. The model's lazy prefix test is the spec's
 # (rr.fits); its scan, stopping at the second copy, classifies the spec's
