@@ -274,123 +274,19 @@ fn write_answer(stream: &mut TcpStream, content: &str) -> std::io::Result<()> {
     )
 }
 
-/// One client connection: request/response plus every session event that
-/// streamed while the response was outstanding.
-struct Client {
-    reader: BufReader<std::os::unix::net::UnixStream>,
-    writer: std::os::unix::net::UnixStream,
-    events: Vec<Value>,
-}
+#[path = "support/event_client.rs"]
+mod event_client;
+type Client = event_client::Client<60, 120, 30>;
 
 impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-            events: Vec::new(),
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(1);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer
-            .write_all(line.as_bytes())
-            .unwrap_or_else(|error| panic!("write command {id}: {error}"));
-    }
-
-    /// The response for `id`, with every session event observed on the way.
-    fn request(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(2);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-            self.collect_event(&line);
-        }
-    }
-
-    fn collect_event(&mut self, line: &Value) {
-        if line.get("type").and_then(Value::as_str) == Some("session_event") {
-            self.events.push(line["event"].clone());
-        }
-    }
-
-    /// Drain pending session events until the socket stays quiet for
-    /// `quiet_ms`. The supervisor buffers a client's session events while a
-    /// routed command (`prompt_and_wait`) is in flight and writes them after
-    /// its response, so a caller that stops at the response would miss the
-    /// whole turn.
-    fn drain_events(&mut self, quiet_ms: Duration) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut last_line = Instant::now();
-        let mut line = String::new();
-        loop {
-            assert!(Instant::now() < deadline, "event drain timed out");
-            self.reader
-                .get_mut()
-                .set_read_timeout(Some(Duration::from_millis(100)))
-                .expect("timeout");
-            match self.reader.read_line(&mut line) {
-                Ok(0) => return,
-                Ok(_) => {
-                    let value: Value = serde_json::from_str(line.trim()).expect("parse line");
-                    self.collect_event(&value);
-                    last_line = Instant::now();
-                    line.clear();
-                }
-                Err(_) => {
-                    if last_line.elapsed() >= quiet_ms {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-
     /// Collect session events until one matching `found` arrived (each line
     /// read is bounded by `read_line`'s own deadline).
     fn wait_for_event(&mut self, what: &str, found: impl Fn(&Value) -> bool) {
         let deadline = Instant::now() + Duration::from_mins(2);
         while !self.events.iter().any(&found) {
             assert!(Instant::now() < deadline, "never observed {what}");
-            let line = self.read_line();
-            self.collect_event(&line);
+            let line = self.wire.read_line();
+            event_client::collect(&mut self.events, line);
         }
     }
 }
@@ -530,7 +426,7 @@ fn setup_world(
     let socket = dir.path().join(format!("{name}.sock"));
     let supervisor = spawn_supervisor(&socket, &agent_dir);
     let mut client = Client::connect(&socket);
-    client.send_command(
+    client.wire.send_command(
         "c1",
         &json!({
             "type": "create",
@@ -549,7 +445,7 @@ fn setup_world(
         .or_else(|| created["data"]["sessionId"].as_str())
         .expect("session id")
         .to_string();
-    client.send_command(
+    client.wire.send_command(
         "a1",
         &json!({ "type": "attach", "activeSessionId": session_id }),
     );
@@ -579,7 +475,7 @@ fn is_retry_outcome_end(event: &Value) -> bool {
 #[test]
 fn provider_failure_is_retried_then_surfaced_to_attached_clients() {
     let (_dir, mock, _supervisor, mut client, session_id) = setup("failing", 5, "never reached");
-    client.send_command(
+    client.wire.send_command(
         "p1",
         &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
     );
@@ -743,7 +639,7 @@ fn a_failed_run_never_goes_on_with_the_memory_model() {
         ChatMemory::OnItsOwnModel,
         None,
     );
-    client.send_command(
+    client.wire.send_command(
         "p1",
         &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
     );
@@ -805,7 +701,7 @@ fn storm_429_caps_requests_and_leaves_one_outcome_row() {
             retry_after_secs: 1,
         },
     );
-    client.send_command(
+    client.wire.send_command(
         "p1",
         &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
     );
@@ -892,7 +788,7 @@ fn storm_429_caps_requests_and_leaves_one_outcome_row() {
 
     // The transcript holds the per-attempt failures (full fidelity — the
     // collapse is a TUI presentation rule) plus exactly ONE outcome row.
-    client.send_command(
+    client.wire.send_command(
         "g1",
         &json!({ "type": "get_messages", "activeSessionId": session_id }),
     );
@@ -923,7 +819,7 @@ fn storm_429_caps_requests_and_leaves_one_outcome_row() {
 fn payment_402_settles_once_with_the_disclosure() {
     let (_dir, mock, _supervisor, mut client, session_id) =
         setup_with_rejection("p402", 5, "never reached", MockRejection::PaymentRequired);
-    client.send_command(
+    client.wire.send_command(
         "p1",
         &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
     );
@@ -986,7 +882,7 @@ fn auto_continuation_refuses_after_the_402_corpse() {
     // Start the run through the session command path, like the operator's
     // live session: `/auto <task>` turns autonomous mode on and submits the
     // task, which drives the first turn.
-    client.send_command(
+    client.wire.send_command(
         "g1",
         &json!({
             "type": "prompt_and_wait",
@@ -1214,7 +1110,7 @@ fn provider_failure_surfaces_on_the_direct_transport_path() {
     let (_dir, mock, _supervisor, mut client, session_id) = setup("direct", 5, "never reached");
 
     // Ticket -> peer_auth -> attach on the worker's own socket.
-    client.send_command(
+    client.wire.send_command(
         "ticket",
         &json!({ "type": "get_direct_worker_transport", "activeSessionId": session_id }),
     );
@@ -1321,7 +1217,7 @@ fn provider_failure_surfaces_on_the_direct_transport_path() {
 #[test]
 fn provider_failure_recovered_by_retry_settles_the_turn() {
     let (_dir, mock, _supervisor, mut client, session_id) = setup("healing", 2, "recovered reply");
-    client.send_command(
+    client.wire.send_command(
         "p1",
         &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
     );
@@ -1424,7 +1320,7 @@ fn provider_failure_recovered_by_retry_settles_the_turn() {
 fn a_terminated_stream_spends_the_stream_budget_and_names_the_cuts() {
     let (_dir, mock, _supervisor, mut client, session_id) =
         setup_with_rejection_budget("cut", 3, "never reached", MockRejection::MidStreamCut, 2, 0);
-    client.send_command(
+    client.wire.send_command(
         "t1",
         &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
     );

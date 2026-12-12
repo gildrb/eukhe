@@ -5,9 +5,7 @@
 //! is continued with its prompt, as a durable user row, until the
 //! session's budget (the removed limits set it) stops it. Neither stop
 //! writes a row.
-use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -20,112 +18,9 @@ use supervisor::spawn_supervisor;
 #[path = "../../eukhe-cli/tests/support/durable_store.rs"]
 mod durable_store;
 
-/// One client connection: request/response plus every session event that
-/// streamed while the response was outstanding.
-struct Client {
-    reader: BufReader<std::os::unix::net::UnixStream>,
-    writer: std::os::unix::net::UnixStream,
-    events: Vec<Value>,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-            events: Vec::new(),
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer
-            .write_all(line.as_bytes())
-            .unwrap_or_else(|error| panic!("write command {id}: {error}"));
-    }
-
-    /// The response for `id`, with every session event observed on the way.
-    fn request(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(3);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-            self.collect_event(&line);
-        }
-    }
-
-    fn collect_event(&mut self, line: &Value) {
-        if line.get("type").and_then(Value::as_str) == Some("session_event") {
-            self.events.push(line["event"].clone());
-        }
-    }
-
-    /// Drain pending session events until the socket stays quiet for
-    /// `quiet_ms` (the supervisor buffers a routed command's events).
-    fn drain_events(&mut self, quiet_ms: Duration) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut last_line = Instant::now();
-        let mut line = String::new();
-        loop {
-            assert!(Instant::now() < deadline, "event drain timed out");
-            self.reader
-                .get_mut()
-                .set_read_timeout(Some(Duration::from_millis(100)))
-                .expect("timeout");
-            match self.reader.read_line(&mut line) {
-                Ok(0) => return,
-                Ok(_) => {
-                    let value: Value = serde_json::from_str(line.trim()).expect("parse line");
-                    self.collect_event(&value);
-                    last_line = Instant::now();
-                    line.clear();
-                }
-                Err(_) => {
-                    if last_line.elapsed() >= quiet_ms {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-}
+#[path = "support/event_client.rs"]
+mod event_client;
+type Client = event_client::Client<120, 180, 30>;
 
 /// The harness: a supervisor and a faux-scripted session over the real
 /// agent engine.
@@ -154,7 +49,7 @@ fn setup(name: &str, responses: &Value) -> Harness {
     let socket = dir.path().join(format!("{name}.sock"));
     let supervisor = spawn_supervisor(&socket, &agent_dir);
     let mut client = Client::connect(&socket);
-    client.send_command(
+    client.wire.send_command(
         "c1",
         &json!({
             "type": "create",
@@ -172,7 +67,7 @@ fn setup(name: &str, responses: &Value) -> Harness {
         .or_else(|| created["data"]["id"].as_str())
         .expect("active session id")
         .to_string();
-    client.send_command(
+    client.wire.send_command(
         "a1",
         &json!({ "type": "attach", "activeSessionId": session_id }),
     );
@@ -189,7 +84,7 @@ fn setup(name: &str, responses: &Value) -> Harness {
 impl Harness {
     /// Run one prompt to completion and drain its events.
     fn prompt(&mut self, id: &str, message: &str) {
-        self.client.send_command(
+        self.client.wire.send_command(
             id,
             &json!({
                 "type": "prompt_and_wait",
@@ -444,7 +339,7 @@ fn autonomous_runs_until_its_budget_stops_it() {
 fn goal_answers_only_its_pointer() {
     let mut harness = setup("goal-pointer", &json!([{ "text": "never asked" }]));
     harness.prompt("goal", "/goal build the feature");
-    harness.client.send_command(
+    harness.client.wire.send_command(
         "idle",
         &json!({ "type": "wait_for_idle", "activeSessionId": harness.session_id }),
     );

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-pub(super) struct Client<const LINE_SECS: u64, const RESPONSE_SECS: u64> {
-    reader: BufReader<UnixStream>,
+pub(crate) struct Client<const LINE_SECS: u64, const RESPONSE_SECS: u64> {
+    pub(super) reader: BufReader<UnixStream>,
     writer: UnixStream,
 }
 
@@ -32,7 +32,7 @@ impl<const LINE_SECS: u64, const RESPONSE_SECS: u64> Client<LINE_SECS, RESPONSE_
         self.writer.flush().expect("flush");
     }
 
-    pub(super) fn send_command(&mut self, id: &str, command: &Value) {
+    pub(crate) fn send_command(&mut self, id: &str, command: &Value) {
         self.send(&json!({
             "type": "command",
             "id": id,
@@ -41,7 +41,7 @@ impl<const LINE_SECS: u64, const RESPONSE_SECS: u64> Client<LINE_SECS, RESPONSE_
         }));
     }
 
-    pub(super) fn read_line(&mut self) -> Value {
+    pub(crate) fn read_line(&mut self) -> Value {
         let mut line = String::new();
         let deadline = Instant::now() + Duration::from_secs(LINE_SECS);
         self.reader
@@ -63,7 +63,12 @@ impl<const LINE_SECS: u64, const RESPONSE_SECS: u64> Client<LINE_SECS, RESPONSE_
         }
     }
 
+    #[allow(dead_code)] // Event-recording suites use read_response_with directly.
     pub(super) fn read_response(&mut self, id: &str) -> Value {
+        self.read_response_with(id, drop)
+    }
+
+    pub(super) fn read_response_with(&mut self, id: &str, mut observe: impl FnMut(Value)) -> Value {
         let deadline = Instant::now() + Duration::from_secs(RESPONSE_SECS);
         loop {
             assert!(Instant::now() < deadline, "no response for id {id}");
@@ -71,6 +76,7 @@ impl<const LINE_SECS: u64, const RESPONSE_SECS: u64> Client<LINE_SECS, RESPONSE_
             if line.get("id").and_then(Value::as_str) == Some(id) {
                 return line;
             }
+            observe(line);
         }
     }
 }

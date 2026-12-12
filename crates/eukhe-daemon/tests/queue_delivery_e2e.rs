@@ -36,7 +36,6 @@
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -306,112 +305,9 @@ fn serve(
     )
 }
 
-struct Client {
-    reader: BufReader<std::os::unix::net::UnixStream>,
-    writer: std::os::unix::net::UnixStream,
-    events: Vec<Value>,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-            events: Vec::new(),
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn read_line(&mut self) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(1);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        let mut line = String::new();
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer
-            .write_all(line.as_bytes())
-            .unwrap_or_else(|error| panic!("write command {id}: {error}"));
-    }
-
-    fn request(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(2);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-            self.collect_event(&line);
-        }
-    }
-
-    fn collect_event(&mut self, line: &Value) {
-        if line.get("type").and_then(Value::as_str) == Some("session_event") {
-            self.events.push(line["event"].clone());
-        }
-    }
-
-    fn drain_events(&mut self, quiet_ms: Duration) {
-        let deadline = Instant::now() + Duration::from_mins(1);
-        let mut last_line = Instant::now();
-        let mut line = String::new();
-        loop {
-            assert!(Instant::now() < deadline, "event drain timed out");
-            self.reader
-                .get_mut()
-                .set_read_timeout(Some(Duration::from_millis(100)))
-                .expect("timeout");
-            match self.reader.read_line(&mut line) {
-                Ok(0) => return,
-                Ok(_) => {
-                    let value: Value = serde_json::from_str(line.trim()).expect("parse line");
-                    self.collect_event(&value);
-                    last_line = Instant::now();
-                    line.clear();
-                }
-                Err(_) => {
-                    if last_line.elapsed() >= quiet_ms {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-
-    fn send(&mut self, id: &str, command: &Value) -> Value {
-        self.send_command(id, command);
-        self.request(id)
-    }
-}
+#[path = "support/event_client.rs"]
+mod event_client;
+type Client = event_client::Client<60, 120, 60>;
 
 fn setup(name: &str) -> (tempfile::TempDir, DelayedMock, Daemon, Client, String) {
     let dir = tempfile::TempDir::new().expect("temp dir");
