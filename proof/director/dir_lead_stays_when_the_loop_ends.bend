@@ -4,7 +4,6 @@ import Base
 import ../../bend/director.bend as Dr
 import ../../laws/director.bend as Director
 import ../base/logic/logic.bend as LLogicLogic
-import ../base/run.bend as LRun
 import ./base.bend as LA
 
 # a Lead that stays is a Defer, whatever the decision does with leads
@@ -129,7 +128,7 @@ def pd.stopped_ends(l: Dr.Loop, h: {Director.dir_running(l) == False{} : Bool}) 
         case Some{o}:
           {==}
 
-def Director.dir_lead_stays_when_the_loop_ends(cap, l, vs, ends):
+def pd.stays(+cap: Nat, l: Dr.Loop, +vs: List<&2, Dr.Verdict>, ends: {Dr.ended(Dr.tick(cap, l, Director.dir_leads(vs, Dr.Unstack{}))) == True{} : Bool}) -> {Dr.tick(cap, l, vs) == Dr.tick(cap, l, Director.dir_leads(vs, Dr.Defer{})) : Dr.Loop}:
   match l:
     case Dr.Loop{+n, +s, e}:
       match e:
@@ -141,7 +140,10 @@ def Director.dir_lead_stays_when_the_loop_ends(cap, l, vs, ends):
           +E = Dr.decide.go(s, vs, r, True{})
           +eo = Equal.trans(Dr.Out, Dr.Dec.out(D), Dr.Dec.out(E), Dr.Dec.out(Dr.decide.go(s, Df, r, False{})), Equal.sym(Dr.Out, Dr.Dec.out(E), Dr.Dec.out(D), pd.out_stay(s, vs, r)), Equal.cong(Dr.Dec, Dr.Out, d => Dr.Dec.out(d), E, Dr.decide.go(s, Df, r, False{}), pd.defer_as(s, vs, r, False{})))
           +ek = Equal.cong(Dr.Dec, List<&2, Dr.Layer>, d => Dr.Dec.stack(d), E, Dr.decide.go(s, Df, r, True{}), pd.defer_as(s, vs, r, True{}))
-          +ends2 = pd.ends_eq(D, Dr.decide.go(s, L, r, False{}), LA.pd.leave_as(s, vs, r, False{}), n, s, L, cap, pd.stopped_ends(Dr.settle(Dr.decide(s, L, cap), n, s, L, cap), ends))
+          +ends2 = pd.ends_eq(D, Dr.decide.go(s, L, r, False{}), LA.pd.leave_as(s, vs, r, False{}), n, s, L, cap, ends)
           pd.settle_end(Dr.decide(s, vs, cap), Dr.decide(s, Df, cap), n, s, vs, Df, L, cap, eo, ek, ends2)
         case Some{x}:
           {==}
+
+def Director.dir_lead_stays_when_the_loop_ends(cap, l, vs, ends):
+  pd.stays(cap, l, vs, pd.stopped_ends(Dr.tick(cap, l, Director.dir_leads(vs, Dr.Unstack{})), ends))
