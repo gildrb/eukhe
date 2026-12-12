@@ -10,6 +10,7 @@
 # request (ex.top).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_staging.bend as FSg
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls
@@ -42,7 +43,7 @@ def ex.got_bad(-A: Data, -G: Type, -x: A, -r: String, e: {Wr.Got{x, r} == Wr.Bad
   Unit{}
 
 def ex.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  PA.se.ft(G, Equal.sym(Bool, True{}, False{}, e))
+  Logic.absurd(G, Equal.sym(Bool, True{}, False{}, e))
 
 # Primitives
 # ----------

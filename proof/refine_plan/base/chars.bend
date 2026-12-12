@@ -3,26 +3,17 @@
 # char other than `_`
 
 import Base
+import ../../base/logic/logic.bend as Logic
 
-def BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : BD(_, Unit, A)
-  Unit{}
 
 def absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  absurd(A, Equal.sym(Bool, False{}, True{}, e))
+  Logic.absurd_true(A, Equal.sym(Bool, False{}, True{}, e))
 
 def lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
-  absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), EQ{}, LT{}, Equal.sym(Cmp, LT{}, EQ{}, e)))
+  Logic.absurd_true(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), EQ{}, LT{}, Equal.sym(Cmp, LT{}, EQ{}, e)))
 
 def gt_eq(-G: Type, e: {GT{} == EQ{} : Cmp}) -> G:
-  absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), EQ{}, GT{}, Equal.sym(Cmp, GT{}, EQ{}, e)))
+  Logic.absurd_true(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), EQ{}, GT{}, Equal.sym(Cmp, GT{}, EQ{}, e)))
 
 def cmp_eq_fin(-p: Nat, -at: Word(p), -bt: Word(p), t: Cmp, +ab: Bool, +bb: Bool,
   et: {Word.cmp(p, at, bt) == t : Cmp},

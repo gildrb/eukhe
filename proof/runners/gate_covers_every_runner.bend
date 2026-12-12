@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW gate_covers_every_runner
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/runners.bend as Ru
 import ../../laws/runners.bend as Runners
 import ./base.bend as LA
@@ -17,14 +18,14 @@ def runners.pr.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) ->
     case True{}:
       h
     case False{}:
-      LA.pr.absurdF({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def runners.pr.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      LA.pr.absurdF({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 # not a or b, and a: b
 def pr.imp(a: Bool, +b: Bool, h: {Bool.or(Bool.not(a), b) == True{} : Bool}, ha: {a == True{} : Bool}) -> {b == True{} : Bool}:
@@ -32,7 +33,7 @@ def pr.imp(a: Bool, +b: Bool, h: {Bool.or(Bool.not(a), b) == True{} : Bool}, ha:
     case True{}:
       h
     case False{}:
-      LA.pr.absurdF({b == True{} : Bool}, ha)
+      Logic.absurd({b == True{} : Bool}, ha)
 
 # The registry
 # ------------

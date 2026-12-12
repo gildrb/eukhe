@@ -6,6 +6,7 @@
 # and one of join(rest) is in some list of rest (induction).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools
 import ./base.bend as LA
@@ -38,7 +39,7 @@ def sh.elem_app_split(xs: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat, h: {Tl.ele
 def sh.only_its_parts(xs: List<&2, List<&2, Nat>>, +c: Nat, has: {Tl.elem(Tl.join(xs), c) == True{} : Bool}) -> {Tools.tools_some_has(xs, c) == True{} : Bool}:
   match xs:
     case Nil{}:
-      LA.shell.ps.absurdF({False{} == True{} : Bool}, has)
+      Logic.absurd({False{} == True{} : Bool}, has)
     case +x <> +xr:
       sh.or_mono(Tl.elem(x, c), Tl.elem(Tl.join(xr), c), Tools.tools_some_has(xr, c), sh.elem_app_split(x, Tl.join(xr), c, has), k => sh.only_its_parts(xr, c, k))
 

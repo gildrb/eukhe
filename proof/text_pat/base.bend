@@ -6,6 +6,7 @@
 # its sub-searches as parameters of a helper, which splits on them.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/text_pat.bend as Tp
 import ../../laws/base.bend as LawsBase
 import ../../laws/text_pat.bend as TextPat
@@ -14,17 +15,6 @@ import ../shape/base/chars.bend as LQ
 # Logic
 # -----
 
-def tpb.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# a premise False == True proves anything
-def tpb.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : tpb.IfF(_, G)
-  Unit{}
 
 # a lazy `or` whose rest is True is True
 def tpb.or_rest(y: Bool, f: Unit -> Bool, e: {f(Unit{}) == True{} : Bool}) -> {Tp.pm.or(y, f) == True{} : Bool}:
@@ -47,21 +37,21 @@ def tpb.and_t(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bo
     case True{}:
       eb
     case False{}:
-      tpb.absurd({False{} == True{} : Bool}, ea)
+      Logic.absurd({False{} == True{} : Bool}, ea)
 
 def tpb.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      tpb.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def tpb.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      tpb.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 # Classes
 # -------
@@ -335,7 +325,7 @@ def tpb.os(s: String, +its: List<&2, Tp.It>) -> tpb.OSP(s, its, Tp.occ(s, its)):
 def tpb.two_codes(+x: U32, +c: U32, -G: Type, ek: {U32.is_eq(x, 8490) == True{} : Bool}, ec: {U32.is_eq(x, c) == True{} : Bool}, ne: {U32.is_eq(8490, c) == False{} : Bool}) -> G:
   +xe = LQ.shq.eq_sound(x, 8490, ek)
   +e = Equal.trans(Bool, U32.is_eq(8490, c), U32.is_eq(x, c), True{}, Equal.cong(U32, Bool, z => U32.is_eq(z, c), 8490, x, Equal.sym(U32, x, 8490, xe)), ec)
-  tpb.absurd(G, Equal.trans(Bool, False{}, U32.is_eq(8490, c), True{}, Equal.sym(Bool, U32.is_eq(8490, c), False{}, ne), e))
+  Logic.absurd(G, Equal.trans(Bool, False{}, U32.is_eq(8490, c), True{}, Equal.sym(Bool, U32.is_eq(8490, c), False{}, ne), e))
 
 # one char folded before rest: the code's three tests (capital, Kelvin
 # sign, long s) against the CaseFolding.txt rows in the file's order

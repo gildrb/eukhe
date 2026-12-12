@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area staging share
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
 import ../../laws/base.bend as LawsBase
@@ -127,25 +128,15 @@ def sp_plains(es: List<&2, Sg.Seen>) -> List<&2, Bool>:
 # Logic and numbers
 # -----------------
 
-def pg.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def pg.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : pg.BD(_, Unit, A)
-  Unit{}
 
 def pg.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      pg.absurd({0n == 1n+q : Nat}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({0n == 1n+q : Nat}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+p 0n:
-      pg.absurd({1n+p == 0n : Nat}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({1n+p == 0n : Nat}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+p 1n+q:
       %pg.eq_true(p, q, h) : {1n+p == 1n+_ : Nat}
       {==}

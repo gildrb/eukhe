@@ -4,6 +4,7 @@
 # at most k, and they add up to the batch)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/rlm_query.bend as Rq
 import ../../../spec/rlm/query.bend as QSpec
 import ../../../laws/rlm_query.bend as RlmQuery
@@ -28,7 +29,7 @@ def qw.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case True{}:
       h
     case False{}:
-      LN.rq.absurd({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
 
 def qp.If(p: Rq.Plan, G: Type) -> Type:
   match p:
@@ -230,7 +231,7 @@ def qw.go(n: Nat, m: Nat, +r: Nat, +bp: Nat, +eq: {Nat.add(m, r) == bp : Nat}) -
 def qw.waves(k: Nat, +n: Nat, pos: {Nat.is_lt(0n, k) == True{} : Bool}) -> {qw.within(QSpec.waves(n, k), k) == True{} : Bool}:
   match k:
     case 0n:
-      LN.rq.absurd({qw.within(QSpec.waves(n, 0n), 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, pos))
+      Logic.absurd_true({qw.within(QSpec.waves(n, 0n), 0n) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, pos))
     case 1n++bp:
       %qp.waves(1n+bp, n) : {qw.within(_, 1n+bp) == True{} : Bool}
       qw.go(n, bp, 0n, bp, LN.rq.add_zero(bp))
@@ -241,7 +242,7 @@ def qw.k_pos(w: Nat, room: Nat, h: {Nat.is_lt(0n, room) == True{} : Bool}) -> {N
     case 0n _:
       h
     case 1n+p 0n:
-      LN.rq.absurd({Nat.is_lt(0n, QSpec.wave(1n+p, 0n)) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({Nat.is_lt(0n, QSpec.wave(1n+p, 0n)) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+p 1n+q:
       {==}
 

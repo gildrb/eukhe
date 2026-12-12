@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW auto_stops_without_progress
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/progress.bend as Pr
 import ../../laws/progress.bend as Progress
 import ../base/nat.bend as LNat
@@ -54,7 +55,7 @@ def pp.last.at(b: Bool, steer: Bool, +c2: Nat, +cap: Nat, +s: Nat, +h: List<&2, 
     case True{}:
       {==}
     case False{}:
-      LA.pp.absurdT({Pr.Run.stopped(Pr.run(Nil{}, cap, h, Pr.strike.go(steer, 1n+s))) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(c2, 1n+s), False{}, Equal.sym(Bool, Nat.is_le(c2, 1n+s), True{}, long), e))
+      Logic.absurd_true({Pr.Run.stopped(Pr.run(Nil{}, cap, h, Pr.strike.go(steer, 1n+s))) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(c2, 1n+s), False{}, Equal.sym(Bool, Nat.is_le(c2, 1n+s), True{}, long), e))
 
 # a steered run goes on like one that goes on
 def pp.next.go(steer: Bool, +cap: Nat, +s: Nat, +h: List<&2, Nat>, +seg: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, ih: {Pr.Run.stopped(Pr.run(seg <> rest, cap, h, Pr.Go{1n+s})) == True{} : Bool}) -> {Pr.Run.stopped(Pr.run(seg <> rest, cap, h, Pr.strike.go(steer, 1n+s))) == True{} : Bool}:
@@ -104,11 +105,11 @@ def pp.run_stops(+cap: Nat, +s: Nat, +hist: List<&2, Nat>, +seg: List<&2, Nat>, 
 def pp.stop_of(g: Pr.Run, e: {Pr.Run.stopped(g) == True{} : Bool}) -> {g == Pr.Stop{Pr.Run.stalls(g)} : Pr.Run}:
   match g:
     case Pr.Go{n}:
-      LA.pp.absurdT({Pr.Go{n} == Pr.Stop{n} : Pr.Run}, Equal.sym(Bool, False{}, True{}, e))
+      Logic.absurd_true({Pr.Go{n} == Pr.Stop{n} : Pr.Run}, Equal.sym(Bool, False{}, True{}, e))
     case Pr.Stop{n}:
       {==}
     case Pr.Steer{n}:
-      LA.pp.absurdT({Pr.Steer{n} == Pr.Stop{n} : Pr.Run}, Equal.sym(Bool, False{}, True{}, e))
+      Logic.absurd_true({Pr.Steer{n} == Pr.Stop{n} : Pr.Run}, Equal.sym(Bool, False{}, True{}, e))
 
 def Progress.auto_stops_without_progress(cap, s, hist, seg, segs, repeats, long):
   +g = Pr.run(seg <> segs, cap, hist, Pr.Go{s})

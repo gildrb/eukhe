@@ -3,25 +3,15 @@
 # reversal do to a text and what follows it (mt.*).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/mcp_url.bend as Mu
 import ../../../laws/mcp_url.bend as McpUrl
 
 # Logic
 # -----
 
-def mt.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def mt.absurd(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : mt.BD(_, Unit, G)
-  Unit{}
-
 def mt.absurdF(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  mt.absurd(G, Equal.sym(Bool, False{}, True{}, e))
+  Logic.absurd_true(G, Equal.sym(Bool, False{}, True{}, e))
 
 def mt.SD(s: String, t: Type, f: Type) -> Type:
   match s:
@@ -59,7 +49,7 @@ def mt.or_fl(a: Bool, -b: Bool, e: {Bool.or(a, b) == False{} : Bool}) -> {a == F
 def mt.or_fr(a: Bool, b: Bool, e: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      mt.absurd({b == False{} : Bool}, e)
+      Logic.absurd_true({b == False{} : Bool}, e)
     case False{}:
       e
 
@@ -139,7 +129,7 @@ def mt.dc_at(g: Bool, R: String, +c: Char, ne: {String.is_empty(R) == False{} : 
     case True{}:
       match R:
         case SNil{}:
-          mt.absurd({Mu.drop_close.at(True{}, c, SNil{}) == SCon{c, SNil{}} : String}, ne)
+          Logic.absurd_true({Mu.drop_close.at(True{}, c, SNil{}) == SCon{c, SNil{}} : String}, ne)
         case SCon{x, u}:
           {==}
 

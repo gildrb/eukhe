@@ -8,6 +8,7 @@
 # cut up to k at all (iw.nf).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/infer_threshold.bend as M
 import ../../../laws/infer_threshold.bend as IT
 import ../../base/nat.bend as LNat
@@ -15,19 +16,8 @@ import ../../base/nat.bend as LNat
 # Logic
 # -----
 
-def iw.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-def iw.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : iw.If(_, G)
-  Unit{}
-
 def iw.ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  iw.tf(G, Equal.sym(Bool, False{}, True{}, e))
+  Logic.absurd_true(G, Equal.sym(Bool, False{}, True{}, e))
 
 def iw.MIf(m: Maybe<&2, Nat>, G: Type) -> Type:
   match m:
@@ -86,9 +76,9 @@ def iw.a1(+i: Nat) -> {Nat.add(i, 1n) == 1n+i : Nat}:
 def iw.nle(a: Nat, b: Nat, h: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.is_le(b, a) == True{} : Bool}:
   match a b:
     case 0n 0n:
-      iw.tf({Nat.is_le(0n, 0n) == True{} : Bool}, h)
+      Logic.absurd_true({Nat.is_le(0n, 0n) == True{} : Bool}, h)
     case 0n 1n+q:
-      iw.tf({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
+      Logic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:

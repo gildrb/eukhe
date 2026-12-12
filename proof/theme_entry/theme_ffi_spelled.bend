@@ -4,6 +4,7 @@
 # whole, nothing left (te.top).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_theme.bend as FTh
 import ../../spec/theme/wire.bend as Tw
@@ -22,9 +23,9 @@ def te.top(-s: String, d: Wr.Dec<FTh.Req>, rp: LTE.tx.RQP(s, d), ok: {LawsBase.w
         case SNil{}:
           (q, rp)
         case SCon{y, z}:
-          LTE.tx.absurd(te.T(s), ok)
+          Logic.absurd_true(te.T(s), ok)
     case Wr.Bad{}:
-      LTE.tx.absurd(te.T(s), ok)
+      Logic.absurd_true(te.T(s), ok)
 
 def ThemeEntry.theme_ffi_spelled(s, ok):
   te.top(s, FTh.get_req.go(Wr.get_nat(s)), LTE.tx.req(s, Wr.get_nat(s), {==}), ok)

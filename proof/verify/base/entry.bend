@@ -5,6 +5,7 @@
 # ve.acted, ve.advanced, ve.answer)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/verify.bend as V
 import ../../../bend/ffi_verify.bend as FV
 import ../../../bend/wire.bend as Wr
@@ -16,30 +17,20 @@ import ../../base/wire.bend as LWire
 # Bool
 # ----
 
-def ve.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def ve.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : ve.BD(_, A, Unit)
-  Unit{}
 
 def ve.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      ve.absurd({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 def ve.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      ve.absurd({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 # Round trips: the value, then the rest, reads back from its spelling
 # -------------------------------------------------------------------

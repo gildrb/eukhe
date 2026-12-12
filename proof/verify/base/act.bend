@@ -7,6 +7,7 @@
 # by cases of what is due and of the label
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/verify.bend as V
 import ../../../spec/verified/verify.bend as S
 import ../../../laws/verify.bend as Verify
@@ -14,29 +15,6 @@ import ../../../laws/verify.bend as Verify
 # Refuted premises
 # ----------------
 
-def va.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def va.IfT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# a premise False == True proves anything
-def va.absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : va.IfF(_, G)
-  Unit{}
-
-# a premise True == False proves anything
-def va.absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : va.IfT(_, G)
-  Unit{}
 
 def va.IfLT(c: Cmp, G: Type) -> Type:
   match c:
@@ -146,9 +124,9 @@ def va.end_v(l: V.Label, ok: {Verify.sp_succeeds(l) == True{} : Bool}, e: {V.End
     case V.Verified{}:
       {==}
     case V.Failed{}:
-      va.absurd_ft({V.Verified{} == V.Failed{} : V.Label}, ok)
+      Logic.absurd({V.Verified{} == V.Failed{} : V.Label}, ok)
     case V.Unverified{}:
-      va.absurd_ft({V.Verified{} == V.Unverified{} : V.Label}, ok)
+      Logic.absurd({V.Verified{} == V.Unverified{} : V.Label}, ok)
     case V.Passed{}:
       %e : va.IfEndPassed(_, {V.Verified{} == V.Passed{} : V.Label})
       Unit{}
@@ -161,9 +139,9 @@ def va.end_p(l: V.Label, ok: {Verify.sp_succeeds(l) == True{} : Bool}, e: {V.End
       %e : va.IfEndVerified(_, {V.Passed{} == V.Verified{} : V.Label})
       Unit{}
     case V.Failed{}:
-      va.absurd_ft({V.Passed{} == V.Failed{} : V.Label}, ok)
+      Logic.absurd({V.Passed{} == V.Failed{} : V.Label}, ok)
     case V.Unverified{}:
-      va.absurd_ft({V.Passed{} == V.Unverified{} : V.Label}, ok)
+      Logic.absurd({V.Passed{} == V.Unverified{} : V.Label}, ok)
     case V.Passed{}:
       {==}
 
@@ -175,9 +153,9 @@ def va.end_f(l: V.Label, -G: Type, ok: {Verify.sp_succeeds(l) == True{} : Bool},
       %e : va.IfEndVerified(_, G)
       Unit{}
     case V.Failed{}:
-      va.absurd_ft(G, ok)
+      Logic.absurd(G, ok)
     case V.Unverified{}:
-      va.absurd_ft(G, ok)
+      Logic.absurd(G, ok)
     case V.Passed{}:
       %e : va.IfEndPassed(_, G)
       Unit{}
@@ -190,9 +168,9 @@ def va.end_u(l: V.Label, -G: Type, ok: {Verify.sp_succeeds(l) == True{} : Bool},
       %e : va.IfEndVerified(_, G)
       Unit{}
     case V.Failed{}:
-      va.absurd_ft(G, ok)
+      Logic.absurd(G, ok)
     case V.Unverified{}:
-      va.absurd_ft(G, ok)
+      Logic.absurd(G, ok)
     case V.Passed{}:
       %e : va.IfEndPassed(_, G)
       Unit{}
@@ -248,7 +226,7 @@ def va.cmp_lt_succ(a: Nat, b: Nat, e: {Nat.cmp(a, b) == LT{} : Cmp}) -> {Nat.cmp
 def va.lt_not_eq(c: Cmp, -G: Type, lt: {c == LT{} : Cmp}, e: {Cmp.is_eq(c) == True{} : Bool}) -> G:
   match c:
     case LT{}:
-      va.absurd_ft(G, e)
+      Logic.absurd(G, e)
     case EQ{}:
       va.absurd_el(G, lt)
     case GT{}:
@@ -321,13 +299,13 @@ def va.put_some(i: Nat, -s: V.Slot, slots: List<&2, V.Slot>, has: {Nat.is_lt(i, 
     case 0n:
       match slots:
         case Nil{}:
-          va.absurd_ft({V.put(0n, s, Nil{}) == Some{va.set(0n, s, Nil{})} : Maybe<&2, List<&2, V.Slot>>}, has)
+          Logic.absurd({V.put(0n, s, Nil{}) == Some{va.set(0n, s, Nil{})} : Maybe<&2, List<&2, V.Slot>>}, has)
         case Con{h, t}:
           {==}
     case 1n+p:
       match slots:
         case Nil{}:
-          va.absurd_ft({V.put(1n+p, s, Nil{}) == Some{va.set(1n+p, s, Nil{})} : Maybe<&2, List<&2, V.Slot>>}, has)
+          Logic.absurd({V.put(1n+p, s, Nil{}) == Some{va.set(1n+p, s, Nil{})} : Maybe<&2, List<&2, V.Slot>>}, has)
         case Con{h, t}:
           %va.put_some(p, s, t, has) : {V.put.cons(h, V.put(p, s, t)) == V.put.cons(h, _) : Maybe<&2, List<&2, V.Slot>>}
           {==}
@@ -339,7 +317,7 @@ def va.set_nth(i: Nat, -s: V.Slot, slots: List<&2, V.Slot>, j: Nat, has: {Nat.is
     case 0n:
       match slots:
         case Nil{}:
-          va.absurd_ft({S.nth(j, va.set(0n, s, Nil{})) == S.pick(Nat.is_eq(j, 0n), s, S.nth(j, Nil{})) : Maybe<&2, V.Slot>}, has)
+          Logic.absurd({S.nth(j, va.set(0n, s, Nil{})) == S.pick(Nat.is_eq(j, 0n), s, S.nth(j, Nil{})) : Maybe<&2, V.Slot>}, has)
         case Con{h, t}:
           match j:
             case 0n:
@@ -349,7 +327,7 @@ def va.set_nth(i: Nat, -s: V.Slot, slots: List<&2, V.Slot>, j: Nat, has: {Nat.is
     case 1n+p:
       match slots:
         case Nil{}:
-          va.absurd_ft({S.nth(j, va.set(1n+p, s, Nil{})) == S.pick(Nat.is_eq(j, 1n+p), s, S.nth(j, Nil{})) : Maybe<&2, V.Slot>}, has)
+          Logic.absurd({S.nth(j, va.set(1n+p, s, Nil{})) == S.pick(Nat.is_eq(j, 1n+p), s, S.nth(j, Nil{})) : Maybe<&2, V.Slot>}, has)
         case Con{h, t}:
           match j:
             case 0n:
@@ -461,11 +439,11 @@ def va.confirms_judged(-now: Nat, s: V.Slot, e: {S.confirms(now, s) == True{} : 
         case V.Confirmed{}:
           e
         case V.Refuted{}:
-          va.absurd_ft({Nat.is_eq(at, now) == True{} : Bool}, e)
+          Logic.absurd({Nat.is_eq(at, now) == True{} : Bool}, e)
         case V.Broken{}:
-          va.absurd_ft({Nat.is_eq(at, now) == True{} : Bool}, e)
+          Logic.absurd({Nat.is_eq(at, now) == True{} : Bool}, e)
         case V.Unjudged{}:
-          va.absurd_ft({Nat.is_eq(at, now) == True{} : Bool}, e)
+          Logic.absurd({Nat.is_eq(at, now) == True{} : Bool}, e)
 
 # with every check confirmed on the state now, none is due
 def va.conf_due(+now: Nat, +slots: List<&2, V.Slot>, +i: Nat, +e: {Nat.is_eq(S.confirmed(now, slots), List.length(&2, V.Slot, slots)) == True{} : Bool}) -> {V.due(now, slots, i) == None{} : Maybe<&2, Nat>}:
@@ -482,7 +460,7 @@ def va.all_ok(conf: Bool, b: Bool, ok: {Verify.sp_succeeds(S.label.all(conf, b))
     case True{}:
       {==}
     case False{}:
-      va.absurd_ft({False{} == True{} : Bool}, ok)
+      Logic.absurd({False{} == True{} : Bool}, ok)
 
 # a spec label that reports every check confirmed: every check is
 # confirmed
@@ -491,11 +469,11 @@ def va.ok_all(conf: Bool, bad: Nat, good: Nat, n: Nat, ok: {Verify.sp_succeeds(S
     case 0n:
       match n:
         case 0n:
-          va.absurd_ft({Nat.is_eq(good, 0n) == True{} : Bool}, ok)
+          Logic.absurd({Nat.is_eq(good, 0n) == True{} : Bool}, ok)
         case 1n+m:
           va.all_ok(conf, Nat.is_eq(good, 1n+m), ok)
     case 1n+p:
-      va.absurd_ft({Nat.is_eq(good, n) == True{} : Bool}, ok)
+      Logic.absurd({Nat.is_eq(good, n) == True{} : Bool}, ok)
 
 # a spec label on the state now that reports every check confirmed: no
 # check is due
@@ -513,9 +491,9 @@ def va.settle_ok(l: V.Label, -now: Nat, -cap: Nat, -rev: Nat, -slots: List<&2, V
     case V.Verified{}:
       {==}
     case V.Failed{}:
-      va.absurd_ft({V.settle(V.Failed{}, now, cap, rev, slots, tries) == (V.End{V.Failed{}}, V.Acc{rev, slots, False{}, 0n}) : V.Action & V.Acc}, ok)
+      Logic.absurd({V.settle(V.Failed{}, now, cap, rev, slots, tries) == (V.End{V.Failed{}}, V.Acc{rev, slots, False{}, 0n}) : V.Action & V.Acc}, ok)
     case V.Unverified{}:
-      va.absurd_ft({V.settle(V.Unverified{}, now, cap, rev, slots, tries) == (V.End{V.Unverified{}}, V.Acc{rev, slots, False{}, 0n}) : V.Action & V.Acc}, ok)
+      Logic.absurd({V.settle(V.Unverified{}, now, cap, rev, slots, tries) == (V.End{V.Unverified{}}, V.Acc{rev, slots, False{}, 0n}) : V.Action & V.Acc}, ok)
     case V.Passed{}:
       {==}
 
@@ -604,7 +582,7 @@ def va.open_unconf(any: Bool, room: Bool, -now: Nat, -rev: Nat, -slots: List<&2,
 def va.settle_unconf(l: V.Label, -now: Nat, cap: Nat, -rev: Nat, +slots: List<&2, V.Slot>, tries: Nat, ok: {Verify.sp_is_verified(l) == False{} : Bool}) -> {Verify.sp_ends_verified(S.action(V.settle(l, now, cap, rev, slots, tries))) == False{} : Bool}:
   match l:
     case V.Verified{}:
-      va.absurd_tf({Verify.sp_ends_verified(S.action(V.settle(V.Verified{}, now, cap, rev, slots, tries))) == False{} : Bool}, ok)
+      Logic.absurd_true({Verify.sp_ends_verified(S.action(V.settle(V.Verified{}, now, cap, rev, slots, tries))) == False{} : Bool}, ok)
     case V.Failed{}:
       va.failed_unconf(Nat.is_lt(tries, cap), rev, slots, tries)
     case V.Unverified{}:

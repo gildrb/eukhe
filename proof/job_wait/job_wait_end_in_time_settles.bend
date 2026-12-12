@@ -5,6 +5,7 @@
 # wait answers its turn forever: JWB.jwb.final), and the end then settles.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_job_wait.bend as FJw
 import ../../bend/job.bend as M
 import ../../bend/wire.bend as Wr
@@ -20,7 +21,7 @@ def jwd.go(es: List<&2, Maybe<&2, M.End>>, +p: Nat, +x: M.End, early: {Nat.is_lt
         case None{}:
           match p:
             case 0n:
-              JWB.jwb.tf({JobWait.jw_last(List.append(&2, Maybe<&2, M.End>, rest, [Some{x}]), (FJw.Open{FJw.Final{M.Detaches{}}}, FJw.put_turn(M.Detaches{}))) == Wr.put_nat(1n, "") : String}, Equal.trans(Bool, True{}, Nat.is_lt(JobWait.jw_ticks(rest), 0n), False{}, Equal.sym(Bool, Nat.is_lt(JobWait.jw_ticks(rest), 0n), True{}, early), JWB.jwb.lt_zero(JobWait.jw_ticks(rest))))
+              Logic.absurd_true({JobWait.jw_last(List.append(&2, Maybe<&2, M.End>, rest, [Some{x}]), (FJw.Open{FJw.Final{M.Detaches{}}}, FJw.put_turn(M.Detaches{}))) == Wr.put_nat(1n, "") : String}, Equal.trans(Bool, True{}, Nat.is_lt(JobWait.jw_ticks(rest), 0n), False{}, Equal.sym(Bool, Nat.is_lt(JobWait.jw_ticks(rest), 0n), True{}, early), JWB.jwb.lt_zero(JobWait.jw_ticks(rest))))
             case 1n+q:
               jwd.go(rest, q, x, early)
         case Some{y}:
@@ -29,7 +30,7 @@ def jwd.go(es: List<&2, Maybe<&2, M.End>>, +p: Nat, +x: M.End, early: {Nat.is_lt
 def jwd.top(+b: Nat, es: List<&2, Maybe<&2, M.End>>, +x: M.End, early: {Nat.is_lt(JobWait.jw_ticks(es), b) == True{} : Bool}) -> {JobWait.jw_last(List.append(&2, Maybe<&2, M.End>, es, [Some{x}]), FJw.take(b, M.poll(Nat.is_eq(b, 0n), False{}))) == Wr.put_nat(1n, "") : String}:
   match b:
     case 0n:
-      JWB.jwb.tf({JobWait.jw_last(List.append(&2, Maybe<&2, M.End>, es, [Some{x}]), (FJw.Open{FJw.Final{M.Detaches{}}}, FJw.put_turn(M.Detaches{}))) == Wr.put_nat(1n, "") : String}, Equal.trans(Bool, True{}, Nat.is_lt(JobWait.jw_ticks(es), 0n), False{}, Equal.sym(Bool, Nat.is_lt(JobWait.jw_ticks(es), 0n), True{}, early), JWB.jwb.lt_zero(JobWait.jw_ticks(es))))
+      Logic.absurd_true({JobWait.jw_last(List.append(&2, Maybe<&2, M.End>, es, [Some{x}]), (FJw.Open{FJw.Final{M.Detaches{}}}, FJw.put_turn(M.Detaches{}))) == Wr.put_nat(1n, "") : String}, Equal.trans(Bool, True{}, Nat.is_lt(JobWait.jw_ticks(es), 0n), False{}, Equal.sym(Bool, Nat.is_lt(JobWait.jw_ticks(es), 0n), True{}, early), JWB.jwb.lt_zero(JobWait.jw_ticks(es))))
     case 1n+p:
       jwd.go(es, p, x, early)
 

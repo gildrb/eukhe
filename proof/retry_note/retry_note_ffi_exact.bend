@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW retry_note_ffi_exact
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn
 import ../../bend/ffi_retry_note.bend as FRn
 import ../../bend/wire.bend as Wr
@@ -24,9 +25,9 @@ def rn.ex(-s: String, d: Wr.Dec<FRn.Req>, pr: LARetryNote.rn.PR(s, d), fr: LARet
             case SNil{}:
               (FRn.Req{a, c}, (pr, fr))
             case SCon{h, t}:
-              LARetryNote.rn.absurd_t(Sigma<&1, &1, FRn.Req, q => {s == RetryNote.spell_req(q, "") : String} & {RetryNote.req_fits(q) == True{} : Bool}>, ok)
+              Logic.absurd_true(Sigma<&1, &1, FRn.Req, q => {s == RetryNote.spell_req(q, "") : String} & {RetryNote.req_fits(q) == True{} : Bool}>, ok)
     case Wr.Bad{}:
-      LARetryNote.rn.absurd_t(Sigma<&1, &1, FRn.Req, q => {s == RetryNote.spell_req(q, "") : String} & {RetryNote.req_fits(q) == True{} : Bool}>, ok)
+      Logic.absurd_true(Sigma<&1, &1, FRn.Req, q => {s == RetryNote.spell_req(q, "") : String} & {RetryNote.req_fits(q) == True{} : Bool}>, ok)
 
 def RetryNote.retry_note_ffi_exact(s, ok):
   rn.ex(s, FRn.get_req(Wr.get_nat(s)), LARetryNote.rn.pr(s), LARetryNote.rn.fr(s), ok)

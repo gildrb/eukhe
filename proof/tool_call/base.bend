@@ -13,6 +13,7 @@
 # and each world law holds of every shape.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc
 import ../../bend/wire.bend as Wr
@@ -26,29 +27,6 @@ import ../../spec/harness/effect.bend as Sp
 def tp.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-def tp.FT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# False is not True
-def tp.no(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : tp.FT(_, G)
-  Unit{}
-
-def ep.BT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# True is not False
-def ep.true_false(-G: Type, h: {True{} == False{} : Bool}) -> G:
-  %h : ep.BT(_, G)
-  Unit{}
 
 # S2's replies, spelled; ended: an end came before
 def tp.spec(es: List<&2, Tc.Ev>, ended: Bool) -> List<&2, String>:
@@ -687,7 +665,7 @@ def ep.inert(es: List<&2, Sp.Ev>, no: {Sp.commits(es) == False{} : Bool}) -> {sh
         case Sp.Delta{}:
           ep.inert(rest, no)
         case Sp.Commit{}:
-          ep.true_false({shrun(rest, ShB{}) == ShA{} : Shape}, no)
+          Logic.absurd_true({shrun(rest, ShB{}) == ShA{} : Shape}, no)
         case Sp.Start{t}:
           ep.inert(rest, no)
         case Sp.Finish{}:

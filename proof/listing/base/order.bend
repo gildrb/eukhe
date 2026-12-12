@@ -11,6 +11,7 @@
 # read the other way (lo.lflip, lo.nflip).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/staging.bend as Sg
 import ../../../bend/listing.bend as Ls
 import ../../../laws/listing.bend as Listing
@@ -510,23 +511,12 @@ def lo.at(r: Ls.Row) -> Nat:
     case Ls.Row{i, p, t}:
       i
 
-def lo.BT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-def lo.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : lo.BT(_, G)
-  Unit{}
-
 def lo.ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  lo.tf(G, Equal.sym(Bool, False{}, True{}, e))
+  Logic.absurd_true(G, Equal.sym(Bool, False{}, True{}, e))
 
 # places that are not equal do not compare EQ
 def lo.ne_cmp(+x: Nat, +y: Nat, n: {Nat.is_eq(x, y) == False{} : Bool}, e: {Nat.cmp(x, y) == EQ{} : Cmp}) -> Empty:
-  lo.tf(Empty, Equal.trans(Bool, True{}, Cmp.is_eq(Nat.cmp(x, y)), False{}, Equal.sym(Bool, Cmp.is_eq(Nat.cmp(x, y)), True{}, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), Nat.cmp(x, y), EQ{}, e)), n))
+  Logic.absurd_true(Empty, Equal.trans(Bool, True{}, Cmp.is_eq(Nat.cmp(x, y)), False{}, Equal.sym(Bool, Cmp.is_eq(Nat.cmp(x, y)), True{}, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), Nat.cmp(x, y), EQ{}, e)), n))
 
 # one way, when the places differ
 def lo.Fr_total(a: Ls.Row, b: Ls.Row, n: {Nat.is_eq(lo.at(a), lo.at(b)) == False{} : Bool}) -> {Bool.or(lo.Fr(a, b), lo.Fr(b, a)) == True{} : Bool}:

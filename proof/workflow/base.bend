@@ -1,6 +1,7 @@
 # eukhe: lemmas the proofs of area workflow share
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_workflow.bend as FW
 import ../../bend/wire.bend as Wr
 import ../../bend/workflow.bend as W
@@ -26,31 +27,20 @@ import ./wfw_sts_round_trip.bend as PWfwStsRoundTrip
 # Bool and Nat kit
 # ----------------
 
-def pw.If(b: Bool, G: Type) -> Type:
-  match b:
-    case False{}:
-      Unit
-    case True{}:
-      G
-
-# False == True proves anything
-def pw.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : pw.If(_, G)
-  Unit{}
 
 def pw.and_t(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case True{}:
       eb
     case False{}:
-      pw.absurd({False{} == True{} : Bool}, ea)
+      Logic.absurd({False{} == True{} : Bool}, ea)
 
 def pw.or_l(a: Bool, -b: Bool, ea: {a == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      pw.absurd({b == True{} : Bool}, ea)
+      Logic.absurd({b == True{} : Bool}, ea)
 
 def pw.or_r(a: Bool, -b: Bool, eb: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -69,7 +59,7 @@ def pw.or_f_l(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == 
 def pw.or_f_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      pw.absurd({b == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
+      Logic.absurd({b == False{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
     case False{}:
       h
 
@@ -93,7 +83,7 @@ def pw.le_flip(a: Nat, b: Nat, e: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.i
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      pw.absurd({False{} == True{} : Bool}, Equal.sym(Bool, True{}, False{}, e))
+      Logic.absurd({False{} == True{} : Bool}, Equal.sym(Bool, True{}, False{}, e))
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:

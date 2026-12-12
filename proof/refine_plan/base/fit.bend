@@ -3,6 +3,7 @@
 # tokens are R8's (rpf.room, rpf.no_room)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/refine_plan.bend as Rp
 import ../../../laws/refine_plan/walk.bend as RefinePlanWalk
 import ./chars.bend as LCh
@@ -202,7 +203,7 @@ def rpf.or_zero_l.f(w: Bool, +x: Nat, +b: Nat, +c: Nat, ev: {Nat.is_le(x, c) == 
     case False{}:
       {==}
     case True{}:
-      LCh.absurd({False{} == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(x, c), False{}, Equal.sym(Bool, Nat.is_le(x, c), True{}, rpf.mono(x, b, c, ew)), ev))
+      Logic.absurd_true({False{} == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(x, c), False{}, Equal.sym(Bool, Nat.is_le(x, c), True{}, rpf.mono(x, b, c, ew)), ev))
 
 # x + 0 within c, or x + b within c: x + 0 within c
 def rpf.or_zero_l(v: Bool, +x: Nat, +b: Nat, +c: Nat, ev: {Nat.is_le(x, c) == v : Bool}) -> {v == Bool.or(v, Nat.is_le(Nat.add(x, b), c)) : Bool}:
@@ -379,6 +380,6 @@ def rpf.no_room(+cw: Nat, +mx: Nat, +res: Nat, +sys: Nat, conv: Nat, +plen: Nat,
 def rpf.some(conv: Nat, h: {Nat.is_eq(conv, 0n) == False{} : Bool}) -> {Nat.is_lt(0n, conv) == True{} : Bool}:
   match conv:
     case 0n:
-      LCh.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+      Logic.absurd_true({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
     case 1n+p:
       {==}

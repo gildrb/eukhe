@@ -4,6 +4,7 @@
 # refusal; the verifier refutes the premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S
 import ../../laws/verify.bend as Verify
@@ -16,4 +17,4 @@ def Verify.verify_record_needs_verifier(who, of, i, v, at, a, other):
     case V.Worker{}:
       {==}
     case V.Verifier{}:
-      LA.va.absurd_tf({V.act(V.Verifier{}, V.Record{of, i, v, at}, a) == (False{}, a) : Bool & V.Acc}, other)
+      Logic.absurd_true({V.act(V.Verifier{}, V.Record{of, i, v, at}, a) == (False{}, a) : Bool & V.Acc}, other)

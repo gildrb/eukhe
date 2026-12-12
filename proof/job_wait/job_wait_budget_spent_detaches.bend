@@ -5,6 +5,7 @@
 # a detached wait answers its turn forever (JWB.jwb.final).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_job_wait.bend as FJw
 import ../../bend/job.bend as M
 import ../../bend/wire.bend as Wr
@@ -14,7 +15,7 @@ import ./base.bend as JWB
 def jwe.go(es: List<&2, Maybe<&2, M.End>>, +p: Nat, none: {JobWait.jw_has_end(es) == False{} : Bool}, spent: {Nat.is_le(1n+p, JobWait.jw_ticks(es)) == True{} : Bool}) -> {JobWait.jw_last(es, (FJw.Open{FJw.Waiting{1n+p}}, Wr.put_nat(0n, ""))) == Wr.put_nat(2n, "") : String}:
   match es:
     case Nil{}:
-      JWB.jwb.tf({Wr.put_nat(0n, "") == Wr.put_nat(2n, "") : String}, Equal.sym(Bool, False{}, True{}, spent))
+      Logic.absurd_true({Wr.put_nat(0n, "") == Wr.put_nat(2n, "") : String}, Equal.sym(Bool, False{}, True{}, spent))
     case e <> rest:
       match e:
         case None{}:
@@ -24,7 +25,7 @@ def jwe.go(es: List<&2, Maybe<&2, M.End>>, +p: Nat, none: {JobWait.jw_has_end(es
             case 1n+q:
               jwe.go(rest, q, none, spent)
         case Some{x}:
-          JWB.jwb.tf({JobWait.jw_last(rest, (FJw.Open{FJw.Final{M.Settles{}}}, FJw.put_turn(M.Settles{}))) == Wr.put_nat(2n, "") : String}, none)
+          Logic.absurd_true({JobWait.jw_last(rest, (FJw.Open{FJw.Final{M.Settles{}}}, FJw.put_turn(M.Settles{}))) == Wr.put_nat(2n, "") : String}, none)
 
 def jwe.top(+b: Nat, es: List<&2, Maybe<&2, M.End>>, none: {JobWait.jw_has_end(es) == False{} : Bool}, spent: {Nat.is_le(b, JobWait.jw_ticks(es)) == True{} : Bool}) -> {JobWait.jw_last(es, FJw.take(b, M.poll(Nat.is_eq(b, 0n), False{}))) == Wr.put_nat(2n, "") : String}:
   match b:

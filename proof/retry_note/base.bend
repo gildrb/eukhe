@@ -1,6 +1,7 @@
 # eukhe: lemmas of the proofs of area retry_note
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn
 import ../../bend/ffi_retry_note.bend as FRn
 import ../../bend/wire.bend as Wr
@@ -17,37 +18,20 @@ import ../../laws/retry_note.bend as RetryNote
 
 # ---- logic ----
 
-# T at True, F at False
-def rn.BD(b: Bool, T: Type, F: Type) -> Type:
-  match b:
-    case True{}:
-      T
-    case False{}:
-      F
-
-# False is not True: anything follows
-def rn.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : rn.BD(_, G, Unit)
-  Unit{}
-
-# True is not False: anything follows
-def rn.absurd_t(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : rn.BD(_, Unit, G)
-  Unit{}
 
 def rn.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      rn.absurd({False{} == True{} : Bool}, e)
+      Logic.absurd({False{} == True{} : Bool}, e)
 
 def rn.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      rn.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 # ---- the text ----
 
@@ -523,7 +507,7 @@ def rn.str_not_err(a: String, rest: String) -> {LawsBase.wire_opens_err(Wr.put_s
 
 # a spelled text is no error form
 def rn.put_not_err(-G: Type, +x: String, -t: String, e: {Wr.put_str(x, "") == Wr.err(t) : String}) -> G:
-  rn.absurd(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_str(x, "")), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_str(x, "")), False{}, rn.str_not_err(x, "")), Equal.cong(String, Bool, z => LawsBase.wire_opens_err(z), Wr.put_str(x, ""), Wr.err(t), e)))
+  Logic.absurd(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_str(x, "")), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_str(x, "")), False{}, rn.str_not_err(x, "")), Equal.cong(String, Bool, z => LawsBase.wire_opens_err(z), Wr.put_str(x, ""), Wr.err(t), e)))
 
 # ---- fits: every number, text and count the request decoder reads fits the wire ----
 
@@ -923,7 +907,7 @@ def rn.dm_small(n: Nat, m: Nat, -d: Nat, -r: Nat, small: {Nat.is_lt(n, 1n+m) == 
     case 1n+np:
       match m:
         case 0n:
-          rn.absurd({Pair.fst(Nat, Nat, Nat.divmod.go(1n+np, 0n, d, r)) == d : Nat}, Equal.trans(Bool, False{}, Nat.is_lt(1n+np, 1n), True{}, Equal.sym(Bool, Nat.is_lt(1n+np, 1n), False{}, rn.nlt_one(np)), small))
+          Logic.absurd({Pair.fst(Nat, Nat, Nat.divmod.go(1n+np, 0n, d, r)) == d : Nat}, Equal.trans(Bool, False{}, Nat.is_lt(1n+np, 1n), True{}, Equal.sym(Bool, Nat.is_lt(1n+np, 1n), False{}, rn.nlt_one(np)), small))
         case 1n+mp:
           rn.dm_small(np, mp, d, 1n+r, small)
 

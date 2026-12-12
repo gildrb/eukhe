@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW retry_note_ffi_left_over_exact
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn
 import ../../bend/ffi_retry_note.bend as FRn
 import ../../bend/wire.bend as Wr
@@ -26,7 +27,7 @@ def rn.lo(-s: String, d: Wr.Dec<FRn.Req>, pr: LARetryNote.rn.PR(s, d), fr: LARet
             case SCon{+h, +t}:
               (RetryNote.LeftOver{FRn.Req{a, c}, h, t}, (pr, fr))
     case Wr.Bad{}:
-      LARetryNote.rn.absurd(Sigma<&1, &1, RetryNote.LeftOver, w => {s == RetryNote.spell_left_over(w) : String} & {RetryNote.req_fits(RetryNote.left_req(w)) == True{} : Bool}>, Equal.cong(String, Bool, z => LawsBase.text_same(z, Wr.err("retry_note: input left after the request")), Wr.err("retry_note: malformed request"), Wr.err("retry_note: input left after the request"), e))
+      Logic.absurd(Sigma<&1, &1, RetryNote.LeftOver, w => {s == RetryNote.spell_left_over(w) : String} & {RetryNote.req_fits(RetryNote.left_req(w)) == True{} : Bool}>, Equal.cong(String, Bool, z => LawsBase.text_same(z, Wr.err("retry_note: input left after the request")), Wr.err("retry_note: malformed request"), Wr.err("retry_note: input left after the request"), e))
 
 def RetryNote.retry_note_ffi_left_over_exact(s, e):
   rn.lo(s, FRn.get_req(Wr.get_nat(s)), LARetryNote.rn.pr(s), LARetryNote.rn.fr(s), e)

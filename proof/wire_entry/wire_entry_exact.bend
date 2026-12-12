@@ -11,6 +11,7 @@
 # entry reads, s is the spelling of the fields read so far before the rest.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_wire.bend as FW
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -38,7 +39,7 @@ def wex.pre(+n: Nat, +x: U32, b: Bool, a: String, t: String) -> String:
 
 # the error form opens with 'E'
 def wex.no(-s: String, ok: {LawsBase.wire_opens_err(FW.bad()) == False{} : Bool}) -> wex.Goal(s):
-  LAWireEntry.web.absurd(wex.Goal(s), Equal.sym(Bool, True{}, False{}, ok))
+  Logic.absurd(wex.Goal(s), Equal.sym(Bool, True{}, False{}, ok))
 
 # the list, then nothing left
 def wex.l(-s: String, +n: Nat, +x: U32, +b: Bool, +a: String, +s4: String,

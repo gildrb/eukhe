@@ -3,6 +3,7 @@
 # both texts compute to the cycle's fixed words around the count and line.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn
 import ../../laws/retry_note.bend as RetryNote
 import ./base.bend as LARetryNote
@@ -12,7 +13,7 @@ def rc.one(+a: Nat, p: Nat, l: String, many: {Nat.is_eq(p, 1n) == False{} : Bool
     case 0n:
       {==}
     case 1n:
-      LARetryNote.rn.absurd_t({Rn.text(a, Rn.Repeated{1n, l}) == RetryNote.opened(a, ["your previous reply repeated a cycle of ", Nat.show(1n), " lines, ending with the line ", l, ", until it was cut. Give the answer again; never repeat the same lines."]) : String}, many)
+      Logic.absurd_true({Rn.text(a, Rn.Repeated{1n, l}) == RetryNote.opened(a, ["your previous reply repeated a cycle of ", Nat.show(1n), " lines, ending with the line ", l, ", until it was cut. Give the answer again; never repeat the same lines."]) : String}, many)
     case 2n+q:
       {==}
 

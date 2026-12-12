@@ -3,6 +3,7 @@
 # (LTE.tx.reply_ok), or its one error form.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_theme.bend as FTh
 import ../../laws/base.bend as LawsBase
@@ -14,7 +15,7 @@ def tr.refuse(d: Wr.Dec<FTh.Req>, bad: {LawsBase.wire_opens_err(FTh.run(d)) == T
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          LTE.tx.absurd({FTh.reply(q) == Wr.err("theme: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FTh.reply(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FTh.reply(q)), True{}, bad), LTE.tx.reply_ok(q)))
+          Logic.absurd_true({FTh.reply(q) == Wr.err("theme: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FTh.reply(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FTh.reply(q)), True{}, bad), LTE.tx.reply_ok(q)))
         case SCon{y, z}:
           {==}
     case Wr.Bad{}:

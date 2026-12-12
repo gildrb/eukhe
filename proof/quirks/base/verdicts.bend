@@ -8,6 +8,7 @@
 # clashes.
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/infer.bend as If
 import ../../../laws/quirks.bend as Quirks
 import ../base.bend as QP
@@ -15,21 +16,10 @@ import ../base.bend as QP
 # Logic
 # -----
 
-def qv.BD(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# a False that is True proves anything
-def qv.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : qv.BD(_, G)
-  Unit{}
 
 # a True that is False proves anything
 def qv.absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  qv.absurd(G, Equal.sym(Bool, True{}, False{}, e))
+  Logic.absurd(G, Equal.sym(Bool, True{}, False{}, e))
 
 def qv.is_some(-A: Data, m: Maybe<&2, A>) -> Bool:
   match m:
@@ -40,7 +30,7 @@ def qv.is_some(-A: Data, m: Maybe<&2, A>) -> Bool:
 
 # None is never Some
 def qv.none_some(-A: Data, -G: Type, -x: A, e: {None{} == Some{x} : Maybe<&2, A>}) -> G:
-  qv.absurd(G, Equal.cong(Maybe<&2, A>, Bool, m => qv.is_some(A, m), None{}, Some{x}, e))
+  Logic.absurd(G, Equal.cong(Maybe<&2, A>, Bool, m => qv.is_some(A, m), None{}, Some{x}, e))
 
 # Some is never None
 def qv.some_none(-A: Data, -G: Type, -x: A, e: {Some{x} == None{} : Maybe<&2, A>}) -> G:
@@ -193,23 +183,23 @@ def qv.at(m: Maybe<&2, If.Verdict>) -> Nat:
 def qv.v_fine(k: Bool, c: Maybe<&2, Nat>, e: {Some{If.verdict(k, c)} == Some{If.Fine{}} : Maybe<&2, If.Verdict>}) -> {c == None{} : Maybe<&2, Nat>}:
   match k:
     case False{}:
-      qv.absurd({c == None{} : Maybe<&2, Nat>}, Equal.cong(Maybe<&2, If.Verdict>, Bool, qv.isF, Some{If.Unheard{}}, Some{If.Fine{}}, e))
+      Logic.absurd({c == None{} : Maybe<&2, Nat>}, Equal.cong(Maybe<&2, If.Verdict>, Bool, qv.isF, Some{If.Unheard{}}, Some{If.Fine{}}, e))
     case True{}:
       match c:
         case None{}:
           {==}
         case Some{j}:
-          qv.absurd({Some{j} == None{} : Maybe<&2, Nat>}, Equal.cong(Maybe<&2, If.Verdict>, Bool, qv.isF, Some{If.ClashAt{j}}, Some{If.Fine{}}, e))
+          Logic.absurd({Some{j} == None{} : Maybe<&2, Nat>}, Equal.cong(Maybe<&2, If.Verdict>, Bool, qv.isF, Some{If.ClashAt{j}}, Some{If.Fine{}}, e))
 
 # a clash verdict: the scan hit
 def qv.v_clash(k: Bool, c: Maybe<&2, Nat>, -J: Nat, e: {Some{If.verdict(k, c)} == Some{If.ClashAt{J}} : Maybe<&2, If.Verdict>}) -> {c == Some{J} : Maybe<&2, Nat>}:
   match k:
     case False{}:
-      qv.absurd({c == Some{J} : Maybe<&2, Nat>}, Equal.cong(Maybe<&2, If.Verdict>, Bool, qv.isC, Some{If.Unheard{}}, Some{If.ClashAt{J}}, e))
+      Logic.absurd({c == Some{J} : Maybe<&2, Nat>}, Equal.cong(Maybe<&2, If.Verdict>, Bool, qv.isC, Some{If.Unheard{}}, Some{If.ClashAt{J}}, e))
     case True{}:
       match c:
         case None{}:
-          qv.absurd({None{} == Some{J} : Maybe<&2, Nat>}, Equal.cong(Maybe<&2, If.Verdict>, Bool, qv.isC, Some{If.Fine{}}, Some{If.ClashAt{J}}, e))
+          Logic.absurd({None{} == Some{J} : Maybe<&2, Nat>}, Equal.cong(Maybe<&2, If.Verdict>, Bool, qv.isC, Some{If.Fine{}}, Some{If.ClashAt{J}}, e))
         case Some{j}:
           Equal.cong(Nat, Maybe<&2, Nat>, x => Some{x}, j, J, Equal.cong(Maybe<&2, If.Verdict>, Nat, qv.at, Some{If.ClashAt{j}}, Some{If.ClashAt{J}}, e))
 
@@ -253,14 +243,14 @@ def qv.fine(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, j: N
         case 0n:
           match j:
             case 0n:
-              qv.absurd({Quirks.qs_clash(r, s) == False{} : Bool}, after)
+              Logic.absurd({Quirks.qs_clash(r, s) == False{} : Bool}, after)
             case 1n+j1:
               %qv.some_inj(If.Rule, r1, r, at) : {Quirks.qs_clash(_, s) == False{} : Bool}
               qv.cg_none(rest, r1, 1n+i0, If.clash.head(r1, rest), {==}, qv.v_fine(If.elem(known, If.Rule.dir(r1)), If.clash.go(rest, r1, 1n+i0, If.clash.head(r1, rest)), fine), j1, s, later)
         case 1n+i1:
           match j:
             case 0n:
-              qv.absurd({Quirks.qs_clash(r, s) == False{} : Bool}, after)
+              Logic.absurd({Quirks.qs_clash(r, s) == False{} : Bool}, after)
             case 1n+j1:
               qv.fine(rest, known, 1n+i0, i1, j1, r, s, at, fine, later, after)
 
@@ -300,7 +290,7 @@ def qv.first(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, k: 
         case 0n:
           match k:
             case 0n:
-              qv.absurd({Quirks.qs_clash(r, s) == False{} : Bool}, after)
+              Logic.absurd({Quirks.qs_clash(r, s) == False{} : Bool}, after)
             case 1n+k1:
               +b1 = Equal.trans(Bool, Nat.is_lt(1n+Nat.add(i0, k1), J), Nat.is_lt(Nat.add(i0, 1n+k1), J), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(z, J), 1n+Nat.add(i0, k1), Nat.add(i0, 1n+k1), Equal.sym(Nat, Nat.add(i0, 1n+k1), 1n+Nat.add(i0, k1), qv.add_succ(i0, k1))), before)
               %qv.some_inj(If.Rule, r1, r, at) : {Quirks.qs_clash(_, s) == False{} : Bool}
@@ -308,7 +298,7 @@ def qv.first(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, k: 
         case 1n+i1:
           match k:
             case 0n:
-              qv.absurd({Quirks.qs_clash(r, s) == False{} : Bool}, after)
+              Logic.absurd({Quirks.qs_clash(r, s) == False{} : Bool}, after)
             case 1n+k1:
               +b1 = Equal.trans(Bool, Nat.is_lt(1n+Nat.add(i0, k1), J), Nat.is_lt(Nat.add(i0, 1n+k1), J), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(z, J), 1n+Nat.add(i0, k1), Nat.add(i0, 1n+k1), Equal.sym(Nat, Nat.add(i0, 1n+k1), 1n+Nat.add(i0, k1), qv.add_succ(i0, k1))), before)
               qv.first(rest, known, 1n+i0, i1, k1, r, s, J, at, v, mid, after, b1)

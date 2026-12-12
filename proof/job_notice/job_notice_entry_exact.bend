@@ -8,6 +8,7 @@
 # with nothing left: that input is the spelled request.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/job_notice.bend as JN
 import ../../laws/job_notice.bend as JobNotice
 import ../../bend/ffi_job_notice.bend as FJn
@@ -78,9 +79,9 @@ def jex.top(-s: String, d: Wr.Dec<FJn.Req>, rp: jex.RP(s, d), ok: {LawsBase.wire
             case SNil{}:
               (by, (t, rp))
             case SCon{x, y}:
-              LA.jnb.absurd_tf(jex.Goal(s), ok)
+              Logic.absurd_true(jex.Goal(s), ok)
     case Wr.Bad{}:
-      LA.jnb.absurd_tf(jex.Goal(s), ok)
+      Logic.absurd_true(jex.Goal(s), ok)
 
 def JobNotice.job_notice_entry_exact(s, ok):
   jex.top(s, FJn.get_req(s), jex.tag(s, Wr.get_nat(s), {==}), ok)

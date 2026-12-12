@@ -3,6 +3,7 @@
 # PROOF: a lowercase host without brackets reads as itself (mn.open, mn.close); not a localhost name, of other than four parts it is no IPv4 quad (mn.parts), and without `:` no IPv6 address (mn.colon).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/mcp_url.bend as Mu
 import ../../laws/mcp_url.bend as McpUrl
 import ./base/text.bend as LT
@@ -50,7 +51,7 @@ def mn.parts(ps: List<&2, String>, h: {Nat.is_eq(List.length(&2, String, ps), 4n
                 case s <> t4:
                   match t4:
                     case Nil{}:
-                      LT.mt.absurd({Mu.v4.parts([p, q, r, s]) == Mu.V4No{} : Mu.V4}, h)
+                      Logic.absurd_true({Mu.v4.parts([p, q, r, s]) == Mu.V4No{} : Mu.V4}, h)
                     case x <> t5:
                       {==}
 

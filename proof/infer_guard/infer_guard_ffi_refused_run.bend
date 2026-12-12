@@ -5,6 +5,7 @@
 # every later input with its error (grr.shut, by induction on the inputs).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_infer_guard.bend as FG
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -25,7 +26,7 @@ def grr.go(d: Wr.Dec<Nat>, no: {LawsBase.wire_opens_err(Pair.snd(FG.St, String, 
     case Wr.Got{k, rest}:
       match rest:
         case SNil{}:
-          LAGuard.gb.absurd_le({FG.open.go(Wr.Got{k, SNil{}}) == (FG.Shut{}, SCon{'E', SCon{' ', "infer_guard: malformed window"}}) : FG.St & String}, no)
+          Logic.absurd({FG.open.go(Wr.Got{k, SNil{}}) == (FG.Shut{}, SCon{'E', SCon{' ', "infer_guard: malformed window"}}) : FG.St & String}, no)
         case SCon{y, z}:
           {==}
     case Wr.Bad{}:

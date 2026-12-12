@@ -8,6 +8,7 @@
 # fits by re.nats_fit)
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/rlm_query.bend as Rq
 import ../../../bend/ffi_rlm_query.bend as FRq
 import ../../../bend/wire.bend as Wr
@@ -303,9 +304,9 @@ def re.top(-s: String, x: Wr.Dec<FRq.Req>, rp: re.RP(s, x), ok: {LawsBase.wire_o
         case SNil{}:
           (q, rp)
         case SCon{y, z}:
-          LN.rq.absurd(re.T(s), ok)
+          Logic.absurd_true(re.T(s), ok)
     case Wr.Bad{}:
-      LN.rq.absurd(re.T(s), ok)
+      Logic.absurd_true(re.T(s), ok)
 
 # an answer that opens with 'E' is the one error form
 def re.refuse(x: Wr.Dec<FRq.Req>, bad: {LawsBase.wire_opens_err(FRq.ffi.got(x)) == True{} : Bool}) -> {FRq.ffi.got(x) == Wr.err("rlm_query: malformed request") : String}:
@@ -313,7 +314,7 @@ def re.refuse(x: Wr.Dec<FRq.Req>, bad: {LawsBase.wire_opens_err(FRq.ffi.got(x)) 
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          LN.rq.absurd({FRq.answer(q) == Wr.err("rlm_query: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FRq.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FRq.answer(q)), True{}, bad), re.answer_ok(q)))
+          Logic.absurd_true({FRq.answer(q) == Wr.err("rlm_query: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FRq.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FRq.answer(q)), True{}, bad), re.answer_ok(q)))
         case SCon{y, z}:
           {==}
     case Wr.Bad{}:

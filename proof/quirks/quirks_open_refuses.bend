@@ -5,6 +5,7 @@
 # refused state with the one error text.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_quirks.bend as FQ
 import ../../bend/infer.bend as If
 import ../../bend/wire.bend as Wr
@@ -18,9 +19,9 @@ def qof.R(p: FQ.St & String) -> Type:
 def qof.reply(b: Bool, -rs: List<&2, If.Rule>, -vs: List<&2, If.Verdict>, bad: {LawsBase.wire_opens_err(Pair.snd(FQ.St, String, FQ.open.reply(b, rs, vs))) == True{} : Bool}) -> qof.R(FQ.open.reply(b, rs, vs)):
   match b:
     case True{}:
-      QV.qv.absurd(qof.R(FQ.open.reply(True{}, rs, vs)), bad)
+      Logic.absurd(qof.R(FQ.open.reply(True{}, rs, vs)), bad)
     case False{}:
-      QV.qv.absurd(qof.R(FQ.open.reply(False{}, rs, vs)), bad)
+      Logic.absurd(qof.R(FQ.open.reply(False{}, rs, vs)), bad)
 
 def qof.book(+known: List<&2, Nat>, m: Maybe<&2, List<&2, If.Rule>>, bad: {LawsBase.wire_opens_err(Pair.snd(FQ.St, String, FQ.open.book(known, m))) == True{} : Bool}) -> qof.R(FQ.open.book(known, m)):
   match m:

@@ -3,6 +3,7 @@
 # read off the spec's list reader (wire_list_reads_items)
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
@@ -12,17 +13,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 # Bool
 # ----
 
-def web.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# False is not True
-def web.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : web.If(_, G)
-  Unit{}
 
 def web.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -36,7 +26,7 @@ def web.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b ==
     case True{}:
       e
     case False{}:
-      web.absurd({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 def web.and_tt(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}

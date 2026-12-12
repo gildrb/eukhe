@@ -5,6 +5,7 @@
 # decoder keeps the rulebook with the one error text.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_quirks.bend as FQ
 import ../../bend/infer.bend as If
 import ../../bend/wire.bend as Wr
@@ -18,7 +19,7 @@ def qlf.R(rs: List<&2, If.Rule>, p: FQ.St & String) -> Type:
 
 # a Nat spelled first never opens with 'E'
 def qlf.nat(-G: Type, n: Nat, rest: String, bad: {LawsBase.wire_opens_err(Wr.put_nat(n, rest)) == True{} : Bool}) -> G:
-  QV.qv.absurd(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), False{}, Wire.wire_nat_not_err(n, rest)), bad))
+  Logic.absurd(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), False{}, Wire.wire_nat_not_err(n, rest)), bad))
 
 def qlf.ans(-rs: List<&2, If.Rule>, a: If.Ans, bad: {LawsBase.wire_opens_err(FQ.put_ans(a, "")) == True{} : Bool}) -> qlf.R(rs, (FQ.Book{rs}, FQ.put_ans(a, ""))):
   match a:

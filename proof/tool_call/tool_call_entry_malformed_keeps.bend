@@ -4,6 +4,7 @@
 # no error form.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc
 import ../../bend/wire.bend as Wr
@@ -21,13 +22,13 @@ def tmk.whole(c: Tc.C, e: Tc.Ev, bad: {String.eq(ToolCall.tc_reply(FTc.step.repl
         case Tc.End{t, a}:
           match t a:
             case True{} True{}:
-              LA.tp.no({ToolCall.tc_state(FTc.step.reply(Tc.step(Tc.Taking{}, Tc.End{True{}, True{}}))) == FTc.Call{Tc.Taking{}} : FTc.St}, bad)
+              Logic.absurd({ToolCall.tc_state(FTc.step.reply(Tc.step(Tc.Taking{}, Tc.End{True{}, True{}}))) == FTc.Call{Tc.Taking{}} : FTc.St}, bad)
             case True{} False{}:
-              LA.tp.no({ToolCall.tc_state(FTc.step.reply(Tc.step(Tc.Taking{}, Tc.End{True{}, False{}}))) == FTc.Call{Tc.Taking{}} : FTc.St}, bad)
+              Logic.absurd({ToolCall.tc_state(FTc.step.reply(Tc.step(Tc.Taking{}, Tc.End{True{}, False{}}))) == FTc.Call{Tc.Taking{}} : FTc.St}, bad)
             case False{} True{}:
-              LA.tp.no({ToolCall.tc_state(FTc.step.reply(Tc.step(Tc.Taking{}, Tc.End{False{}, True{}}))) == FTc.Call{Tc.Taking{}} : FTc.St}, bad)
+              Logic.absurd({ToolCall.tc_state(FTc.step.reply(Tc.step(Tc.Taking{}, Tc.End{False{}, True{}}))) == FTc.Call{Tc.Taking{}} : FTc.St}, bad)
             case False{} False{}:
-              LA.tp.no({ToolCall.tc_state(FTc.step.reply(Tc.step(Tc.Taking{}, Tc.End{False{}, False{}}))) == FTc.Call{Tc.Taking{}} : FTc.St}, bad)
+              Logic.absurd({ToolCall.tc_state(FTc.step.reply(Tc.step(Tc.Taking{}, Tc.End{False{}, False{}}))) == FTc.Call{Tc.Taking{}} : FTc.St}, bad)
     case Tc.Ended{}:
       match e:
         case Tc.Report{}:

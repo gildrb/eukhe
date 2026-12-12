@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW retry_note_ffi_errors
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn
 import ../../bend/ffi_retry_note.bend as FRn
 import ../../bend/wire.bend as Wr
@@ -22,7 +23,7 @@ def rn.errs(d: Wr.Dec<FRn.Req>, e: {LawsBase.wire_opens_err(FRn.ffi.got(d)) == T
         case FRn.Req{+a, +c}:
           match r:
             case SNil{}:
-              LARetryNote.rn.absurd({Bool.or(LawsBase.text_same(Wr.put_str(Rn.text(a, c), ""), Wr.err("retry_note: malformed request")), LawsBase.text_same(Wr.put_str(Rn.text(a, c), ""), Wr.err("retry_note: input left after the request"))) == True{} : Bool}, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_str(Rn.text(a, c), "")), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_str(Rn.text(a, c), "")), False{}, LARetryNote.rn.str_not_err(Rn.text(a, c), "")), e))
+              Logic.absurd({Bool.or(LawsBase.text_same(Wr.put_str(Rn.text(a, c), ""), Wr.err("retry_note: malformed request")), LawsBase.text_same(Wr.put_str(Rn.text(a, c), ""), Wr.err("retry_note: input left after the request"))) == True{} : Bool}, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_str(Rn.text(a, c), "")), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_str(Rn.text(a, c), "")), False{}, LARetryNote.rn.str_not_err(Rn.text(a, c), "")), e))
             case SCon{h, t}:
               {==}
     case Wr.Bad{}:

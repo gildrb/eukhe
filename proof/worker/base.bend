@@ -6,26 +6,16 @@
 # wb_body).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/worker.bend as Wk
 import ../../laws/worker/forward.bend as WorkerForward
 
 # ---- Bool ----
 
-def wb_if(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# True is not False
-def wb_absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : wb_if(_, G)
-  Unit{}
 
 # False is not True
 def wb_absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  wb_absurd_tf(G, Equal.sym(Bool, False{}, True{}, e))
+  Logic.absurd_true(G, Equal.sym(Bool, False{}, True{}, e))
 
 # ---- Nat order ----
 

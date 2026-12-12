@@ -17,18 +17,6 @@ import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 # Absurd premises
 # ---------------
 
-def jwb.BB(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# True is not False
-def jwb.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : jwb.BB(_, G)
-  Unit{}
-
 # Replies
 # -------
 

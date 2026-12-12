@@ -9,6 +9,7 @@
 # 'E' (tx.reply_ok).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile
@@ -32,17 +33,6 @@ import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 # Logic
 # -----
 
-def tx.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# True is not False
-def tx.absurd(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : tx.BD(_, Unit, G)
-  Unit{}
 
 def tx.and(+a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -60,7 +50,7 @@ def tx.and_r(a: Bool, b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == Tr
     case True{}:
       e
     case False{}:
-      tx.absurd({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, e))
+      Logic.absurd_true({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, e))
 
 # Values
 # ------

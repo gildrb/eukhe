@@ -10,13 +10,3 @@ import Base
 # Logic
 # -----
 
-def pr.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def pr.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : pr.BD(_, A, Unit)
-  Unit{}

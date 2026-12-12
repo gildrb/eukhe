@@ -7,6 +7,7 @@
 # head's test or any_at of the rest).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/infer.bend as If
 import ../../../laws/quirks.bend as Quirks
 import ../base.bend as QP
@@ -53,15 +54,15 @@ def qa.and3(-b1: Bool, -b2: Bool, -b3: Bool, e1: {b1 == True{} : Bool}, e2: {b2 
 def qa.split(b1: Bool, b2: Bool, b3: Bool, e: {Bool.and(Bool.and(b1, b2), b3) == True{} : Bool}) -> {b1 == True{} : Bool} & ({b2 == True{} : Bool} & {b3 == True{} : Bool}):
   match b1:
     case False{}:
-      QV.qv.absurd({False{} == True{} : Bool} & ({b2 == True{} : Bool} & {b3 == True{} : Bool}), e)
+      Logic.absurd({False{} == True{} : Bool} & ({b2 == True{} : Bool} & {b3 == True{} : Bool}), e)
     case True{}:
       match b2:
         case False{}:
-          QV.qv.absurd({True{} == True{} : Bool} & ({False{} == True{} : Bool} & {b3 == True{} : Bool}), e)
+          Logic.absurd({True{} == True{} : Bool} & ({False{} == True{} : Bool} & {b3 == True{} : Bool}), e)
         case True{}:
           match b3:
             case False{}:
-              QV.qv.absurd({True{} == True{} : Bool} & ({True{} == True{} : Bool} & {False{} == True{} : Bool}), e)
+              Logic.absurd({True{} == True{} : Bool} & ({True{} == True{} : Bool} & {False{} == True{} : Bool}), e)
             case True{}:
               ({==}, ({==}, {==}))
 
@@ -144,7 +145,7 @@ def qa.head(+r1: If.Rule, -rest: List<&2, If.Rule>, +q: If.Query, +d: Nat, +k: N
 def qa.wit(rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, +k: Nat, b: Bool, eb: {qa.hd_of(rs, q, d, k) == b : Bool}, h: {qa.rest_or(b, rs, q, d, k) == True{} : Bool}) -> qa.W(rs, q, d, k):
   match rs:
     case Nil{}:
-      QV.qv.absurd(qa.W(Nil{}, q, d, k), h)
+      Logic.absurd(qa.W(Nil{}, q, d, k), h)
     case +r1 <> +rest:
       match b:
         case True{}:

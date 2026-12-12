@@ -5,6 +5,7 @@
 # error form.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/job_notice.bend as JN
 import ../../laws/job_notice.bend as JobNotice
 import ../../bend/ffi_job_notice.bend as FJn
@@ -29,7 +30,7 @@ def jre.refuse(d: Wr.Dec<FJn.Req>, bad: {LawsBase.wire_opens_err(FJn.ffi.got(d))
     case Wr.Got{+q, rest}:
       match rest:
         case SNil{}:
-          LA.jnb.absurd_tf({FJn.answer(q) == Wr.err("job_notice: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FJn.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FJn.answer(q)), True{}, bad), jre.answer_ok(q)))
+          Logic.absurd_true({FJn.answer(q) == Wr.err("job_notice: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FJn.answer(q)), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(FJn.answer(q)), True{}, bad), jre.answer_ok(q)))
         case SCon{x, y}:
           {==}
     case Wr.Bad{}:

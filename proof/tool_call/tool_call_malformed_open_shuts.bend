@@ -4,6 +4,7 @@
 # every input with the refusal and stays refused (by induction).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc
 import ../../bend/wire.bend as Wr
@@ -15,9 +16,9 @@ def tms.fin(r: String, b: Bool, bad: {String.eq(ToolCall.tc_reply(FTc.open.end(W
     case SNil{}:
       match b:
         case True{}:
-          LA.tp.no({ToolCall.tc_state(FTc.open.end(True{}, True{})) == FTc.Refused{} : FTc.St}, bad)
+          Logic.absurd({ToolCall.tc_state(FTc.open.end(True{}, True{})) == FTc.Refused{} : FTc.St}, bad)
         case False{}:
-          LA.tp.no({ToolCall.tc_state(FTc.open.end(True{}, False{})) == FTc.Refused{} : FTc.St}, bad)
+          Logic.absurd({ToolCall.tc_state(FTc.open.end(True{}, False{})) == FTc.Refused{} : FTc.St}, bad)
     case SCon{x, y}:
       {==}
 

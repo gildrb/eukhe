@@ -6,6 +6,7 @@
 # entries (induction), so y then those entries come before c.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools
 import ./base.bend as LA
@@ -29,7 +30,7 @@ def eo.head(b: Bool, +y: Nat, +rest: List<&2, Nat>, +c: Nat, eb: {Nat.is_eq(y, c
 def eo.go(xs: List<&2, Nat>, +c: Nat, has: {Tl.elem(xs, c) == True{} : Bool}) -> Sigma<&1, &1, List<&2, Nat>, pre => Sigma<&1, &1, List<&2, Nat>, post => {xs == List.append(&2, Nat, pre, c <> post) : List<&2, Nat>}>>:
   match xs:
     case Nil{}:
-      LA.shell.ps.absurdF(Sigma<&1, &1, List<&2, Nat>, pre => Sigma<&1, &1, List<&2, Nat>, post => {Nil{} == List.append(&2, Nat, pre, c <> post) : List<&2, Nat>}>>, has)
+      Logic.absurd(Sigma<&1, &1, List<&2, Nat>, pre => Sigma<&1, &1, List<&2, Nat>, post => {Nil{} == List.append(&2, Nat, pre, c <> post) : List<&2, Nat>}>>, has)
     case +y <> +rest:
       eo.head(Nat.is_eq(y, c), y, rest, c, {==}, has, k => eo.go(rest, c, k))
 

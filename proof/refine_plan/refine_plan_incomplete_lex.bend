@@ -6,6 +6,7 @@
 # opens or closes a bracket, never both (rpi.excl).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/walk.bend as RefinePlanWalk
 import ./base/chars.bend as LCh
@@ -69,7 +70,7 @@ def rpi.kept(op: Bool, cl: Bool, -bs: Bool, ex: {Bool.and(op, cl) == False{} : B
     case True{}:
       match cl:
         case True{}:
-          LCh.absurd({Rp.scan.done(Rp.scan(t, Rp.scan.out(False{}, bs, False{}, True{}, True{}, o, k))) == Bool.or(opn, Nat.is_gt(Nat.add(RefinePlanWalk.rs_count.at(True{}, C1), o), Nat.add(RefinePlanWalk.rs_count.at(True{}, C2), k))) : Bool}, ex)
+          Logic.absurd_true({Rp.scan.done(Rp.scan(t, Rp.scan.out(False{}, bs, False{}, True{}, True{}, o, k))) == Bool.or(opn, Nat.is_gt(Nat.add(RefinePlanWalk.rs_count.at(True{}, C1), o), Nat.add(RefinePlanWalk.rs_count.at(True{}, C2), k))) : Bool}, ex)
         case False{}:
           %rpi.add_succ(C1, o) : {Rp.scan.done(Rp.scan(t, Rp.Scan{False{}, False{}, 1n+o, k})) == Bool.or(opn, Nat.is_gt(_, Nat.add(C2, k))) : Bool}
           ih_o

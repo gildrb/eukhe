@@ -33,17 +33,6 @@ import ./auto_entry.bend as PAutoEntry
 # Logic
 # -----
 
-def progress.pp.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def pp.absurdT(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : progress.pp.BD(_, Unit, A)
-  Unit{}
-
 def pp.or_true_r(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
   match a:
     case True{}:
@@ -54,14 +43,14 @@ def pp.or_true_r(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
 def pp.or_ff_l(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      pp.absurdT({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
 def pp.or_ff_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      pp.absurdT({b == False{} : Bool}, h)
+      LLogicLogic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 
@@ -222,7 +211,7 @@ def pp.grows(xs: List<&2, Nat>, +s: List<&2, Nat>, +x: Nat, i: Pr.In(x, xs)) -> 
 def pp.grown_fresh(+x: Nat, +s: List<&2, Nat>, +r: List<&2, Nat>, fresh: {Pr.mem(x, s) == False{} : Bool}, g: pp.Grown(x, s, r)) -> {Nat.is_le(1n+List.length(&2, Nat, s), List.length(&2, Nat, r)) == True{} : Bool}:
   match g:
     case Inl{m}:
-      pp.absurdT({Nat.is_le(1n+List.length(&2, Nat, s), List.length(&2, Nat, r)) == True{} : Bool}, Equal.trans(Bool, True{}, Pr.mem(x, s), False{}, Equal.sym(Bool, Pr.mem(x, s), True{}, m), fresh))
+      LLogicLogic.absurd_true({Nat.is_le(1n+List.length(&2, Nat, s), List.length(&2, Nat, r)) == True{} : Bool}, Equal.trans(Bool, True{}, Pr.mem(x, s), False{}, Equal.sym(Bool, Pr.mem(x, s), True{}, m), fresh))
     case Inr{le}:
       le
 

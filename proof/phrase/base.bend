@@ -8,23 +8,12 @@
 # that flag after a text, and phb.start shows it is the spec's start edge.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/phrase.bend as P
 import ../../laws/phrase.bend as Phrase
 
 # Logic
 # -----
-
-def phb.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# a premise False == True proves anything
-def phb.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : phb.IfF(_, G)
-  Unit{}
 
 # a lazy `or` whose rest is True is True
 def phb.or_rest(y: Bool, f: Unit -> Bool, e: {f(Unit{}) == True{} : Bool}) -> {P.pm.or(y, f) == True{} : Bool}:
@@ -47,7 +36,7 @@ def phb.and_t(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bo
     case True{}:
       eb
     case False{}:
-      phb.absurd({False{} == True{} : Bool}, ea)
+      Logic.absurd({False{} == True{} : Bool}, ea)
 
 # a lazy `or` is the Bool `or`
 def phb.or_lazy(a: Bool, b: Bool) -> {P.pm.or(a, u => b) == Bool.or(a, b) : Bool}:
@@ -452,7 +441,7 @@ def phb.here(m: Bool, s: String, +st: P.Edge, +its: List<&2, P.It>, +end: P.Edge
           %Equal.sym(Bool, P.pm(SCon{x, t}, its, end), True{}, e) : {P.pm.or(_, v => P.occ(t, st, its, end, P.step(st, x))) == True{} : Bool}
           {==}
     case False{}:
-      phb.absurd({P.occ(s, st, its, end, False{}) == True{} : Bool}, hm)
+      Logic.absurd({P.occ(s, st, its, end, False{}) == True{} : Bool}, hm)
 
 # a text that passes the prefix test after any text a, where the flag after
 # a is True, is found

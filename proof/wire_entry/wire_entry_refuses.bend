@@ -5,6 +5,7 @@
 # that opens with 'E' is that error form. Stage by stage, as the entry reads.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_wire.bend as FW
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -20,7 +21,7 @@ def wer.end(d: Wr.Dec<List<&2, Nat>>, +n: Nat, +x: U32, +b: Bool, +a: String, ba
       match s:
         case SNil{}:
           +v = Wr.put_u32(x, Wr.put_bool(b, Wr.put_str(a, Wr.put_list(~Nat, ~Wr.put_nat, xs, ""))))
-          LAWireEntry.web.absurd({Wr.put_nat(n, v) == Wr.err("malformed wire request") : String},
+          Logic.absurd({Wr.put_nat(n, v) == Wr.err("malformed wire request") : String},
             Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_nat(n, v)), True{},
               Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_nat(n, v)), False{}, Wire.wire_nat_not_err(n, v)), bad))
         case SCon{c, t}:

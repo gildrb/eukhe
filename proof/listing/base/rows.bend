@@ -8,6 +8,7 @@
 # per listed entry (lr.count_go), at places from k on (lr.below_go).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/staging.bend as Sg
 import ../../../bend/listing.bend as Ls
 import ../../../laws/listing.bend as Listing
@@ -97,9 +98,9 @@ def lr.lt_self(k: Nat) -> {Nat.is_lt(k, 1n+k) == True{} : Bool}:
 def lr.ge_succ_eq(i: Nat, k: Nat, h: {Nat.is_lt(i, 1n+k) == False{} : Bool}) -> {Nat.is_eq(k, i) == False{} : Bool}:
   match i k:
     case 0n 0n:
-      LO.lo.tf({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd_true({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+q:
-      LO.lo.tf({Nat.is_eq(1n+q, 0n) == False{} : Bool}, h)
+      Logic.absurd_true({Nat.is_eq(1n+q, 0n) == False{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -108,9 +109,9 @@ def lr.ge_succ_eq(i: Nat, k: Nat, h: {Nat.is_lt(i, 1n+k) == False{} : Bool}) -> 
 def lr.ge_succ_lt(i: Nat, k: Nat, h: {Nat.is_lt(i, 1n+k) == False{} : Bool}) -> {Nat.is_lt(i, k) == False{} : Bool}:
   match i k:
     case 0n 0n:
-      LO.lo.tf({Nat.is_lt(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd_true({Nat.is_lt(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+q:
-      LO.lo.tf({Nat.is_lt(0n, 1n+q) == False{} : Bool}, h)
+      Logic.absurd_true({Nat.is_lt(0n, 1n+q) == False{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:

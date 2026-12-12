@@ -6,6 +6,7 @@
 # end keeps it (n <= n); those two contradict the premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker
 import ./base.bend as LAWorker
@@ -35,7 +36,7 @@ def Worker.pause_only_done_lowers(s, e, other):
     case Wk.St{Wk.Paused{}, p, k, n} Wk.Gate{g, i}:
       LAWorker.wb_le_refl(n)
     case Wk.St{m, p, k, n} Wk.ToolDone{}:
-      LAWorker.wb_absurd_tf(pol_goal(Wk.St{m, p, k, n}, Wk.ToolDone{}), other)
+      Logic.absurd_true(pol_goal(Wk.St{m, p, k, n}, Wk.ToolDone{}), other)
     case Wk.St{Wk.Run{}, p, k, n} Wk.Msg{i, w}:
       LAWorker.wb_le_refl(n)
     case Wk.St{Wk.Paused{}, p, k, n} Wk.Msg{i, True{}}:
@@ -43,4 +44,4 @@ def Worker.pause_only_done_lowers(s, e, other):
     case Wk.St{Wk.Paused{}, p, k, n} Wk.Msg{i, False{}}:
       LAWorker.wb_le_refl(n)
     case Wk.St{m, p, k, n} Wk.End{}:
-      LAWorker.wb_absurd_tf(pol_goal(Wk.St{m, p, k, n}, Wk.End{}), other)
+      Logic.absurd_true(pol_goal(Wk.St{m, p, k, n}, Wk.End{}), other)

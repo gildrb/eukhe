@@ -7,6 +7,7 @@
 # request blocks at nothing either, and the gate passes Under.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/infer_threshold.bend as M
 import ../../laws/infer_threshold.bend as InferThreshold
 import ../base/nat.bend as LNat
@@ -56,7 +57,7 @@ def itu.half(+p: Nat) -> {Nat.is_le(Nat.div(1n+p, 2n), p) == True{} : Bool}:
 def itu.below(s: Nat, +t: Nat, l0: {Nat.is_le(s, 0n) == False{} : Bool}, small: {Nat.is_le(t, Nat.div(s, 2n)) == True{} : Bool}) -> {Nat.is_lt(t, s) == True{} : Bool}:
   match s:
     case 0n:
-      LAWalk.iw.tf({Nat.is_lt(t, 0n) == True{} : Bool}, l0)
+      Logic.absurd_true({Nat.is_lt(t, 0n) == True{} : Bool}, l0)
     case 1n++p:
       %Equal.sym(Bool, Nat.is_lt(t, 1n+p), Nat.is_le(1n+t, 1n+p), LAThreshold.gt.lt_le(t, 1n+p)) : {_ == True{} : Bool}
       LNat.pu.le_trans(t, Nat.div(1n+p, 2n), p, small, itu.half(p))

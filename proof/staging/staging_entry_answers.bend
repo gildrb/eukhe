@@ -8,6 +8,7 @@
 # spec spells it (se.reply: each encoder is its speller, item by item).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_staging.bend as FSg
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls
@@ -22,16 +23,6 @@ import ../base/wire.bend as LWire
 # Bool
 # ----
 
-def se.BT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def se.ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : se.BT(_, G)
-  Unit{}
 
 def se.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -45,7 +36,7 @@ def se.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case True{}:
       e
     case False{}:
-      se.ft({b == True{} : Bool}, e)
+      Logic.absurd({b == True{} : Bool}, e)
 
 # Items
 # -----

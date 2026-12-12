@@ -4,6 +4,7 @@
 # the spec's; the entry's encoders are the spec's spellings
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/undo.bend as U
 import ../../bend/ffi_undo.bend as FU
 import ../../bend/wire.bend as Wr
@@ -13,29 +14,6 @@ import ../../laws/undo.bend as Undo
 # Logic
 # -----
 
-def unb.IfF(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-def unb.IfT(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# a premise False == True proves anything
-def unb.absurd_ft(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : unb.IfF(_, G)
-  Unit{}
-
-# a premise True == False proves anything
-def unb.absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : unb.IfT(_, G)
-  Unit{}
 
 # Snapshots
 # ---------
@@ -171,9 +149,9 @@ def unb.nat_eq_true(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a
     case 0n 0n:
       {==}
     case 0n 1n+y:
-      unb.absurd_ft({0n == 1n+y : Nat}, e)
+      Logic.absurd({0n == 1n+y : Nat}, e)
     case 1n+x 0n:
-      unb.absurd_ft({1n+x == 0n : Nat}, e)
+      Logic.absurd({1n+x == 0n : Nat}, e)
     case 1n+x 1n+y:
       %unb.nat_eq_true(x, y, e) : {1n+x == 1n+_ : Nat}
       {==}

@@ -6,6 +6,7 @@
 # (rtg_gate).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker
 import ./base.bend as LAWorker
@@ -30,7 +31,7 @@ def rtg_step(m: Wk.Mode, -p: Maybe<&2, Nat>, -k: List<&2, Nat>, -n: Nat, e: Wk.E
   {Worker.wk_paused(Worker.wk_state(Wk.step(Wk.St{m, p, k, n}, e))) == False{} : Bool}:
   match m e:
     case Wk.Paused{} _:
-      LAWorker.wb_absurd_tf({Worker.wk_paused(Worker.wk_state(Wk.step(Wk.St{Wk.Paused{}, p, k, n}, e))) == False{} : Bool}, hm)
+      Logic.absurd_true({Worker.wk_paused(Worker.wk_state(Wk.step(Wk.St{Wk.Paused{}, p, k, n}, e))) == False{} : Bool}, hm)
     case Wk.Run{} Wk.Pause{}:
       LAWorker.wb_absurd_ft({Worker.wk_paused(Worker.wk_state(Wk.step(Wk.St{Wk.Run{}, p, k, n}, Wk.Pause{}))) == False{} : Bool}, q)
     case Wk.Run{} Wk.Resume{}:
@@ -72,7 +73,7 @@ def rtg_gate(x: Wk.St, -kind: Nat, -id: Nat, hm: {Worker.wk_paused(x) == False{}
         case Wk.Run{}:
           {==}
         case Wk.Paused{}:
-          LAWorker.wb_absurd_tf({Worker.wk_verdict(Wk.step(Wk.St{Wk.Paused{}, p, k, n}, Wk.Gate{kind, id})) == Wk.Go{} : Wk.Verdict}, hm)
+          Logic.absurd_true({Worker.wk_verdict(Wk.step(Wk.St{Wk.Paused{}, p, k, n}, Wk.Gate{kind, id})) == Wk.Go{} : Wk.Verdict}, hm)
 
 def Worker.running_then_goes(s, run, h, calm, kind, id):
   rtg_gate(Worker.wk_after(h, s), kind, id, rtg_after(h, s, calm, run))

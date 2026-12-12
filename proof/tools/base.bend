@@ -62,16 +62,6 @@ def pl.len(xs: List<&2, Nat>) -> Nat:
 # Logic
 # -----
 
-def shell.ps.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def shell.ps.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : shell.ps.BD(_, A, Unit)
-  Unit{}
 
 def shell.ps.or_tr(a: Bool, +b: Bool, hb: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -85,9 +75,9 @@ def shell.ps.eq_of_is_eq(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) 
     case 0n 0n:
       {==}
     case 0n 1n+bp:
-      shell.ps.absurdF({0n == 1n+bp : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+bp : Nat}, h)
     case 1n+ap 0n:
-      shell.ps.absurdF({1n+ap == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+ap == 0n : Nat}, h)
     case 1n+ap 1n+bp:
       %shell.ps.eq_of_is_eq(ap, bp, h) : {1n+ap == 1n+_ : Nat}
       {==}
@@ -115,7 +105,7 @@ def ps.app_head(b: Bool, +xr: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat, h: {Bo
 def ps.elem_app_l(xs: List<&2, Nat>, +ys: List<&2, Nat>, +c: Nat, h: {Tl.elem(xs, c) == True{} : Bool}) -> {Tl.elem(List.append(&2, Nat, xs, ys), c) == True{} : Bool}:
   match xs:
     case Nil{}:
-      shell.ps.absurdF({Tl.elem(ys, c) == True{} : Bool}, h)
+      LLogicLogic.absurd({Tl.elem(ys, c) == True{} : Bool}, h)
     case +x <> +xr:
       ps.app_head(Nat.is_eq(x, c), xr, ys, c, h, k => ps.elem_app_l(xr, ys, c, k))
 

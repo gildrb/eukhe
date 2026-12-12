@@ -7,6 +7,7 @@
 # change nothing.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_job_wait.bend as FJw
 import ../../bend/job.bend as M
 import ../../bend/wire.bend as Wr
@@ -20,7 +21,7 @@ def jwf.both(+es: List<&2, Maybe<&2, M.End>>, more: List<&2, Maybe<&2, M.End>>, 
 def jwf.go(es: List<&2, Maybe<&2, M.End>>, more: List<&2, Maybe<&2, M.End>>, +p: Nat, done: {String.eq(JobWait.jw_last(es, (FJw.Open{FJw.Waiting{1n+p}}, Wr.put_nat(0n, ""))), Wr.put_nat(0n, "")) == False{} : Bool}) -> {JobWait.jw_last(List.append(&2, Maybe<&2, M.End>, es, more), (FJw.Open{FJw.Waiting{1n+p}}, Wr.put_nat(0n, ""))) == JobWait.jw_last(es, (FJw.Open{FJw.Waiting{1n+p}}, Wr.put_nat(0n, ""))) : String}:
   match es:
     case Nil{}:
-      JWB.jwb.tf({JobWait.jw_last(more, (FJw.Open{FJw.Waiting{1n+p}}, Wr.put_nat(0n, ""))) == Wr.put_nat(0n, "") : String}, done)
+      Logic.absurd_true({JobWait.jw_last(more, (FJw.Open{FJw.Waiting{1n+p}}, Wr.put_nat(0n, ""))) == Wr.put_nat(0n, "") : String}, done)
     case e <> rest:
       match e:
         case None{}:

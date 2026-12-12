@@ -3,6 +3,7 @@
 # PROOF: an admitted plan is the spec's waves of k = the wave of the room, r below c (qp.admitted); every wave is at most k (qw.waves) and k at most the width given (qw.k_width).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/rlm_query.bend as Rq
 import ../../spec/rlm/query.bend as QSpec
 import ../../laws/rlm_query.bend as RlmQuery
@@ -19,6 +20,6 @@ def wb.go(+r: Nat, +c: Nat, +p: Nat, +sizes: List<&2, Nat>, +ws: List<&2, Nat>, 
 def RlmQuery.rlm_query_width_bound(r, c, w, b, u, sizes, ws, set, e):
   match w:
     case 0n:
-      LN.rq.absurd({RlmQuery.rq_narrow(0n, ws) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, set))
+      Logic.absurd_true({RlmQuery.rq_narrow(0n, ws) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, set))
     case 1n++p:
       wb.go(r, c, p, sizes, ws, LP.qp.admitted(r, c, 1n+p, b, u, sizes, ws, e))

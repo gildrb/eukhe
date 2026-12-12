@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW list_one_location
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
 import ./base.bend as LA
@@ -33,7 +34,7 @@ def pg.dur_put(+m: Nat, +n: Nat, -d: List<&2, Nat>, -r: List<&2, Sg.Ent>, q: Boo
 def pg.dur_dirn(+n: Nat, es: List<&2, Sg.Ent>, h: {Sg.mem(n, Sg.durables(es)) == True{} : Bool}) -> {Sg.dirn(n, es) == True{} : Bool}:
   match es:
     case Nil{}:
-      LA.pg.absurd({Sg.dirn(n, Nil{}) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({Sg.dirn(n, Nil{}) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case e <> +rest:
       match e:
         case Sg.Dir{+m, a, hd, c}:
@@ -44,11 +45,11 @@ def pg.dur_dirn(+n: Nat, es: List<&2, Sg.Ent>, h: {Sg.mem(n, Sg.durables(es)) ==
 def pg.and_not(r: Bool, d: Bool, h: {Bool.and(r, Bool.not(d)) == True{} : Bool}) -> {d == False{} : Bool}:
   match r d:
     case True{} True{}:
-      LA.pg.absurd({True{} == False{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({True{} == False{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case True{} False{}:
       {==}
     case False{} True{}:
-      LA.pg.absurd({True{} == False{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({True{} == False{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case False{} False{}:
       {==}
 
@@ -71,7 +72,7 @@ def pg.leg_put(+all: List<&2, Sg.Ent>, +n: Nat, +s: Nat, +r: Bool, -l: List<&2, 
 def pg.leg_dirn(+all: List<&2, Sg.Ent>, +n: Nat, es: List<&2, Sg.Ent>, h: {Sg.mem(n, Sg.legacies(all, es)) == True{} : Bool}) -> {Sg.dirn(n, all) == False{} : Bool}:
   match es:
     case Nil{}:
-      LA.pg.absurd({Sg.dirn(n, all) == False{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({Sg.dirn(n, all) == False{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case e <> +rest:
       match e:
         case Sg.Dir{m, a, hd, c}:
@@ -82,7 +83,7 @@ def pg.leg_dirn(+all: List<&2, Sg.Ent>, +n: Nat, es: List<&2, Sg.Ent>, h: {Sg.me
 def pg.one_go(+es: List<&2, Sg.Ent>, +n: Nat, b1: Bool, e1: {Sg.mem(n, Sg.durables(es)) == b1 : Bool}, b2: Bool, e2: {Sg.mem(n, Sg.legacies(es, es)) == b2 : Bool}) -> {Bool.and(b1, b2) == False{} : Bool}:
   match b1 b2:
     case True{} True{}:
-      LA.pg.absurd({True{} == False{} : Bool}, Equal.trans(Bool, True{}, Sg.dirn(n, es), False{}, Equal.sym(Bool, Sg.dirn(n, es), True{}, pg.dur_dirn(n, es, e1)), pg.leg_dirn(es, n, es, e2)))
+      Logic.absurd_true({True{} == False{} : Bool}, Equal.trans(Bool, True{}, Sg.dirn(n, es), False{}, Equal.sym(Bool, Sg.dirn(n, es), True{}, pg.dur_dirn(n, es, e1)), pg.leg_dirn(es, n, es, e2)))
     case True{} False{}:
       {==}
     case False{} True{}:

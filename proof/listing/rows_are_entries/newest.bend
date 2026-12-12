@@ -6,6 +6,7 @@
 # and EQ only on equal keys (lo.lrel, proof/listing/base/order.bend).
 
 import Base
+import ../../base/logic/logic.bend as Logic
 import ../../../bend/staging.bend as Sg
 import ../../../bend/listing.bend as Ls
 import ../../../laws/listing.bend as Listing
@@ -179,11 +180,11 @@ def lra.pick(b: Bool, c1: Cmp, c2: Cmp, c3: Cmp, -N: Bool, eb: {Cmp.is_lt(c2) ==
             case LT{}:
               match c3:
                 case LT{}:
-                  LO.lo.tf({Bool.and(Bool.not(Cmp.is_lt(LT{})), Bool.and(Bool.not(Cmp.is_lt(LT{})), N)) == True{} : Bool}, eb)
+                  Logic.absurd_true({Bool.and(Bool.not(Cmp.is_lt(LT{})), Bool.and(Bool.not(Cmp.is_lt(LT{})), N)) == True{} : Bool}, eb)
                 case EQ{}:
-                  LO.lo.tf({Bool.and(Bool.not(Cmp.is_lt(LT{})), Bool.and(Bool.not(Cmp.is_lt(EQ{})), N)) == True{} : Bool}, eb)
+                  Logic.absurd_true({Bool.and(Bool.not(Cmp.is_lt(LT{})), Bool.and(Bool.not(Cmp.is_lt(EQ{})), N)) == True{} : Bool}, eb)
                 case GT{}:
-                  LO.lo.tf({Bool.and(Bool.not(Cmp.is_lt(LT{})), Bool.and(Bool.not(Cmp.is_lt(GT{})), N)) == True{} : Bool}, eb)
+                  Logic.absurd_true({Bool.and(Bool.not(Cmp.is_lt(LT{})), Bool.and(Bool.not(Cmp.is_lt(GT{})), N)) == True{} : Bool}, eb)
             case EQ{}:
               match c3:
                 case LT{}:
@@ -205,11 +206,11 @@ def lra.pick(b: Bool, c1: Cmp, c2: Cmp, c3: Cmp, -N: Bool, eb: {Cmp.is_lt(c2) ==
             case LT{}:
               match c3:
                 case LT{}:
-                  LO.lo.tf({Bool.and(Bool.not(Cmp.is_lt(EQ{})), Bool.and(Bool.not(Cmp.is_lt(LT{})), N)) == True{} : Bool}, eb)
+                  Logic.absurd_true({Bool.and(Bool.not(Cmp.is_lt(EQ{})), Bool.and(Bool.not(Cmp.is_lt(LT{})), N)) == True{} : Bool}, eb)
                 case EQ{}:
-                  LO.lo.tf({Bool.and(Bool.not(Cmp.is_lt(EQ{})), Bool.and(Bool.not(Cmp.is_lt(EQ{})), N)) == True{} : Bool}, eb)
+                  Logic.absurd_true({Bool.and(Bool.not(Cmp.is_lt(EQ{})), Bool.and(Bool.not(Cmp.is_lt(EQ{})), N)) == True{} : Bool}, eb)
                 case GT{}:
-                  LO.lo.tf({Bool.and(Bool.not(Cmp.is_lt(EQ{})), Bool.and(Bool.not(Cmp.is_lt(GT{})), N)) == True{} : Bool}, eb)
+                  Logic.absurd_true({Bool.and(Bool.not(Cmp.is_lt(EQ{})), Bool.and(Bool.not(Cmp.is_lt(GT{})), N)) == True{} : Bool}, eb)
             case EQ{}:
               match c3:
                 case LT{}:
@@ -231,11 +232,11 @@ def lra.pick(b: Bool, c1: Cmp, c2: Cmp, c3: Cmp, -N: Bool, eb: {Cmp.is_lt(c2) ==
             case LT{}:
               match c3:
                 case LT{}:
-                  LO.lo.tf({Bool.and(Bool.not(Cmp.is_lt(GT{})), Bool.and(Bool.not(Cmp.is_lt(LT{})), N)) == True{} : Bool}, eb)
+                  Logic.absurd_true({Bool.and(Bool.not(Cmp.is_lt(GT{})), Bool.and(Bool.not(Cmp.is_lt(LT{})), N)) == True{} : Bool}, eb)
                 case EQ{}:
-                  LO.lo.tf({Bool.and(Bool.not(Cmp.is_lt(GT{})), Bool.and(Bool.not(Cmp.is_lt(EQ{})), N)) == True{} : Bool}, eb)
+                  Logic.absurd_true({Bool.and(Bool.not(Cmp.is_lt(GT{})), Bool.and(Bool.not(Cmp.is_lt(EQ{})), N)) == True{} : Bool}, eb)
                 case GT{}:
-                  LO.lo.tf({Bool.and(Bool.not(Cmp.is_lt(GT{})), Bool.and(Bool.not(Cmp.is_lt(GT{})), N)) == True{} : Bool}, eb)
+                  Logic.absurd_true({Bool.and(Bool.not(Cmp.is_lt(GT{})), Bool.and(Bool.not(Cmp.is_lt(GT{})), N)) == True{} : Bool}, eb)
             case EQ{}:
               match c3:
                 case LT{}:
