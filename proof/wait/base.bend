@@ -385,3 +385,60 @@ def ws.model(+dl: Maybe<&2, Nat>, +pre: List<&2, Wt.Polled>, +p: Wt.Polled, fits
   %ws.step(Wt.after(WaitLaws.ww_flat(pre), Wt.start(dl)), p) : {WaitLaws.ww_reply(_) == WaitLaws.ww_spell_ends(WaitLaws.ww_new(dl, pre, p)) : String}
   %ws.run_app(dl, WaitLaws.ww_flat(pre), WaitLaws.ww_sigs(p)) : {WaitLaws.ww_spell_ends(Wt.go(WaitLaws.ww_sigs(p), Wt.after(WaitLaws.ww_flat(pre), Wt.start(dl)))) == WaitLaws.ww_spell_ends(WaitLaws.ww_new.go(Wt.run(dl, WaitLaws.ww_flat(pre)), _)) : String}
   Equal.cong(List<&2, Wt.End>, String, es => WaitLaws.ww_spell_ends(es), Wt.go(WaitLaws.ww_sigs(p), Wt.after(WaitLaws.ww_flat(pre), Wt.start(dl))), WaitLaws.ww_new.go(Wt.run(dl, WaitLaws.ww_flat(pre)), List.append(&2, Wt.End, Wt.run(dl, WaitLaws.ww_flat(pre)), Wt.go(WaitLaws.ww_sigs(p), Wt.after(WaitLaws.ww_flat(pre), Wt.start(dl))))), ws.pick(dl, WaitLaws.ww_flat(pre), Wt.run(dl, WaitLaws.ww_flat(pre)), WaitLaws.ww_sigs(p), {==}))
+
+# The signal counters used by the runtime agree with the history predicates.
+def pw.arrive(xs: List<&2, Wt.Sig>) -> {Wt.has_arrive(xs) == WaitLaws.ww_has(Wt.Arrive{}, xs) : Bool}:
+  match xs:
+    case Nil{}:
+      {==}
+    case s <> +rest:
+      match s:
+        case Wt.Arrive{}:
+          {==}
+        case Wt.Cancel{}:
+          pw.arrive(rest)
+        case Wt.Tick{}:
+          pw.arrive(rest)
+
+def pw.cancel(xs: List<&2, Wt.Sig>) -> {Wt.has_cancel(xs) == WaitLaws.ww_has(Wt.Cancel{}, xs) : Bool}:
+  match xs:
+    case Nil{}:
+      {==}
+    case s <> +rest:
+      match s:
+        case Wt.Arrive{}:
+          pw.cancel(rest)
+        case Wt.Cancel{}:
+          {==}
+        case Wt.Tick{}:
+          pw.cancel(rest)
+
+def pw.tick(xs: List<&2, Wt.Sig>) -> {Wt.ticks(xs) == WaitLaws.ww_count(Wt.Tick{}, xs) : Nat}:
+  match xs:
+    case Nil{}:
+      {==}
+    case s <> +rest:
+      match s:
+        case Wt.Arrive{}:
+          pw.tick(rest)
+        case Wt.Cancel{}:
+          pw.tick(rest)
+        case Wt.Tick{}:
+          Equal.cong(Nat, Nat, n => 1n+n, Wt.ticks(rest), WaitLaws.ww_count(Wt.Tick{}, rest), pw.tick(rest))
+
+def pw.deadline(dl: Maybe<&2, Nat>, +xs: List<&2, Wt.Sig>) -> {Wt.stops(dl, xs) == Bool.or(Wt.has_cancel(xs), WaitLaws.ww_passed(dl, Wt.ticks(xs))) : Bool}:
+  match dl:
+    case None{}:
+      {==}
+    case Some{n}:
+      {==}
+
+def pw.stops(+dl: Maybe<&2, Nat>, +xs: List<&2, Wt.Sig>) -> {Wt.stops(dl, xs) == WaitLaws.ww_stops(dl, xs) : Bool}:
+  %pw.cancel(xs) : {Wt.stops(dl, xs) == Bool.or(_, WaitLaws.ww_passed(dl, WaitLaws.ww_count(Wt.Tick{}, xs))) : Bool}
+  %pw.tick(xs) : {Wt.stops(dl, xs) == Bool.or(Wt.has_cancel(xs), WaitLaws.ww_passed(dl, _)) : Bool}
+  pw.deadline(dl, xs)
+
+def pw.exits(+dl: Maybe<&2, Nat>, +xs: List<&2, Wt.Sig>) -> {Wt.exits(dl, xs) == WaitLaws.ww_exits(dl, xs) : Bool}:
+  %pw.arrive(xs) : {Wt.exits(dl, xs) == Bool.or(_, WaitLaws.ww_stops(dl, xs)) : Bool}
+  %pw.stops(dl, xs) : {Wt.exits(dl, xs) == Bool.or(Wt.has_arrive(xs), _) : Bool}
+  {==}
