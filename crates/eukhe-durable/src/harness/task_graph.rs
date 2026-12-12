@@ -3,22 +3,18 @@
 //! Session's commit publications.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::Arc;
 
-use eukhe_chord::context::{without_abort_signal, Context};
+use eukhe_chord::context::Context;
 use eukhe_chord::delta::{apply_immutable, Op, Seg};
 use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
-use eukhe_chord::{
-    replicated_state_from_source, AttachedReplicatedState, ReplicatedStateSourceOptions,
-};
-use futures::future::{BoxFuture, FutureExt};
+use eukhe_chord::AttachedReplicatedState;
+use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
-use crate::harness::util::{closed_error, scan_all};
-use crate::harness::view::Detach;
-use crate::session::{
-    CommittedStateSource, CommittedWatch, ObservedValue, Ops, Session, SessionError, SessionResult,
-};
+use crate::harness::mount::{Revision, Views};
+use crate::harness::util::scan_all;
+use crate::session::{CommittedWatch, ObservedValue, Ops, Session, SessionError, SessionResult};
 use crate::types::{
     AnyTaskRecord, CommitChange, CommitPublication, ConversationId, ConversationQuery, JoinPolicy,
     Storage, TaskId, TaskOutcomeStatus, TaskQuery, TaskState, TaskStatus,
@@ -160,233 +156,18 @@ impl ObservedValue for TaskGraph {
 /// Serialized exact-frame watch of the task graph.
 pub type TaskGraphWatch = CommittedWatch<TaskGraph>;
 
-#[derive(Clone)]
-enum Observer {
-    State(CommittedStateSource),
-    Watch(TaskGraphWatch),
-}
+pub(super) type TaskGraphView = Views<TaskGraph>;
 
-impl Observer {
-    fn advance(&self, value: &TaskGraph, ops: &Ops, cx: &Context) {
-        match self {
-            Self::State(source) => source.advance(value, Arc::clone(ops), cx.clone()),
-            Self::Watch(watch) => watch.advance(value.clone(), Arc::clone(ops), cx.clone()),
-        }
-    }
+impl Revision for TaskGraph {
+    type Key = ();
+    type Metadata = ();
 
-    fn close_session(&self, failure: Option<Arc<SessionError>>) {
-        match self {
-            Self::State(source) => source.close_session(),
-            Self::Watch(watch) => watch.close_session(failure),
-        }
-    }
-}
-
-struct Mount {
-    value: TaskGraph,
-    observers: Vec<(u64, Observer)>,
-}
-
-type SharedMount = Arc<Mutex<Mount>>;
-
-struct GraphState {
-    mount: Option<SharedMount>,
-    closed: bool,
-    next_observer: u64,
-}
-
-struct Inner {
-    session: Session,
-    storage: Arc<dyn Storage>,
-    state: Mutex<GraphState>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The Harness's task graph mount: built on the Session line by its first
-/// observer and dropped with its last. It advances from the Session's commit
-/// publications, which are durable.
-#[derive(Clone)]
-pub(crate) struct TaskGraphView {
-    inner: Arc<Inner>,
-}
-
-impl TaskGraphView {
-    pub(crate) fn new(session: Session, storage: Arc<dyn Storage>) -> Self {
-        Self {
-            inner: Arc::new(Inner {
-                session,
-                storage,
-                state: Mutex::new(GraphState {
-                    mount: None,
-                    closed: false,
-                    next_observer: 0,
-                }),
-            }),
-        }
-    }
-
-    /// Observe the Session's commits and close.
-    ///
-    /// # Errors
-    ///
-    /// The Session is closed or poisoned.
-    pub(crate) fn subscribe(&self) -> SessionResult<()> {
-        let weak = Arc::downgrade(&self.inner);
-        let commits = self
-            .inner
-            .session
-            .observe_commits(Arc::new(move |publication, cx| {
-                if let Some(inner) = weak.upgrade() {
-                    let mount = lock(&inner.state).mount.clone();
-                    if let Some(mount) = mount {
-                        advance(&mount, publication, cx);
-                    }
-                }
-                Ok(())
-            }))?;
-        // The subscription lives as long as the Session; dropping the handle keeps it.
-        drop(commits);
-        let weak = Arc::downgrade(&self.inner);
-        let close = self.inner.session.subscribe_close(Arc::new(move || {
-            let Some(inner) = weak.upgrade() else {
-                return;
-            };
-            let mount = {
-                let mut state = lock(&inner.state);
-                state.closed = true;
-                state.mount.take()
-            };
-            let Some(mount) = mount else {
-                return;
-            };
-            let observers: Vec<_> = lock(&mount)
-                .observers
-                .iter()
-                .map(|(_, observer)| observer.clone())
-                .collect();
-            for observer in observers {
-                observer.close_session(inner.session.failure());
-            }
-        }))?;
-        drop(close);
-        Ok(())
-    }
-
-    /// A disposable read-only Chord state of the graph.
-    pub(crate) fn state(
-        &self,
+    async fn build(
+        _session: &Session,
+        storage: &dyn Storage,
+        (): (),
         cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<AttachedReplicatedState>> {
-        let attached = self.attach(
-            |value, release| Observer::State(CommittedStateSource::new(&value, release)),
-            cx,
-        );
-        let reporter = self.inner.session.reporter();
-        async move {
-            let (observer, detach) = attached.await?;
-            let Observer::State(source) = observer else {
-                unreachable!("the factory creates a state source")
-            };
-            let options = ReplicatedStateSourceOptions {
-                on_error: Some(Arc::new(move |error| reporter(SessionError::other(error)))),
-            };
-            replicated_state_from_source(&source, options).map_err(|error| {
-                detach();
-                SessionError::other(error)
-            })
-        }
-        .boxed()
-    }
-
-    /// A serialized exact-frame watch of the graph; cancelling `cx` stops it.
-    pub(crate) fn watch(&self, cx: &Context) -> BoxFuture<'static, SessionResult<TaskGraphWatch>> {
-        let report = self.inner.session.reporter();
-        let attached = self.attach(
-            move |value, release| {
-                Observer::Watch(CommittedWatch::new(value, release, report, None))
-            },
-            cx,
-        );
-        let signal = cx.abort_signal();
-        async move {
-            let (observer, _detach) = attached.await?;
-            let Observer::Watch(watch) = observer else {
-                unreachable!("the factory creates a watch")
-            };
-            if let Some(signal) = &signal {
-                if let Some(reason) = signal.reason() {
-                    watch.cancel();
-                    return Err(SessionError::Aborted(reason));
-                }
-                watch.observe_cancellation(signal)?;
-            }
-            Ok(watch)
-        }
-        .boxed()
-    }
-
-    /// Register an observer created from the current revision, atomically on
-    /// the Session line.
-    fn attach(
-        &self,
-        create: impl FnOnce(TaskGraph, Box<dyn FnOnce() + Send>) -> Observer + Send + 'static,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<(Observer, Detach)>> {
-        let inner = Arc::clone(&self.inner);
-        let cx = cx.clone();
-        self.inner
-            .session
-            .read_on_line(async move {
-                let existing = lock(&inner.state).mount.clone();
-                let mount = match existing {
-                    Some(mount) => mount,
-                    None => Arc::new(Mutex::new(Mount {
-                        value: inner.build(&cx).await?,
-                        observers: Vec::new(),
-                    })),
-                };
-                let observer_id = {
-                    let mut state = lock(&inner.state);
-                    state.next_observer += 1;
-                    state.next_observer
-                };
-                let detach: Arc<dyn Fn() + Send + Sync> = {
-                    let views = Arc::downgrade(&inner);
-                    let mount = Arc::clone(&mount);
-                    Arc::new(move || detach_observer(&views, &mount, observer_id))
-                };
-                let release = {
-                    let detach = Arc::clone(&detach);
-                    Box::new(move || detach()) as Box<dyn FnOnce() + Send>
-                };
-                let value = lock(&mount).value.clone();
-                let observer = create(value, release);
-                // Close or cancellation may begin while the mount builds; register nothing then.
-                let mut mounted = lock(&mount);
-                {
-                    let mut state = lock(&inner.state);
-                    if state.closed {
-                        return Err(closed_error(&inner.session));
-                    }
-                    if let Some(reason) = cx.abort_signal().and_then(|signal| signal.reason()) {
-                        return Err(SessionError::Aborted(reason));
-                    }
-                    state.mount = Some(Arc::clone(&mount));
-                }
-                mounted.observers.push((observer_id, observer.clone()));
-                drop(mounted);
-                Ok((observer, detach))
-            })
-            .boxed()
-    }
-}
-
-impl Inner {
-    async fn build(&self, cx: &Context) -> SessionResult<TaskGraph> {
-        let storage = &*self.storage;
+    ) -> SessionResult<(Self, ())> {
         let mut records: Vec<AnyTaskRecord> = Vec::new();
         for status in LIVE_STATUSES {
             let query = TaskQuery {
@@ -428,44 +209,24 @@ impl Inner {
         }
         let mut root = JsonObject::with_capacity(1);
         root.insert("tasks", JsonValue::Object(Arc::new(tasks)));
-        Ok(TaskGraph(JsonValue::Object(Arc::new(root))))
+        Ok((TaskGraph(JsonValue::Object(Arc::new(root))), ()))
     }
-}
 
-fn detach_observer(views: &Weak<Inner>, mount: &SharedMount, observer: u64) {
-    let mut mounted = lock(mount);
-    mounted.observers.retain(|(other, _)| *other != observer);
-    if !mounted.observers.is_empty() {
-        return;
-    }
-    let Some(views) = views.upgrade() else {
-        return;
-    };
-    let mut state = lock(&views.state);
-    if state
-        .mount
-        .as_ref()
-        .is_some_and(|current| Arc::ptr_eq(current, mount))
-    {
-        state.mount = None;
-    }
-}
-
-/// Derive the mount's operations from one publication, apply them, and hand
-/// the revision to every observer.
-fn advance(mount: &SharedMount, publication: &CommitPublication, cx: &Context) {
-    let (value, ops, observers) = {
-        let mut mounted = lock(mount);
+    fn reduce(
+        &self,
+        (): (),
+        _metadata: &mut (),
+        publication: &CommitPublication,
+    ) -> Option<(Self, Ops)> {
         let mut ops: Vec<Op> = Vec::new();
         // Nodes this publication set or deleted, over the mount's value.
         let mut changed: HashMap<String, Option<TaskGraphNode>> = HashMap::new();
-        let current = mounted.value.clone();
         let node = |changed: &HashMap<String, Option<TaskGraphNode>>,
                     key: &str|
          -> Option<TaskGraphNode> {
             match changed.get(key) {
                 Some(node) => node.clone(),
-                None => current.tasks().get(key).map(decode_node),
+                None => self.tasks().get(key).map(decode_node),
             }
         };
         for change in &publication.changes {
@@ -543,22 +304,12 @@ fn advance(mount: &SharedMount, publication: &CommitPublication, cx: &Context) {
             ));
         }
         if ops.is_empty() {
-            return;
+            return None;
         }
         // The operations were derived from the mounted value.
-        let next = apply_immutable(mounted.value.json(), &ops)
+        let next = apply_immutable(self.json(), &ops)
             .expect("graph operations apply to the mounted graph");
-        mounted.value = TaskGraph(next);
-        let observers: Vec<_> = mounted
-            .observers
-            .iter()
-            .map(|(_, observer)| observer.clone())
-            .collect();
-        (mounted.value.clone(), Ops::from(ops), observers)
-    };
-    let frame_cx = without_abort_signal(cx);
-    for observer in observers {
-        observer.advance(&value, &ops, &frame_cx);
+        Some((TaskGraph(next), Ops::from(ops)))
     }
 }
 
@@ -628,7 +379,7 @@ impl crate::harness::Harness {
         &self,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<AttachedReplicatedState>> {
-        self.core().task_graph().state(cx)
+        self.core().task_graph().state((), cx)
     }
 
     /// A serialized exact-frame watch of the task graph; cancelling `cx`
@@ -638,6 +389,6 @@ impl crate::harness::Harness {
         &self,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<TaskGraphWatch>> {
-        self.core().task_graph().watch(cx)
+        self.core().task_graph().watch((), cx)
     }
 }

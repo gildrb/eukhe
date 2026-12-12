@@ -24,6 +24,7 @@ mod harness;
 pub(crate) mod inbox;
 pub(crate) mod lift;
 pub(crate) mod live;
+mod mount;
 pub(crate) mod output;
 pub(crate) mod prompt;
 pub(crate) mod scheduler;

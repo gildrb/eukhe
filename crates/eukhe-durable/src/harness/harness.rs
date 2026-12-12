@@ -95,7 +95,7 @@ impl Core {
     }
 
     /// The conversation view mounts.
-    pub(crate) fn views(&self) -> &ConversationViews {
+    pub(super) fn views(&self) -> &ConversationViews {
         &self.views
     }
 
@@ -105,7 +105,7 @@ impl Core {
     }
 
     /// The task graph mount.
-    pub(crate) fn task_graph(&self) -> &TaskGraphView {
+    pub(super) fn task_graph(&self) -> &TaskGraphView {
         &self.task_graph
     }
 

@@ -20,13 +20,14 @@ use crate::harness::live::progress::{Deliver, StopWatch};
 use crate::harness::live::{
     CompactionStatus, LiveGeneration, NestedToolSlot, SlotProgress, ToolSlot, ToolSlotStatus,
 };
+use crate::harness::mount::ViewObserver;
 use crate::harness::tool::NESTED_RESULT_DOC;
 use crate::harness::types::{
     AgentState, CompactionReason, NestedToolExecutionResult, ToolDiagnostic,
 };
 use crate::harness::usage::UsageState;
 use crate::harness::util::scan_all;
-use crate::harness::view::{ConversationView, ViewObserver};
+use crate::harness::view::ConversationView;
 use crate::harness::Harness;
 use crate::session::{
     CommittedWatch, ObservedValue, Ops, SessionError, SessionResult, WatchEnd, WatchListenerError,
@@ -533,7 +534,7 @@ struct EventsObserver {
     snapshot: SnapshotEvent,
 }
 
-impl ViewObserver for EventsObserver {
+impl ViewObserver<ConversationView> for EventsObserver {
     fn publication(
         &self,
         before: &ConversationView,
