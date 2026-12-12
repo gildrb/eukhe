@@ -17,7 +17,6 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::definition::TaskValue;
-use crate::documents::{AnyDocDefinition, ResolvedAddress};
 use crate::entries::Entry;
 use crate::env::ExecutionEnv;
 use crate::harness::live::progress::LiveProgress;
@@ -25,7 +24,8 @@ use crate::harness::types::{
     Agent, ContextOptions, ContextView, ConversationHandle, HookApi, HookHandlers,
     RegistrySnapshot, Settings,
 };
-use crate::session::{DocumentWatch, SessionError, SessionResult, Tx};
+use crate::session::{SessionError, SessionResult, Tx};
+use crate::types::DocumentSource;
 use crate::types::{
     AnyTaskRecord, ConversationId, DocumentObserver, DocumentReader, EntryData, EntryId,
     EntryRecord, JoinPolicy, JsonObject, TaskAbortReason, TaskId, TaskOutcome, TaskRecord,
@@ -774,36 +774,11 @@ where
     }
 }
 
-impl<I, S, R, H> DocumentReader for TaskRuntime<I, S, R, H> {
-    fn snapshot_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.backend.snapshot_definition(definition, resolved, cx)
-    }
+impl<I, S, R, H> DocumentSource for TaskRuntime<I, S, R, H> {
+    type Source = dyn TaskRuntimeBackend;
 
-    fn snapshot_as_of_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        at: EntryId,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.backend
-            .snapshot_as_of_definition(definition, resolved, at, cx)
-    }
-}
-
-impl<I, S, R, H> DocumentObserver for TaskRuntime<I, S, R, H> {
-    fn watch_doc_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<DocumentWatch>>> {
-        self.backend.watch_doc_definition(definition, resolved, cx)
+    fn documents(&self) -> &Self::Source {
+        self.backend.as_ref()
     }
 }
 

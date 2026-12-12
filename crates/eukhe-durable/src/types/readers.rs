@@ -106,6 +106,51 @@ pub trait DocumentObserverExt: DocumentObserver {
 
 impl<T: DocumentObserver + ?Sized> DocumentObserverExt for T {}
 
+/// A wrapper delegates committed reads to its source. Watches are available
+/// only when the exposed source also supports observation.
+pub(crate) trait DocumentSource: Send + Sync {
+    type Source: DocumentReader + ?Sized;
+    fn documents(&self) -> &Self::Source;
+}
+
+impl<T: DocumentSource> DocumentReader for T {
+    fn snapshot_definition(
+        &self,
+        definition: Arc<dyn AnyDocDefinition>,
+        resolved: ResolvedAddress,
+        cx: &Context,
+    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
+        self.documents()
+            .snapshot_definition(definition, resolved, cx)
+    }
+
+    fn snapshot_as_of_definition(
+        &self,
+        definition: Arc<dyn AnyDocDefinition>,
+        resolved: ResolvedAddress,
+        at: EntryId,
+        cx: &Context,
+    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
+        self.documents()
+            .snapshot_as_of_definition(definition, resolved, at, cx)
+    }
+}
+
+impl<T: DocumentSource> DocumentObserver for T
+where
+    T::Source: DocumentObserver,
+{
+    fn watch_doc_definition(
+        &self,
+        definition: Arc<dyn AnyDocDefinition>,
+        resolved: ResolvedAddress,
+        cx: &Context,
+    ) -> BoxFuture<'static, SessionResult<Option<DocumentWatch>>> {
+        self.documents()
+            .watch_doc_definition(definition, resolved, cx)
+    }
+}
+
 impl DocumentReader for Session {
     fn snapshot_definition(
         &self,

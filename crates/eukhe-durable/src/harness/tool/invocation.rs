@@ -10,7 +10,7 @@ use eukhe_ai::models::Models;
 use eukhe_ai::utils::validation::check_value;
 use eukhe_bend::rules::tool_call::{CallJournal, Ending};
 use eukhe_chord::context::{await_with_context, Context};
-use eukhe_chord::json::{copy_json, from_json, JsonObject, JsonValue};
+use eukhe_chord::json::{copy_json, from_json, JsonValue};
 use eukhe_types::pi_ai::{
     JsonObject as PiJsonObject, JsonValue as PiJsonValue, TextContent, Usage, UserContentBlock,
 };
@@ -26,7 +26,6 @@ use super::result::{bound_content, tool_diagnostic, truncated, ToolEnding};
 use super::{
     effect_of, settle, Repair, Runtime, ToolTaskCheckpoint, ToolTaskInput, ToolTaskResult,
 };
-use crate::documents::{AnyDocDefinition, ResolvedAddress};
 use crate::env::{ExecutionEnv, ShellOutputSkip, ShellOutputWindow};
 use crate::harness::effects::EffectKind;
 use crate::harness::live::SlotProgress;
@@ -40,11 +39,11 @@ use crate::harness::types::{
     ToolOutputChunk, ToolRegistration, ToolReplay,
 };
 use crate::harness::usage::add_usage;
-use crate::session::{DocumentWatch, SessionError, SessionResult};
+use crate::session::{SessionError, SessionResult};
 use crate::tasks::{AnyTask, NextTaskState, SettledTask};
+use crate::types::DocumentSource;
 use crate::types::{
-    AnyTaskRecord, ConversationId, DocumentObserver, DocumentReader, DocumentReaderExt, EntryId,
-    TaskId, TaskOptions, TaskOwnership,
+    AnyTaskRecord, ConversationId, DocumentReaderExt, TaskId, TaskOptions, TaskOwnership,
 };
 
 /// What a running tool reported through its api: output, the last details,
@@ -158,36 +157,11 @@ struct ToolInvocation {
     effect: EffectKind,
 }
 
-impl DocumentReader for ToolInvocation {
-    fn snapshot_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.runtime.snapshot_definition(definition, resolved, cx)
-    }
+impl DocumentSource for ToolInvocation {
+    type Source = Runtime;
 
-    fn snapshot_as_of_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        at: EntryId,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.runtime
-            .snapshot_as_of_definition(definition, resolved, at, cx)
-    }
-}
-
-impl DocumentObserver for ToolInvocation {
-    fn watch_doc_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<DocumentWatch>>> {
-        self.runtime.watch_doc_definition(definition, resolved, cx)
+    fn documents(&self) -> &Self::Source {
+        &self.runtime
     }
 }
 

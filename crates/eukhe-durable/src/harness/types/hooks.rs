@@ -20,13 +20,11 @@ use super::conversation::UserInput;
 use super::data::CompactionReason;
 use super::settings::ForcedTool;
 use super::tools::ToolExecutionResult;
-use crate::documents::{AnyDocDefinition, ResolvedAddress};
 use crate::entries::CompactionSummary;
 use crate::session::SessionResult;
 use crate::tasks::TaskRuntimeBackend;
-use crate::types::{
-    ConversationId, DocumentReader, EntryDraft, EntryId, EntryRecord, JsonObject, TaskId,
-};
+use crate::types::DocumentSource;
+use crate::types::{ConversationId, DocumentReader, EntryDraft, EntryId, EntryRecord, TaskId};
 
 /// A hook's decision: `None` keeps the default (TS `T | undefined`); an error
 /// is the hook's throw.
@@ -103,25 +101,11 @@ impl fmt::Debug for HookApi {
     }
 }
 
-impl DocumentReader for HookApi {
-    fn snapshot_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.backend.snapshot_definition(definition, resolved, cx)
-    }
+impl DocumentSource for HookApi {
+    type Source = dyn DocumentReader;
 
-    fn snapshot_as_of_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        at: EntryId,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.backend
-            .snapshot_as_of_definition(definition, resolved, at, cx)
+    fn documents(&self) -> &Self::Source {
+        self.backend.as_ref()
     }
 }
 

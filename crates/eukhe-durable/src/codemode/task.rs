@@ -12,14 +12,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::models::Models;
 use eukhe_chord::context::Context;
-use eukhe_chord::json::{JsonObject, JsonValue};
+use eukhe_chord::json::JsonValue;
 use eukhe_types::pi_ai::{JsonObject as PiJsonObject, Usage};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 
 use super::call::execute;
 use super::tool::{CodemodeToolOptions, OUTPUT_LIMITS};
-use crate::documents::{AnyDocDefinition, ResolvedAddress};
 use crate::env::{ExecutionEnv, ShellOutputSkip, ShellOutputWindow};
 use crate::harness::types::{
     Agent, ConversationHandle, ExecuteToolOptions, InvocationTaskOptions,
@@ -27,11 +26,10 @@ use crate::harness::types::{
     ToolExecutionApi, ToolExecutionResult, ToolOutputChunk,
 };
 use crate::harness::Truncation;
-use crate::session::{DocumentWatch, SessionError, SessionResult};
+use crate::session::{SessionError, SessionResult};
 use crate::tasks::{AnyTask, SettledTask, TaskRuntimeBackend};
-use crate::types::{
-    AnyTaskRecord, ConversationId, DocumentObserver, DocumentReader, EntryId, TaskId, TaskOptions,
-};
+use crate::types::DocumentSource;
+use crate::types::{AnyTaskRecord, ConversationId, TaskId, TaskOptions};
 
 /// Run `source` (code mode source: an optional options line, then an
 /// async function body) as a phase of the task of `runtime`, with
@@ -69,36 +67,11 @@ struct TaskApi {
     call_id: String,
 }
 
-impl DocumentReader for TaskApi {
-    fn snapshot_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.runtime.snapshot_definition(definition, resolved, cx)
-    }
+impl DocumentSource for TaskApi {
+    type Source = dyn TaskRuntimeBackend;
 
-    fn snapshot_as_of_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        at: EntryId,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.runtime
-            .snapshot_as_of_definition(definition, resolved, at, cx)
-    }
-}
-
-impl DocumentObserver for TaskApi {
-    fn watch_doc_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<DocumentWatch>>> {
-        self.runtime.watch_doc_definition(definition, resolved, cx)
+    fn documents(&self) -> &Self::Source {
+        self.runtime.as_ref()
     }
 }
 

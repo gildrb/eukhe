@@ -9,11 +9,9 @@ use std::ops::Deref;
 use std::sync::{Arc, Weak};
 
 use eukhe_chord::context::{without_abort_signal, Context};
-use eukhe_chord::json::{from_json, JsonObject, JsonValue};
+use eukhe_chord::json::{from_json, JsonValue};
 
-use crate::documents::{AnyDocDefinition, ResolvedAddress};
-use crate::session::DocumentWatch;
-use crate::types::{DocumentObserver, DocumentReader};
+use crate::types::DocumentSource;
 use futures::future::{self, BoxFuture};
 use futures::FutureExt;
 
@@ -298,41 +296,11 @@ impl std::fmt::Debug for Harness {
 }
 
 /// A Harness reads documents as its Session does (TS `Harness extends Session`).
-impl DocumentReader for Harness {
-    fn snapshot_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.core
-            .session
-            .snapshot_definition(definition, resolved, cx)
-    }
+impl DocumentSource for Harness {
+    type Source = Session;
 
-    fn snapshot_as_of_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        at: EntryId,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        self.core
-            .session
-            .snapshot_as_of_definition(definition, resolved, at, cx)
-    }
-}
-
-impl DocumentObserver for Harness {
-    fn watch_doc_definition(
-        &self,
-        definition: Arc<dyn AnyDocDefinition>,
-        resolved: ResolvedAddress,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<DocumentWatch>>> {
-        self.core
-            .session
-            .watch_doc_definition(definition, resolved, cx)
+    fn documents(&self) -> &Self::Source {
+        &self.core.session
     }
 }
 

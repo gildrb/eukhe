@@ -37,6 +37,7 @@ pub use documents::{
 pub use ids::{
     ConversationId, DocumentId, DurableId, EntryId, Seq, SubmissionId, TaskId, ROOT_CONVERSATION_ID,
 };
+pub(crate) use readers::DocumentSource;
 pub use readers::{DocumentObserver, DocumentObserverExt, DocumentReader, DocumentReaderExt};
 pub use storage::{
     CommitChange, CommitPublication, ConversationQuery, Cursor, DocumentCommitChange,
