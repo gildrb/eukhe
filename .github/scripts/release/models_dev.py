@@ -10,15 +10,15 @@ under crates/eukhe-models/catalog/:
   models-dev.json      the snapshot: models.dev's v1 API (`api.json`) at one
                        commit, cut to the providers the overrides name and
                        to the fields this mapping reads
-  models-dev.pin.json  repository, commit, commit date and the snapshot's
-                       sha256; `generate` refuses a snapshot that does not
+  models-dev.pin.json  source URL or repository, commit and date, plus the
+                       snapshot's sha256; `generate` refuses a snapshot that does not
                        match it
   overrides.json       what models.dev cannot say: each provider's routes
                        (Eukhe provider id, wire API and base URL), the
                        per-model corrections, and the ids to leave out
 
 Nothing here runs at runtime: `generate` is a pure function of the three
-files, and `refresh` is the one step that reads models.dev, at a commit.
+files. `refresh` reads the published API or builds a specified commit.
 
 The mapping, per models.dev provider model (see `map_model`):
 
@@ -63,7 +63,7 @@ Then overrides.json `models["<provider>/<id>"]` replaces or removes fields
 Usage:
     python3 .github/scripts/release/models_dev.py generate [--out FILE]
     python3 .github/scripts/release/models_dev.py check
-    python3 .github/scripts/release/models_dev.py refresh [--commit REF]
+    python3 .github/scripts/release/models_dev.py refresh [--commit REF | --published]
 
 `check` fails unless the committed catalog fixture
 (crates/eukhe-models/tests/fixtures/catalog.v1.json) is what `generate`
@@ -93,6 +93,7 @@ COMPILED_DATA = ROOT / "crates" / "eukhe-ai" / "src" / "providers" / "data"
 FIXTURE = ROOT / "crates" / "eukhe-models" / "tests" / "fixtures" / "catalog.v1.json"
 REPOSITORY = "anomalyco/models.dev"
 REPOSITORY_URL = f"https://github.com/{REPOSITORY}.git"
+PUBLISHED = "https://models.dev/api.json"
 
 # The levels of an Eukhe thinking ladder, weakest first, and the ones the
 # default reasoning ladder offers without an entry in the map.
@@ -158,8 +159,9 @@ def load_snapshot(snapshot: Path = SNAPSHOT, pin: Path = PIN) -> dict:
         pinned = json.loads(Path(pin).read_text())
     except (OSError, ValueError) as error:
         fail(f"cannot read the models.dev snapshot: {error}")
-    if set(pinned) != {"repository", "commit", "date", "sha256"}:
-        fail(f"{pin}: expected the keys repository, commit, date, sha256")
+    if not (set(pinned) == {"repository", "commit", "date", "sha256"}
+            or (set(pinned) == {"url", "sha256"} and pinned["url"] == PUBLISHED)):
+        fail(f"{pin}: expected a models.dev source and sha256")
     actual = sha256_text(text)
     if actual != pinned["sha256"]:
         fail(f"{snapshot}: sha256 {actual} does not match the pin {pinned['sha256']}; "
@@ -369,9 +371,11 @@ def run(command: list, cwd: Path) -> str:
     return result.stdout.strip()
 
 
-def refresh(ref: str) -> dict:
-    overrides = load_overrides()
-    keys = {spec["modelsDev"] for spec in overrides["providers"].values()}
+def refresh(ref: str | None) -> dict:
+    if ref is None:
+        api = json.loads(run(["curl", "--fail", "--silent", "--show-error",
+                              "--max-time", "60", PUBLISHED], ROOT))
+        return save_snapshot(api, {"url": PUBLISHED})
     with tempfile.TemporaryDirectory() as scratch:
         checkout = Path(scratch) / "models.dev"
         run(["git", "init", "-q", str(checkout)], Path(scratch))
@@ -384,11 +388,17 @@ def refresh(ref: str) -> dict:
         (checkout / "eukhe-generate.ts").write_text(GENERATOR.format(out=str(out)))
         run(["bun", "./eukhe-generate.ts"], checkout)
         api = json.loads(out.read_text())
-    text = canonical_json(project(api, keys))
-    snapshot = json.loads(text)
+    return save_snapshot(api, {"repository": REPOSITORY, "commit": commit, "date": date})
+
+
+def save_snapshot(api: dict, source: dict) -> dict:
+    overrides = load_overrides()
+    keys = {spec["modelsDev"] for spec in overrides["providers"].values()}
+    snapshot = project(api, keys)
+    text = canonical_json(snapshot)
     catalog = generate_catalog(snapshot, overrides, load_compiled())
     SNAPSHOT.write_text(text)
-    pin = {"repository": REPOSITORY, "commit": commit, "date": date, "sha256": sha256_text(text)}
+    pin = {**source, "sha256": sha256_text(text)}
     PIN.write_text(json.dumps(pin, indent=2) + "\n")
     return {"pin": pin, "models": len(catalog["models"])}
 
@@ -398,11 +408,13 @@ def main(argv=None) -> int:
     parser.add_argument("command", choices=("generate", "check", "refresh"))
     parser.add_argument("--out", type=Path, default=None,
                         help="generate: write the catalog here (default: stdout)")
-    parser.add_argument("--commit", default="main",
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--commit", default="main",
                         help="refresh: the models.dev commit or ref (default: main)")
+    source.add_argument("--published", action="store_true", help="refresh from the published API")
     args = parser.parse_args(argv)
     if args.command == "refresh":
-        print(json.dumps(refresh(args.commit), indent=2))
+        print(json.dumps(refresh(None if args.published else args.commit), indent=2))
         return 0
     text = bundled_catalog_text()
     if args.command == "check":

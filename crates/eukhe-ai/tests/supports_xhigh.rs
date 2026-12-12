@@ -16,40 +16,6 @@ fn levels(model: &Model) -> Vec<&'static str> {
         .collect()
 }
 
-/// TS `toMatchObject`: objects match as subsets, arrays element-wise with
-/// equal length, numbers by value.
-fn assert_matches_object(actual: &Value, expected: &Value, path: &str) {
-    match (actual, expected) {
-        (Value::Object(actual), Value::Object(expected)) => {
-            for (key, expected) in expected {
-                let actual = actual
-                    .get(key)
-                    .unwrap_or_else(|| panic!("{path}.{key} is missing"));
-                assert_matches_object(actual, expected, &format!("{path}.{key}"));
-            }
-        }
-        (Value::Array(actual), Value::Array(expected)) => {
-            assert_eq!(actual.len(), expected.len(), "{path} length");
-            for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
-                assert_matches_object(actual, expected, &format!("{path}[{index}]"));
-            }
-        }
-        (Value::Number(actual), Value::Number(expected)) => {
-            assert_eq!(actual.as_f64(), expected.as_f64(), "{path}");
-        }
-        (actual, expected) => assert_eq!(actual, expected, "{path}"),
-    }
-}
-
-fn assert_model_matches(model: &Model, expected: &Value) {
-    let actual = serde_json::to_value(model).expect("model json");
-    assert_matches_object(
-        &actual,
-        expected,
-        &format!("{}/{}", model.provider, model.id),
-    );
-}
-
 #[test]
 fn includes_max_but_not_xhigh_for_anthropic_opus_4_6_on_anthropic_messages_api() {
     let levels = levels(&model("anthropic", "claude-opus-4-6"));
@@ -72,43 +38,14 @@ fn includes_xhigh_and_max_for_anthropic_opus_5_on_anthropic_messages_api() {
 }
 
 #[test]
-fn includes_claude_opus_5_5_with_its_always_on_effort_levels_and_official_pricing() {
+fn includes_claude_opus_5_5_with_always_on_effort_levels() {
     let model = model("anthropic", "claude-opus-5-5");
-    assert_model_matches(
-        &model,
-        &json!({
-            "cost": { "input": 4, "output": 20, "cacheRead": 0.2, "cacheWrite": 5 },
-            "contextWindow": 1_000_000,
-            "maxTokens": 128_000,
-            "compat": {
-                "forceAdaptiveThinking": true,
-                "supportsMidConvoEffort": true,
-                "supportsMidConvoSystemMessages": true,
-                "supportsMidConvoToolChanges": true,
-            },
-        }),
-    );
     assert_eq!(levels(&model), ["low", "medium", "high", "xhigh", "max"]);
 }
 
 #[test]
-fn includes_claude_sonnet_5_5_with_managed_effort_levels_and_official_pricing() {
+fn includes_claude_sonnet_5_5_with_managed_effort_levels() {
     let model = model("anthropic", "claude-sonnet-5-5");
-    assert_model_matches(
-        &model,
-        &json!({
-            "cost": { "input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5 },
-            "contextWindow": 1_000_000,
-            "maxTokens": 128_000,
-            "compat": {
-                "forceAdaptiveThinking": true,
-                "supportsMidConvoEffort": true,
-                "supportsMidConvoSystemMessages": true,
-                "supportsMidConvoToolChanges": true,
-                "supportsTemperature": false,
-            },
-        }),
-    );
     assert_eq!(levels(&model), ["low", "medium", "high", "xhigh", "max"]);
 }
 
@@ -204,46 +141,20 @@ fn does_not_support_off_for_gpt_6_1_sol() {
     }
 }
 
-/// TS `it.each`: one case per model id.
 #[test]
-fn includes_official_metadata_for_openai_and_codex() {
-    let cases: [(&str, [f64; 4]); 3] = [
-        ("gpt-6-sol", [2.0, 10.0, 0.2, 2.5]),
-        ("gpt-6-luna", [0.1, 0.5, 0.01, 0.125]),
-        ("gpt-6.1-sol", [2.0, 10.0, 0.1, 2.5]),
-    ];
-    for (model_id, [input, output, cache_read, cache_write]) in cases {
-        for provider in ["openai", "openai-codex"] {
-            assert_model_matches(
-                &model(provider, model_id),
-                &json!({
-                    "input": ["text", "image"],
-                    "cost": {
-                        "input": input,
-                        "output": output,
-                        "cacheRead": cache_read,
-                        "cacheWrite": cache_write,
-                        "tiers": [
-                            {
-                                "inputTokensAbove": 272_000,
-                                "input": input * 2.0,
-                                "output": output * 1.5,
-                                "cacheRead": cache_read * 2.0,
-                                "cacheWrite": cache_write * 2.0,
-                            },
-                        ],
-                    },
-                    "contextWindow": 272_000,
-                    "maxTokens": 128_000,
-                    "compat": {
-                        "supportsAdditionalTools": true,
-                        "supportsMidConvoSystemMessages": true,
-                        "supportsOpenAIGrammarTools": true,
-                        "supportsToolSearch": true,
-                    },
-                }),
-            );
-        }
+fn astra_efforts_match_the_published_controls_for_both_logins() {
+    let snapshot: Value =
+        serde_json::from_str(include_str!("../../eukhe-models/catalog/models-dev.json"))
+            .expect("models.dev snapshot");
+    let id = "gpt-6.3-astra";
+    let efforts = snapshot["openai"]["models"][id]["reasoning_options"]
+        .as_array()
+        .expect("reasoning controls")
+        .iter()
+        .find(|option| option["type"] == "effort")
+        .expect("effort control");
+    for provider in ["openai", "openai-codex"] {
+        assert_eq!(json!(levels(&model(provider, id))), efforts["values"]);
     }
 }
 

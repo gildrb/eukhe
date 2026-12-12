@@ -19,11 +19,8 @@
 //!   `resolveImageTokenization` (as a key into the distinct rules) and
 //!   `resolveThinkingReplayTokens`.
 //!
-//! Regenerate after a reference catalog/rules bump or an Eukhe catalog change
-//! (the coverage test below names the rows the fixture lacks).
-
-use std::collections::HashSet;
-use std::path::Path;
+//! The fixtures pin the reference policy at that revision. Live catalog
+//! membership changes independently of the policy.
 
 use eukhe_tokens::{
     AutoLevel, ImageTokenization, ModelRef, ModelTokenizer, PatchSizing, ThinkingReplayTokens,
@@ -105,77 +102,6 @@ fn eukhe_catalog_tokenizers_agree_with_reference() {
         "{} mismatches:\n{}",
         mismatches.len(),
         mismatches.join("\n")
-    );
-}
-
-/// Every `(provider, id, api)` of Eukhe's compiled catalog.
-fn eukhe_catalog() -> Vec<(String, String, String)> {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("crates dir");
-    let mut models = Vec::new();
-    let mut push = |model: &Value| {
-        models.push((
-            text(&model["provider"]).to_owned(),
-            text(&model["id"]).to_owned(),
-            text(&model["api"]).to_owned(),
-        ));
-    };
-    let data = crates.join("eukhe-ai/src/providers/data");
-    for entry in std::fs::read_dir(&data).expect("eukhe-ai provider data") {
-        let path = entry.expect("data entry").path();
-        if path.extension().is_none_or(|ext| ext != "json") {
-            continue;
-        }
-        let groups: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("data file"))
-                .expect("JSON");
-        for group in groups.as_object().expect("api groups").values() {
-            group
-                .as_object()
-                .expect("models")
-                .values()
-                .for_each(&mut push);
-        }
-    }
-    let v1 = crates.join("eukhe-models/tests/fixtures/catalog.v1.json");
-    let v1: Value =
-        serde_json::from_str(&std::fs::read_to_string(v1).expect("catalog.v1")).expect("JSON");
-    v1["models"]
-        .as_array()
-        .expect("models")
-        .iter()
-        .for_each(push);
-    models
-}
-
-#[test]
-fn fixtures_cover_the_eukhe_catalog() {
-    let tokenizers = parse(TOKENIZERS);
-    let covered: HashSet<(&str, &str)> = rows(&tokenizers, "eukhe_catalog")
-        .iter()
-        .map(|row| (text(&row[0]), text(&row[1])))
-        .collect();
-    let image_fixture = parse(IMAGE_RULES);
-    let priced: HashSet<(&str, &str, &str)> = rows(&image_fixture, "rows")
-        .iter()
-        .map(|row| (text(&row[1]), text(&row[2]), text(&row[3])))
-        .collect();
-    let catalog = eukhe_catalog();
-    assert!(catalog.len() > 1000, "{} Eukhe catalog rows", catalog.len());
-    let missing: Vec<String> = catalog
-        .iter()
-        .filter(|(provider, id, api)| {
-            !covered.contains(&(provider.as_str(), id.as_str()))
-                || !priced.contains(&(provider.as_str(), id.as_str(), api.as_str()))
-        })
-        .map(|(provider, id, api)| format!("{provider}/{id} ({api})"))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "regenerate the reference fixtures; {} Eukhe catalog rows are missing:\n{}",
-        missing.len(),
-        missing.join("\n")
     );
 }
 

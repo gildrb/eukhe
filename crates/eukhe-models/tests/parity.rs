@@ -1,10 +1,9 @@
 //! Parity verifier: parse the shipped models asset (the pinned models.dev
 //! snapshot mapped through `crates/eukhe-models/catalog/overrides.json`;
 //! refresh with `.github/scripts/generate-catalog-fixture.py`) against the strict
-//! schema and transport pinning. Real data, real scale: 202 entries across
-//! 22 providers, 0 skipped.
+//! schema and transport pinning. Every entry must survive both passes.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use eukhe_models::pinning::{parse_provider_model_catalog, PinnedTemplates};
 use eukhe_models::schema::{parse_model_catalog, InvalidEntries};
@@ -17,13 +16,19 @@ fn fixture() -> Value {
     serde_json::from_str(FIXTURE).expect("fixture parses")
 }
 
+fn entry_count() -> usize {
+    fixture()["models"].as_array().expect("models array").len()
+}
+
 #[test]
 fn parses_the_real_payload_with_zero_failures() {
     let parsed =
         parse_model_catalog(&fixture(), InvalidEntries::Reject).expect("real payload parses");
-    let providers: BTreeSet<&str> = parsed.models.iter().map(|m| m.provider.as_str()).collect();
-    assert_eq!(parsed.models.len(), 202, "the full bundled catalog");
-    assert_eq!(providers.len(), 22, "22 providers");
+    assert_eq!(
+        parsed.models.len(),
+        entry_count(),
+        "the full bundled catalog"
+    );
     // No entry ever carries headers from catalog data.
     assert!(parsed.models.iter().all(|model| model.headers.is_none()));
 }
@@ -34,7 +39,7 @@ fn every_real_entry_survives_transport_pinning() {
         .expect("pinned");
     assert_eq!(
         pinned.len(),
-        202,
+        entry_count(),
         "real catalog data selects only compiled transports"
     );
     let headers = pinned
@@ -90,5 +95,9 @@ fn the_bundle_carries_no_compiled_model() {
 #[test]
 fn skip_invalid_keeps_the_real_payload_whole() {
     let parsed = parse_model_catalog(&fixture(), InvalidEntries::SkipInvalid).expect("skip mode");
-    assert_eq!(parsed.models.len(), 202, "no real entry is skipped");
+    assert_eq!(
+        parsed.models.len(),
+        entry_count(),
+        "no real entry is skipped"
+    );
 }

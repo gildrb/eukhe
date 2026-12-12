@@ -184,6 +184,25 @@ class Catalog(unittest.TestCase):
         self.assertEqual(catalog["schemaVersion"], 1)
         self.assertEqual(self.ids(catalog), ["fixed", "kept"])
 
+    def test_new_astra_reaches_both_logins_without_exposing_api_variants(self):
+        routes = models_dev.load_overrides()["providers"]
+        providers = {key: routes[key] for key in ("openai", "openai-codex")}
+        snapshot = {"openai": {"models": {
+            "gpt-9.4-astra": reasoning(effort("low", "high", "max")),
+            "gpt-9.4-astra-healthcare": row(),
+        }}}
+        catalog = models_dev.generate_catalog(snapshot, {"providers": providers}, set())
+        self.assertEqual([(m["api"], m["id"]) for m in catalog["models"]], [
+            ("openai-responses", "gpt-9.4-astra"),
+            ("openai-responses", "gpt-9.4-astra-healthcare"),
+            ("openai-codex-responses", "gpt-9.4-astra"),
+        ])
+        for model in catalog["models"]:
+            if model["id"] == "gpt-9.4-astra":
+                self.assertEqual(model["thinkingLevelMap"], {
+                    "minimal": None, "medium": None, "off": None, "max": "max",
+                })
+
     def test_overrides_replace_delete_or_drop(self):
         catalog = models_dev.generate_catalog(self.snapshot, self.overrides({
             "prov/fixed": {"maxTokens": 1000, "thinkingLevelMap": None},
@@ -241,8 +260,11 @@ class Snapshot(unittest.TestCase):
 
     def test_the_committed_snapshot_matches_its_pin(self):
         pin = json.loads(models_dev.PIN.read_text())
-        self.assertEqual(pin["repository"], "anomalyco/models.dev")
-        self.assertRegex(pin["commit"], r"^[0-9a-f]{40}$")
+        if "url" in pin:
+            self.assertEqual(pin["url"], models_dev.PUBLISHED)
+        else:
+            self.assertEqual(pin["repository"], "anomalyco/models.dev")
+            self.assertRegex(pin["commit"], r"^[0-9a-f]{40}$")
         snapshot = models_dev.load_snapshot()
         keys = {spec["modelsDev"] for spec in models_dev.load_overrides()["providers"].values()}
         self.assertEqual(set(snapshot), keys)

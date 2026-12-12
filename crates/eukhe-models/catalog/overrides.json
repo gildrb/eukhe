@@ -92,6 +92,11 @@
       "modelsDev": "openai",
       "routes": [{ "api": "openai-responses", "baseUrl": "https://api.openai.com/v1" }]
     },
+    "openai-codex": {
+      "modelsDev": "openai",
+      "include": "^gpt-[0-9]+(\\.[0-9]+)?-(astra|sol|terra|codex)$",
+      "routes": [{ "api": "openai-codex-responses", "baseUrl": "https://chatgpt.com/backend-api" }]
+    },
     "opencode": {
       "modelsDev": "opencode",
       "routes": [

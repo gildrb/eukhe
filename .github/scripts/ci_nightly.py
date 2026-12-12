@@ -87,6 +87,23 @@ def status() -> int:
     return 0
 
 
+def refresh_catalog(worktree: str) -> bool:
+    """Create a release candidate only when the shipped catalog changes."""
+    for args in (["release/models_dev.py", "refresh", "--published"],
+                 ["generate-catalog-fixture.py"]):
+        subprocess.run([sys.executable, f".github/scripts/{args[0]}", *args[1:]],
+                       cwd=worktree, check=True)
+    fixture = "crates/eukhe-models/tests/fixtures/catalog.v1.json"
+    if not git("-C", worktree, "diff", "--name-only", "--", fixture):
+        return False
+    subprocess.run([sys.executable, ".github/scripts/release/bundle_catalog.py", "generate"],
+                   cwd=worktree, check=True)
+    git("-C", worktree, "commit", "-m", "models: refresh bundled catalog", "--",
+        "crates/eukhe-models/catalog/models-dev.json",
+        "crates/eukhe-models/catalog/models-dev.pin.json", fixture)
+    return True
+
+
 def run() -> int:
     if shutil.which("gh") is None:
         print("gh not installed: the release cannot start", file=sys.stderr)
@@ -104,8 +121,23 @@ def run() -> int:
         return 1
     git("fetch", "--quiet", "--tags", "origin")
     sha = git("rev-parse", "origin/main")
-    if git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
-        sha = git("rev-parse", f"{sha}^")
+    if os.path.exists(f"{worktree}/.git"):
+        git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
+        git("-C", worktree, "clean", "--quiet", "-fdx", "-e", "/target/", "-e", "node_modules/")
+    else:
+        git("worktree", "prune")
+        git("worktree", "add", "--quiet", "--detach", "--force", worktree, sha)
+    try:
+        refreshed = refresh_catalog(worktree)
+    except subprocess.CalledProcessError as error:
+        tee([f"{datetime.now(timezone.utc).isoformat()} catalog refresh failed: {error}; keeping pin"])
+        refreshed = False
+    if refreshed:
+        sha = git("-C", worktree, "rev-parse", "HEAD")
+    else:
+        if git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
+            sha = git("rev-parse", f"{sha}^")
+        git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     released = git("tag", "--points-at", sha, "--list", "eukhe-v*")
     if released:
@@ -117,12 +149,6 @@ def run() -> int:
         stderr=subprocess.DEVNULL,
         text=True,
     ).stdout.rstrip("\n")
-    if os.path.exists(f"{worktree}/.git"):
-        git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
-        git("-C", worktree, "clean", "--quiet", "-fdx", "-e", "/target/", "-e", "node_modules/")
-    else:
-        git("worktree", "prune")
-        git("worktree", "add", "--quiet", "--detach", "--force", worktree, sha)
     # Every night builds from an empty build dir: cargo never deletes stale
     # build files, and one day of gate runs grew this dir to 410 GB.
     subprocess.run(["cargo", "clean", "--quiet"], cwd=worktree, stdin=subprocess.DEVNULL, check=True)
@@ -141,6 +167,9 @@ def run() -> int:
         failed = [re.sub(r"^ *", "  ", line, count=1) for line in matching(FAILED)]
         tee([f"{stamp} {sha[:12]} FAILED after {minutes} min: no release (full output: {LAST})", *sorted_unique(failed)])
         return 1
+    if refreshed:
+        for remote in ("origin", "github"):
+            git("-C", worktree, "push", remote, f"{sha}:refs/heads/main")
     # The release runs on GitHub (remote `github`); `origin` is the Forgejo
     # workspace. gh prefers an `upstream` remote over the others, so name the
     # GitHub repo explicitly.

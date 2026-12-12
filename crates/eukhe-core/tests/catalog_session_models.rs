@@ -17,34 +17,14 @@ use eukhe_core::durable::{
 use eukhe_core::models::{resolve_cli_model, ModelRegistry};
 use eukhe_core::settings::{Settings, SettingsManager};
 
-/// A model of each kind the compiled catalog lacks: the provider's own
-/// routes (Cloudflare's Claude route and its compat route for `vendor/model`
-/// ids, xAI Responses), ids with slashes and colons (Fireworks,
-/// `OpenRouter`, Bedrock), an id that extends a compiled model's id
-/// (`OpenRouter`'s `anthropic/claude-fable-5.2` beside the compiled
-/// `anthropic/claude-fable-5`), and a provider only the bundled catalog has
-/// (`azure-openai-responses`).
-const SNAPSHOT_ONLY: [(&str, &str); 9] = [
-    ("cloudflare-ai-gateway", "claude-haiku-5-5"),
-    ("cloudflare-ai-gateway", "alibaba/qwen3-max"),
-    ("xai", "grok-4.20-0309-reasoning"),
-    ("fireworks", "accounts/fireworks/models/kimi-k3p1-pro"),
-    ("openrouter", "baidu/ernie-5.5-flash-preview:free"),
-    ("openrouter", "anthropic/claude-fable-5.2"),
-    ("amazon-bedrock", "us.moonshotai.kimi-k3.1"),
-    ("opencode-go", "kimi-k3.1-pro"),
-    ("azure-openai-responses", "gpt-5"),
-];
+const SNAPSHOT: &str = include_str!("../../eukhe-models/tests/fixtures/catalog.v1.json");
 
 /// Every model `eukhe model list` lists in `agent` with a stored key for
 /// every provider, with the pinned catalog snapshot (the eukhe-models
 /// parity fixture) as the install's bundled catalog in `package`.
 fn listed_models(package: &std::path::Path, agent: &std::path::Path) -> Vec<(String, String)> {
-    std::fs::write(
-        package.join("models.bundled.json"),
-        include_str!("../../eukhe-models/tests/fixtures/catalog.v1.json"),
-    )
-    .expect("write the bundled catalog");
+    std::fs::write(package.join("models.bundled.json"), SNAPSHOT)
+        .expect("write the bundled catalog");
     std::env::set_var("EUKHE_PACKAGE_DIR", package);
     let all = ModelRegistry::create(AuthStorage::create(agent), agent.join("models.json"));
     let keys: serde_json::Map<String, serde_json::Value> = all
@@ -71,7 +51,19 @@ async fn every_listed_model_resolves_in_a_session() {
     let package = tempfile::tempdir().expect("package dir");
     let agent = tempfile::tempdir().expect("agent dir");
     let listed = listed_models(package.path(), agent.path());
-    for (provider, id) in SNAPSHOT_ONLY {
+    let snapshot: serde_json::Value = serde_json::from_str(SNAPSHOT).expect("catalog fixture");
+    let bundled: Vec<_> = snapshot["models"]
+        .as_array()
+        .expect("models array")
+        .iter()
+        .map(|model| {
+            (
+                model["provider"].as_str().expect("provider"),
+                model["id"].as_str().expect("id"),
+            )
+        })
+        .collect();
+    for &(provider, id) in &bundled {
         assert!(
             listed.iter().any(|(p, i)| p == provider && i == id),
             "model list lists {provider}/{id}"
@@ -134,9 +126,9 @@ async fn every_listed_model_resolves_in_a_session() {
         unresolved.join("\n")
     );
 
-    // The session's model resolution end to end, for each kind.
+    // Exercise the session boundary for every bundled id.
     let settings = SettingsManager::in_memory(&Settings::default());
-    for (provider, id) in SNAPSHOT_ONLY {
+    for (provider, id) in bundled {
         let request = ModelRequest {
             provider: Some(provider.to_owned()),
             pattern: id.to_owned(),
