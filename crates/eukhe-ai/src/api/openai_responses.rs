@@ -624,6 +624,14 @@ pub(crate) fn fail_stream(
     stream.end(Some(output));
 }
 
+pub(super) struct ResponsesRequest {
+    pub(super) client: OpenAiClient,
+    pub(super) params: JsonValue,
+    pub(super) grammar: GrammarToolInputProperties,
+    pub(super) service_tier: Option<String>,
+    pub(super) missing_stop: &'static str,
+}
+
 async fn run(
     model: &Model,
     context: &TranscriptContext,
@@ -652,7 +660,33 @@ async fn run(
         compat.supports_openai_grammar_tools,
     )?;
     let client = create_client(model, context, api_key, options, cache_session_id);
-    let mut params = build_params(model, context, options, &api, &compat, &grammar)?;
+    let prepared = ResponsesRequest {
+        client,
+        params: build_params(model, context, options, &api, &compat, &grammar)?,
+        grammar,
+        service_tier: effective_service_tier(model, options, &api)
+            .and_then(|tier| tier.as_str().map(str::to_owned)),
+        missing_stop: "OpenAI Responses stream ended without a stop reason",
+    };
+    send_responses(prepared, model, options, output, stream, request_id).await
+}
+
+pub(super) async fn send_responses(
+    prepared: ResponsesRequest,
+    model: &Model,
+    options: &ProviderStreamOptions,
+    output: &mut AssistantMessage,
+    stream: &AssistantMessageEventStream,
+    request_id: &mut Option<String>,
+) -> Result<crate::types::DoneReason, Thrown> {
+    let ResponsesRequest {
+        client,
+        mut params,
+        grammar,
+        service_tier,
+        missing_stop,
+    } = prepared;
+    let request = &options.stream.request;
     if let Some(on_payload) = &request.on_payload {
         if let Some(next) = on_payload(params.clone(), model).await? {
             params = next;
@@ -691,8 +725,7 @@ async fn run(
 
     let stream_options = OpenAIResponsesStreamOptions {
         on_provider_stream_event: options.stream.on_provider_stream_event.clone(),
-        service_tier: effective_service_tier(model, options, &api)
-            .and_then(|tier| tier.as_str().map(str::to_owned)),
+        service_tier,
         grammar_tool_input_properties: Some(grammar),
         resolve_service_tier: None,
     };
@@ -702,11 +735,7 @@ async fn run(
         .signal
         .as_ref()
         .is_some_and(eukhe_chord::context::AbortSignal::aborted);
-    finish_checks(
-        output,
-        aborted,
-        "OpenAI Responses stream ended without a stop reason",
-    )
+    finish_checks(output, aborted, missing_stop)
 }
 
 /// TS `stream`: the `openai-responses` stream function.
@@ -794,8 +823,20 @@ pub fn stream_simple(
         // TS throws synchronously; the stream contract encodes it.
         return lazy_stream(model, async move { Err(error) });
     }
-    let api_key = options.stream.request.api_key.clone();
-    let base = build_base_options(model, context, Some(&options), api_key.as_deref());
+    stream(model, context, simple_options(model, context, &options))
+}
+
+pub(super) fn simple_options(
+    model: &Model,
+    context: &TranscriptContext,
+    options: &SimpleStreamOptions,
+) -> ProviderStreamOptions {
+    let base = build_base_options(
+        model,
+        context,
+        Some(options),
+        options.stream.request.api_key.as_deref(),
+    );
     let mut extra = JsonObject::new();
     if let Some(tool_choice) = &options.tool_choice {
         extra.insert("toolChoice".to_owned(), responses_tool_choice(tool_choice));
@@ -809,14 +850,10 @@ pub fn stream_simple(
     if options.disable_reasoning {
         extra.insert("disableReasoning".to_owned(), json!(true));
     }
-    stream(
-        model,
-        context,
-        ProviderStreamOptions {
-            stream: base,
-            extra,
-        },
-    )
+    ProviderStreamOptions {
+        stream: base,
+        extra,
+    }
 }
 
 /// The `openai-responses` module: TS exports `stream` and `streamSimple`.

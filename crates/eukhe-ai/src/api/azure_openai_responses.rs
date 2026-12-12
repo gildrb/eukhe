@@ -16,32 +16,28 @@ use super::azure_openai_config::{
 use super::constrained_sampling::create_grammar_tool_input_properties;
 use super::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use super::openai_responses::{
-    fail_stream, finish_checks, insert_reasoning, insert_reasoning_off, reasoning_effort_of,
-    OpenAIResponsesOptions, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS,
+    fail_stream, insert_reasoning, insert_reasoning_off, reasoning_effort_of, send_responses,
+    simple_options, OpenAIResponsesOptions, ResponsesRequest, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS,
 };
 use super::openai_responses_shared::{
     apply_reasoning_context, convert_responses_messages, convert_responses_tools,
-    process_responses_stream, responses_tool_choice, ConvertResponsesMessagesOptions,
-    ConvertResponsesToolsOptions, GrammarToolInputProperties, OpenAIResponsesStreamOptions,
+    ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions, GrammarToolInputProperties,
 };
-use super::openai_sdk::{OpenAiClient, OpenAiClientConfig, OpenAiClientKind, OpenAiRequestOptions};
+use super::openai_sdk::{OpenAiClient, OpenAiClientConfig, OpenAiClientKind};
 use super::simple_options::{
-    build_base_options, clamps_output_to_model_max, openai_output_cap, resolve_sampling_params,
+    clamps_output_to_model_max, openai_output_cap, resolve_sampling_params,
 };
 use super::ProviderStreams;
 use crate::api::lazy::lazy_stream;
-use crate::models::clamp_thinking_level;
 use crate::types::{
     AssistantMessage, AssistantMessageEvent, DoneReason, JsonObject, JsonValue, Model,
-    ModelThinkingLevel, OpenAIResponsesCompat, ProviderHeaders, ProviderResponse,
-    ProviderStreamOptions, SimpleStreamOptions, TranscriptContext,
+    ModelThinkingLevel, OpenAIResponsesCompat, ProviderHeaders, ProviderStreamOptions,
+    SimpleStreamOptions, TranscriptContext,
 };
 use crate::utils::diagnostics::{thrown, ErrorObject, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::headers::headers_to_record;
 use crate::utils::pi_user_agent::get_pi_user_agent;
-use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::transcript::{get_declared_tools, resolve_transcript, resolve_transcript_tools};
 
 fn format_azure_openai_error(error: &Thrown) -> String {
@@ -224,60 +220,14 @@ async fn run(
         Some(&get_declared_tools(context.messages())),
         compat_flag(model, |compat| compat.supports_openai_grammar_tools).unwrap_or(false),
     )?;
-    let mut params = build_params(model, context, options, &api, deployment_name, &grammar)?;
-    if let Some(on_payload) = &request.on_payload {
-        if let Some(next) = on_payload(params.clone(), model).await? {
-            params = next;
-        }
-    }
-    let request_options = OpenAiRequestOptions {
-        signal: request.signal.clone(),
-        timeout_ms: request.timeout_ms,
-    };
-    let response = retry_provider_request(
-        || client.post_stream("/responses", &params, &request_options),
-        &ProviderRetryOptions {
-            max_retries: request.max_retries,
-            max_retry_delay_ms: request.max_retry_delay_ms,
-            signal: request.signal.clone(),
-            no_retry_statuses: Vec::new(),
-        },
-    )
-    .await?;
-    *request_id = response
-        .headers
-        .get("x-request-id")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    if let Some(on_response) = &request.on_response {
-        on_response(
-            ProviderResponse {
-                status: response.status,
-                headers: headers_to_record(&response.headers),
-            },
-            model,
-        )
-        .await?;
-    }
-    stream.push_partial(output, |partial| AssistantMessageEvent::Start { partial });
-
-    let stream_options = OpenAIResponsesStreamOptions {
-        on_provider_stream_event: options.stream.on_provider_stream_event.clone(),
+    let prepared = ResponsesRequest {
+        client,
+        params: build_params(model, context, options, &api, deployment_name, &grammar)?,
+        grammar,
         service_tier: None,
-        grammar_tool_input_properties: Some(grammar),
-        resolve_service_tier: None,
+        missing_stop: "Azure OpenAI Responses stream ended without a stop reason",
     };
-    process_responses_stream(response.events, output, stream, model, &stream_options).await?;
-
-    let aborted = request
-        .signal
-        .as_ref()
-        .is_some_and(eukhe_chord::context::AbortSignal::aborted);
-    finish_checks(
-        output,
-        aborted,
-        "Azure OpenAI Responses stream ended without a stop reason",
-    )
+    send_responses(prepared, model, options, output, stream, request_id).await
 }
 
 /// TS `stream`: the `azure-openai-responses` stream function.
@@ -350,40 +300,19 @@ pub fn stream_simple(
     context: &TranscriptContext,
     options: SimpleStreamOptions,
 ) -> AssistantMessageEventStream {
-    let Some(api_key) = options
+    if options
         .stream
         .request
         .api_key
-        .clone()
-        .filter(|key| !key.is_empty())
-    else {
+        .as_deref()
+        .is_none_or(str::is_empty)
+    {
         // TS throws synchronously; the stream contract encodes it.
         let error =
             ErrorObject::new(format!("No API key for provider: {}", model.provider)).thrown();
         return lazy_stream(model, async move { Err(error) });
-    };
-    let base = build_base_options(model, context, Some(&options), Some(&api_key));
-    let mut extra = JsonObject::new();
-    if let Some(tool_choice) = &options.tool_choice {
-        extra.insert("toolChoice".to_owned(), responses_tool_choice(tool_choice));
     }
-    if let Some(reasoning) = options.reasoning {
-        let clamped = clamp_thinking_level(model, ModelThinkingLevel::from(reasoning));
-        if clamped != ModelThinkingLevel::Off {
-            extra.insert("reasoningEffort".to_owned(), json!(clamped.as_str()));
-        }
-    }
-    if options.disable_reasoning {
-        extra.insert("disableReasoning".to_owned(), json!(true));
-    }
-    stream(
-        model,
-        context,
-        ProviderStreamOptions {
-            stream: base,
-            extra,
-        },
-    )
+    stream(model, context, simple_options(model, context, &options))
 }
 
 /// The `azure-openai-responses` module: TS exports `stream` and `streamSimple`.
