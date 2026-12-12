@@ -192,16 +192,7 @@ pub fn ids(eds: &[Ed]) -> Vec<Option<String>> {
     writer.tag(IDS);
     put_eds(&mut writer, eds);
     Entry::RefinePlan.evaluate(&mut writer, |reader| {
-        let n = reader.count()?;
-        let mut ids = Vec::with_capacity(n);
-        for _ in 0..n {
-            ids.push(if reader.maybe()? {
-                Some(reader.str()?.to_string())
-            } else {
-                None
-            });
-        }
-        Ok(ids)
+        reader.list(crate::wire::read_optional_string)
     })
 }
 

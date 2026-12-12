@@ -129,11 +129,7 @@ impl Compaction {
             // `tag_of` answers a tag below 3: this is 2.
             _ => Over::Blocking,
         };
-        let cut = if reader.maybe()? {
-            Some(reader.nat()?)
-        } else {
-            None
-        };
+        let cut = reader.optional(Reader::nat)?;
         reader.end()?;
         Ok(Plan { over, cut })
     }

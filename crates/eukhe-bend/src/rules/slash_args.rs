@@ -141,20 +141,13 @@ fn options(reader: &mut Reader<'_>) -> Result<AutonomousOptions, WireError> {
     let max_turns = limit(reader)?;
     let max_tokens = limit(reader)?;
     let timeout_ms = limit(reader)?;
-    let gates = if reader.maybe()? {
-        let commands = if reader.maybe()? {
-            Some(strings(reader)?)
-        } else {
-            None
-        };
-        Some(GateOptions {
-            commands,
+    let gates = reader.optional(|reader| {
+        Ok(GateOptions {
+            commands: reader.optional(strings)?,
             max_retries: maybe_digits(reader)?,
             timeout_ms: maybe_digits(reader)?,
         })
-    } else {
-        None
-    };
+    })?;
     Ok(AutonomousOptions {
         max_continuations,
         max_turns,
@@ -177,11 +170,7 @@ fn limit(reader: &mut Reader<'_>) -> Result<Option<Limit>, WireError> {
 }
 
 fn maybe_digits(reader: &mut Reader<'_>) -> Result<Option<u64>, WireError> {
-    if reader.maybe()? {
-        Ok(Some(digits(reader.str()?)?))
-    } else {
-        Ok(None)
-    }
+    reader.optional(|reader| digits(reader.str()?))
 }
 
 fn strings(reader: &mut Reader<'_>) -> Result<Vec<String>, WireError> {

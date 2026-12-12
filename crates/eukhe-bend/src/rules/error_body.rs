@@ -69,13 +69,7 @@ pub fn body(body: Probe<'_>, error: Probe<'_>, response: Probe<'_>) -> Option<St
     put_probe(&mut request, body);
     put_probe(&mut request, error);
     put_probe(&mut request, response);
-    Entry::ErrorBody.evaluate(&mut request, |reader| {
-        Ok(if reader.maybe()? {
-            Some(reader.str()?.to_owned())
-        } else {
-            None
-        })
-    })
+    Entry::ErrorBody.evaluate(&mut request, crate::wire::read_optional_string)
 }
 
 /// The display string of a provider error.
@@ -87,7 +81,7 @@ pub fn show(parts: &Shown<'_>) -> String {
     put_text(&mut request, parts.body);
     put_text(&mut request, parts.prefix);
     request.str(wire_text(parts.message));
-    Entry::ErrorBody.evaluate(&mut request, |reader| Ok(reader.str()?.to_owned()))
+    Entry::ErrorBody.evaluate(&mut request, crate::wire::read_string)
 }
 
 /// `text` cut to `cap` UTF-16 code units, with a marker that counts the
@@ -99,7 +93,7 @@ pub fn truncate(text: &str, cap: usize) -> String {
         .tag(2)
         .str(wire_text(text))
         .nat(u64::try_from(cap).map_or(NAT_MAX, |cap| cap.min(NAT_MAX)));
-    Entry::ErrorBody.evaluate(&mut request, |reader| Ok(reader.str()?.to_owned()))
+    Entry::ErrorBody.evaluate(&mut request, crate::wire::read_string)
 }
 
 #[cfg(test)]

@@ -163,10 +163,6 @@ fn read_val(r: &mut Reader<'_>) -> Result<Val, WireError> {
     })
 }
 
-fn read_mval(r: &mut Reader<'_>) -> Result<Option<Val>, WireError> {
-    Ok(if r.maybe()? { Some(read_val(r)?) } else { None })
-}
-
 fn read_bind(r: &mut Reader<'_>) -> Result<Bind, WireError> {
     let id = r.nat()?;
     Ok(Bind {
@@ -211,11 +207,11 @@ pub fn values(table: &[Decl], cfg: &[Bind], chain: &[Agent<'_>]) -> Vec<Resolved
         let count = r.count()?;
         (0..count)
             .map(|_| {
-                let value = read_mval(r)?.ok_or(WireError::Malformed {
+                let value = r.optional(read_val)?.ok_or(WireError::Malformed {
                     at: 0,
                     expected: "the value of a declared cvar",
                 })?;
-                let layered = read_mval(r)?.is_some();
+                let layered = r.optional(read_val)?.is_some();
                 Ok(Resolved { value, layered })
             })
             .collect()

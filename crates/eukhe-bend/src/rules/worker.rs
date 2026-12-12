@@ -197,7 +197,7 @@ fn read_state(r: &mut Reader<'_>) -> Result<PauseState, WireError> {
     } else {
         PauseMode::Paused
     };
-    let parked = if r.maybe()? { Some(r.nat()?) } else { None };
+    let parked = r.optional(Reader::nat)?;
     let kept = read_nats(r)?;
     let inflight = r.nat()?;
     Ok(PauseState {

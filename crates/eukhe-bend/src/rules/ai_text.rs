@@ -4,8 +4,10 @@
 //! boundaries and lines of a server-sent event stream. Each is an explicit
 //! rule stated in plain words in the laws.
 
-use crate::wire::{chunks, wire_text, Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{
+    chunks, read_bool, read_optional_string, read_string, wire_text, Reader, Writer,
+};
+use crate::Entry;
 
 /// The digits of a Gemini id's major version: the run of ASCII digits
 /// after a leading `gemini-` or `gemini-live-`.
@@ -13,7 +15,7 @@ use crate::{call, expect_core, Entry, Error};
 pub fn gemini_major(id: &str) -> Option<String> {
     let mut request = Writer::new();
     request.tag(0).str(wire_text(id));
-    expect_core(Entry::AiText, maybe_str(&mut request))
+    Entry::AiText.evaluate(&mut request, read_optional_string)
 }
 
 /// Whether one `/`-separated part of `text` is an API version: `v`, one or
@@ -22,7 +24,7 @@ pub fn gemini_major(id: &str) -> Option<String> {
 pub fn api_version(text: &str) -> bool {
     let mut request = Writer::new();
     request.tag(1).str(wire_text(text));
-    expect_core(Entry::AiText, bool_answer(&mut request))
+    Entry::AiText.evaluate(&mut request, read_bool)
 }
 
 /// A base64 data URL (`data:<mime>;base64,<data>`, a mime without `;`, data
@@ -35,7 +37,7 @@ pub fn data_url(text: &str) -> Option<(&str, &str)> {
     for chunk in chunks {
         request.str(chunk);
     }
-    let mime_chars = expect_core(Entry::AiText, maybe_nat(&mut request))?;
+    let mime_chars = Entry::AiText.evaluate(&mut request, |reader| reader.optional(Reader::nat))?;
     let body = text.strip_prefix("data:")?;
     let mime_end = char_offset(body, mime_chars)?;
     let data = body[mime_end..].strip_prefix(";base64,")?;
@@ -48,7 +50,9 @@ pub fn data_url(text: &str) -> Option<(&str, &str)> {
 pub fn event_boundary(buffer: &str) -> Option<std::ops::Range<usize>> {
     let mut request = Writer::new();
     request.tag(3).str(wire_text(buffer));
-    let (start, len) = expect_core(Entry::AiText, maybe_span(&mut request))?;
+    let (start, len) = Entry::AiText.evaluate(&mut request, |reader| {
+        reader.optional(|span| Ok((span.nat()?, span.nat()?)))
+    })?;
     let begin = char_offset(buffer, start)?;
     let end = begin + char_offset(&buffer[begin..], len)?;
     Some(begin..end)
@@ -59,7 +63,7 @@ pub fn event_boundary(buffer: &str) -> Option<std::ops::Range<usize>> {
 pub fn lines(raw: &str) -> Vec<String> {
     let mut request = Writer::new();
     request.tag(4).str(wire_text(raw));
-    expect_core(Entry::AiText, strs_answer(&mut request))
+    Entry::AiText.evaluate(&mut request, |reader| reader.list(read_string))
 }
 
 /// The byte offset of char `n` of `text` (its length at `n` = the char
@@ -70,65 +74,6 @@ fn char_offset(text: &str, n: u64) -> Option<usize> {
         .map(|(at, _)| at)
         .chain(std::iter::once(text.len()))
         .nth(n)
-}
-
-fn reply(request: &mut Writer) -> Result<String, Error> {
-    Ok(call(Entry::AiText, &request.finish()?)?)
-}
-
-fn maybe_str(request: &mut Writer) -> Result<Option<String>, Error> {
-    let reply = reply(request)?;
-    let mut reader = Reader::reply(&reply)?;
-    let found = if reader.maybe()? {
-        Some(reader.str()?.to_owned())
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(found)
-}
-
-fn bool_answer(request: &mut Writer) -> Result<bool, Error> {
-    let reply = reply(request)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = reader.bool()?;
-    reader.end()?;
-    Ok(verdict)
-}
-
-fn maybe_nat(request: &mut Writer) -> Result<Option<u64>, Error> {
-    let reply = reply(request)?;
-    let mut reader = Reader::reply(&reply)?;
-    let found = if reader.maybe()? {
-        Some(reader.nat()?)
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(found)
-}
-
-fn maybe_span(request: &mut Writer) -> Result<Option<(u64, u64)>, Error> {
-    let reply = reply(request)?;
-    let mut reader = Reader::reply(&reply)?;
-    let found = if reader.maybe()? {
-        Some((reader.nat()?, reader.nat()?))
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(found)
-}
-
-fn strs_answer(request: &mut Writer) -> Result<Vec<String>, Error> {
-    let reply = reply(request)?;
-    let mut reader = Reader::reply(&reply)?;
-    let n = reader.count()?;
-    let texts = (0..n)
-        .map(|_| reader.str().map(str::to_owned))
-        .collect::<Result<Vec<_>, _>>()?;
-    reader.end()?;
-    Ok(texts)
 }
 
 #[cfg(test)]

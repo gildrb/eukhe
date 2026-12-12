@@ -378,7 +378,7 @@ fn get_config(r: &mut Reader<'_>) -> Result<Config, WireError> {
     let secondary = get_strs(r)?;
     let scope = get_strs(r)?;
     let off_limits = get_strs(r)?;
-    let max_iterations = if r.maybe()? { Some(r.u32()?) } else { None };
+    let max_iterations = r.optional(Reader::u32)?;
     Ok(Config {
         name,
         goal,
@@ -432,25 +432,13 @@ fn get_metric(r: &mut Reader<'_>) -> Result<Metric, WireError> {
     })
 }
 
-fn get_maybe_metric(r: &mut Reader<'_>) -> Result<Option<Metric>, WireError> {
-    if r.maybe()? {
-        Ok(Some(get_metric(r)?))
-    } else {
-        Ok(None)
-    }
-}
-
 fn get_row(r: &mut Reader<'_>) -> Result<RunRow, WireError> {
     let id = r.u32()?;
     let segment = r.u32()?;
-    let status = if r.maybe()? {
-        Some(get_status(r)?)
-    } else {
-        None
-    };
+    let status = r.optional(get_status)?;
     let abandoned = r.bool()?;
     let finished = r.bool()?;
-    let metric = get_maybe_metric(r)?;
+    let metric = r.optional(get_metric)?;
     let n = r.count()?;
     let metrics = (0..n)
         .map(|_| Ok((r.str()?.to_string(), get_metric(r)?)))
@@ -474,11 +462,7 @@ fn get_row(r: &mut Reader<'_>) -> Result<RunRow, WireError> {
 
 fn read_snapshot(reply: &str) -> Result<Snapshot, WireError> {
     let mut r = Reader::reply(reply)?;
-    let config = if r.maybe()? {
-        Some(get_config(&mut r)?)
-    } else {
-        None
-    };
+    let config = r.optional(get_config)?;
     let segment = r.u32()?;
     let mode = if r.tag_of(2, "a mode")? == 0 {
         Mode::On
@@ -489,11 +473,11 @@ fn read_snapshot(reply: &str) -> Result<Snapshot, WireError> {
     let runs = (0..n)
         .map(|_| get_row(&mut r))
         .collect::<Result<Vec<_>, WireError>>()?;
-    let pending = if r.maybe()? { Some(r.u32()?) } else { None };
-    let baseline = get_maybe_metric(&mut r)?;
-    let best = get_maybe_metric(&mut r)?;
+    let pending = r.optional(Reader::u32)?;
+    let baseline = r.optional(get_metric)?;
+    let best = r.optional(get_metric)?;
     let logged_in_segment = r.u32()?;
-    let confidence_tenths = if r.maybe()? { Some(r.u32()?) } else { None };
+    let confidence_tenths = r.optional(Reader::u32)?;
     r.end()?;
     Ok(Snapshot {
         config,

@@ -257,11 +257,7 @@ fn read_values(reply: &str, expected: usize) -> Result<Vec<Option<String>>, Erro
     }
     let mut values = Vec::with_capacity(count);
     for _ in 0..count {
-        values.push(if reader.maybe()? {
-            Some(reader.str()?.to_owned())
-        } else {
-            None
-        });
+        values.push(crate::wire::read_optional_string(&mut reader)?);
     }
     reader.end()?;
     Ok(values)

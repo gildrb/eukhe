@@ -329,13 +329,7 @@ pub fn free(crown: &Crown, at: &[Dir]) -> Option<Lim> {
     request.tag(3);
     put_crown(&mut request, crown);
     put_path(&mut request, at);
-    Entry::AgentTree.evaluate(&mut request, |reader| {
-        if reader.maybe()? {
-            get_lim(reader).map(Some)
-        } else {
-            Ok(None)
-        }
-    })
+    Entry::AgentTree.evaluate(&mut request, |reader| reader.optional(get_lim))
 }
 
 // Encoders: numbers past the wire's largest Nat saturate (a limit, a
@@ -559,16 +553,7 @@ fn get_scope(r: &mut Reader<'_>) -> Result<Scope, WireError> {
 }
 
 fn get_patch(r: &mut Reader<'_>) -> Result<Patch, WireError> {
-    let n = r.count()?;
-    (0..n)
-        .map(|_| {
-            if r.maybe()? {
-                r.nat().map(Some)
-            } else {
-                Ok(None)
-            }
-        })
-        .collect()
+    r.list(|r| r.optional(Reader::nat))
 }
 
 fn get_info(r: &mut Reader<'_>) -> Result<Info, WireError> {

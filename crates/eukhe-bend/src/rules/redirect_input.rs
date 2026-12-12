@@ -40,7 +40,7 @@ const NOTICE: u32 = 4;
 /// anywhere, then wrapping quotes, backticks or angle brackets trimmed.
 #[must_use]
 pub fn clean(text: &str) -> String {
-    Entry::RedirectInput.evaluate(Writer::new().tag(CLEAN).str(text), read_text)
+    Entry::RedirectInput.evaluate(Writer::new().tag(CLEAN).str(text), crate::wire::read_string)
 }
 
 /// The code and state of a pasted callback address, query string,
@@ -88,25 +88,24 @@ pub fn text(fail: &Fail) -> String {
             writer.optional(description.as_deref(), Writer::str)
         }
     };
-    Entry::RedirectInput.evaluate(&mut writer, read_text)
+    Entry::RedirectInput.evaluate(&mut writer, crate::wire::read_string)
 }
 
 /// The notice of a failed token exchange: the reason, then the two ways
 /// forward.
 #[must_use]
 pub fn notice(error: &str) -> String {
-    Entry::RedirectInput.evaluate(Writer::new().tag(NOTICE).str(error), read_text)
-}
-
-fn read_text(reader: &mut Reader<'_>) -> Result<String, WireError> {
-    Ok(reader.str()?.to_string())
+    Entry::RedirectInput.evaluate(
+        Writer::new().tag(NOTICE).str(error),
+        crate::wire::read_string,
+    )
 }
 
 fn read_answer(reader: &mut Reader<'_>) -> Result<Result<Pasted, Fail>, WireError> {
     Ok(if reader.tag_of(2, "a paste answer")? == 0 {
         Ok(Pasted {
             code: reader.str()?.to_string(),
-            state: maybe_str(reader)?,
+            state: crate::wire::read_optional_string(reader)?,
         })
     } else {
         Err(match reader.tag_of(3, "a paste failure")? {
@@ -115,17 +114,9 @@ fn read_answer(reader: &mut Reader<'_>) -> Result<Result<Pasted, Fail>, WireErro
             // `tag_of` answers a tag below 3: this is 2.
             _ => Fail::Provider {
                 error: reader.str()?.to_string(),
-                description: maybe_str(reader)?,
+                description: crate::wire::read_optional_string(reader)?,
             },
         })
-    })
-}
-
-fn maybe_str(reader: &mut Reader<'_>) -> Result<Option<String>, WireError> {
-    Ok(if reader.maybe()? {
-        Some(reader.str()?.to_string())
-    } else {
-        None
     })
 }
 

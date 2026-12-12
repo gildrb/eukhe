@@ -110,11 +110,7 @@ fn next_of(reply: &str) -> Result<Next, Error> {
     } else {
         let left = reader.nat()?;
         let made = reader.nat()?;
-        let best = if reader.maybe()? {
-            Some(reader.nat()?)
-        } else {
-            None
-        };
+        let best = reader.optional(Reader::nat)?;
         Next::Asks(Line { left, made, best })
     };
     reader.end()?;

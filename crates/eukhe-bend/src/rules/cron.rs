@@ -246,14 +246,6 @@ fn get_status(reader: &mut Reader<'_>) -> Result<Status, WireError> {
     })
 }
 
-fn get_time(reader: &mut Reader<'_>) -> Result<Option<u64>, WireError> {
-    Ok(if reader.maybe()? {
-        Some(reader.nat()?)
-    } else {
-        None
-    })
-}
-
 fn get_next(reader: &mut Reader<'_>) -> Result<Next, WireError> {
     Ok(match reader.tag_of(3, "a cron next run")? {
         0 => Next::None,
@@ -289,7 +281,7 @@ fn get_cut(reader: &mut Reader<'_>) -> Result<Cut, WireError> {
         // `tag_of` answers a tag below 2: this is 1.
         _ => Cut::Cut {
             status: get_status(reader)?,
-            next: get_time(reader)?,
+            next: reader.optional(Reader::nat)?,
         },
     })
 }
@@ -358,7 +350,7 @@ pub fn edit(fact: &Fact, first: Option<u64>) -> Edit {
             // `tag_of` answers a tag below 2: this is 1.
             _ => Edit::Edited {
                 status: get_status(reader)?,
-                next: get_time(reader)?,
+                next: reader.optional(Reader::nat)?,
             },
         })
     })
@@ -456,7 +448,7 @@ pub fn recover_all(slots: &[Slot], claims: &[Hold]) -> Swept {
                     0 => Back::Kept,
                     1 => Back::Interrupted {
                         status: get_status(reader)?,
-                        next: get_time(reader)?,
+                        next: reader.optional(Reader::nat)?,
                     },
                     // `tag_of` answers a tag below 3: this is 2.
                     _ => Back::Refire,

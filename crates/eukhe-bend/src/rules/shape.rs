@@ -38,11 +38,7 @@ pub fn first(ids: &[u32], text: &str) -> Option<(usize, Fit)> {
     }
     request.str(wire_text(text));
     Entry::Shape.evaluate(&mut request, |reader| {
-        Ok(if reader.maybe()? {
-            Some((reader.count()?, read_fit(reader)?))
-        } else {
-            None
-        })
+        reader.optional(|reader| Ok((reader.count()?, read_fit(reader)?)))
     })
 }
 
@@ -79,16 +75,7 @@ fn incident_first(text: &str, shapes: &[IncidentShape]) -> Option<ShapeFit> {
 fn read_fit(reader: &mut Reader<'_>) -> Result<Fit, WireError> {
     let start = reader.count()?;
     let end = reader.count()?;
-    let n = reader.count()?;
-    let captures = (0..n)
-        .map(|_| {
-            Ok(if reader.maybe()? {
-                Some(reader.str()?.to_owned())
-            } else {
-                None
-            })
-        })
-        .collect::<Result<Vec<_>, WireError>>()?;
+    let captures = reader.list(crate::wire::read_optional_string)?;
     Ok(Fit {
         start,
         end,

@@ -253,11 +253,7 @@ fn get_resolution(r: &mut Reader<'_>) -> Result<Option<Resolution>, WireError> {
             })
         })
         .collect::<Result<Vec<_>, WireError>>()?;
-    let picked = if r.maybe()? {
-        Some(get_parsed(r)?)
-    } else {
-        None
-    };
+    let picked = r.optional(get_parsed)?;
     let theme = match (theme.checked_sub(3), picked) {
         (None, None) => Pick::Builtin(usize::try_from(theme).unwrap_or(0)),
         (Some(at), Some(Parsed::Painted(palette))) => {
@@ -318,7 +314,7 @@ fn put_file(w: &mut Writer, file: &ThemeFile<'_>) {
 }
 
 fn get_mrgb(r: &mut Reader<'_>) -> Result<Option<[u8; 3]>, WireError> {
-    Ok(if r.maybe()? { Some(get_rgb(r)?) } else { None })
+    r.optional(get_rgb)
 }
 
 fn get_why(r: &mut Reader<'_>) -> Result<Why, WireError> {

@@ -15,13 +15,7 @@ use crate::Entry;
 pub fn excess(marked: usize) -> Option<String> {
     let mut request = Writer::new();
     request.tag(0).nat(saturated(marked));
-    Entry::CacheMarks.evaluate(&mut request, |reader| {
-        if reader.maybe()? {
-            Ok(Some(reader.str()?.to_owned()))
-        } else {
-            Ok(None)
-        }
-    })
+    Entry::CacheMarks.evaluate(&mut request, crate::wire::read_optional_string)
 }
 
 /// Which of the optional marks `wants` (in the provider's priority order)

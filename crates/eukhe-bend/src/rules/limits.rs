@@ -335,13 +335,7 @@ pub fn plan_wraps(used_permille: &[u64], reserve_permille: u64) -> Result<Option
             }
             w.nat(reserve_permille);
         },
-        |r| {
-            if r.maybe()? {
-                r.count().map(Some)
-            } else {
-                Ok(None)
-            }
-        },
+        |r| r.optional(Reader::count),
     )
 }
 

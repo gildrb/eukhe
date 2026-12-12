@@ -352,6 +352,18 @@ impl<'a> Reader<'a> {
         Ok(self.tag_of(2, "a Maybe tag")? == 1)
     }
 
+    /// Decode the payload only when the `Maybe` tag is `Some`.
+    pub(crate) fn optional<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T, WireError>,
+    ) -> Result<Option<T>, WireError> {
+        if self.maybe()? {
+            read(self).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Decode exactly the number of elements declared by a wire list.
     pub(crate) fn list<T>(
         &mut self,
@@ -398,7 +410,7 @@ pub(crate) fn read_string(reader: &mut Reader<'_>) -> Result<String, WireError> 
 }
 
 pub(crate) fn read_optional_string(reader: &mut Reader<'_>) -> Result<Option<String>, WireError> {
-    reader.maybe()?.then(|| read_string(reader)).transpose()
+    reader.optional(read_string)
 }
 
 #[cfg(test)]

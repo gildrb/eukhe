@@ -119,11 +119,7 @@ impl Book {
             .nat(directive);
         let reply = self.stepper.step(&request.finish()?)?;
         let mut reply = Reader::reply(&reply)?;
-        let value = if reply.maybe()? {
-            Some(reply.nat()?)
-        } else {
-            None
-        };
+        let value = reply.optional(Reader::nat)?;
         reply.end()?;
         Ok(value)
     }
