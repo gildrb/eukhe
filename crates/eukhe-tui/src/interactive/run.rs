@@ -289,6 +289,7 @@ async fn run_interactive_surface(
     let resolved_theme =
         crate::theme_catalog::load_client_theme(options.client_settings.as_deref(), &options.theme);
     let mut view = AgentView::new(resolved_theme.theme);
+    view.editor.enable_predictions();
     view.code_block_indent = options.code_block_indent.clone();
     // The file-completion provider browses the SESSION cwd (TS
     // `createBaseAutocompleteProvider` anchors on `this.getCurrentCwd()`),
@@ -747,6 +748,7 @@ async fn run_interactive_surface(
     // watch is taken first, so one staged after the look below still
     // arrives on it.
     let mut staged_update = options.restart.as_ref().map(|restarter| restarter.staged());
+    let mut follow_up = super::prediction::FollowUp::default();
     session.show_update_notice(&mut view);
     // Whether the headless plan completed (the plan's final
     // `HeadlessDone`; the run loop's idle gate ends the run on it).
@@ -849,6 +851,7 @@ async fn run_interactive_surface(
     let mut session_reconnect: Option<SessionReconnect> = None;
 
     'run: while running {
+        follow_up.observe(&session, &mut view, &options);
         // Drain the whole queued input batch in this one iteration (TS
         // `handleInput` dispatches every event of a stdin chunk, then
         // schedules one render): a burst of wheel turns or held keys
@@ -1002,6 +1005,7 @@ async fn run_interactive_surface(
                     UiInput::Key(_) | UiInput::Paste(_) | UiInput::Submit(_)
                 ) {
                     status.user_acted(&session);
+                    follow_up.cancel();
                 }
                 match input {
                     // The text selection sees the key first: the copy key
@@ -1637,6 +1641,12 @@ async fn run_interactive_surface(
             maybe_agent_message = agent_messages_rx.recv() => {
                 if let Some(outcome) = maybe_agent_message {
                     session.apply_agents_update(outcome, &mut view);
+                }
+            }
+            suggestion = follow_up.receive() => {
+                if let Some(text) = suggestion {
+                    view.editor.set_prediction(Some(text));
+                    session.dirty = true;
                 }
             }
             maybe_dictation = dictation_rx.recv() => {

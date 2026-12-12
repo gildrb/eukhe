@@ -588,6 +588,7 @@ impl SessionUi {
     fn apply_update(&mut self, update: TurnUpdate, view: &mut AgentView) {
         match update {
             TurnUpdate::RunStarted => {
+                view.editor.set_prediction(None);
                 self.run_open = true;
                 self.run_rounds = 0;
                 self.run_awaits_turn = true;

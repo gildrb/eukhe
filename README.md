@@ -26,6 +26,8 @@ eukhe -p --accept-cmd 'npm test' "fix the failing tests"
 
 In a session, `/accept cmd --protect tests/app.test.js npm test` sets a check. Then type the task. `eukhe --help` shows all commands.
 
+The chat suggests words from the draft and recent prompts. After a reply, an installed local text model can suggest a follow-up (`eukhe tiny-models download lfm2.5-350m`; requires ONNX Runtime 1.24 or newer). Tab or Right inserts the dim text, Esc dismisses it, Enter sends the draft.
+
 ## Checks
 
 <p align="center"><b>Task:</b> "sort the list"<br><img src=".github/media/sort-1.webp" width="640" alt="Sixteen bars sort in four rounds; the agent says done; the check fills each bar blue from left to right: checks passed"><br><i>The agent says done. The check passes.</i></p>

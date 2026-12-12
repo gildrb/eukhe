@@ -156,11 +156,17 @@ impl Editor {
         true
     }
 
+    /// What follows the cursor: command guidance takes precedence over prose.
+    #[must_use]
+    pub fn ghost_hint(&self) -> Option<String> {
+        self.command_hint()
+            .or_else(|| self.prediction_hint().map(str::to_owned))
+    }
+
     /// The ghost hint after the cursor at the end of a slash command: the
     /// rest of the selected row's name and its usage while the slash menu
     /// is open, else the usage of the path a Tab or Enter completed.
-    #[must_use]
-    pub fn ghost_hint(&self) -> Option<String> {
+    fn command_hint(&self) -> Option<String> {
         self.slash_path()?;
         if let Some(state) = self.autocomplete.as_ref() {
             if !matches!(

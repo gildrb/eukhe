@@ -6,9 +6,9 @@
 //! line when one is set, then the content rows -- `> ` on the first row,
 //! wrapped rows indented under it, the reverse-video cursor -- on the
 //! terminal's own background. A `^ N more` / `v N more` row shows only
-//! while content hides above or below the editor's window. An empty
-//! editor with a placeholder shows the cursor cell, then the dim
-//! placeholder.
+//! while content hides above or below the editor's window. Inline hints
+//! start under the cursor. An empty editor without a hint shows the
+//! cursor cell, then the dim placeholder when one is set.
 
 use super::chunk_selection;
 use crate::editor::Editor;
@@ -32,8 +32,7 @@ pub(crate) struct EditorBox {
 
 /// Compose the editor rows. `header` carries the caller's header line
 /// (the chat's queue-browse header, an action composer's own header).
-/// `placeholder` replaces the first content row while the editor is empty
-/// (TS `renderPlaceholderLine`, the placeholder dim).
+/// `placeholder` fills the empty editor only when there is no prediction.
 pub(crate) fn render(
     editor: &mut Editor,
     theme: &Theme,
@@ -83,10 +82,9 @@ pub(crate) fn render(
         .map(|line| find_arg_tokens(line, 0, include_bare_separator))
         .collect();
     let mut cursor: Option<(usize, usize)> = None;
-    let placeholder_row = placeholder.filter(|_| editor.get_text().is_empty());
-    // The ghost hint of a slash command (the rest of the selected row and
-    // its usage), dim after the cursor at the end of the line.
     let ghost = editor.ghost_hint();
+    let placeholder_row = placeholder
+        .filter(|_| ghost.is_none() && editor_lines.len() == 1 && editor_lines[0].is_empty());
     for (index, line) in visible.iter().enumerate() {
         let lead = if index == 0 && scroll_offset == 0 {
             Span::styled(prompt.to_string(), prompt_style)
@@ -123,27 +121,29 @@ pub(crate) fn render(
             command.as_ref(),
             cursor_pos,
         );
+        let hint = if let Some(position) = cursor_pos {
+            let (head, tail) = split_at_chars(text, position);
+            let column = str_width(head) + prompt_width;
+            cursor = Some((content_offset + index, column));
+            ghost
+                .as_deref()
+                .filter(|_| tail.is_empty())
+                .and_then(|hint| visible_hint(hint, width.saturating_sub(column)))
+        } else {
+            None
+        };
         row.extend(editor_text_spans(
             theme,
             text,
             &highlights,
             chunk_selection(selection, line.source_line, line.source_start, text),
-            cursor_pos,
+            cursor_pos.filter(|_| hint.is_none()),
             plain,
         ));
-        if let Some(position) = cursor_pos {
-            let head = split_at_chars(text, position).0;
-            cursor = Some((content_offset + index, str_width(head) + prompt_width));
-            if let Some(ghost) = ghost
-                .as_deref()
-                .filter(|_| position == text.chars().count())
-            {
-                // The cursor cell takes one column after the text.
-                let room = input_width.saturating_sub(str_width(text) + 1);
-                let ghost = truncate_to_width(ghost, room, "");
-                if !ghost.is_empty() {
-                    row.push(Span::styled(ghost, dim));
-                }
+        if let Some((first, rest)) = hint {
+            row.push(Span::styled(first, dim.add_modifier(Modifier::REVERSED)));
+            if !rest.is_empty() {
+                row.push(Span::styled(rest, dim));
             }
         }
         rows.push(row);
@@ -155,6 +155,21 @@ pub(crate) fn render(
         )]);
     }
     EditorBox { rows, cursor }
+}
+
+/// The first grapheme takes the place of the blank cursor cell. If it
+/// cannot fit, keep the ordinary cursor rather than skip a letter.
+fn visible_hint(hint: &str, room: usize) -> Option<(&str, String)> {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let hint = hint.split(char::is_control).next()?;
+    let first = hint.graphemes(true).next()?;
+    let width = crate::width::grapheme_width(first);
+    if width == 0 || width > room {
+        return None;
+    }
+    let rest = truncate_to_width(&hint[first.len()..], room - width, "");
+    Some((first, rest))
 }
 
 /// The autocomplete dropdown, mounted just above the prompt (TS anchors

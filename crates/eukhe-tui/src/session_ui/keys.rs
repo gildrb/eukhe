@@ -513,6 +513,10 @@ impl SessionUi {
                 self.interrupt_running_work(view, super::ParkedOnInterrupt::ReturnToEditor);
                 return Ok(());
             }
+            if view.editor.dismiss_prediction() {
+                self.dirty = true;
+                return Ok(());
+            }
             if let Some(action) = armed {
                 if action == "tree" {
                     self.escape_tree_shortcut_spent = true;

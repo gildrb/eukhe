@@ -429,6 +429,25 @@ impl ClientSettings for CliClientSettings {
         }
     }
 
+    fn predict_follow_up(
+        &self,
+        user: String,
+        answer: String,
+    ) -> eukhe_tui::client_settings::Prediction {
+        let prediction = crate::tiny_command::predict_follow_up(
+            self.cwd.clone(),
+            self.agent_dir.clone(),
+            user,
+            answer,
+        );
+        Box::pin(async move {
+            prediction.await.unwrap_or_else(|error| {
+                tracing::debug!(%error, "local follow-up prediction unavailable");
+                None
+            })
+        })
+    }
+
     setting!(
         enable_skill_commands,
         set_enable_skill_commands,

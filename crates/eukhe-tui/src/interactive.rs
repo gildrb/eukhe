@@ -33,6 +33,7 @@ use eukhe_client::daemon_client::DaemonClientEvent;
 // paths stable (the e2e harnesses), and the settle binding keeps the run
 // loop's gate and the unit battery in scope.
 mod headless;
+mod prediction;
 
 use headless::HeadlessSettle;
 

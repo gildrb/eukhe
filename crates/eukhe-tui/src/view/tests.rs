@@ -175,6 +175,69 @@ fn bang_prompt_renders_in_place_of_the_typed_prefix() {
 }
 
 #[test]
+fn inline_prediction_replaces_the_studio_placeholder_until_dismissed() {
+    let mut v = view();
+    v.layout = crate::studio::Layout::Studio;
+    let empty = v.render_dock(80);
+    let cursor = v.dock_cursor;
+    let (row, _) = cursor.expect("empty composer cursor");
+    assert!(text_of(&empty[row]).contains(crate::studio::PLACEHOLDER));
+
+    v.editor.enable_predictions();
+    v.editor.set_prediction(Some("Run the tests".to_string()));
+    let predicted = v.render_dock(80);
+    assert_eq!(v.dock_cursor, cursor);
+    assert_eq!(text_of(&predicted[row]).trim(), "> Run the tests");
+    assert!(v.editor.dismiss_prediction());
+    assert_eq!(v.render_dock(80)[row], empty[row]);
+}
+
+#[test]
+fn inline_prediction_starts_under_the_cursor_and_clips_whole_graphemes() {
+    let mut v = view();
+    v.editor.enable_predictions();
+    v.editor
+        .set_prediction(Some("在cafe\u{301}里继续".to_string()));
+    for key in ["在", "c", "a", "f"] {
+        v.editor.handle_input(key);
+    }
+    let dim = v.theme.fg_style(ThemeColor::Dim);
+    let surface = editor_surface::render(
+        &mut v.editor,
+        &v.theme,
+        11,
+        24,
+        /*header*/ None,
+        /*placeholder*/ None,
+    );
+    assert_eq!(surface.cursor, Some((0, 7)));
+    assert_eq!(
+        surface.rows,
+        [vec![
+            crate::Span::raw("> "),
+            crate::Span::raw("在caf"),
+            crate::Span::styled("e\u{301}", dim.add_modifier(Modifier::REVERSED)),
+            crate::Span::styled("里", dim),
+        ]]
+    );
+    assert_eq!(v.editor.get_text(), "在caf");
+}
+
+#[test]
+fn inline_prediction_keeps_the_cursor_when_a_wide_initial_will_not_fit() {
+    let mut v = view();
+    v.editor.enable_predictions();
+    v.editor.set_prediction(Some("继续".to_string()));
+    let frame = v.render_dock(3);
+    let (row, column) = v.dock_cursor.expect("prompt cursor");
+    assert_eq!((text_of(&frame[row]), column), (">  ".to_string(), 2));
+    assert!(frame[row][1]
+        .style
+        .add_modifier
+        .contains(Modifier::REVERSED));
+}
+
+#[test]
 fn autocomplete_dropdown_rows_carry_the_popup_background() {
     // The dropdown floats on the ToolPanelBg overlay above the editor:
     // every span of a menu row (the shared menu_panel rows pad to the

@@ -3,27 +3,17 @@
 
 use super::text_utils::{char_at, decode_printable};
 use super::{Editor, EditorEvent, JumpDirection};
-use crate::keybindings::TUI_KEYBINDINGS;
 
 impl Editor {
     // ---- input dispatch ----------------------------------------------------
-
-    /// Handle one key event (already decoded to a TS-style key id, e.g.
-    /// "ctrl+k", or a literal character for printable input).
-    pub fn handle_input(&mut self, input: &str) {
-        let kb_ids: Vec<String> = TUI_KEYBINDINGS
-            .iter()
-            .map(|(id, _)| id.to_string())
-            .collect();
-        let _ = kb_ids;
-        self.handle_input_inner(input);
-    }
 
     fn kb_matches(&self, input: &str, binding: &str) -> bool {
         self.keybindings.matches(input, binding)
     }
 
-    fn handle_input_inner(&mut self, input: &str) {
+    /// Handle one key event (already decoded to a TS-style key id, e.g.
+    /// "ctrl+k", or a literal character for printable input).
+    pub fn handle_input(&mut self, input: &str) {
         if let Some(direction) = self.jump_mode {
             if self.kb_matches(input, "tui.editor.jumpForward")
                 || self.kb_matches(input, "tui.editor.jumpBackward")
@@ -258,8 +248,16 @@ impl Editor {
             }
         }
 
+        if self.predictions.is_some()
+            && self.kb_matches(input, "tui.select.cancel")
+            && self.dismiss_prediction()
+        {
+            return;
+        }
         if self.kb_matches(input, "tui.input.tab") && self.autocomplete.is_none() {
-            self.handle_tab_completion();
+            if !self.accept_prediction() {
+                self.handle_tab_completion();
+            }
             return;
         }
 
@@ -366,7 +364,7 @@ impl Editor {
         }
         if self.kb_matches(input, "tui.editor.cursorUp") {
             self.clear_selection();
-            if self.is_editor_empty()
+            if self.is_empty()
                 || (self.is_history_navigation_active() && self.is_on_first_visual_line())
             {
                 self.navigate_history(-1);
@@ -389,8 +387,10 @@ impl Editor {
             return;
         }
         if self.kb_matches(input, "tui.editor.cursorRight") {
-            self.clear_selection();
-            self.move_cursor(0, 1);
+            if !self.accept_prediction() {
+                self.clear_selection();
+                self.move_cursor(0, 1);
+            }
             return;
         }
         if self.kb_matches(input, "tui.editor.cursorLeft") {

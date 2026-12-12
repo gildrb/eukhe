@@ -30,6 +30,7 @@ mod motion;
 mod paste_tests;
 #[cfg(test)]
 mod path_key_tests;
+mod prediction;
 mod selection;
 #[cfg(test)]
 mod table_rebuild_tests;
@@ -145,6 +146,7 @@ pub struct Editor {
     /// usage of its path), with the text it belongs to: it shows only
     /// while the editor still holds that text.
     path_hint: Option<(String, String)>,
+    predictions: Option<prediction::Predictions>,
     events: Vec<EditorEvent>,
 }
 
@@ -206,6 +208,7 @@ impl Editor {
             pending_autocomplete: None,
             autocomplete_search: None,
             path_hint: None,
+            predictions: None,
             events: Vec::new(),
         }
     }
@@ -345,6 +348,9 @@ impl Editor {
     }
 
     fn emit(&mut self, ev: EditorEvent) {
+        if let (Some(predictions), EditorEvent::Changed(draft)) = (&mut self.predictions, &ev) {
+            predictions.update(draft, &self.history);
+        }
         self.events.push(ev);
     }
 
@@ -470,6 +476,9 @@ impl Editor {
         self.last_action = None;
         self.history_index = -1;
         let normalized = normalize_text(text);
+        if normalized.is_empty() {
+            self.set_prediction(None);
+        }
         if self.get_text() != normalized {
             self.push_undo_snapshot();
         }
@@ -516,8 +525,16 @@ impl Editor {
             return;
         }
         self.history.insert(0, trimmed.to_string());
-        if self.history.len() > MAX_HISTORY {
-            self.history.pop();
+        let expired = if self.history.len() > MAX_HISTORY {
+            self.history.pop()
+        } else {
+            None
+        };
+        if let Some(predictions) = &mut self.predictions {
+            predictions.remember(trimmed, expired.as_deref());
+        }
+        if self.predictions.is_some() && !self.is_empty() {
+            self.refresh_prediction();
         }
     }
 
@@ -529,9 +546,13 @@ impl Editor {
     pub fn clear_history(&mut self) {
         self.history.clear();
         self.history_index = -1;
+        if let Some(predictions) = &mut self.predictions {
+            *predictions = prediction::Predictions::default();
+        }
     }
 
-    fn is_editor_empty(&self) -> bool {
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
         self.lines.len() == 1 && self.lines[0].is_empty()
     }
 
@@ -703,6 +724,7 @@ impl Editor {
 
     fn submit_value(&mut self) {
         self.cancel_autocomplete();
+        self.set_prediction(None);
         let result = self
             .expand_paste_markers(&self.lines.join("\n"))
             .trim()

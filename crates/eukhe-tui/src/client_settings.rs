@@ -5,6 +5,8 @@
 //! getter reads the effective settings with the TS default; every setter
 //! persists the global scope (TS `markModified` + `save`).
 
+use std::future::Future;
+
 use anyhow::Result;
 use eukhe_types::model_roles::ModelRole;
 
@@ -103,7 +105,16 @@ pub fn all_roles_note(selector: &str, overrides: &[AllRolesOverride]) -> String 
     )
 }
 
+/// One optional follow-up from the configured local text model.
+pub type Prediction = std::pin::Pin<Box<dyn Future<Output = Option<String>> + Send>>;
+
 pub trait ClientSettings: Send + Sync {
+    /// Only completed chat text enters the local model. Hosts without a
+    /// local text role leave prediction to the editor's history.
+    fn predict_follow_up(&self, _user: String, _answer: String) -> Prediction {
+        Box::pin(std::future::ready(None))
+    }
+
     /// `theme` (TS `getTheme`/`setTheme`).
     fn theme(&self) -> Option<String>;
     /// Persists `theme` to the global scope.
