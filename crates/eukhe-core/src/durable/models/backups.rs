@@ -43,7 +43,7 @@ pub enum Trigger {
     /// The provider rejected the credential (401/403, an expired login
     /// the refresh cannot cure).
     AuthRejected,
-    /// The model no longer exists on the provider (404 / not found).
+    /// The provider does not serve this model to the account.
     ModelGone,
 }
 
@@ -61,7 +61,7 @@ impl Trigger {
 
 /// Whether `failure` names a login the provider will not take (the same
 /// wording the provider runtime's generic move reads).
-fn login_rejected(failure: &AssistantMessage) -> bool {
+pub(super) fn login_rejected(failure: &AssistantMessage) -> bool {
     failure
         .diagnostics
         .iter()
@@ -72,6 +72,12 @@ fn login_rejected(failure: &AssistantMessage) -> bool {
                 || error.contains(CREDENTIAL_STORE_FAILED)
                 || error.contains(LOGIN_EXPIRED_REPORT)
         })
+}
+
+pub(super) fn unsupported_model(failure: &AssistantMessage) -> bool {
+    failure.error_message.as_deref().is_some_and(|error| {
+        error.contains("model is not supported when using Codex with a ChatGPT account")
+    })
 }
 
 /// Whether `failure`'s newest stream failure names a model gone: a 404
@@ -86,15 +92,13 @@ fn model_gone(failure: &AssistantMessage) -> bool {
         .rev()
         .find(|diagnostic| diagnostic.kind.as_str() == "provider_stream_failure")
         .and_then(|diagnostic| diagnostic.details.as_ref());
-    let gone_status = details
-        .and_then(|details| details.get("status"))
-        .and_then(serde_json::Value::as_u64)
-        .is_some_and(|status| status == 404);
-    let gone_type = details
-        .and_then(|details| details.get("providerErrorType"))
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|error_type| error_type.contains("not_found"));
-    gone_status || gone_type
+    details.is_some_and(|details| {
+        details.get("status").and_then(serde_json::Value::as_u64) == Some(404)
+            || details
+                .get("providerErrorType")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|kind| kind.contains("not_found"))
+    })
 }
 
 /// The dead end of `failure` for its model+credential ([`Trigger`]);
@@ -114,10 +118,10 @@ pub fn trigger(failure: &AssistantMessage, accounts_out: Option<&Why>) -> Option
         Some(Why::Login) => return Some(Trigger::AuthRejected),
         Some(Why::Failed { .. } | Why::Unset) | None => {}
     }
-    let facts = FailureFacts::of(failure)?;
-    if model_gone(failure) {
+    if unsupported_model(failure) || model_gone(failure) {
         return Some(Trigger::ModelGone);
     }
+    let facts = FailureFacts::of(failure)?;
     if matches!(
         facts.kind,
         Some(StreamFailureKind::Auth | StreamFailureKind::Permission)

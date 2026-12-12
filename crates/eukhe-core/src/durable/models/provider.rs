@@ -42,7 +42,7 @@ use eukhe_ai::api::lazy::lazy_stream;
 use eukhe_ai::api::{StreamFn, StreamSimpleFn};
 use eukhe_ai::auth::{
     AuthOperationOptions, AuthResolutionOverrides, LoginOptions, ModelAuth, OAuthAuth,
-    OAuthCredential, ProviderAuthInteraction, CREDENTIAL_STORE_FAILED,
+    OAuthCredential, ProviderAuthInteraction,
 };
 use eukhe_ai::models::Models;
 use eukhe_ai::quota::QuotaBoard;
@@ -1778,32 +1778,26 @@ fn failure_why(
     request: &MoveRequest<'_>,
     failure: &AssistantMessage,
 ) -> Option<Why> {
-    let no_login = failure
-        .diagnostics
-        .iter()
-        .flatten()
-        .any(|diagnostic| diagnostic.kind.as_str() == LOGIN_EXPIRED_DIAGNOSTIC)
-        || failure.error_message.as_deref().is_some_and(|error| {
-            error.starts_with(MISSING_KEY_PREFIX)
-                || error.contains(CREDENTIAL_STORE_FAILED)
-                || error.contains(crate::models::registry::LOGIN_EXPIRED_REPORT)
-        });
-    if no_login {
+    if backups::login_rejected(failure) {
         return Some(Why::Login);
     }
-    if is_quota_block_failure(failure) {
-        if let Some(reset_ms) =
-            quota_failure_reset_ms(failure).filter(|reset_ms| *reset_ms > wait_cap_ms(settings))
-        {
-            return Some(Why::Quota {
-                until_ms: now_millis().saturating_add(reset_ms),
-            });
-        }
+    if let Some(reset_ms) = is_quota_block_failure(failure)
+        .then(|| quota_failure_reset_ms(failure))
+        .flatten()
+        .filter(|reset_ms| *reset_ms > wait_cap_ms(settings))
+    {
+        return Some(Why::Quota {
+            until_ms: now_millis().saturating_add(reset_ms),
+        });
     }
-    if !(failure.stop_reason == StopReason::Error && is_retryable_assistant_error(failure)) {
+    let unsupported = backups::unsupported_model(failure);
+    if failure.stop_reason != StopReason::Error
+        || eukhe_ai::utils::retry::is_budget_refusal(failure)
+        || (!unsupported && !is_retryable_assistant_error(failure))
+    {
         return None;
     }
-    if !request.moved.is_empty() {
+    if unsupported || !request.moved.is_empty() {
         return Some(Why::Failed {
             failures: 1,
             retries: 0,

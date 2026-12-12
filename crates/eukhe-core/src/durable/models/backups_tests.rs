@@ -5,10 +5,10 @@
 use super::super::resolve_model_backup_references;
 use super::*;
 use crate::settings::SettingsManager;
+use eukhe_ai::providers::faux::{faux_assistant_message, FauxAssistantMessageOptions};
 use eukhe_types::cvar::Command;
 use eukhe_types::pi_ai::{
     Api, AssistantMessageDiagnostic, DiagnosticKind, JsonObject, Modality, ModelCost, ProviderId,
-    Usage,
 };
 use eukhe_types::quota::{QuotaSource, QuotaWindow};
 
@@ -38,28 +38,14 @@ fn model(provider: &str, id: &str) -> Model {
 
 fn failed(error: &str, details: JsonObject) -> AssistantMessage {
     AssistantMessage {
-        content: Vec::new(),
-        api: Api::parse("faux"),
-        provider: ProviderId::parse("faux"),
-        model: "faux-1".into(),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
         diagnostics: Some(vec![AssistantMessageDiagnostic {
             kind: DiagnosticKind::ProviderStreamFailure,
             error: None,
             details: Some(details),
         }]),
-        usage: Usage::default(),
         stop_reason: StopReason::Error,
-        deferred: None,
         error_message: Some(error.to_owned()),
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: 0,
-        duration_ms: None,
-        timing: None,
+        ..faux_assistant_message("", FauxAssistantMessageOptions::default())
     }
 }
 
@@ -104,6 +90,14 @@ fn the_trigger_reads_the_dead_ends_and_skips_the_transient() {
         ),
         Some(Trigger::ModelGone)
     );
+    let unsupported = failure_of_kind(
+        "The 'other' model is not supported when using Codex with a ChatGPT account.",
+        "invalid_request",
+        400,
+    );
+    assert_eq!(trigger(&unsupported, None), Some(Trigger::ModelGone));
+    let invalid = failure_of_kind("invalid input", "invalid_request", 400);
+    assert_eq!(trigger(&invalid, None), None);
     assert_eq!(
         trigger(
             &failure_of_kind("429 rate limit exceeded, retry later", "rate_limit", 429),

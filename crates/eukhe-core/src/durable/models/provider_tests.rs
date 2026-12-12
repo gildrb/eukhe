@@ -426,11 +426,20 @@ fn two_configured_models() -> serde_json::Value {
 /// wire as a backup switch, and in the session's model moves.
 #[tokio::test]
 async fn a_failed_model_hands_the_request_to_the_next_configured_model() {
-    let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
+    check_handoff("503 Service Unavailable", 0).await;
+    check_handoff(
+        "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.",
+        3,
+    )
+    .await;
+}
+
+async fn check_handoff(error: &str, retries: u32) {
+    let mut settings = two_configured_models();
+    settings["retry"]["maxRetries"] = retries.into();
+    let fixture = fixture_set(/*text_only*/ false, "solo-1", &settings);
     let model = fixture.faux_a.get_model();
-    fixture
-        .faux_a
-        .set_responses(vec![error_step("503 Service Unavailable")]);
+    fixture.faux_a.set_responses(vec![error_step(error)]);
     fixture
         .faux_b
         .set_responses(vec![FauxResponseStep::Message(Box::new(
@@ -457,7 +466,7 @@ async fn a_failed_model_hands_the_request_to_the_next_configured_model() {
         vec![ModelMove {
             from: "faux-a/shared-1".to_owned(),
             to: "faux-b/solo-1".to_owned(),
-            reason: "faux-a/shared-1 failed 1 time in a row (503 Service Unavailable)".to_owned(),
+            reason: format!("faux-a/shared-1 failed 1 time in a row ({error})"),
         }]
     );
 }
