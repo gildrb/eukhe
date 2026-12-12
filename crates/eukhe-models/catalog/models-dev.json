@@ -20665,9 +20665,9 @@
    },
    "Qwen/Qwen3.5-9B": {
     "cost": {
-     "cache_read": 0.075,
-     "input": 0.083,
-     "output": 0.122
+     "cache_read": 0.0765,
+     "input": 0.085,
+     "output": 0.125
     },
     "limit": {
      "context": 262144,
@@ -20686,7 +20686,8 @@
    },
    "Qwen/Qwen3.6-27B": {
     "cost": {
-     "input": 0.32,
+     "cache_read": 0.1,
+     "input": 0.45,
      "output": 3.2
     },
     "limit": {
@@ -20706,9 +20707,9 @@
    },
    "Qwen/Qwen3.6-35B-A3B": {
     "cost": {
-     "cache_read": 0.099,
-     "input": 0.11,
-     "output": 0.824
+     "cache_read": 0.035,
+     "input": 0.1,
+     "output": 0.89
     },
     "limit": {
      "context": 262144,
@@ -20947,9 +20948,9 @@
    },
    "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "cost": {
-     "cache_read": 0.04,
-     "input": 0.3,
-     "output": 0.27
+     "cache_read": 0.0028,
+     "input": 0.14,
+     "output": 0.28
     },
     "limit": {
      "context": 1048576,
@@ -21198,9 +21199,9 @@
    },
    "deepseek-ai/DeepSeek-V4-Pro": {
     "cost": {
-     "cache_read": 0.24,
-     "input": 0.26885,
-     "output": 1.5579
+     "cache_read": 0.2,
+     "input": 0.89,
+     "output": 1.5069
     },
     "limit": {
      "context": 1048576,
@@ -22457,9 +22458,8 @@
    },
    "zai-org/GLM-5.2": {
     "cost": {
-     "cache_read": 0.105,
-     "input": 0.5625,
-     "output": 1.8
+     "input": 0.0069,
+     "output": 2.61
     },
     "limit": {
      "context": 1048576,
@@ -24307,134 +24307,6 @@
     "status": "deprecated",
     "tool_call": true
    },
-   "gpt-5": {
-    "cost": {
-     "cache_read": 0.125,
-     "input": 1.25,
-     "output": 10
-    },
-    "limit": {
-     "context": 400000,
-     "input": 272000,
-     "output": 128000
-    },
-    "modalities": {
-     "input": [
-      "text",
-      "image"
-     ]
-    },
-    "name": "GPT-5",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "effort",
-      "values": [
-       "minimal",
-       "low",
-       "medium",
-       "high"
-      ]
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
-   },
-   "gpt-5-mini": {
-    "cost": {
-     "cache_read": 0.025,
-     "input": 0.25,
-     "output": 2
-    },
-    "limit": {
-     "context": 400000,
-     "input": 272000,
-     "output": 128000
-    },
-    "modalities": {
-     "input": [
-      "text",
-      "image"
-     ]
-    },
-    "name": "GPT-5 Mini",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "effort",
-      "values": [
-       "minimal",
-       "low",
-       "medium",
-       "high"
-      ]
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
-   },
-   "gpt-5-nano": {
-    "cost": {
-     "cache_read": 0.005,
-     "input": 0.05,
-     "output": 0.4
-    },
-    "limit": {
-     "context": 400000,
-     "input": 272000,
-     "output": 128000
-    },
-    "modalities": {
-     "input": [
-      "text",
-      "image"
-     ]
-    },
-    "name": "GPT-5 Nano",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "effort",
-      "values": [
-       "minimal",
-       "low",
-       "medium",
-       "high"
-      ]
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
-   },
-   "gpt-5-pro": {
-    "cost": {
-     "input": 15,
-     "output": 120
-    },
-    "limit": {
-     "context": 400000,
-     "input": 272000,
-     "output": 272000
-    },
-    "modalities": {
-     "input": [
-      "text",
-      "image"
-     ]
-    },
-    "name": "GPT-5 Pro",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "effort",
-      "values": [
-       "high"
-      ]
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
-   },
    "gpt-5.1": {
     "cost": {
      "cache_read": 0.125,
@@ -25011,6 +24883,42 @@
     ],
     "tool_call": true
    },
+   "gpt-6-luna-healthcare": {
+    "cost": {
+     "cache_read": 0.01,
+     "cache_write": 0.125,
+     "input": 0.1,
+     "output": 0.5
+    },
+    "limit": {
+     "context": 1050000,
+     "input": 922000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "GPT-6 Luna Healthcare",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "gpt-6-sol": {
     "cost": {
      "cache_read": 0.2,
@@ -25136,6 +25044,42 @@
      ]
     },
     "name": "GPT-6.1 Terra",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "gpt-6.1-terra-healthcare": {
+    "cost": {
+     "cache_read": 0.05,
+     "cache_write": 1.25,
+     "input": 1,
+     "output": 5
+    },
+    "limit": {
+     "context": 1050000,
+     "input": 922000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ]
+    },
+    "name": "GPT-6.1 Terra Healthcare",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -25328,6 +25272,42 @@
     ],
     "tool_call": true
    },
+   "gpt-6.3-astra-healthcare": {
+    "cost": {
+     "cache_read": 0.4,
+     "cache_write": 10,
+     "input": 8,
+     "output": 40
+    },
+    "limit": {
+     "context": 1050000,
+     "input": 922000,
+     "output": 128000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf",
+      "audio"
+     ]
+    },
+    "name": "GPT-6.3 Astra Healthcare",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "gpt-daybreak-blue-latest": {
     "cost": {
      "cache_read": 0.5,
@@ -25418,68 +25398,6 @@
     "status": "deprecated",
     "tool_call": false,
     "type": "image"
-   },
-   "o3": {
-    "cost": {
-     "cache_read": 0.5,
-     "input": 2,
-     "output": 8
-    },
-    "limit": {
-     "context": 200000,
-     "output": 100000
-    },
-    "modalities": {
-     "input": [
-      "text",
-      "image",
-      "pdf"
-     ]
-    },
-    "name": "o3",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "effort",
-      "values": [
-       "low",
-       "medium",
-       "high"
-      ]
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
-   },
-   "o3-pro": {
-    "cost": {
-     "input": 20,
-     "output": 80
-    },
-    "limit": {
-     "context": 200000,
-     "output": 100000
-    },
-    "modalities": {
-     "input": [
-      "text",
-      "image"
-     ]
-    },
-    "name": "o3-pro",
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "effort",
-      "values": [
-       "low",
-       "medium",
-       "high"
-      ]
-     }
-    ],
-    "status": "deprecated",
-    "tool_call": true
    },
    "text-embedding-3-large": {
     "cost": {
@@ -31009,42 +30927,6 @@
     ],
     "tool_call": true
    },
-   "deepseek-v4.1-flash-fast": {
-    "cost": {
-     "cache_read": 0.006,
-     "input": 0.3,
-     "output": 1.2
-    },
-    "limit": {
-     "context": 1000000,
-     "output": 384000
-    },
-    "modalities": {
-     "input": [
-      "text",
-      "image"
-     ]
-    },
-    "name": "DeepSeek V4.1 Flash Fast",
-    "provider": {
-     "api": "https://opencode.ai/inference/go/openai/v1"
-    },
-    "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "toggle"
-     },
-     {
-      "type": "effort",
-      "values": [
-       "low",
-       "high",
-       "max"
-      ]
-     }
-    ],
-    "tool_call": true
-   },
    "gemini-4-argon": {
     "cost": {
      "cache_read": 0.2,
@@ -33803,9 +33685,9 @@
    },
    "deepseek/deepseek-v4-pro": {
     "cost": {
-     "cache_read": 0.24,
-     "input": 0.25871,
-     "output": 1.5791
+     "cache_read": 0.2,
+     "input": 0.89,
+     "output": 1.5069
     },
     "limit": {
      "context": 1048576,
@@ -39430,9 +39312,9 @@
    },
    "qwen/qwen3.6-35b-a3b": {
     "cost": {
-     "cache_read": 0.108,
-     "input": 0.12,
-     "output": 0.9
+     "cache_read": 0.104,
+     "input": 0.116,
+     "output": 0.869
     },
     "limit": {
      "context": 262144,
@@ -39619,13 +39501,13 @@
    },
    "qwen/qwen3.8-27b": {
     "cost": {
-     "cache_read": 0.018,
-     "input": 0.04,
-     "output": 1.35
+     "cache_read": 0.059,
+     "input": 0.06,
+     "output": 1.96
     },
     "limit": {
      "context": 1024000,
-     "output": 65536
+     "output": 131072
     },
     "modalities": {
      "input": [
