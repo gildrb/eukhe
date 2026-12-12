@@ -25,7 +25,7 @@ def wrk.out(o: Pr.Out) -> {LawsBase.wire_opens_err(FW.put_out(o)) == False{} : B
 def wrk.step(-l: Pr.Led, p: Pr.Led & Pr.Out, err: {LawsBase.wire_opens_err(Work.wk_reply(FW.step.out(p))) == True{} : Bool}) -> {FW.step.out(p) == (FW.Live{l}, Wr.err("work: malformed event")) : FW.St & String}:
   match p:
     case (l2, +o):
-      LLogicLogic.wn_absurd({FW.step.out((l2, o)) == (FW.Live{l}, Wr.err("work: malformed event")) : FW.St & String},
+      LLogicLogic.absurd({FW.step.out((l2, o)) == (FW.Live{l}, Wr.err("work: malformed event")) : FW.St & String},
         Equal.trans(Bool, False{}, LawsBase.wire_opens_err(FW.put_out(o)), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(FW.put_out(o)), False{}, wrk.out(o)), err))
 
 def wrk.end(b: Bool, +l: Pr.Led, +e: Pr.Ev, err: {LawsBase.wire_opens_err(Work.wk_reply(FW.step.end(b, l, e))) == True{} : Bool}) -> {FW.step.end(b, l, e) == (FW.Live{l}, Wr.err("work: malformed event")) : FW.St & String}:

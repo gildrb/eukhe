@@ -41,7 +41,7 @@ def ppr.or_l(a: Bool, b: Bool, h: {a == True{} : Bool}) -> {Bool.or(a, b) == Tru
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.ppr.absurdF({b == True{} : Bool}, h)
+      LLogicLogic.absurd({b == True{} : Bool}, h)
 
 # Loading
 # -------
@@ -78,7 +78,7 @@ def rp.or_l(a: Bool, -b: Bool, ea: {a == True{} : Bool}) -> {Bool.or(a, b) == Tr
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.rp.absurdF({Bool.or(False{}, b) == True{} : Bool}, ea)
+      LLogicLogic.absurd({Bool.or(False{}, b) == True{} : Bool}, ea)
 
 def rp.or_r(a: Bool, -b: Bool, eb: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -90,7 +90,7 @@ def rp.or_r(a: Bool, -b: Bool, eb: {b == True{} : Bool}) -> {Bool.or(a, b) == Tr
 def rp.not_of_false(b: Bool, e: {b == False{} : Bool}) -> {Bool.not(b) == True{} : Bool}:
   match b:
     case True{}:
-      LLogicLogic.rp.absurdT({Bool.not(True{}) == True{} : Bool}, e)
+      LLogicLogic.absurd_true({Bool.not(True{}) == True{} : Bool}, e)
     case False{}:
       {==}
 
@@ -119,7 +119,7 @@ def supervisor.ps.and_t(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == T
     case True{}:
       eb
     case False{}:
-      LLogicLogic.supervisor.ps.absurdF({Bool.and(False{}, b) == True{} : Bool}, ea)
+      LLogicLogic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
 def pu.and_t(+a: Bool, +b: Bool, +ha: {a == True{} : Bool}, +hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -130,7 +130,7 @@ def rp.and_tt(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bo
     case True{}:
       eb
     case False{}:
-      LLogicLogic.rp.absurdF({Bool.and(False{}, b) == True{} : Bool}, ea)
+      LLogicLogic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
 def documents.ps.and_f(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
   match a:

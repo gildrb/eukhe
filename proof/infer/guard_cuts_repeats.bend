@@ -15,9 +15,9 @@ def pi.eq_true(+a: Nat, +b: Nat, +h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a =
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.pi.absurdF({0n == 1n+q : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      LLogicLogic.pi.absurdF({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, pi.eq_true(p, q, h))
 
@@ -33,7 +33,7 @@ def pi.le_succ_r(+a: Nat, +b: Nat, +h: {Nat.is_le(a, b) == True{} : Bool}) -> {N
     case 0n _:
       {==}
     case 1n+p 0n:
-      LLogicLogic.pi.absurdF({Nat.is_le(1n+p, 1n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 1n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       pi.le_succ_r(p, q, h)
 
@@ -52,7 +52,7 @@ def pi.or_tl(a: Bool, +b: Bool, h: {a == True{} : Bool}) -> {Bool.or(a, b) == Tr
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.pi.absurdF({Bool.or(False{}, b) == True{} : Bool}, h)
+      LLogicLogic.absurd({Bool.or(False{}, b) == True{} : Bool}, h)
 
 def pi.or_tr(a: Bool, +b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
@@ -135,7 +135,7 @@ def pi.rhead(xs: List<&2, Nat>, +k: Nat) -> Bool:
 def pi.rep_go(+xs: List<&2, Nat>, +k: Nat, +seen: List<&2, Nat>, c: Bool, +ec: {pi.rhead(xs, k) == c : Bool}, +rep: {If.repeats(xs, k) == True{} : Bool}) -> {If.loops.go(xs, k, seen) == True{} : Bool}:
   match xs:
     case Nil{}:
-      LLogicLogic.pi.absurdF({If.loops.go(Nil{}, k, seen) == True{} : Bool}, rep)
+      LLogicLogic.absurd({If.loops.go(Nil{}, k, seen) == True{} : Bool}, rep)
     case x <> rest:
       match c:
         case True{}:

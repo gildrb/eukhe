@@ -13,7 +13,7 @@ import ../base/wire.bend as LWire
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 
 def pv.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : LLogicLogic.cvar.pv.BD(_, A, Unit)
+  %e : LLogicLogic.BD(_, A, Unit)
   Unit{}
 
 def cvar.pv.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:

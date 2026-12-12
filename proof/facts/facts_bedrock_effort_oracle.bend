@@ -28,11 +28,11 @@ def eo.of(+e: Maybe<&2, Maybe<&2, Nat>>, +l: Fx.ELv, +d: Nat, +hd: {Fx.effort.de
 def eo.xhigh(+xh: Maybe<&2, Maybe<&2, Nat>>, +ok: {Facts.effort_old.five(xh) == True{} : Bool}) -> {Fx.effort.of(xh, Fx.EXhigh{}) == 5n : Nat}:
   match xh:
     case None{}:
-      LLogicLogic.pf.absurd_ft({Fx.effort.of(None{}, Fx.EXhigh{}) == 5n : Nat}, ok)
+      LLogicLogic.absurd({Fx.effort.of(None{}, Fx.EXhigh{}) == 5n : Nat}, ok)
     case Some{w}:
       match w:
         case None{}:
-          LLogicLogic.pf.absurd_ft({Fx.effort.of(Some{None{}}, Fx.EXhigh{}) == 5n : Nat}, ok)
+          LLogicLogic.absurd({Fx.effort.of(Some{None{}}, Fx.EXhigh{}) == 5n : Nat}, ok)
         case Some{v}:
           LLogicNat.pq.eq_true(v, 5n, ok)
 

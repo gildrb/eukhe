@@ -24,7 +24,7 @@ def rv.not_gt(c: Cmp, e: {Cmp.is_le(c) == True{} : Bool}) -> {Cmp.is_gt(c) == Fa
     case EQ{}:
       {==}
     case GT{}:
-      LLogicLogic.rp.absurdF({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
 
 # a server wait within the cap, or under no cap, is not over it
 def rv.within(c: Nat, +s: Nat, within: {Bool.or(Nat.is_eq(c, 0n), Nat.is_le(s, c)) == True{} : Bool}) -> {Bool.and(Nat.is_gt(c, 0n), Nat.is_gt(s, c)) == False{} : Bool}:
@@ -37,7 +37,7 @@ def rv.within(c: Nat, +s: Nat, within: {Bool.or(Nat.is_eq(c, 0n), Nat.is_le(s, c
 def rv.after(over: Bool, +j: Nat, +s: Nat, +c: Nat, e: {over == False{} : Bool}) -> {R.wait.server(over, j, s, c) == R.After{Nat.max(j, s)} : R.Delay}:
   match over:
     case True{}:
-      LLogicLogic.rp.absurdT({R.wait.server(True{}, j, s, c) == R.After{Nat.max(j, s)} : R.Delay}, e)
+      LLogicLogic.absurd_true({R.wait.server(True{}, j, s, c) == R.After{Nat.max(j, s)} : R.Delay}, e)
     case False{}:
       {==}
 

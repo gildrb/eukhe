@@ -140,7 +140,7 @@ def wn_vl(+g: Nat, +q: Nat, h: {Nat.is_le(q, g) == True{} : Bool}) -> {LLogicNat
     case 0n 0n:
       {==}
     case 0n 1n+p:
-      LLogicLogic.wn_absurd({LLogicNat.wo_value(LLogicList.wn_L(0n, 1n+p)) == 1n+p : Nat}, h)
+      LLogicLogic.absurd({LLogicNat.wo_value(LLogicList.wn_L(0n, 1n+p)) == 1n+p : Nat}, h)
     case 1n+f 0n:
       {==}
     case 1n+f 1n+p:
@@ -170,7 +170,7 @@ def wn_okL(+g: Nat) -> @q: Nat -> @d: Nat -> {LLogicBool.wn_lt10(d) == True{} : 
   -> {LLogicBool.wn_okc(LLogicList.wn_L(g, 1n+q), d) == True{} : Bool}:
   match g:
     case 0n:
-      q => d => hd => hg => LLogicLogic.wn_absurd({LLogicBool.wn_okc(LLogicList.wn_L(0n, 1n+q), d) == True{} : Bool}, hg)
+      q => d => hd => hg => LLogicLogic.absurd({LLogicBool.wn_okc(LLogicList.wn_L(0n, 1n+q), d) == True{} : Bool}, hg)
     case 1n+f:
       +q => d => hd => hg =>
         LBool.wn_and_intro(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(LLogicList.wn_L(f, Nat.div(1n+q, 10n)), Nat.mod(1n+q, 10n)), hd,

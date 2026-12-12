@@ -37,7 +37,7 @@ def wdec.char(d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Wr.dchar(
     case 9n:
       {==}
     case 10n+p:
-      LLogicLogic.cb_absurd({Wr.dchar(10n+p) == LawsBase.wire_dec_char(10n+p) : Char}, h)
+      LLogicLogic.absurd({Wr.dchar(10n+p) == LawsBase.wire_dec_char(10n+p) : Char}, h)
 
 # the lowest digit of m
 def wdec.low(+m: Nat) -> {Wr.dchar(Nat.mod(m, 10n)) == LawsBase.wire_dec_char(Nat.mod(m, 10n)) : Char}:

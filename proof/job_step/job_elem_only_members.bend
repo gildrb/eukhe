@@ -28,7 +28,7 @@ def jo.head(b: Bool, +y: Nat, +x: Nat, +rest: List<&2, Nat>, eb: {Nat.is_eq(y, x
 def jo.go(ys: List<&2, Nat>, +x: Nat, found: {Jb.elem(ys, x) == True{} : Bool}) -> jo.G(ys, x):
   match ys:
     case Nil{}:
-      LLogicLogic.pj.absurdF(jo.G(Nil{}, x), found)
+      LLogicLogic.absurd(jo.G(Nil{}, x), found)
     case +y <> +rest:
       jo.head(Nat.is_eq(y, x), y, x, rest, {==}, found, h => jo.go(rest, x, h))
 

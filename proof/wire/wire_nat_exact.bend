@@ -15,10 +15,10 @@ import ./base.bend as LA
 # ---- U32.is_eq is sound (copied, renamed, from the skill's examples/sort/proof/u32_order.bend: eq_sound, Word.cmp_eq) ----
 
 def wn_lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
-  LLogicLogic.wn_absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
+  LLogicLogic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
 
 def wn_gt_eq(-G: Type, e: {GT{} == EQ{} : Cmp}) -> G:
-  LLogicLogic.wn_absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
+  LLogicLogic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), GT{}, EQ{}, e))
 
 def wn_cmp_eq_fin(-p: Nat, -at: Word(p), -bt: Word(p), t: Cmp, +ab: Bool, +bb: Bool,
   et: {Word.cmp(p, at, bt) == t : Cmp},
@@ -62,11 +62,11 @@ def wn_sound_fin(+a: U32, +b: U32, t: Cmp, et: {U32.cmp(a, b) == t : Cmp},
   e: {Cmp.is_eq(t) == True{} : Bool}) -> {a == b : U32}:
   match t:
     case LT{}:
-      LLogicLogic.wn_absurd({a == b : U32}, e)
+      LLogicLogic.absurd({a == b : U32}, e)
     case EQ{}:
       wn_u32_cmp_eq(a, b, et)
     case GT{}:
-      LLogicLogic.wn_absurd({a == b : U32}, e)
+      LLogicLogic.absurd({a == b : U32}, e)
 
 def wn_eq_sound(+a: U32, +b: U32, e: {U32.is_eq(a, b) == True{} : Bool}) -> {a == b : U32}:
   wn_sound_fin(a, b, U32.cmp(a, b), {==}, e)
@@ -110,22 +110,22 @@ def wn_tokis_dig(ok: Bool, d2: Nat, comma: Bool, -d: Nat, e: {Wr.tok.is(ok, d2, 
     case False{}:
       match comma:
         case True{}:
-          LLogicLogic.wn_absurd({False{} == True{} : Bool} & {d2 == d : Nat}, Equal.cong(Wr.Tok, Bool, wn_tok_isdig, Wr.Comma{}, Wr.Dig{d}, e))
+          LLogicLogic.absurd({False{} == True{} : Bool} & {d2 == d : Nat}, Equal.cong(Wr.Tok, Bool, wn_tok_isdig, Wr.Comma{}, Wr.Dig{d}, e))
         case False{}:
-          LLogicLogic.wn_absurd({False{} == True{} : Bool} & {d2 == d : Nat}, Equal.cong(Wr.Tok, Bool, wn_tok_isdig, Wr.Other{}, Wr.Dig{d}, e))
+          LLogicLogic.absurd({False{} == True{} : Bool} & {d2 == d : Nat}, Equal.cong(Wr.Tok, Bool, wn_tok_isdig, Wr.Other{}, Wr.Dig{d}, e))
 
 # tok.is answered Comma{}: the char was ','
 def wn_tokis_comma(ok: Bool, d2: Nat, comma: Bool, e: {Wr.tok.is(ok, d2, comma) == Wr.Comma{} : Wr.Tok})
   -> {comma == True{} : Bool}:
   match ok:
     case True{}:
-      LLogicLogic.wn_absurd({comma == True{} : Bool}, Equal.cong(Wr.Tok, Bool, wn_tok_iscomma, Wr.Dig{d2}, Wr.Comma{}, e))
+      LLogicLogic.absurd({comma == True{} : Bool}, Equal.cong(Wr.Tok, Bool, wn_tok_iscomma, Wr.Dig{d2}, Wr.Comma{}, e))
     case False{}:
       match comma:
         case True{}:
           {==}
         case False{}:
-          LLogicLogic.wn_absurd({False{} == True{} : Bool}, Equal.cong(Wr.Tok, Bool, wn_tok_iscomma, Wr.Other{}, Wr.Comma{}, e))
+          LLogicLogic.absurd({False{} == True{} : Bool}, Equal.cong(Wr.Tok, Bool, wn_tok_iscomma, Wr.Other{}, Wr.Comma{}, e))
 
 # a d below 10 is a digit, and the code 48 + d is the code of its char
 def wn_code(d: Nat, h: {Nat.is_lt(d, 10n) == True{} : Bool})
@@ -154,9 +154,9 @@ def wn_code(d: Nat, h: {Nat.is_lt(d, 10n) == True{} : Bool})
     case 10n+p:
       match p:
         case 0n:
-          LLogicLogic.wn_absurd({Chr{U32.from_nat(Nat.add(48n, 10n))} == Wr.dchar(10n) : Char} & {LLogicBool.wn_lt10(10n) == True{} : Bool}, h)
+          LLogicLogic.absurd({Chr{U32.from_nat(Nat.add(48n, 10n))} == Wr.dchar(10n) : Char} & {LLogicBool.wn_lt10(10n) == True{} : Bool}, h)
         case 1n+q:
-          LLogicLogic.wn_absurd({Chr{U32.from_nat(Nat.add(48n, 11n+q))} == Wr.dchar(11n+q) : Char} & {LLogicBool.wn_lt10(11n+q) == True{} : Bool}, h)
+          LLogicLogic.absurd({Chr{U32.from_nat(Nat.add(48n, 11n+q))} == Wr.dchar(11n+q) : Char} & {LLogicBool.wn_lt10(11n+q) == True{} : Bool}, h)
 
 # tok.code(x, d2) == Dig{d}: the char of code x is the digit d, below 10
 def wn_tdi(+x: U32, +d2: Nat, -d: Nat, +e: {Wr.tok.code(x, d2) == Wr.Dig{d} : Wr.Tok})
@@ -209,7 +209,7 @@ def wn_put_dec(r: Wr.Dec<Nat>) -> String:
 def wn_EC(ds: List<&2, Nat>, y: String, c: {LLogicBool.wn_canon(ds) == True{} : Bool}) -> {Wr.put_nat(LLogicNat.wo_value(ds), y) == LLogicString.wn_emit(ds, SCon{',', y}) : String}:
   match ds:
     case Nil{}:
-      LLogicLogic.wn_absurd({Wr.put_nat(LLogicNat.wo_value(Nil{}), y) == LLogicString.wn_emit(Nil{}, SCon{',', y}) : String}, c)
+      LLogicLogic.absurd({Wr.put_nat(LLogicNat.wo_value(Nil{}), y) == LLogicString.wn_emit(Nil{}, SCon{',', y}) : String}, c)
     case Con{+d, +t}:
       wn_E(t, d, y, c)
 
@@ -228,7 +228,7 @@ def wn_invh(tk: Wr.Tok, +k: Nat, +ds: List<&2, Nat>, +c: Char, +t: String, -n: N
         case 1n+j:
           match ds:
             case Nil{}:
-              LLogicLogic.wn_absurd({LLogicString.wn_emit(Nil{}, SCon{c, t}) == Wr.put_nat(n, rest) : String}, cd)
+              LLogicLogic.absurd({LLogicString.wn_emit(Nil{}, SCon{c, t}) == Wr.put_nat(n, rest) : String}, cd)
             case Con{+e, +u}:
               +r = ih(j, d <> (e <> u), LBool.wn_and_intro(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), wn_tdi_lt(c, d, et), cd), h)
               %Equal.sym(Char, c, Wr.dchar(d), wn_tdi_c(c, d, et)) : {LLogicString.wn_emit(e <> u, SCon{_, t}) == Wr.put_nat(n, rest) : String}

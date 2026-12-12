@@ -99,7 +99,7 @@ def pin.flip(+a: Nat, +b: Nat, h: {Nat.is_le(b, a) == False{} : Bool}) -> {Nat.i
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogic.pq.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
+      LLogic.absurd_true({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       pin.flip(p, q, h)
 
@@ -191,7 +191,7 @@ def pin.nc(+a: If.ToolPrio, +at: List<&2, If.ToolPrio>, +b: If.ToolPrio, +bt: Li
       {==}
     case True{} True{} False{}:
       +tp = LNat.wn_le_trans(If.ToolPrio.prio(b), If.ToolPrio.prio(a), If.ToolPrio.prio(x), eba, eax)
-      LLogic.pq.absurd({pis.ins(x, pis.merge(a <> at, b <> bt)) == pis.merge(pis.ins(x, a <> at), b <> bt) : List<&2, If.ToolPrio>}, Equal.trans(Bool, True{}, Nat.is_le(If.ToolPrio.prio(b), If.ToolPrio.prio(x)), False{}, Equal.sym(Bool, Nat.is_le(If.ToolPrio.prio(b), If.ToolPrio.prio(x)), True{}, tp), ebx))
+      LLogic.absurd_true({pis.ins(x, pis.merge(a <> at, b <> bt)) == pis.merge(pis.ins(x, a <> at), b <> bt) : List<&2, If.ToolPrio>}, Equal.trans(Bool, True{}, Nat.is_le(If.ToolPrio.prio(b), If.ToolPrio.prio(x)), False{}, Equal.sym(Bool, Nat.is_le(If.ToolPrio.prio(b), If.ToolPrio.prio(x)), True{}, tp), ebx))
     case True{} False{} True{}:
       %Equal.sym(Bool, Nat.is_le(If.ToolPrio.prio(b), If.ToolPrio.prio(a)), True{}, eba) : {pis.ins(x, Infer.is.if(List<&2, If.ToolPrio>, _, a <> pis.merge(at, b <> bt), b <> pis.merge(a <> at, bt))) == pis.merge(pis.ins(x, a <> at), b <> bt) : List<&2, If.ToolPrio>}
       %Equal.sym(Bool, Nat.is_le(If.ToolPrio.prio(a), If.ToolPrio.prio(x)), False{}, eax) : {Infer.is.if(List<&2, If.ToolPrio>, _, x <> a <> pis.merge(at, b <> bt), a <> pis.ins(x, pis.merge(at, b <> bt))) == pis.merge(Infer.is.if(List<&2, If.ToolPrio>, _, x <> a <> at, a <> pis.ins(x, at)), b <> bt) : List<&2, If.ToolPrio>}
@@ -220,7 +220,7 @@ def pin.nc(+a: If.ToolPrio, +at: List<&2, If.ToolPrio>, +b: If.ToolPrio, +bt: Li
     case False{} False{} True{}:
       +ab = pin.flip(If.ToolPrio.prio(a), If.ToolPrio.prio(b), eba)
       +tp = LNat.wn_le_trans(If.ToolPrio.prio(a), If.ToolPrio.prio(b), If.ToolPrio.prio(x), ab, ebx)
-      LLogic.pq.absurd({pis.ins(x, pis.merge(a <> at, b <> bt)) == pis.merge(pis.ins(x, a <> at), b <> bt) : List<&2, If.ToolPrio>}, Equal.trans(Bool, True{}, Nat.is_le(If.ToolPrio.prio(a), If.ToolPrio.prio(x)), False{}, Equal.sym(Bool, Nat.is_le(If.ToolPrio.prio(a), If.ToolPrio.prio(x)), True{}, tp), eax))
+      LLogic.absurd_true({pis.ins(x, pis.merge(a <> at, b <> bt)) == pis.merge(pis.ins(x, a <> at), b <> bt) : List<&2, If.ToolPrio>}, Equal.trans(Bool, True{}, Nat.is_le(If.ToolPrio.prio(a), If.ToolPrio.prio(x)), False{}, Equal.sym(Bool, Nat.is_le(If.ToolPrio.prio(a), If.ToolPrio.prio(x)), True{}, tp), eax))
     case False{} False{} False{}:
       %Equal.sym(Bool, Nat.is_le(If.ToolPrio.prio(b), If.ToolPrio.prio(a)), False{}, eba) : {pis.ins(x, Infer.is.if(List<&2, If.ToolPrio>, _, a <> pis.merge(at, b <> bt), b <> pis.merge(a <> at, bt))) == pis.merge(pis.ins(x, a <> at), b <> bt) : List<&2, If.ToolPrio>}
       %Equal.sym(Bool, Nat.is_le(If.ToolPrio.prio(b), If.ToolPrio.prio(x)), False{}, ebx) : {Infer.is.if(List<&2, If.ToolPrio>, _, x <> b <> pis.merge(a <> at, bt), b <> pis.ins(x, pis.merge(a <> at, bt))) == pis.merge(pis.ins(x, a <> at), b <> bt) : List<&2, If.ToolPrio>}

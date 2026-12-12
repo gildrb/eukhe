@@ -15,7 +15,7 @@ def pj.add_le_sub(a: Nat, t: Nat, +m: Nat, ha: {Nat.is_le(a, t) == True{} : Bool
     case 0n 1n+tp:
       hm
     case 1n+ap 0n:
-      LLogicLogic.pj.absurdF({Nat.is_le(Nat.add(1n+ap, m), 0n) == True{} : Bool}, ha)
+      LLogicLogic.absurd({Nat.is_le(Nat.add(1n+ap, m), 0n) == True{} : Bool}, ha)
     case 1n+ap 1n+tp:
       pj.add_le_sub(ap, tp, m, ha, hm)
 

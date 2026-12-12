@@ -44,7 +44,7 @@ def pcf.reported_sub(ls: List<&2, Cf.Leaf>, +q: Nat) -> {Cf.listed(Cf.reported(l
 def pcf.not_in(b: Bool, +ns: List<&2, Nat>, +rest: List<&2, Cf.Leaf>, +q: Nat, eb: {Cf.listed(ns, q) == b : Bool}, sub: {Cf.listed(ns, q) == True{} : Bool} -> {Cf.listed(Cf.paths(rest), q) == True{} : Bool}, out: {Cf.listed(Cf.paths(rest), q) == False{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      LLogicLogic.ppr.absurd({True{} == False{} : Bool}, Equal.trans(Bool, True{}, Cf.listed(Cf.paths(rest), q), False{}, Equal.sym(Bool, Cf.listed(Cf.paths(rest), q), True{}, sub(eb)), out))
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, Equal.trans(Bool, True{}, Cf.listed(Cf.paths(rest), q), False{}, Equal.sym(Bool, Cf.listed(Cf.paths(rest), q), True{}, sub(eb)), out))
     case False{}:
       {==}
 

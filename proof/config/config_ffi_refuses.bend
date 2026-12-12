@@ -18,7 +18,7 @@ def pcrf.go(+s: String, m: Maybe<&2, FC.Ask>, ef: {FC.ffi(s) == LFT.pto.of(m) : 
       ef
     case Some{+a}:
       +ft = Equal.trans(Bool, False{}, LawsBase.wire_opens_err(FC.ffi(s)), True{}, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(CS.cf_w_reply(a)), LawsBase.wire_opens_err(FC.ffi(s)), Equal.sym(Bool, LawsBase.wire_opens_err(CS.cf_w_reply(a)), False{}, LFT.pto.reply_not_err(a)), Equal.cong(String, Bool, z => LawsBase.wire_opens_err(z), CS.cf_w_reply(a), FC.ffi(s), Equal.sym(String, FC.ffi(s), CS.cf_w_reply(a), ef))), bad)
-      LLogicLogic.ppr.absurdF({FC.ffi(s) == Wr.err("config: malformed request") : String}, ft)
+      LLogicLogic.absurd({FC.ffi(s) == Wr.err("config: malformed request") : String}, ft)
 
 def Config.config_ffi_refuses(s, bad):
   pcrf.go(s, CS.cf_read(s), LFT.pto.ffi(s), bad)

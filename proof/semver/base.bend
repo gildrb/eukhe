@@ -136,9 +136,9 @@ def ps.num_trans(a: Nat, b: Nat, c: Nat, h1: {Sv.Num.le(a, b) == True{} : Bool},
     case 0n _ _:
       {==}
     case 1n+p 0n _:
-      LLogicLogic.semver.ps.absurdF({Sv.Num.le(1n+p, c) == True{} : Bool}, h1)
+      LLogicLogic.absurd({Sv.Num.le(1n+p, c) == True{} : Bool}, h1)
     case 1n+p 1n+q 0n:
-      LLogicLogic.semver.ps.absurdF({False{} == True{} : Bool}, h2)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h2)
     case 1n+p 1n+q 1n+r:
       ps.num_trans(p, q, r, h1, h2)
 
@@ -169,7 +169,7 @@ def ps.lt_irrefl(+v: Sv.Ver) -> {False{} == Sv.Ver.lt(v, v) : Bool}:
 # a version newer than u is not u
 def ps.lt_ne(+u: Sv.Ver, -w: Sv.Ver, h: {Sv.Ver.lt(u, w) == True{} : Bool}, e: {u == w : Sv.Ver}) -> Empty:
   +self = Equal.cong(Sv.Ver, Bool, x => Sv.Ver.lt(u, x), u, w, e)
-  LLogicLogic.semver.ps.absurdF(Empty, Equal.trans(Bool, False{}, Sv.Ver.lt(u, w), True{}, Equal.trans(Bool, False{}, Sv.Ver.lt(u, u), Sv.Ver.lt(u, w), ps.lt_irrefl(u), self), h))
+  LLogicLogic.absurd(Empty, Equal.trans(Bool, False{}, Sv.Ver.lt(u, w), True{}, Equal.trans(Bool, False{}, Sv.Ver.lt(u, u), Sv.Ver.lt(u, w), ps.lt_irrefl(u), self), h))
 
 # m names a number of at least p
 def ps.atl(p: Nat, m: Maybe<&2, Nat>) -> Bool:
@@ -209,7 +209,7 @@ def ps.atl_keep(+p: Nat, b: Bool, +q: Nat, acc: Maybe<&2, Nat>, h: {ps.atl(p, ac
     case True{}:
       match acc:
         case None{}:
-          LLogicLogic.semver.ps.absurdF({ps.atl(p, Sv.Rel.max(q, None{})) == True{} : Bool}, h)
+          LLogicLogic.absurd({ps.atl(p, Sv.Rel.max(q, None{})) == True{} : Bool}, h)
         case Some{+r}:
           ps.num_trans(p, r, Sv.Num.max(q, r), h, ps.le_max_r(q, r))
     case False{}:
@@ -238,14 +238,14 @@ def semver.ps.le_succ(p: Nat, q: Nat, h: {Sv.Num.le(p, q) == True{} : Bool}) -> 
     case 0n _:
       {==}
     case 1n+a 0n:
-      LLogicLogic.semver.ps.absurdF({Sv.Num.le(1n+0n, 1n+a) == False{} : Bool}, h)
+      LLogicLogic.absurd({Sv.Num.le(1n+0n, 1n+a) == False{} : Bool}, h)
     case 1n+a 1n+b:
       semver.ps.le_succ(a, b, h)
 
 def ps.after_gt(+p: Nat, m: Maybe<&2, Nat>, h: {ps.atl(p, m) == True{} : Bool}) -> {Sv.Num.le(Sv.Rel.after(m), p) == False{} : Bool}:
   match m:
     case None{}:
-      LLogicLogic.semver.ps.absurdF({Sv.Num.le(0n, p) == False{} : Bool}, h)
+      LLogicLogic.absurd({Sv.Num.le(0n, p) == False{} : Bool}, h)
     case Some{q}:
       semver.ps.le_succ(p, q, h)
 
@@ -287,7 +287,7 @@ def ps.next_ne.go(+s: Sv.Ver, +xs: List<&2, String>, +t: String, +ys: List<&2, S
     case False{}:
       +same = Equal.cong(Sv.Ver, Bool, x => Sv.Ver.in_series(s, x), v, Sv.Rel.next(s, List.append(&2, String, xs, t <> ys)), e)
       +into = Equal.trans(Bool, Sv.Ver.in_series(s, v), Sv.Ver.in_series(s, Sv.Rel.next(s, List.append(&2, String, xs, t <> ys))), True{}, same, ps.series_next(s, List.append(&2, String, xs, t <> ys)))
-      LLogicLogic.semver.ps.absurdF(Empty, Equal.trans(Bool, False{}, Sv.Ver.in_series(s, v), True{}, Equal.sym(Bool, Sv.Ver.in_series(s, v), False{}, eb), into))
+      LLogicLogic.absurd(Empty, Equal.trans(Bool, False{}, Sv.Ver.in_series(s, v), True{}, Equal.sym(Bool, Sv.Ver.in_series(s, v), False{}, eb), into))
 
 # no version tag names the next release
 def ps.next_ne(+s: Sv.Ver, +xs: List<&2, String>, +t: String, +ys: List<&2, String>, +v: Sv.Ver, parsed: {Sv.Tag.ver(t) == Some{v} : Maybe<&2, Sv.Ver>}) -> {v != Sv.Rel.next(s, List.append(&2, String, xs, t <> ys)) : Sv.Ver}:
@@ -390,7 +390,7 @@ def sv_lead_mono(a: Nat, b: Nat, t: String, h: {Nat.is_le(a, b) == True{} : Bool
     case 0n _ _:
       {==}
     case 1n++p 0n _:
-      LLogicLogic.semver.ps.absurdF({Bool.or(FSv.lead(1n+p, t), FSv.lead(0n, t)) == FSv.lead(1n+p, t) : Bool}, h)
+      LLogicLogic.absurd({Bool.or(FSv.lead(1n+p, t), FSv.lead(0n, t)) == FSv.lead(1n+p, t) : Bool}, h)
     case 1n++p 1n++q SNil{}:
       {==}
     case 1n++p 1n++q SCon{c, +u}:
@@ -427,7 +427,7 @@ def sv_le_down(k: Nat, n: Nat, h: {Nat.is_le(1n+k, n) == True{} : Bool}) -> {Nat
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.semver.ps.absurdF({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       sv_le_down(p, q, h)
 
@@ -638,9 +638,9 @@ def sv_ex_tags(+s: String, +c: String, +s2: String, d: Wr.Dec<List<&2, String>>,
         case SNil{}:
           (FSv.QRelease{c, ts}, sv_ex_rel(s, c, s2, ts, sv_tags_ex(s2, ts, "", ed), es))
         case SCon{x, y}:
-          LLogicLogic.semver.ps.absurd(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.semver.ps.absurd(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
 
 # s is the tag t, then s1, and s1 is x
 def sv_ex_sub(-s: String, -s1: String, -x: String, e1: {s1 == x : String}, es: {s == Wr.put_nat(0n, s1) : String}) -> {s == Wr.put_nat(0n, x) : String}:
@@ -661,7 +661,7 @@ def sv_ex_rel_str(+s: String, +s1: String, d: Wr.Dec<String>, ed: {Wr.get_str(s1
       +e1 = Wire.wire_str_exact(s1, c, s2, ed)
       sv_ex_tags(s, c, s2, Wr.get_list(~String, ~Wr.get_str, s2), {==}, sv_ex_sub(s, s1, Wr.put_str(c, s2), e1, es), ok)
     case Wr.Bad{}:
-      LLogicLogic.semver.ps.absurd(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
 
 def sv_ex_ser_rel(+s: String, +w: String, +s2: String, d: Wr.Dec<String>, ed: {Wr.get_str(s2) == d : Wr.Dec<String>}, es: {s == Wr.put_nat(1n, Wr.put_str(w, s2)) : String}, ok: {LawsBase.wire_opens_err(FSv.ffi.got(FSv.get_series.release(w, d))) == False{} : Bool}) -> Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>:
   match d:
@@ -670,16 +670,16 @@ def sv_ex_ser_rel(+s: String, +w: String, +s2: String, d: Wr.Dec<String>, ed: {W
         case SNil{}:
           (FSv.QSeries{w, r}, sv_ex_ser(s, w, s2, r, Wire.wire_str_exact(s2, r, "", ed), es))
         case SCon{x, y}:
-          LLogicLogic.semver.ps.absurd(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.semver.ps.absurd(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
 
 def sv_ex_ser_str(+s: String, +s1: String, d: Wr.Dec<String>, ed: {Wr.get_str(s1) == d : Wr.Dec<String>}, es: {s == Wr.put_nat(1n, s1) : String}, ok: {LawsBase.wire_opens_err(FSv.ffi.got(FSv.get_series(d))) == False{} : Bool}) -> Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>:
   match d:
     case Wr.Got{+w, +s2}:
       sv_ex_ser_rel(s, w, s2, Wr.get_str(s2), {==}, sv_ex_sub1(s, s1, Wr.put_str(w, s2), Wire.wire_str_exact(s1, w, s2, ed), es), ok)
     case Wr.Bad{}:
-      LLogicLogic.semver.ps.absurd(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
 
 # a reply that is no error comes from a spelled request
 def sv_ex_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSv.ffi.got(FSv.get_req.start(d))) == False{} : Bool}) -> Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>:
@@ -691,6 +691,6 @@ def sv_ex_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
         case 1n:
           sv_ex_ser_str(s, s1, Wr.get_str(s1), {==}, Wire.wire_nat_exact(s, 1n, s1, ed), ok)
         case 2n+u:
-          LLogicLogic.semver.ps.absurd(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.semver.ps.absurd(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)

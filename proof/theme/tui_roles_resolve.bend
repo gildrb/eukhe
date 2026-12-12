@@ -17,14 +17,14 @@ def pu.and_l(+a: Bool, +b: Bool, +h: {Bool.and(a, b) == True{} : Bool}) -> {a ==
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.pu.absurd_ft({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h)
 
 def pu.and_r(+a: Bool, +b: Bool, +h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      LLogicLogic.pu.absurd_ft({b == True{} : Bool}, h)
+      LLogicLogic.absurd({b == True{} : Bool}, h)
 
 # The roles
 # ---------
@@ -49,7 +49,7 @@ def pu.get_found(+p: List<&2, Maybe<&2, TFile.Val>>, +r: Nat, +hc: {TPalette.com
   -> {TC.found(TFile.Val, List.get(&2, Maybe<&2, TFile.Val>, p, r)) == True{} : Bool}:
   match p r:
     case Nil{} q:
-      LLogicLogic.pu.absurd_ft({TC.found(TFile.Val, List.get(&2, Maybe<&2, TFile.Val>, Nil{}, q)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(q, 0n), True{}, LNat.pu.lt_zero_f(q), hl))
+      LLogicLogic.absurd({TC.found(TFile.Val, List.get(&2, Maybe<&2, TFile.Val>, Nil{}, q)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(q, 0n), True{}, LNat.pu.lt_zero_f(q), hl))
     case Con{+v, +rest} 0n:
       pu.and_l(Maybe.is_some(&2, TFile.Val, v), TPalette.complete(rest), hc)
     case Con{+v, +rest} 1n+q:

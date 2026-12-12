@@ -32,14 +32,14 @@ def pc.act_eq(rest: List<&2, Ch.Sub>, +m: Nat, +a: Ch.Act, o: {LA.pc.Old(rest, m
         case Ch.Sub{+j, f}:
           match f:
             case Ch.Queued{}:
-              LLogicLogic.child.pc.absurd({Ch.Sub{j, Ch.Queued{}} <> r == Ch.act(Ch.Sub{j, Ch.Queued{}} <> r, a) : List<&2, Ch.Sub>}, o)
+              LLogicLogic.absurd({Ch.Sub{j, Ch.Queued{}} <> r == Ch.act(Ch.Sub{j, Ch.Queued{}} <> r, a) : List<&2, Ch.Sub>}, o)
             case Ch.Withdrawn{}:
               %pc.act_eq(r, j, a, LA.pc.and_r(Nat.is_le(1n+j, m), LA.pc.Old(r, j), o)) : {Ch.Sub{j, Ch.Withdrawn{}} <> r == Ch.Sub{j, Ch.Withdrawn{}} <> _ : List<&2, Ch.Sub>}
               {==}
             case Ch.Placed{}:
-              LLogicLogic.child.pc.absurd({Ch.Sub{j, Ch.Placed{}} <> r == Ch.act(Ch.Sub{j, Ch.Placed{}} <> r, a) : List<&2, Ch.Sub>}, o)
+              LLogicLogic.absurd({Ch.Sub{j, Ch.Placed{}} <> r == Ch.act(Ch.Sub{j, Ch.Placed{}} <> r, a) : List<&2, Ch.Sub>}, o)
             case Ch.Read{}:
-              LLogicLogic.child.pc.absurd({Ch.Sub{j, Ch.Read{}} <> r == Ch.act(Ch.Sub{j, Ch.Read{}} <> r, a) : List<&2, Ch.Sub>}, o)
+              LLogicLogic.absurd({Ch.Sub{j, Ch.Read{}} <> r == Ch.act(Ch.Sub{j, Ch.Read{}} <> r, a) : List<&2, Ch.Sub>}, o)
 
 # resubmits_per_abort: the potential pot = 1 + the withdrawn submissions
 # bounds the inbox (all but the newest are withdrawn) and grows only at a
@@ -85,13 +85,13 @@ def pc.old_len(rest: List<&2, Ch.Sub>, +m: Nat, o: {LA.pc.Old(rest, m) == True{}
         case Ch.Sub{+j, f}:
           match f:
             case Ch.Queued{}:
-              LLogicLogic.child.pc.absurd({Nat.is_le(1n+List.length(&2, Ch.Sub, Ch.Sub{j, Ch.Queued{}} <> r), pc.slots(Ch.Sub{j, Ch.Queued{}} <> r)) == True{} : Bool}, o)
+              LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, Ch.Sub, Ch.Sub{j, Ch.Queued{}} <> r), pc.slots(Ch.Sub{j, Ch.Queued{}} <> r)) == True{} : Bool}, o)
             case Ch.Withdrawn{}:
               pc.old_len(r, j, LA.pc.and_r(Nat.is_le(1n+j, m), LA.pc.Old(r, j), o))
             case Ch.Placed{}:
-              LLogicLogic.child.pc.absurd({Nat.is_le(1n+List.length(&2, Ch.Sub, Ch.Sub{j, Ch.Placed{}} <> r), pc.slots(Ch.Sub{j, Ch.Placed{}} <> r)) == True{} : Bool}, o)
+              LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, Ch.Sub, Ch.Sub{j, Ch.Placed{}} <> r), pc.slots(Ch.Sub{j, Ch.Placed{}} <> r)) == True{} : Bool}, o)
             case Ch.Read{}:
-              LLogicLogic.child.pc.absurd({Nat.is_le(1n+List.length(&2, Ch.Sub, Ch.Sub{j, Ch.Read{}} <> r), pc.slots(Ch.Sub{j, Ch.Read{}} <> r)) == True{} : Bool}, o)
+              LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, Ch.Sub, Ch.Sub{j, Ch.Read{}} <> r), pc.slots(Ch.Sub{j, Ch.Read{}} <> r)) == True{} : Bool}, o)
 
 def pc.len_le(inbox: List<&2, Ch.Sub>, kin: {LA.pc.Kin(inbox) == True{} : Bool}) -> {Nat.is_le(List.length(&2, Ch.Sub, inbox), pc.slots(inbox)) == True{} : Bool}:
   match inbox:

@@ -239,7 +239,7 @@ def sf.go(-s: String, d: Wr.Dec<Nat>, np: sf.NP(s, d)) -> sf.RP(s, FSv.get_req.s
       Unit{}
 
 def sf.tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  LLogicLogic.pt.absurd(G, e)
+  LLogicLogic.absurd_true(G, e)
 
 def sf.top.spell(-s: String, q: FSv.Req, rp: ({s == sf.spell(q, "") : String} & {Semver.req_fits(q) == True{} : Bool})) -> ({s == Semver.spell_req(q) : String} & {Semver.req_fits(q) == True{} : Bool}):
   match q:

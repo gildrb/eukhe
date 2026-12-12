@@ -23,7 +23,7 @@ import ../base/logic/nat.bend as LLogicNat
 import ../base/wire.bend as LWire
 
 def cb_absurd2(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  LLogicLogic.cb_absurd(G, Equal.sym(Bool, True{}, False{}, e))
+  LLogicLogic.absurd(G, Equal.sym(Bool, True{}, False{}, e))
 
 def cb_or_false_l(+a: Bool, -b: Bool, e: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
@@ -44,7 +44,7 @@ def cb_not_true(+a: Bool, e: {Bool.not(a) == True{} : Bool}) -> {a == False{} : 
     case False{}:
       {==}
     case True{}:
-      LLogicLogic.cb_absurd({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
 
 # Lists
 # -----
@@ -147,7 +147,7 @@ def cb_name_lows(+w: List<&2, Nat>, h: {Command.cmd_name_ok(w) == True{} : Bool}
 def cb_typed_spaceless(w: List<&2, Nat>, h: {Command.cmd_typed(w) == True{} : Bool}) -> {Command.cmd_spaceless(w) == True{} : Bool}:
   match w:
     case Nil{}:
-      LLogicLogic.cb_absurd({Command.cmd_spaceless(Nil{}) == True{} : Bool}, h)
+      LLogicLogic.absurd({Command.cmd_spaceless(Nil{}) == True{} : Bool}, h)
     case Con{c, r}:
       h
 
@@ -435,7 +435,7 @@ def cb_decl_names_at(b: Bool, +q: List<&2, List<&2, Nat>>, +p: List<&2, List<&2,
 def cb_decl_names(t: List<&2, Cmd.Ent>, +p: List<&2, List<&2, Nat>>, +ok: {Command.cmd_wf(t) == True{} : Bool}, d: {Command.cmd_declared(t, p) == True{} : Bool}) -> {Command.cmd_names_ok(p) == True{} : Bool}:
   match t:
     case Nil{}:
-      LLogicLogic.cb_absurd({Command.cmd_names_ok(p) == True{} : Bool}, d)
+      LLogicLogic.absurd({Command.cmd_names_ok(p) == True{} : Bool}, d)
     case Con{Cmd.Ent{+q, +a, +r, +f, +g}, +rest}:
       +hh = LLogicBool.cb_and_l(Bool.and(Command.cmd_names_ok(q), Command.cmd_names_ok(a)), Command.cmd_wf(rest), ok)
       cb_decl_names_at(Command.cmd_path_eq(q, p), q, p, Cmd.Ent{q, a, r, f, g}, Command.cmd_lookup(rest, p), {==}, LLogicBool.cb_and_l(Command.cmd_names_ok(q), Command.cmd_names_ok(a), hh), d, d2 => cb_decl_names(rest, p, LLogicBool.cb_and_r(Bool.and(Command.cmd_names_ok(q), Command.cmd_names_ok(a)), Command.cmd_wf(rest), ok), d2))
@@ -504,7 +504,7 @@ def cb_found(+e: Cmd.Ent, +p: List<&2, List<&2, Nat>>, h: {Command.cmd_path_eq(C
 def cb_land_walk(m: Maybe<&2, Cmd.Ent>, -q: List<&2, List<&2, Nat>>, -f: Bool, -w: List<&2, Nat>, +p: List<&2, List<&2, Nat>>, hs: {Command.cmd_some(m) == True{} : Bool}, hf: {cb_fits(m, p) == True{} : Bool}) -> {Cmd.step.walk(m, q, f, w) == cb_st.of(m, p) : Cmd.St}:
   match m:
     case None{}:
-      LLogicLogic.cb_absurd({Cmd.step.walk(None{}, q, f, w) == cb_st.of(None{}, p) : Cmd.St}, hs)
+      LLogicLogic.absurd({Cmd.step.walk(None{}, q, f, w) == cb_st.of(None{}, p) : Cmd.St}, hs)
     case Some{+e}:
       %cb_found(e, p, hf) : {Cmd.Walk{Cmd.Ent.path(e), e} == Cmd.Walk{_, e} : Cmd.St}
       {==}
@@ -512,7 +512,7 @@ def cb_land_walk(m: Maybe<&2, Cmd.Ent>, -q: List<&2, List<&2, Nat>>, -f: Bool, -
 def cb_land_top(m: Maybe<&2, Cmd.Ent>, +p: List<&2, List<&2, Nat>>, hs: {Command.cmd_some(m) == True{} : Bool}, hf: {cb_fits(m, p) == True{} : Bool}) -> {Cmd.step.top(m) == cb_st.of(m, p) : Cmd.St}:
   match m:
     case None{}:
-      LLogicLogic.cb_absurd({Cmd.step.top(None{}) == cb_st.of(None{}, p) : Cmd.St}, hs)
+      LLogicLogic.absurd({Cmd.step.top(None{}) == cb_st.of(None{}, p) : Cmd.St}, hs)
     case Some{+e}:
       %cb_found(e, p, hf) : {Cmd.Walk{Cmd.Ent.path(e), e} == Cmd.Walk{_, e} : Cmd.St}
       {==}
@@ -520,7 +520,7 @@ def cb_land_top(m: Maybe<&2, Cmd.Ent>, +p: List<&2, List<&2, Nat>>, hs: {Command
 def cb_alias_some(m: Maybe<&2, Cmd.Ent>, -t: List<&2, Cmd.Ent>, -q: List<&2, List<&2, Nat>>, -x: List<&2, Nat>, h: {Command.cmd_some(m) == True{} : Bool}) -> {Cmd.search.alias(m, t, q, x) == m : Maybe<&2, Cmd.Ent>}:
   match m:
     case None{}:
-      LLogicLogic.cb_absurd({Cmd.search.alias(None{}, t, q, x) == None{} : Maybe<&2, Cmd.Ent>}, h)
+      LLogicLogic.absurd({Cmd.search.alias(None{}, t, q, x) == None{} : Maybe<&2, Cmd.Ent>}, h)
     case Some{e}:
       {==}
 
@@ -544,14 +544,14 @@ def cb_search_miss(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +w: List<
 def cb_step_word(w: List<&2, Nat>, -s: Cmd.St, -t: List<&2, Cmd.Ent>, h: {Command.cmd_typed(w) == True{} : Bool}) -> {Cmd.step(s, t, w) == Cmd.step.word(s, t, w) : Cmd.St}:
   match w:
     case Nil{}:
-      LLogicLogic.cb_absurd({Cmd.step(s, t, Nil{}) == Cmd.step.word(s, t, Nil{}) : Cmd.St}, h)
+      LLogicLogic.absurd({Cmd.step(s, t, Nil{}) == Cmd.step.word(s, t, Nil{}) : Cmd.St}, h)
     case Con{c, r}:
       {==}
 
 def cb_step_walk(m: Maybe<&2, Cmd.Ent>, +t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, hs: {Command.cmd_some(m) == True{} : Bool}, +hx: {Command.cmd_name_ok(x) == True{} : Bool}, +d: {Command.cmd_declared(t, List.append(&2, List<&2, Nat>, q, [x])) == True{} : Bool}) -> {Cmd.step(cb_st.of(m, q), t, x) == cb_st.of(Command.cmd_lookup(t, List.append(&2, List<&2, Nat>, q, [x])), List.append(&2, List<&2, Nat>, q, [x])) : Cmd.St}:
   match m:
     case None{}:
-      LLogicLogic.cb_absurd({Cmd.step(cb_st.of(None{}, q), t, x) == cb_st.of(Command.cmd_lookup(t, List.append(&2, List<&2, Nat>, q, [x])), List.append(&2, List<&2, Nat>, q, [x])) : Cmd.St}, hs)
+      LLogicLogic.absurd({Cmd.step(cb_st.of(None{}, q), t, x) == cb_st.of(Command.cmd_lookup(t, List.append(&2, List<&2, Nat>, q, [x])), List.append(&2, List<&2, Nat>, q, [x])) : Cmd.St}, hs)
     case Some{+e}:
       +qx = List.append(&2, List<&2, Nat>, q, [x])
       %Equal.sym(Cmd.St, Cmd.step(Cmd.Walk{q, e}, t, x), Cmd.step.word(Cmd.Walk{q, e}, t, x), cb_step_word(x, Cmd.Walk{q, e}, t, LLogicBool.cb_and_l(Command.cmd_typed(x), Command.cmd_eq(Command.cmd_lower(x), x), hx))) : {_ == cb_st.of(Command.cmd_lookup(t, qx), qx) : Cmd.St}
@@ -661,7 +661,7 @@ def cb_miss(t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, w: List<&2, Nat>) 
 def cb_miss_walk(m: Maybe<&2, Cmd.Ent>, +t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +w: List<&2, Nat>, hs: {Command.cmd_some(m) == True{} : Bool}, hw: {Command.cmd_typed(w) == True{} : Bool}, miss: {Command.cmd_takes(t, q, Command.cmd_lower(w)) == False{} : Bool}) -> {Cmd.step(cb_st.of(m, q), t, w) == Cmd.step.miss(Command.cmd_free.of(m), q, w) : Cmd.St}:
   match m:
     case None{}:
-      LLogicLogic.cb_absurd({Cmd.step(cb_st.of(None{}, q), t, w) == Cmd.step.miss(Command.cmd_free.of(None{}), q, w) : Cmd.St}, hs)
+      LLogicLogic.absurd({Cmd.step(cb_st.of(None{}, q), t, w) == Cmd.step.miss(Command.cmd_free.of(None{}), q, w) : Cmd.St}, hs)
     case Some{Cmd.Ent{+p, +a, +r, +f, +g}}:
       %Equal.sym(Cmd.St, Cmd.step(Cmd.Walk{q, Cmd.Ent{p, a, r, f, g}}, t, w), Cmd.step.word(Cmd.Walk{q, Cmd.Ent{p, a, r, f, g}}, t, w), cb_step_word(w, Cmd.Walk{q, Cmd.Ent{p, a, r, f, g}}, t, hw)) : {_ == Cmd.step.miss(f, q, w) : Cmd.St}
       %Equal.sym(Maybe<&2, Cmd.Ent>, Cmd.search(t, q, Cmd.lows(w)), None{}, cb_search_miss(t, q, w, Command.cmd_lower(w), cb_lows(w), miss)) : {Cmd.step.walk(_, q, f, w) == Cmd.step.miss(f, q, w) : Cmd.St}
@@ -698,7 +698,7 @@ def cb_line_miss(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +w: List<&2
 def kr_st_of(m: Maybe<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, +line: List<&2, Nat>, p: List<&2, Nat>, sel: Cmd.Sel, k: Cmd.Press, s: {Command.cmd_some(m) == True{} : Bool}) -> {Cmd.key.row(Cmd.row(sel, t, q), k, t, line, p) == Cmd.key.at(cb_st.of(m, q), t, line, p, sel, k) : Cmd.Out}:
   match m:
     case None{}:
-      LLogicLogic.cb_absurd({Cmd.key.row(Cmd.row(sel, t, q), k, t, line, p) == Cmd.key.at(cb_st.of(None{}, q), t, line, p, sel, k) : Cmd.Out}, s)
+      LLogicLogic.absurd({Cmd.key.row(Cmd.row(sel, t, q), k, t, line, p) == Cmd.key.at(cb_st.of(None{}, q), t, line, p, sel, k) : Cmd.Out}, s)
     case Some{e}:
       {==}
 

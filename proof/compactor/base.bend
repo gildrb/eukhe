@@ -19,14 +19,14 @@ def pc.lt_succ_of_le(a: Nat, b: Nat, e: {Nat.is_le(a, b) == True{} : Bool}) -> {
     case 0n q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.pc.absurd_ft({Nat.is_lt(1n+p, 1n) == True{} : Bool}, e)
+      LLogicLogic.absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, e)
     case 1n+p 1n+q:
       pc.lt_succ_of_le(p, q, e)
 
 def pc.le_succ_of_lt(a: Nat, b: Nat, e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(1n+a, b) == True{} : Bool}:
   match a b:
     case p 0n:
-      LLogicLogic.pc.lt_zero({Nat.is_le(1n+p, 0n) == True{} : Bool}, p, e)
+      LLogicLogic.lt_zero({Nat.is_le(1n+p, 0n) == True{} : Bool}, p, e)
     case 0n 1n+q:
       LNat.compactor.pc.le_zero(q)
     case 1n+p 1n+q:
@@ -51,7 +51,7 @@ def pc.and_true(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : 
     case True{}:
       eb
     case False{}:
-      LLogicLogic.pc.absurd_ft({False{} == True{} : Bool}, ea)
+      LLogicLogic.absurd({False{} == True{} : Bool}, ea)
 
 def pc.lt_self(+x: Nat) -> {Nat.is_lt(x, 1n+x) == True{} : Bool}:
   pc.lt_succ_of_le(x, x, LNat.compactor.pc.le_refl(x))
@@ -66,9 +66,9 @@ def pc.after_falls(n: Nat, o: C.Outcome, +m: Nat, lands: {C.Outcome.lands(o) == 
     case 1n+p C.Failed{}:
       pc.lt_self(Nat.add(p, m))
     case p C.Disk{}:
-      LLogicLogic.pc.absurd_ft({Nat.is_lt(Nat.add(C.Pend.weight(C.Pend.after(C.Owed{p}, C.Disk{})), m), Nat.add(1n+p, m)) == True{} : Bool}, lands)
+      LLogicLogic.absurd({Nat.is_lt(Nat.add(C.Pend.weight(C.Pend.after(C.Owed{p}, C.Disk{})), m), Nat.add(1n+p, m)) == True{} : Bool}, lands)
     case p C.Stopped{}:
-      LLogicLogic.pc.absurd_ft({Nat.is_lt(Nat.add(C.Pend.weight(C.Pend.after(C.Owed{p}, C.Stopped{})), m), Nat.add(1n+p, m)) == True{} : Bool}, lands)
+      LLogicLogic.absurd({Nat.is_lt(Nat.add(C.Pend.weight(C.Pend.after(C.Owed{p}, C.Stopped{})), m), Nat.add(1n+p, m)) == True{} : Bool}, lands)
 
 # and no outcome raises it
 def pc.after_holds(n: Nat, o: C.Outcome, +m: Nat) -> {Nat.is_le(Nat.add(C.Pend.weight(C.Pend.after(C.Owed{n}, o)), m), Nat.add(1n+n, m)) == True{} : Bool}:
@@ -89,9 +89,9 @@ def pc.after_holds(n: Nat, o: C.Outcome, +m: Nat) -> {Nat.is_le(Nat.add(C.Pend.w
 def pc.settle_falls(ps: List<&2, C.Pend>, k: Nat, o: C.Outcome, due: {C.pending_at(ps, k) == True{} : Bool}, lands: {C.Outcome.lands(o) == True{} : Bool}) -> {Nat.is_lt(C.measure(C.hit(ps, k, o)), C.measure(ps)) == True{} : Bool}:
   match ps k:
     case Nil{} j:
-      LLogicLogic.pc.absurd_ft({Nat.is_lt(0n, 0n) == True{} : Bool}, due)
+      LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, due)
     case C.Made{} <> rest 0n:
-      LLogicLogic.pc.absurd_ft({Nat.is_lt(C.measure(rest), C.measure(rest)) == True{} : Bool}, due)
+      LLogicLogic.absurd({Nat.is_lt(C.measure(rest), C.measure(rest)) == True{} : Bool}, due)
     case C.Owed{n} <> rest 0n:
       pc.after_falls(n, o, C.measure(rest), lands)
     case p <> rest 1n+j:
@@ -254,9 +254,9 @@ def lp.plus_one(x: C.Line, +l: Maybe<&2, List<&2, C.W>>, +k: Nat, e: {x == C.Lin
 def lp.next(fit: Bool, less: Bool, -ws: List<&2, C.W>, -node: Nat, -b: Maybe<&2, List<&2, C.W>>, -input: List<&2, C.W>, -rec: C.Line, ef: {fit == False{} : Bool}, el: {less == True{} : Bool}) -> {C.line.next(fit, less, ws, node, b, input, rec) == C.Line.more(rec) : C.Line}:
   match fit less:
     case True{} y:
-      LLogicLogic.pc.absurd_tf({C.line.next(True{}, y, ws, node, b, input, rec) == C.Line.more(rec) : C.Line}, ef)
+      LLogicLogic.absurd_true({C.line.next(True{}, y, ws, node, b, input, rec) == C.Line.more(rec) : C.Line}, ef)
     case False{} False{}:
-      LLogicLogic.pc.absurd_ft({C.line.next(False{}, False{}, ws, node, b, input, rec) == C.Line.more(rec) : C.Line}, el)
+      LLogicLogic.absurd({C.line.next(False{}, False{}, ws, node, b, input, rec) == C.Line.more(rec) : C.Line}, el)
     case False{} True{}:
       {==}
 
@@ -280,7 +280,7 @@ def lp.less(-node: Nat, b: Maybe<&2, List<&2, C.W>>, +bl: Nat, +t: List<&2, C.W>
 def lp.empty(-G: Type, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, -more: List<&2, C.Reply>, go: {Compactor.asks(C.Says{Nil{}} <> more, node, b) == True{} : Bool}) -> G:
   +e1 = LLogicBool.wr_and_l(Bool.and(Nat.is_lt(node, 0n), Compactor.below(b, 0n)), Compactor.asks(more, node, Some{Nil{}}), go)
   +e2 = LLogicBool.wr_and_l(Nat.is_lt(node, 0n), Compactor.below(b, 0n), e1)
-  LLogicLogic.pc.absurd_ft(G, Equal.trans(Bool, False{}, Nat.is_lt(node, 0n), True{}, LNat.pu.lt_zero_f(node), e2))
+  LLogicLogic.absurd(G, Equal.trans(Bool, False{}, Nat.is_lt(node, 0n), True{}, LNat.pu.lt_zero_f(node), e2))
 
 def lp.go(ps: List<&2, C.Reply>, +T: Nat, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: Nat, +rest: List<&2, C.Reply>, +input: List<&2, C.W>, lk: lp.Lk(node, b, bl), +go: {Compactor.asks(ps, node, b) == True{} : Bool}) -> {C.line.go(Nat.add(List.length(&2, C.Reply, ps), T), node, b, bl, List.append(&2, C.Reply, ps, rest), input) == lp.plus(C.line.go(T, node, Compactor.last_said(ps, b), lp.bl(ps, bl), rest, input), List.length(&2, C.Reply, ps)) : C.Line}:
   match ps:
@@ -289,7 +289,7 @@ def lp.go(ps: List<&2, C.Reply>, +T: Nat, +node: Nat, +b: Maybe<&2, List<&2, C.W
     case r <> +more:
       match r:
         case C.Erred{}:
-          LLogicLogic.pc.absurd_ft({C.line.go(Nat.add(1n+List.length(&2, C.Reply, more), T), node, b, bl, C.Erred{} <> List.append(&2, C.Reply, more, rest), input) == lp.plus(C.line.go(T, node, Compactor.last_said(more, b), lp.bl(more, bl), rest, input), 1n+List.length(&2, C.Reply, more)) : C.Line}, go)
+          LLogicLogic.absurd({C.line.go(Nat.add(1n+List.length(&2, C.Reply, more), T), node, b, bl, C.Erred{} <> List.append(&2, C.Reply, more, rest), input) == lp.plus(C.line.go(T, node, Compactor.last_said(more, b), lp.bl(more, bl), rest, input), 1n+List.length(&2, C.Reply, more)) : C.Line}, go)
         case C.Says{ws}:
           match ws:
             case Nil{}:
@@ -317,7 +317,7 @@ def lp.lk(ps: List<&2, C.Reply>, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: 
     case r <> +more:
       match r:
         case C.Erred{}:
-          LLogicLogic.pc.absurd_ft(lp.Lk(node, Compactor.last_said(more, b), lp.bl(more, bl)), go)
+          LLogicLogic.absurd(lp.Lk(node, Compactor.last_said(more, b), lp.bl(more, bl)), go)
         case C.Says{ws}:
           match ws:
             case Nil{}:

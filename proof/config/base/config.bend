@@ -40,7 +40,7 @@ import ../../../spec/settings/config_rules.bend as CR
 def pcf.pick_false(b: Bool, v: Nat, +later: Maybe<&2, Nat>, h: {b == False{} : Bool}) -> {Cf.pick(b, v, later) == later : Maybe<&2, Nat>}:
   match b:
     case True{}:
-      LLogicLogic.ppr.absurd({Cf.pick(True{}, v, later) == later : Maybe<&2, Nat>}, h)
+      LLogicLogic.absurd_true({Cf.pick(True{}, v, later) == later : Maybe<&2, Nat>}, h)
     case False{}:
       {==}
 
@@ -126,7 +126,7 @@ def pcf.miss(d: List<&2, Cf.Entry>, +k: Nat) -> {pcf.none_unless(Cf.has_key(d, k
 def pcf.unless_false(b: Bool, m: Maybe<&2, Nat>, e: {b == False{} : Bool}, h: {pcf.none_unless(b, m) == None{} : Maybe<&2, Nat>}) -> {m == None{} : Maybe<&2, Nat>}:
   match b:
     case True{}:
-      LLogicLogic.ppr.absurd({m == None{} : Maybe<&2, Nat>}, e)
+      LLogicLogic.absurd_true({m == None{} : Maybe<&2, Nat>}, e)
     case False{}:
       h
 
@@ -158,7 +158,7 @@ def pcf.rep_miss.step(b1: Bool, b2: Bool, w: Nat, v: Nat, l1: Maybe<&2, Nat>, l2
     case True{}:
       match b2:
         case True{}:
-          LLogicLogic.ppr.absurd({Cf.pick(True{}, Cf.pick_v(True{}, v, w), l1) == Cf.pick(True{}, w, l2) : Maybe<&2, Nat>}, no)
+          LLogicLogic.absurd_true({Cf.pick(True{}, Cf.pick_v(True{}, v, w), l1) == Cf.pick(True{}, w, l2) : Maybe<&2, Nat>}, no)
         case False{}:
           {==}
     case False{}:

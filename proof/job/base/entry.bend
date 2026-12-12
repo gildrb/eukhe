@@ -25,7 +25,7 @@ def jer.and_tt(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : B
     case True{}:
       eb
     case False{}:
-      LLogicLogic.pj.absurdF({Bool.and(False{}, b) == True{} : Bool}, ea)
+      LLogicLogic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
 # s0 spelled with s in place of x is s0 spelled with y, when x is y
 def jer.then(f: String -> String, -s0: String, -x: String, -y: String, pre: {s0 == f(x) : String}, e: {x == y : String}) -> {s0 == f(y) : String}:

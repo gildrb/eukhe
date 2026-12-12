@@ -42,7 +42,7 @@ def pf.not_lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {N
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.pq.absurd({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -53,9 +53,9 @@ def pf.le_trans(+a: Nat, +b: Nat, +c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool
     case 0n b c:
       LNat.pq.le0(c)
     case 1n+p 0n c:
-      LLogicLogic.pq.absurdF({Nat.is_le(1n+p, c) == True{} : Bool}, ab)
+      LLogicLogic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, ab)
     case 1n+p 1n+q 0n:
-      LLogicLogic.pq.absurdF({Nat.is_le(1n+p, 0n) == True{} : Bool}, bc)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, bc)
     case 1n+p 1n+q 1n+r:
       pf.le_trans(p, q, r, ab, bc)
 
@@ -171,7 +171,7 @@ def pf.lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is
     case 0n b:
       LNat.pq.le0(b)
     case 1n+p 0n:
-      LLogicLogic.pq.absurdF({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       pf.lt_le(p, q, h)
 
@@ -191,7 +191,7 @@ def pf.sub_zero_lt(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {
     case 0n b:
       {==}
     case 1n+p 0n:
-      LLogicLogic.pq.absurdF({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       pf.sub_zero_lt(p, q, h)
 
@@ -227,7 +227,7 @@ def pf.max_mono_r(+f: Nat, +y: Nat, +x: Nat, h: {Nat.is_le(y, x) == True{} : Boo
     case 1n+p 0n x:
       pf.le_max_l(1n+p, x)
     case 1n+p 1n+q 0n:
-      LLogicLogic.pq.absurdF({Nat.is_le(Nat.max(1n+p, 1n+q), Nat.max(1n+p, 0n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(Nat.max(1n+p, 1n+q), Nat.max(1n+p, 0n)) == True{} : Bool}, h)
     case 1n+p 1n+q 1n+r:
       pf.max_mono_r(p, q, r, h)
 
@@ -238,7 +238,7 @@ def pf.max_le(+f: Nat, +y: Nat, +x: Nat, hf: {Nat.is_le(f, x) == True{} : Bool},
     case 1n+p 0n x:
       hf
     case 1n+p 1n+q 0n:
-      LLogicLogic.pq.absurdF({Nat.is_le(Nat.max(1n+p, 1n+q), 0n) == True{} : Bool}, hf)
+      LLogicLogic.absurd({Nat.is_le(Nat.max(1n+p, 1n+q), 0n) == True{} : Bool}, hf)
     case 1n+p 1n+q 1n+r:
       pf.max_le(p, q, r, hf, hy)
 
@@ -271,7 +271,7 @@ def w2.min_r(+b: Nat, +y: Nat, h: {Nat.is_le(y, b) == True{} : Bool}) -> {Nat.mi
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.pq.absurdF({0n == 1n+q : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -677,7 +677,7 @@ def fb.or_fl(+a: Bool, +b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {a ==
     case False{}:
       {==}
     case True{}:
-      LLogicLogic.pf.absurd_tf({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, h)
 
 # a or b false: b false
 def fb.or_fr(+a: Bool, +b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
@@ -685,7 +685,7 @@ def fb.or_fr(+a: Bool, +b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {b ==
     case False{}:
       h
     case True{}:
-      LLogicLogic.pf.absurd_tf({b == False{} : Bool}, h)
+      LLogicLogic.absurd_true({b == False{} : Bool}, h)
 
 def fb.and_false_r(+a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
   match a:
@@ -715,7 +715,7 @@ def fb.and_comm(+a: Bool, +b: Bool) -> {Bool.and(a, b) == Bool.and(b, a) : Bool}
 def fb.and_tt(+a: Bool, +b: Bool, +ea: {a == True{} : Bool}, +eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.pf.absurd_ft({Bool.and(False{}, b) == True{} : Bool}, ea)
+      LLogicLogic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
     case True{}:
       eb
 
@@ -723,9 +723,9 @@ def fb.and_tt(+a: Bool, +b: Bool, +ea: {a == True{} : Bool}, +eb: {b == True{} :
 def fb.clash(-A: Type, x: Bool, f: {x == False{} : Bool}, t: {x == True{} : Bool}) -> A:
   match x:
     case False{}:
-      LLogicLogic.pf.absurd_ft(A, t)
+      LLogicLogic.absurd(A, t)
     case True{}:
-      LLogicLogic.pf.absurd_tf(A, f)
+      LLogicLogic.absurd_true(A, f)
 
 # Budget rules (the facts_google_* laws)
 # --------------------------------------
@@ -819,7 +819,7 @@ def fr.cut(+b: Nat, +m: Nat, +a: Nat, +h: {Nat.is_le(a, m) == True{} : Bool}) ->
     case 1n+q 0n:
       fr.mm(b, 1n+q)
     case 0n 1n+p:
-      LLogicLogic.pf.absurd_ft({Bool.or(Nat.is_eq(Nat.min(b, Nat.sub(0n, 1n+p)), b), Nat.is_eq(Nat.add(1n+p, Nat.min(b, Nat.sub(0n, 1n+p))), 0n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Bool.or(Nat.is_eq(Nat.min(b, Nat.sub(0n, 1n+p)), b), Nat.is_eq(Nat.add(1n+p, Nat.min(b, Nat.sub(0n, 1n+p))), 0n)) == True{} : Bool}, h)
     case 1n+q 1n+p:
       fr.cut(b, q, p, h)
 
@@ -851,14 +851,14 @@ def fp.pick_f(+x: Bool, +ex: {x == False{} : Bool}, +r: Fx.PRow, +later: Maybe<&
     case False{}:
       {==}
     case True{}:
-      LLogicLogic.pf.absurd_tf({Fx.price.pick(True{}, r, later) == later : Maybe<&2, Nat>}, ex)
+      LLogicLogic.absurd_true({Fx.price.pick(True{}, r, later) == later : Maybe<&2, Nat>}, ex)
 
 def fp.pick_t(+x: Bool, +ex: {x == True{} : Bool}, +r: Fx.PRow, +later: Maybe<&2, Nat>) -> {Fx.price.pick(x, r, later) == Some{Fx.PRow.mult(r)} : Maybe<&2, Nat>}:
   match x:
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.pf.absurd_ft({Fx.price.pick(False{}, r, later) == Some{Fx.PRow.mult(r)} : Maybe<&2, Nat>}, ex)
+      LLogicLogic.absurd({Fx.price.pick(False{}, r, later) == Some{Fx.PRow.mult(r)} : Maybe<&2, Nat>}, ex)
 
 # no row of the model: the model's lookup finds nothing
 def fp.none_m(+rows: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +h: {Facts.rows_of_model(rows, m, t) == False{} : Bool}) -> {Fx.price.find(rows, m, t, True{}) == None{} : Maybe<&2, Nat>}:

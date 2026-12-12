@@ -12,19 +12,19 @@ def w2.of_none(m: Maybe<&2, Nat>, +L: List<&2, If.ToolPrio>, +ls: List<&2, Nat>,
     case None{}:
       {==}
     case Some{i}:
-      LLogicLogic.pq.absurd({Some{i} == None{} : Maybe<&2, Nat>}, Equal.cong(If.Plan, Bool, LA.w2.over, If.Over{i}, If.Fits{ls}, f))
+      LLogicLogic.absurd_true({Some{i} == None{} : Maybe<&2, Nat>}, Equal.cong(If.Plan, Bool, LA.w2.over, If.Over{i}, If.Fits{ls}, f))
 
 # is_eq(a, i) true, a not needed, i needed: impossible
 def w2.eq_ne(+a: Nat, +i: Nat, h: {Nat.is_eq(a, i) == True{} : Bool}, +need: List<&2, Nat>, en: {If.elem(need, a) == False{} : Bool}, n: {If.elem(need, i) == True{} : Bool}) -> Empty:
   +na = LA.w2.elem_at(need, a, i, LLogicNat.pq.eq_true(a, i, h), n)
-  LLogicLogic.pq.absurd(Empty, Equal.trans(Bool, True{}, If.elem(need, a), False{}, Equal.sym(Bool, If.elem(need, a), True{}, na), en))
+  LLogicLogic.absurd_true(Empty, Equal.trans(Bool, True{}, If.elem(need, a), False{}, Equal.sym(Bool, If.elem(need, a), True{}, na), en))
 
 def w2.or_f(a: Bool, -b: Bool, ea: {a == False{} : Bool}, eb: {b == False{} : Bool}) -> {Bool.or(a, b) == False{} : Bool}:
   match a:
     case False{}:
       eb
     case True{}:
-      LLogicLogic.pq.absurd({Bool.or(True{}, b) == False{} : Bool}, ea)
+      LLogicLogic.absurd_true({Bool.or(True{}, b) == False{} : Bool}, ea)
 
 def w2.ne_of(+a: Nat, +i: Nat, +need: List<&2, Nat>, en: {If.elem(need, a) == False{} : Bool}, n: {If.elem(need, i) == True{} : Bool}, e: Bool, ee: {Nat.is_eq(a, i) == e : Bool}) -> {Nat.is_eq(a, i) == False{} : Bool}:
   match e:

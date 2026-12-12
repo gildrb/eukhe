@@ -145,12 +145,12 @@ def ps.closed_idle(ws: List<&2, La.Wk>, inv: ps.Inv(ws), ac: {La.all_closed(ws) 
         case La.Wk{b, c}:
           match b c:
             case True{} False{}:
-              LLogicLogic.supervisor.ps.absurdF({La.busy_count(La.Wk{True{}, False{}} <> t) == 0n : Nat}, ac)
+              LLogicLogic.absurd({La.busy_count(La.Wk{True{}, False{}} <> t) == 0n : Nat}, ac)
             case False{} False{}:
-              LLogicLogic.supervisor.ps.absurdF({La.busy_count(La.Wk{False{}, False{}} <> t) == 0n : Nat}, ac)
+              LLogicLogic.absurd({La.busy_count(La.Wk{False{}, False{}} <> t) == 0n : Nat}, ac)
             case True{} True{}:
               (wo, it) = inv
-              LLogicLogic.supervisor.ps.absurd({La.busy_count(La.Wk{True{}, True{}} <> t) == 0n : Nat}, wo)
+              LLogicLogic.absurd_true({La.busy_count(La.Wk{True{}, True{}} <> t) == 0n : Nat}, wo)
             case False{} True{}:
               (wo, it) = inv
               ps.closed_idle(t, it, ac)

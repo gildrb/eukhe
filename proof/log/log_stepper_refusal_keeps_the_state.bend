@@ -17,7 +17,7 @@ def pl.end(rest: String, +x: Lr.Store, +ds: List<&2, Bool>, no: {LawsBase.wire_o
     case SNil{}:
       +p = Lr.Store.commit(x, ds)
       +e = LawsBase.wire_opens_err(Log.log_reply(FLg.reply(p)))
-      LLogicLogic.wr_absurd({Log.log_state(FLg.reply(p)) == FLg.Running{x} : FLg.St}, Equal.trans(Bool, False{}, e, True{}, Equal.sym(Bool, e, False{}, LA.pe.reply_ok(p)), no))
+      LLogicLogic.absurd({Log.log_state(FLg.reply(p)) == FLg.Running{x} : FLg.St}, Equal.trans(Bool, False{}, e, True{}, Equal.sym(Bool, e, False{}, LA.pe.reply_ok(p)), no))
     case SCon{c, t}:
       {==}
 

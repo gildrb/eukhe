@@ -13,9 +13,9 @@ def rx.gt_max(+a: Nat, +b: Nat, +x: Nat, hb: {Nat.is_gt(b, x) == True{} : Bool})
     case 0n b x:
       hb
     case 1n+p 0n 0n:
-      LLogicLogic.rp.absurdF({Nat.is_gt(1n+p, 0n) == True{} : Bool}, hb)
+      LLogicLogic.absurd({Nat.is_gt(1n+p, 0n) == True{} : Bool}, hb)
     case 1n+p 0n 1n+r:
-      LLogicLogic.rp.absurdF({Nat.is_gt(1n+p, 1n+r) == True{} : Bool}, hb)
+      LLogicLogic.absurd({Nat.is_gt(1n+p, 1n+r) == True{} : Bool}, hb)
     case 1n+p 1n+q 0n:
       {==}
     case 1n+p 1n+q 1n+r:
@@ -102,9 +102,9 @@ def rx.cw_fresh(xs: List<&2, Nat>, +ts: List<&2, R.Tried>, +c: Nat) -> {R.pick.f
 def rx.not_le_of_gt(c: Cmp, e: {Cmp.is_gt(c) == True{} : Bool}) -> {Cmp.is_le(c) == False{} : Bool}:
   match c:
     case LT{}:
-      LLogicLogic.rp.absurdF({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
     case EQ{}:
-      LLogicLogic.rp.absurdF({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
     case GT{}:
       {==}
 

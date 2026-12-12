@@ -11,7 +11,7 @@ def ps.div_small(n: Nat, m: Nat, -r: Nat, h: {Nat.is_lt(m, n) == False{} : Bool}
     case 0n _:
       {==}
     case 1n+np 0n:
-      LLogicLogic.screen.ps.absurdF({Pair.fst(Nat, Nat, Nat.divmod.go(1n+np, 0n, 0n, r)) == 0n : Nat}, Equal.sym(Bool, Nat.is_lt(0n, 1n+np), False{}, h))
+      LLogicLogic.absurd({Pair.fst(Nat, Nat, Nat.divmod.go(1n+np, 0n, 0n, r)) == 0n : Nat}, Equal.sym(Bool, Nat.is_lt(0n, 1n+np), False{}, h))
     case 1n+np 1n+mp:
       ps.div_small(np, mp, 1n+r, h)
 

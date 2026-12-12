@@ -9,7 +9,7 @@ import ../base/logic/logic.bend as LLogicLogic
 def pcf.kept_at(b: Bool, +fs: List<&2, Cf.Entry>, +x: Maybe<&2, List<&2, Cf.Entry>>, +y: Maybe<&2, List<&2, Cf.Entry>>, +r: Bool, h: {Bool.or(b, r) == False{} : Bool}, ih: {r == False{} : Bool} -> {x == y : Maybe<&2, List<&2, Cf.Entry>>}) -> {Cf.find.pick(b, fs, x) == y : Maybe<&2, List<&2, Cf.Entry>>}:
   match b:
     case True{}:
-      LLogicLogic.ppr.absurd({Cf.find.pick(True{}, fs, x) == y : Maybe<&2, List<&2, Cf.Entry>>}, h)
+      LLogicLogic.absurd_true({Cf.find.pick(True{}, fs, x) == y : Maybe<&2, List<&2, Cf.Entry>>}, h)
     case False{}:
       ih(h)
 

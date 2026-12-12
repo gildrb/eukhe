@@ -20,7 +20,7 @@ def pl.ins(segs: List<&2, Tl.Seg>, at: List<&2, Nat>, h: {Tl.stays(segs, LA.pl.l
         case Tl.Up{}:
           match at:
             case Nil{}:
-              LLogicLogic.tools.pl.absurdF({Maybe.is_some(&2, List<&2, Nat>, Tl.walk(Tl.Up{} <> rest, Nil{})) == True{} : Bool}, h)
+              LLogicLogic.absurd({Maybe.is_some(&2, List<&2, Nat>, Tl.walk(Tl.Up{} <> rest, Nil{})) == True{} : Bool}, h)
             case a <> above:
               pl.ins(rest, above, h)
 

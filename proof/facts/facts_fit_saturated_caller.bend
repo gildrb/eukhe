@@ -12,7 +12,7 @@ def w2.sub_zero_le(+b: Nat, +c: Nat, h: {Nat.is_le(b, c) == True{} : Bool}) -> {
     case 0n c:
       {==}
     case 1n+p 0n:
-      LLogicLogic.pq.absurdF({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       w2.sub_zero_le(p, q, h)
 

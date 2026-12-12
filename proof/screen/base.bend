@@ -27,6 +27,6 @@ def ps.bound(s: Nat, r: Nat, +x: Nat, h: {Nat.is_le(s, r) == True{} : Bool}) -> 
     case 0n 1n+rp:
       ps.min_le_l(1n+rp, x)
     case 1n+sp 0n:
-      LLogicLogic.screen.ps.absurdF({Nat.is_le(Nat.add(1n+sp, Nat.min(Nat.sub(0n, 1n+sp), x)), 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(Nat.add(1n+sp, Nat.min(Nat.sub(0n, 1n+sp), x)), 0n) == True{} : Bool}, h)
     case 1n+sp 1n+rp:
       ps.bound(sp, rp, x, h)

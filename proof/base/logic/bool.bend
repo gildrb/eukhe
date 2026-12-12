@@ -59,7 +59,7 @@ def wn_canon(ds: List<&2, Nat>) -> Bool:
 def pt.not_f(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      LLogicLogic.tree.pt.absurdF({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
@@ -94,7 +94,7 @@ def tc.bst(m: Tr.KMap) -> Bool:
 def ppr.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      LLogicLogic.ppr.absurdF({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
@@ -153,14 +153,14 @@ def rp.back_ok(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>, +back
 def wn_and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.wn_absurd({False{} == True{} : Bool}, e)
+      LLogicLogic.absurd({False{} == True{} : Bool}, e)
     case True{}:
       {==}
 
 def wn_and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.wn_absurd({b == True{} : Bool}, e)
+      LLogicLogic.absurd({b == True{} : Bool}, e)
     case True{}:
       e
 
@@ -175,35 +175,35 @@ def wr_and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == 
 def wr_and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.wr_absurd({b == True{} : Bool}, e)
+      LLogicLogic.absurd({b == True{} : Bool}, e)
     case True{}:
       e
 
 def cb_and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.cb_absurd({False{} == True{} : Bool}, e)
+      LLogicLogic.absurd({False{} == True{} : Bool}, e)
     case True{}:
       {==}
 
 def cb_and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.cb_absurd({b == True{} : Bool}, e)
+      LLogicLogic.absurd({b == True{} : Bool}, e)
     case True{}:
       e
 
 def pf.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.pf.absurd_ft({False{} == True{} : Bool}, e)
+      LLogicLogic.absurd({False{} == True{} : Bool}, e)
     case True{}:
       {==}
 
 def pf.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.pf.absurd_ft({b == True{} : Bool}, e)
+      LLogicLogic.absurd({b == True{} : Bool}, e)
     case True{}:
       e
 
@@ -212,14 +212,14 @@ def tree.pt.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.tree.pt.absurdF({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h)
 
 def tree.pt.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      LLogicLogic.tree.pt.absurdF({b == True{} : Bool}, h)
+      LLogicLogic.absurd({b == True{} : Bool}, h)
 
 def tc.lt_tail(+e: Tr.Ent, +r: List<&2, Tr.Ent>, +b: Nat, +h: {tc.lt(e <> r, b) == True{} : Bool}) -> {tc.lt(r, b) == True{} : Bool}:
   tree.pt.and_r(Nat.is_lt(Tr.Ent.k(e), b), tc.lt(r, b), h)
@@ -232,70 +232,70 @@ def pq.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == T
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.pq.absurdF({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h)
 
 def pq.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      LLogicLogic.pq.absurdF({b == True{} : Bool}, h)
+      LLogicLogic.absurd({b == True{} : Bool}, h)
 
 def pl.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.tools.pl.absurdF({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h)
 
 def pl.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      LLogicLogic.tools.pl.absurdF({b == True{} : Bool}, h)
+      LLogicLogic.absurd({b == True{} : Bool}, h)
 
 def semver.ps.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.semver.ps.absurdF({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h)
 
 def semver.ps.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      LLogicLogic.semver.ps.absurdF({b == True{} : Bool}, h)
+      LLogicLogic.absurd({b == True{} : Bool}, h)
 
 def ppr.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.ppr.absurdF({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h)
 
 def ppr.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      LLogicLogic.ppr.absurdF({b == True{} : Bool}, h)
+      LLogicLogic.absurd({b == True{} : Bool}, h)
 
 def rp.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.rp.absurdF({False{} == True{} : Bool}, e)
+      LLogicLogic.absurd({False{} == True{} : Bool}, e)
 
 def rp.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      LLogicLogic.rp.absurdF({b == True{} : Bool}, e)
+      LLogicLogic.absurd({b == True{} : Bool}, e)
 
 def tc.bst_l(+mid: Nat, +mp: Nat, +l: Tr.KMap, +r: Tr.KMap, +h: {tc.bst(Tr.KFork{mid, mp, l, r}) == True{} : Bool}) -> {tc.bst(l) == True{} : Bool}:
   tree.pt.and_l(tc.bst(l), Bool.and(tc.bst(r), Bool.and(tc.lt(Tr.KMap.read(l), mid), tc.ge(Tr.KMap.read(r), mid))), h)

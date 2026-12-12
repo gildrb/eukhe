@@ -80,7 +80,7 @@ def prw.le_ne(i: Nat, k: Nat, h: {Nat.is_le(i, k) == True{} : Bool}, ne: {Nat.is
     case 0n:
       match k:
         case 0n:
-          LLogicLogic.pp.absurd({Nat.is_le(1n, 0n) == True{} : Bool}, ne)
+          LLogicLogic.absurd_true({Nat.is_le(1n, 0n) == True{} : Bool}, ne)
         case 1n+j:
           prw.le0(j)
     case 1n+a:
@@ -93,14 +93,14 @@ def prw.le_ne(i: Nat, k: Nat, h: {Nat.is_le(i, k) == True{} : Bool}, ne: {Nat.is
 def prw.or_fl(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pp.absurd({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
 def prw.or_fr(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pp.absurd({b == False{} : Bool}, h)
+      LLogicLogic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 

@@ -15,12 +15,12 @@ def ltf.take(fit: Bool, less: Bool, -ws: List<&2, C.W>, -node: Nat, -b: Maybe<&2
     case True{} y:
       {==}
     case False{} y:
-      LLogicLogic.pc.absurd_ft({C.line.next(False{}, y, ws, node, b, input, rec) == C.Line{1n, Some{ws}} : C.Line}, ef)
+      LLogicLogic.absurd({C.line.next(False{}, y, ws, node, b, input, rec) == C.Line{1n, Some{ws}} : C.Line}, ef)
 
 def ltf.end(+t: Nat, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: Nat, f: List<&2, C.W>, +rest: List<&2, C.Reply>, +input: List<&2, C.W>, fit: {Bool.and(Nat.is_lt(0n, Compactor.bytes(f)), Nat.is_le(Compactor.bytes(f), node)) == True{} : Bool}) -> {C.line.go(1n+t, node, b, bl, C.Says{f} <> rest, input) == C.Line{1n, Some{f}} : C.Line}:
   match f:
     case Nil{}:
-      LLogicLogic.pc.absurd_ft({C.line.go(1n+t, node, b, bl, C.Says{Nil{}} <> rest, input) == C.Line{1n, Some{Nil{}}} : C.Line}, fit)
+      LLogicLogic.absurd({C.line.go(1n+t, node, b, bl, C.Says{Nil{}} <> rest, input) == C.Line{1n, Some{Nil{}}} : C.Line}, fit)
     case +w <> +u:
       +n = Compactor.bytes(w <> u)
       +le = LLogicBool.wr_and_r(Nat.is_lt(0n, n), Nat.is_le(n, node), fit)

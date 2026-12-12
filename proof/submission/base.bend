@@ -118,9 +118,9 @@ def sb_ch_place(+x2: String, +x3: String, -s: Sb.Sub, es: {x2 == Wr.put_nat(0n, 
         case SNil{}:
           (Sb.Place{e}, sb_sub(0n, x2, x3, Wr.put_nat(e, ""), Wire.wire_nat_exact(x3, e, "", ed), es))
         case SCon{h, t}:
-          LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
 
 def sb_ch_answer(+x2: String, +x3: String, -s: Sb.Sub, es: {x2 == Wr.put_nat(1n, x3) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x3) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSb.ffi.change(s, FSb.get_change.one(d, 1n))) == False{} : Bool}) -> Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>:
   match d:
@@ -129,9 +129,9 @@ def sb_ch_answer(+x2: String, +x3: String, -s: Sb.Sub, es: {x2 == Wr.put_nat(1n,
         case SNil{}:
           (Sb.Answer{a}, sb_sub(1n, x2, x3, Wr.put_nat(a, ""), Wire.wire_nat_exact(x3, a, "", ed), es))
         case SCon{h, t}:
-          LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
 
 # a change read whole with nothing left is a spelled change
 def sb_ch(+x2: String, -s: Sb.Sub, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x2) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSb.ffi.change(s, FSb.get_change(d))) == False{} : Bool}) -> Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>:
@@ -147,11 +147,11 @@ def sb_ch(+x2: String, -s: Sb.Sub, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x2) == d : Wr
             case SNil{}:
               (Sb.Drop{}, Wire.wire_nat_exact(x2, 2n, "", ed))
             case SCon{h, r}:
-              LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
+              LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
         case 3n+u:
-          LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Change, c => {x2 == Submission.spell_change(c, "") : String}>, ok)
 
 def sb_join.eq(-x: String, -x2: String, -s: Sb.Sub, -c: Sb.Change, e: {x2 == Submission.spell_change(c, "") : String}, es: {x == Submission.spell_sub(s, x2) : String}) -> {x == Submission.spell_sub(s, Submission.spell_change(c, "")) : String}:
   %e : {x == Submission.spell_sub(s, _) : String}
@@ -167,35 +167,35 @@ def sb_ex_placed(+x: String, +x1: String, es: {x == Wr.put_nat(1n, x1) : String}
     case Wr.Got{+e, +x2}:
       sb_join(x, x2, Sb.InPlaced{e}, sb_sub(1n, x, x1, Wr.put_nat(e, x2), Wire.wire_nat_exact(x1, e, x2, ed), es), sb_ch(x2, Sb.InPlaced{e}, Wr.get_nat(x2), {==}, ok))
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
 
 def sb_ex_dropped_at(+x: String, +x1: String, es: {x == Wr.put_nat(4n, x1) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x1) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSb.ffi.got(FSb.get_sub.one(d, 1n))) == False{} : Bool}) -> Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>:
   match d:
     case Wr.Got{+e, +x2}:
       sb_join(x, x2, Sb.InDropped{Some{e}}, sb_sub(4n, x, x1, Wr.put_nat(e, x2), Wire.wire_nat_exact(x1, e, x2, ed), es), sb_ch(x2, Sb.InDropped{Some{e}}, Wr.get_nat(x2), {==}, ok))
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
 
 def sb_ex_written(+x: String, +x1: String, es: {x == Wr.put_nat(6n, x1) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x1) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSb.ffi.got(FSb.get_sub.one(d, 2n))) == False{} : Bool}) -> Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>:
   match d:
     case Wr.Got{+e, +x2}:
       sb_join(x, x2, Sb.WrPlaced{e}, sb_sub(6n, x, x1, Wr.put_nat(e, x2), Wire.wire_nat_exact(x1, e, x2, ed), es), sb_ch(x2, Sb.WrPlaced{e}, Wr.get_nat(x2), {==}, ok))
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
 
 def sb_ex_answer(+x: String, -x1: String, +e: Nat, +x2: String, es: {x == Wr.put_nat(2n, Wr.put_nat(e, x2)) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x2) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSb.ffi.got(FSb.get_sub.answer(e, d))) == False{} : Bool}) -> Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>:
   match d:
     case Wr.Got{+a, +x3}:
       sb_join(x, x3, Sb.InAnswered{e, a}, sb_sub(2n, x, Wr.put_nat(e, x2), Wr.put_nat(e, Wr.put_nat(a, x3)), Equal.cong(String, String, z => Wr.put_nat(e, z), x2, Wr.put_nat(a, x3), Wire.wire_nat_exact(x2, a, x3, ed)), es), sb_ch(x3, Sb.InAnswered{e, a}, Wr.get_nat(x3), {==}, ok))
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
 
 def sb_ex_answered(+x: String, +x1: String, es: {x == Wr.put_nat(2n, x1) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x1) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSb.ffi.got(FSb.get_sub.two(d))) == False{} : Bool}) -> Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>:
   match d:
     case Wr.Got{+e, +x2}:
       sb_ex_answer(x, x1, e, x2, sb_sub(2n, x, x1, Wr.put_nat(e, x2), Wire.wire_nat_exact(x1, e, x2, ed), es), Wr.get_nat(x2), {==}, ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
 
 # a reply that is no error comes from a spelled request
 def sb_ex(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSb.ffi.got(FSb.get_sub(d))) == False{} : Bool}) -> Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>:
@@ -219,6 +219,6 @@ def sb_ex(+x: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(x) == d : Wr.Dec<Nat>}, ok
         case 7n:
           sb_join(x, x1, Sb.WrDropped{}, Wire.wire_nat_exact(x, 7n, x1, ed), sb_ch(x1, Sb.WrDropped{}, Wr.get_nat(x1), {==}, ok))
         case 8n+u:
-          LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub & Sb.Change, q => {x == Submission.spell_req(Submission.fst(q), Submission.snd(q), "") : String}>, ok)

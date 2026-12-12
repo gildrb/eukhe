@@ -5,7 +5,7 @@ import Base
 import ./logic/logic.bend as LLogicLogic
 
 def lt.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  LLogicLogic.pj.absurdF(A, e)
+  LLogicLogic.absurd(A, e)
 
 def lt.eq_refl(n: Nat) -> {True{} == Nat.is_eq(n, n) : Bool}:
   match n:

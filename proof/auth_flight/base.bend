@@ -8,7 +8,7 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/logic/nat.bend as LLogicNat
 
 def auth_flight.pf.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : LLogicLogic.auth_flight.pf.BD(_, A, Unit)
+  %e : LLogicLogic.BD(_, A, Unit)
   Unit{}
 
 def pf.pred(n: Nat) -> Nat:

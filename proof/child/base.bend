@@ -19,21 +19,21 @@ def pc.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == T
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.child.pc.absurd({False{} == True{} : Bool}, e)
+      LLogicLogic.absurd({False{} == True{} : Bool}, e)
 
 def pc.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
-      LLogicLogic.child.pc.absurd({b == True{} : Bool}, e)
+      LLogicLogic.absurd({b == True{} : Bool}, e)
 
 def pc.and_in(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case True{}:
       eb
     case False{}:
-      LLogicLogic.child.pc.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
+      LLogicLogic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
 def pc.le_of_eq(+a: Nat, +b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a b:
@@ -42,7 +42,7 @@ def pc.le_of_eq(+a: Nat, +b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {Nat
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.child.pc.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
     case 1n+p 1n+q:
       pc.le_of_eq(p, q, e)
 
@@ -51,7 +51,7 @@ def pc.le_pred(+a: Nat, +b: Nat, e: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {N
     case 0n b:
       LNat.child.pc.le_zero(b)
     case 1n+p 0n:
-      LLogicLogic.child.pc.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
     case 1n+p 1n+q:
       pc.le_pred(p, q, e)
 
@@ -169,13 +169,13 @@ def pc.old_placed(rest: List<&2, Ch.Sub>, +m: Nat, o: {pc.Old(rest, m) == True{}
         case Ch.Sub{+j, f}:
           match f:
             case Ch.Queued{}:
-              LLogicLogic.child.pc.absurd({0n == Ch.placed(Ch.Sub{j, Ch.Queued{}} <> r) : Nat}, o)
+              LLogicLogic.absurd({0n == Ch.placed(Ch.Sub{j, Ch.Queued{}} <> r) : Nat}, o)
             case Ch.Withdrawn{}:
               pc.old_placed(r, j, pc.and_r(Nat.is_le(1n+j, m), pc.Old(r, j), o))
             case Ch.Placed{}:
-              LLogicLogic.child.pc.absurd({0n == Ch.placed(Ch.Sub{j, Ch.Placed{}} <> r) : Nat}, o)
+              LLogicLogic.absurd({0n == Ch.placed(Ch.Sub{j, Ch.Placed{}} <> r) : Nat}, o)
             case Ch.Read{}:
-              LLogicLogic.child.pc.absurd({0n == Ch.placed(Ch.Sub{j, Ch.Read{}} <> r) : Nat}, o)
+              LLogicLogic.absurd({0n == Ch.placed(Ch.Sub{j, Ch.Read{}} <> r) : Nat}, o)
 
 # no submission in an old list is read
 def pc.old_reads(rest: List<&2, Ch.Sub>, +m: Nat, o: {pc.Old(rest, m) == True{} : Bool}) -> {0n == Ch.reads(rest) : Nat}:
@@ -187,13 +187,13 @@ def pc.old_reads(rest: List<&2, Ch.Sub>, +m: Nat, o: {pc.Old(rest, m) == True{} 
         case Ch.Sub{+j, f}:
           match f:
             case Ch.Queued{}:
-              LLogicLogic.child.pc.absurd({0n == Ch.reads(Ch.Sub{j, Ch.Queued{}} <> r) : Nat}, o)
+              LLogicLogic.absurd({0n == Ch.reads(Ch.Sub{j, Ch.Queued{}} <> r) : Nat}, o)
             case Ch.Withdrawn{}:
               pc.old_reads(r, j, pc.and_r(Nat.is_le(1n+j, m), pc.Old(r, j), o))
             case Ch.Placed{}:
-              LLogicLogic.child.pc.absurd({0n == Ch.reads(Ch.Sub{j, Ch.Placed{}} <> r) : Nat}, o)
+              LLogicLogic.absurd({0n == Ch.reads(Ch.Sub{j, Ch.Placed{}} <> r) : Nat}, o)
             case Ch.Read{}:
-              LLogicLogic.child.pc.absurd({0n == Ch.reads(Ch.Sub{j, Ch.Read{}} <> r) : Nat}, o)
+              LLogicLogic.absurd({0n == Ch.reads(Ch.Sub{j, Ch.Read{}} <> r) : Nat}, o)
 
 # no submission in an old list is queued
 def pc.old_queued(rest: List<&2, Ch.Sub>, +m: Nat, o: {pc.Old(rest, m) == True{} : Bool}) -> {0n == Ch.queued(rest) : Nat}:
@@ -205,25 +205,25 @@ def pc.old_queued(rest: List<&2, Ch.Sub>, +m: Nat, o: {pc.Old(rest, m) == True{}
         case Ch.Sub{+j, f}:
           match f:
             case Ch.Queued{}:
-              LLogicLogic.child.pc.absurd({0n == Ch.queued(Ch.Sub{j, Ch.Queued{}} <> r) : Nat}, o)
+              LLogicLogic.absurd({0n == Ch.queued(Ch.Sub{j, Ch.Queued{}} <> r) : Nat}, o)
             case Ch.Withdrawn{}:
               pc.old_queued(r, j, pc.and_r(Nat.is_le(1n+j, m), pc.Old(r, j), o))
             case Ch.Placed{}:
-              LLogicLogic.child.pc.absurd({0n == Ch.queued(Ch.Sub{j, Ch.Placed{}} <> r) : Nat}, o)
+              LLogicLogic.absurd({0n == Ch.queued(Ch.Sub{j, Ch.Placed{}} <> r) : Nat}, o)
             case Ch.Read{}:
-              LLogicLogic.child.pc.absurd({0n == Ch.queued(Ch.Sub{j, Ch.Read{}} <> r) : Nat}, o)
+              LLogicLogic.absurd({0n == Ch.queued(Ch.Sub{j, Ch.Read{}} <> r) : Nat}, o)
 
 # a delivery or withdrawal leaves a withdrawn submission withdrawn
 def pc.isW_act(f: Ch.Fate, +a: Ch.Act, +i: Nat, w: {pc.isW(f) == True{} : Bool}) -> {pc.isW(Ch.Fate.act(a, i, f)) == True{} : Bool}:
   match f:
     case Ch.Queued{}:
-      LLogicLogic.child.pc.absurd({pc.isW(Ch.Fate.act(a, i, Ch.Queued{})) == True{} : Bool}, w)
+      LLogicLogic.absurd({pc.isW(Ch.Fate.act(a, i, Ch.Queued{})) == True{} : Bool}, w)
     case Ch.Withdrawn{}:
       {==}
     case Ch.Placed{}:
-      LLogicLogic.child.pc.absurd({pc.isW(Ch.Fate.act(a, i, Ch.Placed{})) == True{} : Bool}, w)
+      LLogicLogic.absurd({pc.isW(Ch.Fate.act(a, i, Ch.Placed{})) == True{} : Bool}, w)
     case Ch.Read{}:
-      LLogicLogic.child.pc.absurd({pc.isW(Ch.Fate.act(a, i, Ch.Read{})) == True{} : Bool}, w)
+      LLogicLogic.absurd({pc.isW(Ch.Fate.act(a, i, Ch.Read{})) == True{} : Bool}, w)
 
 def pc.old_act(rest: List<&2, Ch.Sub>, +m: Nat, +a: Ch.Act, +o: {pc.Old(rest, m) == True{} : Bool}) -> {pc.Old(Ch.act(rest, a), m) == True{} : Bool}:
   match rest:
@@ -241,7 +241,7 @@ def pc.kat(same: Bool, +n: Nat, +m: Nat, -f: Ch.Fate, e: {same == True{} : Bool}
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.child.pc.absurd({pc.Kowe.at(False{}, n, m, f) == True{} : Bool}, e)
+      LLogicLogic.absurd({pc.Kowe.at(False{}, n, m, f) == True{} : Bool}, e)
 
 # after the newest submission n is withdrawn, the task owes n + 1
 def pc.kat_w(same: Bool, +m: Nat, +n: Nat, e: {Nat.is_eq(m, n) == True{} : Bool}) -> {pc.Kowe.at(same, 1n+n, m, Ch.Withdrawn{}) == True{} : Bool}:
@@ -322,7 +322,7 @@ def pc.K_cut(ph: Ch.Ph, del: Bool, +inbox: List<&2, Ch.Sub>, +open: Bool, kph: {
             case Nil{}:
               {==}
             case s <> rest:
-              LLogicLogic.child.pc.absurd({pc.K(Ch.St{Ch.Owing{Ch.Cancelled{}, 1n}, None{}, open, s <> rest}) == True{} : Bool}, kph)
+              LLogicLogic.absurd({pc.K(Ch.St{Ch.Owing{Ch.Cancelled{}, 1n}, None{}, open, s <> rest}) == True{} : Bool}, kph)
         case False{}:
           kin
     case Ch.Owing{kr, +n}:
@@ -339,7 +339,7 @@ def pc.K_poll(cut: Maybe<&2, Bool>, ph: Ch.Ph, +inbox: List<&2, Ch.Sub>, +open: 
             case Nil{}:
               pc.and_in(pc.Kph(Ch.watched(Ch.look(cfg, w, 1n+dt, o)), Nil{}), True{}, pc.Kph_watched(Ch.look(cfg, w, 1n+dt, o)), {==})
             case s <> rest:
-              LLogicLogic.child.pc.absurd({pc.K(Ch.task(cfg, Ch.Watching{w}, None{}, open, s <> rest, dt, o)) == True{} : Bool}, kph)
+              LLogicLogic.absurd({pc.K(Ch.task(cfg, Ch.Watching{w}, None{}, open, s <> rest, dt, o)) == True{} : Bool}, kph)
         case Ch.Owing{kr, +n}:
           pc.K_owe(inbox, kr, n, open, kph, kin)
         case Ch.Ended{}:
@@ -357,7 +357,7 @@ def pc.K_act(inbox: List<&2, Ch.Sub>, ph: Ch.Ph, +a: Ch.Act, +kph: {pc.Kph(ph, i
         case Ch.Sub{+m, +f}:
           match ph:
             case Ch.Watching{w}:
-              LLogicLogic.child.pc.absurd({Bool.and(pc.Kph(Ch.Watching{w}, Ch.act(Ch.Sub{m, f} <> rest, a)), pc.Kin(Ch.act(Ch.Sub{m, f} <> rest, a))) == True{} : Bool}, kph)
+              LLogicLogic.absurd({Bool.and(pc.Kph(Ch.Watching{w}, Ch.act(Ch.Sub{m, f} <> rest, a)), pc.Kin(Ch.act(Ch.Sub{m, f} <> rest, a))) == True{} : Bool}, kph)
             case Ch.Owing{kr, +n}:
               pc.and_in(pc.Kowe.at(Nat.is_eq(m, n), n, m, Ch.Fate.act(a, m, f)), pc.Old(Ch.act(rest, a), m), pc.kat_act(Nat.is_eq(m, n), n, m, f, a, kph), pc.old_act(rest, m, a, kin))
             case Ch.Ended{}:

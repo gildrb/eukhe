@@ -40,7 +40,7 @@ def wn_tok_dig(+d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Wr.tok(
     case 9n:
       {==}
     case 10n+p:
-      LLogicLogic.wn_absurd({Wr.tok(Wr.dchar(10n+p)) == Wr.Dig{10n+p} : Wr.Tok}, h)
+      LLogicLogic.absurd({Wr.tok(Wr.dchar(10n+p)) == Wr.Dig{10n+p} : Wr.Tok}, h)
 
 def wn_pe(g: Nat, +q: Nat, acc: String) -> {Wr.put_nat.go(g, q, acc) == LLogicString.wn_emit(LLogicList.wn_L(g, q), acc) : String}:
   match g:
@@ -144,7 +144,7 @@ def wn_f1_one(+d: Nat, x: String, +k: Nat, c: {LLogicBool.wn_nz10(d) == True{} :
   -> {LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit([d], x))) == LLogicWire.wo_go(k, LLogicWire.wo_peek(x), [d]) : Wr.Dec<Nat>}:
   match d:
     case 0n:
-      LLogicLogic.wn_absurd({LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit([0n], x))) == LLogicWire.wo_go(k, LLogicWire.wo_peek(x), [0n]) : Wr.Dec<Nat>}, c)
+      LLogicLogic.absurd({LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit([0n], x))) == LLogicWire.wo_go(k, LLogicWire.wo_peek(x), [0n]) : Wr.Dec<Nat>}, c)
     case 1n+p:
       %Equal.sym(Nat, k, 13n, Equal.cong(Nat, Nat, LLogicNat.wn_pred, 1n+k, 14n, e)) : {LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit([1n+p], x))) == LLogicWire.wo_go(_, LLogicWire.wo_peek(x), [1n+p]) : Wr.Dec<Nat>}
       %Equal.sym(Wr.Tok, Wr.tok(Wr.dchar(1n+p)), Wr.Dig{1n+p}, wn_tok_dig(1n+p, c)) : {LLogicWire.wo_first((_, x)) == LLogicWire.wo_go(13n, LLogicWire.wo_peek(x), [1n+p]) : Wr.Dec<Nat>}

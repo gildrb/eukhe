@@ -48,7 +48,7 @@ def ppr.named_sub(cs: List<&2, Sk.Cand>, +q: Nat) -> {Sk.listed(Sk.named(Sk.diag
 def ppr.not_in(b: Bool, +ns: List<&2, Nat>, +rest: List<&2, Sk.Cand>, +q: Nat, eb: {Sk.listed(ns, q) == b : Bool}, sub: {Sk.listed(ns, q) == True{} : Bool} -> {Sk.listed(Sk.paths(rest), q) == True{} : Bool}, out: {Sk.listed(Sk.paths(rest), q) == False{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      LLogicLogic.ppr.absurd({True{} == False{} : Bool}, Equal.trans(Bool, True{}, Sk.listed(Sk.paths(rest), q), False{}, Equal.sym(Bool, Sk.listed(Sk.paths(rest), q), True{}, sub(eb)), out))
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, Equal.trans(Bool, True{}, Sk.listed(Sk.paths(rest), q), False{}, Equal.sym(Bool, Sk.listed(Sk.paths(rest), q), True{}, sub(eb)), out))
     case False{}:
       {==}
 

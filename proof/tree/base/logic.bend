@@ -27,19 +27,19 @@ def pt.void(-A: Type, e: Empty) -> A:
 def pt.or_l(a: Bool, +b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pt.absurd({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
 def pt.or_r(a: Bool, +b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pt.absurd({b == False{} : Bool}, h)
+      LLogicLogic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 
 def pt.flip(-a: Bool, h: {a == True{} : Bool}, g: {a == False{} : Bool}) -> Empty:
-  LLogicLogic.pt.absurd(Empty, Equal.trans(Bool, True{}, a, False{}, Equal.sym(Bool, a, True{}, h), g))
+  LLogicLogic.absurd_true(Empty, Equal.trans(Bool, True{}, a, False{}, Equal.sym(Bool, a, True{}, h), g))
 
 # an or whose right side is false holds by its left side
 def pt.or_l_true(a: Bool, +b: Bool, +h: {Bool.or(a, b) == True{} : Bool}, nb: {b == False{} : Bool}) -> {a == True{} : Bool}:
@@ -125,7 +125,7 @@ def tc.not_ff(b: Bool, h: {Bool.not(b) == False{} : Bool}) -> {b == True{} : Boo
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.pt.absurd({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd_true({False{} == True{} : Bool}, h)
 
 def tc.or_fl(a: Bool, +b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   pt.or_l(a, b, h)
@@ -171,9 +171,9 @@ def pt.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.tree.pt.absurdF({0n == 1n+q : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      LLogicLogic.tree.pt.absurdF({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, pt.eq_true(p, q, h))
 
@@ -369,7 +369,7 @@ def pt.ent_true(a: Tr.Ent, b: Tr.Ent, +h: {Tr.Ent.eq(a, b) == True{} : Bool}) ->
 def pt.same_some(m: Maybe<&2, Tr.Ent>, +e: Tr.Ent, h: {Tr.same(m, Some{e}) == True{} : Bool}) -> {m == Some{e} : Maybe<&2, Tr.Ent>}:
   match m:
     case None{}:
-      LLogicLogic.tree.pt.absurdF({None{} == Some{e} : Maybe<&2, Tr.Ent>}, h)
+      LLogicLogic.absurd({None{} == Some{e} : Maybe<&2, Tr.Ent>}, h)
     case Some{x}:
       Equal.cong(Tr.Ent, Maybe<&2, Tr.Ent>, y => Some{y}, x, e, pt.ent_true(x, e, h))
 

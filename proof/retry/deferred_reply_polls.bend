@@ -10,7 +10,7 @@ import ../base/logic/logic.bend as LLogicLogic
 def pp.pending(left: Nat, +gap: Nat, some: {Nat.is_gt(left, 0n) == True{} : Bool}) -> {RetryDeferred.rs.polled(RetryDeferred.rs.step.act(R.live.pending(Nat.is_eq(left, 0n), left, gap))) == True{} : Bool} & {RetryDeferred.rs.failed(R.live.pending(Nat.is_eq(left, 0n), left, gap)) == 0n : Nat}:
   match left:
     case 0n:
-      LLogicLogic.rp.absurdF({RetryDeferred.rs.polled(RetryDeferred.rs.step.act(R.live.pending(Nat.is_eq(0n, 0n), 0n, gap))) == True{} : Bool} & {RetryDeferred.rs.failed(R.live.pending(Nat.is_eq(0n, 0n), 0n, gap)) == 0n : Nat}, some)
+      LLogicLogic.absurd({RetryDeferred.rs.polled(RetryDeferred.rs.step.act(R.live.pending(Nat.is_eq(0n, 0n), 0n, gap))) == True{} : Bool} & {RetryDeferred.rs.failed(R.live.pending(Nat.is_eq(0n, 0n), 0n, gap)) == 0n : Nat}, some)
     case 1n+k:
       ({==}, {==})
 

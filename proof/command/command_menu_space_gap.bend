@@ -50,7 +50,7 @@ def msg_pair(c: List<&2, List<&2, Nat>> & List<&2, Nat>, +x: List<&2, Nat>, +res
 def msg_gap(ws: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, ok: {Command.cmd_wf(t) == True{} : Bool}, on: {Command.cmd_walks(t, x <> rest) == True{} : Bool}, h: {LSp.sp_ne(ws) == True{} : Bool}) -> {Cmd.menu.cut(Cmd.cut(x <> List.append(&2, List<&2, Nat>, rest, Nil{} <> ws)), t) == Cmd.menu.cut(Cmd.cut(x <> List.append(&2, List<&2, Nat>, rest, ws)), t) : Cmd.Menu}:
   match ws:
     case Nil{}:
-      LLogicLogic.cb_absurd({Cmd.menu.cut(Cmd.cut(x <> List.append(&2, List<&2, Nat>, rest, [Nil{}])), t) == Cmd.menu.cut(Cmd.cut(x <> List.append(&2, List<&2, Nat>, rest, Nil{})), t) : Cmd.Menu}, h)
+      LLogicLogic.absurd({Cmd.menu.cut(Cmd.cut(x <> List.append(&2, List<&2, Nat>, rest, [Nil{}])), t) == Cmd.menu.cut(Cmd.cut(x <> List.append(&2, List<&2, Nat>, rest, Nil{})), t) : Cmd.Menu}, h)
     case Con{+w0, +w2}:
       %Equal.sym(List<&2, List<&2, Nat>> & List<&2, Nat>, Cmd.cut.go(List.append(&2, List<&2, Nat>, rest, Nil{} <> w0 <> w2), x), msg_pre(x <> rest, Cmd.cut.go(w0 <> w2, Nil{})), msg_cut_mid(rest, Nil{}, w0 <> w2, x)) : {Cmd.menu.cut(_, t) == Cmd.menu.cut(Cmd.cut.go(List.append(&2, List<&2, Nat>, rest, w0 <> w2), x), t) : Cmd.Menu}
       %Equal.sym(List<&2, List<&2, Nat>> & List<&2, Nat>, Cmd.cut.go(List.append(&2, List<&2, Nat>, rest, w0 <> w2), x), msg_pre(x <> rest, Cmd.cut.go(w2, w0)), msg_cut_mid(rest, w0, w2, x)) : {Cmd.menu.cut(msg_pre(x <> rest, Cmd.cut.go(w0 <> w2, Nil{})), t) == Cmd.menu.cut(_, t) : Cmd.Menu}
@@ -59,7 +59,7 @@ def msg_gap(ws: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, +rest: List<&2, List
 def Command.command_menu_space_gap(t, q, line, ok, on):
   match q:
     case Nil{}:
-      LLogicLogic.cb_absurd({Cmd.menu(t, List.append(&2, Nat, Command.cmd_render(Nil{}), 32n <> 32n <> line)) == Cmd.menu(t, List.append(&2, Nat, Command.cmd_render(Nil{}), 32n <> line)) : Cmd.Menu}, on)
+      LLogicLogic.absurd({Cmd.menu(t, List.append(&2, Nat, Command.cmd_render(Nil{}), 32n <> 32n <> line)) == Cmd.menu(t, List.append(&2, Nat, Command.cmd_render(Nil{}), 32n <> line)) : Cmd.Menu}, on)
     case Con{+x, +rest}:
       +k = ok
       +o = on

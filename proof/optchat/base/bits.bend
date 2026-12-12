@@ -135,7 +135,7 @@ def ob.val_go(+g: Nat, +n: Nat, le: {Nat.is_le(n, g) == True{} : Bool}) -> {OBit
         case 0n:
           {==}
         case 1n+p:
-          LLogicLogic.pf.absurd_ft({0n == 1n+p : Nat}, le)
+          LLogicLogic.absurd({0n == 1n+p : Nat}, le)
     case 1n+f:
       match n:
         case 0n:
@@ -167,7 +167,7 @@ def ob.one_odd(p: Nat, e: {ob.hf(1n+p) == 0n : Nat}) -> {ob.pr(1n+p) == True{} :
     case 0n:
       {==}
     case 1n+q:
-      LLogicLogic.pf.absurd_ft({ob.pr(2n+q) == True{} : Bool}, ob.succ_zero(ob.hf(q), e))
+      LLogicLogic.absurd({ob.pr(2n+q) == True{} : Bool}, ob.succ_zero(ob.hf(q), e))
 
 def ob.NilT(xs: List<&2, Bool>, A: Type) -> Type:
   match xs:
@@ -188,7 +188,7 @@ def ob.nil_zero(f: Nat, d: Nat, le: {Nat.is_le(d, f) == True{} : Bool}, e: {OBit
         case 0n:
           {==}
         case 1n+q:
-          LLogicLogic.pf.absurd_ft({1n+q == 0n : Nat}, le)
+          LLogicLogic.absurd({1n+q == 0n : Nat}, le)
     case 1n+g:
       match d:
         case 0n:

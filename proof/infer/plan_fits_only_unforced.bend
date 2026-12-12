@@ -12,7 +12,7 @@ def po.of_none(m: Maybe<&2, Nat>, +L: List<&2, If.ToolPrio>, +ls: List<&2, Nat>,
     case None{}:
       {==}
     case Some{i}:
-      LLogicLogic.pq.absurd({Some{i} == None{} : Maybe<&2, Nat>}, Equal.cong(If.Plan, Bool, LA.w2.over, If.Over{i}, If.Fits{ls}, f))
+      LLogicLogic.absurd_true({Some{i} == None{} : Maybe<&2, Nat>}, Equal.cong(If.Plan, Bool, LA.w2.over, If.Over{i}, If.Fits{ls}, f))
 
 # the scan for a needed tool found none: no id of ls is needed
 def po.calm_go(ls: List<&2, If.ToolPrio>, +need: List<&2, Nat>, hit: Bool, eh: {If.needs.at(ls, need) == hit : Bool}, z: {If.needs.go(ls, need, hit) == None{} : Maybe<&2, Nat>}) -> {Infer.plan.none_needed(Infer.strict.ids(ls), need) == True{} : Bool}:

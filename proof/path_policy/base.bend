@@ -13,7 +13,7 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../wire/wire_nats_spells.bend as PWireNatsSpells
 
 def pp.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : LLogicLogic.path_policy.pp.BD(_, A, Unit)
+  %e : LLogicLogic.BD(_, A, Unit)
   Unit{}
 
 def pp.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:

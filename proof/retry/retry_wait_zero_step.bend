@@ -25,7 +25,7 @@ def rz.step_zero(b: Nat, +k: Nat, c: Nat, none: {Bool.or(Nat.is_eq(b, 0n), Nat.i
         case 0n:
           rz.min_zero(Retry.rs.twice(k, 1n+bp))
         case 1n+cp:
-          LLogicLogic.rp.absurdF({Nat.min(Retry.rs.twice(k, 1n+bp), 1n+cp) == 0n : Nat}, none)
+          LLogicLogic.absurd({Nat.min(Retry.rs.twice(k, 1n+bp), 1n+cp) == 0n : Nat}, none)
 
 def zero_step(+base: Nat, +attempt: Nat, +cap: Nat, +draw: Nat, none: {Bool.or(Nat.is_eq(base, 0n), Nat.is_eq(cap, 0n)) == True{} : Bool}) -> {R.retry_wait(base, attempt, cap, draw, None{}) == R.After{0n} : R.Delay}:
   +S = Retry.rs.step(base, attempt, cap)

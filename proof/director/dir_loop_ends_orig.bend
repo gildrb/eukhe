@@ -52,7 +52,7 @@ def pd.ok_zero(l: Dr.Loop, h: {pd.ok(l, 0n) == True{} : Bool}) -> {Dr.ended(l) =
     case Dr.Loop{+n, +s, e}:
       match e:
         case None{}:
-          LLogicLogic.pt.lt_zero({Dr.ended(Dr.Loop{n, s, None{}}) == True{} : Bool}, n, h)
+          LLogicLogic.lt_zero({Dr.ended(Dr.Loop{n, s, None{}}) == True{} : Bool}, n, h)
         case Some{x}:
           {==}
 

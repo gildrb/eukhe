@@ -89,7 +89,7 @@ def ps.gflush(bs: List<&2, Sc.Blk>, seen: Bool, h: {Sc.gapless.go(bs, seen) == T
             case Sc.Comm{}:
               match seen:
                 case True{}:
-                  LLogicLogic.screen.ps.absurdF({Sc.gapless.go(Sc.flush(Sc.Blk{i, Sc.Comm{}, l} <> rest), False{}) == True{} : Bool}, h)
+                  LLogicLogic.absurd({Sc.gapless.go(Sc.flush(Sc.Blk{i, Sc.Comm{}, l} <> rest), False{}) == True{} : Bool}, h)
                 case False{}:
                   ps.gflush(rest, False{}, h)
             case Sc.Final{}:

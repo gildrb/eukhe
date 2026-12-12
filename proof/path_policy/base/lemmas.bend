@@ -10,14 +10,14 @@ import ../base.bend as LA
 def pp.or_false_l(a: Bool, +b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pp.absurd({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
 def pp.or_false_r(a: Bool, +b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pp.absurd({b == False{} : Bool}, h)
+      LLogicLogic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 

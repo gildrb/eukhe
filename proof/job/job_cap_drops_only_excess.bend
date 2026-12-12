@@ -12,7 +12,7 @@ def pj.le_addl(n: Nat, +p: Nat, m: Nat, h: {Nat.is_le(Nat.add(n, p), m) == True{
     case 0n _:
       LNat.pj.le0(m)
     case 1n+np 0n:
-      LLogicLogic.pj.absurdF({Nat.is_le(1n+np, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+np, 0n) == True{} : Bool}, h)
     case 1n+np 1n+mp:
       pj.le_addl(np, p, mp, h)
 

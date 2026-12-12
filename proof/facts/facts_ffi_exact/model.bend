@@ -27,7 +27,7 @@ def fem.max_l(+a: Nat, +y: Nat, h: {Nat.is_le(y, a) == True{} : Bool}) -> {Nat.m
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.pq.absurdF({1n+q == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+q == 0n : Nat}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -38,7 +38,7 @@ def fem.max_r(+a: Nat, +y: Nat, h: {Nat.is_le(a, y) == True{} : Bool}) -> {Nat.m
     case 0n y:
       {==}
     case 1n+p 0n:
-      LLogicLogic.pq.absurdF({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       fem.cong1(Nat.max(p, q), q, fem.max_r(p, q, h))
 
@@ -47,7 +47,7 @@ def fem.min_l(+x: Nat, +y: Nat, h: {Nat.is_le(x, y) == True{} : Bool}) -> {Nat.m
     case 0n y:
       {==}
     case 1n+p 0n:
-      LLogicLogic.pq.absurdF({0n == 1n+p : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+p : Nat}, h)
     case 1n+p 1n+q:
       fem.cong1(Nat.min(p, q), p, fem.min_l(p, q, h))
 
@@ -65,7 +65,7 @@ def fem.lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.i
     case 0n b:
       LNat.pq.le0(b)
     case 1n+p 0n:
-      LLogicLogic.pq.absurdF({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h)
     case 1n+p 1n+q:
       fem.lt_le(p, q, h)
 

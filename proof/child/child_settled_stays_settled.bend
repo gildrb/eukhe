@@ -14,7 +14,7 @@ def pst.Claim(+cfg: Ch.Cfg, +ph: Ch.Ph, +cut: Maybe<&2, Bool>, +open: Bool, +i: 
 def pst.go(f: Ch.Fate, +cfg: Ch.Cfg, +ph: Ch.Ph, +cut: Maybe<&2, Bool>, +open: Bool, +i: Nat, +m: Nat, settled: {ChildRun.chr_settled(f) == True{} : Bool}) -> pst.Claim(cfg, ph, cut, open, i, f, m):
   match f:
     case Ch.Queued{}:
-      LLogicLogic.child.pc.absurd(pst.Claim(cfg, ph, cut, open, i, Ch.Queued{}, m), settled)
+      LLogicLogic.absurd(pst.Claim(cfg, ph, cut, open, i, Ch.Queued{}, m), settled)
     case Ch.Withdrawn{}:
       ({==}, ({==}, ({==}, {==})))
     case Ch.Placed{}:

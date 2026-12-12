@@ -10,7 +10,7 @@ import ../base/logic/logic.bend as LLogicLogic
 def pwo.adm(c: Cf.Class, other: {Config.cf_is_pref(c) == False{} : Bool}) -> {Cf.admits(Cf.Untrusted{}, c) == False{} : Bool}:
   match c:
     case Cf.Pref{}:
-      LLogicLogic.ppr.absurd({True{} == False{} : Bool}, other)
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, other)
     case Cf.Limit{}:
       {==}
     case Cf.Prompt{}:

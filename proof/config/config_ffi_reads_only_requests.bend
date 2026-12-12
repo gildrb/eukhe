@@ -24,7 +24,7 @@ def pcro.go(+s: String, m: Maybe<&2, FC.Ask>, ef: {FC.ffi(s) == LFT.pto.of(m) : 
   match m:
     case None{}:
       +tf = Equal.trans(Bool, True{}, LawsBase.wire_opens_err(FC.ffi(s)), False{}, Equal.cong(String, Bool, z => LawsBase.wire_opens_err(z), Wr.err("config: malformed request"), FC.ffi(s), Equal.sym(String, FC.ffi(s), Wr.err("config: malformed request"), ef)), ok)
-      LLogicLogic.ppr.absurd(Sigma<&1, &1, FC.Ask, a => {(s, FC.ffi(s)) == (CS.cf_w_ask(a), CS.cf_w_reply(a)) : String & String}>, tf)
+      LLogicLogic.absurd_true(Sigma<&1, &1, FC.Ask, a => {(s, FC.ffi(s)) == (CS.cf_w_ask(a), CS.cf_w_reply(a)) : String & String}>, tf)
     case Some{+a}:
       (a, pcro.eq(s, a, hw, ef))
 

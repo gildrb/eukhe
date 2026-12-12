@@ -59,7 +59,7 @@ def lr.add_le(+a: Nat, +b: Nat, +c: Nat, +d: Nat, h1: {Nat.is_le(a, b) == True{}
     case 0n 1n++q:
       LNat.child.pc.le_trans(c, d, 1n+Nat.add(q, d), h2, LNat.child.pc.le_add(1n+q, d))
     case 1n++p 0n:
-      LLogicLogic.wr_absurd({Nat.is_le(1n+Nat.add(p, c), Nat.add(0n, d)) == True{} : Bool}, h1)
+      LLogicLogic.absurd({Nat.is_le(1n+Nat.add(p, c), Nat.add(0n, d)) == True{} : Bool}, h1)
     case 1n++p 1n++q:
       lr.add_le(p, q, c, d, h1, h2)
 
@@ -91,9 +91,9 @@ def lr.ifp(b: Bool, P: Nat) -> Nat:
 def lr.dbl_lt(X: Nat, P: Nat, s: Bool, h: {Nat.is_lt(X, P) == True{} : Bool}) -> {Nat.is_lt(LCb.cb.B(s, X), Nat.double(P)) == True{} : Bool}:
   match X P:
     case 0n 0n:
-      LLogicLogic.wr_absurd({Nat.is_lt(LCb.cb.B(s, 0n), Nat.double(0n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(LCb.cb.B(s, 0n), Nat.double(0n)) == True{} : Bool}, h)
     case 1n+x 0n:
-      LLogicLogic.wr_absurd({Nat.is_lt(LCb.cb.B(s, 1n+x), Nat.double(0n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(LCb.cb.B(s, 1n+x), Nat.double(0n)) == True{} : Bool}, h)
     case 0n 1n+q:
       match s:
         case False{}:
@@ -235,7 +235,7 @@ def lr.cy_no(t: Bool, +S: Nat, +V: Nat, +P: Nat, +S2: Nat, +V2: Nat, e: {S == Na
     case True{}:
       +hP = LNat.child.pc.le_trans(P, S, S2, Equal.trans(Bool, Nat.is_le(P, S), Nat.is_le(P, Nat.add(V, P)), True{}, Equal.cong(Nat, Bool, z => Nat.is_le(P, z), S, Nat.add(V, P), e), LNat.child.pc.le_add(V, P)), hle)
       +hS2 = Equal.trans(Bool, Nat.is_lt(S2, P), Nat.is_lt(V2, P), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(z, P), S2, V2, Equal.trans(Nat, S2, Nat.add(V2, 0n), V2, e2, LNat.add_zero(V2))), hv2)
-      LLogicLogic.wr_absurd({True{} == False{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(P, P), True{}, Equal.sym(Bool, Nat.is_lt(P, P), False{}, LNat.pt.lt_irrefl(P)), LNat.pc.le_lt_trans(P, S2, P, hP, hS2)))
+      LLogicLogic.absurd({True{} == False{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(P, P), True{}, Equal.sym(Bool, Nat.is_lt(P, P), False{}, LNat.pt.lt_irrefl(P)), LNat.pc.le_lt_trans(P, S2, P, hP, hS2)))
 
 # a sum of values at most those of a sum that does not carry does not carry
 def lr.cy_mono(+n: Nat, +a: Word(n), +b: Word(n), +a2: Word(n), +b2: Word(n), +c: Bool, ha: {Nat.is_le(Word.to_nat(n, a), Word.to_nat(n, a2)) == True{} : Bool}, hb: {Nat.is_le(Word.to_nat(n, b), Word.to_nat(n, b2)) == True{} : Bool}, h2: {lr.cy(n, a2, b2, c) == False{} : Bool}) -> {lr.cy(n, a, b, c) == False{} : Bool}:
@@ -286,9 +286,9 @@ def lr.nat_eq(+x: Nat, +y: Nat, e: {Cmp.is_eq(Nat.cmp(x, y)) == True{} : Bool}) 
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.wr_absurd({0n == 1n+q : Nat}, e)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, e)
     case 1n+p 0n:
-      LLogicLogic.wr_absurd({1n+p == 0n : Nat}, e)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, e)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, z => 1n+z, p, q, lr.nat_eq(p, q, e))
 

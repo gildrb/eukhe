@@ -67,7 +67,7 @@ def ppr.rep_put(r: Af.Route, +sh: List<&2, Af.Key>, +k: Af.Key, +t: List<&2, Af.
 def ppr.rep_go(ps: List<&2, Af.Pass>, +sh: List<&2, Af.Key>, +k: Af.Key) -> {Af.listed(Af.subs(Af.go(ps, sh)), k) == True{} : Bool} -> {Bool.or(Af.listed(sh, k), Af.listed(Af.notes(Af.go(ps, sh)), k)) == True{} : Bool}:
   match ps:
     case Nil{}:
-      h => LLogicLogic.ppr.absurdF({Bool.or(Af.listed(sh, k), False{}) == True{} : Bool}, h)
+      h => LLogicLogic.absurd({Bool.or(Af.listed(sh, k), False{}) == True{} : Bool}, h)
     case +x <> +rest:
       +sh2 = Af.after(Af.decide(x), sh)
       ih = ppr.rep_go(rest, sh2, k)

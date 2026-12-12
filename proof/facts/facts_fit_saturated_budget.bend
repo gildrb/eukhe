@@ -12,7 +12,7 @@ def w2.le_not_lt(+y: Nat, +b: Nat, h: {Nat.is_le(y, b) == True{} : Bool}) -> {Na
     case 0n b:
       LA.w2.lt_zero(b)
     case 1n+p 0n:
-      LLogicLogic.pq.absurdF({Nat.is_lt(0n, 1n+p) == False{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(0n, 1n+p) == False{} : Bool}, h)
     case 1n+p 1n+q:
       w2.le_not_lt(p, q, h)
 

@@ -11,9 +11,9 @@ import ../base/logic/logic.bend as LLogicLogic
 def wo_lt0(p: Nat, -G: Type, h: {Nat.is_lt(p, 0n) == True{} : Bool}) -> G:
   match p:
     case 0n:
-      LLogicLogic.wn_absurd(G, h)
+      LLogicLogic.absurd(G, h)
     case 1n+q:
-      LLogicLogic.wn_absurd(G, h)
+      LLogicLogic.absurd(G, h)
 
 # the char of a digit below 10 is the token of that digit
 def wo_tok(+d: Nat, h: {Nat.is_lt(d, 10n) == True{} : Bool}) -> {Wr.tok(LawsBase.wire_dec_char(d)) == Wr.Dig{d} : Wr.Tok}:
@@ -77,11 +77,11 @@ def wo_top(+ds: List<&2, Nat>, +rest: String, +h: {LawsBase.wire_overlong(ds) ==
   {Wr.get_nat(LawsBase.wire_digit_chars(ds, rest)) == Wr.Bad{} : Wr.Dec<Nat>}:
   match ds:
     case Nil{}:
-      LLogicLogic.wn_absurd({Wr.get_nat(LawsBase.wire_digit_chars([], rest)) == Wr.Bad{} : Wr.Dec<Nat>}, h)
+      LLogicLogic.absurd({Wr.get_nat(LawsBase.wire_digit_chars([], rest)) == Wr.Bad{} : Wr.Dec<Nat>}, h)
     case Con{+d1, +u}:
       match u:
         case Nil{}:
-          LLogicLogic.wn_absurd({Wr.get_nat(LawsBase.wire_digit_chars([d1], rest)) == Wr.Bad{} : Wr.Dec<Nat>},
+          LLogicLogic.absurd({Wr.get_nat(LawsBase.wire_digit_chars([d1], rest)) == Wr.Bad{} : Wr.Dec<Nat>},
             LLogicBool.wn_and_r(LawsBase.wire_digits_all([d1]), Nat.is_lt(14n, 1n), h))
         case Con{+d2, +t}:
           +hd = LLogicBool.wn_and_l(LawsBase.wire_digits_all(d1 <> d2 <> t), Nat.is_lt(14n, 2n+List.length(&2, Nat, t)), h)

@@ -11,7 +11,7 @@ def ps.le_assoc(y: Nat, +h: Nat, +s: Nat, rows: Nat, f: {Nat.is_le(Nat.add(y, Na
     case 0n _:
       f
     case 1n+p 0n:
-      LLogicLogic.screen.ps.absurdF({Nat.is_le(Nat.add(Nat.add(1n+p, h), s), 0n) == True{} : Bool}, f)
+      LLogicLogic.absurd({Nat.is_le(Nat.add(Nat.add(1n+p, h), s), 0n) == True{} : Bool}, f)
     case 1n+p 1n+rp:
       ps.le_assoc(p, h, s, rp, f)
 
@@ -20,7 +20,7 @@ def ps.le_addl(n: Nat, +p: Nat, m: Nat, h: {Nat.is_le(Nat.add(n, p), m) == True{
     case 0n _:
       LNat.ps.le0(m)
     case 1n+np 0n:
-      LLogicLogic.screen.ps.absurdF({Nat.is_le(1n+np, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+np, 0n) == True{} : Bool}, h)
     case 1n+np 1n+mp:
       ps.le_addl(np, p, mp, h)
 
@@ -31,7 +31,7 @@ def ps.le_sub(n: Nat, +p: Nat, m: Nat, h: {Nat.is_le(Nat.add(n, p), m) == True{}
     case 0n 1n+mp:
       h
     case 1n+np 0n:
-      LLogicLogic.screen.ps.absurdF({Nat.is_le(p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(p, 0n) == True{} : Bool}, h)
     case 1n+np 1n+mp:
       ps.le_sub(np, p, mp, h)
 
@@ -40,7 +40,7 @@ def ps.min_of_le(n: Nat, m: Nat, h: {Nat.is_le(n, m) == True{} : Bool}) -> {Nat.
     case 0n _:
       {==}
     case 1n+np 0n:
-      LLogicLogic.screen.ps.absurdF({Nat.min(1n+np, 0n) == 1n+np : Nat}, h)
+      LLogicLogic.absurd({Nat.min(1n+np, 0n) == 1n+np : Nat}, h)
     case 1n+np 1n+mp:
       %ps.min_of_le(np, mp, h) : {1n+Nat.min(np, mp) == 1n+_ : Nat}
       {==}

@@ -30,7 +30,7 @@ def lmc.step(+s: String, -x: Lr.Store, r: Wr.Dec<List<&2, Bool>>, er: {Wr.get_li
       +fd = PLogStepperReadsOnlyFittingCommits.pk.fits.at(LawsBase.wire_fits(List.length(&2, Bool, ds)), s, ds, rest, {==}, ex, er2)
       (ds, (rest, lmc.pair(s, Wr.put_list(~Bool, ~Wr.put_bool, ds, rest), LawsBase.wire_fits(List.length(&2, Bool, ds)), ex, fd)))
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(lmc.G(s), other)
+      LLogicLogic.absurd_true(lmc.G(s), other)
 
 def Log.log_stepper_malformed_unless_commit(st, s, other):
   lmc.step(s, st, Wr.get_list(~Bool, ~Wr.get_bool, s), {==}, other)

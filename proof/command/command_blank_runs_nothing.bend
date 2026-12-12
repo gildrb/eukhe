@@ -15,7 +15,7 @@ def cbr_at(b: Bool, +c: Nat, +r: List<&2, Nat>, +t: List<&2, Cmd.Ent>, hb: {Bool
     case True{}:
       ih(hb)
     case False{}:
-      LLogicLogic.cb_absurd({Cmd.finish(Cmd.walk(Cmd.words.at(False{}, c, Cmd.words(r)), t, Cmd.Top{}), t) == Cmd.NoCmd{} : Cmd.Res}, hb)
+      LLogicLogic.absurd({Cmd.finish(Cmd.walk(Cmd.words.at(False{}, c, Cmd.words(r)), t, Cmd.Top{}), t) == Cmd.NoCmd{} : Cmd.Res}, hb)
 
 def CommandNamed.command_blank_runs_nothing(t, line, blank):
   match line:

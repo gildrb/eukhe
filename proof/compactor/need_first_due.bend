@@ -24,7 +24,7 @@ def nfd.or(x: Bool, -y: Bool, -z: Bool, e: {Bool.or(x, y) == True{} : Bool}, f: 
 def nfd.has.keep(go: Bool, +due: Nat, +h: ONode.Node, +rest: List<&2, ONode.Node>, +n: ONode.Node, e: {ONode.Nodes.has(OQueue.lines.keep(go, h, OQueue.lines.before(due, rest)), n) == True{} : Bool}, ih: {ONode.Nodes.has(OQueue.lines.before(due, rest), n) == True{} : Bool} -> {ONode.Nodes.has(rest, n) == True{} : Bool}) -> {Bool.or(ONode.Node.eq(h, n), ONode.Nodes.has(rest, n)) == True{} : Bool}:
   match go:
     case False{}:
-      LLogicLogic.pf.absurd_ft({Bool.or(ONode.Node.eq(h, n), ONode.Nodes.has(rest, n)) == True{} : Bool}, e)
+      LLogicLogic.absurd({Bool.or(ONode.Node.eq(h, n), ONode.Nodes.has(rest, n)) == True{} : Bool}, e)
     case True{}:
       nfd.or(ONode.Node.eq(h, n), ONode.Nodes.has(OQueue.lines.before(due, rest), n), ONode.Nodes.has(rest, n), e, ih)
 

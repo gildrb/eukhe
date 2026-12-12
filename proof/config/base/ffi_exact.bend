@@ -661,7 +661,7 @@ def pxe.empty(r: String, e: {String.is_empty(r) == True{} : Bool}) -> {r == "" :
     case SNil{}:
       {==}
     case SCon{c, t}:
-      LLogicLogic.ppr.absurdF({SCon{c, t} == "" : String}, e)
+      LLogicLogic.absurd({SCon{c, t} == "" : String}, e)
 
 def pxe.end(+s: String, b: Bool, +a: FC.Ask, +r: String, eb: {String.is_empty(r) == b : Bool}, h: {s == pxe.w_ask(a, r) : String}) -> pxe.Whole(s, CS.cf_r_end(b, a)):
   match b:

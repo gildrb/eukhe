@@ -28,7 +28,7 @@ def cro.G(s: String) -> Type:
 
 # the error form is not other than itself
 def cro.no(-s: String, other: {True{} == False{} : Bool}) -> cro.G(s):
-  LLogicLogic.pt.absurd(cro.G(s), other)
+  LLogicLogic.absurd_true(cro.G(s), other)
 
 def cro.pack(-s: String, -x: String, -b: Bool, e1: {s == x : String}, e2: {b == True{} : Bool}) -> {(s, b) == (x, True{}) : String & Bool}:
   %Equal.sym(Bool, b, True{}, e2) : {(s, _) == (x, True{}) : String & Bool}

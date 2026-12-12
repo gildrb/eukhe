@@ -18,7 +18,7 @@ def fn.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +p: R.Poli
   match all:
     case True{}:
       (ea, pb) = M
-      LLogicLogic.rp.absurdT({Nat.is_le(Retry.rs.rank(last, to, len), Retry.rs.rank(last, x, len)) == True{} : Bool}, Equal.trans(Bool, True{}, R.seen(x, ts), False{}, Equal.sym(Bool, R.seen(x, ts), True{}, LW.fw.all_has(len, x, ts, ea, chain)), fx))
+      LLogicLogic.absurd_true({Nat.is_le(Retry.rs.rank(last, to, len), Retry.rs.rank(last, x, len)) == True{} : Bool}, Equal.trans(Bool, True{}, R.seen(x, ts), False{}, Equal.sym(Bool, R.seen(x, ts), True{}, LW.fw.all_has(len, x, ts, ea, chain)), fx))
     case False{}:
       (ea, pf) = M
       +ord = R.order(last, len)

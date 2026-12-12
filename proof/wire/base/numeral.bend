@@ -43,7 +43,7 @@ def wnm.lt_is(d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat.is_lt
     case 9n:
       {==}
     case 10n+p:
-      LLogicLogic.wn_absurd({Nat.is_lt(10n+p, 10n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(10n+p, 10n) == True{} : Bool}, h)
 
 # below 10 is a digit by the table
 def wnm.is_lt(+d: Nat, h: {Nat.is_lt(d, 10n) == True{} : Bool}) -> {LLogicBool.wn_lt10(d) == True{} : Bool}:
@@ -53,7 +53,7 @@ def wnm.is_lt(+d: Nat, h: {Nat.is_lt(d, 10n) == True{} : Bool}) -> {LLogicBool.w
 def wnm.nz_hi(e: Nat, h: {LLogicBool.wn_nz10(e) == True{} : Bool}) -> {Bool.and(Nat.is_lt(0n, e), Nat.is_lt(e, 10n)) == True{} : Bool}:
   match e:
     case 0n:
-      LLogicLogic.wn_absurd({Bool.and(Nat.is_lt(0n, 0n), Nat.is_lt(0n, 10n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Bool.and(Nat.is_lt(0n, 0n), Nat.is_lt(0n, 10n)) == True{} : Bool}, h)
     case 1n:
       {==}
     case 2n:
@@ -73,13 +73,13 @@ def wnm.nz_hi(e: Nat, h: {LLogicBool.wn_nz10(e) == True{} : Bool}) -> {Bool.and(
     case 9n:
       {==}
     case 10n+p:
-      LLogicLogic.wn_absurd({Bool.and(Nat.is_lt(0n, 10n+p), Nat.is_lt(10n+p, 10n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Bool.and(Nat.is_lt(0n, 10n+p), Nat.is_lt(10n+p, 10n)) == True{} : Bool}, h)
 
 # and back
 def wnm.hi_nz(e: Nat, h: {Bool.and(Nat.is_lt(0n, e), Nat.is_lt(e, 10n)) == True{} : Bool}) -> {LLogicBool.wn_nz10(e) == True{} : Bool}:
   match e:
     case 0n:
-      LLogicLogic.wn_absurd({LLogicBool.wn_nz10(0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({LLogicBool.wn_nz10(0n) == True{} : Bool}, h)
     case 1n++q:
       wnm.is_lt(1n+q, LLogicBool.wn_and_r(Nat.is_lt(0n, 1n+q), Nat.is_lt(1n+q, 10n), h))
 

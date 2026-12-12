@@ -36,13 +36,13 @@ def pc.Rd(inbox: List<&2, Ch.Sub>) -> Bool:
 def pc.rd_w(-A: Type, f: Ch.Fate, r: {pc.rd(f) == True{} : Bool}, w: {LA.pc.isW(f) == True{} : Bool}) -> A:
   match f:
     case Ch.Queued{}:
-      LLogicLogic.child.pc.absurd(A, r)
+      LLogicLogic.absurd(A, r)
     case Ch.Withdrawn{}:
-      LLogicLogic.child.pc.absurd(A, r)
+      LLogicLogic.absurd(A, r)
     case Ch.Placed{}:
-      LLogicLogic.child.pc.absurd(A, r)
+      LLogicLogic.absurd(A, r)
     case Ch.Read{}:
-      LLogicLogic.child.pc.absurd(A, w)
+      LLogicLogic.absurd(A, w)
 
 def pc.zero_one(-A: Type, x: Nat, z: {0n == x : Nat}, e: {x == 1n : Nat}) -> A:
   match x:
@@ -89,7 +89,7 @@ def pc.rd_owe.at(same: Bool, kr: Ch.Report, +n: Nat, +m: Nat, +f: Ch.Fate, +rest
 def pc.rd_owe(inbox: List<&2, Ch.Sub>, kr: Ch.Report, +n: Nat, open: Bool, kph: {LA.pc.Kowe(inbox, n) == True{} : Bool}, r: {pc.Rd(inbox) == True{} : Bool}) -> {pc.Rd(Ch.St.inbox(Ch.owe(Ch.fate(inbox, n), kr, n, open, inbox))) == True{} : Bool}:
   match inbox:
     case Nil{}:
-      LLogicLogic.child.pc.absurd({pc.Rd(Ch.St.inbox(Ch.owe(Ch.fate(Nil{}, n), kr, n, open, Nil{}))) == True{} : Bool}, r)
+      LLogicLogic.absurd({pc.Rd(Ch.St.inbox(Ch.owe(Ch.fate(Nil{}, n), kr, n, open, Nil{}))) == True{} : Bool}, r)
     case s <> rest:
       match s:
         case Ch.Sub{+m, f}:
@@ -112,7 +112,7 @@ def pc.rd_poll(cut: Maybe<&2, Bool>, ph: Ch.Ph, +inbox: List<&2, Ch.Sub>, +open:
 def pc.rd_fact(f: Ch.Fate, +a: Ch.Act, +i: Nat, r: {pc.rd(f) == True{} : Bool}) -> {pc.rd(Ch.Fate.act(a, i, f)) == True{} : Bool}:
   match f:
     case Ch.Queued{}:
-      LLogicLogic.child.pc.absurd({pc.rd(Ch.Fate.act(a, i, Ch.Queued{})) == True{} : Bool}, r)
+      LLogicLogic.absurd({pc.rd(Ch.Fate.act(a, i, Ch.Queued{})) == True{} : Bool}, r)
     case Ch.Withdrawn{}:
       r
     case Ch.Placed{}:
@@ -197,17 +197,17 @@ def pc.rd_run(evs: List<&2, Ch.Ev>, +cfg: Ch.Cfg, +s: Ch.St, +k: {LA.pc.K(s) == 
 def pc.quiet(inbox: List<&2, Ch.Sub>, +kin: {LA.pc.Kin(inbox) == True{} : Bool}, r: {pc.Rd(inbox) == True{} : Bool}) -> {Nat.add(Ch.queued(inbox), Ch.placed(inbox)) == 0n : Nat}:
   match inbox:
     case Nil{}:
-      LLogicLogic.child.pc.absurd({Nat.add(Ch.queued(Nil{}), Ch.placed(Nil{})) == 0n : Nat}, r)
+      LLogicLogic.absurd({Nat.add(Ch.queued(Nil{}), Ch.placed(Nil{})) == 0n : Nat}, r)
     case s <> +rest:
       match s:
         case Ch.Sub{+m, f}:
           match f:
             case Ch.Queued{}:
-              LLogicLogic.child.pc.absurd({Nat.add(Ch.queued(Ch.Sub{m, Ch.Queued{}} <> rest), Ch.placed(Ch.Sub{m, Ch.Queued{}} <> rest)) == 0n : Nat}, r)
+              LLogicLogic.absurd({Nat.add(Ch.queued(Ch.Sub{m, Ch.Queued{}} <> rest), Ch.placed(Ch.Sub{m, Ch.Queued{}} <> rest)) == 0n : Nat}, r)
             case Ch.Withdrawn{}:
-              LLogicLogic.child.pc.absurd({Nat.add(Ch.queued(Ch.Sub{m, Ch.Withdrawn{}} <> rest), Ch.placed(Ch.Sub{m, Ch.Withdrawn{}} <> rest)) == 0n : Nat}, r)
+              LLogicLogic.absurd({Nat.add(Ch.queued(Ch.Sub{m, Ch.Withdrawn{}} <> rest), Ch.placed(Ch.Sub{m, Ch.Withdrawn{}} <> rest)) == 0n : Nat}, r)
             case Ch.Placed{}:
-              LLogicLogic.child.pc.absurd({Nat.add(Ch.queued(Ch.Sub{m, Ch.Placed{}} <> rest), Ch.placed(Ch.Sub{m, Ch.Placed{}} <> rest)) == 0n : Nat}, r)
+              LLogicLogic.absurd({Nat.add(Ch.queued(Ch.Sub{m, Ch.Placed{}} <> rest), Ch.placed(Ch.Sub{m, Ch.Placed{}} <> rest)) == 0n : Nat}, r)
             case Ch.Read{}:
               %LA.pc.old_queued(rest, m, kin) : {Nat.add(_, Ch.placed(rest)) == 0n : Nat}
               %LA.pc.old_placed(rest, m, kin) : {Nat.add(0n, _) == 0n : Nat}

@@ -31,7 +31,7 @@ def rk.canon_tail(rr: List<&2, Sv.Dig>, -r: Sv.Dig, h: {Bool.not(Rp.zero(Rp.top(
 def rk.h1(ds: List<&2, Sv.Dig>, +h: {Rp.canon(ds) == True{} : Bool}) -> {Sv.Num.dec(Sv.Num.val(ds)) == ds : List<&2, Sv.Dig>}:
   match ds:
     case Nil{}:
-      LLogicLogic.semver.ps.absurdF({Sv.Num.dec(Sv.Num.val(Nil{})) == Nil{} : List<&2, Sv.Dig>}, h)
+      LLogicLogic.absurd({Sv.Num.dec(Sv.Num.val(Nil{})) == Nil{} : List<&2, Sv.Dig>}, h)
     case +d <> rest:
       match rest:
         case Nil{}:
@@ -42,7 +42,7 @@ def rk.h1(ds: List<&2, Sv.Dig>, +h: {Rp.canon(ds) == True{} : Bool}) -> {Sv.Num.
 def rk.canon_of_nz(ds: List<&2, Sv.Dig>, h: {LLogicBool.rk.nz(ds) == True{} : Bool}) -> {Rp.canon(ds) == True{} : Bool}:
   match ds:
     case Nil{}:
-      LLogicLogic.semver.ps.absurdF({Rp.canon(Nil{}) == True{} : Bool}, h)
+      LLogicLogic.absurd({Rp.canon(Nil{}) == True{} : Bool}, h)
     case d <> rest:
       match rest:
         case Nil{}:
@@ -117,7 +117,7 @@ def rk.inc_nz_cons(d: Sv.Dig, rest: List<&2, Sv.Dig>, +h: {Rp.canon(d <> rest) =
 def rk.inc_nz(ds: List<&2, Sv.Dig>, h: {Rp.canon(ds) == True{} : Bool}) -> {LLogicBool.rk.nz(Sv.Num.inc(ds)) == True{} : Bool}:
   match ds:
     case Nil{}:
-      LLogicLogic.semver.ps.absurdF({LLogicBool.rk.nz(Sv.Num.inc(Nil{})) == True{} : Bool}, h)
+      LLogicLogic.absurd({LLogicBool.rk.nz(Sv.Num.inc(Nil{})) == True{} : Bool}, h)
     case d <> +rest:
       rk.inc_nz_cons(d, rest, h, c => rk.inc_nz(rest, c))
 
@@ -161,7 +161,7 @@ def rk.field_at(+ds: List<&2, Sv.Dig>, c: Bool, ec: {Rp.canon(ds) == c : Bool}) 
     case False{}:
       +L = Nat.is_le(List.length(&2, Sv.Dig, ds), 14n)
       +V = Sv.Num.val(ds)
-      +D = LLogicBool.rk.not_true(Sv.Num.digs_eq(Sv.Num.dec(V), ds), t => LLogicLogic.semver.ps.absurdF(Empty, Equal.trans(Bool, False{}, Rp.canon(ds), True{}, Equal.sym(Bool, Rp.canon(ds), False{}, ec), rk.h2(ds, t))))
+      +D = LLogicBool.rk.not_true(Sv.Num.digs_eq(Sv.Num.dec(V), ds), t => LLogicLogic.absurd(Empty, Equal.trans(Bool, False{}, Rp.canon(ds), True{}, Equal.sym(Bool, Rp.canon(ds), False{}, ec), rk.h2(ds, t))))
       %Equal.sym(Bool, Sv.Num.digs_eq(Sv.Num.dec(V), ds), False{}, D) : {Rp.field.put(Bool.and(L, False{}), ds) == LLogicMaybe.rk.guard(Sv.Num.read.ok(V, _)) : Maybe<&2, Nat>}
       rk.fp0(L, ds)
 

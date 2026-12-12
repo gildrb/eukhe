@@ -62,9 +62,9 @@ def pr.nb_self(-S: List<&2, Rp.Build>, +b: Rp.Build, inv: {Rp.not_below(S, b) ==
 def pr.lift.put(p: Bool, q: Bool, rb: List<&2, Nat>, rc: List<&2, Nat>, re: List<&2, Nat>, -t1: Bool, -t2: Bool, ep: {Rp.lt(rb, re) == p : Bool}, eq: {Rp.lt(rc, re) == q : Bool}, h: {Rp.lt(rb, rc) == True{} : Bool}, inv: {Bool.and(Bool.not(p), t1) == True{} : Bool}, ih: {t1 == True{} : Bool} -> {t2 == True{} : Bool}) -> {Bool.and(Bool.not(q), t2) == True{} : Bool}:
   match p q:
     case True{} True{}:
-      LLogicLogic.supervisor.ps.absurdF({Bool.and(Bool.not(True{}), t2) == True{} : Bool}, inv)
+      LLogicLogic.absurd({Bool.and(Bool.not(True{}), t2) == True{} : Bool}, inv)
     case True{} False{}:
-      LLogicLogic.supervisor.ps.absurdF({Bool.and(Bool.not(False{}), t2) == True{} : Bool}, inv)
+      LLogicLogic.absurd({Bool.and(Bool.not(False{}), t2) == True{} : Bool}, inv)
     case False{} True{}:
       LA.pr.clash({Bool.and(Bool.not(True{}), t2) == True{} : Bool}, Rp.lt(rb, re), LA.pr.lt_trans(rb, rc, re, h, eq), ep)
     case False{} False{}:

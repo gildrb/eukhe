@@ -18,7 +18,7 @@ def lef.end(-t: Nat, -node: Nat, -b: Maybe<&2, List<&2, C.W>>, -bl: Nat, rest: L
         case C.Erred{}:
           {==}
         case C.Says{ws}:
-          LLogicLogic.pc.absurd_ft({C.line.go(1n+t, node, b, bl, C.Says{ws} <> more, input) == C.Line{1n, None{}} : C.Line}, none)
+          LLogicLogic.absurd({C.line.go(1n+t, node, b, bl, C.Says{ws} <> more, input) == C.Line{1n, None{}} : C.Line}, none)
 
 def Compactor.line_error_fails(t, node, input, ps, rest, go, none):
   +k = List.length(&2, C.Reply, ps)

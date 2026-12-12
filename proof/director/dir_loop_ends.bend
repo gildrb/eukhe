@@ -53,7 +53,7 @@ def pd.ok_zero(l: Dr.Loop, h: {pd.ok(l, 0n) == True{} : Bool}) -> {Director.dir_
     case Dr.Loop{+n, +s, e}:
       match e:
         case None{}:
-          LLogicLogic.pt.lt_zero({Director.dir_stopped(Dr.Loop{n, s, None{}}) == True{} : Bool}, n, h)
+          LLogicLogic.lt_zero({Director.dir_stopped(Dr.Loop{n, s, None{}}) == True{} : Bool}, n, h)
         case Some{x}:
           h
 

@@ -16,14 +16,14 @@ import ./base.bend as LA
 def mob_at(m: Maybe<&2, Cmd.Ent>, +t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +p: List<&2, Nat>, hs: {Command.cmd_some(m) == True{} : Bool}) -> {Command.cmd_lists_kids(Cmd.menu.at(LA.cb_st.of(m, q), t, p), q) == True{} : Bool}:
   match m:
     case None{}:
-      LLogicLogic.cb_absurd({Command.cmd_lists_kids(Cmd.menu.at(LA.cb_st.of(None{}, q), t, p), q) == True{} : Bool}, hs)
+      LLogicLogic.absurd({Command.cmd_lists_kids(Cmd.menu.at(LA.cb_st.of(None{}, q), t, p), q) == True{} : Bool}, hs)
     case Some{e}:
       LNat.cb_path_refl(q)
 
 def Command.command_menu_opens_below_path(t, q, p, ok, on, word):
   match q:
     case Nil{}:
-      LLogicLogic.cb_absurd({Command.cmd_lists_kids(Cmd.menu(t, Command.cmd_render(List.append(&2, List<&2, Nat>, Nil{}, [p]))), Nil{}) == True{} : Bool}, on)
+      LLogicLogic.absurd({Command.cmd_lists_kids(Cmd.menu(t, Command.cmd_render(List.append(&2, List<&2, Nat>, Nil{}, [p]))), Nil{}) == True{} : Bool}, on)
     case Con{+x, +rest}:
       +qq = {x <> rest : List<&2, List<&2, Nat>>}
       +o = on

@@ -45,15 +45,15 @@ def kb_dflt() -> Cmd.Ent:
 def kb_inv(s: Cmd.St, +t: List<&2, Cmd.Ent>, +p: List<&2, Nat>, +q: List<&2, List<&2, Nat>>, h: {Command.cmd_lists_kids(Cmd.menu.at(s, t, p), q) == True{} : Bool}) -> {s == Cmd.Walk{q, kb_ent(s, kb_dflt())} : Cmd.St}:
   match s:
     case Cmd.Top{}:
-      LLogicLogic.cb_absurd({Cmd.Top{} == Cmd.Walk{q, kb_ent(Cmd.Top{}, kb_dflt())} : Cmd.St}, h)
+      LLogicLogic.absurd({Cmd.Top{} == Cmd.Walk{q, kb_ent(Cmd.Top{}, kb_dflt())} : Cmd.St}, h)
     case Cmd.Walk{+q0, +e}:
       Equal.cong(List<&2, List<&2, Nat>>, Cmd.St, z => Cmd.Walk{z, e}, q0, q, LLogicNat.cb_path_eq(q0, q, h))
     case Cmd.Rest{q0, ws}:
-      LLogicLogic.cb_absurd({Cmd.Rest{q0, ws} == Cmd.Walk{q, kb_ent(Cmd.Rest{q0, ws}, kb_dflt())} : Cmd.St}, h)
+      LLogicLogic.absurd({Cmd.Rest{q0, ws} == Cmd.Walk{q, kb_ent(Cmd.Rest{q0, ws}, kb_dflt())} : Cmd.St}, h)
     case Cmd.OffPath{q0, w}:
-      LLogicLogic.cb_absurd({Cmd.OffPath{q0, w} == Cmd.Walk{q, kb_ent(Cmd.OffPath{q0, w}, kb_dflt())} : Cmd.St}, h)
+      LLogicLogic.absurd({Cmd.OffPath{q0, w} == Cmd.Walk{q, kb_ent(Cmd.OffPath{q0, w}, kb_dflt())} : Cmd.St}, h)
     case Cmd.Stray{}:
-      LLogicLogic.cb_absurd({Cmd.Stray{} == Cmd.Walk{q, kb_ent(Cmd.Stray{}, kb_dflt())} : Cmd.St}, h)
+      LLogicLogic.absurd({Cmd.Stray{} == Cmd.Walk{q, kb_ent(Cmd.Stray{}, kb_dflt())} : Cmd.St}, h)
 
 # ... so its key answers through the row of the selection at q
 def kb_at(+s: Cmd.St, +t: List<&2, Cmd.Ent>, +line: List<&2, Nat>, +p: List<&2, Nat>, sel: Cmd.Sel, k: Cmd.Press, +q: List<&2, List<&2, Nat>>, h: {Command.cmd_lists_kids(Cmd.menu.at(s, t, p), q) == True{} : Bool}) -> {Cmd.key.at(s, t, line, p, sel, k) == Cmd.key.row(Cmd.row(sel, t, q), k, t, line, p) : Cmd.Out}:
@@ -123,7 +123,7 @@ def kb_front_go(r: List<&2, Nat>, +c: Nat, -p: List<&2, Nat>, es: {CommandNamed.
 def kb_front_app(pre: List<&2, Nat>, -p: List<&2, Nat>, es: {CommandNamed.cmd_ends_space(pre) == True{} : Bool}) -> {List.append(&2, Nat, pre, p) == List.append(&2, Nat, kb_front(pre), 32n <> p) : List<&2, Nat>}:
   match pre:
     case Nil{}:
-      LLogicLogic.cb_absurd({List.append(&2, Nat, Nil{}, p) == List.append(&2, Nat, kb_front(Nil{}), 32n <> p) : List<&2, Nat>}, es)
+      LLogicLogic.absurd({List.append(&2, Nat, Nil{}, p) == List.append(&2, Nat, kb_front(Nil{}), 32n <> p) : List<&2, Nat>}, es)
     case Con{+c, r}:
       kb_front_go(r, c, p, es)
 
@@ -270,7 +270,7 @@ def kb_es_render.go(rest: List<&2, List<&2, Nat>>, +xr: List<&2, Nat>, +c: Nat, 
     case Con{y, +more}:
       match y:
         case Nil{}:
-          LLogicLogic.cb_absurd({CommandNamed.cmd_ends_space.go(List.append(&2, Nat, xr, Command.cmd_sep(Nil{} <> more)), c) == False{} : Bool}, LLogicBool.cb_and_r(Command.cmd_name_ok(c <> xr), Command.cmd_names_ok(Nil{} <> more), h))
+          LLogicLogic.absurd({CommandNamed.cmd_ends_space.go(List.append(&2, Nat, xr, Command.cmd_sep(Nil{} <> more)), c) == False{} : Bool}, LLogicBool.cb_and_r(Command.cmd_name_ok(c <> xr), Command.cmd_names_ok(Nil{} <> more), h))
         case Con{+c2, +yr}:
           +hr = LLogicBool.cb_and_r(Command.cmd_name_ok(c <> xr), Command.cmd_names_ok((c2 <> yr) <> more), h)
           +X = List.append(&2, Nat, c2 <> yr, Command.cmd_sep(more))
@@ -280,7 +280,7 @@ def kb_es_render.go(rest: List<&2, List<&2, Nat>>, +xr: List<&2, Nat>, +c: Nat, 
 def kb_es_word(x: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, h: {Command.cmd_names_ok(x <> rest) == True{} : Bool}) -> {CommandNamed.cmd_ends_space(Command.cmd_render(x <> rest)) == False{} : Bool}:
   match x:
     case Nil{}:
-      LLogicLogic.cb_absurd({CommandNamed.cmd_ends_space(Command.cmd_render(Nil{} <> rest)) == False{} : Bool}, h)
+      LLogicLogic.absurd({CommandNamed.cmd_ends_space(Command.cmd_render(Nil{} <> rest)) == False{} : Bool}, h)
     case Con{+c, +xr}:
       kb_es_render.go(rest, xr, c, h)
 
@@ -289,7 +289,7 @@ def kb_es_word(x: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, h: {Command.cmd
 def kb_es_kid(+q: List<&2, List<&2, Nat>>, pp: List<&2, List<&2, Nat>>, h: {Command.cmd_names_ok(pp) == True{} : Bool}, ck: {Command.cmd_is_kid(q, pp) == True{} : Bool}) -> {CommandNamed.cmd_ends_space(Command.cmd_render(pp)) == False{} : Bool}:
   match pp:
     case Nil{}:
-      LLogicLogic.cb_absurd({CommandNamed.cmd_ends_space(Command.cmd_render(Nil{})) == False{} : Bool}, ck)
+      LLogicLogic.absurd({CommandNamed.cmd_ends_space(Command.cmd_render(Nil{})) == False{} : Bool}, ck)
     case Con{x, rest}:
       kb_es_word(x, rest, h)
 
@@ -308,9 +308,9 @@ def kb_wf_tail(c: Cmd.Ent, -rest: List<&2, Cmd.Ent>, ok: {Command.cmd_wf(c <> re
 def kb_wf_get(t: List<&2, Cmd.Ent>, i: Nat, -e: Cmd.Ent, ok: {Command.cmd_wf(t) == True{} : Bool}, at: {List.get(&2, Cmd.Ent, t, i) == Some{e} : Maybe<&2, Cmd.Ent>}) -> {Command.cmd_names_ok(Command.cmd_ent_path(e)) == True{} : Bool}:
   match t i:
     case Nil{} 0n:
-      LLogicLogic.cb_absurd({Command.cmd_names_ok(Command.cmd_ent_path(e)) == True{} : Bool}, LANamed.nm_none_some(e, at))
+      LLogicLogic.absurd({Command.cmd_names_ok(Command.cmd_ent_path(e)) == True{} : Bool}, LANamed.nm_none_some(e, at))
     case Nil{} 1n+k:
-      LLogicLogic.cb_absurd({Command.cmd_names_ok(Command.cmd_ent_path(e)) == True{} : Bool}, LANamed.nm_none_some(e, at))
+      LLogicLogic.absurd({Command.cmd_names_ok(Command.cmd_ent_path(e)) == True{} : Bool}, LANamed.nm_none_some(e, at))
     case Con{c, rest} 0n:
       kb_wf_head(c, rest, e, ok, at)
     case Con{+c, rest} 1n+k:

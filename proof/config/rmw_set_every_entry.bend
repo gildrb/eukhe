@@ -29,14 +29,14 @@ def pse.rep(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Config.cf_all_v(Config.
 def pse.or_l(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.ppr.absurd({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
 def pse.or_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.ppr.absurd({b == False{} : Bool}, h)
+      LLogicLogic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 

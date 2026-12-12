@@ -132,7 +132,7 @@ def gw.le_flip(a: Nat, b: Nat, h: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.i
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.pf.absurd_tf({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -142,19 +142,19 @@ def gw.le_flip(a: Nat, b: Nat, h: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.i
 def gw.lt_le(a: Nat, b: Nat, c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case 0n 0n 0n:
-      LLogicLogic.wn_absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h1)
+      LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h1)
     case 0n 0n 1n+z:
       {==}
     case 0n 1n+y 0n:
-      LLogicLogic.wn_absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
+      LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h2)
     case 0n 1n+y 1n+z:
       {==}
     case 1n+x 0n 0n:
-      LLogicLogic.wn_absurd({Nat.is_lt(1n+x, 0n) == True{} : Bool}, h1)
+      LLogicLogic.absurd({Nat.is_lt(1n+x, 0n) == True{} : Bool}, h1)
     case 1n+x 0n 1n+z:
-      LLogicLogic.wn_absurd({Nat.is_lt(1n+x, 1n+z) == True{} : Bool}, h1)
+      LLogicLogic.absurd({Nat.is_lt(1n+x, 1n+z) == True{} : Bool}, h1)
     case 1n+x 1n+y 0n:
-      LLogicLogic.wn_absurd({Nat.is_lt(1n+x, 0n) == True{} : Bool}, h2)
+      LLogicLogic.absurd({Nat.is_lt(1n+x, 0n) == True{} : Bool}, h2)
     case 1n+x 1n+y 1n+z:
       gw.lt_le(x, y, z, h1, h2)
 
@@ -166,7 +166,7 @@ def gw.add_sub(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.ad
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.wn_absurd({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, h)
+      LLogicLogic.absurd({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, k => 1n+k, Nat.add(p, Nat.sub(q, p)), q, gw.add_sub(p, q, h))
 
@@ -227,9 +227,9 @@ def gw.colw_ge(rows: List<&2, List<&2, Nat>>, j: Nat, +r: List<&2, Nat>, +i: Nat
 def gw.wget(k: Nat, +t: List<&2, List<&2, List<&2, Nat>>>, +i0: Nat, i: Nat, h: {Nat.is_lt(i, k) == True{} : Bool}) -> {List.get(&2, Nat, Gw.widths(k, Gw.Display{}, t, i0), i) == Some{Gw.col.w(t, Gw.Display{}, Nat.add(i, i0))} : Maybe<&2, Nat>}:
   match k i:
     case 0n 0n:
-      LLogicLogic.wn_absurd({None{} == Some{Gw.col.w(t, Gw.Display{}, i0)} : Maybe<&2, Nat>}, h)
+      LLogicLogic.absurd({None{} == Some{Gw.col.w(t, Gw.Display{}, i0)} : Maybe<&2, Nat>}, h)
     case 0n 1n+q:
-      LLogicLogic.wn_absurd({None{} == Some{Gw.col.w(t, Gw.Display{}, Nat.add(1n+q, i0))} : Maybe<&2, Nat>}, h)
+      LLogicLogic.absurd({None{} == Some{Gw.col.w(t, Gw.Display{}, Nat.add(1n+q, i0))} : Maybe<&2, Nat>}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n++q:

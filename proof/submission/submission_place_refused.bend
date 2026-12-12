@@ -18,16 +18,16 @@ import ./base.bend as LASubmission
 def Submission.submission_place_refused(s, e, open, nq):
   match s:
     case Sb.InQueued{}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.InQueued{}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, nq)
+      LLogicLogic.absurd_true({Sb.step(Sb.InQueued{}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, nq)
     case Sb.InPlaced{f}:
       {==}
     case Sb.InAnswered{f, a}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.InAnswered{f, a}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, open)
+      LLogicLogic.absurd_true({Sb.step(Sb.InAnswered{f, a}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, open)
     case Sb.InDropped{m}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.InDropped{m}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, open)
+      LLogicLogic.absurd_true({Sb.step(Sb.InDropped{m}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, open)
     case Sb.WrQueued{}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.WrQueued{}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, nq)
+      LLogicLogic.absurd_true({Sb.step(Sb.WrQueued{}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, nq)
     case Sb.WrPlaced{f}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.WrPlaced{f}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, open)
+      LLogicLogic.absurd_true({Sb.step(Sb.WrPlaced{f}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, open)
     case Sb.WrDropped{}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.WrDropped{}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, open)
+      LLogicLogic.absurd_true({Sb.step(Sb.WrDropped{}, Sb.Place{e}) == Sb.Refused{Sb.NotQueued{}} : Sb.Out}, open)

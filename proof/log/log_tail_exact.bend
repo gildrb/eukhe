@@ -43,9 +43,9 @@ def lte.some(len: Nat, i: Nat, h: {Nat.is_lt(i, len) == True{} : Bool}) -> {Log.
     case 0n:
       match i:
         case 0n:
-          LLogicLogic.wr_absurd({Log.log_last(Log.log_file(0n, Some{0n})) == Some{0n} : Maybe<&2, Nat>}, h)
+          LLogicLogic.absurd({Log.log_last(Log.log_file(0n, Some{0n})) == Some{0n} : Maybe<&2, Nat>}, h)
         case 1n+j:
-          LLogicLogic.wr_absurd({Log.log_last(Log.log_file(0n, Some{1n+j})) == Some{1n+j} : Maybe<&2, Nat>}, h)
+          LLogicLogic.absurd({Log.log_last(Log.log_file(0n, Some{1n+j})) == Some{1n+j} : Maybe<&2, Nat>}, h)
     case 1n+k:
       match i:
         case 0n:

@@ -18,9 +18,9 @@ def pq.lt_irrefl(k: Nat) -> {Nat.is_lt(k, k) == False{} : Bool}:
 def pq.lt_trans(a: Nat, b: Nat, c: Nat, ab: {Nat.is_lt(a, b) == True{} : Bool}, bc: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case _ 0n _:
-      LLogicLogic.pq.absurdF({Nat.is_lt(a, c) == True{} : Bool}, ab)
+      LLogicLogic.absurd({Nat.is_lt(a, c) == True{} : Bool}, ab)
     case _ 1n+q 0n:
-      LLogicLogic.pq.absurdF({Nat.is_lt(a, 0n) == True{} : Bool}, bc)
+      LLogicLogic.absurd({Nat.is_lt(a, 0n) == True{} : Bool}, bc)
     case 0n 1n+q 1n+r:
       {==}
     case 1n+p 1n+q 1n+r:

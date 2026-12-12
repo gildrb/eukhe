@@ -42,7 +42,7 @@ def pt.ah_go(+g: Nat, +gs: List<&2, Nat>, -f: Nat -> Bool, +y: Nat, c: Bool, ec:
 def pt.all_hit(gone: List<&2, Nat>, -f: Nat -> Bool, +y: Nat, a: pt.All(gone, f)) -> {Tr.elem(gone, y) == True{} : Bool} -> {f(y) == True{} : Bool}:
   match gone:
     case Nil{}:
-      el => LLogicLogic.tree.pt.absurdF({f(y) == True{} : Bool}, el)
+      el => LLogicLogic.absurd({f(y) == True{} : Bool}, el)
     case +g <> +gs:
       (hd, tl) = a
       ih = pt.all_hit(gs, f, y, tl)
@@ -109,7 +109,7 @@ def pt.blw_has(B: List<&2, Tr.Ent>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +bw: {pt.b
 def pt.lt_nz(+p: Nat, k: Nat, lt: {Nat.is_lt(p, k) == True{} : Bool}) -> {Bool.not(Nat.is_eq(k, 0n)) == True{} : Bool}:
   match k:
     case 0n:
-      LLogicLogic.pt.lt_zero({Bool.not(Nat.is_eq(0n, 0n)) == True{} : Bool}, p, lt)
+      LLogicLogic.lt_zero({Bool.not(Nat.is_eq(0n, 0n)) == True{} : Bool}, p, lt)
     case 1n+q:
       {==}
 

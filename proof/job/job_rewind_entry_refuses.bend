@@ -18,7 +18,7 @@ def jrr.end(whole: Bool, +target: Maybe<&2, Nat>, +js: List<&2, Jb.Seen>, bad: {
     case True{}:
       +ks = Jb.kills(js, target)
       +X = Wr.put_nat(List.length(&2, Bool, ks), FJr.put_kills.items(ks, ""))
-      LLogicLogic.pf.absurd_tf({FJr.run.end(True{}, target, js) == Wr.err("job_rewind: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(X), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(X), True{}, bad), Wire.wire_nat_not_err(List.length(&2, Bool, ks), FJr.put_kills.items(ks, ""))))
+      LLogicLogic.absurd_true({FJr.run.end(True{}, target, js) == Wr.err("job_rewind: malformed request") : String}, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(X), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(X), True{}, bad), Wire.wire_nat_not_err(List.length(&2, Bool, ks), FJr.put_kills.items(ks, ""))))
     case False{}:
       {==}
 

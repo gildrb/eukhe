@@ -21,7 +21,7 @@ def tcl.le_right(a: Nat, b: Nat, +d: Nat, h: {Nat.is_le(a, b) == True{} : Bool})
     case 0n q:
       LNat.supervisor.ps.le_add_l(q, d)
     case 1n+p 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_le(Nat.add(1n+p, d), d) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(Nat.add(1n+p, d), d) == True{} : Bool}, h)
     case 1n+p 1n+q:
       tcl.le_right(p, q, d, h)
 
@@ -48,7 +48,7 @@ def tcl.le_k(+gs: List<&2, Nat>, +m: Nat, +k: Nat, many: {List.length(&2, Nat, g
 def tcl.lt_shift(+x: Nat, +z: Nat, m: Nat, le: {Nat.is_le(x, z) == True{} : Bool}, pos: {Nat.is_lt(0n, m) == True{} : Bool}) -> {Nat.is_lt(x, Nat.add(m, z)) == True{} : Bool}:
   match m:
     case 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_lt(x, z) == True{} : Bool}, pos)
+      LLogicLogic.absurd({Nat.is_lt(x, z) == True{} : Bool}, pos)
     case 1n++p:
       PRestartGivesUp.ps.lt_of_le_succ(x, 1n+Nat.add(p, z), LNat.supervisor.ps.le_trans(x, z, Nat.add(p, z), le, LNat.supervisor.ps.le_add_l(p, z)))
 

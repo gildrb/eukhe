@@ -22,7 +22,7 @@ import ./base/walk.bend as LW
 def fp.fs(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>, +hf: {LLogicBool.rp.fresh_ok(m, last, ts) == True{} : Bool}, hs: {Retry.rs.is_switch(m) == True{} : Bool}) -> {Retry.rs.fresh_switch(m, ts) == True{} : Bool}:
   match m:
     case None{}:
-      LLogicLogic.rp.absurdF({Retry.rs.fresh_switch(None{}, ts) == True{} : Bool}, hs)
+      LLogicLogic.absurd({Retry.rs.fresh_switch(None{}, ts) == True{} : Bool}, hs)
     case Some{s}:
       match s:
         case R.Switch{+to, +d}:
@@ -36,7 +36,7 @@ def fp.fs(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>, +hf: {LLog
 def fp.not_all(c: Bool, +len: Nat, +x: Nat, +ts: List<&2, R.Tried>, ec: {R.all_seen(len, ts) == c : Bool}, chain: {Nat.is_lt(x, len) == True{} : Bool}, fx: {R.seen(x, ts) == False{} : Bool}) -> {c == False{} : Bool}:
   match c:
     case True{}:
-      LLogicLogic.rp.absurdT({True{} == False{} : Bool}, Equal.trans(Bool, True{}, R.seen(x, ts), False{}, Equal.sym(Bool, R.seen(x, ts), True{}, LW.fw.all_has(len, x, ts, ec, chain)), fx))
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, Equal.trans(Bool, True{}, R.seen(x, ts), False{}, Equal.sym(Bool, R.seen(x, ts), True{}, LW.fw.all_has(len, x, ts, ec, chain)), fx))
     case False{}:
       {==}
 

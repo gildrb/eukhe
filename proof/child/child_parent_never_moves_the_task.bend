@@ -13,7 +13,7 @@ def pp.go(s: Ch.St, e: Ch.Ev, +cfg: Ch.Cfg, par: {ChildRun.chr_parents(e) == Tru
     case Ch.St{+ph, +cut, +open, +inbox}:
       match e:
         case Ch.Poll{+dt, +o}:
-          LLogicLogic.child.pc.absurd({Ch.St.ph(Ch.step(cfg, Ch.St{ph, cut, open, inbox}, Ch.Poll{dt, o})) == ph : Ch.Ph} & {ChildRun.chr_cut(Ch.step(cfg, Ch.St{ph, cut, open, inbox}, Ch.Poll{dt, o})) == cut : Maybe<&2, Bool>}, par)
+          LLogicLogic.absurd({Ch.St.ph(Ch.step(cfg, Ch.St{ph, cut, open, inbox}, Ch.Poll{dt, o})) == ph : Ch.Ph} & {ChildRun.chr_cut(Ch.step(cfg, Ch.St{ph, cut, open, inbox}, Ch.Poll{dt, o})) == cut : Maybe<&2, Bool>}, par)
         case Ch.Deliver{m}:
           ({==}, {==})
         case Ch.Withdraw{m}:
@@ -25,7 +25,7 @@ def pp.go(s: Ch.St, e: Ch.Ev, +cfg: Ch.Cfg, par: {ChildRun.chr_parents(e) == Tru
         case Ch.Reopen{}:
           ({==}, {==})
         case Ch.Cut{+del}:
-          LLogicLogic.child.pc.absurd({Ch.St.ph(Ch.step(cfg, Ch.St{ph, cut, open, inbox}, Ch.Cut{del})) == ph : Ch.Ph} & {ChildRun.chr_cut(Ch.step(cfg, Ch.St{ph, cut, open, inbox}, Ch.Cut{del})) == cut : Maybe<&2, Bool>}, par)
+          LLogicLogic.absurd({Ch.St.ph(Ch.step(cfg, Ch.St{ph, cut, open, inbox}, Ch.Cut{del})) == ph : Ch.Ph} & {ChildRun.chr_cut(Ch.step(cfg, Ch.St{ph, cut, open, inbox}, Ch.Cut{del})) == cut : Maybe<&2, Bool>}, par)
         case Ch.Collect{}:
           ({==}, {==})
 

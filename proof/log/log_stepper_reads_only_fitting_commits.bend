@@ -49,7 +49,7 @@ def pk.end(rest: String, +s: String, -x: Lr.Store, +ds: List<&2, Bool>, ex: {s =
     case SNil{}:
       (ds, (ex, fd))
     case SCon{c, t}:
-      LLogicLogic.pt.absurd(pk.G(s), ok)
+      LLogicLogic.absurd_true(pk.G(s), ok)
 
 def pk.step(+s: String, -x: Lr.Store, r: Wr.Dec<List<&2, Bool>>, er: {Wr.get_list(~Bool, ~Wr.get_bool, s) == r : Wr.Dec<List<&2, Bool>>}, ok: {LawsBase.wire_opens_err(Log.log_reply(FLg.step.go(x, r))) == False{} : Bool}) -> pk.G(s):
   match r:
@@ -58,11 +58,11 @@ def pk.step(+s: String, -x: Lr.Store, r: Wr.Dec<List<&2, Bool>>, er: {Wr.get_lis
       +ex = LA.pe.bools_exact(s, ds, rest, er2)
       pk.end(rest, s, x, ds, ex, pk.fits.at(LawsBase.wire_fits(List.length(&2, Bool, ds)), s, ds, rest, {==}, ex, er2), ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(pk.G(s), ok)
+      LLogicLogic.absurd_true(pk.G(s), ok)
 
 def Log.log_stepper_reads_only_fitting_commits(st, s, ok):
   match st:
     case FLg.Running{x}:
       pk.step(s, x, Wr.get_list(~Bool, ~Wr.get_bool, s), {==}, ok)
     case FLg.Shut{}:
-      LLogicLogic.pt.absurd(pk.G(s), ok)
+      LLogicLogic.absurd_true(pk.G(s), ok)

@@ -74,7 +74,7 @@ def pj.add_sub(t: Nat, n: Nat, le: {Nat.is_le(t, n) == True{} : Bool}) -> {n == 
     case 0n _:
       LNat.pj.sub_zero(n)
     case 1n+tp 0n:
-      LLogicLogic.pj.absurdF({0n == Nat.add(1n+tp, Nat.sub(0n, 1n+tp)) : Nat}, le)
+      LLogicLogic.absurd({0n == Nat.add(1n+tp, Nat.sub(0n, 1n+tp)) : Nat}, le)
     case 1n+tp 1n+np:
       %pj.add_sub(tp, np, le) : {1n+np == 1n+_ : Nat}
       {==}
@@ -95,7 +95,7 @@ def pj.le_sub(n: Nat, +p: Nat, m: Nat, h: {Nat.is_le(Nat.add(n, p), m) == True{}
     case 0n 1n+mp:
       h
     case 1n+np 0n:
-      LLogicLogic.pj.absurdF({Nat.is_le(p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(p, 0n) == True{} : Bool}, h)
     case 1n+np 1n+mp:
       pj.le_sub(np, p, mp, h)
 

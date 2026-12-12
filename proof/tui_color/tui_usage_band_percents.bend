@@ -18,7 +18,7 @@ import ./base.bend as LA
 def bo.mul_lt(+b: Nat, +a: Nat, +mp: Nat, +h: {Nat.is_lt(b, a) == True{} : Bool}) -> {Nat.is_lt(Nat.mul(b, 1n+mp), Nat.mul(a, 1n+mp)) == True{} : Bool}:
   match b a:
     case p 0n:
-      LLogicLogic.pu.absurd_ft({Nat.is_lt(Nat.mul(p, 1n+mp), Nat.mul(0n, 1n+mp)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(p, 0n), True{}, LNat.pu.lt_zero_f(p), h))
+      LLogicLogic.absurd({Nat.is_lt(Nat.mul(p, 1n+mp), Nat.mul(0n, 1n+mp)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(p, 0n), True{}, LNat.pu.lt_zero_f(p), h))
     case 0n 1n+q:
       {==}
     case 1n+p 1n+q:
@@ -59,7 +59,7 @@ def bo.down(+x: Nat, +t: Nat, +q: Nat, +p: Nat, +qp: {Nat.is_le(q, p) == True{} 
 
 # a lower percent missed while a higher one is reached: impossible
 def bo.gap(-G: Type, +x: Nat, +t: Nat, +q: Nat, +p: Nat, +qp: {Nat.is_le(q, p) == True{} : Bool}, +h: {TuiColor.usage_reaches(t, x, p) == True{} : Bool}, +no: {TuiColor.usage_reaches(t, x, q) == False{} : Bool}) -> G:
-  LLogicLogic.pu.absurd_ft(G, Equal.trans(Bool, False{}, TuiColor.usage_reaches(t, x, q), True{}, Equal.sym(Bool, TuiColor.usage_reaches(t, x, q), False{}, no), bo.down(x, t, q, p, qp, h)))
+  LLogicLogic.absurd(G, Equal.trans(Bool, False{}, TuiColor.usage_reaches(t, x, q), True{}, Equal.sym(Bool, TuiColor.usage_reaches(t, x, q), False{}, no), bo.down(x, t, q, p, qp, h)))
 
 # the count of the percents reached is the requirement's level
 def bo.level(c: Bool, b: Bool, a: Bool, +x: Nat, +t: Nat,

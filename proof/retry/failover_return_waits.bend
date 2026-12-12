@@ -33,7 +33,7 @@ def rwt.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +p: R.Pol
       +F = LW.fw.fresh_of(ts, to, w, R.order(last, len), last, LRetry.rp.order_notin(last, len), pf)
       +ns = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), LLogicBool.rp.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
       +sf = LW.fw.not_t(R.seen(to, ts), ns)
-      LLogicLogic.rp.absurdT({Nat.is_gt(w, 0n) == True{} : Bool} & {Nat.is_ge(w, Retry.rs.wait(to, ts, 0n)) == True{} : Bool}, Equal.trans(Bool, True{}, Retry.rs.tried(to, ts), False{}, Equal.sym(Bool, Retry.rs.tried(to, ts), True{}, tried), Equal.trans(Bool, Retry.rs.tried(to, ts), R.seen(to, ts), False{}, Equal.sym(Bool, R.seen(to, ts), Retry.rs.tried(to, ts), LW.fw.tried(to, ts)), sf)))
+      LLogicLogic.absurd_true({Nat.is_gt(w, 0n) == True{} : Bool} & {Nat.is_ge(w, Retry.rs.wait(to, ts, 0n)) == True{} : Bool}, Equal.trans(Bool, True{}, Retry.rs.tried(to, ts), False{}, Equal.sym(Bool, Retry.rs.tried(to, ts), True{}, tried), Equal.trans(Bool, Retry.rs.tried(to, ts), R.seen(to, ts), False{}, Equal.sym(Bool, R.seen(to, ts), Retry.rs.tried(to, ts), LW.fw.tried(to, ts)), sf)))
 
 def rwt.split(+len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +p: R.Policy, +to: Nat, +w: Nat, sp: LW.fw.Split(len, ts, last, p, to, w), tried: {Retry.rs.tried(to, ts) == True{} : Bool}) -> {Nat.is_gt(w, 0n) == True{} : Bool} & {Nat.is_ge(w, Retry.rs.wait(to, ts, 0n)) == True{} : Bool}:
   (B, S) = sp

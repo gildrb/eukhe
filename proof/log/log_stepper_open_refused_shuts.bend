@@ -15,9 +15,9 @@ def pl.end(rest: String, b: Bool, no: {LawsBase.wire_opens_err(Log.log_reply(FLg
     case SNil{}:
       match b:
         case True{}:
-          LLogicLogic.wr_absurd({Log.log_state(FLg.open.end(True{}, True{})) == FLg.Shut{} : FLg.St}, no)
+          LLogicLogic.absurd({Log.log_state(FLg.open.end(True{}, True{})) == FLg.Shut{} : FLg.St}, no)
         case False{}:
-          LLogicLogic.wr_absurd({Log.log_state(FLg.open.end(True{}, False{})) == FLg.Shut{} : FLg.St}, no)
+          LLogicLogic.absurd({Log.log_state(FLg.open.end(True{}, False{})) == FLg.Shut{} : FLg.St}, no)
     case SCon{c, t}:
       {==}
 

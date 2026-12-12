@@ -34,7 +34,7 @@ def pc.stall(hs: List<&2, Ch.Hush>, +cfg: Ch.Cfg, +r: Nat, +tok: Maybe<&2, Nat>,
         case 0n:
           {==}
         case 1n+p:
-          LLogicLogic.child.pc.absurd({Ch.Next.watching(Ch.hush(Nil{}, cfg, Ch.spend(1n+p, tok, n))) == False{} : Bool}, long)
+          LLogicLogic.absurd({Ch.Next.watching(Ch.hush(Nil{}, cfg, Ch.spend(1n+p, tok, n))) == False{} : Bool}, long)
     case h <> +t:
       match h:
         case Ch.Same{+dt}:

@@ -9,7 +9,7 @@ import ../base/logic/logic.bend as LLogicLogic
 def rp.cmp_ge(c: Cmp, e: {Cmp.is_lt(c) == False{} : Bool}) -> {Cmp.is_ge(c) == True{} : Bool}:
   match c:
     case LT{}:
-      LLogicLogic.rp.absurdT({False{} == True{} : Bool}, e)
+      LLogicLogic.absurd_true({False{} == True{} : Bool}, e)
     case EQ{}:
       {==}
     case GT{}:
@@ -28,9 +28,9 @@ def rp.only(lt: Bool, +s: Nat, elt: {Nat.is_lt(s, 500n) == lt : Bool}, r: {R.sta
 def only_retryable(parked: Bool, limit: Bool, kind: Maybe<&2, R.Cause>, text: Bool, +s: Nat, retried: {R.retryable(R.Facts{parked, limit, Some{s}, kind, text}) == True{} : Bool}) -> {Bool.or(Nat.is_ge(s, 500n), Bool.or(Nat.is_eq(s, 408n), Bool.or(Nat.is_eq(s, 409n), Nat.is_eq(s, 429n)))) == True{} : Bool}:
   match parked limit:
     case True{} l:
-      LLogicLogic.rp.absurdF({Bool.or(Nat.is_ge(s, 500n), Bool.or(Nat.is_eq(s, 408n), Bool.or(Nat.is_eq(s, 409n), Nat.is_eq(s, 429n)))) == True{} : Bool}, retried)
+      LLogicLogic.absurd({Bool.or(Nat.is_ge(s, 500n), Bool.or(Nat.is_eq(s, 408n), Bool.or(Nat.is_eq(s, 409n), Nat.is_eq(s, 429n)))) == True{} : Bool}, retried)
     case False{} True{}:
-      LLogicLogic.rp.absurdF({Bool.or(Nat.is_ge(s, 500n), Bool.or(Nat.is_eq(s, 408n), Bool.or(Nat.is_eq(s, 409n), Nat.is_eq(s, 429n)))) == True{} : Bool}, retried)
+      LLogicLogic.absurd({Bool.or(Nat.is_ge(s, 500n), Bool.or(Nat.is_eq(s, 408n), Bool.or(Nat.is_eq(s, 409n), Nat.is_eq(s, 429n)))) == True{} : Bool}, retried)
     case False{} False{}:
       rp.only(Nat.is_lt(s, 500n), s, {==}, retried)
 

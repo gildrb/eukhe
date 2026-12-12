@@ -46,7 +46,7 @@ def pch.le_ne(i: Nat, k: Nat, h: {Nat.is_le(i, k) == True{} : Bool}, ne: {Nat.is
     case 0n:
       match k:
         case 0n:
-          LLogicLogic.pp.absurd({Nat.is_le(1n, 0n) == True{} : Bool}, ne)
+          LLogicLogic.absurd_true({Nat.is_le(1n, 0n) == True{} : Bool}, ne)
         case 1n+j:
           pch.le0(j)
     case 1n+a:

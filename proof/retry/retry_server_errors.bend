@@ -8,7 +8,7 @@ import ../base/logic/logic.bend as LLogicLogic
 def rp.server(lt: Bool, +s: Nat, e: {lt == False{} : Bool}) -> {R.status.ok.go(lt, s) == True{} : Bool}:
   match lt:
     case True{}:
-      LLogicLogic.rp.absurdT({R.status.ok.go(True{}, s) == True{} : Bool}, e)
+      LLogicLogic.absurd_true({R.status.ok.go(True{}, s) == True{} : Bool}, e)
     case False{}:
       {==}
 

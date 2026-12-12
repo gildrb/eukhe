@@ -15,14 +15,14 @@ import ../base/pair.bend as LPair
 import ../base/wire.bend as LWire
 
 def wn_absurd2(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  LLogicLogic.wn_absurd(G, Equal.sym(Bool, True{}, False{}, e))
+  LLogicLogic.absurd(G, Equal.sym(Bool, True{}, False{}, e))
 
 def wn_le_zero(p: Nat, h: {Nat.is_le(p, 0n) == True{} : Bool}) -> {p == 0n : Nat}:
   match p:
     case 0n:
       {==}
     case 1n+q:
-      LLogicLogic.wn_absurd({1n+q == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+q == 0n : Nat}, h)
 
 # a <= 1 + b and not a <= b: a is 1 + b
 def wn_le_last(a: Nat, b: Nat, h1: {Nat.is_le(a, 1n+b) == True{} : Bool}, h2: {Nat.is_le(a, b) == False{} : Bool})

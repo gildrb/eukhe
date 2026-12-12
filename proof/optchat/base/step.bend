@@ -351,7 +351,7 @@ def pf.IsSome(m: Maybe<&2, Nat>) -> Type:
 def pf.to_some(m: Maybe<&2, Nat>, e: {Maybe.is_some(&2, Nat, m) == True{} : Bool}) -> pf.IsSome(m):
   match m:
     case None{}:
-      LLogicLogic.pf.absurd_ft(Empty, e)
+      LLogicLogic.absurd(Empty, e)
     case Some{x}:
       Unit{}
 

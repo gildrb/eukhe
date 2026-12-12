@@ -36,9 +36,9 @@ def pt.removes_nz(+t: List<&2, Tr.Ent>, +x: Nat) -> {Tr.has(Tr.prune(t, x), x) =
 def pt.key_nz(p: Nat, k: Nat, lt: {Nat.is_lt(p, k) == True{} : Bool}) -> {Nat.is_eq(k, 0n) == False{} : Bool}:
   match p k:
     case 0n 0n:
-      LLogicLogic.tree.pt.absurdF({Nat.is_eq(0n, 0n) == False{} : Bool}, lt)
+      LLogicLogic.absurd({Nat.is_eq(0n, 0n) == False{} : Bool}, lt)
     case 1n+q 0n:
-      LLogicLogic.tree.pt.absurdF({Nat.is_eq(0n, 0n) == False{} : Bool}, lt)
+      LLogicLogic.absurd({Nat.is_eq(0n, 0n) == False{} : Bool}, lt)
     case _ 1n+q:
       {==}
 

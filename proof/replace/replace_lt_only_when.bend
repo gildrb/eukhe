@@ -18,9 +18,9 @@ def rlo.eq(x: Nat, y: Nat, e: {Nat.cmp(x, y) == EQ{} : Cmp}) -> {x == y : Nat}:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.supervisor.ps.absurdF({0n == 1n+q : Nat}, Equal.cong(Cmp, Bool, Cmp.is_eq, LT{}, EQ{}, e))
+      LLogicLogic.absurd({0n == 1n+q : Nat}, Equal.cong(Cmp, Bool, Cmp.is_eq, LT{}, EQ{}, e))
     case 1n+p 0n:
-      LLogicLogic.supervisor.ps.absurdF({1n+p == 0n : Nat}, Equal.cong(Cmp, Bool, Cmp.is_eq, GT{}, EQ{}, e))
+      LLogicLogic.absurd({1n+p == 0n : Nat}, Equal.cong(Cmp, Bool, Cmp.is_eq, GT{}, EQ{}, e))
     case 1n+p 1n+q:
       %rlo.eq(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
@@ -59,16 +59,16 @@ def rlo.cmp(c: Cmp, +x: Nat, +y: Nat, +xr: List<&2, Nat>, +yr: List<&2, Nat>, e:
     case EQ{}:
       rlo.lift(x, y, xr, yr, rlo.eq(x, y, e), k(h))
     case GT{}:
-      LLogicLogic.supervisor.ps.absurdF(Replace.rp_extends(x <> xr, y <> yr) | Replace.rp_first_smaller(x <> xr, y <> yr), h)
+      LLogicLogic.absurd(Replace.rp_extends(x <> xr, y <> yr) | Replace.rp_first_smaller(x <> xr, y <> yr), h)
 
 def rlo.go(xs: List<&2, Nat>, ys: List<&2, Nat>, h: {Rp.lt(xs, ys) == True{} : Bool}) -> Replace.rp_extends(xs, ys) | Replace.rp_first_smaller(xs, ys):
   match xs ys:
     case Nil{} Nil{}:
-      LLogicLogic.supervisor.ps.absurdF(Replace.rp_extends(Nil{}, Nil{}) | Replace.rp_first_smaller(Nil{}, Nil{}), h)
+      LLogicLogic.absurd(Replace.rp_extends(Nil{}, Nil{}) | Replace.rp_first_smaller(Nil{}, Nil{}), h)
     case Nil{} +y <> +yr:
       Inl{(y, yr, {==})}
     case x <> xr Nil{}:
-      LLogicLogic.supervisor.ps.absurdF(Replace.rp_extends(x <> xr, Nil{}) | Replace.rp_first_smaller(x <> xr, Nil{}), h)
+      LLogicLogic.absurd(Replace.rp_extends(x <> xr, Nil{}) | Replace.rp_first_smaller(x <> xr, Nil{}), h)
     case +x <> +xr +y <> +yr:
       rlo.cmp(Nat.cmp(x, y), x, y, xr, yr, {==}, h, a => rlo.go(xr, yr, a))
 

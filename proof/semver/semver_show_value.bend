@@ -186,7 +186,7 @@ def psv.lead_one(d: Sv.Dig) -> {Semver.num_lead(SCon{Sv.Dig.chr(d), SNil{}}) == 
 def psv.lead(ds: List<&2, Sv.Dig>, h: {Rp.canon(ds) == True{} : Bool}) -> {Semver.num_lead(Sv.Num.str(ds, SNil{})) == True{} : Bool}:
   match ds:
     case Nil{}:
-      LLogicLogic.semver.ps.absurdF({Semver.num_lead(Sv.Num.str(Nil{}, SNil{})) == True{} : Bool}, h)
+      LLogicLogic.absurd({Semver.num_lead(Sv.Num.str(Nil{}, SNil{})) == True{} : Bool}, h)
     case d <> rest:
       match rest:
         case Nil{}:

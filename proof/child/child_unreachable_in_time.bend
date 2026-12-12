@@ -11,7 +11,7 @@ import ../base/logic/logic.bend as LLogicLogic
 def pc.miss(ds: List<&2, Nat>, +cfg: Ch.Cfg, +r: Nat, +tok: Maybe<&2, Nat>, +q: Nat, long: {Nat.is_le(1n+q, List.length(&2, Nat, ds)) == True{} : Bool}) -> {Ch.Next.watching(Ch.hush(Ch.misses(ds), cfg, Ch.spend(r, tok, 1n+q))) == False{} : Bool}:
   match ds:
     case Nil{}:
-      LLogicLogic.child.pc.absurd({Ch.Next.watching(Ch.hush(Nil{}, cfg, Ch.spend(r, tok, 1n+q))) == False{} : Bool}, long)
+      LLogicLogic.absurd({Ch.Next.watching(Ch.hush(Nil{}, cfg, Ch.spend(r, tok, 1n+q))) == False{} : Bool}, long)
     case +d <> +t:
       match r:
         case 0n:

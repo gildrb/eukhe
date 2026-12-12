@@ -10,7 +10,7 @@ import ./base.bend as LA
 def pd.goon_on(n: Nat, +t: List<&2, Dr.Layer>, +s: List<&2, Dr.Layer>, +vs1: List<&2, Dr.Verdict>, +vs2: List<&2, Dr.Verdict>, +cap: Nat, on: {Dr.ended(Dr.go.on(n, t, s, vs2, cap)) == False{} : Bool}) -> {Dr.go.on(n, t, s, vs1, cap) == Dr.go.on(n, t, s, vs2, cap) : Dr.Loop}:
   match n:
     case 0n:
-      LLogicLogic.cvar.pv.absurd({Dr.go.on(0n, t, s, vs1, cap) == Dr.go.on(0n, t, s, vs2, cap) : Dr.Loop}, on)
+      LLogicLogic.absurd_true({Dr.go.on(0n, t, s, vs1, cap) == Dr.go.on(0n, t, s, vs2, cap) : Dr.Loop}, on)
     case 1n+m:
       {==}
 
@@ -21,9 +21,9 @@ def pd.settle_on(d: Dr.Dec, +n: Nat, +s: List<&2, Dr.Layer>, +vs1: List<&2, Dr.V
         case Dr.Cont{}:
           pd.goon_on(n, t, s, vs1, vs2, cap, on)
         case Dr.Hand{}:
-          LLogicLogic.cvar.pv.absurd({Dr.settle(Dr.Dec{Dr.Hand{}, t}, n, s, vs1, cap) == Dr.settle(Dr.Dec{Dr.Hand{}, t}, n, s, vs2, cap) : Dr.Loop}, on)
+          LLogicLogic.absurd_true({Dr.settle(Dr.Dec{Dr.Hand{}, t}, n, s, vs1, cap) == Dr.settle(Dr.Dec{Dr.Hand{}, t}, n, s, vs2, cap) : Dr.Loop}, on)
         case Dr.Failed{}:
-          LLogicLogic.cvar.pv.absurd({Dr.settle(Dr.Dec{Dr.Failed{}, t}, n, s, vs1, cap) == Dr.settle(Dr.Dec{Dr.Failed{}, t}, n, s, vs2, cap) : Dr.Loop}, on)
+          LLogicLogic.absurd_true({Dr.settle(Dr.Dec{Dr.Failed{}, t}, n, s, vs1, cap) == Dr.settle(Dr.Dec{Dr.Failed{}, t}, n, s, vs2, cap) : Dr.Loop}, on)
 
 def Director.dir_lead_leaves_with_the_continuation_orig(cap, l, vs, on):
   match l:

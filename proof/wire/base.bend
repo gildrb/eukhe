@@ -20,7 +20,7 @@ def wn_isz(n: Nat) -> Bool:
 
 # 1 + n is not 0
 def wn_succ_nz(-G: Type, -n: Nat, e: {1n+n == 0n : Nat}) -> G:
-  LLogicLogic.wn_absurd(G, Equal.cong(Nat, Bool, wn_isz, 1n+n, 0n, e))
+  LLogicLogic.absurd(G, Equal.cong(Nat, Bool, wn_isz, 1n+n, 0n, e))
 
 def wn_add_eq_zero_l(a: Nat, -b: Nat, e: {Nat.add(a, b) == 0n : Nat}) -> {a == 0n : Nat}:
   match a:
@@ -59,7 +59,7 @@ def wn_ud0(+d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat.div(Nat
     case 9n:
       {==}
     case 10n+p:
-      LLogicLogic.wn_absurd({Nat.div(Nat.add(10n+p, Nat.mul(10n, 0n)), 10n) == 0n : Nat}, h)
+      LLogicLogic.absurd({Nat.div(Nat.add(10n+p, Nat.mul(10n, 0n)), 10n) == 0n : Nat}, h)
 
 def wn_um0(+d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat.mod(Nat.add(d, Nat.mul(10n, 0n)), 10n) == d : Nat}:
   match d:
@@ -84,7 +84,7 @@ def wn_um0(+d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat.mod(Nat
     case 9n:
       {==}
     case 10n+p:
-      LLogicLogic.wn_absurd({Nat.mod(Nat.add(10n+p, Nat.mul(10n, 0n)), 10n) == 10n+p : Nat}, h)
+      LLogicLogic.absurd({Nat.mod(Nat.add(10n+p, Nat.mul(10n, 0n)), 10n) == 10n+p : Nat}, h)
 
 # a digit d below 10 then v: (d + 10 * v) / 10 == v
 def wn_ud(+v: Nat, +d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat.div(Nat.add(d, Nat.mul(10n, v)), 10n) == v : Nat}:
@@ -111,7 +111,7 @@ def wn_um(+v: Nat, +d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat
 def wn_nz_lt(+d: Nat, c: {LLogicBool.wn_nz10(d) == True{} : Bool}) -> {LLogicBool.wn_lt10(d) == True{} : Bool}:
   match d:
     case 0n:
-      LLogicLogic.wn_absurd({LLogicBool.wn_lt10(0n) == True{} : Bool}, c)
+      LLogicLogic.absurd({LLogicBool.wn_lt10(0n) == True{} : Bool}, c)
     case 1n+p:
       c
 
@@ -126,7 +126,7 @@ def wn_okc_lt(t: List<&2, Nat>, +d: Nat, c: {LLogicBool.wn_okc(t, d) == True{} :
 def wn_vp(u: List<&2, Nat>, +e: Nat, -G: Type, cu: {LLogicBool.wn_okc(u, e) == True{} : Bool}, eq: {LLogicNat.wo_value(e <> u) == 0n : Nat}) -> G:
   match u:
     case Nil{}:
-      LLogicLogic.wn_absurd(G, Equal.trans(Bool, False{}, LLogicBool.wn_nz10(e), True{},
+      LLogicLogic.absurd(G, Equal.trans(Bool, False{}, LLogicBool.wn_nz10(e), True{},
         Equal.sym(Bool, LLogicBool.wn_nz10(e), False{}, Equal.cong(Nat, Bool, LLogicBool.wn_nz10, e, 0n, wn_add_eq_zero_l(e, Nat.mul(10n, 0n), eq))), cu))
     case Con{+e2, +u2}:
       wn_vp(u2, e2, G, LLogicBool.wn_and_r(LLogicBool.wn_lt10(e), LLogicBool.wn_okc(u2, e2), cu),
@@ -144,7 +144,7 @@ def wn_lth(+q: Nat, +g: Nat, +e: Nat, +u: List<&2, Nat>, +eq: {LLogicNat.wo_valu
     case 0n 1n+f:
       wn_vp(u, e, {LLogicList.wn_L(1n+f, 0n) == e <> u : List<&2, Nat>}, cu, eq)
     case 1n+p 0n:
-      LLogicLogic.wn_absurd({LLogicList.wn_L(0n, 1n+p) == e <> u : List<&2, Nat>}, h)
+      LLogicLogic.absurd({LLogicList.wn_L(0n, 1n+p) == e <> u : List<&2, Nat>}, h)
     case 1n+p 1n+f:
       +he = wn_okc_lt(u, e, cu)
       +ed = Equal.trans(Nat, Nat.div(1n+p, 10n), Nat.div(LLogicNat.wo_value(e <> u), 10n), LLogicNat.wo_value(u),
@@ -193,7 +193,7 @@ def wn_isgot(r: Wr.Dec<Nat>) -> Bool:
       False{}
 
 def wn_bad_got(-G: Type, -n: Nat, -s: String, e: {Wr.Bad{} == Wr.Got{n, s} : Wr.Dec<Nat>}) -> G:
-  LLogicLogic.wn_absurd(G, Equal.cong(Wr.Dec<Nat>, Bool, wn_isgot, Wr.Bad{}, Wr.Got{n, s}, e))
+  LLogicLogic.absurd(G, Equal.cong(Wr.Dec<Nat>, Bool, wn_isgot, Wr.Bad{}, Wr.Got{n, s}, e))
 
 # ---- wire: u32 ----
 

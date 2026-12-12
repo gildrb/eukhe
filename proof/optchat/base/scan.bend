@@ -73,7 +73,7 @@ def pc.le_add_both(+a: Nat, +b: Nat, +c: Nat, +d: Nat, ab: {Nat.is_le(a, b) == T
     case 0n q:
       LNat.compactor.pc.le_trans(c, d, Nat.add(q, d), cd, LNat.compactor.pc.le_add(q, d))
     case 1n+p 0n:
-      LLogicLogic.pc.absurd_ft({Nat.is_le(Nat.add(1n+p, c), d) == True{} : Bool}, ab)
+      LLogicLogic.absurd({Nat.is_le(Nat.add(1n+p, c), d) == True{} : Bool}, ab)
     case 1n+p 1n+q:
       pc.le_add_both(p, q, c, d, ab, cd)
 
@@ -84,7 +84,7 @@ def pc.bit_le(x: Bool, y: Bool, imp: {x == True{} : Bool} -> {y == True{} : Bool
     case True{} True{}:
       {==}
     case True{} False{}:
-      LLogicLogic.pc.absurd_ft({Nat.is_le(1n, 0n) == True{} : Bool}, imp({==}))
+      LLogicLogic.absurd({Nat.is_le(1n, 0n) == True{} : Bool}, imp({==}))
 
 def pc.bit_le_one(x: Bool) -> {Nat.is_le(OBits.bit(x, 0n), 1n) == True{} : Bool}:
   match x:
@@ -98,23 +98,23 @@ def pc.not_false(x: Bool, e: {Bool.not(x) == False{} : Bool}) -> {x == True{} : 
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.pc.absurd_tf({False{} == True{} : Bool}, e)
+      LLogicLogic.absurd_true({False{} == True{} : Bool}, e)
 
 def pc.lt_not_ge(a: Nat, b: Nat, e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_ge(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      LLogicLogic.pc.absurd_ft({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.pc.absurd_ft({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
     case 1n+p 1n+q:
       pc.lt_not_ge(p, q, e)
 
 def pc.sub_pos(b: Nat, j: Nat, e: {Nat.is_lt(b, j) == True{} : Bool}) -> {OBits.Nat.is_pos(Nat.sub(j, b)) == True{} : Bool}:
   match b j:
     case p 0n:
-      LLogicLogic.pc.lt_zero({OBits.Nat.is_pos(Nat.sub(0n, p)) == True{} : Bool}, p, e)
+      LLogicLogic.lt_zero({OBits.Nat.is_pos(Nat.sub(0n, p)) == True{} : Bool}, p, e)
     case 0n 1n+q:
       {==}
     case 1n+p 1n+q:
@@ -172,7 +172,7 @@ def pc.drop_step(x: Bool, -y: Bool, +s: Nat, +s2: Nat, +sb: Nat, +a1: Nat, +a2: 
 def pc.ahead_drop(bs: List<&2, ONode.Node>, +h: ONode.Node, +s: Nat, +s2: Nat, +lt: {Nat.is_lt(s, s2) == True{} : Bool}, +st: {ONode.Node.start(h) == s : Nat}, has: {ONode.Nodes.has(bs, h) == True{} : Bool}) -> {Nat.is_le(1n+pc.ahead(s2, bs), pc.ahead(s, bs)) == True{} : Bool}:
   match bs:
     case Nil{}:
-      LLogicLogic.pc.absurd_ft({Nat.is_le(1n, 0n) == True{} : Bool}, has)
+      LLogicLogic.absurd({Nat.is_le(1n, 0n) == True{} : Bool}, has)
     case +b <> +rest:
       pc.drop_step(ONode.Node.eq(b, h), ONode.Nodes.has(rest, h), s, s2, ONode.Node.start(b), pc.ahead(s, rest), pc.ahead(s2, rest), lt, has, e => Equal.sym(Nat, ONode.Node.start(b), s, Equal.trans(Nat, ONode.Node.start(b), ONode.Node.start(h), s, pc.eq_start(b, h, e), st)), pc.ahead_mono(rest, s, s2, LNat.pc.lt_to_le(s, s2, lt)), hr => pc.ahead_drop(rest, h, s, s2, lt, st, hr))
 
@@ -190,7 +190,7 @@ def pc.under_busy(+a1: Nat, +a2: Nat, +unb: Nat, +jobs: Nat, under: {Nat.is_lt(N
 def pc.scan_step(stop: Bool, b: Bool, f: Bool, +info: OInfo.Info, +h: ONode.Node, +rest: List<&2, ONode.Node>, +busy: List<&2, ONode.Node>, +jobs: Nat, +unb: Nat, +r: Nat, +a1: Nat, +a2: Nat, estop: {stop == False{} : Bool}, idle: {Bool.or(Bool.and(Bool.not(b), f), C.idle(info, rest, busy)) == True{} : Bool}, under: {Nat.is_lt(Nat.add(a1, unb), jobs) == True{} : Bool}, mono: {Nat.is_le(a2, a1) == True{} : Bool}, drop: {f == False{} : Bool} -> {Nat.is_le(1n+a2, a1) == True{} : Bool}, ih: {C.idle(info, rest, busy) == True{} : Bool} -> {Nat.is_lt(Nat.add(a2, Nat.add(unb, OBits.bit(Bool.not(b), 0n))), jobs) == True{} : Bool} -> {OBits.Nat.is_pos(List.length(&2, ONode.Node, OQueue.cand.view(rest, info, busy, jobs, Nat.add(unb, OBits.bit(Bool.not(b), 0n)), 1n+r))) == True{} : Bool}) -> {OBits.Nat.is_pos(List.length(&2, ONode.Node, OQueue.cand.emit(stop, b, f, h, OQueue.cand.view(rest, info, busy, jobs, Nat.add(unb, OBits.bit(Bool.not(b), 0n)), Nat.sub(1n+r, OBits.bit(Bool.and(Bool.not(b), f), 0n)))))) == True{} : Bool}:
   match stop b f:
     case True{} y z:
-      LLogicLogic.pc.absurd_tf({False{} == True{} : Bool}, estop)
+      LLogicLogic.absurd_true({False{} == True{} : Bool}, estop)
     case False{} True{} z:
       ih(idle, pc.under_built(a1, a2, unb, jobs, under, mono))
     case False{} False{} True{}:

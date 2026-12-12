@@ -13,7 +13,7 @@ import ../base/nat.bend as LNat
 import ../base/wire.bend as LWire
 
 def pu.absurd_tf(-A: Type, +e: {True{} == False{} : Bool}) -> A:
-  %e : LLogicLogic.pu.BD(_, Unit, A)
+  %e : LLogicLogic.BD(_, Unit, A)
   Unit{}
 
 def pu.lt_le(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
@@ -21,14 +21,14 @@ def pu.lt_le(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.i
     case 0n q:
       LNat.pu.le_zero(q)
     case 1n+p 0n:
-      LLogicLogic.pu.absurd_ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
     case 1n+p 1n+q:
       pu.lt_le(p, q, e)
 
 def pu.lt_of_le_succ(+a: Nat, +b: Nat, +e: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {Nat.is_lt(a, b) == True{} : Bool}:
   match a b:
     case p 0n:
-      LLogicLogic.pu.absurd_ft({Nat.is_lt(p, 0n) == True{} : Bool}, e)
+      LLogicLogic.absurd({Nat.is_lt(p, 0n) == True{} : Bool}, e)
     case 0n 1n+q:
       {==}
     case 1n+p 1n+q:
@@ -37,18 +37,18 @@ def pu.lt_of_le_succ(+a: Nat, +b: Nat, +e: {Nat.is_le(1n+a, b) == True{} : Bool}
 def pu.le_lt_trans(+a: Nat, +b: Nat, +c: Nat, +ab: {Nat.is_le(a, b) == True{} : Bool}, +bc: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case p q 0n:
-      LLogicLogic.pu.absurd_ft({Nat.is_lt(p, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(q, 0n), True{}, LNat.pu.lt_zero_f(q), bc))
+      LLogicLogic.absurd({Nat.is_lt(p, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(q, 0n), True{}, LNat.pu.lt_zero_f(q), bc))
     case 0n q 1n+r:
       {==}
     case 1n+p 0n 1n+r:
-      LLogicLogic.pu.absurd_ft({Nat.is_lt(1n+p, 1n+r) == True{} : Bool}, ab)
+      LLogicLogic.absurd({Nat.is_lt(1n+p, 1n+r) == True{} : Bool}, ab)
     case 1n+p 1n+q 1n+r:
       pu.le_lt_trans(p, q, r, ab, bc)
 
 def pu.lt_ne(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      LLogicLogic.pu.absurd_ft({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
@@ -59,7 +59,7 @@ def pu.lt_ne(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.i
 def pu.gt_ne(+a: Nat, +b: Nat, +e: {Nat.is_lt(b, a) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      LLogicLogic.pu.absurd_ft({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
@@ -95,7 +95,7 @@ def pu.le_add_mono_r(+a: Nat, +b: Nat, +d: Nat, +e: {Nat.is_le(a, b) == True{} :
     case 0n q:
       pu.le_add(q, d)
     case 1n+p 0n:
-      LLogicLogic.pu.absurd_ft({Nat.is_le(Nat.add(1n+p, d), Nat.add(0n, d)) == True{} : Bool}, e)
+      LLogicLogic.absurd({Nat.is_le(Nat.add(1n+p, d), Nat.add(0n, d)) == True{} : Bool}, e)
     case 1n+p 1n+q:
       pu.le_add_mono_r(p, q, d, e)
 
@@ -105,7 +105,7 @@ def pu.le_add_both(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +ab: {Nat.is_le(a, b) == 
 def pu.le_succ_of_lt(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(1n+a, b) == True{} : Bool}:
   match a b:
     case p 0n:
-      LLogicLogic.pu.absurd_ft({Nat.is_le(1n+p, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(p, 0n), True{}, LNat.pu.lt_zero_f(p), e))
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(p, 0n), True{}, LNat.pu.lt_zero_f(p), e))
     case 0n 1n+q:
       LNat.pu.le_zero(q)
     case 1n+p 1n+q:
@@ -125,11 +125,11 @@ def pu.not_le_lt(+x: Nat, +y: Nat, +h: {Nat.is_le(x, y) == False{} : Bool}) -> {
 def pu.lt_not_le(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      LLogicLogic.pu.absurd_ft({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.pu.absurd_ft({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
     case 1n+p 1n+q:
       pu.lt_not_le(p, q, e)
 
@@ -192,7 +192,7 @@ def pu.mul_le_mono_l(+x: Nat, +y: Nat, +k: Nat, +h: {Nat.is_le(x, y) == True{} :
     case 0n q:
       LNat.pu.le_zero(Nat.mul(q, k))
     case 1n+p 0n:
-      LLogicLogic.pu.absurd_ft({Nat.is_le(Nat.mul(1n+p, k), Nat.mul(0n, k)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(Nat.mul(1n+p, k), Nat.mul(0n, k)) == True{} : Bool}, h)
     case 1n+p 1n+q:
       pu.le_add_l(k, Nat.mul(p, k), Nat.mul(q, k), pu.mul_le_mono_l(p, q, k, h))
 
@@ -214,7 +214,7 @@ def pu.lt_succ(+b: Nat) -> {Nat.is_lt(b, 1n+b) == True{} : Bool}:
 def pu.div_low(+x: Nat, +n: Nat, +en: {Nat.is_le(1n, n) == True{} : Bool}) -> {Nat.is_le(Nat.mul(Nat.div(x, n), n), x) == True{} : Bool}:
   match n:
     case 0n:
-      LLogicLogic.pu.absurd_ft({Nat.is_le(Nat.mul(Nat.div(x, 0n), 0n), x) == True{} : Bool}, en)
+      LLogicLogic.absurd({Nat.is_le(Nat.mul(Nat.div(x, 0n), 0n), x) == True{} : Bool}, en)
     case 1n+bp:
       +qn = Nat.mul(Nat.div(x, 1n+bp), 1n+bp)
       %pu.div_eq(x, bp) : {Nat.is_le(qn, _) == True{} : Bool}
@@ -241,7 +241,7 @@ def pu.div_max.pick(+b: Bool, +x: Nat, +bp: Nat, +q: Nat, +eb: {Nat.is_le(q, Nat
 def pu.div_max(+x: Nat, +n: Nat, +q: Nat, +en: {Nat.is_le(1n, n) == True{} : Bool}, +eq: {Nat.is_le(Nat.mul(q, n), x) == True{} : Bool}) -> {Nat.is_le(q, Nat.div(x, n)) == True{} : Bool}:
   match n:
     case 0n:
-      LLogicLogic.pu.absurd_ft({Nat.is_le(q, Nat.div(x, 0n)) == True{} : Bool}, en)
+      LLogicLogic.absurd({Nat.is_le(q, Nat.div(x, 0n)) == True{} : Bool}, en)
     case 1n+bp:
       pu.div_max.pick(Nat.is_le(q, Nat.div(x, 1n+bp)), x, bp, q, {==}, eq)
 

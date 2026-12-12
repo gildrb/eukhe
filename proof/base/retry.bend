@@ -31,7 +31,7 @@ def rp.notin_below(+k: Nat, +last: Nat, h: {Nat.is_le(k, last) == True{} : Bool}
     case 0n l:
       {==}
     case 1n+j 0n:
-      LLogicLogic.rp.absurdF({LLogicBool.rp.notin(0n, R.upto(1n+j, 0n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({LLogicBool.rp.notin(0n, R.upto(1n+j, 0n)) == True{} : Bool}, h)
     case 1n+j 1n+q:
       %Equal.sym(Bool, LLogicBool.rp.notin(1n+q, R.upto(j, 1n)), LLogicBool.rp.notin(q, R.upto(j, 0n)), rp.notin_shift(j, 0n, q)) : {_ == True{} : Bool}
       rp.notin_below(j, q, h)

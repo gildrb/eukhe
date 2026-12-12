@@ -36,18 +36,18 @@ def pd.le_pred(x: Nat, cap: Nat, h: {Nat.is_le(1n+x, cap) == True{} : Bool}) -> 
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.tree.pt.absurdF({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       pd.le_pred(p, q, h)
 
 def pd.lt_le(x: Nat, cap: Nat, h: {Nat.is_lt(x, cap) == True{} : Bool}) -> {Nat.is_le(1n+x, cap) == True{} : Bool}:
   match x cap:
     case 0n 0n:
-      LLogicLogic.tree.pt.absurdF({Nat.is_le(1n, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n, 0n) == True{} : Bool}, h)
     case 0n 1n+q:
       pd.le_zero(q)
     case 1n+p 0n:
-      LLogicLogic.tree.pt.absurdF({Nat.is_le(2n+p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(2n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       pd.lt_le(p, q, h)
 
@@ -170,11 +170,11 @@ def pd.go_split(a: List<&2, Dr.Layer>, va: List<&2, Dr.Verdict>, +rest: List<&2,
         case Nil{}:
           pd.over_nil(Dr.decide.go(rest, vr, r, st))
         case v <> vt:
-          LLogicLogic.tree.pt.absurdF(pd.split_goal(Nil{}, v <> vt, rest, vr, r, st), one)
+          LLogicLogic.absurd(pd.split_goal(Nil{}, v <> vt, rest, vr, r, st), one)
     case +l <> +t:
       match va:
         case Nil{}:
-          LLogicLogic.tree.pt.absurdF(pd.split_goal(l <> t, Nil{}, rest, vr, r, st), one)
+          LLogicLogic.absurd(pd.split_goal(l <> t, Nil{}, rest, vr, r, st), one)
         case v <> +vt:
           match v:
             case Dr.Defer{}:
@@ -182,17 +182,17 @@ def pd.go_split(a: List<&2, Dr.Layer>, va: List<&2, Dr.Verdict>, +rest: List<&2,
               +D = Dr.decide.go(rest, vr, r, st)
               Equal.trans(Dr.Dec, Dr.under(l, Dr.decide.go(List.append(&2, Dr.Layer, t, rest), List.append(&2, Dr.Verdict, vt, vr), r, st)), Dr.under(l, pd.over(S, D)), pd.over(l <> S, D), Equal.cong(Dr.Dec, Dr.Dec, x => Dr.under(l, x), Dr.decide.go(List.append(&2, Dr.Layer, t, rest), List.append(&2, Dr.Verdict, vt, vr), r, st), pd.over(S, D), pd.go_split(t, vt, rest, vr, r, st, one, pass)), pd.under_over(l, S, D))
             case Dr.Again{}:
-              LLogicLogic.tree.pt.absurdF(pd.split_goal(l <> t, Dr.Again{} <> vt, rest, vr, r, st), pass)
+              LLogicLogic.absurd(pd.split_goal(l <> t, Dr.Again{} <> vt, rest, vr, r, st), pass)
             case Dr.Yield{}:
-              LLogicLogic.tree.pt.absurdF(pd.split_goal(l <> t, Dr.Yield{} <> vt, rest, vr, r, st), pass)
+              LLogicLogic.absurd(pd.split_goal(l <> t, Dr.Yield{} <> vt, rest, vr, r, st), pass)
             case Dr.Stack{p}:
-              LLogicLogic.tree.pt.absurdF(pd.split_goal(l <> t, Dr.Stack{p} <> vt, rest, vr, r, st), pass)
+              LLogicLogic.absurd(pd.split_goal(l <> t, Dr.Stack{p} <> vt, rest, vr, r, st), pass)
             case Dr.Unstack{}:
               pd.go_split(t, vt, rest, vr, r, st, one, pass)
             case Dr.Abort{}:
-              LLogicLogic.tree.pt.absurdF(pd.split_goal(l <> t, Dr.Abort{} <> vt, rest, vr, r, st), pass)
+              LLogicLogic.absurd(pd.split_goal(l <> t, Dr.Abort{} <> vt, rest, vr, r, st), pass)
             case Dr.Lead{}:
-              LLogicLogic.tree.pt.absurdF(pd.split_goal(l <> t, Dr.Lead{} <> vt, rest, vr, r, st), pass)
+              LLogicLogic.absurd(pd.split_goal(l <> t, Dr.Lead{} <> vt, rest, vr, r, st), pass)
 
 # a running loop's step on such a stack: the settle of the deciding
 # layer's decision, the layers that stay on top
@@ -245,7 +245,7 @@ def pd.out_eq_of(+a: Dr.Out, -b: Dr.Out, e: {a == b : Dr.Out}) -> {pd.out_eq(a, 
   pd.out_refl(a)
 
 def pd.out_absurd(-G: Type, +a: Dr.Out, +b: Dr.Out, e: {a == b : Dr.Out}, ne: {pd.out_eq(a, b) == False{} : Bool}) -> G:
-  LLogicLogic.tree.pt.absurdF(G, Equal.trans(Bool, False{}, pd.out_eq(a, b), True{}, Equal.sym(Bool, pd.out_eq(a, b), False{}, ne), pd.out_eq_of(a, b, e)))
+  LLogicLogic.absurd(G, Equal.trans(Bool, False{}, pd.out_eq(a, b), True{}, Equal.sym(Bool, pd.out_eq(a, b), False{}, ne), pd.out_eq_of(a, b, e)))
 
 # Leads
 # -----

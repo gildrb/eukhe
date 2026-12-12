@@ -15,7 +15,7 @@ def pj.blocks(es: List<&2, Jb.JEv>, +b: Nat, long: {Nat.is_le(b, Jb.ticks(es)) =
         case 0n:
           {==}
         case 1n+l:
-          LLogicLogic.pj.absurdF({Maybe.is_some(&2, Jb.Wait, Jb.wait(Nil{}, 1n+l)) == True{} : Bool}, long)
+          LLogicLogic.absurd({Maybe.is_some(&2, Jb.Wait, Jb.wait(Nil{}, 1n+l)) == True{} : Bool}, long)
     case e <> rest:
       match e:
         case Jb.Out{n}:

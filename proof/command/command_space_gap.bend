@@ -18,7 +18,7 @@ import ./base/space.bend as LSp
 def Command.command_space_gap(t, q, line, ok, on):
   match q:
     case Nil{}:
-      LLogicLogic.cb_absurd({Cmd.resolve(t, List.append(&2, Nat, Command.cmd_render(Nil{}), 32n <> 32n <> line)) == Cmd.resolve(t, List.append(&2, Nat, Command.cmd_render(Nil{}), 32n <> line)) : Cmd.Res}, on)
+      LLogicLogic.absurd({Cmd.resolve(t, List.append(&2, Nat, Command.cmd_render(Nil{}), 32n <> 32n <> line)) == Cmd.resolve(t, List.append(&2, Nat, Command.cmd_render(Nil{}), 32n <> line)) : Cmd.Res}, on)
     case Con{+x, +rest}:
       +k = ok
       +o = on

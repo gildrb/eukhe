@@ -12,7 +12,7 @@ def ps.le_mono_r(a: Nat, h: Nat, +b: Nat, ah: {Nat.is_le(a, h) == True{} : Bool}
     case 0n _:
       LNat.supervisor.ps.le_add_l(h, b)
     case 1n+p 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_le(Nat.add(1n+p, b), Nat.add(0n, b)) == True{} : Bool}, ah)
+      LLogicLogic.absurd({Nat.is_le(Nat.add(1n+p, b), Nat.add(0n, b)) == True{} : Bool}, ah)
     case 1n+p 1n+q:
       ps.le_mono_r(p, q, b, ah)
 
@@ -21,7 +21,7 @@ def ps.lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_l
     case 0n _:
       LNat.ps.le_zero(b)
     case 1n+p 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       ps.lt_le(p, q, h)
 
@@ -29,15 +29,15 @@ def ps.lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_l
 def ps.lt_succ_ne(r: Nat, h: Nat, lt: {Nat.is_lt(r, h) == True{} : Bool}, ne: {Nat.is_eq(1n+r, h) == False{} : Bool}) -> {Nat.is_lt(1n+r, h) == True{} : Bool}:
   match r h:
     case 0n 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_lt(1n, 0n) == True{} : Bool}, lt)
+      LLogicLogic.absurd({Nat.is_lt(1n, 0n) == True{} : Bool}, lt)
     case 0n 1n+q:
       match q:
         case 0n:
-          LLogicLogic.supervisor.ps.absurd({Nat.is_lt(1n, 1n) == True{} : Bool}, ne)
+          LLogicLogic.absurd_true({Nat.is_lt(1n, 1n) == True{} : Bool}, ne)
         case 1n+s:
           {==}
     case 1n+p 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_lt(2n+p, 0n) == True{} : Bool}, lt)
+      LLogicLogic.absurd({Nat.is_lt(2n+p, 0n) == True{} : Bool}, lt)
     case 1n+p 1n+q:
       ps.lt_succ_ne(p, q, lt, ne)
 

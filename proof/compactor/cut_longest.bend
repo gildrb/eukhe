@@ -15,31 +15,31 @@ def ccl.go(p: List<&2, C.W>, +q: List<&2, C.W>, room: Nat, fit: {Nat.is_le(Compa
     case c <> more:
       match c room:
         case C.W1{} 0n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W1{} 1n+r:
           ccl.go(more, q, r, fit)
         case C.W2{} 0n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W2{} 1n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W2{} 2n+r:
           ccl.go(more, q, r, fit)
         case C.W3{} 0n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W3{} 1n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W3{} 2n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W3{} 3n+r:
           ccl.go(more, q, r, fit)
         case C.W4{} 0n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W4{} 1n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W4{} 2n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W4{} 3n:
-          LLogicLogic.pc.absurd_ft({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
+          LLogicLogic.absurd({Nat.is_le(1n+List.length(&2, C.W, more), 0n) == True{} : Bool}, fit)
         case C.W4{} 4n+r:
           ccl.go(more, q, r, fit)
 

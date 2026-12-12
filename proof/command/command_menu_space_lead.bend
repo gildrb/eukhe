@@ -27,7 +27,7 @@ def msl_two(ws: List<&2, List<&2, Nat>>) -> Bool:
 def msl_two_put(-c: Nat, ws: List<&2, List<&2, Nat>>, h: {msl_two(ws) == True{} : Bool}) -> {msl_two(Cmd.put_word(c, ws)) == True{} : Bool}:
   match ws:
     case Nil{}:
-      LLogicLogic.cb_absurd({msl_two(Cmd.put_word(c, Nil{})) == True{} : Bool}, h)
+      LLogicLogic.absurd({msl_two(Cmd.put_word(c, Nil{})) == True{} : Bool}, h)
     case Con{w, rest}:
       h
 
@@ -55,11 +55,11 @@ def msl_pair(c: List<&2, List<&2, Nat>> & List<&2, Nat>, -a: List<&2, Nat>, +t: 
 def msl_lead(ws: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, h: {msl_two(ws) == True{} : Bool}) -> {Cmd.menu.cut(Cmd.cut(Nil{} <> ws), t) == Cmd.menu.cut(Cmd.cut(ws), t) : Cmd.Menu}:
   match ws:
     case Nil{}:
-      LLogicLogic.cb_absurd({Cmd.menu.cut(Cmd.cut([Nil{}]), t) == Cmd.menu.cut(Cmd.cut(Nil{}), t) : Cmd.Menu}, h)
+      LLogicLogic.absurd({Cmd.menu.cut(Cmd.cut([Nil{}]), t) == Cmd.menu.cut(Cmd.cut(Nil{}), t) : Cmd.Menu}, h)
     case Con{a, rest}:
       match rest:
         case Nil{}:
-          LLogicLogic.cb_absurd({Cmd.menu.cut(Cmd.cut([Nil{}, a]), t) == Cmd.menu.cut(Cmd.cut([a]), t) : Cmd.Menu}, h)
+          LLogicLogic.absurd({Cmd.menu.cut(Cmd.cut([Nil{}, a]), t) == Cmd.menu.cut(Cmd.cut([a]), t) : Cmd.Menu}, h)
         case Con{b, more}:
           msl_pair(Cmd.cut.go(more, b), a, t)
 

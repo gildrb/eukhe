@@ -15,7 +15,7 @@ def rpa.past(+p: List<&2, Maybe<&2, TFile.Val>>, +r: Nat, +past: {Nat.is_le(List
     case Nil{} 1n+j:
       {==}
     case Con{y, rest} 0n:
-      LLogicLogic.pu.absurd_ft({TC.resolves(y <> rest, [0n]) == False{} : Bool}, past)
+      LLogicLogic.absurd({TC.resolves(y <> rest, [0n]) == False{} : Bool}, past)
     case Con{y, rest} 1n+j:
       rpa.past(rest, j, past)
 

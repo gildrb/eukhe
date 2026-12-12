@@ -50,7 +50,7 @@ def pt.cov_gone(A: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +g: List<&2, Nat>, +y
 def tc.or_ff(a: Bool, b: Bool, ha: {a == False{} : Bool}, hb: {b == False{} : Bool}) -> {Bool.or(a, b) == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pt.absurd({Bool.or(True{}, b) == False{} : Bool}, ha)
+      LLogicLogic.absurd_true({Bool.or(True{}, b) == False{} : Bool}, ha)
     case False{}:
       hb
 

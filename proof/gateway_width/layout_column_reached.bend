@@ -22,9 +22,9 @@ import ./base.bend as LA
 def lcr.lt_zero(-G: Type, i: Nat, h: {Nat.is_lt(i, 0n) == True{} : Bool}) -> G:
   match i:
     case 0n:
-      LLogicLogic.wn_absurd(G, h)
+      LLogicLogic.absurd(G, h)
     case 1n+p:
-      LLogicLogic.wn_absurd(G, h)
+      LLogicLogic.absurd(G, h)
 
 # not a < b: b <= a
 def lcr.lt_flip(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is_le(b, a) == True{} : Bool}:
@@ -32,7 +32,7 @@ def lcr.lt_flip(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.pf.absurd_tf({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -43,7 +43,7 @@ def lcr.max_l(a: Nat, b: Nat, h: {Nat.is_le(b, a) == True{} : Bool}) -> {Nat.max
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.wn_absurd({Nat.max(0n, 1n+q) == 0n : Nat}, h)
+      LLogicLogic.absurd({Nat.max(0n, 1n+q) == 0n : Nat}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -56,7 +56,7 @@ def lcr.max_r(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.max
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.wn_absurd({Nat.max(1n+p, 0n) == 0n : Nat}, h)
+      LLogicLogic.absurd({Nat.max(1n+p, 0n) == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, k => 1n+k, Nat.max(p, q), q, lcr.max_r(p, q, h))
 
@@ -64,17 +64,17 @@ def lcr.max_r(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.max
 def lcr.lt_max_r(x: Nat, y: Nat, i: Nat, h: {Nat.is_lt(i, Nat.max(x, y)) == True{} : Bool}, hx: {Nat.is_le(x, i) == True{} : Bool}) -> {Nat.is_lt(i, y) == True{} : Bool}:
   match x y i:
     case 0n 0n 0n:
-      LLogicLogic.wn_absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
     case 0n 0n 1n+k:
-      LLogicLogic.wn_absurd({Nat.is_lt(1n+k, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(1n+k, 0n) == True{} : Bool}, h)
     case 0n 1n+q 0n:
       {==}
     case 0n 1n+q 1n+k:
       h
     case 1n+p 0n 0n:
-      LLogicLogic.wn_absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, hx)
+      LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, hx)
     case 1n+p 0n 1n+k:
-      LLogicLogic.wn_absurd({Nat.is_lt(1n+k, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_le(p, k), True{}, Equal.sym(Bool, Nat.is_le(p, k), False{}, LNat.pc.lt_not_le(k, p, h)), hx))
+      LLogicLogic.absurd({Nat.is_lt(1n+k, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_le(p, k), True{}, Equal.sym(Bool, Nat.is_le(p, k), False{}, LNat.pc.lt_not_le(k, p, h)), hx))
     case 1n+p 1n+q 0n:
       {==}
     case 1n+p 1n+q 1n+k:
@@ -82,7 +82,7 @@ def lcr.lt_max_r(x: Nat, y: Nat, i: Nat, h: {Nat.is_lt(i, Nat.max(x, y)) == True
 
 # x is 0 and not x <= c: anything follows
 def lcr.zero_absurd(-G: Type, -x: Nat, c: Nat, ez: {x == 0n : Nat}, eb: {Nat.is_le(x, c) == False{} : Bool}) -> G:
-  LLogicLogic.wn_absurd(G, Equal.trans(Bool, False{}, Nat.is_le(0n, c), True{}, Equal.trans(Bool, False{}, Nat.is_le(x, c), Nat.is_le(0n, c), Equal.sym(Bool, Nat.is_le(x, c), False{}, eb), Equal.cong(Nat, Bool, y => Nat.is_le(y, c), x, 0n, ez)), LNat.compactor.pc.le_zero(c)))
+  LLogicLogic.absurd(G, Equal.trans(Bool, False{}, Nat.is_le(0n, c), True{}, Equal.trans(Bool, False{}, Nat.is_le(x, c), Nat.is_le(0n, c), Equal.sym(Bool, Nat.is_le(x, c), False{}, eb), Equal.cong(Nat, Bool, y => Nat.is_le(y, c), x, 0n, ez)), LNat.compactor.pc.le_zero(c)))
 
 # Cells past the end
 # -----------------
@@ -107,7 +107,7 @@ def lcr.cells_past(r: List<&2, Nat>, i: Nat, h: {Nat.is_le(List.length(&2, List<
     case w <> rest:
       match i:
         case 0n:
-          LLogicLogic.wn_absurd({Nat.add(w, 0n) == 0n : Nat}, h)
+          LLogicLogic.absurd({Nat.add(w, 0n) == 0n : Nat}, h)
         case 1n+p:
           lcr.cells_past(rest, p, h)
 

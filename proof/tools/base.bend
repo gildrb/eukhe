@@ -6,7 +6,7 @@ import ../../laws/tools.bend as Tools
 import ../base/logic/logic.bend as LLogicLogic
 
 def tools.pl.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : LLogicLogic.tools.pl.BD(_, Unit, A)
+  %e : LLogicLogic.BD(_, Unit, A)
   Unit{}
 
 def tools.pl.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:

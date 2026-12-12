@@ -14,7 +14,7 @@ import ../base/nat.bend as LNat
 import ../base/wire.bend as LWire
 
 def pi.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : LLogicLogic.pi.BD(_, Unit, A)
+  %e : LLogicLogic.BD(_, Unit, A)
   Unit{}
 
 def pi.void(-A: Type, e: Empty) -> A:
@@ -28,14 +28,14 @@ def pi.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == T
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.pi.absurdF({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h)
 
 def pi.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      LLogicLogic.pi.absurdF({b == True{} : Bool}, h)
+      LLogicLogic.absurd({b == True{} : Bool}, h)
 
 # Forced calls
 # ------------
@@ -52,9 +52,9 @@ def pi.le_trans(a: Nat, b: Nat, c: Nat, +ab: {Nat.is_le(a, b) == True{} : Bool},
     case 0n _ _:
       LNat.pi.le0(c)
     case 1n+p 0n _:
-      LLogicLogic.pi.absurdF({Nat.is_le(1n+p, c) == True{} : Bool}, ab)
+      LLogicLogic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, ab)
     case 1n+p 1n+q 0n:
-      LLogicLogic.pi.absurdF({Nat.is_le(1n+p, 0n) == True{} : Bool}, bc)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, bc)
     case 1n+p 1n+q 1n+r:
       pi.le_trans(p, q, r, ab, bc)
 
@@ -112,7 +112,7 @@ def pi.fires_periodic(+s: List<&2, Nat>, +k: Nat, +n: Nat) -> {If.fires.go(s, k,
 def pi.cut_go(+xs: List<&2, Nat>, +k: Nat, +seen: List<&2, Nat>, +n: Nat, hit: Bool, +eh: {If.fire.at(xs, k, seen) == hit : Bool}, +lp: {If.loops.go(xs, k, seen) == True{} : Bool}) -> {If.Cut.cut(If.guard.go(xs, k, seen, n, hit)) == True{} : Bool}:
   match xs:
     case Nil{}:
-      LLogicLogic.pi.absurdF({If.Cut.cut(If.guard.go(Nil{}, k, seen, n, hit)) == True{} : Bool}, lp)
+      LLogicLogic.absurd({If.Cut.cut(If.guard.go(Nil{}, k, seen, n, hit)) == True{} : Bool}, lp)
     case x <> rest:
       match hit:
         case True{}:
@@ -122,7 +122,7 @@ def pi.cut_go(+xs: List<&2, Nat>, +k: Nat, +seen: List<&2, Nat>, +n: Nat, hit: B
           pi.cut_go(rest, k, x <> seen, 1n+n, If.fire.at(rest, k, x <> seen), {==}, pi.or_r_true(If.periodic(x <> seen, k), If.loops.go(rest, k, x <> seen), lp, ep))
 
 def pq.flip(-A: Type, -a: Bool, h: {a == True{} : Bool}, g: {a == False{} : Bool}) -> A:
-  LLogicLogic.pq.absurd(A, Equal.trans(Bool, True{}, a, False{}, Equal.sym(Bool, a, True{}, h), g))
+  LLogicLogic.absurd_true(A, Equal.trans(Bool, True{}, a, False{}, Equal.sym(Bool, a, True{}, h), g))
 
 def pq.and_t(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -141,19 +141,19 @@ def pq.and_tf(a: Bool, -b: Bool, h: {Bool.and(a, b) == False{} : Bool}, ha: {a =
     case True{}:
       h
     case False{}:
-      LLogicLogic.pq.absurdF({b == False{} : Bool}, ha)
+      LLogicLogic.absurd({b == False{} : Bool}, ha)
 
 def pq.or_l(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pq.absurd({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
 def pq.or_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pq.absurd({b == False{} : Bool}, h)
+      LLogicLogic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 
@@ -161,14 +161,14 @@ def pq.or_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == Fa
 def pq.or_fl(a: Bool, -b: Bool, h: {Bool.or(a, b) == True{} : Bool}, na: {a == False{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
-      LLogicLogic.pq.absurd({b == True{} : Bool}, na)
+      LLogicLogic.absurd_true({b == True{} : Bool}, na)
     case False{}:
       h
 
 def pq.not_f(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      LLogicLogic.pq.absurdF({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 
@@ -176,13 +176,13 @@ def pq.not_f(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool
 def pq.ncv(x: Bool, y: Bool, z: Bool, nc: {Bool.and(x, Bool.and(y, Bool.not(z))) == False{} : Bool}, hx: {x == True{} : Bool}, hy: {y == True{} : Bool}) -> {z == True{} : Bool}:
   match x y z:
     case False{} _ _:
-      LLogicLogic.pq.absurdF({z == True{} : Bool}, hx)
+      LLogicLogic.absurd({z == True{} : Bool}, hx)
     case True{} False{} _:
-      LLogicLogic.pq.absurdF({z == True{} : Bool}, hy)
+      LLogicLogic.absurd({z == True{} : Bool}, hy)
     case True{} True{} True{}:
       {==}
     case True{} True{} False{}:
-      LLogicLogic.pq.absurd({False{} == True{} : Bool}, nc)
+      LLogicLogic.absurd_true({False{} == True{} : Bool}, nc)
 
 # Numbers
 # -------
@@ -208,9 +208,9 @@ def pq.tri(x: Nat, y: Nat, n1: {Nat.is_lt(y, x) == False{} : Bool}, n2: {Nat.is_
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.pq.absurd({Nat.is_eq(0n, 1n+q) == True{} : Bool}, n2)
+      LLogicLogic.absurd_true({Nat.is_eq(0n, 1n+q) == True{} : Bool}, n2)
     case 1n+p 0n:
-      LLogicLogic.pq.absurd({Nat.is_eq(1n+p, 0n) == True{} : Bool}, n1)
+      LLogicLogic.absurd_true({Nat.is_eq(1n+p, 0n) == True{} : Bool}, n1)
     case 1n+p 1n+q:
       pq.tri(p, q, n1, n2)
 
@@ -268,17 +268,17 @@ def pq.same_val(+q: If.Query, +a: If.Rule, +b: If.Rule, +d: Nat, nc: {If.clash(a
     case If.Query{f, m, +h} If.Rule{If.Host{}, +ta, +da, +va} If.Rule{If.Host{}, +tb, +db, +vb}:
       pq.val_of(ta, tb, da, db, va, vb, h, d, nc, LLogicBool.pq.and_l(Nat.is_eq(ta, h), Nat.is_eq(da, d), ha), LLogicBool.pq.and_l(Nat.is_eq(tb, h), Nat.is_eq(db, d), hb), LLogicBool.pq.and_r(Nat.is_eq(ta, h), Nat.is_eq(da, d), ha), LLogicBool.pq.and_r(Nat.is_eq(tb, h), Nat.is_eq(db, d), hb))
     case If.Query{f, m, h} If.Rule{If.Fam{}, ta, da, va} If.Rule{If.Mod{}, tb, db, vb}:
-      LLogicLogic.pq.absurdF({va == vb : Nat}, er)
+      LLogicLogic.absurd({va == vb : Nat}, er)
     case If.Query{f, m, h} If.Rule{If.Fam{}, ta, da, va} If.Rule{If.Host{}, tb, db, vb}:
-      LLogicLogic.pq.absurdF({va == vb : Nat}, er)
+      LLogicLogic.absurd({va == vb : Nat}, er)
     case If.Query{f, m, h} If.Rule{If.Mod{}, ta, da, va} If.Rule{If.Fam{}, tb, db, vb}:
-      LLogicLogic.pq.absurdF({va == vb : Nat}, er)
+      LLogicLogic.absurd({va == vb : Nat}, er)
     case If.Query{f, m, h} If.Rule{If.Mod{}, ta, da, va} If.Rule{If.Host{}, tb, db, vb}:
-      LLogicLogic.pq.absurdF({va == vb : Nat}, er)
+      LLogicLogic.absurd({va == vb : Nat}, er)
     case If.Query{f, m, h} If.Rule{If.Host{}, ta, da, va} If.Rule{If.Fam{}, tb, db, vb}:
-      LLogicLogic.pq.absurdF({va == vb : Nat}, er)
+      LLogicLogic.absurd({va == vb : Nat}, er)
     case If.Query{f, m, h} If.Rule{If.Host{}, ta, da, va} If.Rule{If.Mod{}, tb, db, vb}:
-      LLogicLogic.pq.absurdF({va == vb : Nat}, er)
+      LLogicLogic.absurd({va == vb : Nat}, er)
 
 # The highest layer wins
 # ----------------------
@@ -306,7 +306,7 @@ def pq.good(b: Maybe<&2, If.Best>, +r: If.Rule) -> Bool:
 def pq.good_ans(b: Maybe<&2, If.Best>, +r: If.Rule, g: {pq.good(b, r) == True{} : Bool}) -> {If.ans(b) == If.Known{If.Rule.val(r)} : If.Ans}:
   match b:
     case None{}:
-      LLogicLogic.pq.absurdF({If.ans(None{}) == If.Known{If.Rule.val(r)} : If.Ans}, g)
+      LLogicLogic.absurd({If.ans(None{}) == If.Known{If.Rule.val(r)} : If.Ans}, g)
     case Some{x}:
       match x:
         case If.Best{+k, +v}:
@@ -323,7 +323,7 @@ def pq.good_fresh(+r: If.Rule) -> {pq.good(Some{If.Best{If.Rule.rank(r), If.Rule
 def pq.post_step(b: Maybe<&2, If.Best>, +s: If.Rule, +r: If.Rule, +gb: {pq.good(b, r) == True{} : Bool}, ns: {Nat.is_lt(If.Rule.rank(r), If.Rule.rank(s)) == False{} : Bool}) -> {pq.good(If.better(b, s), r) == True{} : Bool}:
   match b:
     case None{}:
-      LLogicLogic.pq.absurdF({pq.good(If.better(None{}, s), r) == True{} : Bool}, gb)
+      LLogicLogic.absurd({pq.good(If.better(None{}, s), r) == True{} : Bool}, gb)
     case Some{x}:
       match x:
         case If.Best{+k, +v}:
@@ -480,10 +480,10 @@ def w2.of_fits(m: Maybe<&2, Nat>, +L: List<&2, If.ToolPrio>, +ls: List<&2, Nat>,
     case None{}:
       Equal.cong(If.Plan, List<&2, Nat>, w2.listed, If.Fits{ls}, If.Fits{If.ids(L)}, Equal.sym(If.Plan, If.Fits{If.ids(L)}, If.Fits{ls}, f))
     case Some{i}:
-      LLogicLogic.pq.absurd({ls == If.ids(L) : List<&2, Nat>}, Equal.cong(If.Plan, Bool, w2.over, If.Over{i}, If.Fits{ls}, f))
+      LLogicLogic.absurd_true({ls == If.ids(L) : List<&2, Nat>}, Equal.cong(If.Plan, Bool, w2.over, If.Over{i}, If.Fits{ls}, f))
 
 def w2.mt(-A: Type, -x: Nat, e: {Some{x} == None{} : Maybe<&2, Nat>}) -> A:
-  LLogicLogic.pq.absurd(A, Equal.cong(Maybe<&2, Nat>, Bool, m => Maybe.is_some(&2, Nat, m), Some{x}, None{}, e))
+  LLogicLogic.absurd_true(A, Equal.cong(Maybe<&2, Nat>, Bool, m => Maybe.is_some(&2, Nat, m), Some{x}, None{}, e))
 
 # is_eq(a, b) true and is_eq(a, c) false: b is not c
 def w2.elem_at(+need: List<&2, Nat>, +a: Nat, +i: Nat, ai: {a == i : Nat}, n: {If.elem(need, i) == True{} : Bool}) -> {If.elem(need, a) == True{} : Bool}:

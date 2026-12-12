@@ -18,7 +18,7 @@ def pf.le_not_lt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.rp.absurdF({Nat.is_lt(0n, 1n+p) == False{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(0n, 1n+p) == False{} : Bool}, h)
     case 1n+p 1n+q:
       pf.le_not_lt(p, q, h)
 
@@ -28,7 +28,7 @@ def pf.zero_not_gt(left: Nat, h: {Nat.is_eq(left, 0n) == True{} : Bool}) -> {Nat
     case 0n:
       {==}
     case 1n+k:
-      LLogicLogic.rp.absurdF({Nat.is_gt(1n+k, 0n) == False{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_gt(1n+k, 0n) == False{} : Bool}, h)
 
 # the limit reached, or no ms left: the last two conjuncts of the test fail
 def pf.or_case(c: Bool, +fails: Nat, +failed: Nat, +left: Nat, ec: {Nat.is_le(fails, failed) == c : Bool}, h: {Bool.or(c, Nat.is_eq(left, 0n)) == True{} : Bool}) -> {Bool.and(Nat.is_lt(failed, fails), Nat.is_gt(left, 0n)) == False{} : Bool}:
@@ -42,7 +42,7 @@ def pf.or_case(c: Bool, +fails: Nat, +failed: Nat, +left: Nat, ec: {Nat.is_le(fa
 def pf.cancel(again: Bool, +failed: Nat, +left: Nat, +gap: Nat, e: {again == False{} : Bool}) -> {R.live.failed(again, failed, left, gap) == R.Step{R.Cancel{}, R.NoJob{}} : R.Step}:
   match again:
     case True{}:
-      LLogicLogic.rp.absurdT({R.live.failed(True{}, failed, left, gap) == R.Step{R.Cancel{}, R.NoJob{}} : R.Step}, e)
+      LLogicLogic.absurd_true({R.live.failed(True{}, failed, left, gap) == R.Step{R.Cancel{}, R.NoJob{}} : R.Step}, e)
     case False{}:
       {==}
 

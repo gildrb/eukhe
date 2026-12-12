@@ -17,7 +17,7 @@ def puk.go(rs: List<&2, Cf.Rule>, +x: String, +r: List<&2, String>, +none: {Conf
         case Cf.Rule{q, s}:
           match q:
             case Nil{}:
-              LLogicLogic.ppr.absurdF({Cf.classify.go(Cf.Rule{Nil{}, s} <> t, x <> r) == Cf.Hit{x, Cf.Proj{Cf.Code{}}} : Cf.Hit}, none)
+              LLogicLogic.absurd({Cf.classify.go(Cf.Rule{Nil{}, s} <> t, x <> r) == Cf.Hit{x, Cf.Proj{Cf.Code{}}} : Cf.Hit}, none)
             case +y <> +ys:
               +hd = LLogicBool.ppr.and_l(Bool.not(String.eq(y, x)), Config.cf_no_rule_starts(t, x), none)
               +tl = LLogicBool.ppr.and_r(Bool.not(String.eq(y, x)), Config.cf_no_rule_starts(t, x), none)

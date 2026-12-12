@@ -16,35 +16,35 @@ import ../base/logic/logic.bend as LLogicLogic
 def en.call(x: Ch.Call, err: {LawsBase.wire_opens_err(FCh.put_call(x, "")) == True{} : Bool}) -> {Child.ch_named_error(FCh.put_call(x, "")) == True{} : Bool}:
   match x:
     case Ch.Watches{w}:
-      LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_call(Ch.Watches{w}, "")) == True{} : Bool}, err)
+      LLogicLogic.absurd({Child.ch_named_error(FCh.put_call(Ch.Watches{w}, "")) == True{} : Bool}, err)
     case Ch.Reports{k}:
-      LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_call(Ch.Reports{k}, "")) == True{} : Bool}, err)
+      LLogicLogic.absurd({Child.ch_named_error(FCh.put_call(Ch.Reports{k}, "")) == True{} : Bool}, err)
     case Ch.Settles{why}:
       match why:
         case None{}:
-          LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_call(Ch.Settles{None{}}, "")) == True{} : Bool}, err)
+          LLogicLogic.absurd({Child.ch_named_error(FCh.put_call(Ch.Settles{None{}}, "")) == True{} : Bool}, err)
         case Some{k}:
-          LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_call(Ch.Settles{Some{k}}, "")) == True{} : Bool}, err)
+          LLogicLogic.absurd({Child.ch_named_error(FCh.put_call(Ch.Settles{Some{k}}, "")) == True{} : Bool}, err)
 
 def en.move(x: Ch.Move, err: {LawsBase.wire_opens_err(FCh.put_move(x, "")) == True{} : Bool}) -> {Child.ch_named_error(FCh.put_move(x, "")) == True{} : Bool}:
   match x:
     case Ch.Submit{n}:
-      LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_move(Ch.Submit{n}, "")) == True{} : Bool}, err)
+      LLogicLogic.absurd({Child.ch_named_error(FCh.put_move(Ch.Submit{n}, "")) == True{} : Bool}, err)
     case Ch.Await{}:
-      LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_move(Ch.Await{}, "")) == True{} : Bool}, err)
+      LLogicLogic.absurd({Child.ch_named_error(FCh.put_move(Ch.Await{}, "")) == True{} : Bool}, err)
     case Ch.Resubmit{n}:
-      LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_move(Ch.Resubmit{n}, "")) == True{} : Bool}, err)
+      LLogicLogic.absurd({Child.ch_named_error(FCh.put_move(Ch.Resubmit{n}, "")) == True{} : Bool}, err)
     case Ch.Delivered{}:
-      LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_move(Ch.Delivered{}, "")) == True{} : Bool}, err)
+      LLogicLogic.absurd({Child.ch_named_error(FCh.put_move(Ch.Delivered{}, "")) == True{} : Bool}, err)
 
 def en.ph(x: Ch.Ph, err: {LawsBase.wire_opens_err(FCh.put_ph(x, "")) == True{} : Bool}) -> {Child.ch_named_error(FCh.put_ph(x, "")) == True{} : Bool}:
   match x:
     case Ch.Watching{w}:
-      LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_ph(Ch.Watching{w}, "")) == True{} : Bool}, err)
+      LLogicLogic.absurd({Child.ch_named_error(FCh.put_ph(Ch.Watching{w}, "")) == True{} : Bool}, err)
     case Ch.Owing{k, n}:
-      LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_ph(Ch.Owing{k, n}, "")) == True{} : Bool}, err)
+      LLogicLogic.absurd({Child.ch_named_error(FCh.put_ph(Ch.Owing{k, n}, "")) == True{} : Bool}, err)
     case Ch.Ended{}:
-      LLogicLogic.child.pc.absurd({Child.ch_named_error(FCh.put_ph(Ch.Ended{}, "")) == True{} : Bool}, err)
+      LLogicLogic.absurd({Child.ch_named_error(FCh.put_ph(Ch.Ended{}, "")) == True{} : Bool}, err)
 
 def en.vfin(left: Bool, +c: Ch.Cfg, +w: Ch.W, +e: Nat, +o: Ch.Obs, +m: Ch.Mode, err: {LawsBase.wire_opens_err(FCh.verdict.fin(left, c, w, e, o, m)) == True{} : Bool}) -> {Child.ch_named_error(FCh.verdict.fin(left, c, w, e, o, m)) == True{} : Bool}:
   match left:

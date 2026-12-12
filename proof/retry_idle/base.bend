@@ -46,11 +46,11 @@ def ri.ngt_trans(g: Nat, k: Nat, d: Nat, e1: {Nat.is_gt(g, k) == False{} : Bool}
     case 1n+p:
       match k:
         case 0n:
-          LLogicLogic.pf.absurd_tf({Nat.is_gt(1n+p, d) == False{} : Bool}, e1)
+          LLogicLogic.absurd_true({Nat.is_gt(1n+p, d) == False{} : Bool}, e1)
         case 1n+q:
           match d:
             case 0n:
-              LLogicLogic.pf.absurd_tf({Nat.is_gt(1n+p, 0n) == False{} : Bool}, e2)
+              LLogicLogic.absurd_true({Nat.is_gt(1n+p, 0n) == False{} : Bool}, e2)
             case 1n+r:
               ri.ngt_trans(p, q, r, e1, e2)
 
@@ -62,11 +62,11 @@ def ri.eq_of_ngt(k: Nat, d: Nat, e1: {Nat.is_gt(k, d) == False{} : Bool}, e2: {N
         case 0n:
           {==}
         case 1n+q:
-          LLogicLogic.pf.absurd_tf({0n == 1n+q : Nat}, e2)
+          LLogicLogic.absurd_true({0n == 1n+q : Nat}, e2)
     case 1n++p:
       match d:
         case 0n:
-          LLogicLogic.pf.absurd_tf({1n+p == 0n : Nat}, e1)
+          LLogicLogic.absurd_true({1n+p == 0n : Nat}, e1)
         case 1n++q:
           Equal.cong(Nat, Nat, x => 1n+x, p, q, ri.eq_of_ngt(p, q, e1, e2))
 
@@ -82,7 +82,7 @@ def ri.add_sub(k: Nat, d: Nat, e: {Nat.is_gt(d, k) == True{} : Bool}) -> {Nat.ad
     case 1n++p:
       match d:
         case 0n:
-          LLogicLogic.wr_absurd({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, e)
+          LLogicLogic.absurd({Nat.add(1n+p, Nat.sub(0n, 1n+p)) == 0n : Nat}, e)
         case 1n++q:
           Equal.cong(Nat, Nat, x => 1n+x, Nat.add(p, Nat.sub(q, p)), q, ri.add_sub(p, q, e))
 
@@ -93,7 +93,7 @@ def ri.ngt_succ(x: Nat, p: Nat, e: {Nat.is_gt(x, p) == False{} : Bool}) -> {Nat.
     case 1n+a:
       match p:
         case 0n:
-          LLogicLogic.pf.absurd_tf({Nat.is_gt(1n+a, 1n) == False{} : Bool}, e)
+          LLogicLogic.absurd_true({Nat.is_gt(1n+a, 1n) == False{} : Bool}, e)
         case 1n+b:
           ri.ngt_succ(a, b, e)
 

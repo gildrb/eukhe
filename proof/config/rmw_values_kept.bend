@@ -14,7 +14,7 @@ def pvk.rep.step(bj: Bool, bk: Bool, v: Nat, w: Nat, r1: List<&2, Nat>, r2: List
     case True{}:
       match bk:
         case True{}:
-          LLogicLogic.ppr.absurd({Config.cf_vals.put(True{}, Cf.pick_v(True{}, v, w), r1) == Config.cf_vals.put(True{}, w, r2) : List<&2, Nat>}, no)
+          LLogicLogic.absurd_true({Config.cf_vals.put(True{}, Cf.pick_v(True{}, v, w), r1) == Config.cf_vals.put(True{}, w, r2) : List<&2, Nat>}, no)
         case False{}:
           %ih : {w <> r1 == w <> _ : List<&2, Nat>}
           {==}

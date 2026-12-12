@@ -17,7 +17,7 @@ def rla.lex(x: Nat, y: Nat, -t1: Bool, -t2: Bool, h: {Rp.lex(x, y, t1) == True{}
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.supervisor.ps.absurdF({Rp.lex(0n, 1n+p, t2) == False{} : Bool}, h)
+      LLogicLogic.absurd({Rp.lex(0n, 1n+p, t2) == False{} : Bool}, h)
     case 1n+p 1n+q:
       rla.lex(p, q, t1, t2, h, k)
 
@@ -28,7 +28,7 @@ def rla.go(xs: List<&2, Nat>, ys: List<&2, Nat>, h: {Rp.lt(xs, ys) == True{} : B
     case Nil{} y <> yr:
       {==}
     case x <> xr Nil{}:
-      LLogicLogic.supervisor.ps.absurdF({Rp.lt(Nil{}, x <> xr) == False{} : Bool}, h)
+      LLogicLogic.absurd({Rp.lt(Nil{}, x <> xr) == False{} : Bool}, h)
     case x <> +xr y <> +yr:
       rla.lex(x, y, Rp.lt(xr, yr), Rp.lt(yr, xr), h, a => rla.go(xr, yr, a))
 

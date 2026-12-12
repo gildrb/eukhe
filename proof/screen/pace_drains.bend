@@ -29,7 +29,7 @@ def ps.sub_sub(c: Nat, k: Nat, +n: Nat) -> {Nat.sub(Nat.sub(c, k), n) == Nat.sub
 def ps.max_ge(min: Nat, x: Nat, one: {Nat.is_le(1n, min) == True{} : Bool}) -> {Nat.is_le(1n, Nat.max(min, x)) == True{} : Bool}:
   match min x:
     case 0n _:
-      LLogicLogic.screen.ps.absurdF({Nat.is_le(1n, Nat.max(0n, x)) == True{} : Bool}, one)
+      LLogicLogic.absurd({Nat.is_le(1n, Nat.max(0n, x)) == True{} : Bool}, one)
     case 1n+mp 0n:
       LNat.ps.le0(mp)
     case 1n+mp 1n+xp:
@@ -40,9 +40,9 @@ def ps.eq_of(s: Nat, r: Nat, h1: {Nat.is_le(s, r) == True{} : Bool}, h2: {Nat.is
     case 0n 0n:
       {==}
     case 0n 1n+rp:
-      LLogicLogic.screen.ps.absurdF({0n == 1n+rp : Nat}, h2)
+      LLogicLogic.absurd({0n == 1n+rp : Nat}, h2)
     case 1n+sp 0n:
-      LLogicLogic.screen.ps.absurdF({1n+sp == 0n : Nat}, h1)
+      LLogicLogic.absurd({1n+sp == 0n : Nat}, h1)
     case 1n+sp 1n+rp:
       %ps.eq_of(sp, rp, h1, h2) : {1n+sp == 1n+_ : Nat}
       {==}
@@ -54,7 +54,7 @@ def ps.drop(+b: Nat, +m: Nat, +x: Nat, hb: {Nat.is_le(b, 1n+m) == True{} : Bool}
     case 0n _:
       LNat.ps.le0(m)
     case 1n+bp 0n:
-      LLogicLogic.screen.ps.absurdF({Nat.is_le(Nat.sub(1n+bp, Nat.min(1n+bp, 0n)), m) == True{} : Bool}, hx)
+      LLogicLogic.absurd({Nat.is_le(Nat.sub(1n+bp, Nat.min(1n+bp, 0n)), m) == True{} : Bool}, hx)
     case 1n+bp 1n+xp:
       LNat.screen.ps.le_trans(Nat.sub(bp, Nat.min(bp, xp)), bp, m, ps.sub_le(bp, Nat.min(bp, xp)), hb)
 

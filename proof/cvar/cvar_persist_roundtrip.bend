@@ -18,7 +18,7 @@ def pv.out_hit(+s: Cv.Bind, +ds: List<&2, Cv.Decl>, +x: Nat, keeps: {Cv.flag.at(
 def pv.out_miss(b: Bool, +s: Cv.Bind, +ds: List<&2, Cv.Decl>, +x: Nat, keeps: {Cv.flag.at(Cv.find(ds, x), Cv.Persist{}) == True{} : Bool}, eb: {Cv.hit.at([s], ds, Cv.Agent{}, x) == b : Bool}, ho: {Cv.out.at([s], ds, Cv.Persist{}) == False{} : Bool}) -> {Cv.hit.at([s], ds, Cv.Agent{}, x) == False{} : Bool}:
   match b:
     case True{}:
-      LLogicLogic.cvar.pv.absurd({Cv.hit.at([s], ds, Cv.Agent{}, x) == False{} : Bool}, Equal.trans(Bool, True{}, Cv.out.at([s], ds, Cv.Persist{}), False{}, Equal.sym(Bool, Cv.out.at([s], ds, Cv.Persist{}), True{}, pv.out_hit(s, ds, x, keeps, eb)), ho))
+      LLogicLogic.absurd_true({Cv.hit.at([s], ds, Cv.Agent{}, x) == False{} : Bool}, Equal.trans(Bool, True{}, Cv.out.at([s], ds, Cv.Persist{}), False{}, Equal.sym(Bool, Cv.out.at([s], ds, Cv.Persist{}), True{}, pv.out_hit(s, ds, x, keeps, eb)), ho))
     case False{}:
       eb
 

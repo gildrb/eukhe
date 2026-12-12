@@ -15,9 +15,9 @@ def po.cont1(d: Dr.Dec, +s: List<&2, Dr.Layer>, +vs: List<&2, Dr.Verdict>, +cap:
         case Dr.Cont{}:
           Equal.cong(Dr.Loop, Dr.Dec, x => Dr.Dec{Dr.Cont{}, Dr.Loop.stack(x)}, Dr.Loop{0n, t2, None{}}, Dr.Loop{0n, t, None{}}, h)
         case Dr.Hand{}:
-          LLogicLogic.tree.pt.absurdF({Dr.Dec{Dr.Hand{}, t2} == Dr.Dec{Dr.Cont{}, t} : Dr.Dec}, Equal.sym(Bool, True{}, False{}, Equal.cong(Dr.Loop, Bool, x => Dr.ended(x), Dr.Loop{1n, Dr.kept(s, vs, cap), Some{Dr.Hand{}}}, Dr.Loop{0n, t, None{}}, h)))
+          LLogicLogic.absurd({Dr.Dec{Dr.Hand{}, t2} == Dr.Dec{Dr.Cont{}, t} : Dr.Dec}, Equal.sym(Bool, True{}, False{}, Equal.cong(Dr.Loop, Bool, x => Dr.ended(x), Dr.Loop{1n, Dr.kept(s, vs, cap), Some{Dr.Hand{}}}, Dr.Loop{0n, t, None{}}, h)))
         case Dr.Failed{}:
-          LLogicLogic.tree.pt.absurdF({Dr.Dec{Dr.Failed{}, t2} == Dr.Dec{Dr.Cont{}, t} : Dr.Dec}, Equal.sym(Bool, True{}, False{}, Equal.cong(Dr.Loop, Bool, x => Dr.ended(x), Dr.Loop{1n, Dr.kept(s, vs, cap), Some{Dr.Failed{}}}, Dr.Loop{0n, t, None{}}, h)))
+          LLogicLogic.absurd({Dr.Dec{Dr.Failed{}, t2} == Dr.Dec{Dr.Cont{}, t} : Dr.Dec}, Equal.sym(Bool, True{}, False{}, Equal.cong(Dr.Loop, Bool, x => Dr.ended(x), Dr.Loop{1n, Dr.kept(s, vs, cap), Some{Dr.Failed{}}}, Dr.Loop{0n, t, None{}}, h)))
 
 # a continue with no step left yields with the kept stack
 def po.settle0(d: Dr.Dec, +s: List<&2, Dr.Layer>, +vs: List<&2, Dr.Verdict>, +cap: Nat, eo: {Dr.Dec.out(d) == Dr.Cont{} : Dr.Out}) -> {Dr.settle(d, 0n, s, vs, cap) == Dr.Loop{0n, Dr.kept(s, vs, cap), Some{Dr.Hand{}}} : Dr.Loop}:

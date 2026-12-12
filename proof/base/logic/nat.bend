@@ -18,9 +18,9 @@ def cb_nat_eq(+x: Nat, +y: Nat, e: {Nat.is_eq(x, y) == True{} : Bool}) -> {x == 
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.cb_absurd({0n == 1n+q : Nat}, e)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, e)
     case 1n+p 0n:
-      LLogicLogic.cb_absurd({1n+p == 0n : Nat}, e)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, e)
     case 1n+p 1n+q:
       %cb_nat_eq(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
@@ -30,9 +30,9 @@ def child.pc.eq_of(+a: Nat, +b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.child.pc.absurd({0n == 1n+q : Nat}, e)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, e)
     case 1n+p 0n:
-      LLogicLogic.child.pc.absurd({1n+p == 0n : Nat}, e)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, e)
     case 1n+p 1n+q:
       %child.pc.eq_of(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
@@ -42,9 +42,9 @@ def pq.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.pq.absurdF({0n == 1n+q : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      LLogicLogic.pq.absurdF({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, pq.eq_true(p, q, h))
 
@@ -53,9 +53,9 @@ def semver.ps.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> 
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.semver.ps.absurdF({0n == 1n+q : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      LLogicLogic.semver.ps.absurdF({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, semver.ps.eq_true(p, q, h))
 
@@ -64,9 +64,9 @@ def ppr.nat_eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.ppr.absurdF({0n == 1n+q : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      LLogicLogic.ppr.absurdF({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, ppr.nat_eq_true(p, q, h))
 
@@ -75,9 +75,9 @@ def supervisor.ps.eq_of_is_eq(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bo
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.supervisor.ps.absurdF({0n == 1n+q : Nat}, e)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, e)
     case 1n+p 0n:
-      LLogicLogic.supervisor.ps.absurdF({1n+p == 0n : Nat}, e)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, e)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, x => 1n+x, p, q, supervisor.ps.eq_of_is_eq(p, q, e))
 
@@ -86,9 +86,9 @@ def rp.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.rp.absurdF({0n == 1n+q : Nat}, h)
+      LLogicLogic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      LLogicLogic.rp.absurdF({1n+p == 0n : Nat}, h)
+      LLogicLogic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, rp.eq_true(p, q, h))
 
@@ -98,9 +98,9 @@ def cb_eq(+a: List<&2, Nat>, +b: List<&2, Nat>, +e: {Command.cmd_eq(a, b) == Tru
     case Nil{} Nil{}:
       {==}
     case Nil{} Con{y, ys}:
-      LLogicLogic.cb_absurd({Nil{} == y <> ys : List<&2, Nat>}, e)
+      LLogicLogic.absurd({Nil{} == y <> ys : List<&2, Nat>}, e)
     case Con{x, xs} Nil{}:
-      LLogicLogic.cb_absurd({x <> xs == Nil{} : List<&2, Nat>}, e)
+      LLogicLogic.absurd({x <> xs == Nil{} : List<&2, Nat>}, e)
     case Con{+x, +xs} Con{+y, +ys}:
       %cb_nat_eq(x, y, LLogicBool.cb_and_l(Nat.is_eq(x, y), Command.cmd_eq(xs, ys), e)) : {x <> xs == _ <> ys : List<&2, Nat>}
       %cb_eq(xs, ys, LLogicBool.cb_and_r(Nat.is_eq(x, y), Command.cmd_eq(xs, ys), e)) : {x <> xs == x <> _ : List<&2, Nat>}
@@ -112,9 +112,9 @@ def cb_path_eq(+a: List<&2, List<&2, Nat>>, +b: List<&2, List<&2, Nat>>, +e: {Co
     case Nil{} Nil{}:
       {==}
     case Nil{} Con{y, ys}:
-      LLogicLogic.cb_absurd({Nil{} == y <> ys : List<&2, List<&2, Nat>>}, e)
+      LLogicLogic.absurd({Nil{} == y <> ys : List<&2, List<&2, Nat>>}, e)
     case Con{x, xs} Nil{}:
-      LLogicLogic.cb_absurd({x <> xs == Nil{} : List<&2, List<&2, Nat>>}, e)
+      LLogicLogic.absurd({x <> xs == Nil{} : List<&2, List<&2, Nat>>}, e)
     case Con{+x, +xs} Con{+y, +ys}:
       %cb_eq(x, y, LLogicBool.cb_and_l(Command.cmd_eq(x, y), Command.cmd_path_eq(xs, ys), e)) : {x <> xs == _ <> ys : List<&2, List<&2, Nat>>}
       %cb_path_eq(xs, ys, LLogicBool.cb_and_r(Command.cmd_eq(x, y), Command.cmd_path_eq(xs, ys), e)) : {x <> xs == x <> _ : List<&2, List<&2, Nat>>}
@@ -424,7 +424,7 @@ def rk.pos(rr: List<&2, Sv.Dig>, +r: Sv.Dig, h: {Bool.not(Rp.zero(Rp.top(rr, r))
     case Nil{}:
       match r:
         case Sv.D0{}:
-          LLogicLogic.semver.ps.absurdF(Empty, h)
+          LLogicLogic.absurd(Empty, h)
         case Sv.D1{}:
           LLogicLogic.pf.succ_ne_zero(Empty, 0n, e)
         case Sv.D2{}:

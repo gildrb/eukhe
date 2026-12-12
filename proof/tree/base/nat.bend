@@ -22,9 +22,9 @@ def pt.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:
 def pt.lt_trans(a: Nat, b: Nat, c: Nat, ab: {Nat.is_lt(a, b) == True{} : Bool}, bc: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case _ 0n _:
-      LLogicLogic.tree.pt.absurdF({Nat.is_lt(a, c) == True{} : Bool}, ab)
+      LLogicLogic.absurd({Nat.is_lt(a, c) == True{} : Bool}, ab)
     case _ 1n+q 0n:
-      LLogicLogic.tree.pt.absurdF({Nat.is_lt(a, 0n) == True{} : Bool}, bc)
+      LLogicLogic.absurd({Nat.is_lt(a, 0n) == True{} : Bool}, bc)
     case 0n 1n+q 1n+r:
       {==}
     case 1n+p 1n+q 1n+r:
@@ -69,13 +69,13 @@ def tc.ge_trans(a: Nat, b: Nat, c: Nat, +ab: {Nat.is_ge(a, b) == True{} : Bool},
     case 0n 0n 0n:
       {==}
     case 0n 0n 1n+r:
-      LLogicLogic.pt.absurd({Nat.is_ge(0n, 1n+r) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, bc))
+      LLogicLogic.absurd_true({Nat.is_ge(0n, 1n+r) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, bc))
     case 0n 1n+q _:
-      LLogicLogic.pt.absurd({Nat.is_ge(0n, c) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, ab))
+      LLogicLogic.absurd_true({Nat.is_ge(0n, c) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, ab))
     case 1n+p _ 0n:
       {==}
     case 1n+p 0n 1n+r:
-      LLogicLogic.pt.absurd({Nat.is_ge(1n+p, 1n+r) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, bc))
+      LLogicLogic.absurd_true({Nat.is_ge(1n+p, 1n+r) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, bc))
     case 1n+p 1n+q 1n+r:
       tc.ge_trans(p, q, r, ab, bc)
 
@@ -83,11 +83,11 @@ def tc.ge_trans(a: Nat, b: Nat, c: Nat, +ab: {Nat.is_ge(a, b) == True{} : Bool},
 def tc.ge_lt(b: Nat, p: Nat, x: Nat, +bp: {Nat.is_ge(b, p) == True{} : Bool}, +bx: {Nat.is_lt(b, x) == True{} : Bool}) -> {Nat.is_lt(p, x) == True{} : Bool}:
   match b p x:
     case _ _ 0n:
-      LLogicLogic.tree.pt.absurdF({Nat.is_lt(p, 0n) == True{} : Bool}, bx)
+      LLogicLogic.absurd({Nat.is_lt(p, 0n) == True{} : Bool}, bx)
     case 0n 0n 1n+r:
       {==}
     case 0n 1n+q 1n+r:
-      LLogicLogic.pt.absurd({Nat.is_lt(1n+q, 1n+r) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, bp))
+      LLogicLogic.absurd_true({Nat.is_lt(1n+q, 1n+r) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, bp))
     case 1n+a 0n 1n+r:
       {==}
     case 1n+a 1n+q 1n+r:
@@ -120,7 +120,7 @@ def tc.gb_hd(c: Bool, +z: Nat, +x: Nat, +k: Nat, +ec: {Nat.is_eq(z, x) == c : Bo
 def tc.nlt_go(+a: Nat, +b: Nat, +c: Nat, d: Bool, +ed: {Nat.is_lt(c, b) == d : Bool}, +ac: {Nat.is_lt(a, c) == True{} : Bool}, +nab: {Nat.is_lt(a, b) == False{} : Bool}) -> {d == False{} : Bool}:
   match d:
     case True{}:
-      LLogicLogic.pt.absurd({True{} == False{} : Bool}, Equal.trans(Bool, True{}, Nat.is_lt(a, b), False{}, Equal.sym(Bool, Nat.is_lt(a, b), True{}, pt.lt_trans(a, c, b, ac, ed)), nab))
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, Equal.trans(Bool, True{}, Nat.is_lt(a, b), False{}, Equal.sym(Bool, Nat.is_lt(a, b), True{}, pt.lt_trans(a, c, b, ac, ed)), nab))
     case False{}:
       {==}
 

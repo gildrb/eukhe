@@ -9,17 +9,17 @@ import ../base/nat.bend as LNat
 def ps.le_lt(a: Nat, b: Nat, c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool}, bc: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case 0n 0n 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_lt(0n, 0n) == True{} : Bool}, bc)
+      LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, bc)
     case 0n 0n 1n+r:
       {==}
     case 0n 1n+q 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_lt(0n, 0n) == True{} : Bool}, bc)
+      LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, bc)
     case 0n 1n+q 1n+r:
       {==}
     case 1n+p 0n _:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_lt(1n+p, c) == True{} : Bool}, ab)
+      LLogicLogic.absurd({Nat.is_lt(1n+p, c) == True{} : Bool}, ab)
     case 1n+p 1n+q 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_lt(1n+p, 0n) == True{} : Bool}, bc)
+      LLogicLogic.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, bc)
     case 1n+p 1n+q 1n+r:
       ps.le_lt(p, q, r, ab, bc)
 
@@ -27,11 +27,11 @@ def ps.le_lt(a: Nat, b: Nat, c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool}, bc:
 def ps.lt_of_le_succ(k: Nat, n: Nat, h: {Nat.is_le(1n+k, n) == True{} : Bool}) -> {Nat.is_lt(k, n) == True{} : Bool}:
   match k n:
     case 0n 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.supervisor.ps.absurdF({Nat.is_lt(1n+p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       ps.lt_of_le_succ(p, q, h)
 
@@ -98,7 +98,7 @@ def ps.keep.at(b1: Bool, +a: Nat, +x: Nat, +g: Nat, +w: Nat, e1: {Nat.is_le(a, x
       %Equal.sym(Bool, Nat.is_le(Nat.add(g, a), Nat.add(g, x)), True{}, LNat.ps.le_mono(g, a, x, e1)) : {Nat.is_le(1n+y, ps.young.put(_, ps.young(Nat.add(g, x), k))) == True{} : Bool}
       ih
     case True{} False{}:
-      LLogicLogic.supervisor.ps.absurd({Nat.is_le(1n+y, ps.young(Nat.add(g, x), k)) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_lt(Nat.add(g, a), w), False{}, Equal.sym(Bool, Nat.is_lt(Nat.add(g, a), w), True{}, ps.le_lt(Nat.add(g, a), Nat.add(g, x), w, LNat.ps.le_mono(g, a, x, e1), lt)), e2))
+      LLogicLogic.absurd_true({Nat.is_le(1n+y, ps.young(Nat.add(g, x), k)) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_lt(Nat.add(g, a), w), False{}, Equal.sym(Bool, Nat.is_lt(Nat.add(g, a), w), True{}, ps.le_lt(Nat.add(g, a), Nat.add(g, x), w, LNat.ps.le_mono(g, a, x, e1), lt)), e2))
     case False{} True{}:
       LNat.supervisor.ps.le_trans(y, ps.young(Nat.add(g, x), k), ps.young.put(Nat.is_le(Nat.add(g, a), Nat.add(g, x)), ps.young(Nat.add(g, x), k)), ih, ps.put_ge(Nat.is_le(Nat.add(g, a), Nat.add(g, x)), ps.young(Nat.add(g, x), k)))
     case False{} False{}:

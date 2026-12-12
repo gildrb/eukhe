@@ -61,11 +61,11 @@ def rl.qr_unique(q1: Nat, q2: Nat, +r1: Nat, +r2: Nat, +b: Nat, e: {Nat.add(Nat.
     case 0n 1n++p2:
       +e2 = {%LA.pu.add_assoc(1n+b, Nat.mul(p2, 1n+b), r2) : {r1 == _ : Nat}; e : {r1 == Nat.add(1n+b, Nat.add(Nat.mul(p2, 1n+b), r2)) : Nat}}
       +h3 = {%e2 : {Nat.is_le(_, b) == True{} : Bool}; h1 : {Nat.is_le(Nat.add(1n+b, Nat.add(Nat.mul(p2, 1n+b), r2)), b) == True{} : Bool}}
-      LLogicLogic.pu.absurd_ft({0n == 1n+p2 : Nat}, {%rl.not_le_succ(b, Nat.add(Nat.mul(p2, 1n+b), r2)) : {_ == True{} : Bool}; h3 : {False{} == True{} : Bool}})
+      LLogicLogic.absurd({0n == 1n+p2 : Nat}, {%rl.not_le_succ(b, Nat.add(Nat.mul(p2, 1n+b), r2)) : {_ == True{} : Bool}; h3 : {False{} == True{} : Bool}})
     case 1n++p1 0n:
       +e2 = {%LA.pu.add_assoc(1n+b, Nat.mul(p1, 1n+b), r1) : {_ == r2 : Nat}; e : {Nat.add(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1)) == r2 : Nat}}
       +h3 = {%Equal.sym(Nat, Nat.add(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1)), r2, e2) : {Nat.is_le(_, b) == True{} : Bool}; h2 : {Nat.is_le(Nat.add(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1)), b) == True{} : Bool}}
-      LLogicLogic.pu.absurd_ft({1n+p1 == 0n : Nat}, {%rl.not_le_succ(b, Nat.add(Nat.mul(p1, 1n+b), r1)) : {_ == True{} : Bool}; h3 : {False{} == True{} : Bool}})
+      LLogicLogic.absurd({1n+p1 == 0n : Nat}, {%rl.not_le_succ(b, Nat.add(Nat.mul(p1, 1n+b), r1)) : {_ == True{} : Bool}; h3 : {False{} == True{} : Bool}})
     case 1n++p1 1n++p2:
       +e2 = {%LA.pu.add_assoc(1n+b, Nat.mul(p1, 1n+b), r1) : {_ == Nat.add(1n+b, Nat.add(Nat.mul(p2, 1n+b), r2)) : Nat}; %LA.pu.add_assoc(1n+b, Nat.mul(p2, 1n+b), r2) : {Nat.add(Nat.add(1n+b, Nat.mul(p1, 1n+b)), r1) == _ : Nat}; e : {Nat.add(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1)) == Nat.add(1n+b, Nat.add(Nat.mul(p2, 1n+b), r2)) : Nat}}
       +e3 = rl.add_inj(1n+b, Nat.add(Nat.mul(p1, 1n+b), r1), Nat.add(Nat.mul(p2, 1n+b), r2), e2)
@@ -170,7 +170,7 @@ def rex.go(+k: Nat, +l: Nat, +done: Nat, +lo: TC.Px, +hi: TC.Px, +n: Nat, +le: {
     case 1n+j:
       match l:
         case 0n:
-          LLogicLogic.pu.absurd_ft({List.get(&2, TC.Px, TC.ramp.go(1n, done, lo, hi, n), 1n+j) == Some{TC.rung(lo, hi, 1n+Nat.add(done, 1n+j), Nat.sub(0n, 1n+j), n)} : Maybe<&2, TC.Px>}, le)
+          LLogicLogic.absurd({List.get(&2, TC.Px, TC.ramp.go(1n, done, lo, hi, n), 1n+j) == Some{TC.rung(lo, hi, 1n+Nat.add(done, 1n+j), Nat.sub(0n, 1n+j), n)} : Maybe<&2, TC.Px>}, le)
         case 1n+m:
           %LNat.add_succ_r(done, j) : {List.get(&2, TC.Px, TC.ramp.go(1n+m, 1n+done, lo, hi, n), j) == Some{TC.rung(lo, hi, 1n+_, Nat.sub(m, j), n)} : Maybe<&2, TC.Px>}
           rex.go(j, m, 1n+done, lo, hi, n, le)
@@ -178,7 +178,7 @@ def rex.go(+k: Nat, +l: Nat, +done: Nat, +lo: TC.Px, +hi: TC.Px, +n: Nat, +le: {
 def TuiColor.tui_effort_ramp_lerp(lo, hi, n, k, lt):
   match n:
     case 0n:
-      LLogicLogic.pu.absurd_ft({List.get(&2, TC.Px, TC.ramp(lo, hi, 0n), k) == Some{TuiColor.lerp_px(lo, hi, 1n+k, 0n)} : Maybe<&2, TC.Px>}, Equal.trans(Bool, False{}, Nat.is_lt(k, 0n), True{}, LNat.pu.lt_zero_f(k), lt))
+      LLogicLogic.absurd({List.get(&2, TC.Px, TC.ramp(lo, hi, 0n), k) == Some{TuiColor.lerp_px(lo, hi, 1n+k, 0n)} : Maybe<&2, TC.Px>}, Equal.trans(Bool, False{}, Nat.is_lt(k, 0n), True{}, LNat.pu.lt_zero_f(k), lt))
     case 1n+l:
       +le = LA.pu.le_succ_of_lt(k, 1n+l, lt)
       %rl.rung(lo, hi, k, l, le) : {List.get(&2, TC.Px, TC.ramp(lo, hi, 1n+l), k) == Some{_} : Maybe<&2, TC.Px>}

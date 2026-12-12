@@ -18,14 +18,14 @@ def pwe.render.at(b: Bool, +c: Nat, eb: {Nat.is_eq(c, 32n) == b : Bool}, W: List
     case True{}:
       match W:
         case Nil{}:
-          LLogicLogic.cb_absurd({Command.cmd_render(Cmd.words.at(True{}, c, Nil{})) == c <> r : List<&2, Nat>}, ne)
+          LLogicLogic.absurd({Command.cmd_render(Cmd.words.at(True{}, c, Nil{})) == c <> r : List<&2, Nat>}, ne)
         case Con{+w1, +rest}:
           %Equal.sym(Nat, c, 32n, LLogicNat.cb_nat_eq(c, 32n, eb)) : {32n <> List.append(&2, Nat, w1, Command.cmd_sep(rest)) == _ <> r : List<&2, Nat>}
           Equal.cong(List<&2, Nat>, List<&2, Nat>, z => 32n <> z, Command.cmd_render(w1 <> rest), r, ih)
     case False{}:
       match W:
         case Nil{}:
-          LLogicLogic.cb_absurd({Command.cmd_render(Cmd.words.at(False{}, c, Nil{})) == c <> r : List<&2, Nat>}, ne)
+          LLogicLogic.absurd({Command.cmd_render(Cmd.words.at(False{}, c, Nil{})) == c <> r : List<&2, Nat>}, ne)
         case Con{+w1, +rest}:
           Equal.cong(List<&2, Nat>, List<&2, Nat>, z => c <> z, Command.cmd_render(w1 <> rest), r, ih)
 
@@ -44,7 +44,7 @@ def pwe.spaceless.at(b: Bool, +c: Nat, eb: {Nat.is_eq(c, 32n) == b : Bool}, W: L
     case False{}:
       match W:
         case Nil{}:
-          LLogicLogic.cb_absurd({Command.cmd_all_spaceless(Cmd.words.at(False{}, c, Nil{})) == True{} : Bool}, ne)
+          LLogicLogic.absurd({Command.cmd_all_spaceless(Cmd.words.at(False{}, c, Nil{})) == True{} : Bool}, ne)
         case Con{+w1, +rest}:
           %Equal.sym(Bool, Nat.is_eq(c, 32n), False{}, eb) : {Bool.and(Bool.and(Bool.not(_), Command.cmd_spaceless(w1)), Command.cmd_all_spaceless(rest)) == True{} : Bool}
           ih
@@ -60,7 +60,7 @@ def pwe.spaceless(line: List<&2, Nat>) -> {Command.cmd_all_spaceless(Cmd.words(l
 def pwe.ne(ws: List<&2, List<&2, Nat>>, h: {LACommandSpace.sp_ne(ws) == True{} : Bool}) -> {List.is_empty(&2, List<&2, Nat>, ws) == False{} : Bool}:
   match ws:
     case Nil{}:
-      LLogicLogic.cb_absurd({List.is_empty(&2, List<&2, Nat>, Nil{}) == False{} : Bool}, h)
+      LLogicLogic.absurd({List.is_empty(&2, List<&2, Nat>, Nil{}) == False{} : Bool}, h)
     case Con{w, rest}:
       {==}
 

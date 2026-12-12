@@ -14,7 +14,7 @@ import ./base.bend as LA
 def pb.failed(again: Bool, +failed: Nat, +left: Nat, +gap: Nat, e: {again == False{} : Bool}) -> {RetryDeferred.rs.polled(RetryDeferred.rs.step.act(R.live.failed(again, failed, left, gap))) == False{} : Bool}:
   match again:
     case True{}:
-      LLogicLogic.rp.absurdT({RetryDeferred.rs.polled(RetryDeferred.rs.step.act(R.live.failed(True{}, failed, left, gap))) == False{} : Bool}, e)
+      LLogicLogic.absurd_true({RetryDeferred.rs.polled(RetryDeferred.rs.step.act(R.live.failed(True{}, failed, left, gap))) == False{} : Bool}, e)
     case False{}:
       {==}
 

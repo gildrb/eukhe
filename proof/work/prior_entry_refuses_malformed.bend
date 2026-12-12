@@ -26,7 +26,7 @@ def per.prior(p: Maybe<&2, Pr.Prior>) -> {LawsBase.wire_opens_err(FW.put_prior(p
 def per.end(b: Bool, +m: Maybe<&2, Pr.Last>, err: {LawsBase.wire_opens_err(FW.run.end(b, m)) == True{} : Bool}) -> {FW.run.end(b, m) == Wr.err("work: malformed request") : String}:
   match b:
     case True{}:
-      LLogicLogic.wn_absurd({FW.put_prior(Pr.compared(m)) == Wr.err("work: malformed request") : String},
+      LLogicLogic.absurd({FW.put_prior(Pr.compared(m)) == Wr.err("work: malformed request") : String},
         Equal.trans(Bool, False{}, LawsBase.wire_opens_err(FW.put_prior(Pr.compared(m))), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(FW.put_prior(Pr.compared(m))), False{}, per.prior(Pr.compared(m))), err))
     case False{}:
       {==}

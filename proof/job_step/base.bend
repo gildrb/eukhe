@@ -11,7 +11,7 @@ def js.min_ge(n: Nat, m: Nat, h: {Nat.is_le(m, n) == True{} : Bool}) -> {m == Na
     case 0n 0n:
       {==}
     case 0n 1n+mp:
-      LLogicLogic.pj.absurdF({1n+mp == Nat.min(0n, 1n+mp) : Nat}, h)
+      LLogicLogic.absurd({1n+mp == Nat.min(0n, 1n+mp) : Nat}, h)
     case 1n+np 0n:
       {==}
     case 1n+np 1n+mp:
@@ -38,7 +38,7 @@ def js.lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_l
     case 0n _:
       js.le0(b)
     case 1n+ap 0n:
-      LLogicLogic.pj.absurdF({Nat.is_le(1n+ap, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+ap, 0n) == True{} : Bool}, h)
     case 1n+ap 1n+bp:
       js.lt_le(ap, bp, h)
 
@@ -60,7 +60,7 @@ def js.sub_zero_le(c: Nat, k: Nat, h: {Nat.is_le(c, k) == True{} : Bool}) -> {0n
     case 0n _:
       {==}
     case 1n+cp 0n:
-      LLogicLogic.pj.absurdF({0n == Nat.sub(1n+cp, 0n) : Nat}, h)
+      LLogicLogic.absurd({0n == Nat.sub(1n+cp, 0n) : Nat}, h)
     case 1n+cp 1n+kp:
       js.sub_zero_le(cp, kp, h)
 

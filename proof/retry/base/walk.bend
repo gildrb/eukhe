@@ -142,7 +142,7 @@ def fw.seen_ne_go(c: Bool, +x: Nat, +y: Nat, +ts: List<&2, R.Tried>, ec: {Nat.is
     case True{}:
       +exy = LLogicNat.rp.eq_true(x, y, ec)
       +sx = Equal.trans(Bool, True{}, R.seen(x, ts), R.seen(y, ts), Equal.sym(Bool, R.seen(x, ts), True{}, hx), Equal.cong(Nat, Bool, z => R.seen(z, ts), x, y, exy))
-      LLogicLogic.rp.absurdT({True{} == False{} : Bool}, Equal.trans(Bool, True{}, R.seen(y, ts), False{}, sx, hy))
+      LLogicLogic.absurd_true({True{} == False{} : Bool}, Equal.trans(Bool, True{}, R.seen(y, ts), False{}, sx, hy))
     case False{}:
       {==}
 
@@ -176,7 +176,7 @@ def fw.to_of(m: Maybe<&2, R.Switch>) -> Nat:
 def fw.not_t(b: Bool, e: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      LLogicLogic.rp.absurdF({True{} == False{} : Bool}, e)
+      LLogicLogic.absurd({True{} == False{} : Bool}, e)
     case False{}:
       {==}
 
@@ -233,7 +233,7 @@ def fw.le_pred(a: Nat, b: Nat, h: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {Nat
     case 0n b:
       LNat.rp.le_zero(b)
     case 1n+p 0n:
-      LLogicLogic.rp.absurdF({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       fw.le_pred(p, q, h)
 
@@ -241,11 +241,11 @@ def fw.le_pred(a: Nat, b: Nat, h: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {Nat
 def fw.le_ne(a: Nat, y: Nat, lo: {Nat.is_le(a, y) == True{} : Bool}, ne: {Nat.is_eq(a, y) == False{} : Bool}) -> {Nat.is_le(1n+a, y) == True{} : Bool}:
   match a y:
     case 0n 0n:
-      LLogicLogic.rp.absurdT({Nat.is_le(1n, 0n) == True{} : Bool}, ne)
+      LLogicLogic.absurd_true({Nat.is_le(1n, 0n) == True{} : Bool}, ne)
     case 0n 1n+q:
       LNat.rp.le_zero(q)
     case 1n+p 0n:
-      LLogicLogic.rp.absurdF({Nat.is_le(2n+p, 0n) == True{} : Bool}, lo)
+      LLogicLogic.absurd({Nat.is_le(2n+p, 0n) == True{} : Bool}, lo)
     case 1n+p 1n+q:
       fw.le_ne(p, q, lo, ne)
 
@@ -253,9 +253,9 @@ def fw.le_ne(a: Nat, y: Nat, lo: {Nat.is_le(a, y) == True{} : Bool}, ne: {Nat.is
 def fw.gt_le(y: Nat, last: Nat, h: {Nat.is_gt(y, last) == True{} : Bool}) -> {Nat.is_le(1n+last, y) == True{} : Bool}:
   match y last:
     case 0n 0n:
-      LLogicLogic.rp.absurdF({Nat.is_le(1n, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n, 0n) == True{} : Bool}, h)
     case 0n 1n+q:
-      LLogicLogic.rp.absurdF({Nat.is_le(2n+q, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(2n+q, 0n) == True{} : Bool}, h)
     case 1n+p 0n:
       LNat.rp.le_zero(p)
     case 1n+p 1n+q:
@@ -265,11 +265,11 @@ def fw.gt_le(y: Nat, last: Nat, h: {Nat.is_gt(y, last) == True{} : Bool}) -> {Na
 def fw.lt_of(y: Nat, last: Nat, ngt: {Nat.is_gt(y, last) == False{} : Bool}, ne: {Nat.is_eq(y, last) == False{} : Bool}) -> {Nat.is_lt(y, last) == True{} : Bool}:
   match y last:
     case 0n 0n:
-      LLogicLogic.rp.absurdT({Nat.is_lt(0n, 0n) == True{} : Bool}, ne)
+      LLogicLogic.absurd_true({Nat.is_lt(0n, 0n) == True{} : Bool}, ne)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.rp.absurdT({Nat.is_lt(1n+p, 0n) == True{} : Bool}, ngt)
+      LLogicLogic.absurd_true({Nat.is_lt(1n+p, 0n) == True{} : Bool}, ngt)
     case 1n+p 1n+q:
       fw.lt_of(p, q, ngt, ne)
 
@@ -277,15 +277,15 @@ def fw.lt_of(y: Nat, last: Nat, ngt: {Nat.is_gt(y, last) == False{} : Bool}, ne:
 def fw.lt_min(y: Nat, a: Nat, b: Nat, ha: {Nat.is_lt(y, a) == True{} : Bool}, hb: {Nat.is_lt(y, b) == True{} : Bool}) -> {Nat.is_lt(y, Nat.min(a, b)) == True{} : Bool}:
   match y a b:
     case 0n 0n b:
-      LLogicLogic.rp.absurdF({Nat.is_lt(0n, Nat.min(0n, b)) == True{} : Bool}, ha)
+      LLogicLogic.absurd({Nat.is_lt(0n, Nat.min(0n, b)) == True{} : Bool}, ha)
     case 0n 1n+p 0n:
-      LLogicLogic.rp.absurdF({Nat.is_lt(0n, Nat.min(1n+p, 0n)) == True{} : Bool}, hb)
+      LLogicLogic.absurd({Nat.is_lt(0n, Nat.min(1n+p, 0n)) == True{} : Bool}, hb)
     case 0n 1n+p 1n+q:
       {==}
     case 1n+x 0n b:
-      LLogicLogic.rp.absurdF({Nat.is_lt(1n+x, Nat.min(0n, b)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(1n+x, 0n), True{}, LNat.pu.lt_zero_f(1n+x), ha))
+      LLogicLogic.absurd({Nat.is_lt(1n+x, Nat.min(0n, b)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(1n+x, 0n), True{}, LNat.pu.lt_zero_f(1n+x), ha))
     case 1n+x 1n+p 0n:
-      LLogicLogic.rp.absurdF({Nat.is_lt(1n+x, Nat.min(1n+p, 0n)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(1n+x, 0n), True{}, LNat.pu.lt_zero_f(1n+x), hb))
+      LLogicLogic.absurd({Nat.is_lt(1n+x, Nat.min(1n+p, 0n)) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(1n+x, 0n), True{}, LNat.pu.lt_zero_f(1n+x), hb))
     case 1n+x 1n+p 1n+q:
       fw.lt_min(x, p, q, ha, hb)
 
@@ -293,11 +293,11 @@ def fw.lt_min(y: Nat, a: Nat, b: Nat, ha: {Nat.is_lt(y, a) == True{} : Bool}, hb
 def fw.ngt(a: Nat, j: Nat, last: Nat, h: {Nat.is_le(1n+Nat.add(a, j), last) == True{} : Bool}) -> {Nat.is_gt(a, last) == False{} : Bool}:
   match a last:
     case 0n 0n:
-      LLogicLogic.rp.absurdF({Nat.is_gt(0n, 0n) == False{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_gt(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.rp.absurdF({Nat.is_gt(1n+p, 0n) == False{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_gt(1n+p, 0n) == False{} : Bool}, h)
     case 1n+p 1n+q:
       fw.ngt(p, j, q, h)
 
@@ -305,11 +305,11 @@ def fw.ngt(a: Nat, j: Nat, last: Nat, h: {Nat.is_le(1n+Nat.add(a, j), last) == T
 def fw.lt_head(a: Nat, j: Nat, len: Nat, h: {Nat.is_le(1n+Nat.add(a, j), len) == True{} : Bool}) -> {Nat.is_lt(a, len) == True{} : Bool}:
   match a len:
     case 0n 0n:
-      LLogicLogic.rp.absurdF({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, h)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.rp.absurdF({Nat.is_lt(1n+p, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       fw.lt_head(p, j, q, h)
 
@@ -321,9 +321,9 @@ def fw.le_shift(+a: Nat, +j: Nat, +c: Nat, h: {Nat.is_le(Nat.add(a, 1n+j), c) ==
 def fw.sub_zero(n: Nat, x: Nat, e: {Nat.is_le(n, x) == False{} : Bool}) -> {Nat.sub(x, n) == 0n : Nat}:
   match n x:
     case 0n 0n:
-      LLogicLogic.rp.absurdT({Nat.sub(0n, 0n) == 0n : Nat}, e)
+      LLogicLogic.absurd_true({Nat.sub(0n, 0n) == 0n : Nat}, e)
     case 0n 1n+q:
-      LLogicLogic.rp.absurdT({Nat.sub(1n+q, 0n) == 0n : Nat}, e)
+      LLogicLogic.absurd_true({Nat.sub(1n+q, 0n) == 0n : Nat}, e)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -340,9 +340,9 @@ def fw.sub_self(x: Nat) -> {Nat.sub(x, x) == 0n : Nat}:
 def fw.sub_succ(a: Nat, last: Nat, h: {Nat.is_gt(a, last) == True{} : Bool}) -> {Nat.sub(a, last) == 1n+Nat.sub(a, 1n+last) : Nat}:
   match a last:
     case 0n 0n:
-      LLogicLogic.rp.absurdF({Nat.sub(0n, 0n) == 1n+Nat.sub(0n, 1n) : Nat}, h)
+      LLogicLogic.absurd({Nat.sub(0n, 0n) == 1n+Nat.sub(0n, 1n) : Nat}, h)
     case 0n 1n+q:
-      LLogicLogic.rp.absurdF({Nat.sub(0n, 1n+q) == 1n+Nat.sub(0n, 2n+q) : Nat}, h)
+      LLogicLogic.absurd({Nat.sub(0n, 1n+q) == 1n+Nat.sub(0n, 2n+q) : Nat}, h)
     case 1n+p 0n:
       Equal.cong(Nat, Nat, z => 1n+z, p, Nat.sub(p, 0n), LNat.pj.sub_zero(p))
     case 1n+p 1n+q:
@@ -351,9 +351,9 @@ def fw.sub_succ(a: Nat, last: Nat, h: {Nat.is_gt(a, last) == True{} : Bool}) -> 
 def fw.gt_succ(a: Nat, last: Nat, h: {Nat.is_gt(a, last) == True{} : Bool}) -> {Nat.is_gt(1n+a, last) == True{} : Bool}:
   match a last:
     case 0n 0n:
-      LLogicLogic.rp.absurdF({Nat.is_gt(1n, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_gt(1n, 0n) == True{} : Bool}, h)
     case 0n 1n+q:
-      LLogicLogic.rp.absurdF({Nat.is_gt(1n, 1n+q) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_gt(1n, 1n+q) == True{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -378,7 +378,7 @@ def fw.not_f(b: Bool, e: {Bool.not(b) == False{} : Bool}) -> {b == True{} : Bool
     case True{}:
       {==}
     case False{}:
-      LLogicLogic.rp.absurdT({False{} == True{} : Bool}, e)
+      LLogicLogic.absurd_true({False{} == True{} : Bool}, e)
 
 # The chain order
 # ---------------
@@ -420,7 +420,7 @@ def fw.mem_upto(k: Nat, c: Bool, +a: Nat, +y: Nat, +ec: {Nat.is_eq(a, y) == c : 
   match k c:
     case 0n c:
       +hy = Equal.trans(Bool, Nat.is_lt(y, a), Nat.is_lt(y, Nat.add(a, 0n)), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(y, z), a, Nat.add(a, 0n), Equal.sym(Nat, Nat.add(a, 0n), a, LNat.add_zero(a))), hi)
-      LLogicLogic.rp.absurdT({fw.mem(y, R.upto(0n, a)) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_lt(a, a), False{}, Equal.sym(Bool, Nat.is_lt(a, a), True{}, LNat.pc.le_lt_trans(a, y, a, lo, hy)), LNat.pt.lt_irrefl(a)))
+      LLogicLogic.absurd_true({fw.mem(y, R.upto(0n, a)) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_lt(a, a), False{}, Equal.sym(Bool, Nat.is_lt(a, a), True{}, LNat.pc.le_lt_trans(a, y, a, lo, hy)), LNat.pt.lt_irrefl(a)))
     case 1n+j True{}:
       %Equal.sym(Bool, Nat.is_eq(a, y), True{}, ec) : {Bool.or(_, fw.mem(y, R.upto(j, 1n+a))) == True{} : Bool}
       {==}
@@ -534,7 +534,7 @@ def fw.order_ranked(+last: Nat, +len: Nat) -> {fw.ranked(R.order(last, len), 0n,
 def fw.ranked_ge(xs: List<&2, Nat>, c: Bool, +r0: Nat, +last: Nat, +len: Nat, +y: Nat, ec: {fw.hd(xs, y) == c : Bool}, hr: {fw.ranked(xs, r0, last, len) == True{} : Bool}, hm: {fw.mem(y, xs) == True{} : Bool}) -> {Nat.is_le(r0, Retry.rs.rank(last, y, len)) == True{} : Bool}:
   match xs c:
     case Nil{} c:
-      LLogicLogic.rp.absurdF({Nat.is_le(r0, Retry.rs.rank(last, y, len)) == True{} : Bool}, hm)
+      LLogicLogic.absurd({Nat.is_le(r0, Retry.rs.rank(last, y, len)) == True{} : Bool}, hm)
     case Con{+x, rest} True{}:
       +exy = LLogicNat.rp.eq_true(x, y, ec)
       +er = LLogicNat.rp.eq_true(Retry.rs.rank(last, x, len), r0, LLogicBool.rp.and_l(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr))
@@ -614,7 +614,7 @@ def fw.fresh_nearest(xs: List<&2, Nat>, c: Bool, d: Bool, +r0: Nat, +last: Nat, 
     case Con{+x, +rest} True{} False{}:
       +exy = LLogicNat.rp.eq_true(x, y, ec)
       +sx = fw.not_f(R.seen(x, ts), ed)
-      LLogicLogic.rp.absurdT({Nat.is_le(Retry.rs.rank(last, to, len), Retry.rs.rank(last, y, len)) == True{} : Bool}, Equal.trans(Bool, True{}, R.seen(y, ts), False{}, Equal.trans(Bool, True{}, R.seen(x, ts), R.seen(y, ts), Equal.sym(Bool, R.seen(x, ts), True{}, sx), Equal.cong(Nat, Bool, z => R.seen(z, ts), x, y, exy)), hy))
+      LLogicLogic.absurd_true({Nat.is_le(Retry.rs.rank(last, to, len), Retry.rs.rank(last, y, len)) == True{} : Bool}, Equal.trans(Bool, True{}, R.seen(y, ts), False{}, Equal.trans(Bool, True{}, R.seen(x, ts), R.seen(y, ts), Equal.sym(Bool, R.seen(x, ts), True{}, sx), Equal.cong(Nat, Bool, z => R.seen(z, ts), x, y, exy)), hy))
     case Con{+x, +rest} False{} False{}:
       +hp2 = Equal.trans(Maybe<&2, R.Switch>, R.pick.fresh(rest, ts), R.pick.fresh(x <> rest, ts), Some{R.Switch{to, w}}, Equal.cong(Bool, Maybe<&2, R.Switch>, k => R.pick.sel(k, R.Switch{x, 0n}, R.pick.fresh(rest, ts)), False{}, Bool.not(R.seen(x, ts)), Equal.sym(Bool, Bool.not(R.seen(x, ts)), False{}, ed)), hp)
       +hm2 = Equal.trans(Bool, fw.mem(y, rest), Bool.or(Nat.is_eq(x, y), fw.mem(y, rest)), True{}, Equal.cong(Bool, Bool, b => Bool.or(b, fw.mem(y, rest)), False{}, Nat.is_eq(x, y), Equal.sym(Bool, Nat.is_eq(x, y), False{}, ec)), hm)
@@ -636,7 +636,7 @@ def fw.back_nearest(xs: List<&2, Nat>, c: Bool, d: Bool, +r0: Nat, +last: Nat, +
       fw.ranked_ge(x <> rest, fw.hd(x <> rest, y), r0, last, len, y, {==}, hr, hm)
     case Con{+x, +rest} True{} False{}:
       +exy = LLogicNat.rp.eq_true(x, y, ec)
-      LLogicLogic.rp.absurdF({Nat.is_le(Retry.rs.rank(last, to, len), Retry.rs.rank(last, y, len)) == True{} : Bool}, Equal.trans(Bool, False{}, fw.ok(y, ts, b, m), True{}, Equal.trans(Bool, False{}, fw.ok(x, ts, b, m), fw.ok(y, ts, b, m), Equal.sym(Bool, fw.ok(x, ts, b, m), False{}, ed), Equal.cong(Nat, Bool, z => fw.ok(z, ts, b, m), x, y, exy)), hy))
+      LLogicLogic.absurd({Nat.is_le(Retry.rs.rank(last, to, len), Retry.rs.rank(last, y, len)) == True{} : Bool}, Equal.trans(Bool, False{}, fw.ok(y, ts, b, m), True{}, Equal.trans(Bool, False{}, fw.ok(x, ts, b, m), fw.ok(y, ts, b, m), Equal.sym(Bool, fw.ok(x, ts, b, m), False{}, ed), Equal.cong(Nat, Bool, z => fw.ok(z, ts, b, m), x, y, exy)), hy))
     case Con{+x, +rest} False{} False{}:
       +dx = Nat.max(b, R.server(x, ts))
       +hp2 = Equal.trans(Maybe<&2, R.Switch>, R.pick.back(rest, ts, b, m), R.pick.back(x <> rest, ts, b, m), Some{R.Switch{to, w}}, Equal.cong(Bool, Maybe<&2, R.Switch>, k => R.pick.sel(k, R.Switch{x, dx}, R.pick.back(rest, ts, b, m)), False{}, fw.ok(x, ts, b, m), Equal.sym(Bool, fw.ok(x, ts, b, m), False{}, ed)), hp)
@@ -647,14 +647,14 @@ def fw.back_nearest(xs: List<&2, Nat>, c: Bool, d: Bool, +r0: Nat, +last: Nat, +
 def fw.fresh_some(xs: List<&2, Nat>, c: Bool, d: Bool, +ts: List<&2, R.Tried>, +y: Nat, ec: {fw.hd(xs, y) == c : Bool}, ed: {fw.hs(xs, ts) == d : Bool}, hm: {fw.mem(y, xs) == True{} : Bool}, hy: {R.seen(y, ts) == False{} : Bool}) -> {Retry.rs.is_switch(R.pick.fresh(xs, ts)) == True{} : Bool}:
   match xs c d:
     case Nil{} c d:
-      LLogicLogic.rp.absurdF({Retry.rs.is_switch(R.pick.fresh(Nil{}, ts)) == True{} : Bool}, hm)
+      LLogicLogic.absurd({Retry.rs.is_switch(R.pick.fresh(Nil{}, ts)) == True{} : Bool}, hm)
     case Con{+x, +rest} c True{}:
       %Equal.sym(Bool, Bool.not(R.seen(x, ts)), True{}, ed) : {Retry.rs.is_switch(R.pick.sel(_, R.Switch{x, 0n}, R.pick.fresh(rest, ts))) == True{} : Bool}
       {==}
     case Con{+x, +rest} True{} False{}:
       +exy = LLogicNat.rp.eq_true(x, y, ec)
       +sx = fw.not_f(R.seen(x, ts), ed)
-      LLogicLogic.rp.absurdT({Retry.rs.is_switch(R.pick.fresh(x <> rest, ts)) == True{} : Bool}, Equal.trans(Bool, True{}, R.seen(y, ts), False{}, Equal.trans(Bool, True{}, R.seen(x, ts), R.seen(y, ts), Equal.sym(Bool, R.seen(x, ts), True{}, sx), Equal.cong(Nat, Bool, z => R.seen(z, ts), x, y, exy)), hy))
+      LLogicLogic.absurd_true({Retry.rs.is_switch(R.pick.fresh(x <> rest, ts)) == True{} : Bool}, Equal.trans(Bool, True{}, R.seen(y, ts), False{}, Equal.trans(Bool, True{}, R.seen(x, ts), R.seen(y, ts), Equal.sym(Bool, R.seen(x, ts), True{}, sx), Equal.cong(Nat, Bool, z => R.seen(z, ts), x, y, exy)), hy))
     case Con{+x, +rest} False{} False{}:
       +hm2 = Equal.trans(Bool, fw.mem(y, rest), Bool.or(Nat.is_eq(x, y), fw.mem(y, rest)), True{}, Equal.cong(Bool, Bool, k => Bool.or(k, fw.mem(y, rest)), False{}, Nat.is_eq(x, y), Equal.sym(Bool, Nat.is_eq(x, y), False{}, ec)), hm)
       %Equal.sym(Bool, Bool.not(R.seen(x, ts)), False{}, ed) : {Retry.rs.is_switch(R.pick.sel(_, R.Switch{x, 0n}, R.pick.fresh(rest, ts))) == True{} : Bool}
@@ -665,13 +665,13 @@ def fw.fresh_some(xs: List<&2, Nat>, c: Bool, d: Bool, +ts: List<&2, R.Tried>, +
 def fw.back_some(xs: List<&2, Nat>, c: Bool, d: Bool, +ts: List<&2, R.Tried>, +b: Nat, +m: Nat, +y: Nat, ec: {fw.hd(xs, y) == c : Bool}, ed: {fw.hb(xs, ts, b, m) == d : Bool}, hm: {fw.mem(y, xs) == True{} : Bool}, hy: {fw.ok(y, ts, b, m) == True{} : Bool}) -> {Retry.rs.is_switch(R.pick.back(xs, ts, b, m)) == True{} : Bool}:
   match xs c d:
     case Nil{} c d:
-      LLogicLogic.rp.absurdF({Retry.rs.is_switch(R.pick.back(Nil{}, ts, b, m)) == True{} : Bool}, hm)
+      LLogicLogic.absurd({Retry.rs.is_switch(R.pick.back(Nil{}, ts, b, m)) == True{} : Bool}, hm)
     case Con{+x, +rest} c True{}:
       %Equal.sym(Bool, fw.ok(x, ts, b, m), True{}, ed) : {Retry.rs.is_switch(R.pick.sel(_, R.Switch{x, Nat.max(b, R.server(x, ts))}, R.pick.back(rest, ts, b, m))) == True{} : Bool}
       {==}
     case Con{+x, +rest} True{} False{}:
       +exy = LLogicNat.rp.eq_true(x, y, ec)
-      LLogicLogic.rp.absurdF({Retry.rs.is_switch(R.pick.back(x <> rest, ts, b, m)) == True{} : Bool}, Equal.trans(Bool, False{}, fw.ok(y, ts, b, m), True{}, Equal.trans(Bool, False{}, fw.ok(x, ts, b, m), fw.ok(y, ts, b, m), Equal.sym(Bool, fw.ok(x, ts, b, m), False{}, ed), Equal.cong(Nat, Bool, z => fw.ok(z, ts, b, m), x, y, exy)), hy))
+      LLogicLogic.absurd({Retry.rs.is_switch(R.pick.back(x <> rest, ts, b, m)) == True{} : Bool}, Equal.trans(Bool, False{}, fw.ok(y, ts, b, m), True{}, Equal.trans(Bool, False{}, fw.ok(x, ts, b, m), fw.ok(y, ts, b, m), Equal.sym(Bool, fw.ok(x, ts, b, m), False{}, ed), Equal.cong(Nat, Bool, z => fw.ok(z, ts, b, m), x, y, exy)), hy))
     case Con{+x, +rest} False{} False{}:
       +hm2 = Equal.trans(Bool, fw.mem(y, rest), Bool.or(Nat.is_eq(x, y), fw.mem(y, rest)), True{}, Equal.cong(Bool, Bool, k => Bool.or(k, fw.mem(y, rest)), False{}, Nat.is_eq(x, y), Equal.sym(Bool, Nat.is_eq(x, y), False{}, ec)), hm)
       %Equal.sym(Bool, fw.ok(x, ts, b, m), False{}, ed) : {Retry.rs.is_switch(R.pick.sel(_, R.Switch{x, Nat.max(b, R.server(x, ts))}, R.pick.back(rest, ts, b, m))) == True{} : Bool}
@@ -681,7 +681,7 @@ def fw.back_some(xs: List<&2, Nat>, c: Bool, d: Bool, +ts: List<&2, R.Tried>, +b
 def fw.ints_has(k: Nat, i: Nat, +a: Nat, +ts: List<&2, R.Tried>, +h: {Retry.rs.all_tried(Retry.rs.ints(k, a), ts) == True{} : Bool}, hi: {Nat.is_lt(i, k) == True{} : Bool}) -> {Retry.rs.tried(Nat.add(i, a), ts) == True{} : Bool}:
   match k i:
     case 0n i:
-      LLogicLogic.rp.absurdF({Retry.rs.tried(Nat.add(i, a), ts) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(i, 0n), True{}, Equal.sym(Bool, Nat.is_lt(i, 0n), False{}, LA.rx.lt_zero(i)), hi))
+      LLogicLogic.absurd({Retry.rs.tried(Nat.add(i, a), ts) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(i, 0n), True{}, Equal.sym(Bool, Nat.is_lt(i, 0n), False{}, LA.rx.lt_zero(i)), hi))
     case 1n+j 0n:
       LLogicBool.rp.and_l(Retry.rs.tried(a, ts), Retry.rs.all_tried(Retry.rs.ints(j, 1n+a), ts), h)
     case 1n+j 1n++ip:

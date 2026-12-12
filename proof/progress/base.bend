@@ -306,11 +306,11 @@ def pp.lt_le_succ(s: Nat, t: Nat, h: {Nat.is_lt(s, t) == True{} : Bool}) -> {Nat
 def pp.lt_pred(s: Nat, t: Nat, h: {Nat.is_lt(s, t) == True{} : Bool}) -> {Nat.is_le(s, Nat.sub(t, 1n)) == True{} : Bool}:
   match s t:
     case 0n 0n:
-      LLogicLogic.pj.absurdF({Nat.is_le(0n, Nat.sub(0n, 1n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(0n, Nat.sub(0n, 1n)) == True{} : Bool}, h)
     case 0n 1n+tp:
       LNat.pj.le0(Nat.sub(1n+tp, 1n))
     case 1n+sp 0n:
-      LLogicLogic.pj.absurdF({Nat.is_le(1n+sp, Nat.sub(0n, 1n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+sp, Nat.sub(0n, 1n)) == True{} : Bool}, h)
     case 1n+sp 1n++tp:
       %LNat.pj.sub_zero(tp) : {Nat.is_le(1n+sp, _) == True{} : Bool}
       pp.lt_le_succ(sp, tp, h)

@@ -18,14 +18,14 @@ def pl.end(rest: String, +s: String, +b: Bool, ex: {s == Wr.put_bool(b, rest) : 
     case SNil{}:
       (b, ex)
     case SCon{c, t}:
-      LLogicLogic.pt.absurd(&fsync: Bool -> {s == Wr.put_bool(fsync, "") : String}, ok)
+      LLogicLogic.absurd_true(&fsync: Bool -> {s == Wr.put_bool(fsync, "") : String}, ok)
 
 def pl.open(+s: String, r: Wr.Dec<Bool>, er: {Wr.get_bool(s) == r : Wr.Dec<Bool>}, ok: {LawsBase.wire_opens_err(Log.log_reply(FLg.open.go(r))) == False{} : Bool}) -> &fsync: Bool -> {s == Wr.put_bool(fsync, "") : String}:
   match r:
     case Wr.Got{+b, +rest}:
       pl.end(rest, s, b, Wire.wire_bool_exact(s, b, rest, er), ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(&fsync: Bool -> {s == Wr.put_bool(fsync, "") : String}, ok)
+      LLogicLogic.absurd_true(&fsync: Bool -> {s == Wr.put_bool(fsync, "") : String}, ok)
 
 def Log.log_stepper_open_reads_only_a_bool(s, ok):
   pl.open(s, Wr.get_bool(s), {==}, ok)

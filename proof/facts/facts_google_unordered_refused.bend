@@ -30,7 +30,7 @@ def gu.unord(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, +x: Bool, +ex: {Nat.is_lt(l
               %Equal.sym(Bool, Nat.is_le(me, hi), False{}, LNat.pi.lt_nle(hi, me, ez)) : {Bool.and(Nat.is_le(mi, lo), Bool.and(Nat.is_le(lo, me), _)) == False{} : Bool}
               gu.and2(Nat.is_le(mi, lo), Nat.is_le(lo, me))
             case False{}:
-              LLogicLogic.pf.absurd_ft({Bool.and(Nat.is_le(mi, lo), Bool.and(Nat.is_le(lo, me), Nat.is_le(me, hi))) == False{} : Bool}, h)
+              LLogicLogic.absurd({Bool.and(Nat.is_le(mi, lo), Bool.and(Nat.is_le(lo, me), Nat.is_le(me, hi))) == False{} : Bool}, h)
 
 def gu.main(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, +c: Fx.Customs, +l: Fx.Lv, +falls: {Facts.rule_falls(mi, lo, me, hi) == True{} : Bool}) -> {Fx.gbudget(Some{Fx.Budgets{mi, lo, me, hi}}, c, l) == Fx.Unordered{} : Fx.GB}:
   +o = gu.unord(mi, lo, me, hi, Nat.is_lt(lo, mi), {==}, Nat.is_lt(me, lo), {==}, Nat.is_lt(hi, me), {==}, falls)

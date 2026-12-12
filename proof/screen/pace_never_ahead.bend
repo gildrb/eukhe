@@ -12,7 +12,7 @@ def ps.le_add_r(s: Nat, r: Nat, +n: Nat, h: {Nat.is_le(s, r) == True{} : Bool}) 
     case 0n _:
       LNat.ps.le0(Nat.add(r, n))
     case 1n+sp 0n:
-      LLogicLogic.screen.ps.absurdF({Nat.is_le(1n+sp, Nat.add(0n, n)) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+sp, Nat.add(0n, n)) == True{} : Bool}, h)
     case 1n+sp 1n+rp:
       ps.le_add_r(sp, rp, n, h)
 

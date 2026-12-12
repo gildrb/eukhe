@@ -19,7 +19,7 @@ def lob.open(+s: String, r: Wr.Dec<Bool>, er: {Wr.get_bool(s) == r : Wr.Dec<Bool
     case Wr.Got{+b, +rest}:
       (b, (rest, Wire.wire_bool_exact(s, b, rest, er)))
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(lob.G(s), other)
+      LLogicLogic.absurd_true(lob.G(s), other)
 
 def Log.log_stepper_open_malformed_unless_bool(s, other):
   lob.open(s, Wr.get_bool(s), {==}, other)

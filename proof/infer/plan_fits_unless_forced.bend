@@ -20,7 +20,7 @@ def pu.rest(a: Bool, -b: Bool, ea: {a == False{} : Bool}, c: {Bool.and(Bool.not(
     case False{}:
       c
     case True{}:
-      LLogicLogic.pq.absurd({b == True{} : Bool}, ea)
+      LLogicLogic.absurd_true({b == True{} : Bool}, ea)
 
 # no tool of ls requires a strict schema: the scan for one finds none
 def pu.none_go(ls: List<&2, If.ToolPrio>, +need: List<&2, Nat>, hit: Bool, eh: {If.needs.at(ls, need) == hit : Bool}, calm: {Infer.plan.none_needed(Infer.strict.ids(ls), need) == True{} : Bool}) -> {If.needs.go(ls, need, hit) == None{} : Maybe<&2, Nat>}:

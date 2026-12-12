@@ -22,11 +22,11 @@ def pt.changed_app(xs: List<&2, Tr.Op>, +ys: List<&2, Tr.Op>, +a: List<&2, Tr.En
 def pt.same_has(m1: Maybe<&2, Tr.Ent>, m2: Maybe<&2, Tr.Ent>, h1: {Maybe.is_some(&2, Tr.Ent, m1) == True{} : Bool}, h2: {Maybe.is_some(&2, Tr.Ent, m2) == False{} : Bool}) -> {Bool.not(Tr.same(m1, m2)) == True{} : Bool}:
   match m1 m2:
     case None{} _:
-      LLogicLogic.tree.pt.absurdF({Bool.not(Tr.same(None{}, m2)) == True{} : Bool}, h1)
+      LLogicLogic.absurd({Bool.not(Tr.same(None{}, m2)) == True{} : Bool}, h1)
     case Some{x} None{}:
       {==}
     case Some{x} Some{y}:
-      LLogicLogic.pt.absurd({Bool.not(Tr.same(Some{x}, Some{y})) == True{} : Bool}, h2)
+      LLogicLogic.absurd_true({Bool.not(Tr.same(Some{x}, Some{y})) == True{} : Bool}, h2)
 
 def pt.dels_changed(s: List<&2, Tr.Ent>, +a: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, hit: Bool, eh: {Tr.held.at(s, b) == hit : Bool}, +ah: {LALogic.pt.allhas(s, a) == True{} : Bool}) -> {Tr.changed(a, b, Tr.dels.go(s, b, hit)) == True{} : Bool}:
   match s:

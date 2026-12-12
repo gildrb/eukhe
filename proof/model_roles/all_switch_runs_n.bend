@@ -37,6 +37,6 @@ def ModelRoles.all_switch_runs_n(o, n, r, h):
         case Mr.Translate{}:
           {==}
         case Mr.Speech{}:
-          LLogicLogic.wr_absurd({ModelRoles.mr_runs(ModelRoles.mr_at(Mr.resolve(Mr.In{ModelRoles.mr_switch(Mr.Owns{chat, memory, auxiliary, image, subagent, worker, gateway, query, titles, judge, translate, speech, dictation}, n), Mr.Sel{n}}), Mr.Speech{})) == Some{n} : Maybe<&2, Nat>}, h)
+          LLogicLogic.absurd({ModelRoles.mr_runs(ModelRoles.mr_at(Mr.resolve(Mr.In{ModelRoles.mr_switch(Mr.Owns{chat, memory, auxiliary, image, subagent, worker, gateway, query, titles, judge, translate, speech, dictation}, n), Mr.Sel{n}}), Mr.Speech{})) == Some{n} : Maybe<&2, Nat>}, h)
         case Mr.Dictation{}:
-          LLogicLogic.wr_absurd({ModelRoles.mr_runs(ModelRoles.mr_at(Mr.resolve(Mr.In{ModelRoles.mr_switch(Mr.Owns{chat, memory, auxiliary, image, subagent, worker, gateway, query, titles, judge, translate, speech, dictation}, n), Mr.Sel{n}}), Mr.Dictation{})) == Some{n} : Maybe<&2, Nat>}, h)
+          LLogicLogic.absurd({ModelRoles.mr_runs(ModelRoles.mr_at(Mr.resolve(Mr.In{ModelRoles.mr_switch(Mr.Owns{chat, memory, auxiliary, image, subagent, worker, gateway, query, titles, judge, translate, speech, dictation}, n), Mr.Sel{n}}), Mr.Dictation{})) == Some{n} : Maybe<&2, Nat>}, h)

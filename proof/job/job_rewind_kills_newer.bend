@@ -14,7 +14,7 @@ def rk.le_nlt(t: Nat, a: Nat, h: {Nat.is_le(t, a) == True{} : Bool}) -> {False{}
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.pj.absurdF({False{} == Nat.is_lt(0n, 1n+p) : Bool}, h)
+      LLogicLogic.absurd({False{} == Nat.is_lt(0n, 1n+p) : Bool}, h)
     case 1n+p 1n+q:
       rk.le_nlt(p, q, h)
 

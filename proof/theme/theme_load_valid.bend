@@ -17,7 +17,7 @@ def themes.pt.some_inj(-A: Data, -a: A, -b: A, e: {Some{a} == Some{b} : Maybe<&2
   Equal.cong(Maybe<&2, A>, A, m => TPalette.or_else(A, m, a), Some{a}, Some{b}, e)
 
 def pt.con_nil(-G: Type, -x: U32, -xs: List<&2, U32>, e: {x <> xs == Nil{} : List<&2, U32>}) -> G:
-  %e : LLogicLogic.themes.pt.BD(List.is_empty(&2, U32, _), G, Unit)
+  %e : LLogicLogic.BD(List.is_empty(&2, U32, _), G, Unit)
   Unit{}
 
 # an empty missing list: no keep took its token

@@ -13,20 +13,20 @@ def jh.pick(a: Bool, b: Bool, h: {Bool.and(Bool.and(a, b), True{}) == True{} : B
     case True{} True{}:
       ({==}, {==})
     case True{} False{}:
-      LLogicLogic.pj.absurdF({True{} == True{} : Bool} & {False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({True{} == True{} : Bool} & {False{} == True{} : Bool}, h)
     case False{} True{}:
-      LLogicLogic.pj.absurdF({False{} == True{} : Bool} & {True{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool} & {True{} == True{} : Bool}, h)
     case False{} False{}:
-      LLogicLogic.pj.absurdF({False{} == True{} : Bool} & {False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool} & {False{} == True{} : Bool}, h)
 
 def jh.beq(r: Bool, q: Bool, h: {Jb.b.eq(r, q) == True{} : Bool}) -> {r == q : Bool}:
   match r q:
     case True{} True{}:
       {==}
     case True{} False{}:
-      LLogicLogic.pj.absurdF({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd({True{} == False{} : Bool}, h)
     case False{} True{}:
-      LLogicLogic.pj.absurdF({False{} == True{} : Bool}, h)
+      LLogicLogic.absurd({False{} == True{} : Bool}, h)
     case False{} False{}:
       {==}
 

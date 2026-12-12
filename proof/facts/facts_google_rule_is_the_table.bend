@@ -11,11 +11,11 @@ import ./base.bend as LA
 def pf.lt_le_absurd(-A: Type, +a: Nat, +b: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_le(b, a) == True{} : Bool}) -> A:
   match a b:
     case 0n 0n:
-      LLogicLogic.pq.absurdF(A, h1)
+      LLogicLogic.absurd(A, h1)
     case 0n 1n+q:
-      LLogicLogic.pq.absurdF(A, h2)
+      LLogicLogic.absurd(A, h2)
     case 1n+p 0n:
-      LLogicLogic.pq.absurdF(A, h1)
+      LLogicLogic.absurd(A, h1)
     case 1n+p 1n+q:
       pf.lt_le_absurd(A, p, q, h1, h2)
 

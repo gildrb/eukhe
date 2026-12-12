@@ -103,7 +103,7 @@ def pt.cov_has_go(+e: Tr.Ent, +r: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +g: Li
 def pt.cov_has(pre: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +g: List<&2, Nat>, +y: Nat, +cv: {LALogic.pt.cov(pre, b, g) == True{} : Bool}) -> {Tr.has(pre, y) == True{} : Bool} -> {Bool.or(Tr.has(b, y), Tr.elem(g, y)) == True{} : Bool}:
   match pre:
     case Nil{}:
-      hp => LLogicLogic.tree.pt.absurdF({Bool.or(Tr.has(b, y), Tr.elem(g, y)) == True{} : Bool}, hp)
+      hp => LLogicLogic.absurd({Bool.or(Tr.has(b, y), Tr.elem(g, y)) == True{} : Bool}, hp)
     case +e <> +r:
       +i = Bool.or(Tr.has(b, Tr.Ent.k(e)), Tr.elem(g, Tr.Ent.k(e)))
       +he = LLogicBool.tree.pt.and_l(i, LALogic.pt.cov(r, b, g), cv)

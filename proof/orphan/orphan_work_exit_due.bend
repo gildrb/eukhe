@@ -9,7 +9,7 @@ import ../base/nat.bend as LNat
 def ps.or_le_sub_zero(np: Nat, p: Nat, h: {Nat.is_le(1n+np, p) == True{} : Bool}) -> {Nat.is_le(p, 0n) == Nat.is_le(Nat.add(1n+np, p), 0n) : Bool}:
   match p:
     case 0n:
-      LLogicLogic.screen.ps.absurdF({Nat.is_le(0n, 0n) == Nat.is_le(Nat.add(1n+np, 0n), 0n) : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(0n, 0n) == Nat.is_le(Nat.add(1n+np, 0n), 0n) : Bool}, h)
     case 1n+pp:
       {==}
 

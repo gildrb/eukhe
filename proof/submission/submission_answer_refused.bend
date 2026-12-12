@@ -20,14 +20,14 @@ def Submission.submission_answer_refused(s, a, open, np):
     case Sb.InQueued{}:
       {==}
     case Sb.InPlaced{f}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.InPlaced{f}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, np)
+      LLogicLogic.absurd_true({Sb.step(Sb.InPlaced{f}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, np)
     case Sb.InAnswered{f, b}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.InAnswered{f, b}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, open)
+      LLogicLogic.absurd_true({Sb.step(Sb.InAnswered{f, b}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, open)
     case Sb.InDropped{m}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.InDropped{m}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, open)
+      LLogicLogic.absurd_true({Sb.step(Sb.InDropped{m}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, open)
     case Sb.WrQueued{}:
       {==}
     case Sb.WrPlaced{f}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.WrPlaced{f}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, open)
+      LLogicLogic.absurd_true({Sb.step(Sb.WrPlaced{f}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, open)
     case Sb.WrDropped{}:
-      LLogicLogic.pt.absurd({Sb.step(Sb.WrDropped{}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, open)
+      LLogicLogic.absurd_true({Sb.step(Sb.WrDropped{}, Sb.Answer{a}) == Sb.Refused{Sb.NotPlacedInput{}} : Sb.Out}, open)

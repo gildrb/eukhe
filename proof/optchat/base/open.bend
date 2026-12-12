@@ -121,18 +121,18 @@ def oo.run(o: FOc.Open) -> {FOc.open.run(o) == oo.m.open(o) : FOc.St & String}:
 def oo.and3(a: Bool, b: Bool, c: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}, ec: {c == True{} : Bool}) -> {Bool.and(a, Bool.and(b, c)) == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.pf.absurd_ft({Bool.and(False{}, Bool.and(b, c)) == True{} : Bool}, ea)
+      LLogicLogic.absurd({Bool.and(False{}, Bool.and(b, c)) == True{} : Bool}, ea)
     case True{}:
       match b:
         case False{}:
-          LLogicLogic.pf.absurd_ft({Bool.and(True{}, Bool.and(False{}, c)) == True{} : Bool}, eb)
+          LLogicLogic.absurd({Bool.and(True{}, Bool.and(False{}, c)) == True{} : Bool}, eb)
         case True{}:
           ec
 
 def oo.and2(a: Bool, b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case False{}:
-      LLogicLogic.pf.absurd_ft({Bool.and(False{}, b) == True{} : Bool}, ea)
+      LLogicLogic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
     case True{}:
       eb
 

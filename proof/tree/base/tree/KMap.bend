@@ -181,7 +181,7 @@ def tc.ups_read(m: Tr.KMap, +x: Nat, +acc: List<&2, Tr.Ent>, gl: Bool, gr: Bool,
       +lx = LALogic.tc.not_ff(Nat.is_lt(Tr.KMap.mp(l), x), LALogic.pt.or_r(Nat.is_lt(x, mid), Bool.not(Nat.is_lt(Tr.KMap.mp(l), x)), egl))
       +rx = LALogic.tc.not_ff(Nat.is_lt(Tr.KMap.mp(r), x), LALogic.pt.or_r(Bool.not(Nat.is_lt(x, mid)), Bool.not(Nat.is_lt(Tr.KMap.mp(r), x)), egr))
       +xm2 = LALogic.tc.not_ff(Nat.is_lt(x, mid), LALogic.tc.or_fl(Bool.not(Nat.is_lt(x, mid)), Bool.not(Nat.is_lt(Tr.KMap.mp(r), x)), egr))
-      LLogicLogic.pt.absurd({acc == List.append(&2, Tr.Ent, LALogic.tc.fx(List.append(&2, Tr.Ent, L, R), x), acc) : List<&2, Tr.Ent>}, Equal.trans(Bool, True{}, Nat.is_lt(x, mid), False{}, Equal.sym(Bool, Nat.is_lt(x, mid), True{}, xm2), xm))
+      LLogicLogic.absurd_true({acc == List.append(&2, Tr.Ent, LALogic.tc.fx(List.append(&2, Tr.Ent, L, R), x), acc) : List<&2, Tr.Ent>}, Equal.trans(Bool, True{}, Nat.is_lt(x, mid), False{}, Equal.sym(Bool, Nat.is_lt(x, mid), True{}, xm2), xm))
 
 # A record on the map
 

@@ -36,7 +36,7 @@ def pri_end(m: Maybe<&2, Cmd.Ent>, +t: List<&2, Cmd.Ent>, +p: List<&2, List<&2, 
 def Command.command_path_runs_itself(t, p, ok, on):
   match p:
     case Nil{}:
-      LLogicLogic.cb_absurd({Cmd.resolve(t, Command.cmd_render(Nil{})) == Command.cmd_ended(t, Nil{}) : Cmd.Res}, on)
+      LLogicLogic.absurd({Cmd.resolve(t, Command.cmd_render(Nil{})) == Command.cmd_ended(t, Nil{}) : Cmd.Res}, on)
     case Con{+x, +rest}:
       +k = ok
       +o = on

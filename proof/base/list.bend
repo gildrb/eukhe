@@ -50,7 +50,7 @@ def cb_walks_decl(more: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, +t: List<&2,
 def cb_path_decl(+t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, h: {Command.cmd_path(t, q) == True{} : Bool}) -> {Command.cmd_declared(t, q) == True{} : Bool}:
   match q:
     case Nil{}:
-      LLogicLogic.cb_absurd({Command.cmd_declared(t, Nil{}) == True{} : Bool}, h)
+      LLogicLogic.absurd({Command.cmd_declared(t, Nil{}) == True{} : Bool}, h)
     case Con{+x, +rest}:
       cb_walks_decl(rest, x, t, Nil{}, h)
 

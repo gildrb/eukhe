@@ -29,7 +29,7 @@ def ke.res(+s: M.St, r: M.Res, bad: {LawsBase.wire_opens_err(Pair.snd(F.St, Stri
   match r:
     case M.Res{st, +o}:
       +x = LawsBase.wire_opens_err(F.put_out(o, ""))
-      LLogicLogic.wr_absurd({F.Live{st} == F.Live{s} : F.St}, Equal.trans(Bool, False{}, x, True{}, Equal.sym(Bool, x, False{}, ke.out_ok(o)), bad))
+      LLogicLogic.absurd({F.Live{st} == F.Live{s} : F.St}, Equal.trans(Bool, False{}, x, True{}, Equal.sym(Bool, x, False{}, ke.out_ok(o)), bad))
 
 def ke.end(r: String, +s: M.St, +e: M.Ev, bad: {LawsBase.wire_opens_err(Pair.snd(F.St, String, F.step.end(Wr.end(r), s, e))) == True{} : Bool}) -> {Pair.fst(F.St, String, F.step.end(Wr.end(r), s, e)) == F.Live{s} : F.St}:
   match r:

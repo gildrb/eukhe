@@ -22,12 +22,12 @@ def Submission.submission_drop(s, open):
     case Sb.InPlaced{e}:
       (Sb.InDropped{Some{e}}, ({==}, ({==}, ({==}, {==}))))
     case Sb.InAnswered{e, a}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub, n => {Sb.step(Sb.InAnswered{e, a}, Sb.Drop{}) == Sb.Moves{n} : Sb.Out} & {Submission.unanswered_spec(n) == True{} : Bool} & {Submission.input_spec(n) == Submission.input_spec(Sb.InAnswered{e, a}) : Bool} & {Submission.entry_spec(n) == Submission.entry_spec(Sb.InAnswered{e, a}) : Maybe<&2, Nat>}>, open)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub, n => {Sb.step(Sb.InAnswered{e, a}, Sb.Drop{}) == Sb.Moves{n} : Sb.Out} & {Submission.unanswered_spec(n) == True{} : Bool} & {Submission.input_spec(n) == Submission.input_spec(Sb.InAnswered{e, a}) : Bool} & {Submission.entry_spec(n) == Submission.entry_spec(Sb.InAnswered{e, a}) : Maybe<&2, Nat>}>, open)
     case Sb.InDropped{m}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub, n => {Sb.step(Sb.InDropped{m}, Sb.Drop{}) == Sb.Moves{n} : Sb.Out} & {Submission.unanswered_spec(n) == True{} : Bool} & {Submission.input_spec(n) == Submission.input_spec(Sb.InDropped{m}) : Bool} & {Submission.entry_spec(n) == Submission.entry_spec(Sb.InDropped{m}) : Maybe<&2, Nat>}>, open)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub, n => {Sb.step(Sb.InDropped{m}, Sb.Drop{}) == Sb.Moves{n} : Sb.Out} & {Submission.unanswered_spec(n) == True{} : Bool} & {Submission.input_spec(n) == Submission.input_spec(Sb.InDropped{m}) : Bool} & {Submission.entry_spec(n) == Submission.entry_spec(Sb.InDropped{m}) : Maybe<&2, Nat>}>, open)
     case Sb.WrQueued{}:
       (Sb.WrDropped{}, ({==}, ({==}, ({==}, {==}))))
     case Sb.WrPlaced{e}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub, n => {Sb.step(Sb.WrPlaced{e}, Sb.Drop{}) == Sb.Moves{n} : Sb.Out} & {Submission.unanswered_spec(n) == True{} : Bool} & {Submission.input_spec(n) == Submission.input_spec(Sb.WrPlaced{e}) : Bool} & {Submission.entry_spec(n) == Submission.entry_spec(Sb.WrPlaced{e}) : Maybe<&2, Nat>}>, open)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub, n => {Sb.step(Sb.WrPlaced{e}, Sb.Drop{}) == Sb.Moves{n} : Sb.Out} & {Submission.unanswered_spec(n) == True{} : Bool} & {Submission.input_spec(n) == Submission.input_spec(Sb.WrPlaced{e}) : Bool} & {Submission.entry_spec(n) == Submission.entry_spec(Sb.WrPlaced{e}) : Maybe<&2, Nat>}>, open)
     case Sb.WrDropped{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, Sb.Sub, n => {Sb.step(Sb.WrDropped{}, Sb.Drop{}) == Sb.Moves{n} : Sb.Out} & {Submission.unanswered_spec(n) == True{} : Bool} & {Submission.input_spec(n) == Submission.input_spec(Sb.WrDropped{}) : Bool} & {Submission.entry_spec(n) == Submission.entry_spec(Sb.WrDropped{}) : Maybe<&2, Nat>}>, open)
+      LLogicLogic.absurd_true(Sigma<&1, &1, Sb.Sub, n => {Sb.step(Sb.WrDropped{}, Sb.Drop{}) == Sb.Moves{n} : Sb.Out} & {Submission.unanswered_spec(n) == True{} : Bool} & {Submission.input_spec(n) == Submission.input_spec(Sb.WrDropped{}) : Bool} & {Submission.entry_spec(n) == Submission.entry_spec(Sb.WrDropped{}) : Maybe<&2, Nat>}>, open)

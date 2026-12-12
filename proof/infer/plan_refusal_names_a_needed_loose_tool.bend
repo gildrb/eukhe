@@ -17,7 +17,7 @@ def w2.named(p: If.Plan) -> Nat:
 def w2.of_over(m: Maybe<&2, Nat>, +L: List<&2, If.ToolPrio>, +i: Nat, o: {If.plan.of(m, L) == If.Over{i} : If.Plan}) -> {m == Some{i} : Maybe<&2, Nat>}:
   match m:
     case None{}:
-      LLogicLogic.pq.absurdF({None{} == Some{i} : Maybe<&2, Nat>}, Equal.cong(If.Plan, Bool, LA.w2.over, If.Fits{If.ids(L)}, If.Over{i}, o))
+      LLogicLogic.absurd({None{} == Some{i} : Maybe<&2, Nat>}, Equal.cong(If.Plan, Bool, LA.w2.over, If.Fits{If.ids(L)}, If.Over{i}, o))
     case Some{j}:
       %Equal.cong(If.Plan, Nat, w2.named, If.Over{j}, If.Over{i}, o) : {Some{j} == Some{_} : Maybe<&2, Nat>}
       {==}

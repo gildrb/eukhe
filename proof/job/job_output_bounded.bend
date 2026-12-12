@@ -14,7 +14,7 @@ def pj.bound(k: Nat, c: Nat, +n: Nat, h: {Nat.is_le(k, c) == True{} : Bool}) -> 
     case 0n 1n+cp:
       LNat.pj.min_le_r(n, 1n+cp)
     case 1n+kp 0n:
-      LLogicLogic.pj.absurdF({Nat.is_le(Nat.add(1n+kp, Nat.min(n, Nat.sub(0n, 1n+kp))), 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(Nat.add(1n+kp, Nat.min(n, Nat.sub(0n, 1n+kp))), 0n) == True{} : Bool}, h)
     case 1n+kp 1n+cp:
       pj.bound(kp, cp, n, h)
 

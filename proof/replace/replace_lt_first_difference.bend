@@ -16,9 +16,9 @@ def rlf.put(c: Cmp, -t: Bool, h: {Cmp.is_lt(c) == True{} : Bool}) -> {Rp.lex.put
     case LT{}:
       {==}
     case EQ{}:
-      LLogicLogic.supervisor.ps.absurdF({Rp.lex.put(EQ{}, t) == True{} : Bool}, h)
+      LLogicLogic.absurd({Rp.lex.put(EQ{}, t) == True{} : Bool}, h)
     case GT{}:
-      LLogicLogic.supervisor.ps.absurdF({Rp.lex.put(GT{}, t) == True{} : Bool}, h)
+      LLogicLogic.absurd({Rp.lex.put(GT{}, t) == True{} : Bool}, h)
 
 def rlf.go(p: List<&2, Nat>, x: Nat, y: Nat, -xr: List<&2, Nat>, -yr: List<&2, Nat>, less: {Nat.is_lt(x, y) == True{} : Bool}) -> {Rp.lt(List.append(&2, Nat, p, x <> xr), List.append(&2, Nat, p, y <> yr)) == True{} : Bool}:
   match p:

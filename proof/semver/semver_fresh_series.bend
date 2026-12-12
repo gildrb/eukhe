@@ -10,7 +10,7 @@ import ./base.bend as LA
 def semver.ps.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      LLogicLogic.semver.ps.absurdF({True{} == False{} : Bool}, h)
+      LLogicLogic.absurd({True{} == False{} : Bool}, h)
     case False{}:
       {==}
 

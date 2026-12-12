@@ -107,9 +107,9 @@ def ci_ex_id(+s: String, +s1: String, d: Wr.Dec<String>, ed: {Wr.get_str(s1) == 
         case SNil{}:
           (FCi.QId{n}, ci_sub(0n, s, s1, Wr.put_str(n, ""), Wire.wire_str_exact(s1, n, "", ed), es))
         case SCon{x, y}:
-          LLogicLogic.pt.absurd(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
 
 def ci_ex_is(+s: String, +s1: String, d: Wr.Dec<String>, ed: {Wr.get_str(s1) == d : Wr.Dec<String>}, es: {s == Wr.put_nat(1n, s1) : String}, ok: {LawsBase.wire_opens_err(FCi.ffi.got(FCi.get_is(d))) == False{} : Bool}) -> Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>:
   match d:
@@ -118,9 +118,9 @@ def ci_ex_is(+s: String, +s1: String, d: Wr.Dec<String>, ed: {Wr.get_str(s1) == 
         case SNil{}:
           (FCi.QIs{n}, ci_sub(1n, s, s1, Wr.put_str(n, ""), Wire.wire_str_exact(s1, n, "", ed), es))
         case SCon{x, y}:
-          LLogicLogic.pt.absurd(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
 
 # a reply that is no error comes from a spelled request
 def ci_ex_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FCi.ffi.got(FCi.get_req.start(d))) == False{} : Bool}) -> Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>:
@@ -132,9 +132,9 @@ def ci_ex_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
         case 1n:
           ci_ex_is(s, s1, Wr.get_str(s1), {==}, Wire.wire_nat_exact(s, 1n, s1, ed), ok)
         case 2n+u:
-          LLogicLogic.pt.absurd(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
+          LLogicLogic.absurd_true(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
+      LLogicLogic.absurd_true(Sigma<&1, &1, FCi.Req, q => {s == CodemodeId.spell_req(q, "") : String}>, ok)
 
 # The identifier, char by char (R1)
 # ---------------------------------
@@ -142,7 +142,7 @@ def ci_ex_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def ci_keep_false(b: Bool, -c: Char, e: {b == False{} : Bool}) -> {Ci.keep(b, c) == '_' : Char}:
   match b:
     case True{}:
-      LLogicLogic.pt.absurd({c == '_' : Char}, e)
+      LLogicLogic.absurd_true({c == '_' : Char}, e)
     case False{}:
       {==}
 
@@ -285,14 +285,14 @@ def ci_mu_id(+s: String, +s1: String, d: Wr.Dec<String>, +ed: {Wr.get_str(s1) ==
     case Wr.Got{+n, +r}:
       (FCi.QId{n}, (r, ci_mu_pair(s, FCi.QId{n}, r, ci_sub(0n, s, s1, Wr.put_str(n, r), Wire.wire_str_exact(s1, n, r, ed), es), Wire.wire_str_decoded_fits(s1, n, r, ed))))
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(ci_mu_goal(s), other)
+      LLogicLogic.absurd_true(ci_mu_goal(s), other)
 
 def ci_mu_is(+s: String, +s1: String, d: Wr.Dec<String>, +ed: {Wr.get_str(s1) == d : Wr.Dec<String>}, es: {s == Wr.put_nat(1n, s1) : String}, other: {String.eq(FCi.ffi.got(FCi.get_is(d)), Wr.err("codemode_id: malformed request")) == False{} : Bool}) -> ci_mu_goal(s):
   match d:
     case Wr.Got{+n, +r}:
       (FCi.QIs{n}, (r, ci_mu_pair(s, FCi.QIs{n}, r, ci_sub(1n, s, s1, Wr.put_str(n, r), Wire.wire_str_exact(s1, n, r, ed), es), Wire.wire_str_decoded_fits(s1, n, r, ed))))
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(ci_mu_goal(s), other)
+      LLogicLogic.absurd_true(ci_mu_goal(s), other)
 
 # an answer that is not the malformed error comes from a spelled request that fits
 def ci_mu_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, other: {String.eq(FCi.ffi.got(FCi.get_req.start(d)), Wr.err("codemode_id: malformed request")) == False{} : Bool}) -> ci_mu_goal(s):
@@ -304,6 +304,6 @@ def ci_mu_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
         case 1n:
           ci_mu_is(s, s1, Wr.get_str(s1), {==}, Wire.wire_nat_exact(s, 1n, s1, ed), other)
         case 2n+u:
-          LLogicLogic.pt.absurd(ci_mu_goal(s), other)
+          LLogicLogic.absurd_true(ci_mu_goal(s), other)
     case Wr.Bad{}:
-      LLogicLogic.pt.absurd(ci_mu_goal(s), other)
+      LLogicLogic.absurd_true(ci_mu_goal(s), other)

@@ -547,7 +547,7 @@ def fe.cap_conf(+caller: Maybe<&2, Nat>, +mm: Nat, +needs: Bool, +win: Fx.Win, h
 def fe.absent(m: Maybe<&2, Nat>, e: {Facts.cap_present(m) == False{} : Bool}) -> {m == None{} : Maybe<&2, Nat>}:
   match m:
     case Some{x}:
-      LLogicLogic.pf.absurd_tf({Some{x} == None{} : Maybe<&2, Nat>}, e)
+      LLogicLogic.absurd_true({Some{x} == None{} : Maybe<&2, Nat>}, e)
     case None{}:
       {==}
 
@@ -555,11 +555,11 @@ def fe.absent(m: Maybe<&2, Nat>, e: {Facts.cap_present(m) == False{} : Bool}) ->
 def fe.cap_out(+caller: Maybe<&2, Nat>, +mm: Nat, +needs: Bool, +win: Fx.Win, e: {Facts.cap_left_out(caller, needs) == True{} : Bool}) -> {Fx.cap(caller, mm, needs, win) == None{} : Maybe<&2, Nat>}:
   match caller needs:
     case Some{+x} True{}:
-      LLogicLogic.pq.absurdF({Fx.cap(Some{x}, mm, True{}, win) == None{} : Maybe<&2, Nat>}, e)
+      LLogicLogic.absurd({Fx.cap(Some{x}, mm, True{}, win) == None{} : Maybe<&2, Nat>}, e)
     case Some{+x} False{}:
-      LLogicLogic.pq.absurdF({Fx.cap(Some{x}, mm, False{}, win) == None{} : Maybe<&2, Nat>}, e)
+      LLogicLogic.absurd({Fx.cap(Some{x}, mm, False{}, win) == None{} : Maybe<&2, Nat>}, e)
     case None{} True{}:
-      LLogicLogic.pq.absurdF({Fx.cap(None{}, mm, True{}, win) == None{} : Maybe<&2, Nat>}, e)
+      LLogicLogic.absurd({Fx.cap(None{}, mm, True{}, win) == None{} : Maybe<&2, Nat>}, e)
     case None{} False{}:
       fe.absent(Fx.cap(None{}, mm, False{}, win), Facts.facts_cap_omits_only_the_default(None{}, mm, win))
 

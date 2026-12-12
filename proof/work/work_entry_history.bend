@@ -385,7 +385,7 @@ def wh.nlt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LLogicLogic.pt.absurd({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd_true({Nat.is_le(1n+q, 0n) == True{} : Bool}, h)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -461,7 +461,7 @@ def wh.mx1_new(m: Maybe<&2, Nat>, +i: Nat, h: {Pr.newer(m, i) == True{} : Bool})
 def wh.mx1_old(m: Maybe<&2, Nat>, +i: Nat, h: {Pr.newer(m, i) == False{} : Bool}) -> {wh.mx1(m, i) == m : Maybe<&2, Nat>}:
   match m:
     case None{}:
-      LLogicLogic.pt.absurd({wh.mx1(None{}, i) == None{} : Maybe<&2, Nat>}, h)
+      LLogicLogic.absurd_true({wh.mx1(None{}, i) == None{} : Maybe<&2, Nat>}, h)
     case Some{+y}:
       %Equal.sym(Bool, Nat.is_lt(y, i), False{}, h) : {wh.mx1.pick(_, i, y) == Some{y} : Maybe<&2, Nat>}
       {==}

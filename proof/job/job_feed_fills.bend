@@ -13,7 +13,7 @@ def pj.min_of_ge(m: Nat, n: Nat, h: {Nat.is_le(n, m) == True{} : Bool}) -> {n ==
     case 0n 0n:
       {==}
     case 0n 1n+np:
-      LLogicLogic.pj.absurdF({1n+np == Nat.min(0n, 1n+np) : Nat}, h)
+      LLogicLogic.absurd({1n+np == Nat.min(0n, 1n+np) : Nat}, h)
     case 1n+mp 0n:
       {==}
     case 1n+mp 1n+np:
@@ -23,11 +23,11 @@ def pj.min_of_ge(m: Nat, n: Nat, h: {Nat.is_le(n, m) == True{} : Bool}) -> {n ==
 def pj.lt_le(t: Nat, n: Nat, h: {Nat.is_lt(t, n) == True{} : Bool}) -> {Nat.is_le(t, n) == True{} : Bool}:
   match t n:
     case 0n 0n:
-      LLogicLogic.pj.absurdF({Nat.is_le(0n, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(0n, 0n) == True{} : Bool}, h)
     case 0n 1n+np:
       {==}
     case 1n+tp 0n:
-      LLogicLogic.pj.absurdF({Nat.is_le(1n+tp, 0n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_le(1n+tp, 0n) == True{} : Bool}, h)
     case 1n+tp 1n+np:
       pj.lt_le(tp, np, h)
 

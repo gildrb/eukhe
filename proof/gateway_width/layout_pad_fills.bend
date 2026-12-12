@@ -22,7 +22,7 @@ def lpf.lt_succ(i: Nat, k: Nat, h: {Nat.is_lt(i, k) == True{} : Bool}) -> {Nat.i
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LLogicLogic.wn_absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
+      LLogicLogic.absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       lpf.lt_succ(p, q, h)
 
