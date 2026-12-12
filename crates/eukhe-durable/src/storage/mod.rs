@@ -2,6 +2,8 @@
 //! in-memory reference store and JSONL files.
 
 mod common;
+#[cfg(test)]
+pub(crate) mod intercept;
 pub mod jsonl;
 mod memory;
 mod scan;
