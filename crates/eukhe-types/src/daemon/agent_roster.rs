@@ -54,51 +54,16 @@ enum Activity {
     Other,
 }
 
-/// The `runtimeKind` of a wire summary; any other kind is top-level. Open
-/// on the wire: an unknown kind stays in [`RuntimeKind::Other`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RuntimeKind {
-    /// A child agent session.
-    Subagent,
-    /// Any other kind (top-level sessions and unknown wire words), kept
-    /// as written.
-    Other(String),
+crate::pi_ai::open_string_enum! {
+    /// The wire summary's runtime kind. Only subagents are children.
+    pub enum RuntimeKind {
+        Subagent => "subagent",
+    }
 }
 
 impl RuntimeKind {
     /// The top-level kind (no `runtimeKind` on the wire).
     pub const TOP_LEVEL: Self = Self::Other(String::new());
-
-    /// The wire word.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Subagent => "subagent",
-            Self::Other(kind) => kind,
-        }
-    }
-
-    /// The kind named by a wire word; unknown words land in
-    /// [`Self::Other`](enum@Self::Other).
-    #[must_use]
-    pub fn parse(kind: &str) -> Self {
-        match kind {
-            "subagent" => Self::Subagent,
-            other => Self::Other(other.to_owned()),
-        }
-    }
-}
-
-impl Serialize for RuntimeKind {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for RuntimeKind {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::parse(&String::deserialize(deserializer)?))
-    }
 }
 
 impl Activity {

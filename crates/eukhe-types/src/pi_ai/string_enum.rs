@@ -58,7 +58,7 @@ macro_rules! open_string_enum {
     (
         $(#[$meta:meta])*
         $vis:vis enum $name:ident {
-            $($(#[$variant_meta:meta])* $variant:ident => $value:literal,)+
+            $($(#[$variant_meta:meta])* $variant:ident => $value:tt,)+
         }
     ) => {
         $(#[$meta])*

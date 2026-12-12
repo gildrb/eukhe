@@ -127,42 +127,13 @@ crate::pi_ai::open_string_enum! {
     }
 }
 
-/// The severity word of a structured-log line (`level`). Open on the
-/// wire: an unknown word stays in [`LogLevel::Other`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LogLevel {
-    Warn,
-    Error,
-    Info,
-    Debug,
-    /// Any other wire word, kept as written.
-    Other(String),
-}
-
-impl LogLevel {
-    /// The wire word.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Warn => "warn",
-            Self::Error => "error",
-            Self::Info => "info",
-            Self::Debug => "debug",
-            Self::Other(word) => word,
-        }
-    }
-
-    /// The level named by a wire word; unknown words land in
-    /// [`Self::Other`](enum@Self::Other).
-    #[must_use]
-    pub fn parse(word: &str) -> Self {
-        match word {
-            "warn" => Self::Warn,
-            "error" => Self::Error,
-            "info" => Self::Info,
-            "debug" => Self::Debug,
-            other => Self::Other(other.to_owned()),
-        }
+crate::pi_ai::open_string_enum! {
+    /// The severity word of a structured-log line (`level`).
+    pub enum LogLevel {
+        Warn => "warn",
+        Error => "error",
+        Info => "info",
+        Debug => "debug",
     }
 }
 
