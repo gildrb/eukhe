@@ -57,8 +57,9 @@ pub use summarizer::{configured_memory_model, SettingsSummarizer};
 
 /// Target size of one summary line, in UTF-8 bytes.
 pub const NODE: usize = 512;
-/// The view's ceiling, in UTF-8 bytes of line text: once the view passes
-/// it, one batch merges it down to [`VIEW_FLOOR`] (§3.2).
+/// Hard ceiling on the rendered history in UTF-8 bytes, including labels
+/// and frame. The planner also uses it to trigger a batch down to
+/// [`VIEW_FLOOR`] by line text (§3.2).
 pub const VIEW_CEILING: usize = 128_000;
 /// The size a batch merges the view down to.
 pub const VIEW_FLOOR: usize = 64_000;
@@ -91,8 +92,8 @@ pub const CALL_DEADLINE: Duration = Duration::from_secs(600);
 /// once; an idle chat makes no call for a failed node (§4).
 pub const RETRY: Duration = Duration::from_secs(10);
 /// How long a turn waits for the view to settle by default
-/// (`memory.settleTimeoutMs`): then it takes the view as it is, each line
-/// not built yet shown as its input cut to [`NODE`] bytes (H2.3).
+/// (`memory.settleTimeoutMs`): then it takes a bounded view with excerpts
+/// for lines not built yet (H2.3).
 pub const SETTLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a closing session waits for the compactor calls already
 /// running: their lines are kept, where stopping them would leave the
@@ -225,11 +226,7 @@ pub fn labeled(kind: Kind, text: &str) -> String {
 /// The longest start of `text` within [`NODE`] bytes, never inside a
 /// UTF-8 character.
 pub(crate) fn cut(text: &str) -> &str {
-    let mut end = NODE.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    &text[..text.floor_char_boundary(NODE)]
 }
 
 /// Cap a text at [`CAP`] characters in all (§1), keeping its head and tail

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use eukhe_bend::rules::optchat::{self, Demand, LastBatch, Node, Planner, Sizes};
 
 use super::store::{Loaded, MergeRecord, MessageMeta, NodeRecord};
-use super::view::{flatten, line_text, render_parts, tiled_end, NodeTexts, Part, View};
+use super::view::{render_parts, tiled_end, NodeTexts, Part, View};
 use super::{labeled, Kind};
 use super::{COMPACTION_CEILING, COMPACTION_FLOOR, JOBS, PLACEHOLDER, VIEW_CEILING, VIEW_FLOOR};
 
@@ -85,17 +85,6 @@ impl Step {
             Step::Merge { left, right } => Ok(format!("{left}\n{right}")),
         }
     }
-}
-
-/// What `zoom(id, n)` resolves to before any disk read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Zoom {
-    /// `n = 1`: the whole message `id`.
-    Message(u64),
-    /// The two lines under `id+n`, rendered.
-    Lines(String),
-    /// The arguments name no line.
-    NoLine,
 }
 
 /// One batch of the view's sawtooth (§3.2): at message `total - 1`,
@@ -173,11 +162,11 @@ impl Chat {
             }
             nodes.0.insert(part, Arc::from(text));
         }
-        let logged: Vec<Part> = loaded
+        let mut logged = loaded
             .merges
             .iter()
             .flat_map(|record| record.merge.iter().map(|&(l, i)| Part { l, i }))
-            .collect();
+            .peekable();
         let last = loaded.merges.last();
         let last_batch = match last {
             Some(record) if record.open && record.t < Some(total) => LastBatch::Missed,
@@ -186,7 +175,7 @@ impl Chat {
         };
         let mut unlogged = Vec::new();
         let mut imported = Vec::new();
-        if logged.is_empty() {
+        if logged.peek().is_none() {
             if let Some(parts) = saved {
                 if tiled_end(&parts, total).is_some() {
                     imported = merges_building(&parts);
@@ -198,7 +187,7 @@ impl Chat {
                 }
             }
         }
-        let (view, skipped) = View::fold(total, logged.into_iter().chain(imported), &nodes);
+        let (view, skipped) = View::fold(total, logged.chain(imported), &nodes);
         for part in skipped {
             problems.push(format!(
                 "skipped the merge into {}+{}: its halves are not in the view",
@@ -335,14 +324,7 @@ impl Chat {
         if part.l == 0 {
             return (part.i < self.total()).then_some(Step::Compress { message: part.i });
         }
-        let left = Part {
-            l: part.l - 1,
-            i: part.i * 2,
-        };
-        let right = Part {
-            l: part.l - 1,
-            i: part.i * 2 + 1,
-        };
+        let [left, right] = part.children();
         Some(Step::Merge {
             left: Arc::clone(self.nodes.0.get(&left)?),
             right: Arc::clone(self.nodes.0.get(&right)?),
@@ -354,40 +336,16 @@ impl Chat {
     /// task), or up to a merge's last message, stopping at the first
     /// unbuilt line.
     pub(crate) fn context(&mut self, part: Part) -> String {
-        render_parts(&parts(self.planner.context(part.into())), &self.nodes)
+        render_parts(
+            &parts(self.planner.context(part.into())),
+            &self.nodes,
+            COMPACTION_CEILING,
+        )
     }
 
     /// The agent's view.
     pub(crate) fn render(&self) -> String {
         self.view.render(&self.nodes)
-    }
-
-    /// Resolve `zoom(id, n)`.
-    pub(crate) fn zoom(&self, id: u64, count: u64) -> Zoom {
-        let valid = count.is_power_of_two()
-            && id.is_multiple_of(count)
-            && id.checked_add(count).is_some_and(|end| end <= self.total());
-        if !valid {
-            return Zoom::NoLine;
-        }
-        if count == 1 {
-            return Zoom::Message(id);
-        }
-        let l = count.trailing_zeros() - 1;
-        let i = id / count * 2;
-        let lines = [Part { l, i }, Part { l, i: i + 1 }]
-            .iter()
-            .map(|part| {
-                format!(
-                    "{}+{}|{}",
-                    part.start(),
-                    part.count(),
-                    flatten(line_text(*part, &self.nodes))
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        Zoom::Lines(lines)
     }
 }
 

@@ -35,13 +35,9 @@ pub(crate) fn level(
                 .collect(),
         });
     };
-    // The rule `zoom(id, n)` resolves lines by.
-    let valid = count.is_power_of_two()
-        && id.is_multiple_of(count)
-        && id.checked_add(count).is_some_and(|end| end <= chat.total());
-    if !valid {
+    let Some(part) = Part::at(id, count, chat.total()) else {
         return Ok(MemoryTreeLevel::NoLine);
-    }
+    };
     if count == 1 {
         let meta = chat
             .message(id)
@@ -56,13 +52,8 @@ pub(crate) fn level(
             },
         });
     }
-    let l = count.trailing_zeros() - 1;
-    let i = id / count * 2;
     Ok(MemoryTreeLevel::Lines {
-        nodes: [Part { l, i }, Part { l, i: i + 1 }]
-            .into_iter()
-            .map(|part| tree_node(chat, part))
-            .collect(),
+        nodes: part.children().map(|child| tree_node(chat, child)).into(),
     })
 }
 

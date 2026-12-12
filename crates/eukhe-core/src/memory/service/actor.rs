@@ -15,13 +15,13 @@ use tokio::sync::oneshot;
 use super::owner::Command;
 use super::prefix_gate::{prefix_key, PrefixGate};
 use super::{ImportItem, MemoryStatus, Outcome, RenderedView, Reply, Request, Summarizer, Zoomed};
-use crate::memory::chat::{Batch, Budgets, Chat, Nodes, Step, Zoom};
+use crate::memory::chat::{Batch, Budgets, Chat, Step};
 use crate::memory::compactor::{build_line, NodeRequest, ResponseStarted};
 use crate::memory::prompts::{compress_task, merge_task};
 use crate::memory::saved;
 use crate::memory::store::{note_scope, LoadMode, MessageRecord, NodeRecord, ScopeMark, Store};
-use crate::memory::view::{render_parts, NodeTexts, Part};
-use crate::memory::{cut, labeled, AppendKey, Kind, FAILURES, NODE, RETRY};
+use crate::memory::view::{render_with, write_line, Part};
+use crate::memory::{cut, labeled, AppendKey, Kind, FAILURES, NODE, RETRY, VIEW_CEILING};
 
 /// How many recent messages a re-sent append checks for its own copy.
 const DEDUPE_WINDOW: usize = 64;
@@ -123,21 +123,6 @@ enum Lost {
     Disk,
 }
 
-/// The built nodes, with the input cut to [`NODE`] bytes standing in for
-/// each view line not built yet: the view a turn takes at its deadline.
-struct WithInputs<'a> {
-    nodes: &'a Nodes,
-    inputs: HashMap<Part, String>,
-}
-
-impl NodeTexts for WithInputs<'_> {
-    fn node_text(&self, part: Part) -> Option<&str> {
-        self.nodes
-            .node_text(part)
-            .or_else(|| self.inputs.get(&part).map(String::as_str))
-    }
-}
-
 enum Prepared {
     Free(String),
     Model(NodeRequest),
@@ -151,7 +136,7 @@ impl Actor {
         commands: mpsc::Sender<Command>,
     ) -> anyhow::Result<Actor> {
         let (mut store, mut loaded) = Store::open(dir, LoadMode::Repair)?;
-        let mut problems = loaded.problems.clone();
+        let mut problems = std::mem::take(&mut loaded.problems);
         let scopes = std::mem::take(&mut loaded.scopes);
         let saved_view = readable(saved::load_view(dir), saved::VIEW_FILE, &mut problems)?;
         let (chat, unlogged) = Chat::from_loaded(
@@ -292,27 +277,24 @@ impl Actor {
                 text,
                 date,
                 dedupe,
-                key: Some(key),
+                key,
                 images,
-            } => match self.scopes.get(&key.scope) {
-                Some(mark) if key.seq <= mark.seq => Ok(Reply::AlreadyAppended { id: mark.id }),
-                Some(_) | None => self
-                    .append(kind, text, &images, date, dedupe, Some(key))
+            } => match key.as_ref().and_then(|key| {
+                self.scopes
+                    .get(&key.scope)
+                    .filter(|mark| key.seq <= mark.seq)
+            }) {
+                Some(mark) => Ok(Reply::AlreadyAppended { id: mark.id }),
+                None => self
+                    .append(kind, text, &images, date, dedupe, key)
                     .map(|id| Reply::Appended { id }),
             },
-            Request::Append {
-                kind,
-                text,
-                date,
-                dedupe,
-                key: None,
-                images,
-            } => self
-                .append(kind, text, &images, date, dedupe, None)
-                .map(|id| Reply::Appended { id }),
             Request::Import { items } => self.import(items),
             Request::Render => {
-                let view = self.rendered();
+                let view = RenderedView {
+                    messages: self.chat.total(),
+                    text: self.chat.render(),
+                };
                 self.publish(&MemoryUpdate::Retrieved {
                     messages: view.messages,
                     view_bytes: self.chat.view().size() as u64,
@@ -405,7 +387,7 @@ impl Actor {
         let record = MessageRecord {
             i,
             kind,
-            size: labeled(kind, &text).len(),
+            size: kind.as_str().len() + 2 + text.len(),
             text,
             date,
             key,
@@ -467,27 +449,42 @@ impl Actor {
 
     /// `zoom(id, n)`; a message zoomed whole comes with its images (§5).
     fn zoom(&self, id: u64, count: u64) -> anyhow::Result<Zoomed> {
-        Ok(match self.chat.zoom(id, count) {
-            Zoom::Message(id) => {
-                let meta = self
-                    .chat
-                    .message(id)
-                    .ok_or_else(|| anyhow::anyhow!("message {id} is not indexed"))?;
-                let record = self.store.read_message(meta)?;
-                Zoomed {
-                    text: format!("{id}+0|{}", labeled(record.kind, &record.text)),
+        let mut text = String::new();
+        match Part::at(id, count, self.chat.total()) {
+            None => text = format!("No line {id}+{count}."),
+            Some(Part { l: 0, .. }) => {
+                let record = self.message(id)?;
+                return Ok(Zoomed {
+                    text: format!("{id}+0|{}: {}", record.kind, record.text),
                     images: saved::load_images(&self.dir, id)?,
-                }
+                });
             }
-            Zoom::Lines(text) => Zoomed {
-                text,
-                images: Vec::new(),
-            },
-            Zoom::NoLine => Zoomed {
-                text: format!("No line {id}+{count}."),
-                images: Vec::new(),
-            },
+            Some(part) => {
+                for child in part.children() {
+                    write_line(&mut text, child, self.chat.nodes(), NODE, &|id| {
+                        self.excerpt(id)
+                    })?;
+                }
+                text.pop();
+            }
+        }
+        Ok(Zoomed {
+            text,
+            images: Vec::new(),
         })
+    }
+
+    fn message(&self, id: u64) -> anyhow::Result<MessageRecord> {
+        let meta = self
+            .chat
+            .message(id)
+            .ok_or_else(|| anyhow::anyhow!("message {id} is not indexed"))?;
+        Ok(self.store.read_message(meta)?)
+    }
+
+    fn excerpt(&self, id: u64) -> anyhow::Result<String> {
+        let record = self.message(id)?;
+        Ok(labeled(record.kind, cut(&record.text)))
     }
 
     fn status(&mut self) -> MemoryStatus {
@@ -630,7 +627,13 @@ impl Actor {
     }
 
     fn prepare(&mut self, part: Part) -> anyhow::Result<Prepared> {
-        let (step, input) = self.source(part)?;
+        let step = self.chat.step(part).ok_or_else(|| {
+            anyhow::anyhow!("node {}+{} has no sources", part.start(), part.count())
+        })?;
+        let input = step.input(|id| {
+            let record = self.message(id)?;
+            Ok((record.kind, record.text))
+        })?;
         if input.len() <= NODE {
             return Ok(Prepared::Free(input));
         }
@@ -652,23 +655,6 @@ impl Actor {
             task,
             input,
         }))
-    }
-
-    /// How node `part` is built, and its input (§2): a message is read
-    /// from the log.
-    fn source(&self, part: Part) -> anyhow::Result<(Step, String)> {
-        let step = self.chat.step(part).ok_or_else(|| {
-            anyhow::anyhow!("node {}+{} has no sources", part.start(), part.count())
-        })?;
-        let input = step.input(|id| {
-            let meta = self
-                .chat
-                .message(id)
-                .ok_or_else(|| anyhow::anyhow!("message {id} is not indexed"))?;
-            let record = self.store.read_message(meta)?;
-            Ok((record.kind, record.text))
-        })?;
-        Ok((step, input))
     }
 
     fn save_node(&mut self, part: Part, text: &str) -> anyhow::Result<()> {
@@ -790,19 +776,11 @@ impl Actor {
         self.calls = Calls::Start;
         self.due = self.due.max(end);
         if self.chat.settled(end) {
-            // The requester may have stopped waiting.
-            let _ = reply.send(Outcome::Ok(Reply::Rendered {
-                view: self.history(end),
-            }));
+            let _ = reply.send(self.history(end));
             return;
         }
-        // A deadline past any clock waits as long as the clock can count.
-        let now = Instant::now();
-        let deadline = now
-            .checked_add(within)
-            .unwrap_or_else(|| now + Duration::from_secs(u64::from(u32::MAX)));
         self.view_waiters
-            .insert((deadline, self.next_waiter), Waiter { end, reply });
+            .insert((deadline(within), self.next_waiter), Waiter { end, reply });
         self.next_waiter += 1;
         self.hold_for_turn();
         self.retry_failed();
@@ -842,11 +820,7 @@ impl Actor {
     /// now on, and the close is answered once the running calls end.
     fn close(&mut self, reply: oneshot::Sender<Outcome>, within: Duration) {
         self.calls = Calls::Closing;
-        let now = Instant::now();
-        let deadline = now
-            .checked_add(within)
-            .unwrap_or_else(|| now + Duration::from_secs(u64::from(u32::MAX)));
-        self.closers.push((deadline, reply));
+        self.closers.push((deadline(within), reply));
         self.answer_closers();
     }
 
@@ -883,10 +857,7 @@ impl Actor {
             .collect();
         for key in &settled {
             if let Some(waiter) = self.view_waiters.remove(key) {
-                // A waiter that went away just now loses only its own view.
-                let _ = waiter.reply.send(Outcome::Ok(Reply::Rendered {
-                    view: self.history(waiter.end),
-                }));
+                let _ = waiter.reply.send(self.history(waiter.end));
             }
         }
         !settled.is_empty()
@@ -901,46 +872,30 @@ impl Actor {
             return;
         }
         for waiter in expired.into_values() {
-            let _ = waiter.reply.send(self.deadline_view(waiter.end));
+            let _ = waiter.reply.send(self.history(waiter.end));
         }
         self.pump();
     }
 
-    fn rendered(&self) -> RenderedView {
-        RenderedView {
-            messages: self.chat.total(),
-            text: self.chat.render(),
-        }
-    }
-
-    /// The lines a request showing the history before message `end` keeps
-    /// (`laws/thread.bend`), framed as the view is, over `end` messages; no
-    /// lines, no frame.
-    fn history(&self, end: u64) -> RenderedView {
-        kept_view(self.chat.view().kept(end), end, self.chat.nodes())
-    }
-
-    /// The lines before `end` as they are, each line not built yet shown
-    /// as its input cut to [`NODE`] bytes: what a turn takes when its
-    /// deadline passes (H2.3). Only a failed read of the log is an error.
-    fn deadline_view(&self, end: u64) -> Outcome {
-        let nodes = self.chat.nodes();
-        let kept = self.chat.view().kept(end);
-        let mut inputs = HashMap::new();
-        for &part in kept {
-            if nodes.node_text(part).is_some() {
-                continue;
-            }
-            match self.source(part) {
-                Ok((_, mut input)) => {
-                    input.truncate(cut(&input).len());
-                    inputs.insert(part, input);
-                }
+    /// Settled and deadline replies share one projection. The log is read
+    /// only for selected cues that have no built summary (H2.3).
+    fn history(&self, end: u64) -> Outcome {
+        let text = if end == 0 {
+            String::new()
+        } else {
+            let parts = self.chat.view().kept(end);
+            match render_with(parts, self.chat.nodes(), VIEW_CEILING, |id| {
+                self.excerpt(id)
+            }) {
+                Ok(text) => text,
                 Err(error) => return Outcome::Error(format!("{error:#}")),
             }
-        }
+        };
         Outcome::Ok(Reply::Rendered {
-            view: kept_view(kept, end, &WithInputs { nodes, inputs }),
+            view: RenderedView {
+                messages: end,
+                text,
+            },
         })
     }
 
@@ -988,19 +943,11 @@ impl Drop for Actor {
     }
 }
 
-/// `kept` lines over `end` messages, rendered: empty (no lines, no frame,
-/// no messages) when there are none.
-fn kept_view(kept: &[Part], end: u64, tree: &impl NodeTexts) -> RenderedView {
-    if kept.is_empty() {
-        return RenderedView {
-            messages: 0,
-            text: String::new(),
-        };
-    }
-    RenderedView {
-        messages: end,
-        text: render_parts(kept, tree),
-    }
+/// A deadline past any clock waits as long as the clock can count.
+fn deadline(within: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(within)
+        .unwrap_or_else(|| now + Duration::from_secs(u64::from(u32::MAX)))
 }
 
 /// A saved file's content; a damaged one is a load problem (the chat

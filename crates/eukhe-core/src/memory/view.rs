@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use eukhe_bend::rules::optchat::Node;
 
-use super::{BLOCK, PLACEHOLDER};
+use super::{BLOCK, NODE, PLACEHOLDER, VIEW_CEILING};
 
 /// One tree node as a view part: `(l, i)` covers `[i·2^l, (i+1)·2^l)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -19,6 +19,21 @@ pub(crate) struct Part {
 }
 
 impl Part {
+    /// Only complete, aligned tree nodes are zoomable.
+    pub(crate) fn at(id: u64, count: u64, total: u64) -> Option<Self> {
+        (count.is_power_of_two() && id.is_multiple_of(count) && id.checked_add(count)? <= total)
+            .then(|| Self {
+                l: count.trailing_zeros(),
+                i: id / count,
+            })
+    }
+
+    pub(crate) fn children(self) -> [Self; 2] {
+        let l = self.l - 1;
+        let i = self.i * 2;
+        [Self { l, i }, Self { l, i: i + 1 }]
+    }
+
     /// The first message the part covers (`id` of `id+n`).
     pub(crate) fn start(self) -> u64 {
         self.i << self.l
@@ -82,22 +97,17 @@ impl View {
         let mut by_start: BTreeMap<u64, Part> = (0..total).map(|i| (i, Part { l: 0, i })).collect();
         let mut skipped = Vec::new();
         for parent in merges {
-            let children = parent.l.checked_sub(1).map(|l| {
-                (
-                    Part { l, i: parent.i * 2 },
-                    Part {
-                        l,
-                        i: parent.i * 2 + 1,
-                    },
-                )
-            });
-            let Some((left, right)) = children.filter(|(left, right)| {
-                by_start.get(&left.start()) == Some(left)
-                    && by_start.get(&right.start()) == Some(right)
-            }) else {
+            if parent.l == 0 || parent.l >= 64 || parent.i >= total >> parent.l {
                 skipped.push(parent);
                 continue;
-            };
+            }
+            let [left, right] = parent.children();
+            if by_start.get(&left.start()) != Some(&left)
+                || by_start.get(&right.start()) != Some(&right)
+            {
+                skipped.push(parent);
+                continue;
+            }
             by_start.remove(&right.start());
             by_start.insert(left.start(), parent);
         }
@@ -154,6 +164,9 @@ impl View {
     /// `end` keeps: those that start before it, a line that straddles it
     /// whole (the compiled core decides, `laws/thread.bend`).
     pub(crate) fn kept(&self, end: u64) -> &[Part] {
+        if self.parts.last().is_none_or(|part| part.start() < end) {
+            return &self.parts;
+        }
         let starts: Vec<u64> = self.parts.iter().map(|part| part.start()).collect();
         let kept = eukhe_bend::rules::thread::history_lines(end, 0, &starts);
         &self.parts[..kept.min(self.parts.len())]
@@ -161,32 +174,136 @@ impl View {
 
     /// Whether every line [`View::kept`] keeps for `end` is a summary.
     pub(crate) fn settled(&self, end: u64, tree: &impl NodeTexts) -> bool {
-        self.kept(end)
+        self.parts
             .iter()
+            .take_while(|part| part.start() < end)
             .all(|part| tree.node_text(*part).is_some())
     }
 
     /// The agent's rendering ([`render_parts`]).
     pub(crate) fn render(&self, tree: &impl NodeTexts) -> String {
-        render_parts(&self.parts, tree)
+        render_parts(&self.parts, tree, VIEW_CEILING)
     }
 }
 
-/// `<chat>`, one `id+n|text` line per part (newlines shown as spaces),
-/// `</chat>`.
-pub(crate) fn render_parts(parts: &[Part], tree: &impl NodeTexts) -> String {
-    let mut out = String::from("<chat>\n");
-    for part in parts {
-        let _ = writeln!(
-            out,
-            "{}+{}|{}",
-            part.start(),
-            part.count(),
-            flatten(line_text(*part, tree))
-        );
+/// A reader has no log fallback. Turns use [`render_with`] instead.
+pub(crate) fn render_parts(parts: &[Part], tree: &impl NodeTexts, ceiling: usize) -> String {
+    let Ok(text) = render_with(parts, tree, ceiling, |_| {
+        Ok::<_, std::convert::Infallible>(PLACEHOLDER)
+    });
+    text
+}
+
+/// Keep every line that fits, reserving a full node for a missing summary
+/// before any log reads. If the planner is behind, keep the newest half
+/// budget in detail and cover the rest with larger aligned nodes. This
+/// projection never changes the planner or writes a merge to the log.
+pub(crate) fn render_with<S: AsRef<str>, E>(
+    parts: &[Part],
+    tree: &impl NodeTexts,
+    ceiling: usize,
+    fallback: impl Fn(u64) -> Result<S, E>,
+) -> Result<String, E> {
+    // At most two 20-digit u64s, '+', '|' and newline per line. A prefix
+    // of any u64 length tiles with at most 64 powers of two.
+    const HEADER: usize = 43;
+    let mut bytes = "<chat>\n</chat>".len();
+    let mut split = parts.len();
+    for (at, &part) in parts.iter().enumerate().rev() {
+        let digits = part.start().max(1).ilog10() + part.count().ilog10() + 2;
+        bytes += digits as usize + 3 + tree.node_text(part).map_or(NODE, str::len);
+        if bytes <= ceiling / 2 {
+            split = at;
+        }
+        if bytes > ceiling {
+            break;
+        }
+    }
+    let mut out = String::with_capacity(bytes.min(ceiling));
+    out.push_str("<chat>\n");
+    let (mut old, recent) = parts.split_at(if bytes > ceiling { split } else { 0 });
+    if let Some(last) = old.last() {
+        // A parent built after this view was saved must not change its
+        // rendering on replay. Sample only nodes belonging to the view.
+        struct Visible<'a, T>(&'a [Part], &'a T);
+        impl<T: NodeTexts> NodeTexts for Visible<'_, T> {
+            fn node_text(&self, part: Part) -> Option<&str> {
+                let at = self
+                    .0
+                    .binary_search_by_key(&part.start(), |p| p.start())
+                    .ok()?;
+                self.0[at].eq(&part).then(|| self.1.node_text(part))?
+            }
+        }
+        let visible = Visible(old, tree);
+        let end = last.end();
+        let slot = (NODE + HEADER).min(ceiling / 2 / 64);
+        let slots = (ceiling / 2 / slot) as u64;
+        // Full blocks, then at most one smaller block per remaining bit.
+        let mut level = 0;
+        while (end >> level) + u64::from(level) > slots {
+            level += 1;
+        }
+        while let Some(&first) = old.first() {
+            let l = level.max(first.l).min((end - first.start()).ilog2());
+            let part = Part {
+                l,
+                i: first.start() >> l,
+            };
+            write_line(&mut out, part, &visible, slot - HEADER, &fallback)?;
+            old = &old[old.partition_point(|p| p.start() < part.end())..];
+        }
+    }
+    for &part in recent {
+        write_line(&mut out, part, tree, NODE, &fallback)?;
     }
     out.push_str("</chat>");
-    out
+    Ok(out)
+}
+
+/// An unbuilt range shows a cue from each half, not an invented summary.
+/// Follow the left edge to the largest available summary, or one original.
+/// Thus even a completely stalled compactor costs at most two reads per line.
+pub(crate) fn write_line<S: AsRef<str>, E>(
+    out: &mut String,
+    part: Part,
+    tree: &impl NodeTexts,
+    limit: usize,
+    fallback: &impl Fn(u64) -> Result<S, E>,
+) -> Result<(), E> {
+    const GAP: &str = " … ";
+    let _ = write!(out, "{}+{}|", part.start(), part.count());
+    let cue = |out: &mut String, mut node: Part, bytes: usize| {
+        let raw;
+        let text = loop {
+            if let Some(text) = tree.node_text(node) {
+                break text;
+            }
+            if node.l == 0 {
+                raw = fallback(node.i)?;
+                break raw.as_ref();
+            }
+            node = node.children()[0];
+        };
+        let text = &text[..text.floor_char_boundary(bytes)];
+        if text.contains(['\r', '\n']) {
+            out.push_str(&flatten(text));
+        } else {
+            out.push_str(text);
+        }
+        Ok::<_, E>(())
+    };
+    if part.l > 0 && tree.node_text(part).is_none() {
+        let [left, right] = part.children();
+        let half = (limit - GAP.len()) / 2;
+        cue(out, left, half)?;
+        out.push_str(GAP);
+        cue(out, right, half)?;
+    } else {
+        cue(out, part, limit)?;
+    }
+    out.push('\n');
+    Ok(())
 }
 
 /// Whether `parts` tile `[0, end)` for some `end <= total`, oldest first,

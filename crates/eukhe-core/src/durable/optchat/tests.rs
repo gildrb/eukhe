@@ -21,7 +21,7 @@ use eukhe_durable::harness::{Conversation, Harness, RootOptions};
 use eukhe_durable::session::SessionError;
 use eukhe_durable::storage::jsonl::{JsonlStorage, JsonlStorageOptions};
 use eukhe_durable::storage::MemoryStorage;
-use eukhe_durable::types::{Storage, ROOT_CONVERSATION_ID};
+use eukhe_durable::types::{EntryDraft, EntryId, EntryRecord, Storage, ROOT_CONVERSATION_ID};
 use eukhe_types::input_origin::{AutonomousNudge, ChildExit, GoalContextKind, InputOrigin, Report};
 use eukhe_types::pi_ai::{
     AssistantContentBlock, CacheBreakpoint, ImageContent, Message, StopReason, SystemContent,
@@ -676,13 +676,9 @@ async fn the_pinned_view_survives_a_reopen_mid_run() {
     session.close(&setup).await;
 }
 
-/// Between two calls a root's request only grows at its end unless a
-/// compaction ran between them (LAW `thread_request_prefix_kept`). A
-/// compaction in the middle of a run moves the view at once (the history
-/// it cut scrolls into it); the next run sends that view byte-identical,
-/// the request before it as its prefix.
-#[tokio::test]
-async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
+async fn compacting_setup<const N: usize>(
+    replies: [eukhe_types::pi_ai::AssistantMessage; N],
+) -> (Setup, Requests) {
     let setup = Setup::new(MemoryRole::Root).await;
     setup.settings.update(|settings| {
         settings.compaction = Some(PartialCompactionPolicy {
@@ -691,15 +687,10 @@ async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
         });
     });
     // The summarizer is answered `SUMMARY`; the agent from its script.
-    let script = Arc::new(Mutex::new(std::collections::VecDeque::from([
-        answer("done"),
-        call("hold", serde_json::json!({})),
-        answer("released"),
-        answer("ok"),
-    ])));
+    let script = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
     let requests = Requests::default();
     setup.faux.set_responses(
-        (0..8)
+        (0..2 * N)
             .map(|_| {
                 let (script, requests) = (Arc::clone(&script), Arc::clone(&requests.0));
                 FauxResponseStep::factory(move |request, _, _, _| {
@@ -718,6 +709,23 @@ async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
             })
             .collect(),
     );
+    (setup, requests)
+}
+
+/// Between two calls a root's request only grows at its end unless a
+/// compaction ran between them (LAW `thread_request_prefix_kept`). A
+/// compaction in the middle of a run moves the view at once (the history
+/// it cut scrolls into it); the next run sends that view byte-identical,
+/// the request before it as its prefix.
+#[tokio::test]
+async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
+    let (setup, requests) = compacting_setup([
+        answer("done"),
+        call("hold", serde_json::json!({})),
+        answer("released"),
+        answer("ok"),
+    ])
+    .await;
     let session = setup
         .open(Arc::new(MemoryStorage::new()), Logging::On)
         .await;
@@ -779,38 +787,7 @@ async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
 /// when the chat grew in between.
 #[tokio::test]
 async fn a_side_request_pins_the_view_the_next_run_sends() {
-    let setup = Setup::new(MemoryRole::Root).await;
-    setup.settings.update(|settings| {
-        settings.compaction = Some(PartialCompactionPolicy {
-            keep_recent_tokens: Some(1.0),
-            ..PartialCompactionPolicy::default()
-        });
-    });
-    let script = Arc::new(Mutex::new(std::collections::VecDeque::from([
-        answer("done"),
-        answer("ok"),
-    ])));
-    let requests = Requests::default();
-    setup.faux.set_responses(
-        (0..4)
-            .map(|_| {
-                let (script, requests) = (Arc::clone(&script), Arc::clone(&requests.0));
-                FauxResponseStep::factory(move |request, _, _, _| {
-                    let messages = request.messages();
-                    let summarizer = matches!(
-                        messages.first(),
-                        Some(Message::System(SystemMessage { content: SystemContent::Text(text), .. }))
-                            if text.starts_with("You are a context summarization assistant")
-                    );
-                    if summarizer {
-                        return Ok(answer("SUMMARY"));
-                    }
-                    lock(&requests).push(messages.to_vec());
-                    Ok(lock(&script).pop_front().expect("a scripted answer"))
-                })
-            })
-            .collect(),
-    );
+    let (setup, requests) = compacting_setup([answer("done"), answer("ok")]).await;
     let session = setup
         .open(Arc::new(MemoryStorage::new()), Logging::On)
         .await;
@@ -865,38 +842,7 @@ async fn a_side_request_pins_the_view_the_next_run_sends() {
 /// placeholder.
 #[tokio::test]
 async fn the_pinned_call_reads_the_view_the_requests_lead_with() {
-    let setup = Setup::new(MemoryRole::Root).await;
-    setup.settings.update(|settings| {
-        settings.compaction = Some(PartialCompactionPolicy {
-            keep_recent_tokens: Some(1.0),
-            ..PartialCompactionPolicy::default()
-        });
-    });
-    let script = Arc::new(Mutex::new(std::collections::VecDeque::from([
-        answer("done"),
-        answer("ok"),
-    ])));
-    let requests = Requests::default();
-    setup.faux.set_responses(
-        (0..4)
-            .map(|_| {
-                let (script, requests) = (Arc::clone(&script), Arc::clone(&requests.0));
-                FauxResponseStep::factory(move |request, _, _, _| {
-                    let messages = request.messages();
-                    let summarizer = matches!(
-                        messages.first(),
-                        Some(Message::System(SystemMessage { content: SystemContent::Text(text), .. }))
-                            if text.starts_with("You are a context summarization assistant")
-                    );
-                    if summarizer {
-                        return Ok(answer("SUMMARY"));
-                    }
-                    lock(&requests).push(messages.to_vec());
-                    Ok(lock(&script).pop_front().expect("a scripted answer"))
-                })
-            })
-            .collect(),
-    );
+    let (setup, _) = compacting_setup([answer("done"), answer("ok")]).await;
     let session = setup.open(setup.jsonl().await, Logging::On).await;
     session.run(&setup.chat, "hello").await;
     let pinned = pinned_call(&session.harness, session.root.id(), cx())
@@ -906,6 +852,27 @@ async fn the_pinned_call_reads_the_view_the_requests_lead_with() {
         pinned.as_ref().is_some_and(|call| call.pieces.is_empty()),
         "the transcript holds every message: {pinned:?}"
     );
+    // A previous release pinned an oversized history at this same head.
+    let mut old = pinned.unwrap();
+    old.pieces = vec!["x".repeat(64_000), "y".repeat(64_001)];
+    session
+        .harness
+        .commit(
+            move |tx| async move {
+                let draft = tx.doc(&super::docs::CALL_DOC, ROOT_CONVERSATION_ID).await?;
+                write(&draft, &old, &["runKey", "head"])
+            },
+            cx(),
+        )
+        .await
+        .unwrap();
+    let continuation = session.root.continuation(cx()).await.unwrap().unwrap();
+    let side = setup
+        .chat
+        .side_request(session.root.id(), continuation.messages.clone(), cx())
+        .await
+        .unwrap();
+    assert_eq!(side, continuation.messages);
     let compaction = session.root.compact(None, cx()).await.unwrap();
     session
         .harness
@@ -1148,9 +1115,9 @@ fn a_root_request_keeps_its_thread_verbatim_behind_the_older_history() {
 
 /// A `pi.user` entry of `text` placed by an input of `origin`, as the
 /// boundary commits it.
-fn user_entry(text: &str, origin: InputOrigin) -> eukhe_durable::types::EntryRecord {
+fn user_entry(text: &str, origin: InputOrigin) -> EntryRecord {
     use eukhe_durable::entries::{UserData, USER_ENTRY};
-    use eukhe_durable::types::{EntryId, TypedEntryDraft};
+    use eukhe_durable::types::TypedEntryDraft;
     let draft = USER_ENTRY
         .draft(&TypedEntryDraft {
             model: Some(vec![user(text, 1)]),
@@ -1159,7 +1126,11 @@ fn user_entry(text: &str, origin: InputOrigin) -> eukhe_durable::types::EntryRec
             edits: None,
         })
         .unwrap();
-    eukhe_durable::types::EntryRecord {
+    placed(draft)
+}
+
+fn placed(draft: EntryDraft) -> EntryRecord {
+    EntryRecord {
         model: draft.model,
         data: draft.data,
         edits: None,
@@ -1327,17 +1298,6 @@ fn user_words_shaped_like_a_harness_header_are_logged_as_typed() {
 /// bookkeeping row is never logged.
 #[test]
 fn agent_replies_are_logged_as_work_and_owed_rows_are_not() {
-    use eukhe_durable::types::{EntryId, EntryRecord};
-    let custom = |draft: eukhe_durable::types::EntryDraft| EntryRecord {
-        model: draft.model,
-        data: draft.data,
-        edits: None,
-        kind: draft.kind,
-        id: EntryId::from_number(1),
-        conversation_id: ROOT_CONVERSATION_ID,
-        head: None,
-        by_task_id: None,
-    };
     let reply = crate::durable::custom_entry_draft(
         crate::agent_messaging::AGENT_REPLY_CUSTOM_TYPE,
         UserContent::Text(crate::agent_messaging::create_agent_reply_prompt(
@@ -1359,29 +1319,32 @@ fn agent_replies_are_logged_as_work_and_owed_rows_are_not() {
     .unwrap();
     assert_eq!(
         [
-            super::lines::entry_lines(&custom(reply)).unwrap(),
-            super::lines::entry_lines(&custom(owed)).unwrap(),
+            super::lines::entry_lines(&placed(reply)).unwrap(),
+            super::lines::entry_lines(&placed(owed)).unwrap(),
         ],
         [vec![logged(Kind::Work, "[alpha] I reported 42.")], vec![]]
     );
+}
+
+fn entry(kind: &str, message: Message) -> EntryRecord {
+    EntryRecord {
+        model: Some(vec![message]),
+        data: None,
+        edits: None,
+        kind: kind.to_string(),
+        id: EntryId::from_number(1),
+        conversation_id: ROOT_CONVERSATION_ID,
+        head: None,
+        by_task_id: None,
+    }
 }
 
 /// A user's text longer than [`CAP`] is logged as several messages in a
 /// row, never cut (§1).
 #[test]
 fn long_user_texts_are_logged_as_several_messages() {
-    use eukhe_durable::types::{EntryId, EntryRecord};
     let text = format!("{}{}", "a".repeat(CAP), "b".repeat(7));
-    let entry = EntryRecord {
-        model: Some(vec![user(&text, 1)]),
-        data: None,
-        edits: None,
-        kind: "pi.user".to_string(),
-        id: EntryId::from_number(1),
-        conversation_id: ROOT_CONVERSATION_ID,
-        head: None,
-        by_task_id: None,
-    };
+    let entry = entry("pi.user", user(&text, 1));
     assert_eq!(
         super::lines::entry_lines(&entry).unwrap(),
         vec![
@@ -1397,17 +1360,6 @@ fn long_user_texts_are_logged_as_several_messages() {
 fn thoughts_are_never_logged_and_tool_output_is_clipped() {
     use eukhe_ai::providers::faux::{faux_text, faux_thinking};
     use eukhe_durable::entries::{ASSISTANT_ENTRY, TOOL_RESULT_ENTRY};
-    use eukhe_durable::types::{EntryId, EntryRecord};
-    let entry = |kind: &str, message: Message| EntryRecord {
-        model: Some(vec![message]),
-        data: None,
-        edits: None,
-        kind: kind.to_string(),
-        id: EntryId::from_number(1),
-        conversation_id: ROOT_CONVERSATION_ID,
-        head: None,
-        by_task_id: None,
-    };
     let serde_json::Value::Object(arguments) = serde_json::json!({ "id": 0 }) else {
         panic!("tool arguments are an object");
     };
@@ -1459,20 +1411,9 @@ fn thoughts_are_never_logged_and_tool_output_is_clipped() {
 #[test]
 fn images_ride_with_their_logged_message() {
     use eukhe_durable::entries::{TOOL_RESULT_ENTRY, USER_ENTRY};
-    use eukhe_durable::types::{EntryId, EntryRecord};
     let image = ImageContent {
         data: "AAAA".to_string(),
         mime_type: "image/png".to_string(),
-    };
-    let entry = |kind: &str, message: Message| EntryRecord {
-        model: Some(vec![message]),
-        data: None,
-        edits: None,
-        kind: kind.to_string(),
-        id: EntryId::from_number(1),
-        conversation_id: ROOT_CONVERSATION_ID,
-        head: None,
-        by_task_id: None,
     };
     let said = entry(
         USER_ENTRY.kind(),

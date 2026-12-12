@@ -54,9 +54,10 @@ Each message has a kind:
 
 The summaries form a binary tree: each message is compressed into a line (a
 short message is its own line), then adjacent lines are merged in pairs, again
-and again. So recent lines cover one message each, and older lines cover more. A
-message not summarized yet shows as "(not summarized yet: zoom it)". A text too
-long for one message is split over several in a row."#;
+and again. So recent lines cover one message each, and older lines cover more.
+When summaries lag, a range may show excerpts from its halves separated by
+" … ". Zoom to see what the excerpts omit. A text too long for one message is
+split over several in a row."#;
 
 /// The view's tools (§5 "# The view"): turns and subagents call them, a
 /// compaction calls none.

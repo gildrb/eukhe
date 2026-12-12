@@ -391,8 +391,9 @@ impl Memory {
     /// everything still fits in the transcript. The answer comes once each
     /// kept line is a summary (§6), rendered in the same owner step that
     /// sees it so, so no append slips a placeholder in between. Once
-    /// `within` passes, the lines as they are: each one not built yet shows
-    /// its input cut to [`super::NODE`] bytes, never a placeholder (H2.3).
+    /// `within` passes, missing summaries use excerpts instead (H2.3).
+    /// Both paths fit [`super::VIEW_CEILING`] bytes including framing;
+    /// older lines can appear as larger zoomable ranges while merges lag.
     /// Dropping the future cancels the wait, across processes too.
     ///
     /// # Errors

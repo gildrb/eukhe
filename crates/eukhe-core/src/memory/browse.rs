@@ -12,7 +12,7 @@ use super::chat::{Budgets, Chat};
 use super::labeled;
 use super::saved::load_view;
 use super::store::{LoadMode, Store};
-use super::view::{line_text, NodeTexts, Part};
+use super::view::{line_text, NodeTexts, Part, View};
 
 /// What the written page holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,12 +31,8 @@ pub struct BrowseSummary {
 /// Returns an error when the chat files cannot be read or the page cannot
 /// be written.
 pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseSummary> {
-    let live = super::service::live_parts(dir).await;
-    let (store, chat, problems) = load(dir)?;
-    let parts: std::borrow::Cow<'_, [Part]> = match &live {
-        Some(parts) => parts.iter().map(|(l, i)| Part { l: *l, i: *i }).collect(),
-        None => std::borrow::Cow::Borrowed(chat.view().parts()),
-    };
+    let (store, chat, problems, live) = load(dir).await?;
+    let parts = live.as_ref().unwrap_or_else(|| chat.view()).parts();
     let date_of = |id: u64| chat.message(id).map_or("", |meta| meta.date.as_str());
     let span = |part: Part| {
         let first = date_of(part.start());
@@ -81,7 +77,7 @@ pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseS
     html.push_str(
         "<h2>View</h2><table><tr><th>line</th><th>time span</th><th>bytes</th><th>text</th></tr>",
     );
-    for part in parts.iter() {
+    for part in parts {
         let text = line_text(*part, chat.nodes());
         let _ = write!(
             html,
@@ -179,37 +175,15 @@ pub struct ReadView {
 ///
 /// Returns an error when the chat files cannot be read.
 pub async fn read_view(dir: &Path) -> anyhow::Result<ReadView> {
-    let live = super::service::live_parts(dir).await;
-    let (_store, chat, _problems) = load(dir)?;
-    let parts: std::borrow::Cow<'_, [Part]> = match &live {
-        Some(parts) => parts.iter().map(|(l, i)| Part { l: *l, i: *i }).collect(),
-        None => std::borrow::Cow::Borrowed(chat.view().parts()),
-    };
-    let mut text = String::from("<chat>\n");
-    let mut view_bytes = 0;
-    let mut first_unbuilt = chat.total();
-    for part in parts.iter() {
-        let summary = line_text(*part, chat.nodes());
-        if chat.nodes().node_text(*part).is_none() {
-            first_unbuilt = first_unbuilt.min(part.start());
-        }
-        view_bytes += summary.len();
-        let _ = writeln!(
-            text,
-            "{}+{}|{}",
-            part.start(),
-            part.count(),
-            super::view::flatten(summary)
-        );
-    }
-    text.push_str("</chat>");
+    let (_, chat, _, live) = load(dir).await?;
+    let view = live.as_ref().unwrap_or_else(|| chat.view());
     Ok(ReadView {
-        text,
+        text: view.render(chat.nodes()),
         messages: chat.total(),
         summaries: chat.nodes().len() as u64,
-        view_lines: parts.len() as u64,
-        view_bytes: view_bytes as u64,
-        unsummarized: chat.total() - first_unbuilt,
+        view_lines: view.parts().len() as u64,
+        view_bytes: view.size() as u64,
+        unsummarized: chat.total() - view.first_unbuilt(chat.total(), chat.nodes()),
         live: live.is_some(),
     })
 }
@@ -217,9 +191,10 @@ pub async fn read_view(dir: &Path) -> anyhow::Result<ReadView> {
 /// The chat files and the saved view, read without taking ownership: the
 /// view folds from the log (a chat from before the merge batches were
 /// logged imports its saved view in memory; the owner logs it).
-fn load(dir: &Path) -> anyhow::Result<(Store, Chat, Vec<String>)> {
-    let (store, loaded) = Store::open(dir, LoadMode::ReadOnly)?;
-    let mut problems = loaded.problems.clone();
+async fn load(dir: &Path) -> anyhow::Result<(Store, Chat, Vec<String>, Option<View>)> {
+    let live = super::service::live_parts(dir).await;
+    let (store, mut loaded) = Store::open(dir, LoadMode::ReadOnly)?;
+    let mut problems = std::mem::take(&mut loaded.problems);
     let saved = match load_view(dir) {
         Ok(saved) => saved,
         Err(error) => {
@@ -228,7 +203,11 @@ fn load(dir: &Path) -> anyhow::Result<(Store, Chat, Vec<String>)> {
         }
     };
     let (chat, _unlogged) = Chat::from_loaded(Budgets::default(), loaded, saved, &mut problems);
-    Ok((store, chat, problems))
+    let live = live.map(|parts| {
+        let parts = parts.into_iter().map(|(l, i)| Part { l, i }).collect();
+        View::of(parts, chat.nodes())
+    });
+    Ok((store, chat, problems, live))
 }
 
 /// HTML text escaping.

@@ -120,8 +120,15 @@ async fn shape(
     let view = handle
         .context(cx, eukhe_durable::harness::types::ContextOptions::default())
         .await?;
+    // Older builds could pin an oversized view while summaries lagged.
+    let pinned = call_state(&harness, conversation, cx)
+        .await?
+        .filter(|call| {
+            call.pieces.iter().map(String::len).sum::<usize>() as u64
+                <= eukhe_types::daemon::MEMORY_VIEW_CEILING
+        });
     let Some(key) = root else {
-        let call = match call_state(&harness, conversation, cx).await? {
+        let call = match pinned {
             Some(call) => call,
             None => pin(chat, &harness, conversation, Pinned::Subagent, cx).await?,
         };
@@ -136,7 +143,7 @@ async fn shape(
         }));
     };
     let head = view.head.as_ref().map(|head| head.id);
-    let call = match call_state(&harness, conversation, cx).await? {
+    let call = match pinned {
         // The transcript has the head the view was rendered under: nothing
         // more scrolled out of it, so the view stays byte-identical and
         // the request only grows at its end. A new run takes it over.
@@ -340,6 +347,20 @@ async fn commit_call(
     Ok(())
 }
 
+fn history_blocks(call: &CallState, mark: impl Fn(usize) -> bool) -> Vec<UserContentBlock> {
+    call.pieces
+        .iter()
+        .enumerate()
+        .map(|(at, text)| {
+            UserContentBlock::Text(TextContent {
+                text: text.clone().into(),
+                text_signature: None,
+                cache_breakpoint: mark(at).then_some(CacheBreakpoint::Ephemeral),
+            })
+        })
+        .collect()
+}
+
 /// A root call's request: the session's own transcript as the harness
 /// built it (every turn verbatim, its images too, after the session's
 /// compaction when one ran), with the pinned view of the older history
@@ -350,19 +371,7 @@ pub(crate) fn root_request(call: &CallState, mut messages: Vec<Arc<Message>>) ->
     if call.pieces.is_empty() {
         return messages;
     }
-    let last = call.pieces.len() - 1;
-    let mut view: Vec<UserContentBlock> = call
-        .pieces
-        .iter()
-        .enumerate()
-        .map(|(at, text)| {
-            UserContentBlock::Text(TextContent {
-                text: text.clone().into(),
-                text_signature: None,
-                cache_breakpoint: (at == last).then_some(CacheBreakpoint::Ephemeral),
-            })
-        })
-        .collect();
+    let mut view = history_blocks(call, |at| at + 1 == call.pieces.len());
     let first_user = messages
         .iter()
         .position(|message| matches!(**message, Message::User(_)));
@@ -449,22 +458,9 @@ pub(crate) fn request_messages(
             }
         }
     }
-    let marked = call.pieces.len().saturating_sub(1);
-    let mut parts: Vec<UserContentBlock> = call
-        .pieces
-        .iter()
-        .enumerate()
-        .map(|(at, text)| {
-            UserContentBlock::Text(TextContent {
-                text: text.clone().into(),
-                text_signature: None,
-                cache_breakpoint: (at < marked).then_some(CacheBreakpoint::Ephemeral),
-            })
-        })
-        .collect();
+    let mut parts = history_blocks(call, |at| at + 1 < call.pieces.len());
     texts.retain(|text| !text.is_empty());
-    let joined = texts.join("\n\n");
-    let text = joined;
+    let text = texts.join("\n\n");
     if !text.is_empty() {
         parts.push(UserContentBlock::Text(TextContent::new(text)));
     }

@@ -66,25 +66,33 @@ impl Summarizer for Staged {
     }
 }
 
+fn echo(text: String) -> ImportItem {
+    ImportItem {
+        kind: Kind::Echo,
+        text,
+        date: "2026-10-12".to_string(),
+    }
+}
+
+async fn staged_pair(dir: &tempfile::TempDir) -> (Memory, mpsc::UnboundedReceiver<StagedCall>) {
+    let (calls, asked) = mpsc::unbounded_channel();
+    let memory = Memory::open(dir.path(), Arc::new(Staged { calls }))
+        .await
+        .unwrap();
+    memory
+        .import(vec![echo("x".repeat(NODE)), echo("y".repeat(NODE))])
+        .await
+        .unwrap();
+    (memory, asked)
+}
+
 /// Two compactions on one new cache prefix: the second waits for the
 /// first, and goes once the first's response starts, before its line is
 /// done (§3.3).
 #[tokio::test]
 async fn a_waiting_compaction_goes_once_the_writers_response_starts() {
     let dir = tempfile::tempdir().unwrap();
-    let (calls, mut asked) = mpsc::unbounded_channel();
-    let memory = Memory::open(dir.path(), Arc::new(Staged { calls }))
-        .await
-        .unwrap();
-    let item = |text: String| ImportItem {
-        kind: Kind::Echo,
-        text,
-        date: "2026-10-12".to_string(),
-    };
-    memory
-        .import(vec![item("x".repeat(NODE)), item("y".repeat(NODE))])
-        .await
-        .unwrap();
+    let (memory, mut asked) = staged_pair(&dir).await;
     let _turn = wait_for_the_view(&memory);
     let (mut started, first) = within(asked.recv()).await.unwrap();
     let alone = asked.try_recv().is_err();
@@ -103,19 +111,7 @@ async fn a_waiting_compaction_goes_once_the_writers_response_starts() {
 #[tokio::test]
 async fn a_closing_session_finishes_the_running_calls_and_starts_none() {
     let dir = tempfile::tempdir().unwrap();
-    let (calls, mut asked) = mpsc::unbounded_channel();
-    let memory = Memory::open(dir.path(), Arc::new(Staged { calls }))
-        .await
-        .unwrap();
-    let item = |text: String| ImportItem {
-        kind: Kind::Echo,
-        text,
-        date: "2026-10-12".to_string(),
-    };
-    memory
-        .import(vec![item("x".repeat(NODE)), item("y".repeat(NODE))])
-        .await
-        .unwrap();
+    let (memory, mut asked) = staged_pair(&dir).await;
     let turn = wait_for_the_view(&memory);
     let (mut started, first) = within(asked.recv()).await.unwrap();
     turn.abort();
@@ -145,6 +141,14 @@ async fn a_closing_session_finishes_the_running_calls_and_starts_none() {
 fn wait_for_the_view(memory: &Memory) -> tokio::task::JoinHandle<anyhow::Result<RenderedView>> {
     let memory = memory.clone();
     tokio::spawn(async move { memory.settled_history(SETTLE_TIMEOUT, 0).await })
+}
+
+async fn settled_text(memory: &Memory) -> String {
+    memory
+        .settled_history(SETTLE_TIMEOUT, 0)
+        .await
+        .unwrap()
+        .text
 }
 
 /// One chat seen by three handles in this process: the owner, then two
@@ -287,29 +291,24 @@ fn no_model() -> Arc<Scripted> {
 /// blocks with whether each carries a cache mark.
 type RequestShape = (Option<String>, Vec<String>, Vec<(String, bool)>);
 
+fn request_texts(context: &Context) -> impl Iterator<Item = (&str, bool)> {
+    let [Message::User(user)] = context.messages.as_slice() else {
+        panic!("a first compactor request is one user message")
+    };
+    let UserContent::Blocks(blocks) = &user.content else {
+        panic!("a compactor request separates its view and task")
+    };
+    blocks.iter().map(|block| {
+        let UserContentBlock::Text(text) = block else {
+            panic!("a compactor request holds text only")
+        };
+        (text.text.as_ref(), text.cache_breakpoint.is_some())
+    })
+}
+
 fn request_shape(context: &Context) -> RequestShape {
-    let texts = context
-        .messages
-        .iter()
-        .flat_map(|message| match message {
-            Message::User(user) => match &user.content {
-                UserContent::Text(text) => vec![(text.clone(), false)],
-                UserContent::Blocks(blocks) => blocks
-                    .iter()
-                    .map(|block| match block {
-                        UserContentBlock::Text(text) => {
-                            (text.text.to_string(), text.cache_breakpoint.is_some())
-                        }
-                        UserContentBlock::Image(_) => {
-                            panic!("a compactor request holds text only")
-                        }
-                    })
-                    .collect(),
-            },
-            Message::System(_) | Message::Assistant(_) | Message::ToolResult(_) => {
-                panic!("a first compactor request is one user message")
-            }
-        })
+    let texts = request_texts(context)
+        .map(|(text, marked)| (text.to_string(), marked))
         .collect();
     let tools = context
         .tools
@@ -381,22 +380,13 @@ async fn compactions_send_their_own_prompt_and_see_built_lines_only() {
     ]);
     let memory = Memory::open(dir.path(), summarizer.clone()).await.unwrap();
     let long = |c: &str| c.repeat(NODE);
-    let item = |text: String| ImportItem {
-        kind: Kind::Echo,
-        text,
-        date: "2026-10-12".to_string(),
-    };
     // One step logs both, so neither node waits for the other; a turn
     // makes them due, and their merge follows once both are built.
     memory
-        .import(vec![item(long("x")), item(long("y\n"))])
+        .import(vec![echo(long("x")), echo(long("y\n"))])
         .await
         .unwrap();
-    let rendered = memory
-        .settled_history(SETTLE_TIMEOUT, 0)
-        .await
-        .unwrap()
-        .text;
+    let rendered = settled_text(&memory).await;
     let mut requests: Vec<RequestShape> = summarizer
         .requested(3)
         .await
@@ -502,11 +492,7 @@ async fn deleting_the_saved_view_reproduces_the_identical_view() {
     let imported = {
         let memory = Memory::open(dir.path(), no_model()).await.unwrap();
         assert_eq!(memory.append(Kind::User, "m5").await.unwrap(), 5);
-        memory
-            .settled_history(SETTLE_TIMEOUT, 0)
-            .await
-            .unwrap()
-            .text
+        settled_text(&memory).await
     };
     let cached = std::fs::read_to_string(dir.path().join(VIEW_FILE)).unwrap();
     std::fs::remove_file(dir.path().join(VIEW_FILE)).unwrap();
@@ -526,14 +512,20 @@ async fn deleting_the_saved_view_reproduces_the_identical_view() {
     );
 }
 
+async fn owner_and_client(dir: &std::path::Path) -> (Memory, Memory) {
+    let owner = Memory::open(dir, no_model()).await.unwrap();
+    let client = Memory::open(dir, no_model()).await.unwrap();
+    assert_eq!((owner.owns().await, client.owns().await), (true, false));
+    (owner, client)
+}
+
 /// A subscriber sees each step's built nodes, from the owner and across
 /// the socket alike: here the one step of a turn's wait, which builds both
 /// lines (free) and then the merge they make ready.
 #[tokio::test]
 async fn subscribers_see_the_lines_each_step_builds() {
     let dir = tempfile::tempdir().unwrap();
-    let owner = Memory::open(dir.path(), no_model()).await.unwrap();
-    let client = Memory::open(dir.path(), no_model()).await.unwrap();
+    let (owner, client) = owner_and_client(dir.path()).await;
     let mut local = owner.subscribe().await.unwrap();
     let mut remote = client.subscribe().await.unwrap();
     owner.append(Kind::User, "hello").await.unwrap();
@@ -566,17 +558,19 @@ async fn subscribers_see_the_lines_each_step_builds() {
 #[tokio::test]
 async fn a_second_handle_is_a_client_and_takes_over() {
     let dir = tempfile::tempdir().unwrap();
-    let owner = Memory::open(dir.path(), no_model()).await.unwrap();
-    let client = Memory::open(dir.path(), no_model()).await.unwrap();
-    assert_eq!((owner.owns().await, client.owns().await), (true, false));
+    let (owner, client) = owner_and_client(dir.path()).await;
     assert_eq!(
         client.append(Kind::User, "from the client").await.unwrap(),
         0
     );
     assert_eq!(
-        owner.settled_history(SETTLE_TIMEOUT, 0).await.unwrap().text,
+        settled_text(&owner).await,
         "<chat>\n0+1|user: from the client\n</chat>"
     );
+    check_takeover(owner, client).await;
+}
+
+async fn check_takeover(owner: Memory, client: Memory) {
     drop(owner);
     assert_eq!(
         client.append(Kind::User, "after the owner").await.unwrap(),
@@ -584,13 +578,15 @@ async fn a_second_handle_is_a_client_and_takes_over() {
     );
     assert!(client.owns().await);
     assert_eq!(
-        client
-            .settled_history(SETTLE_TIMEOUT, 0)
-            .await
-            .unwrap()
-            .text,
+        settled_text(&client).await,
         "<chat>\n0+1|user: from the client\n1+1|user: after the owner\n</chat>"
     );
+}
+
+#[cfg(unix)]
+fn leave_stale_socket(path: &std::path::Path) {
+    let dead = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None).unwrap();
+    dead.bind(&socket2::SockAddr::unix(path).unwrap()).unwrap();
 }
 
 /// A socket that refuses connections is stale (its owner died): the next
@@ -603,9 +599,7 @@ async fn a_second_handle_is_a_client_and_takes_over() {
 async fn a_stale_socket_is_taken_over() {
     let dir = tempfile::tempdir().unwrap();
     let lock = dir.path().join("lock");
-    let dead = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None).unwrap();
-    dead.bind(&socket2::SockAddr::unix(&lock).unwrap()).unwrap();
-    drop(dead);
+    leave_stale_socket(&lock);
     assert!(lock.exists());
     let memory = Memory::open(dir.path(), no_model()).await.unwrap();
     assert!(memory.owns().await);
@@ -634,9 +628,7 @@ fn long_chat_dir() -> (tempfile::TempDir, tempfile::TempDir, std::path::PathBuf)
 #[tokio::test]
 async fn a_chat_with_a_long_lock_path_has_one_reachable_owner() {
     let (_root, agent, dir) = long_chat_dir();
-    let owner = Memory::open(&dir, no_model()).await.unwrap();
-    let client = Memory::open(&dir, no_model()).await.unwrap();
-    assert_eq!((owner.owns().await, client.owns().await), (true, false));
+    let (owner, client) = owner_and_client(&dir).await;
     assert_eq!(
         std::fs::read_link(dir.join("lock"))
             .unwrap()
@@ -648,20 +640,7 @@ async fn a_chat_with_a_long_lock_path_has_one_reachable_owner() {
         client.append(Kind::User, "from the client").await.unwrap(),
         0
     );
-    drop(owner);
-    assert_eq!(
-        client.append(Kind::User, "after the owner").await.unwrap(),
-        1
-    );
-    assert!(client.owns().await);
-    assert_eq!(
-        client
-            .settled_history(SETTLE_TIMEOUT, 0)
-            .await
-            .unwrap()
-            .text,
-        "<chat>\n0+1|user: from the client\n1+1|user: after the owner\n</chat>"
-    );
+    check_takeover(owner, client).await;
 }
 
 /// A long `lock` linking to a socket that refuses connections (its owner
@@ -672,10 +651,7 @@ async fn a_long_lock_linking_to_a_stale_socket_is_taken_over() {
     let (_root, tmp, dir) = long_chat_dir();
     std::fs::create_dir_all(&dir).unwrap();
     let endpoint = tmp.path().join("dead");
-    let dead = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None).unwrap();
-    dead.bind(&socket2::SockAddr::unix(&endpoint).unwrap())
-        .unwrap();
-    drop(dead);
+    leave_stale_socket(&endpoint);
     std::os::unix::fs::symlink(&endpoint, dir.join("lock")).unwrap();
     let memory = Memory::open(&dir, no_model()).await.unwrap();
     assert!(memory.owns().await);
@@ -712,67 +688,50 @@ async fn a_resent_append_is_written_once() {
 /// newest is answered without a write. Other scopes count on their own.
 #[tokio::test]
 async fn a_keyed_append_is_written_once_across_owner_restarts() {
+    async fn keyed(memory: &Memory, kind: Kind, text: &str, scope: &str, seq: u64) -> KeyedAppend {
+        let key = AppendKey {
+            scope: scope.to_string(),
+            seq,
+        };
+        memory
+            .append_keyed(kind, text, Vec::new(), key)
+            .await
+            .unwrap()
+    }
+
     let dir = tempfile::tempdir().unwrap();
-    let key = |scope: &str, seq| AppendKey {
-        scope: scope.to_string(),
-        seq,
-    };
     let memory = Memory::open(dir.path(), no_model()).await.unwrap();
-    let mut outcomes = vec![
-        memory
-            .append_keyed(Kind::User, "a", Vec::new(), key("s", 0))
-            .await
-            .unwrap(),
-        memory
-            .append_keyed(Kind::Eukhe, "b", Vec::new(), key("s", 1))
-            .await
-            .unwrap(),
-        memory
-            .append(Kind::User, "unkeyed")
-            .await
-            .map(KeyedAppend::Written)
-            .unwrap(),
-        memory
-            .append_keyed(Kind::User, "a", Vec::new(), key("s", 0))
-            .await
-            .unwrap(),
-    ];
+    assert_eq!(
+        [
+            keyed(&memory, Kind::User, "a", "s", 0).await,
+            keyed(&memory, Kind::Eukhe, "b", "s", 1).await,
+            KeyedAppend::Written(memory.append(Kind::User, "unkeyed").await.unwrap()),
+            keyed(&memory, Kind::User, "a", "s", 0).await,
+        ],
+        [
+            KeyedAppend::Written(0),
+            KeyedAppend::Written(1),
+            KeyedAppend::Written(2),
+            KeyedAppend::AlreadyLogged(1),
+        ]
+    );
     drop(memory);
     let memory = Memory::open(dir.path(), no_model()).await.unwrap();
-    outcomes.extend([
-        memory
-            .append_keyed(Kind::User, "a", Vec::new(), key("s", 0))
-            .await
-            .unwrap(),
-        memory
-            .append_keyed(Kind::Eukhe, "b", Vec::new(), key("s", 1))
-            .await
-            .unwrap(),
-        memory
-            .append_keyed(Kind::Echo, "c", Vec::new(), key("s", 2))
-            .await
-            .unwrap(),
-        memory
-            .append_keyed(Kind::User, "a", Vec::new(), key("t", 0))
-            .await
-            .unwrap(),
-    ]);
     assert_eq!(
-        (outcomes, memory.status().await.unwrap().messages),
-        (
-            vec![
-                KeyedAppend::Written(0),
-                KeyedAppend::Written(1),
-                KeyedAppend::Written(2),
-                KeyedAppend::AlreadyLogged(1),
-                KeyedAppend::AlreadyLogged(1),
-                KeyedAppend::AlreadyLogged(1),
-                KeyedAppend::Written(3),
-                KeyedAppend::Written(4),
-            ],
-            5
-        )
+        [
+            keyed(&memory, Kind::User, "a", "s", 0).await,
+            keyed(&memory, Kind::Eukhe, "b", "s", 1).await,
+            keyed(&memory, Kind::Echo, "c", "s", 2).await,
+            keyed(&memory, Kind::User, "a", "t", 0).await,
+        ],
+        [
+            KeyedAppend::AlreadyLogged(1),
+            KeyedAppend::AlreadyLogged(1),
+            KeyedAppend::Written(3),
+            KeyedAppend::Written(4),
+        ]
     );
+    assert_eq!(memory.status().await.unwrap().messages, 5);
 }
 
 /// `zoom(id, 1)` gives message id whole, with its images (§5), across an
@@ -897,11 +856,7 @@ async fn a_failed_node_is_tried_again_only_for_a_waiting_turn() {
     );
     let asked = tokio::time::Instant::now();
     assert_eq!(
-        memory
-            .settled_history(SETTLE_TIMEOUT, 0)
-            .await
-            .unwrap()
-            .text,
+        settled_text(&memory).await,
         "<chat>\n0+1|echo: recovered\n</chat>"
     );
     // The turn's wait tried it at once, then once more after RETRY. (The
@@ -934,6 +889,13 @@ async fn a_stopped_owner_drops_its_running_compactor_calls() {
     within(call.closed()).await;
 }
 
+/// Append one message and return its expected view without a model reply.
+async fn append_echo(memory: &Memory, text: &str) -> String {
+    memory.append(Kind::Echo, text).await.unwrap();
+    let message = format!("echo: {text}");
+    format!("<chat>\n0+1|{}\n</chat>", cut(&message))
+}
+
 /// A node whose calls keep failing is built from its input, cut to
 /// [`NODE`] bytes, at its third failure: the waiting turn gets a line
 /// that fits, not an error, and the node is not tried again.
@@ -946,22 +908,11 @@ async fn a_node_that_keeps_failing_is_built_from_its_input() {
         Err(anyhow::anyhow!("overloaded")),
     ]);
     let memory = Memory::open(dir.path(), summarizer.clone()).await.unwrap();
-    let message = format!("echo: {}", "y".repeat(NODE));
-    memory.append(Kind::Echo, &message[6..]).await.unwrap();
-    let view = format!("<chat>\n0+1|{}\n</chat>", cut(&message));
-    assert_eq!(
-        (
-            memory
-                .settled_history(SETTLE_TIMEOUT, 0)
-                .await
-                .unwrap()
-                .text,
-            memory.render().await.unwrap().text,
-            summarizer.requests().len(),
-            memory.status().await.unwrap().last_error,
-        ),
-        (view.clone(), view, 3, None)
-    );
+    let expected = append_echo(&memory, &"y".repeat(NODE)).await;
+    assert_eq!(settled_text(&memory).await, expected);
+    assert_eq!(memory.render().await.unwrap().text, expected);
+    assert_eq!(summarizer.requests().len(), 3);
+    assert_eq!(memory.status().await.unwrap().last_error, None);
 }
 
 /// A model whose every call fails; its [`FAILURES`]-th call first moves
@@ -994,19 +945,35 @@ async fn the_failure_cap_reads_nothing() {
         log: dir.path().join("main"),
     });
     let memory = Memory::open(dir.path(), summarizer.clone()).await.unwrap();
-    let message = format!("echo: {}", "y".repeat(NODE));
-    memory.append(Kind::Echo, &message[6..]).await.unwrap();
+    let expected = append_echo(&memory, &"y".repeat(NODE)).await;
+    assert_eq!(settled_text(&memory).await, expected);
     assert_eq!(
-        (
-            memory
-                .settled_history(SETTLE_TIMEOUT, 0)
-                .await
-                .unwrap()
-                .text,
-            summarizer.calls.load(std::sync::atomic::Ordering::SeqCst),
-        ),
-        (format!("<chat>\n0+1|{}\n</chat>", cut(&message)), FAILURES)
+        summarizer.calls.load(std::sync::atomic::Ordering::SeqCst),
+        FAILURES
     );
+}
+
+fn address(line: &str) -> (u64, u64) {
+    let (id, count) = line.split_once('|').unwrap().0.split_once('+').unwrap();
+    (id.parse().unwrap(), count.parse().unwrap())
+}
+
+/// The byte budget includes the frame and addresses. Every original is
+/// covered exactly once by an aligned, zoomable range.
+fn check_history(view: &RenderedView) {
+    assert!(view.text.len() <= 128_000);
+    assert!(!view.text.contains(PLACEHOLDER));
+    let mut lines = view.text.lines();
+    assert_eq!(lines.next(), Some("<chat>"));
+    assert_eq!(lines.next_back(), Some("</chat>"));
+    let mut end = 0;
+    for line in lines {
+        let (id, count) = address(line);
+        assert_eq!(id, end);
+        assert!(count.is_power_of_two() && id.is_multiple_of(count));
+        end += count;
+    }
+    assert_eq!(end, view.messages);
 }
 
 /// A turn whose message the model never summarizes gets the view at its
@@ -1017,26 +984,50 @@ async fn the_failure_cap_reads_nothing() {
 async fn a_turn_gets_the_view_by_its_deadline_when_the_model_never_answers() {
     let dir = tempfile::tempdir().unwrap();
     let memory = Memory::open(dir.path(), Arc::new(Silent)).await.unwrap();
-    let message = format!("echo: {}", "y".repeat(NODE));
-    memory.append(Kind::Echo, &message[6..]).await.unwrap();
+    let trip = format!("Japan: {} stay in Beppu", "y".repeat(NODE));
+    let expected = append_echo(&memory, &trip).await;
     let deadline = Duration::from_millis(200);
     let asked = std::time::Instant::now();
-    let view = within(memory.settled_history(deadline, 0))
-        .await
-        .unwrap()
-        .text;
+    let view = within(memory.settled_history(deadline, 0)).await.unwrap();
+    assert!(asked.elapsed() >= deadline);
+    assert_eq!(view.text, expected);
     assert_eq!(
-        (
-            view,
-            asked.elapsed() >= deadline,
-            memory.render().await.unwrap().text
-        ),
-        (
-            format!("<chat>\n0+1|{}\n</chat>", cut(&message)),
-            true,
-            format!("<chat>\n0+1|{PLACEHOLDER}\n</chat>")
-        )
+        memory.render().await.unwrap().text,
+        format!("<chat>\n0+1|{PLACEHOLDER}\n</chat>")
     );
+
+    // At 248 previews only the framing and addresses push us over;
+    // at 257 the previews alone exceed the budget.
+    memory
+        .import((1..=256).map(|id| echo(long(id))).collect())
+        .await
+        .unwrap();
+    for end in [248, 257] {
+        let view = within(memory.settled_history(Duration::ZERO, 257 - end))
+            .await
+            .unwrap();
+        assert_eq!(view.messages, end);
+        check_history(&view);
+        assert!(view.text.contains(&format!("message {}:", end - 1)));
+        assert!(!view.text.contains("Beppu"));
+
+        // Follow the topic cue at each level, not a known message id.
+        let japan = |text: &str| {
+            let line = text.lines().find(|line| line.contains("Japan")).unwrap();
+            address(line)
+        };
+        let (id, mut count) = japan(&view.text);
+        assert!(count > 1);
+        while count > 1 {
+            let children = memory.zoom(id, count).await.unwrap();
+            count /= 2;
+            assert_eq!(japan(&children.text), (id, count));
+        }
+        assert_eq!(
+            memory.zoom(id, count).await.unwrap().text,
+            format!("0+0|echo: {trip}")
+        );
+    }
 }
 
 /// A model that answers with thinking only (an empty line) still gives a
@@ -1046,19 +1037,9 @@ async fn an_empty_reply_still_gives_a_line_that_fits() {
     let dir = tempfile::tempdir().unwrap();
     let summarizer = Scripted::with(vec![Ok(thinking_only())]);
     let memory = Memory::open(dir.path(), summarizer.clone()).await.unwrap();
-    let message = format!("echo: {}", "y".repeat(NODE));
-    memory.append(Kind::Echo, &message[6..]).await.unwrap();
-    assert_eq!(
-        (
-            memory
-                .settled_history(SETTLE_TIMEOUT, 0)
-                .await
-                .unwrap()
-                .text,
-            summarizer.requests().len()
-        ),
-        (format!("<chat>\n0+1|{}\n</chat>", cut(&message)), 1)
-    );
+    let expected = append_echo(&memory, &"y".repeat(NODE)).await;
+    assert_eq!(settled_text(&memory).await, expected);
+    assert_eq!(summarizer.requests().len(), 1);
 }
 
 /// A provider that serves one request at a time, as a local model does: a
@@ -1074,23 +1055,9 @@ fn leaf() -> String {
     "l".repeat(NODE / 2 + 1)
 }
 
-/// Whether a user text is a merge task.
-fn is_merge(text: &str) -> bool {
-    text.starts_with("Compaction: merge")
-}
-
 impl Summarizer for OneSlot {
     fn complete(&self, context: Context, mut started: ResponseStarted) -> SummarizerFuture {
-        let merge = context.messages.iter().any(|message| match message {
-            Message::User(user) => match &user.content {
-                UserContent::Blocks(blocks) => blocks.iter().any(|block| match block {
-                    UserContentBlock::Text(text) => is_merge(&text.text),
-                    UserContentBlock::Image(_) => false,
-                }),
-                UserContent::Text(text) => is_merge(text),
-            },
-            Message::System(_) | Message::Assistant(_) | Message::ToolResult(_) => false,
-        });
+        let merge = request_texts(&context).any(|(text, _)| text.starts_with("Compaction: merge"));
         let _ = self.calls.send(merge);
         let slot = Arc::clone(&self.slot);
         Box::pin(async move {
@@ -1315,6 +1282,7 @@ async fn turns_wait_while_calls_finish_in_any_order() {
     )
     .await
     .unwrap();
+    check_history(&last);
     let status = owner.status().await.unwrap();
     // The step counter's subscription holds the owner too.
     builds.abort();

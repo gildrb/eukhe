@@ -64,18 +64,21 @@ fn zoom_opens_lines_and_messages() {
         chat.insert_node(part(0, i as u64), text);
     }
     chat.insert_node(part(1, 0), "ab");
+    let zoom = |id, count| Part::at(id, count, chat.total());
+    let root = zoom(0, 4).unwrap();
+    assert_eq!(root.children(), [part(1, 0), part(1, 1)]);
     assert_eq!(
-        chat.zoom(0, 4),
-        Zoom::Lines("0+2|ab\n2+2|(not summarized yet: zoom it)".to_string())
+        render_parts(&root.children(), chat.nodes(), VIEW_CEILING),
+        "<chat>\n0+2|ab\n2+2|c d … e\n</chat>"
     );
-    assert_eq!(chat.zoom(2, 2), Zoom::Lines("2+1|c d\n3+1|e".to_string()));
-    assert_eq!(chat.zoom(3, 1), Zoom::Message(3));
-    // `n` a power of 2, `id % n == 0`, `id + n <= T`.
-    assert_eq!(chat.zoom(1, 2), Zoom::NoLine);
-    assert_eq!(chat.zoom(0, 3), Zoom::NoLine);
-    assert_eq!(chat.zoom(4, 1), Zoom::NoLine);
-    assert_eq!(chat.zoom(0, 8), Zoom::NoLine);
-    assert_eq!(chat.zoom(u64::MAX - 1, 2), Zoom::NoLine);
+    assert_eq!(
+        render_parts(&zoom(2, 2).unwrap().children(), chat.nodes(), VIEW_CEILING),
+        "<chat>\n2+1|c d\n3+1|e\n</chat>"
+    );
+    assert_eq!(zoom(3, 1), Some(part(0, 3)));
+    for (id, count) in [(1, 2), (0, 3), (4, 1), (0, 8), (u64::MAX - 1, 2)] {
+        assert_eq!(zoom(id, count), None);
+    }
 }
 
 /// A node's input is its message, labeled, or its two children joined by
