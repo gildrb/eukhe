@@ -14,7 +14,6 @@ use futures::FutureExt;
 use super::{Conversation, ConversationEntryQuery, Core};
 use crate::entries::SYSTEM_ENTRY;
 use crate::harness::context::read_context;
-use crate::harness::generation::reasoning;
 use crate::harness::live::run::timestamp;
 use crate::harness::live::LIVE_DOC;
 use crate::harness::prompt::{next_system_entries, replay_sections, system_cache_breakpoint};
@@ -76,7 +75,7 @@ impl Conversation {
             let mut options = Core::settings(&core.options).stream.simple_stream_options();
             options.stream.session_id =
                 Some(session_provider_session_id(&core.session, id, &cx).await?);
-            options.reasoning = reasoning(agent.thinking_level);
+            options.reasoning = agent.thinking_level.reasoning();
             options.disable_reasoning = matches!(agent.thinking_level, ModelThinkingLevel::Off);
             options.stream.system_cache_breakpoint =
                 system_cache_breakpoint(&agent.sections, &messages);

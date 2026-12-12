@@ -47,7 +47,7 @@ use eukhe_chord::json::to_json;
 use eukhe_tokens::Tokenizer;
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, DeferredHandle, Message, Model, ModelThinkingLevel,
-    ProviderHeaders, StopReason, ThinkingLevel, ToolCall, ToolChoice, UserContent, UserMessage,
+    ProviderHeaders, StopReason, ToolCall, ToolChoice, UserContent, UserMessage,
 };
 use eukhe_types::platform::kill_point::kill_point;
 use serde::{Deserialize, Serialize};
@@ -336,19 +336,6 @@ fn phase_mismatch(expected: &str) -> SessionError {
     SessionError::type_error(format!(
         "pi.generation checkpoint is not in phase {expected}"
     ))
-}
-
-/// pi-ai `reasoning` of a pinned thinking level; `off` sends none.
-pub(crate) fn reasoning(level: ModelThinkingLevel) -> Option<ThinkingLevel> {
-    match level {
-        ModelThinkingLevel::Off => None,
-        ModelThinkingLevel::Minimal => Some(ThinkingLevel::Minimal),
-        ModelThinkingLevel::Low => Some(ThinkingLevel::Low),
-        ModelThinkingLevel::Medium => Some(ThinkingLevel::Medium),
-        ModelThinkingLevel::High => Some(ThinkingLevel::High),
-        ModelThinkingLevel::Xhigh => Some(ThinkingLevel::Xhigh),
-        ModelThinkingLevel::Max => Some(ThinkingLevel::Max),
-    }
 }
 
 fn live_generation(attempt: u64) -> LiveGeneration {
@@ -836,7 +823,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
         options.stream.request.max_retries = Some(0);
     }
     options.stream.session_id = Some(provider_session);
-    options.reasoning = reasoning(thinking_level);
+    options.reasoning = thinking_level.reasoning();
     // Thinking off is the caller turning reasoning off.
     options.disable_reasoning = matches!(thinking_level, ModelThinkingLevel::Off);
     // eukhe addition: the leading prompt's shared prefix ends a cache mark

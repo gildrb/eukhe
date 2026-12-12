@@ -61,6 +61,22 @@ impl From<ThinkingLevel> for ModelThinkingLevel {
     }
 }
 
+impl ModelThinkingLevel {
+    /// Request effort after model-specific clamping. Off sends no effort.
+    #[must_use]
+    pub const fn reasoning(self) -> Option<ThinkingLevel> {
+        match self {
+            Self::Off => None,
+            Self::Minimal => Some(ThinkingLevel::Minimal),
+            Self::Low => Some(ThinkingLevel::Low),
+            Self::Medium => Some(ThinkingLevel::Medium),
+            Self::High => Some(ThinkingLevel::High),
+            Self::Xhigh => Some(ThinkingLevel::Xhigh),
+            Self::Max => Some(ThinkingLevel::Max),
+        }
+    }
+}
+
 /// TS `Partial<Record<ModelThinkingLevel, string | null>>`: a missing key uses
 /// the provider default, `None` marks the level unsupported.
 pub type ThinkingLevelMap = IndexMap<ModelThinkingLevel, Option<String>>;

@@ -13,8 +13,8 @@ use super::super::simple_options::{
     budgets_call, build_base_options, write_budgets, write_customs,
 };
 use super::{
-    as_thinking_level, resolve_google_thinking_level, to_google_thinking_level,
-    uses_google_thinking_level, GoogleApiThinkingLevel, ResolvedGoogleThinkingLevel,
+    resolve_google_thinking_level, to_google_thinking_level, uses_google_thinking_level,
+    GoogleApiThinkingLevel, ResolvedGoogleThinkingLevel,
 };
 use crate::models::clamp_thinking_level;
 use crate::quirks::Quirks;
@@ -125,10 +125,7 @@ pub(crate) fn simple_request_options(
         ..GoogleRequestOptions::default()
     };
     let clamped = reasoning.and_then(|reasoning| {
-        as_thinking_level(clamp_thinking_level(
-            model,
-            ModelThinkingLevel::from(reasoning),
-        ))
+        clamp_thinking_level(model, ModelThinkingLevel::from(reasoning)).reasoning()
     });
     let Some(clamped) = clamped else {
         return Ok(GoogleRequestOptions {

@@ -92,19 +92,6 @@ impl ResolvedGoogleThinkingLevel {
     }
 }
 
-/// A non-`off` model thinking level as a pi [`ThinkingLevel`].
-pub(crate) fn as_thinking_level(level: ModelThinkingLevel) -> Option<ThinkingLevel> {
-    match level {
-        ModelThinkingLevel::Off => None,
-        ModelThinkingLevel::Minimal => Some(ThinkingLevel::Minimal),
-        ModelThinkingLevel::Low => Some(ThinkingLevel::Low),
-        ModelThinkingLevel::Medium => Some(ThinkingLevel::Medium),
-        ModelThinkingLevel::High => Some(ThinkingLevel::High),
-        ModelThinkingLevel::Xhigh => Some(ThinkingLevel::Xhigh),
-        ModelThinkingLevel::Max => Some(ThinkingLevel::Max),
-    }
-}
-
 /// Resolve a supported pi level or model-specific Google mapping to a
 /// standard Google level.
 ///
@@ -186,8 +173,7 @@ pub fn get_disabled_google_thinking_config(model: &Model) -> Result<JsonValue, T
     if !uses_google_thinking_level(model) {
         return Ok(off);
     }
-    let Some(fallback) = as_thinking_level(clamp_thinking_level(model, ModelThinkingLevel::Off))
-    else {
+    let Some(fallback) = clamp_thinking_level(model, ModelThinkingLevel::Off).reasoning() else {
         return Ok(off);
     };
     let resolved = resolve_google_thinking_level(model, fallback)?;

@@ -19,8 +19,8 @@ use eukhe_ai::utils::retry::{is_retryable_assistant_error, retry_wait, RetryDela
 use eukhe_chord::context::{AbortController, AbortSignal, Context, BACKGROUND_CONTEXT};
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, AssistantMessageEvent, Message, ModelThinkingLevel,
-    StopReason, TextContent, ThinkingLevel, Tool, ToolCall, ToolResultMessage, UserContent,
-    UserContentBlock, UserMessage,
+    StopReason, TextContent, Tool, ToolCall, ToolResultMessage, UserContent, UserContentBlock,
+    UserMessage,
 };
 use futures::StreamExt;
 use serde_json::{json, Map, Value};
@@ -385,19 +385,6 @@ impl SideQuestionManager {
     }
 }
 
-/// pi-ai `reasoning` of a thinking level; `off` sends none.
-fn reasoning(level: ModelThinkingLevel) -> Option<ThinkingLevel> {
-    match level {
-        ModelThinkingLevel::Off => None,
-        ModelThinkingLevel::Minimal => Some(ThinkingLevel::Minimal),
-        ModelThinkingLevel::Low => Some(ThinkingLevel::Low),
-        ModelThinkingLevel::Medium => Some(ThinkingLevel::Medium),
-        ModelThinkingLevel::High => Some(ThinkingLevel::High),
-        ModelThinkingLevel::Xhigh => Some(ThinkingLevel::Xhigh),
-        ModelThinkingLevel::Max => Some(ThinkingLevel::Max),
-    }
-}
-
 /// The text blocks of an assistant message, joined.
 fn assistant_text(message: &AssistantMessage) -> String {
     message
@@ -508,7 +495,7 @@ async fn run_side_question(
     let mut retries = 0u64;
     loop {
         let mut options = SimpleStreamOptions {
-            reasoning: reasoning(agent.thinking_level),
+            reasoning: agent.thinking_level.reasoning(),
             disable_reasoning: matches!(agent.thinking_level, ModelThinkingLevel::Off),
             ..SimpleStreamOptions::default()
         };

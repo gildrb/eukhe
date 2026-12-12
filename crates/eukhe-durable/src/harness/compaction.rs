@@ -21,8 +21,8 @@ use eukhe_chord::delta::Draft;
 use eukhe_chord::json::to_json;
 use eukhe_types::pi_ai::{
     AssistantMessage, CacheRetention, Context as PiContext, Message, ModelThinkingLevel,
-    StopReason, SystemContent, SystemMessage, TextContent, ThinkingLevel, UserContent,
-    UserContentBlock, UserMessage,
+    StopReason, SystemContent, SystemMessage, TextContent, UserContent, UserContentBlock,
+    UserMessage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -270,19 +270,6 @@ fn request_max_tokens(max_tokens: f64) -> SessionResult<u64> {
     Ok(max_tokens as u64)
 }
 
-/// pi-ai `reasoning` of a pinned thinking level; `off` sends none.
-fn reasoning(level: ModelThinkingLevel) -> Option<ThinkingLevel> {
-    match level {
-        ModelThinkingLevel::Off => None,
-        ModelThinkingLevel::Minimal => Some(ThinkingLevel::Minimal),
-        ModelThinkingLevel::Low => Some(ThinkingLevel::Low),
-        ModelThinkingLevel::Medium => Some(ThinkingLevel::Medium),
-        ModelThinkingLevel::High => Some(ThinkingLevel::High),
-        ModelThinkingLevel::Xhigh => Some(ThinkingLevel::Xhigh),
-        ModelThinkingLevel::Max => Some(ThinkingLevel::Max),
-    }
-}
-
 /// The checkpoint a phase handler was dispatched for; the scheduler
 /// dispatches by `phase`, so another variant is a corrupt record.
 fn phase_mismatch(expected: &str) -> SessionError {
@@ -356,7 +343,7 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
     let signal = AbortSignal::any(&[runtime.signal(), deadline_controller.signal()]);
     options.stream.request.signal = Some(signal.clone());
     options.stream.session_id = Some(ensure_provider_session_id(&runtime, &cx).await?);
-    options.reasoning = reasoning(request.thinking_level);
+    options.reasoning = request.thinking_level.reasoning();
     let models = runtime.models();
     let context = PiContext {
         system_prompt: None,

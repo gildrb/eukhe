@@ -587,7 +587,7 @@ pub fn stream_simple(
     let reasoning_effort = options
         .reasoning
         .map(|reasoning| clamp_thinking_level(model, reasoning.into()))
-        .and_then(model_level_to_thinking_level);
+        .and_then(ModelThinkingLevel::reasoning);
     stream_with_options(
         model,
         context,
@@ -606,19 +606,6 @@ pub fn stream_simple(
             thinking_budgets: options.thinking_budgets,
         },
     )
-}
-
-/// `clampedReasoning === "off" ? undefined : clampedReasoning`.
-const fn model_level_to_thinking_level(level: ModelThinkingLevel) -> Option<ThinkingLevel> {
-    match level {
-        ModelThinkingLevel::Off => None,
-        ModelThinkingLevel::Minimal => Some(ThinkingLevel::Minimal),
-        ModelThinkingLevel::Low => Some(ThinkingLevel::Low),
-        ModelThinkingLevel::Medium => Some(ThinkingLevel::Medium),
-        ModelThinkingLevel::High => Some(ThinkingLevel::High),
-        ModelThinkingLevel::Xhigh => Some(ThinkingLevel::Xhigh),
-        ModelThinkingLevel::Max => Some(ThinkingLevel::Max),
-    }
 }
 
 /// The `openai-completions` module: TS `{ stream, streamSimple }`.
