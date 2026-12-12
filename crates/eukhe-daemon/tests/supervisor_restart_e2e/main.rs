@@ -32,7 +32,7 @@
     clippy::struct_excessive_bools,
     clippy::struct_field_names
 )]
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -68,110 +68,12 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
     )
 }
 
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
+#[path = "../support/command_client.rs"]
+mod command_client;
+type Client = command_client::Client<20, 20>;
 
-impl Client {
-    fn connect(socket: &Path) -> (Self, Value) {
-        let stream =
-            eukhe_types::platform::transport::connect_std(socket).expect("connect supervisor");
-        let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer: write_stream,
-        };
-        let hello = client.read_line();
-        (client, hello)
-    }
-
-    fn send(&mut self, value: &Value) {
-        let mut line = serde_json::to_string(value).expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        self.send(&json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }));
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-        }
-    }
-
-    /// Read until the response for `id`, buffering the outbound lines seen
-    /// first: the daemon emits events before the command reply (TS order),
-    /// so a bare `read_response` would discard them.
-    fn read_response_and_lines(&mut self, id: &str) -> (Value, std::collections::VecDeque<Value>) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut lines = std::collections::VecDeque::new();
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return (line, lines);
-            }
-            lines.push_back(line);
-        }
-    }
-
-    /// The first buffered-or-live outbound line of `line_type`. Buffered
-    /// lines of other types stay buffered; live lines of other types are
-    /// skipped, like a filtering read loop.
-    fn next_line_of_type(
-        &mut self,
-        lines: &mut std::collections::VecDeque<Value>,
-        line_type: &str,
-    ) -> Value {
-        if let Some(index) = lines.iter().position(|l| l["type"] == line_type) {
-            return lines.remove(index).expect("indexed line");
-        }
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            assert!(Instant::now() < deadline, "no {line_type} line arrived");
-            let line = self.read_line();
-            if line["type"] == line_type {
-                return line;
-            }
-        }
-    }
-}
+#[path = "../support/buffered_lines.rs"]
+mod buffered_lines;
 
 /// A raw private-frame client for one session worker's own socket (the
 /// worker serves direct connections even while no supervisor exists).
