@@ -61,10 +61,6 @@ fn row_text(content: &Value) -> String {
     }
 }
 
-/// The compaction summarizer request marker (the fixed summarization
-/// system prompt rides the request's first message).
-const SUMMARIZER_MARKER: &str = "context summarization assistant";
-
 /// An OpenAI-compatible SSE mock with a switchable failure mode for the
 /// compaction summarizer request: while `fail_summarizer` is set, any
 /// request carrying the summarization prompt gets a 500 (the forced
@@ -107,60 +103,12 @@ impl CompactionMock {
     }
 }
 
-fn chunk(delta: &Value, finish_reason: Option<&str>, usage: &Value) -> String {
-    json!({
-        "id": "chatcmpl-test",
-        "object": "chat.completion.chunk",
-        "created": 1_750_000_000,
-        "model": "mock-1",
-        "choices": [{
-            "index": 0,
-            "delta": delta,
-            "finish_reason": finish_reason,
-        }],
-        "usage": usage,
-    })
-    .to_string()
-}
-
-fn small_usage() -> Value {
-    json!({
-        "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
-        "prompt_tokens_details": {"cached_tokens": 0},
-    })
-}
-
-/// The crossing turn's reported usage. pi-durable compacts before a
-/// request once the context size (this usage plus the counted tokens
-/// after it) exceeds `contextWindow - reserveTokens` (`127_500` here; no
-/// `4_096` error floor), so `126_010` does not cross: `127_910` does.
-fn crossing_usage() -> Value {
-    json!({
-        "prompt_tokens": 127_900, "completion_tokens": 10, "total_tokens": 127_910,
-        "prompt_tokens_details": {"cached_tokens": 80},
-    })
-}
-
-fn is_summarizer_request(body: &Value) -> bool {
-    body["messages"].as_array().is_some_and(|messages| {
-        messages.iter().any(|message| {
-            let content = &message["content"];
-            let text = content
-                .as_str()
-                .map(str::to_string)
-                .or_else(|| {
-                    content
-                        .as_array()
-                        .and_then(|blocks| blocks.first())
-                        .and_then(|block| block.get("text"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .unwrap_or_default();
-            text.contains(SUMMARIZER_MARKER)
-        })
-    })
-}
+#[path = "support/completion.rs"]
+mod completion;
+use completion::{chunk, small_usage};
+#[path = "support/threshold.rs"]
+mod threshold;
+use threshold::{crossing_usage, is_summarizer_request};
 
 fn serve(
     mut stream: TcpStream,
