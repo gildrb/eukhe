@@ -8,8 +8,6 @@
 //! right session selector; unknown types keep failing with the TS wire
 //! error string.
 
-use eukhe_daemon::protocol::command_active_session_id;
-use eukhe_daemon::protocol::command_type_name;
 use eukhe_daemon::protocol::parse_supervisor_command_line;
 use eukhe_daemon::protocol::KNOWN_COMMAND_TYPES;
 
@@ -717,11 +715,11 @@ fn every_command_type_parses_and_routes() {
         let envelope = parse_supervisor_command_line(&line)
             .unwrap_or_else(|e| panic!("{type_name} must parse: {e}"));
         assert_eq!(
-            command_type_name(&envelope.command),
+            envelope.command.wire_name(),
             *type_name,
             "router must preserve the wire type"
         );
-        let selector = command_active_session_id(&envelope.command);
+        let selector = envelope.command.active_session_id();
         let wire_has_selector = wire.contains("activeSessionId");
         assert_eq!(
             selector.is_some(),

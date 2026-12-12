@@ -1,13 +1,12 @@
 //! Client connections: the per-connection task - read loop, dispatch,
 //! and the parsed-command execution surface.
 use super::{
-    broadcast, command_type_name, current_protocol_info, daemon_closing_shutdown_event,
-    input_admission_id, json, parse_supervisor_command_line, response_failure, response_line,
-    response_success, subscribers, util, Arc, AsyncBufReadExt, AsyncWriteExt, BufReader,
-    ClientRouting, DaemonCommand, DaemonOutbound, DaemonRuntimeIdentity, Duration,
-    EnvelopeParseError, Map, Ordering, Outbound, ResidentWorker, Result, RouteAdmission,
-    Supervisor, TransportStream, TypedCreateRejection, Value, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID,
-    DAEMON_SCHEMA_REVISION, ROUTE_TIMEOUT_MS,
+    broadcast, current_protocol_info, daemon_closing_shutdown_event, input_admission_id, json,
+    parse_supervisor_command_line, response_failure, response_line, response_success, subscribers,
+    util, Arc, AsyncBufReadExt, AsyncWriteExt, BufReader, ClientRouting, DaemonCommand,
+    DaemonOutbound, DaemonRuntimeIdentity, Duration, EnvelopeParseError, Map, Ordering, Outbound,
+    ResidentWorker, Result, RouteAdmission, Supervisor, TransportStream, TypedCreateRejection,
+    Value, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION, ROUTE_TIMEOUT_MS,
 };
 
 /// TS `OWNED_WORKER_DISCONNECT_GRACE_MS`: how long a client-owned worker
@@ -54,7 +53,7 @@ pub(crate) fn client_command_payload(
     command: &DaemonCommand,
     client_id: &str,
 ) -> Result<(&'static str, Value)> {
-    let type_name = command_type_name(command);
+    let type_name = command.wire_name();
     let mut payload = serde_json::to_value(command)?;
     if let Some(object) = payload.as_object_mut() {
         object.insert("clientId".to_string(), json!(client_id));
@@ -600,7 +599,9 @@ impl Supervisor {
         // before dispatch; duplicates and empty ids answer the TS parse
         // errors with `command: "parse"`.
         if let Some(admission_id) = crate::prompt_admission::input_admission_id(&envelope.command) {
-            let active_session_id = crate::protocol::command_active_session_id(&envelope.command)
+            let active_session_id = envelope
+                .command
+                .active_session_id()
                 .unwrap_or_default()
                 .to_string();
             if let Err(error) = connection
@@ -618,7 +619,7 @@ impl Supervisor {
                 );
             }
         }
-        let type_name = command_type_name(&envelope.command).to_string();
+        let type_name = envelope.command.wire_name().to_string();
         // Terminal shutdown admission gate: once the shutdown command has
         // flipped `shutting_down`, no later client command may reach a
         // worker (the stop pass may already be retiring it). The command

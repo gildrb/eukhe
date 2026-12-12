@@ -31,7 +31,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::{self, Message};
 
-use crate::command_policy::{verdict, wire_name, Verdict};
+use crate::command_policy::{verdict, Verdict};
 use crate::pairing::{self, Disk, Gate};
 use crate::protocol::{ClientFrame, EventCursor, ExportFormat, PromptMode, Request, ServerFrame};
 use crate::DashboardConfig;
@@ -510,7 +510,7 @@ impl Tab {
                     })
                 };
                 let addressed = read(&command)?;
-                let kind = wire_name(&addressed);
+                let kind = addressed.wire_name();
                 match verdict(&addressed) {
                     Verdict::Bound => {
                         let reply = TextReply::of(&addressed);

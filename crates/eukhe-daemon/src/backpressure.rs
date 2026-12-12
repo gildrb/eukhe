@@ -518,7 +518,7 @@ mod tests {
                 rest: serde_json::Map::default(),
             },
         ] {
-            let command_type = crate::protocol::command_type_name(&command);
+            let command_type = command.wire_name();
             let response = supervisor
                 .route_command_typed(
                     &resident,

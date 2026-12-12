@@ -155,19 +155,63 @@ pub struct PromptInput {
     pub reply_to: Option<String>,
 }
 
-/// Client commands, tagged by `type`. Every variant also carries `id` (when
-/// sent as a bare command) and a catch-all for unknown fields, so wire
-/// round-trips are lossless across schema revisions.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase"
-)]
-pub enum DaemonCommand {
-    List {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+macro_rules! daemon_commands {
+    (
+        $(
+            $(#[$meta:meta])*
+            $variant:ident $(
+                ( $(#[$attr:meta])* $session:ident: $session_type:ty $(,)? )
+            )? => $wire:literal $({ $($fields:tt)* })?,
+        )+
+    ) => {
+        /// Client commands, tagged by `type`. Every variant also carries `id` (when
+        /// sent as a bare command) and a catch-all for unknown fields, so wire
+        /// round-trips are lossless across schema revisions.
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(tag = "type", rename_all_fields = "camelCase")]
+        pub enum DaemonCommand {
+            $(
+                $(#[$meta])*
+                #[serde(rename = $wire)]
+                $variant {
+                    #[serde(default, skip_serializing_if = "Option::is_none")]
+                    id: Option<String>,
+                    $( $(#[$attr])* $session: $session_type, )?
+                    $($($fields)*)?
+                    #[serde(flatten)]
+                    rest: JsonMap,
+                },
+            )+
+        }
+
+        impl DaemonCommand {
+            /// All command tags, in declaration order.
+            pub const WIRE_NAMES: &'static [&'static str] = &[$($wire),+];
+
+            /// The command's wire tag (`type`), without serializing the command.
+            #[must_use]
+            pub fn wire_name(&self) -> &'static str {
+                match self {
+                    $(Self::$variant { .. } => $wire,)+
+                }
+            }
+
+            /// The session selector, distinct from a message's source or target.
+            #[must_use]
+            pub fn active_session_id(&self) -> Option<&str> {
+                match self {
+                    $(Self::$variant { $($session,)? .. } => daemon_commands!(@session $($session)?),)+
+                }
+            }
+        }
+    };
+    (@session) => { None };
+    // Borrow either a required String or an optional one as Option<&String>.
+    (@session $id:ident) => { Option::<&String>::from($id).map(String::as_str) };
+}
+
+daemon_commands! {
+    List => "list" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         all: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,28 +220,21 @@ pub enum DaemonCommand {
         session_dir: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         include_client_owned: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// `list_saved_sessions` (session-addressed or cwd-addressed forms share
     /// this shape; unaddressed fields stay absent).
-    ListSavedSessions {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    ListSavedSessions(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
+    ) => "list_saved_sessions" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_dir: Option<String>,
         #[serde(default)]
         scope: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    ListAgentPeers {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    ListAgentPeers => "list_agent_peers" {
         /// The requester's worker token; optional on the wire (the TS
         /// supervisor arm reads an absent token as an authentication
         /// failure, not a parse one).
@@ -206,47 +243,24 @@ pub enum DaemonCommand {
         /// Which rows answer; absent is [`AgentPeerScope::Live`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<AgentPeerScope>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    GetDirectWorkerTransport {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetDirectWorkerTransport(active_session_id: String) => "get_direct_worker_transport",
     /// The supervisor's process-level liveness verdict on the worker that
     /// hosts one session ([`super::WorkerLiveness`]), answered by the
     /// supervisor from the worker's pid without routing to the worker: a
     /// parent whose requests to a child fail asks this before it treats
     /// the child as gone.
-    GetWorkerLiveness {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetWorkerLiveness(active_session_id: String) => "get_worker_liveness",
     /// Worker-to-worker peer ticket (thin-supervisor stage 3): a worker
     /// acting for its session asks the supervisor to mint a single-use
     /// `worker`-purpose grant for a target worker's direct socket so the
     /// delivery bypasses the supervisor's route plane. Authenticated by
     /// the requester's worker token, like `list_agent_peers`.
-    GetWorkerPeerTransport {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    GetWorkerPeerTransport => "get_worker_peer_transport" {
         worker_token: String,
         target_active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    RosterSubscribe {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    RosterSubscribe => "roster_subscribe",
     /// Worker -> supervisor idle-passivation request (TS's whole-worker
     /// idle eviction, worker-driven): a parent-owned child worker whose
     /// park arm proved the idle state and whose idle clock crossed the
@@ -255,22 +269,16 @@ pub enum DaemonCommand {
     /// retirement, roster passivation). The supervisor verifies the worker
     /// token and the parent-owned descriptor before stopping. Clients
     /// never send this command; it rides the worker's supervisor link.
-    WorkerIdlePassivation {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    WorkerIdlePassivation => "worker_idle_passivation" {
         worker_token: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         idle_minutes: Option<u64>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Worker -> supervisor roster delta (the Rust-native form of the TS
     /// `roster_delta` worker frame): the worker pushes its slim session
     /// summary so the supervisor's roster tracks live status without
     /// polling. Authenticated by the worker token, like `worker_register`.
-    WorkerRosterDelta {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    WorkerRosterDelta => "worker_roster_delta" {
         worker_token: String,
         summary: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,8 +300,6 @@ pub enum DaemonCommand {
         /// generation mismatch.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker_instance_id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Worker -> supervisor provider admission (Rust-native): one model
     /// request of the worker's session (or of the chat-memory compactor the
@@ -304,26 +310,15 @@ pub enum DaemonCommand {
     /// connection closes. A background slot an interactive request takes
     /// back gets a `provider_admission_preempted` frame. Authenticated by
     /// the worker token.
-    ProviderAdmissionAcquire {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    ProviderAdmissionAcquire => "provider_admission_acquire" {
         worker_token: String,
         provider_id: String,
         /// Absent: interactive.
         #[serde(default)]
         priority: AdmissionPriority,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    RosterUnsubscribe {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    Create {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    RosterUnsubscribe => "roster_unsubscribe",
+    Create => "create" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_path: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,13 +338,8 @@ pub enum DaemonCommand {
         env: Option<std::collections::BTreeMap<String, String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         launch_env: Option<std::collections::BTreeMap<String, String>>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    Attach {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    Attach(active_session_id: String) => "attach" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_id: Option<DaemonClientId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -364,13 +354,8 @@ pub enum DaemonCommand {
         env: Option<std::collections::BTreeMap<String, String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         launch_env: Option<std::collections::BTreeMap<String, String>>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    Reattach {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    Reattach(active_session_id: String) => "reattach" {
         target_active_session_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_id: Option<DaemonClientId>,
@@ -384,44 +369,18 @@ pub enum DaemonCommand {
         env: Option<std::collections::BTreeMap<String, String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         launch_env: Option<std::collections::BTreeMap<String, String>>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    Detach {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    Detach(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
+    ) => "detach" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<DetachReason>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    CompleteOwnedSession {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    PromoteOwnedSession {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    Kill {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    Rename {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    CompleteOwnedSession(active_session_id: String) => "complete_owned_session",
+    PromoteOwnedSession(active_session_id: String) => "promote_owned_session",
+    Kill(active_session_id: String) => "kill",
+    Rename(active_session_id: String) => "rename" {
         name: String,
         /// Who directed the rename (`renamedBy` on the wire, TS
         /// `AgentFamilyRelationship` — only `"parent"` is sent): set when a
@@ -429,94 +388,44 @@ pub enum DaemonCommand {
         /// renamed session's transcript notice can name it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         renamed_by: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    Prompt {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    Prompt(active_session_id: String) => "prompt" {
         message: String,
         #[serde(flatten)]
         input: PromptInput,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    CancelPromptAdmission {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    CancelPromptAdmission(active_session_id: String) => "cancel_prompt_admission" {
         admission_id: String,
         /// Cancel session-owned work too when it has not started delivery.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cancel_owned: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    PromptAndWait {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    PromptAndWait(active_session_id: String) => "prompt_and_wait" {
         message: String,
         #[serde(flatten)]
         input: PromptInput,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    Steer {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    Steer(active_session_id: String) => "steer" {
         message: String,
         #[serde(flatten)]
         input: PromptInput,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    FollowUp {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    FollowUp(active_session_id: String) => "follow_up" {
         message: String,
         #[serde(flatten)]
         input: PromptInput,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    RestoreNextTurn {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    RestoreNextTurn(active_session_id: String) => "restore_next_turn" {
         messages: Vec<AgentMessage>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    RestoreActions {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    RestoreActions(active_session_id: String) => "restore_actions" {
         snapshot: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    AppendCustomMessage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    AppendCustomMessage(active_session_id: String) => "append_custom_message" {
         message: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    ResumeQueue {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    SendMessage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    ResumeQueue(active_session_id: String) => "resume_queue",
+    SendMessage => "send_message" {
         target_active_session_id: String,
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -525,92 +434,47 @@ pub enum DaemonCommand {
         agent_origin: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         delivery_mode: Option<Value>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    AgentMessagesStatus {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    AgentMessagesStatus(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    AgentMessagesPause {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    ) => "agent_messages_status",
+    AgentMessagesPause(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    AgentMessagesResume {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    ) => "agent_messages_pause",
+    AgentMessagesResume(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    AgentMessagesClear {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    Abort {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    ) => "agent_messages_resume",
+    AgentMessagesClear(active_session_id: String) => "agent_messages_clear",
+    Abort(active_session_id: String) => "abort",
     /// `pause_workers`: pause the worker tree of a session: every RLM child
     /// of it, recursively. Running model requests and tool calls finish; no
     /// new model request, tool call or spawn starts; each paused run parks
     /// at its next boundary. Nothing is cancelled. Reply: `{workers}`
     /// ([`super::SessionWorker`] rows).
-    PauseWorkers {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    PauseWorkers(active_session_id: String) => "pause_workers" {
         /// `true`: pause this session's own run too (a parent pausing its
         /// child's tree sets it; a client pausing a main session's workers
         /// leaves it absent, so main keeps talking).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         own_run: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// `resume_workers`: wake the paused worker tree of a session; each
     /// parked run continues where it parked, and the messages kept while it
     /// was paused are placed in order. Reply: `{workers}`.
-    ResumeWorkers {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ResumeWorkers(active_session_id: String) => "resume_workers" {
         /// `true`: resume this session's own run too.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         own_run: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// `abort_and_send_queued` (schema 29, capability-gated in TS): abort
     /// the active run and deliver the visible queued steering batch at the
     /// turn boundary; a plain abort when no steering is queued (TS
     /// `AgentSession.abortAndSendQueued`).
-    AbortAndSendQueued {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    StartSideQuestion {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    AbortAndSendQueued(active_session_id: String) => "abort_and_send_queued",
+    StartSideQuestion(active_session_id: String) => "start_side_question" {
         // Optional on the wire (the TS runtime validates nothing at
         // parse; a routing miss answers before the payload is read).
         #[serde(default)]
@@ -619,23 +483,13 @@ pub enum DaemonCommand {
         question: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         previous_turns: Option<Value>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    AbortSideQuestion {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    AbortSideQuestion(active_session_id: String) => "abort_side_question" {
         // Optional on the wire, like `start_side_question`'s payload.
         #[serde(default)]
         side_question_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    ExecuteBash {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ExecuteBash(active_session_id: String) => "execute_bash" {
         command: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exclude_from_context: Option<bool>,
@@ -643,49 +497,22 @@ pub enum DaemonCommand {
         transient: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run_id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    AbortBash {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    AbortBash(active_session_id: String) => "abort_bash",
     /// Rust-native extension, advertised by the `kernel_bash_activity` capability.
-    ListKernelBash {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    TailKernelBash {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ListKernelBash(active_session_id: String) => "list_kernel_bash",
+    TailKernelBash(active_session_id: String) => "tail_kernel_bash" {
         activity_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lines: Option<u32>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    KillKernelBash {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    KillKernelBash(active_session_id: String) => "kill_kernel_bash" {
         activity_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// The `/factory` view's bridge lane over the session kernel's factory
     /// executor (`graph`/`status`/`watch`/`run`/`stop`/`resume`).
     /// Rust-native extension, advertised by the `factory_activity` capability.
-    FactoryActivity {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    FactoryActivity(active_session_id: String) => "factory_activity" {
         action: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run_id: Option<String>,
@@ -693,604 +520,249 @@ pub enum DaemonCommand {
         spec_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_ms: Option<u64>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// The `/workflows` view's lane: the session's dynamic workflow runs
     /// (`Vec<WorkflowRunSnapshot>`), newest first. Advertised by the
     /// `workflow_activity` capability.
-    WorkflowActivity {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    WorkflowActivity(active_session_id: String) => "workflow_activity",
     /// Cancel one dynamic workflow run: its live agents stop and the run
     /// ends cancelled.
-    WorkflowCancel {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    WorkflowCancel(active_session_id: String) => "workflow_cancel" {
         run_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    CancelRlmChild {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    CancelRlmChild(active_session_id: String) => "cancel_rlm_child" {
         child_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    DeleteRlmSubagent {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    DeleteRlmSubagent(active_session_id: String) => "delete_rlm_subagent" {
         child_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    WaitForIdle {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    WaitForIdle(active_session_id: String) => "wait_for_idle" {
         /// Also hold until every RLM child run of the session settled
         /// (the `wait_for_headless_completion` barrier of the same name).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wait_for_rlm_quiescence: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    WaitForHeadlessCompletion {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    WaitForHeadlessCompletion(active_session_id: String) => "wait_for_headless_completion" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wait_for_rlm_quiescence: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    GetSessionHeader {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetState {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetConnectionState {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetMessages {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetRlmChildren {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetSessionStats {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetSessionHeader(active_session_id: String) => "get_session_header",
+    GetState(active_session_id: String) => "get_state",
+    GetConnectionState(active_session_id: String) => "get_connection_state",
+    GetMessages(active_session_id: String) => "get_messages",
+    GetRlmChildren(active_session_id: String) => "get_rlm_children",
+    GetSessionStats(active_session_id: String) => "get_session_stats",
     /// Rust-native: the session's budget (reply: [`super::BudgetReply`],
     /// `budget` null for a session without one).
-    GetBudget {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetBudget(active_session_id: String) => "get_budget",
     /// Rust-native: set the limits of the session's running run, or,
     /// while it runs nothing, of its next run (reply:
     /// [`super::BudgetReply`]): a number or `unlimited` per dimension.
-    SetBudget {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetBudget(active_session_id: String) => "set_budget" {
         limits: crate::budget::RunLimits,
         /// The session's standing limits instead (a create's `budget` on
         /// a live session it reuses, as a fresh create sets them): every
         /// run's from now on, the current run's included.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         standing: bool,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native: turn the principal's limits (`budget.limits`) on or
     /// off (reply: [`super::BudgetLimitsReply`]).
-    SetBudgetLimits {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetBudgetLimits(active_session_id: String) => "set_budget_limits" {
         on: bool,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native: add `amounts` to the session's budget, so an exhausted
     /// session works again; a session without a budget gets `amounts` as
     /// its budget (reply: [`super::BudgetReply`]).
-    AddBudget {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    AddBudget(active_session_id: String) => "add_budget" {
         amounts: crate::budget::BudgetAmounts,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native: replay the session's budget ledger and compare its
     /// settled spends with the reported total (reply:
     /// [`super::BudgetAuditReply`]).
-    AuditBudget {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    AuditBudget(active_session_id: String) => "audit_budget",
     /// Rust-native: restore the workspace to its snapshot at the start of
     /// the newest turn not undone (reply: [`crate::undo::UndoReply`]).
     /// Refused while a run is going (`run_in_progress`) and when no
     /// snapshot is left (`nothing_to_undo`).
-    UndoTurn {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    UndoTurn(active_session_id: String) => "undo_turn",
     /// Rust-native: the workspace's changes since the start of the newest
     /// turn not undone, or of the session's first turn (reply:
     /// [`crate::undo::TurnDiffReply`]; `nothing_to_diff` before the first
     /// turn).
-    GetTurnDiff {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    GetTurnDiff(active_session_id: String) => "get_turn_diff" {
         #[serde(default)]
         scope: crate::undo::DiffScope,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    GetContextTree {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetCommands {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetResourceSnapshot {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetMcpConnections {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetContextTree(active_session_id: String) => "get_context_tree",
+    GetCommands(active_session_id: String) => "get_commands",
+    GetResourceSnapshot(active_session_id: String) => "get_resource_snapshot",
+    GetMcpConnections(active_session_id: String) => "get_mcp_connections",
     /// The inline paste flow: install a pasted static token for one
     /// pasteable catalog service (`server`), binding it to the service
     /// endpoint and verifying with a real MCP handshake.
-    SetMcpStaticToken {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetMcpStaticToken(active_session_id: String) => "set_mcp_static_token" {
         server: String,
         token: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Remove one MCP connection: its credential and its connection record
     /// (the durable endpoint pin), in one step.
-    RemoveMcpConnection {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    RemoveMcpConnection(active_session_id: String) => "remove_mcp_connection" {
         server: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    ReplaceAcpMcpServers {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ReplaceAcpMcpServers(active_session_id: String) => "replace_acp_mcp_servers" {
         owner_id: String,
         servers: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    GetModelCatalog {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetAvailableModels {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetModelCatalog(active_session_id: String) => "get_model_catalog",
+    GetAvailableModels(active_session_id: String) => "get_available_models",
     /// Refresh the model lists of the signed-in providers (or the named
     /// `providers`) into the local overlay; the answer carries the report
     /// (`models_refresh::ModelsRefreshReport`), its text lines, and the
     /// catalog after it (the `get_model_catalog` payload).
-    RefreshModels {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    RefreshModels(active_session_id: String) => "refresh_models" {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         providers: Vec<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    GetQueue {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    MutateQueuedMessage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    GetQueue(active_session_id: String) => "get_queue",
+    MutateQueuedMessage(active_session_id: String) => "mutate_queued_message" {
         lane: Value,
         index: u64,
         expected_text: String,
         mutation: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    ClearQueue {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    AbortAndClearQueue {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    AcquireSessionInputPause {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ClearQueue(active_session_id: String) => "clear_queue",
+    AbortAndClearQueue(active_session_id: String) => "abort_and_clear_queue",
+    AcquireSessionInputPause(active_session_id: String) => "acquire_session_input_pause" {
         lease_key: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    ReleaseSessionInputPause {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ReleaseSessionInputPause(active_session_id: String) => "release_session_input_pause" {
         pause_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    CronList {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    CronList(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
+    ) => "cron_list" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         include_inactive: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    HeartbeatsList {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    HeartbeatsList(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    HeartbeatManage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ) => "heartbeats_list",
+    HeartbeatManage(active_session_id: String) => "heartbeat_manage" {
         job_id: String,
         action: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    CronAdd {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    CronAdd(active_session_id: String) => "cron_add" {
         schedule: String,
         prompt: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         promote_owned_session: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    CronCancel {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    CronCancel(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
+    ) => "cron_cancel" {
         job_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    HeartbeatGet {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    HeartbeatSet {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    HeartbeatGet(active_session_id: String) => "heartbeat_get",
+    HeartbeatSet(active_session_id: String) => "heartbeat_set" {
         schedule: String,
         prompt: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         delivery_mode: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         promote_owned_session: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    HeartbeatUpdate {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    HeartbeatUpdate(active_session_id: String) => "heartbeat_update" {
         action: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetModel {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetModel(active_session_id: String) => "set_model" {
         provider: String,
         model_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    CycleModel {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    CycleModel(active_session_id: String) => "cycle_model" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         direction: Option<CycleDirection>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetScopedModels {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetScopedModels(active_session_id: String) => "set_scoped_models" {
         scoped_models: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetThinkingLevel {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetThinkingLevel(active_session_id: String) => "set_thinking_level" {
         // Optional on the wire (the TS runtime reads it after routing).
         #[serde(default)]
         level: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetServiceTier {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetServiceTier(active_session_id: String) => "set_service_tier" {
         service_tier: Option<crate::ai::ServiceTier>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    CycleThinkingLevel {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    CycleThinkingLevel(active_session_id: String) => "cycle_thinking_level" {
         /// Absent: forward (the TS default).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         direction: Option<CycleDirection>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetTransport {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetTransport(active_session_id: String) => "set_transport" {
         transport: crate::ai::Transport,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetSteeringMode {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetSteeringMode(active_session_id: String) => "set_steering_mode" {
         mode: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetFollowUpMode {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetFollowUpMode(active_session_id: String) => "set_follow_up_mode" {
         mode: Value,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetAutoCompaction {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetAutoCompaction(active_session_id: String) => "set_auto_compaction" {
         enabled: bool,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetAutoRetry {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetAutoRetry(active_session_id: String) => "set_auto_retry" {
         enabled: bool,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Run a cvar command list (`eukhe_types::cvar`) for the session:
     /// its own sets and aliases, or with `global` the global config.cfg
     /// (`set` / `toggle` only). Answers `{ values, errors }`; a rejected
     /// command fails with `data: { kind, id?, message }` (`CvarFailureData`).
-    Cvar {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    Cvar(active_session_id: String) => "cvar" {
         line: String,
         #[serde(default)]
         global: bool,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Write the session's own sets of persisting cvars to its
     /// `agents/<agent>.cfg`.
-    CvarSave {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    Compact {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    CvarSave(active_session_id: String) => "cvar_save",
+    Compact(active_session_id: String) => "compact" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         custom_instructions: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    Refine {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    Refine(active_session_id: String) => "refine" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instructions: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rollback_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         global: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    AbortCompaction {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    AbortBranchSummary {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    AbortRetry {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    ExecuteBashAndWait {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    AbortCompaction(active_session_id: String) => "abort_compaction",
+    AbortBranchSummary(active_session_id: String) => "abort_branch_summary",
+    AbortRetry(active_session_id: String) => "abort_retry",
+    ExecuteBashAndWait(active_session_id: String) => "execute_bash_and_wait" {
         command: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    Reload {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    NewSession {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    Reload(active_session_id: String) => "reload",
+    NewSession(active_session_id: String) => "new_session" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_session: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SwitchSession {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SwitchSession(active_session_id: String) => "switch_session" {
         session_path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd_override: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    Fork {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    Fork(active_session_id: String) => "fork" {
         entry_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         position: Option<ForkPosition>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    NavigateTree {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    NavigateTree(active_session_id: String) => "navigate_tree" {
         target_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summarize: Option<bool>,
@@ -1300,23 +772,13 @@ pub enum DaemonCommand {
         replace_instructions: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    ImportJsonl {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ImportJsonl(active_session_id: String) => "import_jsonl" {
         input_path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd_override: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    ExportHtml {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ExportHtml(active_session_id: String) => "export_html" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output_path: Option<String>,
         /// The client's registered theme files (the resource system's
@@ -1325,144 +787,65 @@ pub enum DaemonCommand {
         /// the daemon resolves the session's resource themes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         theme_paths: Option<Vec<String>>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    ExportJsonl {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ExportJsonl(active_session_id: String) => "export_jsonl" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output_path: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetSessionName {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetSessionName(active_session_id: String) => "set_session_name" {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker_token: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    GetRlmMaxDepthStatus {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    SetRlmMaxDepth {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    GetRlmMaxDepthStatus(active_session_id: String) => "get_rlm_max_depth_status",
+    SetRlmMaxDepth(active_session_id: String) => "set_rlm_max_depth" {
         max_depth: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         global: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    RenameSavedSession {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    RenameSavedSession(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
+    ) => "rename_saved_session" {
         session_path: String,
         name: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    DeleteSavedSession {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    DeleteSavedSession(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_session_id: Option<String>,
+    ) => "delete_saved_session" {
         session_path: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    GetSessionContext {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetSessionTree {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetUserMessagesForForking {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetLastAssistantText {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetSessionContext(active_session_id: String) => "get_session_context",
+    GetSessionTree(active_session_id: String) => "get_session_tree",
+    GetUserMessagesForForking(active_session_id: String) => "get_user_messages_for_forking",
+    GetLastAssistantText(active_session_id: String) => "get_last_assistant_text",
     /// Rust-native: the session's run outcome, read from its durable
     /// state (its run in flight, its last run's terminal, its pending
     /// background jobs); the parent's child-settle watch reads it.
-    GetRunOutcome {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetRunOutcome(active_session_id: String) => "get_run_outcome",
     /// Rust-native: the session's ledger of steps a restart could not tell
     /// the outcome of and treated as not run, corrected or not (reply:
     /// [`crate::effects::UnknownEffectsReply`]).
-    GetUnknownEffects {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetUnknownEffects(active_session_id: String) => "get_unknown_effects",
     /// Rust-native: the root session's ledger of irreversible effects that
     /// ran, by id (reply: [`crate::effects::RanEffectsReply`]).
-    GetRanEffects {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetRanEffects(active_session_id: String) => "get_ran_effects",
     /// Rust-native, worker to worker over the supervisor: a subagent
     /// session hands one irreversible effect that ran to its parent, which
     /// records it in its ledger when it is the root, else hands it on. The
     /// response data is the [`crate::effects::RanEffect`] as recorded.
-    RelayRanEffect {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    RelayRanEffect(
         /// The parent session (its persisted id, else its live id).
         active_session_id: String,
+    ) => "relay_ran_effect" {
         effect: crate::effects::RanEffectDraft,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native, advertised by the `editor_permission` capability: an
     /// editor's answer to one `editor_permission` frame.
-    AnswerEditorPermission {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    AnswerEditorPermission(active_session_id: String) => "answer_editor_permission" {
         request_id: String,
         verdict: crate::effects::EditorVerdict,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native, worker to worker over the supervisor: a subagent
     /// session hands one editor permission question to its parent, which
@@ -1470,36 +853,25 @@ pub enum DaemonCommand {
     /// The response data is `{"verdict": "allow" | "reject" |
     /// "unsupported"}` ([`crate::effects::EditorVerdict`]); with no editor
     /// attached it is `allow`.
-    RelayEditorPermission {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    RelayEditorPermission(
         /// The parent session (its persisted id, else its live id).
         active_session_id: String,
+    ) => "relay_editor_permission" {
         request: crate::effects::EditorPermissionRequest,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native: an optional correction of the uncorrected entry
     /// `effect_id` after looking at the world; nothing waits for one
     /// (reply: [`crate::effects::ResolvedEffectReply`]).
-    ResolveUnknownEffect {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    ResolveUnknownEffect(active_session_id: String) => "resolve_unknown_effect" {
         effect_id: String,
         resolution: crate::effects::EffectResolution,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native: set the acceptance checks of the session's task as
     /// its owner (an SDK client). The checks replace the current ones
     /// (none clears them) and every verdict starts over; the intent check
     /// joins them unless `intent` is false. Answers the new
     /// `AcceptanceState`.
-    SetAcceptance {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetAcceptance(active_session_id: String) => "set_acceptance" {
         /// The explicit checks.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         checks: Vec<CheckSpec>,
@@ -1510,126 +882,65 @@ pub enum DaemonCommand {
         /// true.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         intent: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native: the acceptance of the session's task (its
     /// `AcceptanceState`).
-    GetAcceptance {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    GetSystemPrompt {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetAcceptance(active_session_id: String) => "get_acceptance",
+    GetSystemPrompt(active_session_id: String) => "get_system_prompt",
     /// Rust-native extension, advertised by the `chat_view` capability:
     /// the view the session's next turn starts from (its pinned call),
     /// for the interactive client's startup block (reply:
     /// [`super::ChatViewReply`]).
-    GetChatView {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    GetChatView(active_session_id: String) => "get_chat_view",
     /// Rust-native extension, advertised by the `memory` capability: the
     /// chat memory's status and view, or one zoom into it, for `/memory`
     /// and the status gauge (reply: [`super::MemoryReply`]).
-    GetMemory {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    GetMemory(active_session_id: String) => "get_memory" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         zoom: Option<super::MemoryZoom>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native extension, advertised by the `memory_tree` capability:
     /// one level of the chat memory's tree -- the view's lines, or what the
     /// line `node` opens into -- each line dated and with its message kinds,
     /// for the `/memory` tree and the dashboard (reply:
     /// [`super::MemoryTreeReply`]).
-    GetMemoryTree {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    GetMemoryTree(active_session_id: String) => "get_memory_tree" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<super::MemoryZoom>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native extension, advertised by the `state_tree` capability:
     /// the session state tree, whole, or the records after the client
     /// cursor `since` (reply: [`super::StateTreeReply`]).
-    GetStateTree {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    GetStateTree(active_session_id: String) => "get_state_tree" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<u64>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native extension, advertised by the `state_tree` capability:
     /// subscribe this connection to the session state tree. The reply is
     /// the `get_state_tree` reply (the snapshot, or the records after
     /// `since`); from then on the connection gets each new record batch as
     /// a `state_tree_update` frame (reply: [`super::StateTreeReply`]).
-    SubscribeStateTree {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SubscribeStateTree(active_session_id: String) => "subscribe_state_tree" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<u64>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native extension, advertised by the `state_tree` capability:
     /// end this connection's state tree subscription for the session. A
     /// closed connection ends its subscriptions too.
-    UnsubscribeStateTree {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    UnsubscribeStateTree(active_session_id: String) => "unsubscribe_state_tree",
     /// Rust-native extension, advertised by the `state_tree` capability:
     /// what a rewind of the state tree to `cursor` does (reply:
     /// [`super::StateRewindPlanReply`]).
-    GetStateRewindPlan {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    GetStateRewindPlan(active_session_id: String) => "get_state_rewind_plan" {
         cursor: u64,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    GetToolDefinition {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    GetToolDefinition(active_session_id: String) => "get_tool_definition" {
         name: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    SetSessionEntryLabel {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    SetSessionEntryLabel(active_session_id: String) => "set_session_entry_label" {
         entry_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native client command (operator directive 2026-09-29): the
     /// interactive client's report that it just drew the Anthropic
@@ -1639,53 +950,27 @@ pub enum DaemonCommand {
     /// per interactive-mode instance, so the TS protocol has no
     /// counterpart; an older daemon rejects the frame and the client
     /// degrades to its per-instance gate).
-    MarkAnthropicWarningShown {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
+    MarkAnthropicWarningShown(active_session_id: String) => "mark_anthropic_warning_shown",
     /// Rust-native worker command: an agent's final answer to a user's
     /// `@name` message, delivered to the session the user sent it from.
     /// The session commits it as an `agent_reply` row once per `reply_id`
     /// (a redelivery is a no-op); it never starts a turn.
-    AgentReply {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    AgentReply(
         /// The session the user's message came from.
         active_session_id: String,
+    ) => "agent_reply" {
         /// The answering agent's display name.
         from: String,
         text: String,
         /// The owed reply's durable id (the row's dedupe key).
         reply_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    AckResult {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    AckResult => "ack_result" {
         command_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-    RetryWorker {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    Restart {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
-    },
-    Shutdown {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    RetryWorker(active_session_id: String) => "retry_worker",
+    Restart => "restart",
+    Shutdown => "shutdown" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         force: Option<bool>,
         /// `true`: stop only when no session holds work. The supervisor
@@ -1696,18 +981,13 @@ pub enum DaemonCommand {
         /// know this field.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_idle: Option<bool>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Session-worker self-registration (worker -> supervisor). A booting
     /// worker presents its supervisor-issued identity so the supervisor can
     /// rebuild its roster; the same command re-registers the worker after a
     /// supervisor restart (the token was issued when the supervisor spawned
     /// or adopted the worker, so only the real worker can present it).
-    WorkerRegister {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        active_session_id: String,
+    WorkerRegister(active_session_id: String) => "worker_register" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
         socket_path: String,
@@ -1718,8 +998,6 @@ pub enum DaemonCommand {
         /// supervisor adopts only a worker of its own build.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         build_id: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native client command: a headless (print/json/RPC) session
     /// that hosts subagents on this supervisor joins the roster as their
@@ -1729,9 +1007,7 @@ pub enum DaemonCommand {
     /// connection (`headless_parent_delivery` frames, answered with
     /// [`DaemonCommand::HeadlessParentReceipt`]); the connection's close
     /// unregisters it and stops its resident children.
-    RegisterHeadlessParent {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    RegisterHeadlessParent => "register_headless_parent" {
         session_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_name: Option<String>,
@@ -1739,188 +1015,18 @@ pub enum DaemonCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_file: Option<String>,
         cwd: String,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
     /// Rust-native client command: a registered headless parent's answer
     /// to the `headless_parent_delivery` frame `delivery_id`: the
     /// delivery receipt (the shape `worker_deliver_message` answers), or
     /// the error that refused the message.
-    HeadlessParentReceipt {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
+    HeadlessParentReceipt => "headless_parent_receipt" {
         delivery_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         receipt: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
-        #[serde(flatten)]
-        rest: JsonMap,
     },
-}
-
-impl DaemonCommand {
-    /// The command's wire tag (`type`), without serializing the command.
-    // One arm per command: the 152 wire tags cannot split without losing
-    // the single list.
-    #[allow(clippy::too_many_lines)]
-    #[must_use]
-    pub fn wire_name(&self) -> &'static str {
-        match self {
-            Self::List { .. } => "list",
-            Self::ListSavedSessions { .. } => "list_saved_sessions",
-            Self::ListAgentPeers { .. } => "list_agent_peers",
-            Self::GetDirectWorkerTransport { .. } => "get_direct_worker_transport",
-            Self::GetWorkerLiveness { .. } => "get_worker_liveness",
-            Self::GetWorkerPeerTransport { .. } => "get_worker_peer_transport",
-            Self::RosterSubscribe { .. } => "roster_subscribe",
-            Self::WorkerIdlePassivation { .. } => "worker_idle_passivation",
-            Self::WorkerRosterDelta { .. } => "worker_roster_delta",
-            Self::ProviderAdmissionAcquire { .. } => "provider_admission_acquire",
-            Self::RosterUnsubscribe { .. } => "roster_unsubscribe",
-            Self::Create { .. } => "create",
-            Self::Attach { .. } => "attach",
-            Self::Reattach { .. } => "reattach",
-            Self::Detach { .. } => "detach",
-            Self::CompleteOwnedSession { .. } => "complete_owned_session",
-            Self::PromoteOwnedSession { .. } => "promote_owned_session",
-            Self::Kill { .. } => "kill",
-            Self::Rename { .. } => "rename",
-            Self::Prompt { .. } => "prompt",
-            Self::CancelPromptAdmission { .. } => "cancel_prompt_admission",
-            Self::PromptAndWait { .. } => "prompt_and_wait",
-            Self::Steer { .. } => "steer",
-            Self::FollowUp { .. } => "follow_up",
-            Self::RestoreNextTurn { .. } => "restore_next_turn",
-            Self::RestoreActions { .. } => "restore_actions",
-            Self::AppendCustomMessage { .. } => "append_custom_message",
-            Self::ResumeQueue { .. } => "resume_queue",
-            Self::SendMessage { .. } => "send_message",
-            Self::AgentMessagesStatus { .. } => "agent_messages_status",
-            Self::AgentMessagesPause { .. } => "agent_messages_pause",
-            Self::AgentMessagesResume { .. } => "agent_messages_resume",
-            Self::AgentMessagesClear { .. } => "agent_messages_clear",
-            Self::Abort { .. } => "abort",
-            Self::PauseWorkers { .. } => "pause_workers",
-            Self::ResumeWorkers { .. } => "resume_workers",
-            Self::AbortAndSendQueued { .. } => "abort_and_send_queued",
-            Self::StartSideQuestion { .. } => "start_side_question",
-            Self::AbortSideQuestion { .. } => "abort_side_question",
-            Self::ExecuteBash { .. } => "execute_bash",
-            Self::AbortBash { .. } => "abort_bash",
-            Self::ListKernelBash { .. } => "list_kernel_bash",
-            Self::TailKernelBash { .. } => "tail_kernel_bash",
-            Self::KillKernelBash { .. } => "kill_kernel_bash",
-            Self::FactoryActivity { .. } => "factory_activity",
-            Self::WorkflowActivity { .. } => "workflow_activity",
-            Self::WorkflowCancel { .. } => "workflow_cancel",
-            Self::CancelRlmChild { .. } => "cancel_rlm_child",
-            Self::DeleteRlmSubagent { .. } => "delete_rlm_subagent",
-            Self::WaitForIdle { .. } => "wait_for_idle",
-            Self::WaitForHeadlessCompletion { .. } => "wait_for_headless_completion",
-            Self::GetSessionHeader { .. } => "get_session_header",
-            Self::GetState { .. } => "get_state",
-            Self::GetConnectionState { .. } => "get_connection_state",
-            Self::GetMessages { .. } => "get_messages",
-            Self::GetRlmChildren { .. } => "get_rlm_children",
-            Self::GetSessionStats { .. } => "get_session_stats",
-            Self::GetBudget { .. } => "get_budget",
-            Self::SetBudget { .. } => "set_budget",
-            Self::SetBudgetLimits { .. } => "set_budget_limits",
-            Self::AddBudget { .. } => "add_budget",
-            Self::AuditBudget { .. } => "audit_budget",
-            Self::UndoTurn { .. } => "undo_turn",
-            Self::GetTurnDiff { .. } => "get_turn_diff",
-            Self::GetContextTree { .. } => "get_context_tree",
-            Self::GetCommands { .. } => "get_commands",
-            Self::GetResourceSnapshot { .. } => "get_resource_snapshot",
-            Self::GetMcpConnections { .. } => "get_mcp_connections",
-            Self::SetMcpStaticToken { .. } => "set_mcp_static_token",
-            Self::RemoveMcpConnection { .. } => "remove_mcp_connection",
-            Self::ReplaceAcpMcpServers { .. } => "replace_acp_mcp_servers",
-            Self::GetModelCatalog { .. } => "get_model_catalog",
-            Self::GetAvailableModels { .. } => "get_available_models",
-            Self::RefreshModels { .. } => "refresh_models",
-            Self::GetQueue { .. } => "get_queue",
-            Self::MutateQueuedMessage { .. } => "mutate_queued_message",
-            Self::ClearQueue { .. } => "clear_queue",
-            Self::AbortAndClearQueue { .. } => "abort_and_clear_queue",
-            Self::AcquireSessionInputPause { .. } => "acquire_session_input_pause",
-            Self::ReleaseSessionInputPause { .. } => "release_session_input_pause",
-            Self::CronList { .. } => "cron_list",
-            Self::HeartbeatsList { .. } => "heartbeats_list",
-            Self::HeartbeatManage { .. } => "heartbeat_manage",
-            Self::CronAdd { .. } => "cron_add",
-            Self::CronCancel { .. } => "cron_cancel",
-            Self::HeartbeatGet { .. } => "heartbeat_get",
-            Self::HeartbeatSet { .. } => "heartbeat_set",
-            Self::HeartbeatUpdate { .. } => "heartbeat_update",
-            Self::SetModel { .. } => "set_model",
-            Self::CycleModel { .. } => "cycle_model",
-            Self::SetScopedModels { .. } => "set_scoped_models",
-            Self::SetThinkingLevel { .. } => "set_thinking_level",
-            Self::SetServiceTier { .. } => "set_service_tier",
-            Self::CycleThinkingLevel { .. } => "cycle_thinking_level",
-            Self::SetTransport { .. } => "set_transport",
-            Self::SetSteeringMode { .. } => "set_steering_mode",
-            Self::SetFollowUpMode { .. } => "set_follow_up_mode",
-            Self::SetAutoCompaction { .. } => "set_auto_compaction",
-            Self::SetAutoRetry { .. } => "set_auto_retry",
-            Self::Cvar { .. } => "cvar",
-            Self::CvarSave { .. } => "cvar_save",
-            Self::Compact { .. } => "compact",
-            Self::Refine { .. } => "refine",
-            Self::AbortCompaction { .. } => "abort_compaction",
-            Self::AbortBranchSummary { .. } => "abort_branch_summary",
-            Self::AbortRetry { .. } => "abort_retry",
-            Self::ExecuteBashAndWait { .. } => "execute_bash_and_wait",
-            Self::Reload { .. } => "reload",
-            Self::NewSession { .. } => "new_session",
-            Self::SwitchSession { .. } => "switch_session",
-            Self::Fork { .. } => "fork",
-            Self::NavigateTree { .. } => "navigate_tree",
-            Self::ImportJsonl { .. } => "import_jsonl",
-            Self::ExportHtml { .. } => "export_html",
-            Self::ExportJsonl { .. } => "export_jsonl",
-            Self::SetSessionName { .. } => "set_session_name",
-            Self::GetRlmMaxDepthStatus { .. } => "get_rlm_max_depth_status",
-            Self::SetRlmMaxDepth { .. } => "set_rlm_max_depth",
-            Self::RenameSavedSession { .. } => "rename_saved_session",
-            Self::DeleteSavedSession { .. } => "delete_saved_session",
-            Self::GetSessionContext { .. } => "get_session_context",
-            Self::GetSessionTree { .. } => "get_session_tree",
-            Self::GetUserMessagesForForking { .. } => "get_user_messages_for_forking",
-            Self::GetLastAssistantText { .. } => "get_last_assistant_text",
-            Self::GetRunOutcome { .. } => "get_run_outcome",
-            Self::GetUnknownEffects { .. } => "get_unknown_effects",
-            Self::GetRanEffects { .. } => "get_ran_effects",
-            Self::RelayRanEffect { .. } => "relay_ran_effect",
-            Self::AnswerEditorPermission { .. } => "answer_editor_permission",
-            Self::RelayEditorPermission { .. } => "relay_editor_permission",
-            Self::ResolveUnknownEffect { .. } => "resolve_unknown_effect",
-            Self::SetAcceptance { .. } => "set_acceptance",
-            Self::GetAcceptance { .. } => "get_acceptance",
-            Self::GetSystemPrompt { .. } => "get_system_prompt",
-            Self::GetChatView { .. } => "get_chat_view",
-            Self::GetMemory { .. } => "get_memory",
-            Self::GetMemoryTree { .. } => "get_memory_tree",
-            Self::GetStateTree { .. } => "get_state_tree",
-            Self::SubscribeStateTree { .. } => "subscribe_state_tree",
-            Self::UnsubscribeStateTree { .. } => "unsubscribe_state_tree",
-            Self::GetStateRewindPlan { .. } => "get_state_rewind_plan",
-            Self::GetToolDefinition { .. } => "get_tool_definition",
-            Self::SetSessionEntryLabel { .. } => "set_session_entry_label",
-            Self::MarkAnthropicWarningShown { .. } => "mark_anthropic_warning_shown",
-            Self::AgentReply { .. } => "agent_reply",
-            Self::AckResult { .. } => "ack_result",
-            Self::RetryWorker { .. } => "retry_worker",
-            Self::Restart { .. } => "restart",
-            Self::Shutdown { .. } => "shutdown",
-            Self::WorkerRegister { .. } => "worker_register",
-            Self::RegisterHeadlessParent { .. } => "register_headless_parent",
-            Self::HeadlessParentReceipt { .. } => "headless_parent_receipt",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1942,103 +1048,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prompt_family_roundtrip() {
-        rt::<DaemonCommand>(
+    fn commands_roundtrip() {
+        for wire in [
             r#"{"type":"steer","activeSessionId":"s1","message":"m","content":[{"type":"text","text":"x"}],"streamingBehavior":"steer","queueKey":"q","admissionId":"a1"}"#,
-        );
-        rt::<DaemonCommand>(
             r#"{"type":"cancel_prompt_admission","activeSessionId":"s1","admissionId":"a1","cancelOwned":true}"#,
-        );
-    }
-
-    #[test]
-    fn worker_register_roundtrip() {
-        rt::<DaemonCommand>(
             r#"{"type":"worker_register","activeSessionId":"abc123def456","sessionId":"s-uuid","socketPath":"/tmp/w.sock","workerInstanceId":"inst-1","token":"tok","pid":4242}"#,
-        );
-    }
-
-    #[test]
-    fn mark_anthropic_warning_shown_roundtrip() {
-        rt::<DaemonCommand>(r#"{"type":"mark_anthropic_warning_shown","activeSessionId":"s1"}"#);
-    }
-
-    #[test]
-    fn roster_scope_roundtrip() {
-        rt::<DaemonCommand>(r#"{"type":"list_agent_peers","workerToken":"t","scope":"roster"}"#);
-    }
-
-    #[test]
-    fn agent_reply_and_prompt_reply_to_roundtrip() {
-        rt::<DaemonCommand>(
+            r#"{"type":"mark_anthropic_warning_shown","activeSessionId":"s1"}"#,
+            r#"{"type":"list_agent_peers","workerToken":"t","scope":"roster"}"#,
             r#"{"type":"agent_reply","activeSessionId":"root","from":"alpha","text":"42","replyId":"r1"}"#,
-        );
-        rt::<DaemonCommand>(
             r#"{"type":"prompt","activeSessionId":"alpha","message":"what number?","replyTo":"root"}"#,
-        );
-    }
-
-    #[test]
-    fn get_chat_view_roundtrip() {
-        rt::<DaemonCommand>(r#"{"type":"get_chat_view","activeSessionId":"s1"}"#);
-    }
-
-    #[test]
-    fn get_memory_roundtrip() {
-        rt::<DaemonCommand>(r#"{"type":"get_memory","activeSessionId":"s1"}"#);
-        rt::<DaemonCommand>(
+            r#"{"type":"get_chat_view","activeSessionId":"s1"}"#,
+            r#"{"type":"get_memory","activeSessionId":"s1"}"#,
             r#"{"type":"get_memory","activeSessionId":"s1","zoom":{"id":40,"count":8}}"#,
-        );
-    }
-
-    #[test]
-    fn get_memory_tree_roundtrip() {
-        rt::<DaemonCommand>(r#"{"type":"get_memory_tree","activeSessionId":"s1"}"#);
-        rt::<DaemonCommand>(
+            r#"{"type":"get_memory_tree","activeSessionId":"s1"}"#,
             r#"{"type":"get_memory_tree","activeSessionId":"s1","node":{"id":40,"count":8}}"#,
-        );
-    }
-
-    #[test]
-    fn get_state_tree_and_rewind_plan_roundtrip() {
-        rt::<DaemonCommand>(r#"{"type":"get_state_tree","activeSessionId":"s1"}"#);
-        rt::<DaemonCommand>(r#"{"type":"get_state_tree","activeSessionId":"s1","since":12}"#);
-        rt::<DaemonCommand>(
+            r#"{"type":"get_state_tree","activeSessionId":"s1"}"#,
+            r#"{"type":"get_state_tree","activeSessionId":"s1","since":12}"#,
             r#"{"type":"get_state_rewind_plan","activeSessionId":"s1","cursor":0}"#,
-        );
-        rt::<DaemonCommand>(r#"{"type":"subscribe_state_tree","activeSessionId":"s1","since":3}"#);
-        rt::<DaemonCommand>(r#"{"type":"unsubscribe_state_tree","activeSessionId":"s1"}"#);
-    }
-
-    #[test]
-    fn unknown_effect_commands_roundtrip() {
-        rt::<DaemonCommand>(r#"{"type":"get_unknown_effects","activeSessionId":"s1"}"#);
-        rt::<DaemonCommand>(
+            r#"{"type":"subscribe_state_tree","activeSessionId":"s1","since":3}"#,
+            r#"{"type":"unsubscribe_state_tree","activeSessionId":"s1"}"#,
+            r#"{"type":"get_unknown_effects","activeSessionId":"s1"}"#,
             r#"{"type":"resolve_unknown_effect","activeSessionId":"s1","effectId":"tool:c1","resolution":"notRun"}"#,
-        );
-    }
-
-    #[test]
-    fn ran_effect_and_editor_permission_commands_roundtrip() {
-        rt::<DaemonCommand>(r#"{"type":"get_ran_effects","activeSessionId":"s1"}"#);
-        rt::<DaemonCommand>(
+            r#"{"type":"get_ran_effects","activeSessionId":"s1"}"#,
             r#"{"type":"relay_ran_effect","activeSessionId":"s1","effect":{"key":"s2:c1:0","kind":"shellStep","command":"git push","classes":["exec","net"],"agent":"fix-tests","sessionId":"s2","atMs":5}}"#,
-        );
-        rt::<DaemonCommand>(
             r#"{"type":"answer_editor_permission","activeSessionId":"s1","requestId":"c1:0","verdict":"unsupported"}"#,
-        );
-        rt::<DaemonCommand>(
             r#"{"type":"relay_editor_permission","activeSessionId":"s1","request":{"requestId":"c1:0","toolCallId":"c1","command":"git push","classes":["net"],"agent":"fix-tests"}}"#,
-        );
+            r#"{"type":"set_acceptance","activeSessionId":"s1","checks":[{"kind":"command","command":"cargo test","expect":0,"timeoutMs":60000,"protect":["tests/a.rs"]},{"kind":"judge","condition":"the README says how","evidence":["cat README.md"]}],"maxReturns":2,"intent":false}"#,
+            r#"{"type":"set_acceptance","activeSessionId":"s1"}"#,
+            r#"{"type":"get_acceptance","activeSessionId":"s1"}"#,
+        ] {
+            rt::<DaemonCommand>(wire);
+        }
     }
 
     #[test]
-    fn set_and_get_acceptance_roundtrip() {
-        rt::<DaemonCommand>(
-            r#"{"type":"set_acceptance","activeSessionId":"s1","checks":[{"kind":"command","command":"cargo test","expect":0,"timeoutMs":60000,"protect":["tests/a.rs"]},{"kind":"judge","condition":"the README says how","evidence":["cat README.md"]}],"maxReturns":2,"intent":false}"#,
-        );
-        rt::<DaemonCommand>(r#"{"type":"set_acceptance","activeSessionId":"s1"}"#);
-        rt::<DaemonCommand>(r#"{"type":"get_acceptance","activeSessionId":"s1"}"#);
+    fn omitted_acceptance_fields_use_check_defaults() {
         let command: DaemonCommand = serde_json::from_str(
             r#"{"type":"set_acceptance","activeSessionId":"s1","checks":[{"kind":"command","command":"true"}]}"#,
         )
@@ -2063,48 +1107,5 @@ mod tests {
             }]
         );
         assert_eq!((max_returns, intent), (None, None));
-    }
-    #[test]
-    fn wire_name_matches_the_serialized_type_tag() {
-        let commands = [
-            DaemonCommand::Restart {
-                id: None,
-                rest: JsonMap::new(),
-            },
-            DaemonCommand::Shutdown {
-                id: None,
-                force: None,
-                if_idle: None,
-                rest: JsonMap::new(),
-            },
-            DaemonCommand::CvarSave {
-                id: None,
-                active_session_id: "s1".to_owned(),
-                rest: JsonMap::new(),
-            },
-            DaemonCommand::ReplaceAcpMcpServers {
-                id: None,
-                active_session_id: "s1".to_owned(),
-                owner_id: "o1".to_owned(),
-                servers: serde_json::Value::Array(Vec::new()),
-                rest: JsonMap::new(),
-            },
-            DaemonCommand::SetRlmMaxDepth {
-                id: None,
-                active_session_id: "s1".to_owned(),
-                max_depth: 4,
-                global: None,
-                rest: JsonMap::new(),
-            },
-        ];
-        for command in commands {
-            let wire = serde_json::to_value(&command).expect("serializable command");
-            assert_eq!(
-                wire.get("type").and_then(serde_json::Value::as_str),
-                Some(command.wire_name()),
-                "{}",
-                command.wire_name()
-            );
-        }
     }
 }

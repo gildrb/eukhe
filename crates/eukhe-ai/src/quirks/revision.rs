@@ -3,8 +3,6 @@
 //! port of omp's taxonomy revisions (`packages/catalog/src/compat/
 //! revision.ts`, `taxonomy.ts` `extractRevision`).
 
-use std::cmp::Ordering;
-
 /// A `major.minor.patch` triple; an omitted component is 0.
 pub(super) type Revision = [u8; 3];
 
@@ -37,29 +35,23 @@ fn component(digits: &[u8]) -> Option<u8> {
 /// The revision at the start of `value` (which starts with a digit): up
 /// to three components, separated by `.` or by `-` with a digit after it.
 /// Digits that run into a letter are a size (`32b`), not a component.
-fn leading(value: &[u8]) -> Option<Revision> {
-    let mut out = [0u8; 3];
-    let mut count = 0;
-    let mut index = 0;
-    while count < 3 {
-        let start = index;
-        while value.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        let size = value.get(index).is_some_and(u8::is_ascii_alphabetic);
-        let Some(part) = component(&value[start..index]).filter(|_| !size) else {
+fn leading(mut value: &[u8]) -> Option<Revision> {
+    let mut out = [0; 3];
+    for (count, slot) in out.iter_mut().enumerate() {
+        let len = value
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        let (digits, suffix) = value.split_at(len);
+        let size = suffix.first().is_some_and(u8::is_ascii_alphabetic);
+        let Some(part) = component(digits).filter(|_| !size) else {
             return (count > 0).then_some(out);
         };
-        out[count] = part;
-        count += 1;
-        let Some(&separator) = value.get(index) else {
+        *slot = part;
+        let [b'.' | b'-', tail @ ..] = suffix else {
             break;
         };
-        let digit_next = value.get(index + 1).is_some_and(u8::is_ascii_digit);
-        if !matches!(separator, b'.' | b'-') || !digit_next {
-            break;
-        }
-        index += 1;
+        value = tail;
     }
     Some(out)
 }
@@ -73,6 +65,14 @@ pub(super) fn of(id: &str, prefix: &str) -> Option<Revision> {
     let tail = bare.strip_prefix(prefix)?;
     let digit = tail.find(|c: char| c.is_ascii_digit())?;
     leading(&tail.as_bytes()[digit..])
+}
+
+fn operand(text: &str) -> Option<Revision> {
+    let mut revision = [0; 3];
+    for (index, part) in text.split('.').enumerate() {
+        *revision.get_mut(index)? = component(part.as_bytes())?;
+    }
+    Some(revision)
 }
 
 /// Why a revision range does not parse.
@@ -97,7 +97,7 @@ impl Range {
         let terms = text
             .split_whitespace()
             .map(|term| {
-                let (op, operand) = [
+                let (op, text) = [
                     (">=", Op::Ge),
                     (">", Op::Gt),
                     ("<=", Op::Le),
@@ -109,16 +109,9 @@ impl Range {
                 .ok_or_else(|| RevisionRangeError::NoComparison {
                     term: term.to_owned(),
                 })?;
-                let parts = operand
-                    .split('.')
-                    .map(|part| component(part.as_bytes()))
-                    .collect::<Option<Vec<u8>>>()
-                    .filter(|parts| (1..=3).contains(&parts.len()))
-                    .ok_or_else(|| RevisionRangeError::BadOperand {
-                        term: term.to_owned(),
-                    })?;
-                let mut revision = [0u8; 3];
-                revision[..parts.len()].copy_from_slice(&parts);
+                let revision = operand(text).ok_or_else(|| RevisionRangeError::BadOperand {
+                    term: term.to_owned(),
+                })?;
                 Ok((op, revision))
             })
             .collect::<Result<Vec<_>, RevisionRangeError>>()?;
@@ -130,15 +123,12 @@ impl Range {
 
     /// Whether `revision` satisfies every comparison.
     pub(super) fn holds(&self, revision: Revision) -> bool {
-        self.terms.iter().all(|(op, bound)| {
-            let order = revision.cmp(bound);
-            match op {
-                Op::Ge => order != Ordering::Less,
-                Op::Gt => order == Ordering::Greater,
-                Op::Le => order != Ordering::Greater,
-                Op::Lt => order == Ordering::Less,
-                Op::Eq => order == Ordering::Equal,
-            }
+        self.terms.iter().all(|(op, bound)| match op {
+            Op::Ge => revision >= *bound,
+            Op::Gt => revision > *bound,
+            Op::Le => revision <= *bound,
+            Op::Lt => revision < *bound,
+            Op::Eq => revision == *bound,
         })
     }
 }

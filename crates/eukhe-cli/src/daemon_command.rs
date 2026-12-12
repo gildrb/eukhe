@@ -196,7 +196,7 @@ pub(crate) async fn request(
     command: DaemonCommand,
     timeout_ms: u64,
 ) -> Result<DaemonResponse> {
-    let command_type = eukhe_daemon::protocol::command_type_name(&command);
+    let command_type = command.wire_name();
     let protocol = client
         .hello()
         .get("protocol")

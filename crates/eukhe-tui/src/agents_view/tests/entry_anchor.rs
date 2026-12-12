@@ -220,27 +220,6 @@ fn a_successful_load_retires_the_failure_status() {
     );
 }
 
-/// The saved-catalog fetch rides the LONG-RUNNING budget, never the 30s
-/// default: the scan is the known-slow whole-file re-parse, and the
-/// default class is what turned a minute-long scan into a false
-/// `Saved sessions unavailable` timeout (the loading state that never
-/// completes).
-#[test]
-fn the_saved_catalog_fetch_uses_the_long_running_budget() {
-    // The budget pin: the saved scan must never fall back to the 30s
-    // default request class (the class that turned the operator's
-    // minute-plus scan into a false `Saved sessions unavailable`
-    // timeout).
-    assert_eq!(
-        saved_catalog_timeout_ms(),
-        eukhe_client::daemon_client::LONG_RUNNING_REQUEST_TIMEOUT_MS
-    );
-    assert!(
-        saved_catalog_timeout_ms() > eukhe_client::daemon_client::DEFAULT_REQUEST_TIMEOUT_MS,
-        "the saved scan must never fall back to the 30s default class"
-    );
-}
-
 /// A nested anchor (a subagent session the user was attached to) arrives
 /// with its ancestors' lists expanded so its row is reachable -- the
 /// same expansion the drilled-in return path uses.

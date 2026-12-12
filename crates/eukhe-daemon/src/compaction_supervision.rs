@@ -388,7 +388,7 @@ impl crate::supervisor::Supervisor {
         command_id: &str,
         type_name: &str,
     ) -> (Vec<serde_json::Value>, bool) {
-        let selector = match crate::protocol::command_active_session_id(command) {
+        let selector = match command.active_session_id() {
             Some(selector) => selector.to_string(),
             None => {
                 return (

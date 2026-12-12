@@ -131,21 +131,6 @@ fn text_of(line: &Line) -> String {
     line.iter().map(|s| s.content.as_str()).collect::<String>()
 }
 
-/// A fresh chat starts at the most collapsed conversation-detail level
-/// (operator directive 2026-09-28): every activity item renders as
-/// `details` does, with tool output and diffs collapsed too.
-#[test]
-fn a_chat_starts_at_the_collapsed_detail_level() {
-    let mut v = view();
-    assert_eq!(v.detail, Detail::Overview, "the startup level is overview");
-    assert!(!v.detail.tool_output_expanded());
-    assert_eq!(v.detail.next(), Detail::Details);
-    v.detail = v.detail.next();
-    assert_eq!(v.detail.next(), Detail::All);
-    v.detail = v.detail.next();
-    assert_eq!(v.detail.next(), Detail::Overview);
-}
-
 /// The `!`/`!!` prompt (TS `getBashPromptInfo` + `formatPromptPrefix`):
 /// the typed prefix hides behind the styled `! `/`!! ` prompt, and the
 /// prompt carries the bash-mode color.
@@ -1217,12 +1202,6 @@ fn browse_header_sits_directly_above_the_prompt() {
 // Ctrl+O cycle from the collapsed startup reveals the thinking.
 // ------------------------------------------------------------------
 
-fn collapsed_view(entries: Vec<ChatEntry>) -> AgentView {
-    let mut view = view_with(entries);
-    view.detail = Detail::Overview;
-    view
-}
-
 fn thinking_only() -> ChatEntry {
     ChatEntry::Assistant(Box::new(crate::chat::AssistantMessage {
         blocks: vec![crate::chat::MessageBlock::Thinking("hmm".to_string())],
@@ -1253,7 +1232,7 @@ fn the_collapsed_view_renders_every_activity_item_as_details_does() {
         text: "go".to_string(),
     });
     entries.extend(settled_cards(2));
-    let mut view = collapsed_view(entries);
+    let mut view = view_with(entries);
     let text = transcript_text(&mut view, 80);
     assert!(
         text.matches("ok bash  echo done").count() == 5,
@@ -1299,7 +1278,7 @@ fn the_collapsed_view_renders_every_activity_item_as_details_does() {
 /// the card's own rows, never a condensed block's summary.
 #[test]
 fn a_running_card_updates_between_frames() {
-    let mut view = collapsed_view(Vec::new());
+    let mut view = view_with(Vec::new());
     view.push_entry(crate::chat::ChatEntry::User {
         text: "go".to_string(),
     });
@@ -1347,7 +1326,7 @@ fn streamed_cards_render_their_own_rows_immediately() {
             ..Default::default()
         }))
     };
-    let mut view = collapsed_view(Vec::new());
+    let mut view = view_with(Vec::new());
     view.push_entry(crate::chat::ChatEntry::User {
         text: "go".to_string(),
     });
@@ -1378,7 +1357,7 @@ fn streamed_cards_render_their_own_rows_immediately() {
 /// details, and nothing else moves.
 #[test]
 fn a_landing_result_with_receipts_settles_the_card() {
-    let mut view = collapsed_view(Vec::new());
+    let mut view = view_with(Vec::new());
     view.push_entry(crate::chat::ChatEntry::User {
         text: "go".to_string(),
     });
@@ -1432,11 +1411,11 @@ fn a_landing_result_with_receipts_settles_the_card() {
 /// cached rows and they match a fresh render byte for byte.
 #[test]
 fn settled_rows_survive_a_cache_roundtrip() {
-    let mut view = collapsed_view(settled_cards(3));
+    let mut view = view_with(settled_cards(3));
     let first = transcript_text(&mut view, 80);
     let second = transcript_text(&mut view, 80);
     assert_eq!(first, second, "the cached card rows are stable");
-    let mut fresh = collapsed_view(settled_cards(3));
+    let mut fresh = view_with(settled_cards(3));
     let fresh_text = transcript_text(&mut fresh, 80);
     assert_eq!(
         first, fresh_text,

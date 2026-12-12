@@ -810,25 +810,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn forge_theme_resolves() {
-        let theme = Theme::builtin("forge", ColorMode::TrueColor);
+    fn palette_slots_render_in_the_terminal_color_mode() {
+        let palette = Palette::builtin("forge", crate::theme_rules::THEME_RULES).expect("forge");
+        let accent = palette.rgb(Token::Accent);
+        let theme = Theme::from_palette(&palette, ColorMode::TrueColor);
         assert_eq!(
-            [
-                theme.fg_style(ThemeColor::Accent).fg,
-                theme.bg_style(ThemeBg::ToolPendingBg).bg,
-            ],
-            [
-                Some(Color(Paint::Rgb(0xd4, 0xaf, 0x5d))),
-                Some(Color(Paint::Rgb(0x1e, 0x17, 0x11))),
-            ]
+            theme.fg_style(ThemeColor::Accent).fg,
+            Some(Color::rgb(accent))
         );
-    }
-
-    #[test]
-    fn var_reference_resolves() {
-        let theme = Theme::builtin("forge", ColorMode::Color256);
-        let accent = theme.fg_style(ThemeColor::Accent);
-        assert!(matches!(accent.fg, Some(Color(Paint::Indexed(_)))));
+        assert_eq!(
+            theme.bg_style(ThemeBg::ToolPendingBg).bg,
+            Some(Color::rgb(palette.rgb(Token::ToolPendingBg)))
+        );
+        let indexed = Theme::from_palette(&palette, ColorMode::Color256);
+        let index = eukhe_bend::rules::color::to256(channels(accent));
+        assert_eq!(
+            indexed.fg_style(ThemeColor::Accent).fg,
+            Some(Color(Paint::Indexed(index)))
+        );
     }
 
     /// The effort ramp comes from the theme and the ladder's length: the

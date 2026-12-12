@@ -23,7 +23,6 @@ use super::{ModelKey, Rulebook};
 struct TierPriceRow {
     provider: String,
     api: String,
-    #[serde(default)]
     model: Option<String>,
     tiers: Vec<String>,
     multiplier: f64,

@@ -13,9 +13,28 @@ use super::{shipped_family, ModelKey, Rulebook};
 pub(super) struct TierEntry {
     provider: String,
     api: String,
-    #[serde(default)]
     pub(super) family: Option<String>,
     tiers: Vec<ServiceTier>,
+}
+
+fn supported(model: ModelKey<'_>) -> [bool; ServiceTier::ALL.len()] {
+    let family = shipped_family(model.id, model.name);
+    let mut supported = [false; ServiceTier::ALL.len()];
+    supported[ServiceTier::Default as usize] = true;
+    for entry in &Rulebook::shipped().service_tiers {
+        if entry.provider == model.provider
+            && entry.api == model.api
+            && entry
+                .family
+                .as_deref()
+                .is_none_or(|target| Some(target) == family)
+        {
+            for tier in &entry.tiers {
+                supported[*tier as usize] = true;
+            }
+        }
+    }
+    supported
 }
 
 /// The service tiers that the provider of `model` honors, in
@@ -25,31 +44,17 @@ pub(super) struct TierEntry {
 /// model that two families match names no family (the overlap is logged).
 #[must_use]
 pub fn service_tiers(model: ModelKey<'_>) -> Vec<ServiceTier> {
-    let family = shipped_family(model.id, model.name);
-    let entries: Vec<&TierEntry> = Rulebook::shipped()
-        .service_tiers
-        .iter()
-        .filter(|entry| {
-            entry.provider == model.provider
-                && entry.api == model.api
-                && entry
-                    .family
-                    .as_deref()
-                    .is_none_or(|target| Some(target) == family)
-        })
-        .collect();
+    let supported = supported(model);
     ServiceTier::ALL
         .into_iter()
-        .filter(|tier| {
-            *tier == ServiceTier::Default || entries.iter().any(|entry| entry.tiers.contains(tier))
-        })
+        .filter(|tier| supported[*tier as usize])
         .collect()
 }
 
 /// Whether the provider of `model` honors `tier` ([`service_tiers`]).
 #[must_use]
 pub fn supports_service_tier(model: ModelKey<'_>, tier: ServiceTier) -> bool {
-    service_tiers(model).contains(&tier)
+    supported(model)[tier as usize]
 }
 
 #[cfg(test)]
@@ -87,10 +92,7 @@ mod tests {
         if matches!(tier, Auto | Scale) {
             return true;
         }
-        let eligible_id = model_id == "gpt-5.4"
-            || model_id == "gpt-5.5"
-            || model_id == "gpt-5.6"
-            || model_id == "gpt-6-astra"
+        let eligible_id = matches!(model_id, "gpt-5.4" | "gpt-5.5" | "gpt-5.6" | "gpt-6-astra")
             || model_id.starts_with("gpt-5.6-");
         if tier == Priority {
             return eligible_id;
@@ -102,27 +104,16 @@ mod tests {
     /// table answers as the former predicate did.
     #[test]
     fn the_table_keeps_every_answer_of_the_former_predicate() {
-        let differences: Vec<(String, String, ServiceTier)> = crate::models_generated::MODELS
-            .values()
-            .flat_map(|models| models.values())
-            .flat_map(|model| ServiceTier::ALL.map(|tier| (model, tier)))
-            .filter(|(model, tier)| {
-                former(
-                    model.provider.as_str(),
-                    model.api.as_str(),
-                    &model.id,
-                    *tier,
-                ) != supports_service_tier((*model).into(), *tier)
-            })
-            .map(|(model, tier)| {
-                (
-                    model.provider.as_str().to_owned(),
-                    (*model.id).to_owned(),
-                    tier,
-                )
-            })
-            .collect();
-        assert_eq!(differences, Vec::new());
+        for model in crate::quirks::tests::catalog() {
+            let key = ModelKey::from(model);
+            for tier in ServiceTier::ALL {
+                assert_eq!(
+                    supports_service_tier(key, tier),
+                    former(key.provider, key.api, key.id, tier),
+                    "{key:?} {tier:?}"
+                );
+            }
+        }
     }
 
     /// The tiers of each kind of entry: provider and API; provider, API

@@ -8,9 +8,8 @@
 //! the operator's 2026-09-28 ruling), the rest muted.
 //!
 //! The layout is the single source of the grouping: every settings row
-//! id rides exactly one tab (pinned by the tests here and in
-//! `settings_menu`), and the menu resolves it to row indices once at
-//! construction.
+//! id rides exactly one tab (pinned by the settings menu's partition
+//! test), and the menu resolves it to row indices once at construction.
 
 use super::SettingsMenuRow;
 use crate::theme::{Theme, ThemeColor};
@@ -157,18 +156,6 @@ mod tabs_tests {
 
     fn theme() -> crate::theme::Theme {
         crate::theme::Theme::builtin("forge", crate::theme::ColorMode::Color256)
-    }
-
-    #[test]
-    fn the_layout_names_each_settings_id_once() {
-        let names: Vec<&str> = TAB_LAYOUT
-            .iter()
-            .flat_map(|tab| tab.ids.iter().copied())
-            .collect();
-        let mut unique = names.clone();
-        unique.sort_unstable();
-        unique.dedup();
-        assert_eq!(names.len(), unique.len());
     }
 
     #[test]

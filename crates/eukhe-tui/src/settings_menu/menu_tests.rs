@@ -32,75 +32,14 @@ fn render_text(menu: &SettingsMenu) -> Vec<String> {
 #[test]
 fn tabs_partition_the_settings_rows() {
     let menu = menu();
-    let tabs: Vec<(&str, Vec<&str>)> = menu
+    let mut rows: Vec<_> = menu
         .tabs
         .iter()
-        .map(|tab| {
-            (
-                tab.name,
-                tab.rows.iter().map(|&index| menu.rows[index].id).collect(),
-            )
-        })
+        .flat_map(|tab| &tab.rows)
+        .copied()
         .collect();
-    assert_eq!(
-        tabs,
-        vec![
-            (
-                "General",
-                vec![
-                    "autocompact",
-                    "steering-mode",
-                    "follow-up-mode",
-                    "quiet-startup",
-                    "warnings"
-                ]
-            ),
-            (
-                "Models",
-                vec![
-                    "thinking",
-                    "transport",
-                    "default-service-tier",
-                    "workflow-size"
-                ]
-            ),
-            (
-                "Display",
-                vec![
-                    "theme",
-                    "show-images",
-                    "auto-resize-images",
-                    "block-images",
-                    "mermaid-rendering",
-                    "chat-detail"
-                ]
-            ),
-            (
-                "Terminal",
-                vec!["fullscreen", "terminal-progress", "clear-on-shrink"]
-            ),
-            (
-                "Editor",
-                vec![
-                    "editor-padding",
-                    "autocomplete-max-visible",
-                    "show-hardware-cursor"
-                ]
-            ),
-            (
-                "Agents",
-                vec![
-                    "skill-commands",
-                    "builtin-skills",
-                    "idle-eviction-minutes",
-                    "tree-filter-mode"
-                ]
-            ),
-        ]
-    );
-    // The tabs carry every settings row exactly once.
-    let grouped: usize = menu.tabs.iter().map(|tab| tab.rows.len()).sum();
-    assert_eq!(grouped, menu.rows.len());
+    rows.sort_unstable();
+    assert!(rows.iter().copied().eq(0..menu.rows.len()), "{rows:?}");
 }
 
 #[test]

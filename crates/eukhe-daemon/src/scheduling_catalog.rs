@@ -23,9 +23,7 @@ use eukhe_core::cron::{is_heartbeat_cron_job, AgentCronJob, JobStatus};
 use eukhe_types::daemon::DaemonCommand;
 
 use crate::backpressure::RouteAdmission;
-use crate::protocol::{
-    command_type_name, response_failure, response_line, response_success, DaemonResponse,
-};
+use crate::protocol::{response_failure, response_line, response_success, DaemonResponse};
 use crate::registry::{canonical_session_file_string, ResidentWorker};
 use crate::scheduled_jobs::session_artifact_dir;
 use crate::session_store::read_session_info;
@@ -470,9 +468,7 @@ impl Supervisor {
                     Err(error) => response_failure(None, command_type, &error.to_string(), None),
                 }
             }
-            Err(error) => {
-                response_failure(None, command_type_name(command), &error.to_string(), None)
-            }
+            Err(error) => response_failure(None, command.wire_name(), &error.to_string(), None),
         }
     }
 
@@ -875,8 +871,7 @@ impl Supervisor {
         if !succeeded {
             return outcome;
         }
-        let selector =
-            crate::protocol::command_active_session_id(command).map_or_default(str::to_string);
+        let selector = command.active_session_id().map_or_default(str::to_string);
         let promoted = match self.registry.resolve(&selector).await {
             Ok(resident) => self.promote_owned_worker(&resident, client_id).await,
             Err(_) => Ok(()), // the worker it answered for is gone; nothing to promote

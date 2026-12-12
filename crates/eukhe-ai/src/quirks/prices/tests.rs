@@ -1,15 +1,9 @@
 use std::collections::BTreeMap;
 
 use crate::models::{apply_service_tier_pricing, calculate_cost, CatalogModel};
+use crate::quirks::tests::catalog;
 use crate::quirks::{QuirksError, Rulebook};
 use crate::types::{Api, Model, ModelCostRates, ProviderId, Usage, UsageCost};
-
-/// Every model of the compiled catalog.
-fn catalog() -> impl Iterator<Item = &'static Model> {
-    crate::models_generated::MODELS
-        .values()
-        .flat_map(|models| models.values())
-}
 
 /// The service tiers that the oracle prices: no tier, each tier of
 /// [`eukhe_types::ai::ServiceTier`], `fast` (a response value of the `OpenAI`
@@ -25,61 +19,29 @@ const TIERS: [Option<&str>; 8] = [
     Some("unknown"),
 ];
 
-/// The multiplier of the `openai-responses` copy that the
-/// `service_tier_prices` table replaced (`openai_responses.rs`), kept here
-/// only as an oracle.
-fn former_responses_multiplier(model_id: &str, service_tier: Option<&str>) -> f64 {
-    match service_tier {
-        Some("flex") => 0.5,
-        Some("priority" | "fast") => {
-            if model_id == "gpt-5.5" {
-                2.5
-            } else {
-                2.0
-            }
-        }
-        _ => 1.0,
-    }
-}
-
-/// The multiplier of the `openai-codex-responses` copy that the table
-/// replaced (`openai_codex_responses/request.rs`), kept here only as an
-/// oracle.
-fn former_codex_multiplier(model_id: &str, service_tier: Option<&str>) -> f64 {
-    match service_tier {
-        Some("flex") => 0.5,
-        Some("priority") => {
-            if model_id == "gpt-5.5" {
-                2.5
-            } else {
-                2.0
-            }
-        }
-        _ => 1.0,
-    }
-}
-
 /// The cost that the former code gave `usage` (already priced by
 /// [`calculate_cost`]) served at `service_tier`: the Responses copy for
 /// every `openai-responses` model and for the `openai-completions` models of
 /// the `openai` provider, the Codex copy for the `openai-codex-responses`
 /// models, no tier price for any other model.
 fn former_tier_cost(model: &Model, usage: &Usage, service_tier: Option<&str>) -> UsageCost {
-    let multiplier = if model.api.as_str() == "openai-responses"
-        || (model.api.as_str() == "openai-completions" && model.provider.as_str() == "openai")
-    {
-        former_responses_multiplier(&model.id, service_tier)
-    } else if model.api.as_str() == "openai-codex-responses" {
-        former_codex_multiplier(&model.id, service_tier)
+    let responses = model.api.as_str() == "openai-responses"
+        || (model.api.as_str() == "openai-completions" && model.provider.as_str() == "openai");
+    if !responses && model.api.as_str() != "openai-codex-responses" {
+        return usage.cost;
+    }
+    let multiplier = if service_tier == Some("flex") {
+        0.5
+    } else if service_tier == Some("priority") || (responses && service_tier == Some("fast")) {
+        if model.id.as_ref() == "gpt-5.5" {
+            2.5
+        } else {
+            2.0
+        }
     } else {
-        1.0
+        return usage.cost;
     };
     let mut cost = usage.cost;
-    // The former table is discrete; 1 was its no-op check.
-    #[allow(clippy::float_cmp)]
-    if multiplier == 1.0 {
-        return cost;
-    }
     cost.input *= multiplier;
     cost.output *= multiplier;
     cost.cache_read *= multiplier;
@@ -123,12 +85,11 @@ fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
         served_as(openai("gpt-5.4"), "openai", "openai-completions"),
         served_as(openai("gpt-5.5"), "my-gateway", "openai-completions"),
     ];
-    let mut models: Vec<&Model> = catalog()
-        .filter(|model| apis.contains(&model.api.as_str()))
-        .collect();
-    models.extend(&crafted);
-    let mut differences: BTreeMap<(String, String, &str), usize> = BTreeMap::new();
-    for model in models {
+    let mut differences = BTreeMap::<_, usize>::new();
+    for model in crafted
+        .iter()
+        .chain(catalog().filter(|model| apis.contains(&model.api.as_str())))
+    {
         let mut base = Usage {
             input: 1_000_000,
             output: 500_000,
@@ -145,8 +106,8 @@ fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
             if usage.cost != former_tier_cost(model, &base, tier) {
                 *differences
                     .entry((
-                        model.provider.as_str().to_owned(),
-                        model.api.as_str().to_owned(),
+                        model.provider.as_str(),
+                        model.api.as_str(),
                         tier.unwrap_or("none"),
                     ))
                     .or_default() += 1;
@@ -161,15 +122,10 @@ fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
         ("opencode-go", 6),
         ("xai", 4),
     ];
-    let expected: BTreeMap<(String, String, &str), usize> = changed
+    let expected: BTreeMap<_, _> = changed
         .into_iter()
         .flat_map(|(provider, count)| {
-            ["flex", "priority", "fast"].map(|tier| {
-                (
-                    (provider.to_owned(), "openai-responses".to_owned(), tier),
-                    count,
-                )
-            })
+            ["flex", "priority", "fast"].map(|tier| ((provider, "openai-responses", tier), count))
         })
         .collect();
     assert_eq!(differences, expected);
@@ -220,8 +176,7 @@ fn former_calculate_cost(
 #[test]
 fn only_claude_models_keep_the_1h_cache_write_price_of_anthropic() {
     let apis = ["anthropic-messages", "bedrock-converse-stream"];
-    let mut claude_differences = Vec::new();
-    let mut differences: BTreeMap<String, usize> = BTreeMap::new();
+    let mut differences = BTreeMap::<_, usize>::new();
     for model in catalog().filter(|model| apis.contains(&model.api.as_str())) {
         for long_write in [None, Some(0), Some(400_000)] {
             let mut usage = Usage {
@@ -237,9 +192,7 @@ fn only_claude_models_keep_the_1h_cache_write_price_of_anthropic() {
             if cost == former {
                 continue;
             }
-            if model.id.to_lowercase().contains("claude") {
-                claude_differences.push((model.provider.clone(), model.id.clone()));
-            }
+            assert!(!model.id.to_lowercase().contains("claude"), "{}", model.id);
             assert_eq!(
                 cost,
                 former_calculate_cost(model, &usage, |rates| rates.cache_write),
@@ -247,13 +200,10 @@ fn only_claude_models_keep_the_1h_cache_write_price_of_anthropic() {
                 model.provider,
                 model.id
             );
-            *differences
-                .entry(model.provider.as_str().to_owned())
-                .or_default() += 1;
+            *differences.entry(model.provider.as_str()).or_default() += 1;
         }
     }
-    assert_eq!(claude_differences, Vec::new());
-    let expected: BTreeMap<String, usize> = [
+    let expected = BTreeMap::from([
         ("amazon-bedrock", 111),
         ("kimi-coding", 3),
         ("minimax", 3),
@@ -262,10 +212,7 @@ fn only_claude_models_keep_the_1h_cache_write_price_of_anthropic() {
         ("opencode-go", 3),
         ("vercel-ai-gateway", 227),
         ("zai", 4),
-    ]
-    .into_iter()
-    .map(|(provider, count)| (provider.to_owned(), count))
-    .collect();
+    ]);
     assert_eq!(differences, expected);
 }
 

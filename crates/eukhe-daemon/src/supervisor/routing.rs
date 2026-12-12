@@ -1,10 +1,10 @@
 //! Command routing between clients and workers: the route tables, the
 //! per-request deadlines, and the worker-not-connected refusal.
 use super::{
-    anyhow, attach_client_capabilities, bail, client_command_payload, command_active_session_id,
-    json, mpsc, oneshot, response_failure, response_line, response_success, stream_attach,
-    wants_chunked, Arc, DaemonCommand, DaemonResponse, Duration, Outbound, ResidentWorker, Result,
-    RouteAdmission, SnapshotPurpose, Supervisor, Value, WorkerReply, WorkerRequest,
+    anyhow, attach_client_capabilities, bail, client_command_payload, json, mpsc, oneshot,
+    response_failure, response_line, response_success, stream_attach, wants_chunked, Arc,
+    DaemonCommand, DaemonResponse, Duration, Outbound, ResidentWorker, Result, RouteAdmission,
+    SnapshotPurpose, Supervisor, Value, WorkerReply, WorkerRequest,
 };
 use anyhow::Context as _;
 use eukhe_types::daemon::DaemonWorkerCommand;
@@ -545,7 +545,7 @@ impl Supervisor {
         // routed - the TS arms for the optional-selector commands
         // (agent_messages_*, cron_*, heartbeats_list, detach-all,
         // saved-session renames/deletes) land with their breadth waves.
-        let Some(selector) = command_active_session_id(command) else {
+        let Some(selector) = command.active_session_id() else {
             return (
                 vec![response_line(&response_failure(
                     Some(command_id),

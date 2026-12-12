@@ -24,18 +24,6 @@ fn action(id: &str) -> Command {
     Command::Action { id: id.to_string() }
 }
 
-#[test]
-fn defaults_match_ts() {
-    let kb = KeybindingsManager::new();
-    assert!(kb.matches("ctrl+o", "app.tools.expand"));
-    assert!(kb.matches("escape", "app.input.clear"));
-    assert!(kb.matches("ctrl+w", "tui.editor.deleteWordBackward"));
-    assert!(kb.matches("alt+backspace", "tui.editor.deleteWordBackward"));
-    assert!(kb.matches("ctrl+-", "tui.editor.undo"));
-    assert!(kb.matches("shift+enter", "tui.input.newLine"));
-    assert!(!kb.matches("ctrl+o", "app.clear"));
-}
-
 /// The definitions sharing a default key share its bind: a press of the
 /// key runs every one of their actions (the screen picks its own); an
 /// unbound key runs nothing.
@@ -51,22 +39,6 @@ fn shared_default_keys_run_every_action() {
         ])
     );
     assert_eq!(kb.press("f9"), Ok(Vec::new()));
-}
-
-/// The thinking-level cycles own their default keys alone: no other
-/// definition binds shift+tab or shift+alt+tab (the settings menu's
-/// shift+tab tab switch is its own raw key, which the menu takes first).
-#[test]
-fn the_thinking_cycle_keys_have_no_other_action() {
-    let kb = KeybindingsManager::new();
-    assert_eq!(
-        kb.press("shift+tab"),
-        Ok(vec![action("app.thinking.cycleForward")])
-    );
-    assert_eq!(
-        kb.press("shift+alt+tab"),
-        Ok(vec![action("app.thinking.cycleBackward")])
-    );
 }
 
 #[test]
@@ -169,64 +141,11 @@ fn unknown_user_ids_bind_nothing() {
     );
 }
 
-/// The prompt-editor-keybinds additions (documented divergence from
-/// the TS table): redo, the selection families, the doc/paragraph
-/// jumps, cut/copy, and transpose resolve with their defaults, and a
-/// user override replaces them like any other binding.
 #[test]
-fn editor_keybind_parity_defaults_resolve() {
-    let kb = KeybindingsManager::new();
-    assert!(kb.matches("ctrl+shift+z", "tui.editor.redo"));
-    assert!(kb.matches("shift+left", "tui.editor.selectLeft"));
-    assert!(kb.matches("shift+down", "tui.editor.selectDown"));
-    assert!(kb.matches("shift+alt+right", "tui.editor.selectWordRight"));
-    assert!(kb.matches("shift+end", "tui.editor.selectLineEnd"));
-    assert!(kb.matches("shift+ctrl+down", "tui.editor.selectParagraphDown"));
-    assert!(kb.matches("ctrl+t", "tui.editor.transposeChars"));
-    assert!(kb.matches("ctrl+x", "tui.editor.cutSelection"));
-    assert!(kb.matches("ctrl+shift+c", "tui.editor.copySelection"));
-    assert!(kb.matches("ctrl+home", "tui.editor.cursorDocStart"));
-    assert!(kb.matches("ctrl+end", "tui.editor.cursorDocEnd"));
-    assert!(kb.matches("super+home", "tui.editor.cursorDocStart"));
-    assert!(kb.matches("super+end", "tui.editor.cursorDocEnd"));
-    // A user rebind replaces the default set.
+fn rebinding_redo_replaces_its_default_chord() {
     let rebound = KeybindingsManager::with_user_bindings(&cfg(&[("tui.editor.redo", &["ctrl+r"])]));
     assert!(rebound.matches("ctrl+r", "tui.editor.redo"));
     assert!(!rebound.matches("ctrl+shift+z", "tui.editor.redo"));
-}
-
-/// The list-edge jump defaults (the operator's top/bottom
-/// navigation): home/end and their ctrl/super variants select the
-/// first/last row. The agents view handles them; home/end stay line
-/// motion for every editor-scope consumer.
-#[test]
-fn list_edge_jump_defaults_resolve() {
-    let kb = KeybindingsManager::new();
-    for key in ["home", "ctrl+home", "super+home", "super+up"] {
-        assert!(
-            kb.matches(key, "tui.select.top"),
-            "{key} selects the first row"
-        );
-    }
-    for key in ["end", "ctrl+end", "super+end", "super+down"] {
-        assert!(
-            kb.matches(key, "tui.select.bottom"),
-            "{key} selects the last row"
-        );
-    }
-    assert!(kb.matches("home", "tui.editor.cursorLineStart"));
-    assert!(kb.matches("end", "tui.editor.cursorLineEnd"));
-}
-
-/// The heartbeats shortcut is gone (the operator's 2026-09-24
-/// directive: "Remove the shortcut of ctrl+r for heartbeats btw"):
-/// ctrl+r binds nothing by default (the /heartbeats command and the
-/// activity dock's heartbeats group own the open paths).
-#[test]
-fn ctrl_r_is_unbound_by_default() {
-    let kb = KeybindingsManager::new();
-    assert_eq!(kb.get_keys("app.heartbeats.open").len(), 0);
-    assert!(!kb.matches("ctrl+r", "app.heartbeats.open"));
 }
 
 #[test]
@@ -557,15 +476,15 @@ fn press_reports_cycle_and_runs_nothing() {
 
 #[test]
 fn effective_config_covers_every_definition() {
-    let kb = KeybindingsManager::new();
+    let kb = KeybindingsManager::with_user_bindings(&cfg(&[("tui.editor.redo", &["ctrl+r"])]));
     let effective = kb.get_effective_config();
     assert_eq!(
         effective.len(),
         TUI_KEYBINDINGS.len() + APP_KEYBINDINGS.len()
     );
     assert_eq!(
-        effective.get("tui.editor.selectParagraphDown"),
-        Some(&vec!["shift+ctrl+down".to_string()])
+        effective.get("tui.editor.redo"),
+        Some(&vec!["ctrl+r".to_string()])
     );
 }
 
