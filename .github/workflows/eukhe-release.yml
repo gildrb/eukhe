@@ -1,13 +1,14 @@
 # eukhe releases: the three Unix targets built and packaged with the
 # repository's own release scripts, published as a GitHub release.
 #
-# A release starts only from .github/scripts/ci_nightly.py (`gh workflow run
-# eukhe-release.yml -f sha=<commit>`), once a night, after the full gate
-# passed on that commit locally. GitHub runs no gate and no schedule: a
+# A release starts only from .github/scripts/ci_nightly.py after the full
+# gate and the isolated x64 build pass on the same commit locally.
+# GitHub runs no test gate and no schedule: a
 # commit that broke a test never ships. The version job checks the named
 # commit: it must be a first-parent commit of main that has no `eukhe-v*`
 # tag and is not the nix/release.json bookkeeping commit, else the run
-# fails. The build jobs build that exact commit. The version is the next
+# fails. GitHub builds both ARM targets and imports the verified Linux x64
+# archive from a maintainer-only draft. The version is the next
 # patch of the workspace series (Cargo.toml X.Y.0 at that commit):
 # `eukhe-next-version` (crate eukhe-build-info) runs the rule bend/semver.bend
 # as compiled Bend; laws/semver.bend (R1, R2) proves it. The release notes are
@@ -42,6 +43,10 @@ on:
     inputs:
       sha:
         description: The commit of main to release (the nightly gate passed on it)
+        required: true
+        type: string
+      linux_sha256:
+        description: SHA256 of the locally built Linux x64 staging archive
         required: true
         type: string
 
@@ -86,8 +91,10 @@ jobs:
         name: Check the named commit and compute its version (the next patch of the workspace series)
         env:
           SHA: ${{ inputs.sha }}
+          LINUX_SHA256: ${{ inputs.linux_sha256 }}
         run: |
           set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$LINUX_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
           sha="$(git rev-parse --verify --quiet "${SHA}^{commit}")" || { echo "::error::${SHA} is not a commit of this repository"; exit 1; }
           # grep reads all of rev-list (no -q): an early exit would end
           # rev-list by SIGPIPE, and pipefail would fail the check.
@@ -127,6 +134,38 @@ jobs:
           path: ${{ runner.temp }}/release-notes.md
           if-no-files-found: error
 
+  import-linux-x64:
+    needs: version
+    runs-on: ubuntu-24.04
+    # Draft releases are visible only to repository writers. Expose the
+    # token to the download step only; never execute the downloaded binary.
+    permissions:
+      contents: write
+    env:
+      SHA: ${{ needs.version.outputs.sha }}
+      DIGEST: ${{ inputs.linux_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - name: Download staged x64 archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "ci-linux-${SHA}-${DIGEST}" -R "$GITHUB_REPOSITORY" -p linux-x64.tar -O "$RUNNER_TEMP/linux-x64.tar"
+      - name: Verify the handoff before merging artifacts
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 .github/scripts/release/import_linux.py \
+            --archive "$RUNNER_TEMP/linux-x64.tar" --sha "$SHA" \
+            --version "$VERSION" --digest "$DIGEST" --out-dir "$RUNNER_TEMP/linux-x64"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: artifacts-x86_64-unknown-linux-gnu
+          path: ${{ runner.temp }}/linux-x64/
+          if-no-files-found: error
+
   build-linux:
     needs: version
     name: build-${{ matrix.target }}
@@ -146,11 +185,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            runs-on: ubuntu-24.04
-            alias: linux-x64
-            # https://static.rust-lang.org/rustup/archive/<RUSTUP_VERSION>/<target>/rustup-init.sha256
-            rustup-init-sha256: dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
           - target: aarch64-unknown-linux-gnu
             runs-on: ubuntu-24.04-arm
             alias: linux-arm64
@@ -324,7 +358,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [version, build-linux, build-darwin]
+    needs: [version, import-linux-x64, build-linux, build-darwin]
     runs-on: ubuntu-24.04
     # id-token + attestations: the build provenance attestation below
     # (Sigstore-signed via the workflow's OIDC identity). Only this job
@@ -460,3 +494,13 @@ jobs:
           done
           echo "::error::could not pin ${TAG} in nix/release.json on main; rerun this job"
           exit 1
+      - name: Retire the staging draft after publication
+        env:
+          DIGEST: ${{ inputs.linux_sha256 }}
+        run: |
+          set -euo pipefail
+          stage="ci-linux-${HEAD_SHA}-${DIGEST}"
+          id="$(gh release view "$stage" --json isDraft,databaseId,targetCommitish |
+            jq -er 'select(.isDraft and .targetCommitish == env.HEAD_SHA) | .databaseId')"
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api --method DELETE "repos/${GH_REPO}/releases/${id}"

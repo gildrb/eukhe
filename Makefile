@@ -265,6 +265,7 @@ package:
 catalog-assets-gates:
 	python3 .github/scripts/release/test_catalog_assets.py
 	python3 .github/scripts/release/test_models_dev.py
+	python3 .github/scripts/release/test_import_linux.py
 
 # Eukhe's package lock: rlm/uv.lock (the `kernel` group, resolved
 # for the pinned Python of rlm/kernel-toolchain.json) exported to

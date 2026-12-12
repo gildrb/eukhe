@@ -7,10 +7,9 @@
   ci_nightly.py run     the full gate (`make ci-local`) on origin/main, in
                         the gate worktree (<repo>-ci beside the main
                         checkout: a path under .git hides the tests from
-                        vitest and makes test socket paths too long). When
-                        it passes, it starts the release of that commit
-                        (`gh workflow run eukhe-release.yml -f sha=<commit>`).
-                        When it fails, nothing is released.
+                        vitest and makes test socket paths too long). Build
+                        Linux x64 alongside the gate. Only after both pass,
+                        stage the archive and dispatch the ARM builds.
   ci_nightly.py status  the result of the last run.
 
 Each run appends its result to ~/.eukhe/ci/nightly.log: one line with the
@@ -25,12 +24,14 @@ at a time (flock on <git common dir>/eukhe-ci-nightly.lock).
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import locale
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -108,6 +109,24 @@ def refresh_catalog(worktree: str) -> bool:
     return True
 
 
+def dispatch(worktree: str, sha: str, refreshed: bool, archive: Path) -> None:
+    github = git("remote", "get-url", "--push", "github")
+    if refreshed:
+        git("-C", worktree, "push", "origin", f"{sha}:refs/heads/main")
+        if git("remote", "get-url", "--push", "origin") != github:
+            git("-C", worktree, "push", "github", f"{sha}:refs/heads/main")
+    repo = re.sub(r"\.git$", "", re.sub(r".*github\.com[:/]", "", github))
+    with archive.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    # A draft is private to maintainers. The workflow rechecks the digest
+    # independently of the upload and keeps the draft for failed-job retries.
+    stage = f"ci-linux-{sha}-{digest}"
+    subprocess.run(["gh", "release", "create", stage, str(archive), "--repo", repo,
+                    "--draft", "--target", sha, "--title", stage, "--notes", "Linux x64 staging"], check=True)
+    subprocess.run(["gh", "workflow", "run", "eukhe-release.yml", "--repo", repo, "--ref", "main",
+                    "-f", f"sha={sha}", "-f", f"linux_sha256={digest}"], check=True)
+
+
 def run() -> int:
     if not CHECK and shutil.which("gh") is None:
         print("gh not installed: the release cannot start", file=sys.stderr)
@@ -128,12 +147,16 @@ def run() -> int:
     if CHECK:
         if git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
             sha = git("rev-parse", f"{sha}^")
-        if SUMMARY.is_file():
-            records = SUMMARY.read_text(encoding="utf-8").splitlines()
-            previous_check = next((line for line in reversed(records) if RECORD.match(line)), "")
-            if previous_check.split()[1:2] == [sha]:
-                print(previous_check)
-                return int(" FAILED " in previous_check)
+        # A catalog refresh lands on main only after passing this same
+        # gate. Don't spend another full test run on it during packaging.
+        for log in (STATE / "nightly.log", SUMMARY):
+            if not log.is_file():
+                continue
+            records = log.read_text(encoding="utf-8").splitlines()
+            last = next((line for line in reversed(records) if RECORD.match(line)), "")
+            if last.split()[1:2] == [sha] and (log == SUMMARY or " passed in " in last):
+                print(last)
+                return int(" FAILED " in last)
     if os.path.exists(f"{worktree}/.git"):
         git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
         git("-C", worktree, "clean", "--quiet", "-fdx", "-e", "/target/", "-e", "node_modules/")
@@ -171,31 +194,41 @@ def run() -> int:
             subprocess.run(["cargo", "clean", "--profile", "dev"], cwd=worktree, check=True)
     start = time.monotonic()
     env = dict(os.environ, CI_LOCAL_SECRETS_RANGE=f"{previous}..{sha}" if previous else sha)
-    with LAST.open("w") as last:
-        code = subprocess.run(
-            ["nice", "-n", "10", "make", "--no-print-directory", "-C", worktree, "ci-local"],
-            stdin=subprocess.DEVNULL,
-            stdout=last,
-            stderr=subprocess.STDOUT,
-            env=env,
-        ).returncode
-    minutes = int(time.monotonic() - start) // 60
-    if code:
-        failed = [re.sub(r"^ *", "  ", line, count=1) for line in matching(FAILED)]
-        tee([f"{stamp} {sha} FAILED after {minutes} min: no release (full output: {LAST})", *sorted_unique(failed)])
-        return 1
-    if CHECK:
-        tee([f"{stamp} {sha} passed in {minutes} min", *sorted_unique(matching(FLAKY))])
-        return 0
-    if refreshed:
-        for remote in ("origin", "github"):
-            git("-C", worktree, "push", remote, f"{sha}:refs/heads/main")
-    # The release runs on GitHub (remote `github`); `origin` is the Forgejo
-    # workspace. gh prefers an `upstream` remote over the others, so name the
-    # GitHub repo explicitly.
-    repo = re.sub(r"\.git$", "", re.sub(r".*github\.com[:/]", "", git("remote", "get-url", "github")))
-    subprocess.run(["gh", "workflow", "run", "eukhe-release.yml", "--repo", repo, "--ref", "main", "-f", f"sha={sha}"], check=True)
-    tee([f"{stamp} {sha[:12]} passed in {minutes} min: release started", *sorted_unique(matching(FLAKY))])
+    with tempfile.TemporaryDirectory(dir=STATE) as scratch:
+        archive = Path(scratch) / "linux-x64.tar"
+        builder = None
+        if not CHECK:
+            builder = subprocess.Popen(
+                [sys.executable, ".github/scripts/release/local_linux.py", "--sha", sha, "--output", str(archive)],
+                cwd=worktree, stdin=subprocess.DEVNULL,
+            )
+        try:
+            with LAST.open("w") as last:
+                code = subprocess.run(
+                    ["nice", "-n", "10", "make", "--no-print-directory", "-C", worktree, "ci-local"],
+                    stdin=subprocess.DEVNULL, stdout=last, stderr=subprocess.STDOUT, env=env,
+                ).returncode
+            minutes = int(time.monotonic() - start) // 60
+            if code:
+                failed = [re.sub(r"^ *", "  ", line, count=1) for line in matching(FAILED)]
+                tee([f"{stamp} {sha} FAILED after {minutes} min: no release (full output: {LAST})", *sorted_unique(failed)])
+                return 1
+            if builder is None:
+                tee([f"{stamp} {sha} passed in {minutes} min", *sorted_unique(matching(FLAKY))])
+                return 0
+            if builder.wait() != 0:
+                tee([f"{stamp} {sha} FAILED: Linux x64 packaging; see eukhe-nightly.service journal"])
+                return 1
+        finally:
+            if builder is not None and builder.poll() is None:
+                builder.terminate()
+                builder.wait()
+        try:
+            dispatch(worktree, sha, refreshed, archive)
+        except subprocess.CalledProcessError:
+            tee([f"{stamp} {sha} FAILED: release handoff; see eukhe-nightly.service journal"])
+            raise
+    tee([f"{stamp} {sha} passed in {minutes} min: release started", *sorted_unique(matching(FLAKY))])
     return 0
 
 
