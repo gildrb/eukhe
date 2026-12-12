@@ -35,7 +35,10 @@ pub use classify::{
     classify_incident_entry, collect_incident_events, collect_worker_pid_map,
     worker_id_from_socket_path, WorkerPidMap, WorkerPidSighting,
 };
-pub use parse::{parse_incident_daemon_log_line, parse_incident_log_line, timestamp_to_ms};
+pub use parse::{
+    parse_incident_daemon_log_line, parse_incident_log_line, time_bound_ms, timestamp_to_ms,
+    utc_parts,
+};
 pub use rules::{IncidentRules, IncidentShape, ShapeFit};
 
 /// One severity band of a classified incident event (TS

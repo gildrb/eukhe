@@ -14,9 +14,35 @@ use super::{IncidentLogEntry, LogLevel};
 /// TS `Date.parse` would read the local zone there, but no daemon log
 /// line is ever emitted without one, and the incident window itself is
 /// UTC-end-to-end.
+#[must_use]
 pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
-    let ts = ts.trim();
-    let mut rest = ts;
+    parse_timestamp(ts.trim(), Source::Log)
+}
+
+/// Incident bounds also accept a zoned date or today's UTC HH:MM.
+#[must_use]
+pub fn time_bound_ms(raw: &str, now_ms: i64) -> Option<i64> {
+    let mut rest = raw.trim();
+    if rest.len() != 5 {
+        return parse_timestamp(rest, Source::Bound);
+    }
+    let hour = take_digits(&mut rest, 2)?;
+    rest = rest.strip_prefix(':')?;
+    let minute = take_digits(&mut rest, 2)?;
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    let time = i64::from(hour * 60 + minute) * 60_000;
+    now_ms.checked_add(time - now_ms.rem_euclid(86_400_000))
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Log,
+    Bound,
+}
+
+fn parse_timestamp(mut rest: &str, source: Source) -> Option<i64> {
     let year = i64::from(take_digits(&mut rest, 4)?);
     rest = rest.strip_prefix('-')?;
     let month: u32 = take_digits(&mut rest, 2)?;
@@ -32,7 +58,7 @@ pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
     let mut second = 0u32;
     let mut millis = 0i64;
     let mut offset_ms = 0i64;
-    if let Some(after_date) = rest.strip_prefix('T').or_else(|| rest.strip_prefix(' ')) {
+    if let Some(after_date) = rest.strip_prefix(['T', ' ']) {
         rest = after_date;
         hour = take_digits(&mut rest, 2)?;
         rest = rest.strip_prefix(':')?;
@@ -42,49 +68,41 @@ pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
             second = take_digits(&mut rest, 2)?;
             if let Some(after_seconds) = rest.strip_prefix('.') {
                 rest = after_seconds;
-                // Any fraction length parses, scaled to milliseconds
-                // like `Date.parse` (`.7` is 700ms, `.7654` truncates to
-                // 765ms): keep the first three digits, pad the rest to
-                // the right.
-                let fraction_digits = rest.chars().take_while(char::is_ascii_digit).count();
-                let mut digits: String = rest.chars().take(fraction_digits.min(3)).collect();
-                if digits.is_empty() {
+                let len = rest.bytes().take_while(u8::is_ascii_digit).count();
+                // Logs truncate sub-millisecond precision; bounds reject it.
+                if len == 0 || (len > 3 && matches!(source, Source::Bound)) {
                     return None;
                 }
-                // The digits are ASCII, so the char count is the byte
-                // length: advance past the whole fraction.
-                rest = &rest[fraction_digits..];
-                while digits.len() < 3 {
-                    digits.push('0');
-                }
-                millis = digits.parse::<i64>().ok()?;
+                let scale = match len {
+                    1 => 100,
+                    2 => 10,
+                    _ => 1,
+                };
+                millis = rest[..len.min(3)].parse::<i64>().ok()? * scale;
+                rest = &rest[len..];
             }
         }
-        if rest.is_empty() {
-            // A date-time without a zone reads as UTC (see the doc
-            // comment); every daemon-emitted timestamp carries `Z`.
-        } else if rest == "Z" {
-        } else {
-            let sign = match rest.chars().next()? {
-                '+' => 1i64,
-                '-' => -1i64,
-                _ => return None,
-            };
-            rest = &rest[1..];
-            let zone_hour = take_digits(&mut rest, 2)?;
-            let zone_minute = if rest.is_empty() {
-                0u32
-            } else {
-                rest = rest.strip_prefix(':').unwrap_or(rest);
-                take_digits(&mut rest, 2)?
-            };
-            if !rest.is_empty() || zone_hour > 23 || zone_minute > 59 {
-                return None;
-            }
-            offset_ms = sign * (i64::from(zone_hour) * 3_600_000 + i64::from(zone_minute) * 60_000);
-        }
-    } else if !rest.is_empty() {
+    } else if matches!(source, Source::Log) && !rest.is_empty() {
         return None;
+    }
+    if !rest.is_empty() && rest != "Z" {
+        let sign = match rest.chars().next()? {
+            '+' => 1i64,
+            '-' => -1i64,
+            _ => return None,
+        };
+        rest = &rest[1..];
+        let zone_hour = take_digits(&mut rest, 2)?;
+        let zone_minute = if rest.is_empty() {
+            0u32
+        } else {
+            rest = rest.strip_prefix(':').unwrap_or(rest);
+            take_digits(&mut rest, 2)?
+        };
+        if !rest.is_empty() || zone_hour > 23 || zone_minute > 59 {
+            return None;
+        }
+        offset_ms = sign * (i64::from(zone_hour) * 3_600_000 + i64::from(zone_minute) * 60_000);
     }
     if hour > 23 || minute > 59 || second > 59 {
         return None;
@@ -102,6 +120,21 @@ pub fn timestamp_to_ms(ts: &str) -> Option<i64> {
             + i64::from(second) * 1_000
             + millis
             - offset_ms,
+    )
+}
+
+/// UTC year, month, day, hour, minute and second for epoch milliseconds.
+#[must_use]
+pub fn utc_parts(ms: i64) -> (i64, u32, u32, i64, i64, i64) {
+    let (year, month, day) = civil_from_days(ms.div_euclid(86_400_000));
+    let seconds = ms.rem_euclid(86_400_000) / 1_000;
+    (
+        year,
+        month,
+        day,
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60,
     )
 }
 
@@ -241,6 +274,15 @@ pub fn parse_incident_daemon_log_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounds_and_log_timestamps_differ_in_precision_and_date_only_zones() {
+        let fine = "1970-01-01T00:00:00.1234Z";
+        assert_eq!(timestamp_to_ms(fine), Some(123));
+        assert_eq!(time_bound_ms(fine, 0), None);
+        assert_eq!(timestamp_to_ms("1970-01-01+01"), None);
+        assert_eq!(time_bound_ms("1970-01-01+01", 0), Some(-3_600_000));
+    }
 
     #[test]
     fn timestamp_parses_the_daemon_shapes() {

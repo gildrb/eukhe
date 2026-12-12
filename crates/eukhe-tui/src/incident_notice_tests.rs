@@ -18,16 +18,9 @@ fn log_line(fields: &[(&str, serde_json::Value)]) -> IncidentLogEntry {
 
 /// ISO-8601 UTC with millisecond precision (the daemon's `ts` shape).
 fn iso_ms(ms: i64) -> String {
-    let days = ms.div_euclid(86_400_000);
-    let secs_of_day = ms.rem_euclid(86_400_000) / 1_000;
+    let (year, month, day, hour, minute, second) = utc_parts(ms);
     let millis = ms.rem_euclid(1_000);
-    let (year, month, day) = civil_from_days(days);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
-        secs_of_day / 3_600,
-        secs_of_day / 60 % 60,
-        secs_of_day % 60
-    )
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
 fn ts_ago(base_ms: i64, ago_ms: i64) -> String {
