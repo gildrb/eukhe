@@ -9,9 +9,7 @@
 // future for a lint tick is churn with no correctness gain.
 #![allow(clippy::large_futures, clippy::too_many_lines)]
 
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eukhe_tui::agents_view::{AgentsHeadlessPlan, AgentsStep, AgentsViewOptions, AgentsViewUiMode};
@@ -23,64 +21,14 @@ use eukhe_tui::interactive::{
 mod eukhe;
 #[path = "../../eukhe-daemon/tests/support/process.rs"]
 mod process;
-use eukhe::{daemon_mode_args, eukhe_command};
-use process::Daemon;
+#[path = "support/supervisor.rs"]
+mod supervisor;
+use supervisor::spawn_supervisor;
 
 #[path = "support/legacy_fixture.rs"]
 mod legacy_fixture;
 
 use legacy_fixture::write_fixture;
-
-struct Supervisor(Daemon);
-
-/// Stop by protocol; the inner `Daemon` guard then stops the supervisor and
-/// its workers.
-impl Drop for Supervisor {
-    fn drop(&mut self) {
-        graceful_shutdown(&self.0.socket);
-        let _ = std::fs::remove_file(&self.0.socket);
-    }
-}
-
-/// Stop the daemon on `socket` by protocol; kill the child when it fails.
-fn graceful_shutdown(socket: &Path) {
-    let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) else {
-        return;
-    };
-    let Ok(write_half) = stream.try_clone() else {
-        return;
-    };
-    let mut reader = BufReader::new(stream);
-    let mut writer = write_half;
-    let mut hello = String::new();
-    let _ = reader.read_line(&mut hello); // daemon_hello
-    let command = serde_json::json!({
-        "type": "command",
-        "id": "test-shutdown",
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "command": { "type": "shutdown" },
-    });
-    let Ok(mut line) = serde_json::to_string(&command) else {
-        return;
-    };
-    line.push('\n');
-    let _ = writer.write_all(line.as_bytes());
-    let _ = writer.flush();
-    let _ = reader.read_line(&mut String::new());
-}
-
-fn spawn_supervisor(dir: &Path) -> Supervisor {
-    let socket = dir.join("daemon.sock");
-    let agent_dir = dir.join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let mut command = eukhe_command();
-    daemon_mode_args(&mut command, &socket, &agent_dir);
-    Supervisor(Daemon::spawn_bound(
-        &mut command,
-        &socket,
-        Duration::from_secs(15),
-    ))
-}
 
 /// The scripted faux provider's script file (the `interactive_daemon_e2e`
 /// pattern): one scripted reply drives a REAL turn through the worker, so
