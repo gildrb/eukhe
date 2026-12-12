@@ -65,20 +65,16 @@ fn the_gauge_reads_the_size_against_the_ceiling_like_the_context_segment() {
     );
 }
 
-/// A live update moves the gauge to the newest view size and says what
-/// the memory is doing: built nodes and a merge both read `compacting`,
-/// a request's read of the view reads `read`, and the compactor's quiet
-/// signal drops the marker and keeps the size. Neither the nodes nor the
-/// pairs nor the ids reach the gauge.
+/// New work replaces the previous activity in the same gauge.
 #[test]
 fn live_updates_move_the_gauge_and_say_what_the_memory_is_doing() {
     let rest = MemoryGauge::seeded(0);
     let gauge = rest.after(&summarized(vec![line(41, 1), line(42, 1)], 90_100));
-    assert_eq!(gauge.text(), "mem 90K/128K compacting");
-    let gauge = rest.after(&merged(37, 128_400, 63_900));
-    assert_eq!(gauge.text(), "mem 64K/128K compacting");
-    let gauge = rest.after(&retrieved(90_100, 41));
-    assert_eq!(gauge.text(), "mem 90K/128K read");
+    assert_eq!(gauge.text(), "mem 90K/128K fold 42+1");
+    let gauge = gauge.after(&merged(37, 128_400, 63_900));
+    assert_eq!(gauge.text(), "mem 64K/128K merged 37");
+    let gauge = gauge.after(&retrieved(90_100, 41));
+    assert_eq!(gauge.text(), "mem 90K/128K read 0+41");
     let working = rest.after(&merged(1, 2_000, 1_000));
     assert_eq!(working.after(&MemoryUpdate::Quiesced).text(), "mem 1K/128K");
     assert_eq!(

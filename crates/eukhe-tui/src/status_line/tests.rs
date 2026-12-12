@@ -223,7 +223,7 @@ fn optional_segments_show_only_while_they_carry_something() {
     let line = render_status_line(&state, Detail::All, &theme(), 120);
     assert_eq!(
         text(&line),
-        " Press Ctrl+C again to exit - [M] mock - [D] eukhe - @ main - $0.13 - depth 1 - mem 90K/128K compacting - expanded"
+        " Press Ctrl+C again to exit - [M] mock - [D] eukhe - @ main - $0.13 - depth 1 - mem 90K/128K fold 41+1 - expanded"
     );
     let quiet = ChromeState {
         session_name: Some(String::new()),

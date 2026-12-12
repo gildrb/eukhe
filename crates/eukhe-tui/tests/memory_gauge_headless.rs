@@ -1,8 +1,4 @@
-//! Headless e2e for the chat memory's live updates in the inline client:
-//! each `memory_update` leaves one compact transcript row -- the memory is
-//! never a black box -- and moves the status line's `mem` gauge from the
-//! open-time size to the newest one, its `compacting` marker dropped at
-//! the request's end.
+//! Memory updates replace the activity in the gauge without moving the turn.
 #![cfg(unix)]
 // - the futures are bounded by the surface's lifetime; boxing them would
 //   add an allocation to the steady-state loop.
@@ -26,7 +22,7 @@ const SEEDED_GAUGE: &str = "mem 87K/128K";
 
 /// The gauge after the turn's three summaries, the request still open:
 /// the newest view size and the compactor's working marker.
-const WORKING_GAUGE: &str = "mem 91K/128K compacting";
+const WORKING_GAUGE: &str = "mem 91K/128K fold 40+4";
 
 /// The gauge after the request's end: the size alone.
 const SETTLED_GAUGE: &str = "mem 91K/128K";
@@ -308,7 +304,7 @@ fn turn_rows(frame: &str) -> Vec<String> {
 }
 
 #[test]
-fn memory_updates_move_the_gauge_and_leave_one_compact_row_each() {
+fn memory_updates_replace_the_gauge_without_scrolling_the_turn() {
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("tui.sock");
@@ -364,27 +360,8 @@ fn memory_updates_move_the_gauge_and_leave_one_compact_row_each() {
             .any(|row| row.contains("bash") && row.contains("echo hi")),
         "the tool row is there:\n{rows:#?}\n{last}"
     );
-    let memory: Vec<&String> = rows
-        .iter()
-        .filter(|row| row.trim_start().starts_with("mem "))
-        .collect();
     assert!(
-        !memory.is_empty(),
-        "every update leaves a row:\n{rows:#?}\n{last}"
+        rows.iter().all(|row| !row.trim_start().starts_with("mem ")),
+        "memory activity in scrollback:\n{last}"
     );
-    for row in &memory {
-        assert!(
-            row.trim_start().starts_with("mem +")
-                || row.trim_start().starts_with("mem merged ")
-                || row.trim_start().starts_with("mem read "),
-            "the row is one compact form: {row:?}"
-        );
-    }
-    for needle in ["memory:", "summarized", "41+1", "42+1", "43+1", "40+4"] {
-        assert!(
-            frames.iter().all(|frame| !frame.contains(needle)),
-            "a memory update never leaks its nodes or ids ({needle:?}):\n{}",
-            all()
-        );
-    }
 }

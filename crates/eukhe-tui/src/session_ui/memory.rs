@@ -1,15 +1,12 @@
 //! The chat memory in the interactive client: `/memory` opens the memory
 //! tree (dated, labelled, expandable lines fetched level by level in the
-//! background), every live `memory_update` lands as one transcript row,
-//! and both keep the status line's `mem` gauge current. All of it is
-//! display only.
+//! background). Live updates move the status gauge in place.
 
 use eukhe_types::daemon::{MemoryTreeReply, MemoryUpdate, MemoryZoom, MEMORY_TREE_CAPABILITY};
 
 use super::chat_view::fetch;
 use super::{key_event_to_id, AgentView, DaemonCommand, KeyEvent, Map, Result, SessionUi};
-use crate::chat::{ChatEntry, StatusKind};
-use crate::memory_block::{memory_row, MemoryGauge};
+use crate::memory_block::MemoryGauge;
 use crate::memory_tree::{MemoryTreeAction, MemoryTreeFetch, MemoryTreeView};
 
 /// One landed `get_memory_tree` level for the tree opened under `epoch`.
@@ -120,18 +117,10 @@ impl SessionUi {
         Ok(())
     }
 
-    /// One live `memory_update`: the gauge's view size and state, plus one
-    /// compact transcript row -- the memory is never a black box.
+    /// Keep background memory activity out of scrollback.
     pub(super) fn apply_memory_update(&mut self, update: &MemoryUpdate, view: &mut AgentView) {
         let before = self.memory.unwrap_or_else(|| MemoryGauge::seeded(0));
         self.set_memory_gauge(before.after(update), view);
-        if let Some(row) = memory_row(update) {
-            view.push_entry(ChatEntry::Status {
-                text: row,
-                kind: StatusKind::Info,
-            });
-            self.dirty = true;
-        }
     }
 
     /// The gauge's reading for this session, mirrored into the chrome.

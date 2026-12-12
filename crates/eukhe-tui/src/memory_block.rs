@@ -1,8 +1,5 @@
-//! The chat memory in the chrome (`OptChat`) and the transcript: the
-//! status line's `mem` gauge the live `memory_update`s move, one compact
-//! transcript row per update so the memory is never a black box, plus the
-//! status header and the sanitizing helpers the `/memory` tree
-//! ([`crate::memory_tree`]) shares. Line text is raw, never markdown.
+//! Live memory activity occupies the status gauge. `/memory` shows the
+//! corresponding nodes and their summaries as raw text.
 
 use eukhe_types::daemon::{
     MemoryStatusSnapshot, MemoryUpdate, MEMORY_VIEW_CEILING, MEMORY_VIEW_FLOOR,
@@ -20,42 +17,6 @@ pub(crate) fn format_kb(bytes: u64) -> String {
     format!("{}.{} KB", tenths / 10, tenths % 10)
 }
 
-/// One compact transcript row for a live `memory_update`: what the memory
-/// did, its sizes in the gauge's decimal form. `Quiesced` is silence -- a
-/// quiet stretch is not news.
-#[must_use]
-pub fn memory_row(update: &MemoryUpdate) -> Option<String> {
-    match update {
-        MemoryUpdate::Summarized { lines, .. } => match lines.len() {
-            1 => Some("mem +1 node".to_string()),
-            count => Some(format!("mem +{count} nodes")),
-        },
-        MemoryUpdate::Merged {
-            pairs,
-            before_bytes,
-            after_bytes,
-        } => Some(format!(
-            "mem merged {pairs} {} {}",
-            if *pairs == 1 { "pair" } else { "pairs" },
-            format_count(*before_bytes, *after_bytes),
-        )),
-        MemoryUpdate::Retrieved { messages, .. } => match messages {
-            1 => Some("mem read 1 message".to_string()),
-            count => Some(format!("mem read {count} messages")),
-        },
-        MemoryUpdate::Quiesced => None,
-    }
-}
-
-/// `87.2K -> 64.0K`, the gauge's size form on both sides of a merge.
-fn format_count(before: u64, after: u64) -> String {
-    format!(
-        "{} -> {}",
-        crate::status_line::format_count(before),
-        crate::status_line::format_count(after)
-    )
-}
-
 /// `n thing` / `n things`.
 fn count(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -69,9 +30,11 @@ pub enum MemoryState {
     /// Nothing in flight: the view sits at its size.
     AtRest,
     /// A request read the view: the memory is entering a model call.
-    Reading,
-    /// The compactor is building nodes or merging the view down.
-    Compacting,
+    Reading(u64),
+    /// The newest built node, in `/memory` coordinates.
+    Built { id: u64, count: u64 },
+    /// Pairs folded into the current view.
+    Merged(u64),
 }
 
 /// The status line's `mem` gauge: the view's size and what the memory is
@@ -100,22 +63,27 @@ impl MemoryGauge {
     #[must_use]
     pub fn after(&self, update: &MemoryUpdate) -> Self {
         match update {
-            MemoryUpdate::Summarized { view_bytes, .. } => Self {
+            MemoryUpdate::Summarized { lines, view_bytes } => Self {
                 view_bytes: *view_bytes,
-                state: MemoryState::Compacting,
+                state: lines.last().map_or(self.state, |line| MemoryState::Built {
+                    id: line.id,
+                    count: line.count,
+                }),
             },
-            MemoryUpdate::Merged { after_bytes, .. } => Self {
+            MemoryUpdate::Merged {
+                pairs, after_bytes, ..
+            } => Self {
                 view_bytes: *after_bytes,
-                state: MemoryState::Compacting,
+                state: MemoryState::Merged(*pairs),
             },
-            MemoryUpdate::Retrieved { view_bytes, .. } => Self {
+            MemoryUpdate::Retrieved {
+                messages,
+                view_bytes,
+            } => Self {
                 view_bytes: *view_bytes,
-                state: MemoryState::Reading,
+                state: MemoryState::Reading(*messages),
             },
-            MemoryUpdate::Quiesced => Self {
-                view_bytes: self.view_bytes,
-                state: MemoryState::AtRest,
-            },
+            MemoryUpdate::Quiesced => Self::seeded(self.view_bytes),
         }
     }
 
@@ -124,24 +92,17 @@ impl MemoryGauge {
         self.state = MemoryState::AtRest;
     }
 
-    /// `mem 1.1K/128K`: the view's size against the ceiling, formatted
-    /// like the context segment's sizes (`format_count`), then what the
-    /// memory is doing to it -- ` read` while a request takes the view,
-    /// ` compacting` while the compactor works on it. Never a count,
-    /// never a node id.
+    /// Sizes use the context segment's units; ranges match `/memory`.
     #[must_use]
     pub fn text(&self) -> String {
-        let mut text = format!(
-            "mem {}/{}",
-            crate::status_line::format_count(self.view_bytes),
-            crate::status_line::format_count(MEMORY_VIEW_CEILING)
-        );
+        let size = crate::status_line::format_count(self.view_bytes);
+        let cap = crate::status_line::format_count(MEMORY_VIEW_CEILING);
         match self.state {
-            MemoryState::AtRest => {}
-            MemoryState::Reading => text.push_str(" read"),
-            MemoryState::Compacting => text.push_str(" compacting"),
+            MemoryState::AtRest => format!("mem {size}/{cap}"),
+            MemoryState::Reading(messages) => format!("mem {size}/{cap} read 0+{messages}"),
+            MemoryState::Built { id, count } => format!("mem {size}/{cap} fold {id}+{count}"),
+            MemoryState::Merged(pairs) => format!("mem {size}/{cap} merged {pairs}"),
         }
-        text
     }
 }
 
