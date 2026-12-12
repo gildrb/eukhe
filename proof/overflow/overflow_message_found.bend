@@ -8,6 +8,7 @@
 # around that alternative, is then found by its alternative (omf.any_split).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O
 import ../../bend/ffi_overflow.bend as FO
@@ -18,17 +19,6 @@ import ../../laws/text_pat.bend as TextPat
 import ../../laws/overflow.bend as Overflow
 import ../text_pat/text_pat_search_complete.bend as PTextPatSearchComplete
 import ./base.bend as LA
-
-def omf.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def omf.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : omf.BD(_, Unit, A)
-  Unit{}
 
 def omf.or_true(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
   match a:
@@ -41,7 +31,7 @@ def omf.or_true(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
 def omf.app_ne(u: String, -b: String, hn: {String.is_empty(u) == False{} : Bool}) -> {String.is_empty(String.append(u, b)) == False{} : Bool}:
   match u:
     case SNil{}:
-      omf.absurd({String.is_empty(String.append(SNil{}, b)) == False{} : Bool}, hn)
+      Logic.absurd_true({String.is_empty(String.append(SNil{}, b)) == False{} : Bool}, hn)
     case SCon{c, t}:
       {==}
 
@@ -57,7 +47,7 @@ def omf.app3_ne(a: String, +u: String, +b: String, hn: {String.is_empty(u) == Fa
 def omf.ne(msg: String, +s: String, hf: {TextPat.sp_fold(msg) == s : String}, hs: {String.is_empty(s) == False{} : Bool}) -> {String.is_empty(msg) == False{} : Bool}:
   match msg:
     case SNil{}:
-      omf.absurd({String.is_empty(SNil{}) == False{} : Bool}, Equal.trans(Bool, True{}, String.is_empty(s), False{}, Equal.cong(String, Bool, String.is_empty, SNil{}, s, hf), hs))
+      Logic.absurd_true({String.is_empty(SNil{}) == False{} : Bool}, Equal.trans(Bool, True{}, String.is_empty(s), False{}, Equal.cong(String, Bool, String.is_empty, SNil{}, s, hf), hs))
     case SCon{c, t}:
       {==}
 
@@ -87,7 +77,7 @@ def omf.any_split(pre: List<&2, Tp.Pat>, +s: String, +apre: List<&2, List<&2, Tp
 def omf.pick(e: Bool, -c: Bool, -o: Bool, -w: Bool, he: {e == False{} : Bool}, hc: {c == False{} : Bool}, ho: {o == True{} : Bool}) -> {Bool.and(Bool.not(e), Bool.and(Bool.not(c), Bool.or(o, w))) == True{} : Bool}:
   match e:
     case True{}:
-      omf.absurd({Bool.and(Bool.not(True{}), Bool.and(Bool.not(c), Bool.or(o, w))) == True{} : Bool}, he)
+      Logic.absurd_true({Bool.and(Bool.not(True{}), Bool.and(Bool.not(c), Bool.or(o, w))) == True{} : Bool}, he)
     case False{}:
       %Equal.sym(Bool, c, False{}, hc) : {Bool.and(Bool.not(_), Bool.or(o, w)) == True{} : Bool}
       %Equal.sym(Bool, o, True{}, ho) : {Bool.or(_, w) == True{} : Bool}

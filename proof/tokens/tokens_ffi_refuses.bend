@@ -5,27 +5,17 @@
 # is "0,", refuted by the premise.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_tokens.bend as FT
 import ../../bend/wire.bend as Wr
 import ../../laws/tokens.bend as Tokens
 import ../../laws/wire.bend as Wire
 import ../wire/wire_nat_exact.bend as PWireNatExact
 
-def tfr.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def tfr.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : tfr.BD(_, Unit, A)
-  Unit{}
-
 def tfr.end(+s: String, rest: String, ex: {s == Wr.put_nat(0n, rest) : String}, no: {String.eq(s, "0,") == False{} : Bool}) -> {FT.run.end(Wr.end(rest)) == SCon{'E', SCon{' ', "tokens: malformed request"}} : String}:
   match rest:
     case SNil{}:
-      tfr.absurd({FT.run.end(Wr.end(SNil{})) == SCon{'E', SCon{' ', "tokens: malformed request"}} : String}, Equal.trans(Bool, True{}, String.eq(s, "0,"), False{}, Equal.cong(String, Bool, x => String.eq(x, "0,"), Wr.put_nat(0n, SNil{}), s, Equal.sym(String, s, Wr.put_nat(0n, SNil{}), ex)), no))
+      Logic.absurd_true({FT.run.end(Wr.end(SNil{})) == SCon{'E', SCon{' ', "tokens: malformed request"}} : String}, Equal.trans(Bool, True{}, String.eq(s, "0,"), False{}, Equal.cong(String, Bool, x => String.eq(x, "0,"), Wr.put_nat(0n, SNil{}), s, Equal.sym(String, s, Wr.put_nat(0n, SNil{}), ex)), no))
     case SCon{c, t}:
       {==}
 

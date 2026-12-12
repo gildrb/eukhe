@@ -4,38 +4,28 @@
 # it; at t's entry the test hits (tff.here, by cases).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/tokens.bend as Tk
 import ../../laws/tokens.bend as Tokens
-
-def tff.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def tff.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : tff.BD(_, A, Unit)
-  Unit{}
 
 def tff.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      tff.absurdF({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 def tff.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      tff.absurdF({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 def tff.not_true(b: Bool, e: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
-      tff.absurdF({True{} == False{} : Bool}, e)
+      Logic.absurd({True{} == False{} : Bool}, e)
     case False{}:
       {==}
 

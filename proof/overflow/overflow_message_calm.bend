@@ -4,6 +4,7 @@
 # second conjunct is false when a calm pattern is found.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O
 import ../../bend/ffi_overflow.bend as FO
@@ -14,23 +15,12 @@ import ../../laws/text_pat.bend as TextPat
 import ../../laws/overflow.bend as Overflow
 import ./base.bend as LA
 
-def omc.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def omc.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : omc.BD(_, A, Unit)
-  Unit{}
-
 def omc.calm(c: Bool, e: Bool, -o: Bool, hc: {c == True{} : Bool}) -> {Bool.and(Bool.not(e), Bool.and(Bool.not(c), o)) == False{} : Bool}:
   match c:
     case True{}:
       LA.ovb.and_false(Bool.not(e))
     case False{}:
-      omc.absurd({Bool.and(Bool.not(e), Bool.and(Bool.not(False{}), o)) == False{} : Bool}, hc)
+      Logic.absurd({Bool.and(Bool.not(e), Bool.and(Bool.not(False{}), o)) == False{} : Bool}, hc)
 
 def Overflow.overflow_message_calm(msg, provider, hc):
   +f = TextPat.sp_fold(msg)

@@ -5,29 +5,18 @@
 # in t (the rest's pre and post, y put before pre).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
-
-def mex.BF(b: Bool, A: Type) -> Type:
-  match b:
-    case True{}:
-      A
-    case False{}:
-      Unit
-
-# False is not True: anything follows
-def mex.ft(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : mex.BF(_, A)
-  Unit{}
 
 def mex.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      mex.ft({0n == 1n+q : Nat}, h)
+      Logic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      mex.ft({1n+p == 0n : Nat}, h)
+      Logic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       %mex.eq_true(p, q, h) : {1n+p == 1n+_ : Nat}
       {==}
@@ -57,7 +46,7 @@ def mex.step(+y: Nat, +x: Nat, q: Bool, eq: {Nat.is_eq(y, x) == q : Bool}, +t: L
 def mex.go(+x: Nat, xs: List<&2, Nat>, h: {Sr.mem(x, xs) == True{} : Bool}) -> mex.Ex(x, xs):
   match xs:
     case Nil{}:
-      mex.ft(mex.Ex(x, Nil{}), h)
+      Logic.absurd(mex.Ex(x, Nil{}), h)
     case +y <> +t:
       mex.step(y, x, Nat.is_eq(y, x), {==}, t, h, hh => mex.go(x, t, hh))
 

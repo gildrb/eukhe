@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW continuation_disjoint
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
 import ./base.bend as LA
@@ -15,25 +16,14 @@ import ./base.bend as LA
 # Logic and numbers
 # -----------------
 
-def documents.ps.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def documents.ps.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : documents.ps.BD(_, Unit, A)
-  Unit{}
-
 def documents.ps.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      documents.ps.absurd({0n == 1n+q : Nat}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({0n == 1n+q : Nat}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+p 0n:
-      documents.ps.absurd({1n+p == 0n : Nat}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({1n+p == 0n : Nat}, Equal.sym(Bool, False{}, True{}, h))
     case 1n+p 1n+q:
       %documents.ps.eq_true(p, q, h) : {1n+p == 1n+_ : Nat}
       {==}
@@ -43,26 +33,26 @@ def documents.ps.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) 
     case True{}:
       h
     case False{}:
-      documents.ps.absurd({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
 
 def documents.ps.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      documents.ps.absurd({False{} == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({False{} == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
 
 def documents.ps.not_t(a: Bool, h: {Bool.not(a) == True{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
-      documents.ps.absurd({True{} == False{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({True{} == False{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case False{}:
       {==}
 
 def ps.or_fr(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:
-      documents.ps.absurd({b == False{} : Bool}, h)
+      Logic.absurd_true({b == False{} : Bool}, h)
     case False{}:
       h
 
@@ -91,7 +81,7 @@ def ps.mem_app(+n: Nat, a: List<&2, Nat>, +b: List<&2, Nat>) -> {Bool.or(Sr.mem(
 def ps.mem_app_l(+n: Nat, a: List<&2, Nat>, +b: List<&2, Nat>, h: {Sr.mem(n, a) == True{} : Bool}) -> {Sr.mem(n, List.append(&2, Nat, a, b)) == True{} : Bool}:
   match a:
     case Nil{}:
-      documents.ps.absurd({Sr.mem(n, b) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
+      Logic.absurd_true({Sr.mem(n, b) == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
     case +x <> +rest:
       ps.or_mono(Nat.is_eq(x, n), Sr.mem(n, rest), Sr.mem(n, List.append(&2, Nat, rest, b)), h, hh => ps.mem_app_l(n, rest, b, hh))
 
@@ -134,7 +124,7 @@ def ps.and_imp(a: Bool, b: Bool, -c: Bool, h: {Bool.and(a, c) == False{} : Bool}
     case True{} False{}:
       {==}
     case True{} True{}:
-      documents.ps.absurd({True{} == False{} : Bool}, Equal.trans(Bool, True{}, c, False{}, Equal.sym(Bool, c, True{}, f({==})), h))
+      Logic.absurd_true({True{} == False{} : Bool}, Equal.trans(Bool, True{}, c, False{}, Equal.sym(Bool, c, True{}, f({==})), h))
 
 def ps.disj_at(+ps: List<&2, Nat>, +s: Nat, +k: Nat, +x: Nat, nd: {Sr.nodup(ps) == True{} : Bool}) -> {Bool.and(Sr.mem(x, Sr.page(ps, s, k)), Sr.mem(x, Sr.page(ps, Nat.add(s, k), k))) == False{} : Bool}:
   +p1 = Sr.page(ps, s, k)

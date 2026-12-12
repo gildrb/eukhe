@@ -7,28 +7,17 @@
 # on the texts).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_doc_glob.bend as FGb
 import ../../bend/wire.bend as Wr
 import ../../laws/doc_glob.bend as DocGlob
-
-def grs.BD(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      G
-
-# True is not False
-def grs.absurd(-G: Type, e: {True{} == False{} : Bool}) -> G:
-  %e : grs.BD(_, G)
-  Unit{}
 
 def grs.lim(+s: Nat, m: Maybe<&2, Maybe<&2, Nat>>, refused: {String.eq(DocGlob.glob.Snd(FGb.open.lim(s, m)), Wr.err("doc_glob: malformed open")) == True{} : Bool}) -> {(FGb.Shut{}, Wr.err("doc_glob: malformed open")) == FGb.open.lim(s, m) : FGb.St & String}:
   match m:
     case None{}:
       {==}
     case Some{lim}:
-      grs.absurd({(FGb.Shut{}, Wr.err("doc_glob: malformed open")) == FGb.open.lim(s, Some{lim}) : FGb.St & String}, Equal.sym(Bool, False{}, True{}, refused))
+      Logic.absurd_true({(FGb.Shut{}, Wr.err("doc_glob: malformed open")) == FGb.open.lim(s, Some{lim}) : FGb.St & String}, Equal.sym(Bool, False{}, True{}, refused))
 
 # an open answered with the malformed-open error opens the refused state
 def grs.shut(d: Wr.Dec<Nat>, refused: {String.eq(DocGlob.glob.Snd(FGb.open.got(d)), Wr.err("doc_glob: malformed open")) == True{} : Bool}) -> {(FGb.Shut{}, Wr.err("doc_glob: malformed open")) == FGb.open.got(d) : FGb.St & String}:

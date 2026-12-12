@@ -1,6 +1,7 @@
 # eukhe: the proof of LAW tokens_legible
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/tokens.bend as Tk
 import ../../laws/tokens.bend as Tokens
 
@@ -18,30 +19,19 @@ import ../../laws/tokens.bend as Tokens
 # Logic
 # -----
 
-def tokens.pt.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-def tokens.pt.absurdF(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : tokens.pt.BD(_, A, Unit)
-  Unit{}
-
 def tokens.pt.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
-      tokens.pt.absurdF({False{} == True{} : Bool}, h)
+      Logic.absurd({False{} == True{} : Bool}, h)
 
 def tokens.pt.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
   match a:
     case True{}:
       h
     case False{}:
-      tokens.pt.absurdF({b == True{} : Bool}, h)
+      Logic.absurd({b == True{} : Bool}, h)
 
 # Legibility
 # ----------

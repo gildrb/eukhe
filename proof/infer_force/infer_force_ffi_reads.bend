@@ -6,23 +6,12 @@
 # answers a value only for a request read whole, nothing left (rd.top).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_infer_force.bend as FF
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
 import ../../laws/infer_force.bend as InferForce
-
-def rd.BD(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# a False that is True proves anything
-def rd.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : rd.BD(_, G)
-  Unit{}
 
 # both are True: so is their and
 def rd.both(+a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
@@ -30,7 +19,7 @@ def rd.both(+a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Boo
     case True{}:
       eb
     case False{}:
-      rd.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
+      Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
 # the request q, then rest
 def rd.spell(q: FF.Req, rest: String) -> String:
@@ -150,9 +139,9 @@ def rd.top(-s: String, x: Wr.Dec<FF.Req>, rp: rd.RP(s, x), ok: {LawsBase.wire_op
         case SNil{}:
           rd.whole(s, q, rp)
         case SCon{y, z}:
-          rd.absurd(rd.T(s), Equal.sym(Bool, True{}, False{}, ok))
+          Logic.absurd(rd.T(s), Equal.sym(Bool, True{}, False{}, ok))
     case Wr.Bad{}:
-      rd.absurd(rd.T(s), Equal.sym(Bool, True{}, False{}, ok))
+      Logic.absurd(rd.T(s), Equal.sym(Bool, True{}, False{}, ok))
 
 def InferForce.infer_force_ffi_reads(s, ok):
   rd.top(s, FF.get_req(s), rd.req(s), ok)

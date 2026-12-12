@@ -2,33 +2,23 @@
 # By cases on the state, then on the exit's abort flag, busy flag and work.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/orphan.bend as Or
 import ../../laws/orphan.bend as Orphan
 import ../base/terms.bend as LT
-
-def osi.If(b: Bool, A: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      A
-
-def osi.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : osi.If(_, A)
-  Unit{}
 
 def osi.sound_in(+e: Or.Exit, aborted: Bool, busy: Bool, work: Or.Work, h: Or.Sound(Or.Exited{Or.Out{e, work, busy, aborted}})) -> {Orphan.sound_spec(Or.Exited{Or.Out{e, work, busy, aborted}}) == True{} : Bool}:
   match aborted:
     case True{}:
       (h1, h2) = h
-      osi.absurd({Orphan.sound_spec(Or.Exited{Or.Out{e, work, busy, True{}}}) == True{} : Bool}, h1)
+      Logic.absurd_true({Orphan.sound_spec(Or.Exited{Or.Out{e, work, busy, True{}}}) == True{} : Bool}, h1)
     case False{}:
       match busy:
         case True{}:
           match work:
             case Or.Idle{}:
               (h1, h2) = h
-              osi.absurd({Orphan.sound_spec(Or.Exited{Or.Out{e, Or.Idle{}, True{}, False{}}}) == True{} : Bool}, h2)
+              Logic.absurd_true({Orphan.sound_spec(Or.Exited{Or.Out{e, Or.Idle{}, True{}, False{}}}) == True{} : Bool}, h2)
             case Or.Ongoing{}:
               {==}
         case False{}:

@@ -1,25 +1,13 @@
 # eukhe: the proof of LAW rows_lines_are_read_rows
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_rows.bend as DocRows
 import ../base/doc_lines/proj.bend as LProj
 
 # Logic
 # -----
-
-# a Bool as a choice of types
-def rlr.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# a false premise proves anything
-def rlr.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : rlr.BD(_, A, Unit)
-  Unit{}
 
 # Lengths: the lines a read counts
 # --------------------------------
@@ -263,7 +251,7 @@ def rlr.ok_push(b: Dl.B, ps: List<&2, List<&2, Dl.B>>) -> {rlr.ok(Dl.pushN(b, ps
 def rlr.ok_nil(ps: List<&2, List<&2, Dl.B>>, h: {List.is_empty(&2, List<&2, Dl.B>, ps) == False{} : Bool}) -> {rlr.ok(Nil{} <> ps) == True{} : Bool}:
   match ps:
     case Nil{}:
-      rlr.absurd({rlr.ok([Nil{}]) == True{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
+      Logic.absurd({rlr.ok([Nil{}]) == True{} : Bool}, Equal.sym(Bool, True{}, False{}, h))
     case q <> m:
       {==}
 
@@ -309,7 +297,7 @@ def rlr.cond_step(y: Dl.B, ps: List<&2, List<&2, Dl.B>>, h: {rlr.ok(ps) == True{
             case Nil{}:
               match m:
                 case Nil{}:
-                  rlr.absurd({rlr.cond(DocRows.rows.LensB([Nil{}])) == rlr.cond(DocRows.rows.LensB(Dl.step(Dl.N{}, [Nil{}]))) : Bool}, h)
+                  Logic.absurd({rlr.cond(DocRows.rows.LensB([Nil{}])) == rlr.cond(DocRows.rows.LensB(Dl.step(Dl.N{}, [Nil{}]))) : Bool}, h)
                 case q <> r:
                   {==}
             case c <> cs:

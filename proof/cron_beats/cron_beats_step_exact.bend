@@ -6,6 +6,7 @@
 # at index k + i; bs.past: past it no record is kept).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
 import ../../bend/cron_beats.bend as CB
@@ -46,24 +47,12 @@ def bs.lt_self(i: Nat) -> {Nat.is_lt(i, 1n+i) == True{} : Bool}:
     case 1n+p:
       bs.lt_self(p)
 
-def bs.If(b: Bool, G: Type) -> Type:
-  match b:
-    case True{}:
-      G
-    case False{}:
-      Unit
-
-# a claim that False is True proves anything
-def bs.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
-  %e : bs.If(_, G)
-  Unit{}
-
 def bs.lt_succ(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_lt(a, 1n+b) == True{} : Bool}:
   match a b:
     case 0n _:
       {==}
     case 1n+p 0n:
-      bs.absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
+      Logic.absurd({Nat.is_lt(1n+p, 1n) == True{} : Bool}, h)
     case 1n+p 1n+q:
       bs.lt_succ(p, q, h)
 
@@ -78,7 +67,7 @@ def bs.lt_add(q: Nat, +i: Nat) -> {Nat.is_lt(i, 1n+Nat.add(q, i)) == True{} : Bo
 def bs.ne_lt(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      bs.absurd({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
@@ -89,7 +78,7 @@ def bs.ne_lt(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_e
 def bs.ne_gt(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
-      bs.absurd({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
+      Logic.absurd({Nat.is_eq(0n, 0n) == False{} : Bool}, h)
     case 0n 1n+q:
       {==}
     case 1n+p 0n:

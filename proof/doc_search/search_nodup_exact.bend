@@ -5,20 +5,9 @@
 # post: x is y, pre is empty) or because t has one (y put before pre).
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
-
-def ndx.BT(b: Bool, A: Type) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      A
-
-# True is not False: anything follows
-def ndx.tf(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : ndx.BT(_, A)
-  Unit{}
 
 # some x is in xs twice, where it says
 def ndx.Ex(xs: List<&2, Nat>) -> Type:
@@ -48,7 +37,7 @@ def ndx.step(+y: Nat, +t: List<&2, Nat>, q: Bool, eq: {Sr.mem(y, t) == q : Bool}
 def ndx.go(xs: List<&2, Nat>, h: {Sr.nodup(xs) == False{} : Bool}) -> ndx.Ex(xs):
   match xs:
     case Nil{}:
-      ndx.tf(ndx.Ex(Nil{}), h)
+      Logic.absurd_true(ndx.Ex(Nil{}), h)
     case +y <> +t:
       ndx.step(y, t, Sr.mem(y, t), {==}, h, hh => ndx.go(t, hh))
 

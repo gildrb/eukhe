@@ -3,28 +3,17 @@
 # one leaves the kernel Missing when its step failed.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal
 
 # Logic
 # -----
 
-def pk.BD(b: Bool, t: Type, f: Type) -> Type:
-  match b:
-    case True{}:
-      t
-    case False{}:
-      f
-
-# a claim that True is False proves anything
-def pk.true_false(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : pk.BD(_, Unit, A)
-  Unit{}
-
 def pk.missing_names_failed_step(uv: Bool, python: Bool, env: Bool, absent: {Bool.and(uv, Bool.and(python, env)) == False{} : Bool}) -> {KL.answer(KL.Python{}, KL.start(uv, python, env, False{})) == KL.NamesFailed{} : KL.Answer}:
   match uv python env:
     case True{} True{} True{}:
-      pk.true_false({KL.answer(KL.Python{}, KL.Up{}) == KL.NamesFailed{} : KL.Answer}, absent)
+      Logic.absurd_true({KL.answer(KL.Python{}, KL.Up{}) == KL.NamesFailed{} : KL.Answer}, absent)
     case True{} True{} False{}:
       {==}
     case True{} False{} True{}:

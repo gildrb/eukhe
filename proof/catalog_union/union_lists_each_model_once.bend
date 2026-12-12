@@ -1,13 +1,10 @@
 # eukhe: the proof of LAW union_lists_each_model_once
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
-
-def pcu.absurdT(-A: Type, e: {True{} == False{} : Bool}) -> A:
-  %e : LA.pcu.BD(_, Unit, A)
-  Unit{}
 
 # One model list
 # --------------
@@ -95,7 +92,7 @@ def pcu.none_count.go(xs: List<&2, CU.Ent>, +k: Nat, hit: Bool, h: {Maybe.is_som
     case e <> +rest:
       match hit:
         case True{}:
-          pcu.absurdT({CU.count.go(e <> rest, k, True{}) == 0n : Nat}, h)
+          Logic.absurd_true({CU.count.go(e <> rest, k, True{}) == 0n : Nat}, h)
         case False{}:
           pcu.none_count.go(rest, k, CU.key.at(rest, k), h)
 

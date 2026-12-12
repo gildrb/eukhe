@@ -6,20 +6,9 @@
 # False; past an item y the rest already has a duplicate.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
-
-def ltf.BF(b: Bool, A: Type) -> Type:
-  match b:
-    case True{}:
-      A
-    case False{}:
-      Unit
-
-# False is not True: anything follows
-def ltf.ft(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : ltf.BF(_, A)
-  Unit{}
 
 def ltf.eq_refl(x: Nat) -> {Nat.is_eq(x, x) == True{} : Bool}:
   match x:
@@ -33,7 +22,7 @@ def ltf.or_l(a: Bool, -b: Bool, e: {a == True{} : Bool}) -> {Bool.or(a, b) == Tr
     case True{}:
       {==}
     case False{}:
-      ltf.ft({Bool.or(False{}, b) == True{} : Bool}, e)
+      Logic.absurd({Bool.or(False{}, b) == True{} : Bool}, e)
 
 def ltf.or_r(a: Bool, -b: Bool, e: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:

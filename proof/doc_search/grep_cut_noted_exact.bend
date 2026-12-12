@@ -6,29 +6,18 @@
 # the rest) or is noted in the rest.
 
 import Base
+import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
-
-def cne.BF(b: Bool, A: Type) -> Type:
-  match b:
-    case True{}:
-      A
-    case False{}:
-      Unit
-
-# False is not True: anything follows
-def cne.ft(-A: Type, e: {False{} == True{} : Bool}) -> A:
-  %e : cne.BF(_, A)
-  Unit{}
 
 def cne.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      cne.ft({0n == 1n+q : Nat}, h)
+      Logic.absurd({0n == 1n+q : Nat}, h)
     case 1n+p 0n:
-      cne.ft({1n+p == 0n : Nat}, h)
+      Logic.absurd({1n+p == 0n : Nat}, h)
     case 1n+p 1n+q:
       %cne.eq_true(p, q, h) : {1n+p == 1n+_ : Nat}
       {==}
@@ -59,7 +48,7 @@ def cne.step(+j: Nat, +i: Nat, +qa: Bool, q: Bool, eq: {Nat.is_eq(j, i) == q : B
 def cne.go(+i: Nat, os: List<&2, Sr.Out>, h: {Sr.mem(i, Sr.cuts(os)) == True{} : Bool}) -> cne.Ex(i, os):
   match os:
     case Nil{}:
-      cne.ft(cne.Ex(i, Nil{}), h)
+      Logic.absurd(cne.Ex(i, Nil{}), h)
     case o <> +t:
       match o:
         case Sr.Out{+j, c, +b, +qa}:
