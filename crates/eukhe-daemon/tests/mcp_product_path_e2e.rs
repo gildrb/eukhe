@@ -34,8 +34,6 @@
     clippy::struct_excessive_bools,
     clippy::struct_field_names
 )]
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -69,74 +67,9 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
     )
 }
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> (Self, Value) {
-        let stream =
-            eukhe_types::platform::transport::connect_std(socket).expect("connect supervisor");
-        let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer: write_stream,
-        };
-        let hello = client.read_line();
-        (client, hello)
-    }
-
-    fn send(&mut self, value: &Value) {
-        let mut line = serde_json::to_string(value).expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        self.send(&json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }));
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse response line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(4);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-        }
-    }
-}
+#[path = "support/command_client.rs"]
+mod command_client;
+use command_client::Client;
 
 /// The kernel cell: list the fixture server's tools, call `echo`, record the
 /// round trip on disk for the test (and print it so the tool result carries
