@@ -339,103 +339,35 @@ def od.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, k: Nat, n: Nat, d: Nat, x
             case True{}:
               match l:
                 case O.Absent{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  LA.ob.self(Nat.is_le(1n, k))
                 case O.Pending{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  LA.ob.self(Nat.is_le(1n, k))
                 case O.Running{again}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  LA.ob.self(Nat.is_le(1n, k))
                 case O.Ran{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  LA.ob.self(Nat.is_le(1n, k))
                 case O.Unsure{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  LA.ob.or_true(Bool.not(Nat.is_le(1n, k)))
                 case O.Void{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  LA.ob.or_true(Bool.not(Nat.is_le(1n, k)))
             case False{}:
               match l:
                 case O.Absent{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  od.landed(k)
                 case O.Pending{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  od.landed(k)
                 case O.Running{again}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  od.landed(k)
                 case O.Ran{}:
                   match k:
                     case 0n:
                       {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                    case 1n+q:
+                      LA.ob.or_true(Bool.not(Nat.is_le(1n, 1n+q)))
                 case O.Unsure{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
                 case O.Void{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
         case False{}:
           LA.ob.self(od.inv(S.Wd{l, False{}, hit, n, k, d, x}))
     case S.Crash{}:

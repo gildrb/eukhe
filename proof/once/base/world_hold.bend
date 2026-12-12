@@ -332,103 +332,43 @@ def oa.step(e: S.Ev, live: Bool, hit: Bool, l: O.Life, k: Nat, n: Nat, d: Nat, x
             case True{}:
               match l:
                 case O.Absent{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
                 case O.Pending{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
                 case O.Running{again}:
                   match k:
                     case 0n:
                       {==}
                     case 1n:
                       {==}
-                    case 2n+qk:
+                    case 2n+q:
                       {==}
                 case O.Ran{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
                 case O.Unsure{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
                 case O.Void{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
             case False{}:
               match l:
                 case O.Absent{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
                 case O.Pending{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
                 case O.Running{again}:
                   match k:
                     case 0n:
                       {==}
                     case 1n:
                       {==}
-                    case 2n+qk:
+                    case 2n+q:
                       {==}
                 case O.Ran{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
                 case O.Unsure{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
                 case O.Void{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n:
-                      {==}
-                    case 2n+qk:
-                      {==}
+                  {==}
         case False{}:
           LA.ob.self(oa.inv(S.Wd{l, False{}, hit, n, k, d, x}))
     case S.Crash{}:
