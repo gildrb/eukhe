@@ -18,6 +18,7 @@ use crate::api::openai_responses_shared::{
     convert_responses_messages, convert_responses_tools, ConvertResponsesMessagesOptions,
     ConvertResponsesToolsOptions,
 };
+use crate::capabilities::chatgpt::CLIENT_VERSION;
 use crate::models::thinking_level_map;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::js::js_to_string;
@@ -224,18 +225,15 @@ pub(crate) fn resolve_codex_service_tier(
 
 /// TS `resolveCodexUrl`.
 pub(crate) fn resolve_codex_url(base_url: Option<&str>) -> String {
-    let raw = match base_url {
-        Some(base_url) if !base_url.trim().is_empty() => base_url,
-        _ => DEFAULT_CODEX_BASE_URL,
-    };
-    let normalized = raw.trim_end_matches('/');
+    let normalized = base_url
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or(DEFAULT_CODEX_BASE_URL)
+        .trim_end_matches('/');
     if normalized.ends_with("/codex/responses") {
         return normalized.to_owned();
     }
-    if normalized.ends_with("/codex") {
-        return format!("{normalized}/responses");
-    }
-    format!("{normalized}/codex/responses")
+    let root = normalized.strip_suffix("/codex").unwrap_or(normalized);
+    format!("{root}/codex/responses")
 }
 
 /// TS `resolveCodexWebSocketUrl`.
@@ -319,6 +317,7 @@ fn build_base_codex_headers(
     // Defaults first so model and caller headers can override them, matching the other providers.
     let mut headers = HeaderMap::new();
     set_header(&mut headers, "originator", "pi")?;
+    set_header(&mut headers, "version", CLIENT_VERSION)?;
     set_header(&mut headers, "User-Agent", get_pi_user_agent())?;
     for (name, value) in init_headers.into_iter().flatten() {
         // `headers.set(key, value)` for each `Object.entries(initHeaders)`.

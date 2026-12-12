@@ -119,6 +119,10 @@ async fn streams_sse_responses_and_forwards_raw_provider_events() {
         Some("responses=experimental")
     );
     assert_eq!(header("originator").as_deref(), Some("pi"));
+    assert_eq!(
+        header("version").as_deref(),
+        Some(crate::capabilities::chatgpt::CLIENT_VERSION)
+    );
     assert_eq!(header("User-Agent").as_deref(), Some(get_pi_user_agent()));
     assert_eq!(header("accept").as_deref(), Some("text/event-stream"));
     assert!(!call.headers.contains_key("x-api-key"));

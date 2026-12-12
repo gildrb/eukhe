@@ -136,6 +136,10 @@ async fn forwards_auto_transport_and_raw_provider_events_from_stream_simple() {
     assert!(seen.iter().all(|(_, event_model)| *event_model == model));
     let headers = &recorder.headers()[0];
     assert_eq!(
+        headers.get("version").map(String::as_str),
+        Some(crate::capabilities::chatgpt::CLIENT_VERSION)
+    );
+    assert_eq!(
         headers.get("session-id").map(String::as_str),
         Some("session-auto")
     );
