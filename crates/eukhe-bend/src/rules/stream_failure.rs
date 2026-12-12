@@ -8,7 +8,9 @@
 
 use eukhe_types::pi_ai::StreamFailureKind;
 
-use crate::wire::{wire_text, Reader, WireError, Writer, NAT_MAX};
+use crate::wire::{
+    read_optional_string, read_string, wire_text, Reader, WireError, Writer, NAT_MAX,
+};
 use crate::Entry;
 
 /// The content block a dropped stream was inside.
@@ -125,18 +127,6 @@ fn put_status(writer: &mut Writer, status: Option<u16>) {
     }
 }
 
-fn read_text(reader: &mut Reader<'_>) -> Result<Option<String>, WireError> {
-    Ok(if reader.maybe()? {
-        Some(reader.str()?.to_owned())
-    } else {
-        None
-    })
-}
-
-fn text_reply(request: &mut Reader<'_>) -> Result<String, WireError> {
-    Ok(request.str()?.to_owned())
-}
-
 /// The cause of a failure of the provider error type (when there is none,
 /// the text the caller gives instead) and the HTTP status.
 #[must_use]
@@ -158,7 +148,7 @@ pub fn message(parts: &Qualified<'_>) -> String {
     put_status(&mut request, parts.status);
     put_text(&mut request, parts.detail);
     put_text(&mut request, parts.request_id);
-    Entry::StreamFailure.evaluate(&mut request, text_reply)
+    Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
 /// The cause, provider error type and message of an HTTP error.
@@ -175,8 +165,8 @@ pub fn http(facts: &HttpFacts<'_>) -> HttpCause {
     Entry::StreamFailure.evaluate(&mut request, |reader| {
         Ok(HttpCause {
             kind: read_kind(reader)?,
-            provider_error_type: read_text(reader)?,
-            message: read_text(reader)?,
+            provider_error_type: read_optional_string(reader)?,
+            message: read_optional_string(reader)?,
         })
     })
 }
@@ -206,7 +196,7 @@ pub fn dropped(block: Block) -> String {
     };
     let mut request = Writer::new();
     request.tag(4).tag(tag);
-    Entry::StreamFailure.evaluate(&mut request, text_reply)
+    Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
 /// The message of a stream with no event for `idle_ms` (the deadline as
@@ -215,7 +205,7 @@ pub fn dropped(block: Block) -> String {
 pub fn stalled(idle_ms: &str) -> String {
     let mut request = Writer::new();
     request.tag(5).str(wire_text(idle_ms));
-    Entry::StreamFailure.evaluate(&mut request, text_reply)
+    Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
 /// A repeated line as a message shows it: its first 80 chars and `…` when
@@ -224,7 +214,7 @@ pub fn stalled(idle_ms: &str) -> String {
 pub fn shown(line: &str) -> String {
     let mut request = Writer::new();
     request.tag(6).str(wire_text(line));
-    Entry::StreamFailure.evaluate(&mut request, text_reply)
+    Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
 /// The message of a stream whose last `limit` lines repeat with a period

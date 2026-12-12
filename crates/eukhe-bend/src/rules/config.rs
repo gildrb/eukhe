@@ -7,7 +7,7 @@
 //! answer; keys and values cross the wire as their places.
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::{Entry, Error};
 
 /// One entry of a document as the core sees it: the place of its key and
 /// of its value.
@@ -40,12 +40,7 @@ fn entries(request: &mut Writer, entries: &[DocEntry]) {
 }
 
 fn read_entries(reply: &mut Reader<'_>) -> Result<Vec<DocEntry>, WireError> {
-    let count = reply.count()?;
-    let mut entries = Vec::with_capacity(count);
-    for _ in 0..count {
-        entries.push((reply.nat()?, reply.nat()?));
-    }
-    Ok(entries)
+    reply.list(|r| Ok((r.nat()?, r.nat()?)))
 }
 
 /// The item at `place` of `items`, taken (each place is taken at most
@@ -70,13 +65,6 @@ fn take<T>(items: &mut [Option<T>], place: u64) -> Result<T, WireError> {
 /// after the last.
 #[must_use]
 pub fn rmw<K: PartialEq, V>(read: Read<K, V>, edit: Edit<K, V>) -> Option<Vec<(K, V)>> {
-    expect_core(Entry::Config, rmw_call(read, edit))
-}
-
-fn rmw_call<K: PartialEq, V>(
-    read: Read<K, V>,
-    edit: Edit<K, V>,
-) -> Result<Option<Vec<(K, V)>>, Error> {
     let mut request = Writer::new();
     request.tag(0);
     let document = match read {
@@ -113,27 +101,19 @@ fn rmw_call<K: PartialEq, V>(
             (key, None)
         }
     };
-    let reply = call(Entry::Config, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    if reply.tag_of(2, "a write")? == 0 {
-        reply.end()?;
-        return Ok(None);
-    }
-    let written = read_entries(&mut reply)?;
-    reply.end()?;
-    let (keys, values): (Vec<_>, Vec<_>) = document
-        .into_iter()
-        .map(|(key, value)| (Some(key), Some(value)))
-        .unzip();
-    let mut keys = keys;
-    let mut values = values;
-    keys.push(Some(key));
-    values.push(value);
-    let mut out = Vec::with_capacity(written.len());
-    for (key, value) in written {
-        out.push((take(&mut keys, key)?, take(&mut values, value)?));
-    }
-    Ok(Some(out))
+    Entry::Config.evaluate(&mut request, |reply| {
+        if reply.tag_of(2, "a write")? == 0 {
+            return Ok(None);
+        }
+        let written = read_entries(reply)?;
+        let (mut keys, mut values): (Vec<_>, Vec<_>) = document
+            .into_iter()
+            .map(|(key, value)| (Some(key), Some(value)))
+            .unzip();
+        keys.push(Some(key));
+        values.push(value);
+        Ok(Some(resolve(written, keys, values)?))
+    })
 }
 
 /// What the load of one leaf of a settings document found.
@@ -151,10 +131,6 @@ pub enum Outcome {
 /// path's place, in order (`Cf.applied`, `Cf.reported`).
 #[must_use]
 pub fn leaves(leaves: &[(u64, Outcome)]) -> (Vec<u64>, Vec<u64>) {
-    expect_core(Entry::Config, leaves_call(leaves))
-}
-
-fn leaves_call(leaves: &[(u64, Outcome)]) -> Result<(Vec<u64>, Vec<u64>), Error> {
     let mut request = Writer::new();
     request.tag(1).count(leaves.len());
     for &(path, outcome) in leaves {
@@ -164,16 +140,9 @@ fn leaves_call(leaves: &[(u64, Outcome)]) -> Result<(Vec<u64>, Vec<u64>), Error>
             Outcome::Undeclared => 2,
         });
     }
-    let reply = call(Entry::Config, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let mut paths = || -> Result<Vec<u64>, crate::WireError> {
-        let count = reply.count()?;
-        (0..count).map(|_| reply.nat()).collect()
-    };
-    let applied = paths()?;
-    let reported = paths()?;
-    reply.end()?;
-    Ok((applied, reported))
+    Entry::Config.evaluate(&mut request, |reply| {
+        Ok((reply.list(Reader::nat)?, reply.list(Reader::nat)?))
+    })
 }
 
 /// One provider's `providerMaxInFlight` entry as written.
@@ -206,10 +175,6 @@ pub enum Lim {
 /// (`Cf.limits`).
 #[must_use]
 pub fn limits(in_flight: InFlight<'_>, providers: &[u64]) -> Vec<Lim> {
-    expect_core(Entry::Config, limits_call(in_flight, providers))
-}
-
-fn limits_call(in_flight: InFlight<'_>, providers: &[u64]) -> Result<Vec<Lim>, Error> {
     let mut request = Writer::new();
     request.tag(2);
     match in_flight {
@@ -234,18 +199,14 @@ fn limits_call(in_flight: InFlight<'_>, providers: &[u64]) -> Result<Vec<Lim>, E
     for &provider in providers {
         request.nat(provider);
     }
-    let reply = call(Entry::Config, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let count = reply.count()?;
-    let mut limits = Vec::with_capacity(count);
-    for _ in 0..count {
-        limits.push(match reply.tag_of(2, "a limit")? {
-            0 => Lim::Unlimited,
-            _ => Lim::Cap(reply.u32()?),
-        });
-    }
-    reply.end()?;
-    Ok(limits)
+    Entry::Config.evaluate(&mut request, |reply| {
+        reply.list(|r| {
+            Ok(match r.tag_of(2, "a limit")? {
+                0 => Lim::Unlimited,
+                _ => Lim::Cap(r.u32()?),
+            })
+        })
+    })
 }
 
 /// Whether the project directory is trusted.
@@ -285,25 +246,25 @@ pub fn project<V>(
         }
         request.nat(place as u64);
     }
-    let reply = call(Entry::Config, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let applied = read_entries(&mut reply)?;
-    let count = reply.count()?;
-    let mut withheld = Vec::with_capacity(count);
-    for _ in 0..count {
-        withheld.push(reply.str()?.to_string());
-    }
-    reply.end()?;
+    let (applied, withheld) = Entry::Config.query(&mut request, |reply| {
+        Ok((read_entries(reply)?, reply.list(crate::wire::read_string)?))
+    })?;
     let (paths, values): (Vec<_>, Vec<_>) = keys
         .into_iter()
         .map(|(path, value)| (Some(path), Some(value)))
         .unzip();
-    let (mut paths, mut values) = (paths, values);
-    let mut kept = Vec::with_capacity(applied.len());
-    for (key, value) in applied {
-        kept.push((take(&mut paths, key)?, take(&mut values, value)?));
-    }
-    Ok((kept, withheld))
+    Ok((resolve(applied, paths, values)?, withheld))
+}
+
+fn resolve<K, V>(
+    entries: Vec<DocEntry>,
+    mut keys: Vec<Option<K>>,
+    mut values: Vec<Option<V>>,
+) -> Result<Vec<(K, V)>, WireError> {
+    entries
+        .into_iter()
+        .map(|(key, value)| Ok((take(&mut keys, key)?, take(&mut values, value)?)))
+        .collect()
 }
 
 /// The entries that apply when the `project` entries go over the `global`
@@ -313,13 +274,6 @@ pub fn project<V>(
 /// places.
 #[must_use]
 pub fn merge<N: PartialEq, V>(global: Vec<(N, V)>, project: Vec<(N, V)>) -> Vec<(N, V)> {
-    expect_core(Entry::Config, merge_call(global, project))
-}
-
-fn merge_call<N: PartialEq, V>(
-    global: Vec<(N, V)>,
-    project: Vec<(N, V)>,
-) -> Result<Vec<(N, V)>, Error> {
     let mut names: Vec<Option<N>> = Vec::new();
     let mut values: Vec<Option<V>> = Vec::new();
     let mut request = Writer::new();
@@ -344,28 +298,28 @@ fn merge_call<N: PartialEq, V>(
     for place in 0..names.len() as u64 {
         request.nat(place);
     }
-    let reply = call(Entry::Config, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let count = reply.count()?;
-    let mut found = Vec::with_capacity(count);
-    for place in 0..count as u64 {
-        if reply.maybe()? {
-            let fields = read_entries(&mut reply)?;
-            let name = take(&mut names, place)?;
-            match fields.as_slice() {
-                [(key, value)] if key == value => found.push((name, take(&mut values, *value)?)),
-                _ => {
-                    return Err(WireError::Malformed {
-                        at: 0,
-                        expected: "an entry of one field",
+    Entry::Config.evaluate(&mut request, |reply| {
+        let count = reply.count()?;
+        let mut found = Vec::with_capacity(count);
+        for place in 0..count as u64 {
+            if reply.maybe()? {
+                let fields = read_entries(reply)?;
+                let name = take(&mut names, place)?;
+                match fields.as_slice() {
+                    [(key, value)] if key == value => {
+                        found.push((name, take(&mut values, *value)?));
                     }
-                    .into())
+                    _ => {
+                        return Err(WireError::Malformed {
+                            at: 0,
+                            expected: "an entry of one field",
+                        })
+                    }
                 }
             }
         }
-    }
-    reply.end()?;
-    Ok(found)
+        Ok(found)
+    })
 }
 
 #[cfg(test)]

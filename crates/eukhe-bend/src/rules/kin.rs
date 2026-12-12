@@ -4,8 +4,8 @@
 //! always lands in the target's inbox: queued while the target is busy,
 //! delivered when it is idle, delivered after a wake when it is parked.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::Writer;
+use crate::Entry;
 
 /// An edge of the agent tree: `parent` spawned `child`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,10 +70,6 @@ pub enum Landing {
 /// The decision on `message`, from the compiled core.
 #[must_use]
 pub fn admit(message: &Message<'_>) -> Admission {
-    expect_core(Entry::Kin, admit_call(message))
-}
-
-fn admit_call(message: &Message<'_>) -> Result<Admission, Error> {
     let mut request = Writer::new();
     request
         .tag(0)
@@ -87,44 +83,34 @@ fn admit_call(message: &Message<'_>) -> Result<Admission, Error> {
     for edge in message.edges {
         request.str(edge.parent);
     }
-    let reply = call(Entry::Kin, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let admission = if reader.tag_of(2, "a kin verdict")? == 0 {
-        Admission::Admit(if reader.tag_of(2, "a kin relation")? == 0 {
-            Relation::Parent
-        } else {
-            Relation::Child
-        })
-    } else {
-        Admission::Refuse(reader.str()?.to_owned())
-    };
-    reader.end()?;
-    Ok(admission)
+    Entry::Kin.evaluate(&mut request, |reader| {
+        if reader.tag_of(2, "a kin verdict")? != 0 {
+            return Ok(Admission::Refuse(reader.str()?.to_owned()));
+        }
+        Ok(Admission::Admit(
+            match reader.tag_of(2, "a kin relation")? {
+                0 => Relation::Parent,
+                _ => Relation::Child,
+            },
+        ))
+    })
 }
 
 /// How an admitted message reaches a target in `state`, from the compiled
 /// core.
 #[must_use]
 pub fn land(state: TargetState) -> Landing {
-    expect_core(Entry::Kin, land_call(state))
-}
-
-fn land_call(state: TargetState) -> Result<Landing, Error> {
     let code = match state {
         TargetState::Busy => 0,
         TargetState::Idle => 1,
         TargetState::Parked => 2,
     };
-    let reply = call(Entry::Kin, &Writer::new().tag(1).tag(code).finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let tag = reader.tag_of(3, "a kin landing")?;
-    reader.end()?;
-    Ok(if tag == 0 {
-        Landing::Queue
-    } else if tag == 1 {
-        Landing::Deliver
-    } else {
-        Landing::WakeThenDeliver
+    Entry::Kin.evaluate(Writer::new().tag(1).tag(code), |reader| {
+        Ok(match reader.tag_of(3, "a kin landing")? {
+            0 => Landing::Queue,
+            1 => Landing::Deliver,
+            _ => Landing::WakeThenDeliver,
+        })
     })
 }
 

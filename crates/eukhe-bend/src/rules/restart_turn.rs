@@ -5,8 +5,8 @@
 //! the supervisor relaunches a worker its restart budget gave up unless
 //! the session's last relaunch never opened it or ended its turn.
 
-use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{WireError, Writer};
+use crate::Entry;
 
 /// What the supervisor knows of a session's last relaunch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,54 +40,37 @@ pub enum GaveUp {
 /// The reopen of a session with `made` automatic continues made this turn.
 #[must_use]
 pub fn reopened(made: u64) -> Reopened {
-    expect_core(Entry::RestartTurn, reopened_call(made))
+    Entry::RestartTurn.evaluate(Writer::new().nat(0).nat(made), |reader| {
+        // A reopen answers Continue (0) or End (1).
+        let tag = reader.tag_of(2, "what follows a reopen")?;
+        let n = reader.nat()?;
+        Ok(if tag == 0 {
+            Reopened::Continue { n }
+        } else {
+            Reopened::End { n }
+        })
+    })
 }
 
 /// The give-up of a session's worker after a `prior` last relaunch.
 #[must_use]
 pub fn gave_up(prior: Prior) -> GaveUp {
-    expect_core(Entry::RestartTurn, gave_up_call(prior))
-}
-
-fn reopened_call(made: u64) -> Result<Reopened, Error> {
-    let mut request = Writer::new();
-    request.nat(0).nat(made);
-    let reply = call(Entry::RestartTurn, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    // A reopen answers Continue (0) or End (1).
-    let next = if reader.tag_of(2, "what follows a reopen")? == 0 {
-        Reopened::Continue { n: reader.nat()? }
-    } else {
-        Reopened::End { n: reader.nat()? }
-    };
-    reader.end()?;
-    Ok(next)
-}
-
-fn gave_up_call(prior: Prior) -> Result<GaveUp, Error> {
     let tag = match prior {
         Prior::Clear => 1,
         Prior::Unsettled => 2,
         Prior::Ended => 3,
     };
-    let mut request = Writer::new();
-    request.nat(tag);
-    let reply = call(Entry::RestartTurn, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    // A give-up answers Relaunch (2) or Retire (3).
-    let next = match reader.tag_of(4, "what follows a give-up")? {
-        2 => GaveUp::Relaunch,
-        3 => GaveUp::Retire,
-        _continue_or_end => {
-            return Err(WireError::Malformed {
+    Entry::RestartTurn.evaluate(Writer::new().nat(tag), |reader| {
+        // A give-up answers Relaunch (2) or Retire (3).
+        match reader.tag_of(4, "what follows a give-up")? {
+            2 => Ok(GaveUp::Relaunch),
+            3 => Ok(GaveUp::Retire),
+            _continue_or_end => Err(WireError::Malformed {
                 at: 0,
                 expected: "a give-up answer",
-            }
-            .into())
+            }),
         }
-    };
-    reader.end()?;
-    Ok(next)
+    })
 }
 
 #[cfg(test)]

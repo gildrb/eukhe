@@ -7,21 +7,17 @@
 use std::sync::LazyLock;
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::Entry;
 
 /// The xterm-256 index a 256-color terminal paints for `rgb`.
 #[must_use]
 pub fn to256(rgb: [u8; 3]) -> u8 {
-    expect_core(
-        Entry::Color,
-        ask(0, &[rgb], |r| {
-            let index = r.u32()?;
-            u8::try_from(index).map_err(|_| WireError::Malformed {
-                at: 0,
-                expected: "an xterm-256 index",
-            })
-        }),
-    )[0]
+    ask(0, rgb, |r| {
+        u8::try_from(r.u32()?).map_err(|_| WireError::Malformed {
+            at: 0,
+            expected: "an xterm-256 index",
+        })
+    })
 }
 
 /// Whether `rgb` is light: its relative luminance is above one half.
@@ -30,22 +26,31 @@ pub fn light(rgb: [u8; 3]) -> bool {
     // `Reader::bool` is fixed to one reader lifetime; `ask` needs a reader
     // of any lifetime, which only a closure gives.
     #[allow(clippy::redundant_closure_for_method_calls)]
-    expect_core(Entry::Color, ask(1, &[rgb], |r| r.bool()))[0]
+    ask(1, rgb, |r| r.bool())
 }
 
 /// The xterm-256 palette, read once from the core.
-static PALETTE: LazyLock<Vec<[u8; 3]>> =
-    LazyLock::new(|| expect_core(Entry::Color, palette_call()));
+static PALETTE: LazyLock<[[u8; 3]; 256]> = LazyLock::new(|| {
+    Entry::Color.evaluate(Writer::new().tag(2), |r| {
+        if r.count()? != 256 {
+            return Err(WireError::Malformed {
+                at: 0,
+                expected: "the 256 colors of the palette",
+            });
+        }
+        let mut colors = [[0; 3]; 256];
+        for color in &mut colors {
+            *color = get_rgb(r)?;
+        }
+        Ok(colors)
+    })
+});
 
 /// The color of xterm-256 index `index`: the ANSI-16 table, the 6x6x6
 /// cube, then the 24-step gray ramp.
 #[must_use]
 pub fn ansi256(index: u8) -> [u8; 3] {
     PALETTE[usize::from(index)]
-}
-
-fn put_rgb(w: &mut Writer, [r, g, b]: [u8; 3]) {
-    w.u32(r.into()).u32(g.into()).u32(b.into());
 }
 
 /// A color the reply holds: three channels of at most 255.
@@ -60,49 +65,27 @@ pub(crate) fn get_rgb(r: &mut Reader<'_>) -> Result<[u8; 3], WireError> {
     Ok([channel()?, channel()?, channel()?])
 }
 
-/// Request `tag` over `colors`; the reply's answer per color.
+/// Both color questions send a singleton list and expect one answer.
 fn ask<T>(
     tag: u32,
-    colors: &[[u8; 3]],
-    mut item: impl FnMut(&mut Reader<'_>) -> Result<T, WireError>,
-) -> Result<Vec<T>, Error> {
+    [red, green, blue]: [u8; 3],
+    item: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
+) -> T {
     let mut w = Writer::new();
-    w.tag(tag).count(colors.len());
-    for &rgb in colors {
-        put_rgb(&mut w, rgb);
-    }
-    let reply = call(Entry::Color, &w.finish()?)?;
-    let mut r = Reader::reply(&reply)?;
-    let n = r.count()?;
-    if n != colors.len() {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "an answer per color",
+    w.tag(tag)
+        .count(1)
+        .u32(red.into())
+        .u32(green.into())
+        .u32(blue.into());
+    Entry::Color.evaluate(&mut w, |r| {
+        if r.count()? != 1 {
+            return Err(WireError::Malformed {
+                at: 0,
+                expected: "an answer per color",
+            });
         }
-        .into());
-    }
-    let out = (0..n)
-        .map(|_| item(&mut r))
-        .collect::<Result<Vec<T>, _>>()?;
-    r.end()?;
-    Ok(out)
-}
-
-fn palette_call() -> Result<Vec<[u8; 3]>, Error> {
-    let reply = call(Entry::Color, &Writer::new().tag(2).finish()?)?;
-    let mut r = Reader::reply(&reply)?;
-    if r.count()? != 256 {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "the 256 colors of the palette",
-        }
-        .into());
-    }
-    let colors = (0..256)
-        .map(|_| get_rgb(&mut r))
-        .collect::<Result<Vec<_>, _>>()?;
-    r.end()?;
-    Ok(colors)
+        item(r)
+    })
 }
 
 #[cfg(test)]

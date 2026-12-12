@@ -16,8 +16,8 @@
 //! with [`PlanError::TooLarge`] before the call. This is a trusted boundary:
 //! the laws reason about unbounded numbers and cannot see the runtime's.
 
-use crate::wire::{Reader, Writer, NAT_MAX, STR_MAX};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{Writer, NAT_MAX, STR_MAX};
+use crate::{Entry, Error};
 
 /// The largest Nat the compiled core holds (2^48 - 1): forming a larger one
 /// stops the process.
@@ -96,10 +96,6 @@ pub fn plan(facts: &PlanFacts<'_>) -> Result<Plan, PlanError> {
             calls: facts.sizes.len(),
         });
     }
-    Ok(plan_call(facts)?)
-}
-
-fn plan_call(facts: &PlanFacts<'_>) -> Result<Plan, Error> {
     let mut request = Writer::new();
     request
         .tag(0)
@@ -112,20 +108,19 @@ fn plan_call(facts: &PlanFacts<'_>) -> Result<Plan, Error> {
     for size in facts.sizes {
         request.nat((*size).min(NAT_MAX));
     }
-    let reply = call(Entry::RlmQuery, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let plan = if reader.tag_of(2, "an rlm.query plan")? == 0 {
-        let n = reader.count()?;
-        let mut waves = Vec::with_capacity(n);
-        for _ in 0..n {
-            waves.push(reader.count()?);
-        }
-        Plan::Admit { waves }
-    } else {
-        Plan::Refuse(reader.str()?.to_owned())
-    };
-    reader.end()?;
-    Ok(plan)
+    Entry::RlmQuery
+        .query(&mut request, |reader| {
+            if reader.tag_of(2, "an rlm.query plan")? != 0 {
+                return Ok(Plan::Refuse(reader.str()?.to_owned()));
+            }
+            let n = reader.count()?;
+            let mut waves = Vec::with_capacity(n);
+            for _ in 0..n {
+                waves.push(reader.count()?);
+            }
+            Ok(Plan::Admit { waves })
+        })
+        .map_err(PlanError::Core)
 }
 
 /// Where `text` is cut under `max_bytes` UTF-8 bytes, from the compiled
@@ -145,7 +140,16 @@ pub fn cut(max_bytes: u64, text: &str) -> Cut {
             .char_indices()
             .nth(limit)
             .map_or(rest, |(end, _)| &rest[..end]);
-        match expect_core(Entry::RlmQuery, cut_call(room, piece)) {
+        let mut request = Writer::new();
+        request.tag(1).nat(room).str(piece);
+        let cut = Entry::RlmQuery.evaluate(&mut request, |reader| {
+            if reader.tag_of(2, "an rlm.query cut")? == 0 {
+                Ok(Cut::Fits)
+            } else {
+                reader.count().map(Cut::At)
+            }
+        });
+        match cut {
             Cut::At(k) => return Cut::At(at + k),
             Cut::Fits if piece.len() == rest.len() => return Cut::Fits,
             Cut::Fits => {
@@ -155,20 +159,6 @@ pub fn cut(max_bytes: u64, text: &str) -> Cut {
             }
         }
     }
-}
-
-fn cut_call(room: u64, piece: &str) -> Result<Cut, Error> {
-    let mut request = Writer::new();
-    request.tag(1).nat(room).str(piece);
-    let reply = call(Entry::RlmQuery, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let cut = if reader.tag_of(2, "an rlm.query cut")? == 0 {
-        Cut::Fits
-    } else {
-        Cut::At(reader.count()?)
-    };
-    reader.end()?;
-    Ok(cut)
 }
 
 #[cfg(test)]

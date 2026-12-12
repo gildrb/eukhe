@@ -6,7 +6,7 @@
 //! order. An item the child never accounted for is left.
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::Entry;
 
 /// The hand-back of a work list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,29 +21,22 @@ pub enum Outcome {
 /// order: `true` only for an item the child accounted done.
 #[must_use]
 pub fn outcome(done: &[bool]) -> Outcome {
-    expect_core(Entry::WorkList, outcome_call(done))
-}
-
-fn outcome_call(done: &[bool]) -> Result<Outcome, Error> {
     let mut request = Writer::new();
     request.count(done.len());
     for item in done {
         request.bool(*item);
     }
-    let reply = call(Entry::WorkList, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    // tag_of refuses a tag past 1: 0 finished, 1 stopped.
-    let outcome = if reader.tag_of(2, "a work list hand-back")? == 0 {
-        Outcome::Finished
-    } else {
+    Entry::WorkList.evaluate(&mut request, |reader| {
+        // tag_of refuses a tag past 1: 0 finished, 1 stopped.
+        if reader.tag_of(2, "a work list hand-back")? == 0 {
+            return Ok(Outcome::Finished);
+        }
         let count = reader.count()?;
         let left = (0..count)
-            .map(|_| position(&mut reader, done.len()))
+            .map(|_| position(reader, done.len()))
             .collect::<Result<Vec<_>, _>>()?;
-        Outcome::Stopped { left }
-    };
-    reader.end()?;
-    Ok(outcome)
+        Ok(Outcome::Stopped { left })
+    })
 }
 
 /// One position of an item left, below `items`.

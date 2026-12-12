@@ -6,58 +6,46 @@
 //! each only when the request wants it. More than three marked blocks is a
 //! caller bug the request fails with ([`excess`]).
 
-use crate::wire::{Reader, WireError, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{WireError, Writer, NAT_MAX};
+use crate::Entry;
 
 /// The error text of a request that marks `marked` user text blocks, when
 /// that is more than one request may carry.
 #[must_use]
 pub fn excess(marked: usize) -> Option<String> {
-    expect_core(Entry::CacheMarks, excess_call(marked))
-}
-
-fn excess_call(marked: usize) -> Result<Option<String>, Error> {
     let mut request = Writer::new();
     request.tag(0).nat(saturated(marked));
-    let reply = call(Entry::CacheMarks, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let error = if reader.maybe()? {
-        Some(reader.str()?.to_owned())
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(error)
+    Entry::CacheMarks.evaluate(&mut request, |reader| {
+        if reader.maybe()? {
+            Ok(Some(reader.str()?.to_owned()))
+        } else {
+            Ok(None)
+        }
+    })
 }
 
 /// Which of the optional marks `wants` (in the provider's priority order)
 /// the request carries after `placed` marks on its messages.
 #[must_use]
 pub fn grant<const N: usize>(placed: usize, wants: [bool; N]) -> [bool; N] {
-    expect_core(Entry::CacheMarks, grant_call(placed, wants))
-}
-
-fn grant_call<const N: usize>(placed: usize, wants: [bool; N]) -> Result<[bool; N], Error> {
     let mut request = Writer::new();
     request.tag(1).nat(saturated(placed)).count(N);
     for want in wants {
         request.bool(want);
     }
-    let reply = call(Entry::CacheMarks, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    if reader.count()? != N {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "one answer per wanted mark",
+    Entry::CacheMarks.evaluate(&mut request, |reader| {
+        if reader.count()? != N {
+            return Err(WireError::Malformed {
+                at: 0,
+                expected: "one answer per wanted mark",
+            });
         }
-        .into());
-    }
-    let mut granted = [false; N];
-    for slot in &mut granted {
-        *slot = reader.bool()?;
-    }
-    reader.end()?;
-    Ok(granted)
+        let mut granted = [false; N];
+        for slot in &mut granted {
+            *slot = reader.bool()?;
+        }
+        Ok(granted)
+    })
 }
 
 /// A count as the wire carries it: a count past [`NAT_MAX`] is as far past

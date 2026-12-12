@@ -5,8 +5,8 @@
 //! pseudo-region's real region. Each is an explicit rule stated in plain
 //! words in the laws.
 
-use crate::wire::{chunks, wire_text, Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{chunks, read_optional_string, read_string, wire_text, Writer};
+use crate::Entry;
 
 /// The AWS partitions, in the order the rule tries them (the SDK's
 /// `partitions.json`).
@@ -39,7 +39,7 @@ pub enum Base64 {
 pub fn partition(region: &str) -> Option<usize> {
     let mut request = Writer::new();
     request.tag(0).str(wire_text(region));
-    expect_core(Entry::AwsText, index_answer(&mut request, 8))
+    index_answer(&mut request, 8)
 }
 
 /// The index of the first of `names` that is a request-id header name
@@ -52,7 +52,7 @@ pub fn request_id_header(names: &[&str]) -> Option<usize> {
         request.str(wire_text(name));
     }
     let below = u32::try_from(names.len()).unwrap_or(u32::MAX);
-    expect_core(Entry::AwsText, index_answer(&mut request, below))
+    index_answer(&mut request, below)
 }
 
 /// The base64 rule over `text` (sent in chunks of at most [`STR_MAX`]
@@ -65,7 +65,13 @@ pub fn base64(text: &str) -> Base64 {
     for chunk in chunks {
         request.str(chunk);
     }
-    expect_core(Entry::AwsText, base64_answer(&mut request))
+    Entry::AwsText.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(3, "a base64 verdict")? {
+            0 => Base64::Valid,
+            1 => Base64::BadPadding,
+            _ => Base64::Invalid,
+        })
+    })
 }
 
 /// The region of a standard Bedrock runtime endpoint host
@@ -74,7 +80,7 @@ pub fn base64(text: &str) -> Base64 {
 pub fn endpoint_region(host: &str) -> Option<String> {
     let mut request = Writer::new();
     request.tag(3).str(wire_text(host));
-    expect_core(Entry::AwsText, maybe_answer(&mut request))
+    Entry::AwsText.evaluate(&mut request, read_optional_string)
 }
 
 /// The region of a Bedrock ARN (`arn:aws[-<x>]:bedrock:<region>:…`).
@@ -82,7 +88,7 @@ pub fn endpoint_region(host: &str) -> Option<String> {
 pub fn arn_region(id: &str) -> Option<String> {
     let mut request = Writer::new();
     request.tag(4).str(wire_text(id));
-    expect_core(Entry::AwsText, maybe_answer(&mut request))
+    Entry::AwsText.evaluate(&mut request, read_optional_string)
 }
 
 /// `region` without its first FIPS part: the first place where
@@ -92,52 +98,18 @@ pub fn arn_region(id: &str) -> Option<String> {
 pub fn without_fips(region: &str) -> String {
     let mut request = Writer::new();
     request.tag(5).str(wire_text(region));
-    expect_core(Entry::AwsText, str_answer(&mut request))
+    Entry::AwsText.evaluate(&mut request, read_string)
 }
 
 /// A `Maybe` index below `below`.
-fn index_answer(request: &mut Writer, below: u32) -> Result<Option<usize>, Error> {
-    let reply = call(Entry::AwsText, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let index = if reader.maybe()? {
-        Some(reader.tag_of(below, "an index")? as usize)
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(index)
-}
-
-fn base64_answer(request: &mut Writer) -> Result<Base64, Error> {
-    let reply = call(Entry::AwsText, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = match reader.tag_of(3, "a base64 verdict")? {
-        0 => Base64::Valid,
-        1 => Base64::BadPadding,
-        _ => Base64::Invalid,
-    };
-    reader.end()?;
-    Ok(verdict)
-}
-
-fn maybe_answer(request: &mut Writer) -> Result<Option<String>, Error> {
-    let reply = call(Entry::AwsText, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let found = if reader.maybe()? {
-        Some(reader.str()?.to_owned())
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(found)
-}
-
-fn str_answer(request: &mut Writer) -> Result<String, Error> {
-    let reply = call(Entry::AwsText, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let text = reader.str()?.to_owned();
-    reader.end()?;
-    Ok(text)
+fn index_answer(request: &mut Writer, below: u32) -> Option<usize> {
+    Entry::AwsText.evaluate(request, |reader| {
+        Ok(if reader.maybe()? {
+            Some(reader.tag_of(below, "an index")? as usize)
+        } else {
+            None
+        })
+    })
 }
 
 #[cfg(test)]

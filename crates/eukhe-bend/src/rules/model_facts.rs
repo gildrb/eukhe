@@ -7,14 +7,18 @@
 //! rulebook's answers, the model's compat flag and thinking-level map, the
 //! price rows); the compiled core decides.
 
-use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{WireError, Writer};
+use crate::Entry;
 
 /// The decision of a flag directive: the rulebook's `answer` (`Some(true)`
 /// only for a rule that says yes), else `default` where no rule applies.
 #[must_use]
 pub fn flag(answer: Option<bool>, default: bool) -> bool {
-    expect_core(Entry::ModelFacts, flag_call(answer, default))
+    let mut request = Writer::new();
+    request.tag(0);
+    put_answer(&mut request, answer);
+    request.bool(default);
+    Entry::ModelFacts.evaluate(&mut request, crate::wire::read_bool)
 }
 
 fn put_answer(request: &mut Writer, answer: Option<bool>) {
@@ -24,22 +28,10 @@ fn put_answer(request: &mut Writer, answer: Option<bool>) {
     };
 }
 
-fn flag_call(answer: Option<bool>, default: bool) -> Result<bool, Error> {
-    let mut request = Writer::new();
-    request.tag(0);
-    put_answer(&mut request, answer);
-    request.bool(default);
-    bool_of(&call(Entry::ModelFacts, &request.finish()?)?)
-}
-
 /// Adaptive thinking: the model's explicit `compat` flag, else the
 /// rulebook's `answer`, else off.
 #[must_use]
 pub fn adaptive(compat: Option<bool>, answer: Option<bool>) -> bool {
-    expect_core(Entry::ModelFacts, adaptive_call(compat, answer))
-}
-
-fn adaptive_call(compat: Option<bool>, answer: Option<bool>) -> Result<bool, Error> {
     let mut request = Writer::new();
     request.tag(1);
     match compat {
@@ -47,14 +39,7 @@ fn adaptive_call(compat: Option<bool>, answer: Option<bool>) -> Result<bool, Err
         Some(flag) => request.tag(1).bool(flag),
     };
     put_answer(&mut request, answer);
-    bool_of(&call(Entry::ModelFacts, &request.finish()?)?)
-}
-
-fn bool_of(reply: &str) -> Result<bool, Error> {
-    let mut reader = Reader::reply(reply)?;
-    let value = reader.bool()?;
-    reader.end()?;
-    Ok(value)
+    Entry::ModelFacts.evaluate(&mut request, crate::wire::read_bool)
 }
 
 /// One entry of a model's thinking-level map.
@@ -93,7 +78,22 @@ pub enum Effort {
 /// `map` (its entries for minimal, low, medium, high, xhigh and max).
 #[must_use]
 pub fn effort(map: [MapEntry; 6], level: Level) -> Effort {
-    expect_core(Entry::ModelFacts, effort_call(map, level))
+    let mut request = Writer::new();
+    request.tag(2);
+    for entry in map {
+        put_entry(&mut request, entry);
+    }
+    request.tag(level_tag(level));
+    Entry::ModelFacts.evaluate(&mut request, |reader| match reader.nat()? {
+        0 => Ok(Effort::Mapped),
+        2 => Ok(Effort::Low),
+        3 => Ok(Effort::Medium),
+        4 => Ok(Effort::High),
+        _ => Err(WireError::Malformed {
+            at: 0,
+            expected: "a Bedrock effort",
+        }),
+    })
 }
 
 /// A map entry as the entry reads it: the map's string is the code 0 (the
@@ -115,32 +115,6 @@ const fn level_tag(level: Level) -> u32 {
         Level::Xhigh => 4,
         Level::Max => 5,
     }
-}
-
-fn effort_call(map: [MapEntry; 6], level: Level) -> Result<Effort, Error> {
-    let mut request = Writer::new();
-    request.tag(2);
-    for entry in map {
-        put_entry(&mut request, entry);
-    }
-    request.tag(level_tag(level));
-    let reply = call(Entry::ModelFacts, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let effort = match reader.nat()? {
-        0 => Effort::Mapped,
-        2 => Effort::Low,
-        3 => Effort::Medium,
-        4 => Effort::High,
-        _ => {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "a Bedrock effort",
-            }
-            .into())
-        }
-    };
-    reader.end()?;
-    Ok(effort)
 }
 
 /// The Bedrock request shape the rulebook's `bedrock_reasoning` names.
@@ -180,14 +154,6 @@ pub enum ReasoningFields {
 /// whose thinking-level map has `entry` at the level.
 #[must_use]
 pub fn reasoning(shape: Option<Shape>, entry: MapEntry, level: Level) -> ReasoningFields {
-    expect_core(Entry::ModelFacts, reasoning_call(shape, entry, level))
-}
-
-fn reasoning_call(
-    shape: Option<Shape>,
-    entry: MapEntry,
-    level: Level,
-) -> Result<ReasoningFields, Error> {
     let mut request = Writer::new();
     request.tag(4).tag(match shape {
         None => 0,
@@ -196,39 +162,29 @@ fn reasoning_call(
     });
     put_entry(&mut request, entry);
     request.tag(level_tag(level));
-    let reply = call(Entry::ModelFacts, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let fields = match reader.nat()? {
-        1 => ReasoningFields::Thinking,
-        2 => ReasoningFields::Nested(gpt_effort(reader.nat()?)?),
-        _ => {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "Bedrock reasoning fields",
-            }
-            .into())
-        }
-    };
-    reader.end()?;
-    Ok(fields)
+    Entry::ModelFacts.evaluate(&mut request, |reader| match reader.nat()? {
+        1 => Ok(ReasoningFields::Thinking),
+        2 => gpt_effort(reader.nat()?).map(ReasoningFields::Nested),
+        _ => Err(WireError::Malformed {
+            at: 0,
+            expected: "Bedrock reasoning fields",
+        }),
+    })
 }
 
-fn gpt_effort(code: u64) -> Result<GptEffort, Error> {
-    Ok(match code {
-        0 => GptEffort::Mapped,
-        2 => GptEffort::Low,
-        3 => GptEffort::Medium,
-        4 => GptEffort::High,
-        5 => GptEffort::Xhigh,
-        6 => GptEffort::Max,
-        _ => {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "a GPT effort",
-            }
-            .into())
-        }
-    })
+fn gpt_effort(code: u64) -> Result<GptEffort, WireError> {
+    match code {
+        0 => Ok(GptEffort::Mapped),
+        2 => Ok(GptEffort::Low),
+        3 => Ok(GptEffort::Medium),
+        4 => Ok(GptEffort::High),
+        5 => Ok(GptEffort::Xhigh),
+        6 => Ok(GptEffort::Max),
+        _ => Err(WireError::Malformed {
+            at: 0,
+            expected: "a GPT effort",
+        }),
+    }
 }
 
 /// One service tier price row of the model's provider and wire API, as
@@ -247,10 +203,6 @@ pub struct TierRow {
 /// that does; `None` when no row does.
 #[must_use]
 pub fn tier_row(rows: &[TierRow]) -> Option<usize> {
-    expect_core(Entry::ModelFacts, tier_row_call(rows))
-}
-
-fn tier_row_call(rows: &[TierRow]) -> Result<Option<usize>, Error> {
     let mut request = Writer::new();
     request.tag(3).count(rows.len());
     for (index, row) in rows.iter().enumerate() {
@@ -265,19 +217,17 @@ fn tier_row_call(rows: &[TierRow]) -> Result<Option<usize>, Error> {
     }
     // This model and this tier are 0.
     request.nat(0).nat(0);
-    let reply = call(Entry::ModelFacts, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let row = if reader.maybe()? {
-        let index = reader.nat()?;
-        Some(usize::try_from(index).map_err(|_| WireError::Malformed {
-            at: 0,
-            expected: "a row index",
-        })?)
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(row)
+    Entry::ModelFacts.evaluate(&mut request, |reader| {
+        if !reader.maybe()? {
+            return Ok(None);
+        }
+        usize::try_from(reader.nat()?)
+            .map(Some)
+            .map_err(|_| WireError::Malformed {
+                at: 0,
+                expected: "a row index",
+            })
+    })
 }
 
 #[cfg(test)]

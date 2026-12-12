@@ -7,7 +7,7 @@
 //! (`free`). Rust keeps the tree between calls and maps paths to units.
 
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error};
+use crate::Entry;
 
 /// An amount or a deadline: none, or a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,33 +270,6 @@ pub struct Overlay {
 ///
 /// The refusal: why the event cannot happen on this crown.
 pub fn step(bounds: Bounds, crown: &Crown, event: &CrownEvent) -> Result<Crown, Refusal> {
-    expect_core(Entry::AgentTree, step_call(bounds, crown, event))
-}
-
-/// The child's patch `child` integrated into `cur` by the child's `scope`.
-#[must_use]
-pub fn overlay(cur: &[Option<u64>], child: &[Option<u64>], scope: &[bool]) -> Overlay {
-    expect_core(Entry::AgentTree, overlay_call(cur, child, scope))
-}
-
-/// The node's next action.
-#[must_use]
-pub fn next(view: View) -> Action {
-    expect_core(Entry::AgentTree, next_call(view))
-}
-
-/// What the node at `at` may still spend or give (help leaves' charges
-/// counted); `None` when no node is there.
-#[must_use]
-pub fn free(crown: &Crown, at: &[Dir]) -> Option<Lim> {
-    expect_core(Entry::AgentTree, free_call(crown, at))
-}
-
-fn step_call(
-    bounds: Bounds,
-    crown: &Crown,
-    event: &CrownEvent,
-) -> Result<Result<Crown, Refusal>, Error> {
     let mut request = Writer::new();
     request
         .tag(0)
@@ -305,69 +278,64 @@ fn step_call(
         .nat(bounds.margin);
     put_crown(&mut request, crown);
     put_crown_event(&mut request, event);
-    let reply = call(Entry::AgentTree, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let decided = match reader.tag_of(2, "an agent tree step")? {
-        0 => Ok(get_crown(&mut reader)?),
-        _ => Err(get_refusal(&mut reader)?),
-    };
-    reader.end()?;
-    Ok(decided)
+    Entry::AgentTree.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(2, "an agent tree step")? {
+            0 => Ok(get_crown(reader)?),
+            _ => Err(get_refusal(reader)?),
+        })
+    })
 }
 
-fn overlay_call(
-    cur: &[Option<u64>],
-    child: &[Option<u64>],
-    scope: &[bool],
-) -> Result<Overlay, Error> {
+/// The child's patch `child` integrated into `cur` by the child's `scope`.
+#[must_use]
+pub fn overlay(cur: &[Option<u64>], child: &[Option<u64>], scope: &[bool]) -> Overlay {
     let mut request = Writer::new();
     request.tag(1);
     put_patch(&mut request, cur);
     put_patch(&mut request, child);
     put_scope(&mut request, scope);
-    let reply = call(Entry::AgentTree, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let overlay = Overlay {
-        patch: get_patch(&mut reader)?,
-        conflicts: get_scope(&mut reader)?,
-    };
-    reader.end()?;
-    Ok(overlay)
+    Entry::AgentTree.evaluate(&mut request, |reader| {
+        Ok(Overlay {
+            patch: get_patch(reader)?,
+            conflicts: get_scope(reader)?,
+        })
+    })
 }
 
-fn next_call(view: View) -> Result<Action, Error> {
+/// The node's next action.
+#[must_use]
+pub fn next(view: View) -> Action {
     let mut request = Writer::new();
     request
         .tag(2)
         .bool(view.message)
         .nat(view.arrived.min(NAT_MAX))
         .bool(view.own_work);
-    let reply = call(Entry::AgentTree, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let action = match reader.tag_of(4, "an agent tree action")? {
-        0 => Action::ReadMessage,
-        1 => Action::Integrate,
-        2 => Action::WorkOwn,
-        _ => Action::Wait,
-    };
-    reader.end()?;
-    Ok(action)
+    Entry::AgentTree.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(4, "an agent tree action")? {
+            0 => Action::ReadMessage,
+            1 => Action::Integrate,
+            2 => Action::WorkOwn,
+            _ => Action::Wait,
+        })
+    })
 }
 
-fn free_call(crown: &Crown, at: &[Dir]) -> Result<Option<Lim>, Error> {
+/// What the node at `at` may still spend or give (help leaves' charges
+/// counted); `None` when no node is there.
+#[must_use]
+pub fn free(crown: &Crown, at: &[Dir]) -> Option<Lim> {
     let mut request = Writer::new();
     request.tag(3);
     put_crown(&mut request, crown);
     put_path(&mut request, at);
-    let reply = call(Entry::AgentTree, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let lim = if reader.maybe()? {
-        Some(get_lim(&mut reader)?)
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(lim)
+    Entry::AgentTree.evaluate(&mut request, |reader| {
+        if reader.maybe()? {
+            get_lim(reader).map(Some)
+        } else {
+            Ok(None)
+        }
+    })
 }
 
 // Encoders: numbers past the wire's largest Nat saturate (a limit, a

@@ -10,7 +10,7 @@
 //! saturates with it).
 
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error, Stepper};
+use crate::{expect_core, Entry, Error, Stepper};
 
 /// The kind a stream failure recorded, in the order of `Cause` in
 /// `bend/retry.bend` (its wire tag).
@@ -80,11 +80,7 @@ pub fn retryable(facts: Facts) -> Result<bool, Error> {
         None => request.none(),
     };
     request.bool(facts.transient_text);
-    let reply = call(Entry::Retry, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let retry = reply.bool()?;
-    reply.end()?;
-    Ok(retry)
+    Entry::Retry.query(&mut request, crate::wire::read_bool)
 }
 
 /// What the wait of a retry reads (`R.retry_wait`), in whole ms.
@@ -130,18 +126,16 @@ pub fn wait(input: WaitInput) -> Result<Wait, Error> {
         Some(ms) => request.some().nat(ms.min(NAT_MAX)),
         None => request.none(),
     };
-    let reply = call(Entry::Retry, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let wait = if reply.tag_of(2, "a Delay")? == 0 {
-        Wait::After(reply.nat()?)
-    } else {
-        Wait::Refused {
-            server_ms: reply.nat()?,
-            cap_ms: reply.nat()?,
-        }
-    };
-    reply.end()?;
-    Ok(wait)
+    Entry::Retry.query(&mut request, |reply| {
+        Ok(if reply.tag_of(2, "a Delay")? == 0 {
+            Wait::After(reply.nat()?)
+        } else {
+            Wait::Refused {
+                server_ms: reply.nat()?,
+                cap_ms: reply.nat()?,
+            }
+        })
+    })
 }
 
 /// One failed attempt of a request (`R.Tried`).
@@ -188,18 +182,16 @@ pub fn next_switch(len: usize, tried: &[Tried], policy: Policy) -> Result<Option
         .nat(u64::from(policy.max_switches))
         .nat(policy.base_delay_ms.min(NAT_MAX))
         .nat(policy.max_delay_ms.min(NAT_MAX));
-    let reply = call(Entry::Retry, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let next = if reply.maybe()? {
-        Some(Switch {
-            to: reply.count()?,
-            delay_ms: reply.nat()?,
+    Entry::Retry.query(&mut request, |reply| {
+        Ok(if reply.maybe()? {
+            Some(Switch {
+                to: reply.count()?,
+                delay_ms: reply.nat()?,
+            })
+        } else {
+            None
         })
-    } else {
-        None
-    };
-    reply.end()?;
-    Ok(next)
+    })
 }
 
 /// The idle deadline (ms) of the retry after a stream stalled under
@@ -212,11 +204,7 @@ pub fn next_switch(len: usize, tried: &[Tried], policy: Policy) -> Result<Option
 pub fn idle_after_stall(idle_ms: u64) -> Result<u64, Error> {
     let mut request = Writer::new();
     request.tag(3).nat(idle_ms.min(NAT_MAX / 2));
-    let reply = call(Entry::Retry, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let idle = reply.nat()?;
-    reply.end()?;
-    Ok(idle)
+    Entry::Retry.query(&mut request, crate::wire::read_nat)
 }
 
 /// What the stream-idle deadline's timer does when it fires (`R.Wake`).

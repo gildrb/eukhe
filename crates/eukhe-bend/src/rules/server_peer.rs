@@ -7,8 +7,8 @@
 
 use eukhe_types::platform::access::{PeerRules, ServerVerdict};
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::Writer;
+use crate::Entry;
 
 /// The rules of both ends of eukhe's sockets: the listener's peer rule
 /// (`fsmode`) and the client's server rule.
@@ -22,23 +22,17 @@ pub const PEER_RULES: PeerRules = PeerRules {
 /// recorded for the endpoint (0: none).
 #[must_use]
 pub fn server_verdict(uid: u32, own_uid: u32, pid: u32, recorded: u32) -> ServerVerdict {
-    expect_core(Entry::ServerPeer, server_call(uid, own_uid, pid, recorded))
-}
-
-fn server_call(uid: u32, own_uid: u32, pid: u32, recorded: u32) -> Result<ServerVerdict, Error> {
     let mut request = Writer::new();
     request.u32(uid).u32(own_uid).u32(pid).u32(recorded);
-    let reply = call(Entry::ServerPeer, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = match reader.tag_of(4, "a server verdict")? {
-        0 => ServerVerdict::Served,
-        1 => ServerVerdict::OtherUid,
-        2 => ServerVerdict::NoRecord,
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => ServerVerdict::OtherPid,
-    };
-    reader.end()?;
-    Ok(verdict)
+    Entry::ServerPeer.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(4, "a server verdict")? {
+            0 => ServerVerdict::Served,
+            1 => ServerVerdict::OtherUid,
+            2 => ServerVerdict::NoRecord,
+            // `tag_of` answers a tag below 4: this is 3.
+            _ => ServerVerdict::OtherPid,
+        })
+    })
 }
 
 #[cfg(test)]

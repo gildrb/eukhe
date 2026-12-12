@@ -7,8 +7,8 @@
 //! result sends every text block unchanged and each image as one text
 //! line, in order; a successful result sends its blocks unchanged.
 
-use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{WireError, Writer};
+use crate::Entry;
 
 /// What a block of a tool result's content is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,10 +30,6 @@ pub enum Sent {
 /// of `blocks`, in order: `is_error` is the result's error flag.
 #[must_use]
 pub fn sent(is_error: bool, blocks: &[Block]) -> Vec<Sent> {
-    expect_core(Entry::ToolResult, sent_call(is_error, blocks))
-}
-
-fn sent_call(is_error: bool, blocks: &[Block]) -> Result<Vec<Sent>, Error> {
     let mut request = Writer::new();
     request.bool(is_error).count(blocks.len());
     for block in blocks {
@@ -42,26 +38,24 @@ fn sent_call(is_error: bool, blocks: &[Block]) -> Result<Vec<Sent>, Error> {
             Block::Image => true,
         });
     }
-    let reply = call(Entry::ToolResult, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    if reader.count()? != blocks.len() {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "one answer per block",
+    Entry::ToolResult.evaluate(&mut request, |reader| {
+        if reader.count()? != blocks.len() {
+            return Err(WireError::Malformed {
+                at: 0,
+                expected: "one answer per block",
+            });
         }
-        .into());
-    }
-    let mut answers = Vec::with_capacity(blocks.len());
-    for _ in blocks {
-        // tag_of refuses a tag past 1: 0 keeps the block, 1 holds a line.
-        answers.push(if reader.tag_of(2, "a block's answer")? == 0 {
-            Sent::Keep
-        } else {
-            Sent::Line(reader.str()?.to_owned())
-        });
-    }
-    reader.end()?;
-    Ok(answers)
+        let mut answers = Vec::with_capacity(blocks.len());
+        for _ in blocks {
+            // tag_of refuses a tag past 1: 0 keeps the block, 1 holds a line.
+            answers.push(if reader.tag_of(2, "a block's answer")? == 0 {
+                Sent::Keep
+            } else {
+                Sent::Line(reader.str()?.to_owned())
+            });
+        }
+        Ok(answers)
+    })
 }
 
 #[cfg(test)]

@@ -10,8 +10,8 @@
 //! delivered at most once (`wait_any_once`). A wait lasts what the caller
 //! asked, at most 30 minutes.
 
-use crate::wire::{Reader, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{Writer, NAT_MAX};
+use crate::Entry;
 
 /// A target of a wait, as the host finds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,10 +115,6 @@ pub struct Stepped {
 /// One poll of a wait over `targets`, from the compiled core.
 #[must_use]
 pub fn poll(named: Targets, signals: Signals, targets: &[Target]) -> Pick {
-    expect_core(Entry::WaitAny, poll_call(named, signals, targets))
-}
-
-fn poll_call(named: Targets, signals: Signals, targets: &[Target]) -> Result<Pick, Error> {
     let mut request = Writer::new();
     request
         .tag(0)
@@ -133,27 +129,21 @@ fn poll_call(named: Targets, signals: Signals, targets: &[Target]) -> Result<Pic
             Target::Gone => 2,
         });
     }
-    let reply = call(Entry::WaitAny, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let pick = match reader.tag_of(5, "a wait poll")? {
-        0 => Pick::Wait,
-        1 => Pick::Take(reader.count()?),
-        2 => Pick::Nothing,
-        3 => Pick::Capped,
-        // `tag_of` answers a tag below 5: this is 4.
-        _ => Pick::Cancelled,
-    };
-    reader.end()?;
-    Ok(pick)
+    Entry::WaitAny.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(5, "a wait poll")? {
+            0 => Pick::Wait,
+            1 => Pick::Take(reader.count()?),
+            2 => Pick::Nothing,
+            3 => Pick::Capped,
+            // `tag_of` answers a tag below 5: this is 4.
+            _ => Pick::Cancelled,
+        })
+    })
 }
 
 /// One event of a job's delivery, from the compiled core.
 #[must_use]
 pub fn step(wake: Wake, delivery: Delivery, event: Event) -> Stepped {
-    expect_core(Entry::WaitAny, step_call(wake, delivery, event))
-}
-
-fn step_call(wake: Wake, delivery: Delivery, event: Event) -> Result<Stepped, Error> {
     // A Watch answers the count plus one, which Rust must read back as a
     // wire Nat: the count it sends saturates one below `NAT_MAX` for a
     // Watch, so the count saturates at `NAT_MAX` (no session runs that many
@@ -178,20 +168,18 @@ fn step_call(wake: Wake, delivery: Delivery, event: Event) -> Result<Stepped, Er
             Event::Settles => 2,
             Event::Taken => 3,
         });
-    let reply = call(Entry::WaitAny, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let watchers = reader.nat()?;
-    let phase = match reader.tag_of(3, "a delivery phase")? {
-        0 => Phase::Live,
-        1 => Phase::Kept,
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Phase::Sent,
-    };
-    let delivered = reader.tag_of(2, "a delivery count")? == 1;
-    reader.end()?;
-    Ok(Stepped {
-        delivery: Delivery { watchers, phase },
-        delivered,
+    Entry::WaitAny.evaluate(&mut request, |reader| {
+        let watchers = reader.nat()?;
+        let phase = match reader.tag_of(3, "a delivery phase")? {
+            0 => Phase::Live,
+            1 => Phase::Kept,
+            // `tag_of` answers a tag below 3: this is 2.
+            _ => Phase::Sent,
+        };
+        Ok(Stepped {
+            delivery: Delivery { watchers, phase },
+            delivered: reader.tag_of(2, "a delivery count")? == 1,
+        })
     })
 }
 
@@ -199,21 +187,13 @@ fn step_call(wake: Wake, delivery: Delivery, event: Event) -> Result<Stepped, Er
 /// the cap of 30 minutes, from the compiled core.
 #[must_use]
 pub fn timeout_secs(asked: Option<u64>) -> u64 {
-    expect_core(Entry::WaitAny, timeout_call(asked))
-}
-
-fn timeout_call(asked: Option<u64>) -> Result<u64, Error> {
     let mut request = Writer::new();
     request.tag(2);
     match asked {
         None => request.none(),
         Some(secs) => request.some().nat(secs.min(NAT_MAX)),
     };
-    let reply = call(Entry::WaitAny, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let secs = reader.nat()?;
-    reader.end()?;
-    Ok(secs)
+    Entry::WaitAny.evaluate(&mut request, crate::wire::read_nat)
 }
 
 #[cfg(test)]

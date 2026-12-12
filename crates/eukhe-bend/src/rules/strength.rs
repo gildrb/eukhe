@@ -250,9 +250,7 @@ pub fn exit(base: u64, now: u64, slots: &[Slot], gauges: &[Gauge]) -> Result<u64
     request.tag(2).nat(base.min(NAT_MAX)).nat(now.min(NAT_MAX));
     write_slots(&mut request, slots);
     write_gauges(&mut request, gauges);
-    // `Reader::nat` is fixed to one reader lifetime (see `verify::claims`).
-    #[allow(clippy::redundant_closure_for_method_calls)]
-    Entry::Strength.query(&mut request, |reader| reader.nat())
+    Entry::Strength.query(&mut request, crate::wire::read_nat)
 }
 
 /// Record `mark` for check `index` as `who`: whether it is admitted (only

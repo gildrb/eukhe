@@ -18,7 +18,7 @@
 //!   text's tokens.
 
 use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error, Stepper};
+use crate::{expect_core, Entry, Error, Stepper};
 
 /// The class of a scrubbed value (`Tk.Class`, in its wire order).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -110,25 +110,14 @@ pub fn ip_ends(candidates: &[Candidate]) -> Vec<Option<usize>> {
     if candidates.is_empty() {
         return Vec::new();
     }
-    expect_core(Entry::Privacy, ip_ends_call(candidates))
-}
-
-fn ip_ends_call(candidates: &[Candidate]) -> Result<Vec<Option<usize>>, Error> {
     let mut request = Writer::new();
     request.count(candidates.len() * 2);
     for candidate in candidates {
         request.str(&candidate.before).str(&candidate.rest);
     }
-    let reply = call(Entry::Privacy, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let count = reader.count()?;
-    let mut ends = Vec::with_capacity(count);
-    for _ in 0..count {
-        let code = reader.count()?;
-        ends.push(code.checked_sub(1));
-    }
-    reader.end()?;
-    Ok(ends)
+    Entry::Privacy.evaluate(&mut request, |reader| {
+        reader.list(|r| Ok(r.count()?.checked_sub(1)))
+    })
 }
 
 /// The token of a value.

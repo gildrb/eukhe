@@ -4,8 +4,8 @@
 //! gap char, a run of digits, whole-word edges) searched in the text
 //! folded for case (`bend/text_pat.bend` `fold_str`).
 
-use crate::wire::{wire_text, Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{wire_text, Writer};
+use crate::Entry;
 
 /// The rules of the entry, each one table of phrases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,20 +42,12 @@ impl Rule {
 /// Whether `rule` holds for one of `texts`.
 #[must_use]
 pub fn holds(rule: Rule, texts: &[&str]) -> bool {
-    expect_core(Entry::ErrText, holds_call(rule, texts))
-}
-
-fn holds_call(rule: Rule, texts: &[&str]) -> Result<bool, Error> {
     let mut request = Writer::new();
     request.tag(rule.tag()).count(texts.len());
     for text in texts {
         request.str(wire_text(text));
     }
-    let reply = call(Entry::ErrText, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = reader.bool()?;
-    reader.end()?;
-    Ok(verdict)
+    Entry::ErrText.evaluate(&mut request, crate::wire::read_bool)
 }
 
 #[cfg(test)]

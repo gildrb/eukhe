@@ -6,8 +6,8 @@
 
 use eukhe_types::platform::access::PeerVerdict;
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{Reader, WireError, Writer};
+use crate::{Entry, Error};
 
 /// What `symlink_metadata` found at the socket dir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,18 +47,6 @@ pub enum DirVerdict {
 /// for a missing dir), for a process of `own_uid`.
 #[must_use]
 pub fn socket_dir(node: Node, owner_uid: u32, own_uid: u32, mode: u32) -> DirVerdict {
-    expect_core(
-        Entry::Fsmode,
-        socket_dir_call(node, owner_uid, own_uid, mode),
-    )
-}
-
-fn socket_dir_call(
-    node: Node,
-    owner_uid: u32,
-    own_uid: u32,
-    mode: u32,
-) -> Result<DirVerdict, Error> {
     let mut request = Writer::new();
     request
         .tag(0)
@@ -71,26 +59,24 @@ fn socket_dir_call(
         .u32(owner_uid)
         .u32(own_uid)
         .u32(mode);
-    let reply = call(Entry::Fsmode, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = match reader.tag_of(3, "a socket dir verdict")? {
-        0 => DirVerdict::Create(mode_of(&mut reader)?),
-        1 => DirVerdict::Use,
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => DirVerdict::Refuse(match reader.tag_of(4, "why a socket dir is refused")? {
-            0 => Why::Link,
-            1 => Why::NotDir,
-            2 => Why::Owner,
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => Why::Mode,
-        }),
-    };
-    reader.end()?;
-    Ok(verdict)
+    Entry::Fsmode.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(3, "a socket dir verdict")? {
+            0 => DirVerdict::Create(mode_of(reader)?),
+            1 => DirVerdict::Use,
+            // `tag_of` answers a tag below 3: this is 2.
+            _ => DirVerdict::Refuse(match reader.tag_of(4, "why a socket dir is refused")? {
+                0 => Why::Link,
+                1 => Why::NotDir,
+                2 => Why::Owner,
+                // `tag_of` answers a tag below 4: this is 3.
+                _ => Why::Mode,
+            }),
+        })
+    })
 }
 
 /// A mode as its user, group and other digits.
-fn mode_of(reader: &mut Reader<'_>) -> Result<u32, Error> {
+fn mode_of(reader: &mut Reader<'_>) -> Result<u32, WireError> {
     let mut mode = 0;
     for _ in 0..3 {
         mode = mode * 8 + reader.tag_of(8, "an octal digit of a mode")?;
@@ -102,21 +88,15 @@ fn mode_of(reader: &mut Reader<'_>) -> Result<u32, Error> {
 /// accepted by a process of `own_uid`.
 #[must_use]
 pub fn peer_verdict(peer_uid: u32, own_uid: u32) -> PeerVerdict {
-    expect_core(Entry::Fsmode, peer_call(peer_uid, own_uid))
-}
-
-fn peer_call(peer_uid: u32, own_uid: u32) -> Result<PeerVerdict, Error> {
     let mut request = Writer::new();
     request.tag(1).u32(peer_uid).u32(own_uid);
-    let reply = call(Entry::Fsmode, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = if reader.bool()? {
-        PeerVerdict::Accept
-    } else {
-        PeerVerdict::Drop
-    };
-    reader.end()?;
-    Ok(verdict)
+    Entry::Fsmode.evaluate(&mut request, |reader| {
+        Ok(if reader.bool()? {
+            PeerVerdict::Accept
+        } else {
+            PeerVerdict::Drop
+        })
+    })
 }
 
 /// What eukhe creates under its home.
@@ -129,20 +109,12 @@ pub enum Made {
 /// The mode of what eukhe creates.
 #[must_use]
 pub fn made_mode(made: Made) -> u32 {
-    expect_core(Entry::Fsmode, made_call(made))
-}
-
-fn made_call(made: Made) -> Result<u32, Error> {
     let mut request = Writer::new();
     request.tag(2).tag(match made {
         Made::Dir => 0,
         Made::File => 1,
     });
-    let reply = call(Entry::Fsmode, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let bits = mode_of(&mut reader)?;
-    reader.end()?;
-    Ok(bits)
+    Entry::Fsmode.evaluate(&mut request, mode_of)
 }
 
 /// What `metadata` found at a named working dir.
@@ -185,17 +157,15 @@ pub fn session_cwd(cwd: Option<&str>, stat: Stat) -> Result<Cwd, Error> {
         Stat::File => 1,
         Stat::Dir => 2,
     });
-    let reply = call(Entry::Fsmode, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = match reader.tag_of(4, "a working dir verdict")? {
-        0 => Cwd::Opened,
-        1 => Cwd::NeedsCwd,
-        2 => Cwd::Gone,
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => Cwd::NotDir,
-    };
-    reader.end()?;
-    Ok(verdict)
+    Entry::Fsmode.query(&mut request, |reader| {
+        Ok(match reader.tag_of(4, "a working dir verdict")? {
+            0 => Cwd::Opened,
+            1 => Cwd::NeedsCwd,
+            2 => Cwd::Gone,
+            // `tag_of` answers a tag below 4: this is 3.
+            _ => Cwd::NotDir,
+        })
+    })
 }
 
 #[cfg(test)]

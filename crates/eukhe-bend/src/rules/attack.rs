@@ -135,9 +135,7 @@ pub fn exit(
     write_slots(&mut request, slots);
     write_gauges(&mut request, gauges);
     write_outcomes(&mut request, outcomes);
-    // `Reader::nat` is fixed to one reader lifetime (see `verify::claims`).
-    #[allow(clippy::redundant_closure_for_method_calls)]
-    Entry::Attack.query(&mut request, |reader| reader.nat())
+    Entry::Attack.query(&mut request, crate::wire::read_nat)
 }
 
 #[cfg(test)]

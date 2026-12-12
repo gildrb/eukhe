@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use eukhe_types::effects::EffectClass;
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry as CoreEntry, Error};
+use crate::wire::Writer;
+use crate::{Entry as CoreEntry, Error};
 
 /// One entry of the ledger, in ledger order. A ledger built by [`record`]
 /// holds each entry at its id: the first is 1, the next 2, and so on.
@@ -37,20 +37,12 @@ pub enum Recorded {
 /// read, write and exec (`Ir.irreversible`).
 #[must_use]
 pub fn is_irreversible(classes: &[EffectClass]) -> bool {
-    expect_core(CoreEntry::Irreversible, classes_call(classes))
-}
-
-fn classes_call(classes: &[EffectClass]) -> Result<bool, Error> {
     let mut request = Writer::new();
     request.tag(0).count(classes.len());
     for class in classes {
         request.nat(u64::from(class.code()));
     }
-    let reply = call(CoreEntry::Irreversible, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let irreversible = reader.bool()?;
-    reader.end()?;
-    Ok(irreversible)
+    CoreEntry::Irreversible.evaluate(&mut request, crate::wire::read_bool)
 }
 
 /// What recording `key` on `ledger` answers (`Ir.record`): the id of the
@@ -66,15 +58,13 @@ pub fn record(ledger: &[Entry], key: &str) -> Result<Recorded, Error> {
     request.tag(1);
     entries(&mut request, &mut keys, ledger);
     request.nat(keys.id(key));
-    let reply = call(CoreEntry::Irreversible, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let recorded = match reader.tag_of(2, "what recording answers")? {
-        0 => Recorded::New(reader.nat()?),
-        // `tag_of` answers a tag below 2: this is 1.
-        _ => Recorded::Known(reader.nat()?),
-    };
-    reader.end()?;
-    Ok(recorded)
+    CoreEntry::Irreversible.query(&mut request, |reader| {
+        Ok(match reader.tag_of(2, "what recording answers")? {
+            0 => Recorded::New(reader.nat()?),
+            // `tag_of` answers a tag below 2: this is 1.
+            _ => Recorded::Known(reader.nat()?),
+        })
+    })
 }
 
 /// The ids of the entries of `ledger` that ran in `run`, in ledger order:
@@ -90,13 +80,9 @@ pub fn this_run(ledger: &[Entry], run: u64) -> Result<Vec<u64>, Error> {
     request.tag(2);
     entries(&mut request, &mut keys, ledger);
     request.nat(run);
-    let reply = call(CoreEntry::Irreversible, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let ids = (0..reader.count()?)
-        .map(|_| reader.nat())
-        .collect::<Result<Vec<u64>, _>>()?;
-    reader.end()?;
-    Ok(ids)
+    CoreEntry::Irreversible.query(&mut request, |reader| {
+        (0..reader.count()?).map(|_| reader.nat()).collect()
+    })
 }
 
 /// Interns keys: each distinct key is one number.

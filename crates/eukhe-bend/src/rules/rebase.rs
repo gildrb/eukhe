@@ -7,7 +7,7 @@
 //! the request and reads the reply.
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::Entry;
 
 /// An edit: the lines `[start, end)` (0-based) become `lines`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,10 +51,6 @@ pub enum Outcome {
 /// core.
 #[must_use]
 pub fn rebase(base: &[u64], head: &[u64], edits: &[LineEdit]) -> Outcome {
-    expect_core(Entry::Rebase, rebase_call(base, head, edits))
-}
-
-fn rebase_call(base: &[u64], head: &[u64], edits: &[LineEdit]) -> Result<Outcome, Error> {
     let mut writer = Writer::new();
     put_ids(&mut writer, base);
     put_ids(&mut writer, head);
@@ -69,15 +65,13 @@ fn rebase_call(base: &[u64], head: &[u64], edits: &[LineEdit]) -> Result<Outcome
             writer.nat(line);
         }
     }
-    let reply = call(Entry::Rebase, &writer.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let outcome = if reader.tag_of(2, "a rebase outcome")? == 0 {
-        Outcome::Rebased(landed(&mut reader, head.len(), edits.len())?)
-    } else {
-        Outcome::Conflict(refusal(&mut reader)?)
-    };
-    reader.end()?;
-    Ok(outcome)
+    Entry::Rebase.evaluate(&mut writer, |reader| {
+        if reader.tag_of(2, "a rebase outcome")? == 0 {
+            landed(reader, head.len(), edits.len()).map(Outcome::Rebased)
+        } else {
+            refusal(reader).map(Outcome::Conflict)
+        }
+    })
 }
 
 fn put_ids(writer: &mut Writer, ids: &[u64]) {

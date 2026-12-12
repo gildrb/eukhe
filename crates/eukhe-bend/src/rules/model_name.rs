@@ -3,8 +3,8 @@
 //! name rules of the quirks rulebook (families, 1h cache-write prices)
 //! and the separator rule of its match candidates.
 
-use crate::wire::{wire_text, Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{wire_text, Writer};
+use crate::Entry;
 
 /// One rule over a name. Each rule is stated in plain words; a rule set
 /// holds for a name when one of its rules does.
@@ -37,10 +37,6 @@ pub enum NameRule {
 /// rule of the set holds for one name of the group.
 #[must_use]
 pub fn holds(sets: &[&[NameRule]], groups: &[&[String]]) -> Vec<bool> {
-    expect_core(Entry::ModelName, holds_call(sets, groups))
-}
-
-fn holds_call(sets: &[&[NameRule]], groups: &[&[String]]) -> Result<Vec<bool>, Error> {
     let mut request = Writer::new();
     request.tag(0).count(sets.len());
     for set in sets {
@@ -53,14 +49,9 @@ fn holds_call(sets: &[&[NameRule]], groups: &[&[String]]) -> Result<Vec<bool>, E
     for group in groups {
         put_strs(&mut request, group);
     }
-    let reply = call(Entry::ModelName, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let n = reader.count()?;
-    let verdicts = (0..n)
-        .map(|_| reader.bool())
-        .collect::<Result<Vec<_>, _>>()?;
-    reader.end()?;
-    Ok(verdicts)
+    Entry::ModelName.evaluate(&mut request, |reader| {
+        (0..reader.count()?).map(|_| reader.bool()).collect()
+    })
 }
 
 fn put_rule(request: &mut Writer, rule: &NameRule) {
@@ -107,23 +98,16 @@ fn put_strs(request: &mut Writer, texts: &[String]) {
 /// char, `_`, `.` or `:`) replaced by one `-`.
 #[must_use]
 pub fn dash(texts: &[&str]) -> Vec<String> {
-    expect_core(Entry::ModelName, dash_call(texts))
-}
-
-fn dash_call(texts: &[&str]) -> Result<Vec<String>, Error> {
     let mut request = Writer::new();
     request.tag(1).count(texts.len());
     for text in texts {
         request.str(wire_text(text));
     }
-    let reply = call(Entry::ModelName, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let n = reader.count()?;
-    let dashed = (0..n)
-        .map(|_| reader.str().map(str::to_owned))
-        .collect::<Result<Vec<_>, _>>()?;
-    reader.end()?;
-    Ok(dashed)
+    Entry::ModelName.evaluate(&mut request, |reader| {
+        (0..reader.count()?)
+            .map(|_| reader.str().map(str::to_owned))
+            .collect()
+    })
 }
 
 #[cfg(test)]

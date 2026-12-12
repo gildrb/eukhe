@@ -13,8 +13,8 @@ use std::path::{Component, Path};
 
 use eukhe_types::path_policy::{PathClass, RealPath};
 
-use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{WireError, Writer};
+use crate::Entry;
 
 /// One own rule, over a real path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,15 +42,6 @@ pub enum Class {
     /// A write the own rule at this index names (the first that does):
     /// refused.
     Own(usize),
-}
-
-/// The class of `access` to `resolved` under the own rules `own`, the path
-/// policy having judged it `judged` (`Po.class`): a write the first own
-/// rule naming the real path names is [`Class::Own`] with that rule's
-/// index; a read, or a write no rule names, is `judged`.
-#[must_use]
-pub fn class(own: &[Rule<'_>], resolved: &RealPath, judged: PathClass, access: Access) -> Class {
-    expect_core(Entry::PathOwn, decide(own, resolved, judged, access))
 }
 
 /// Interns path components: each distinct name is one id.
@@ -87,12 +78,12 @@ fn code(class: PathClass) -> u64 {
     }
 }
 
-fn decide(
-    own: &[Rule<'_>],
-    resolved: &RealPath,
-    judged: PathClass,
-    access: Access,
-) -> Result<Class, Error> {
+/// The class of `access` to `resolved` under the own rules `own`, the path
+/// policy having judged it `judged` (`Po.class`): a write the first own
+/// rule naming the real path names is [`Class::Own`] with that rule's
+/// index; a read, or a write no rule names, is `judged`.
+#[must_use]
+pub fn class(own: &[Rule<'_>], resolved: &RealPath, judged: PathClass, access: Access) -> Class {
     let mut names = Names::default();
     let rules: Vec<Vec<u64>> = own
         .iter()
@@ -117,26 +108,24 @@ fn decide(
         request.nat(*id);
     }
     request.nat(code(judged)).bool(access == Access::Write);
-    let reply = call(Entry::PathOwn, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let class = match reader.tag_of(2, "a write class")? {
-        0 => Class::Judged(match reader.tag_of(4, "a path class")? {
-            0 => PathClass::Inside,
-            1 => PathClass::Outside,
-            2 => PathClass::Protected,
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => PathClass::Secret,
-        }),
-        // `tag_of` answers a tag below 2: this is 1.
-        _ => Class::Own(
-            usize::try_from(reader.nat()?).map_err(|_| WireError::Malformed {
-                at: 0,
-                expected: "an own rule's index",
-            })?,
-        ),
-    };
-    reader.end()?;
-    Ok(class)
+    Entry::PathOwn.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(2, "a write class")? {
+            0 => Class::Judged(match reader.tag_of(4, "a path class")? {
+                0 => PathClass::Inside,
+                1 => PathClass::Outside,
+                2 => PathClass::Protected,
+                // `tag_of` answers a tag below 4: this is 3.
+                _ => PathClass::Secret,
+            }),
+            // `tag_of` answers a tag below 2: this is 1.
+            _ => Class::Own(
+                usize::try_from(reader.nat()?).map_err(|_| WireError::Malformed {
+                    at: 0,
+                    expected: "an own rule's index",
+                })?,
+            ),
+        })
+    })
 }
 
 #[cfg(test)]

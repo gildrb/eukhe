@@ -4,8 +4,8 @@
 //! The caller counts the requests it made (from 0); each function encodes
 //! the request, calls [`Entry::InferForce`] and decodes the decision.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::Writer;
+use crate::Entry;
 
 /// What the provider offers a forced call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,47 +40,33 @@ pub enum Step {
 /// native forced choice (`flag`).
 #[must_use]
 pub fn flag(attempt: u32, offer: Offer) -> bool {
-    expect_core(Entry::InferForce, flag_call(attempt, offer))
-}
-
-fn flag_call(attempt: u32, offer: Offer) -> Result<bool, Error> {
     let mut request = Writer::new();
     request
         .tag(0)
         .nat(u64::from(attempt))
         .bool(offer.native)
         .bool(offer.free);
-    let reply = call(Entry::InferForce, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let flag = reader.bool()?;
-    reader.end()?;
-    Ok(flag)
+    Entry::InferForce.evaluate(&mut request, crate::wire::read_bool)
 }
 
 /// The step after `reply`, the reply to request `attempt` (0: the first)
 /// of a forced call with `retries` retries (`after`).
 #[must_use]
 pub fn after(attempt: u32, retries: u32, reply: Reply) -> Step {
-    expect_core(Entry::InferForce, after_call(attempt, retries, reply))
-}
-
-fn after_call(attempt: u32, retries: u32, reply: Reply) -> Result<Step, Error> {
     let mut request = Writer::new();
     request
         .tag(1)
         .nat(u64::from(attempt))
         .nat(u64::from(retries))
         .bool(reply == Reply::Called);
-    let reply = call(Entry::InferForce, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let step = match reader.tag_of(3, "a forced call's step")? {
-        0 => Step::Called,
-        1 => Step::Retry,
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Step::Failed,
-    };
-    reader.end()?;
-    Ok(step)
+    Entry::InferForce.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(3, "a forced call's step")? {
+            0 => Step::Called,
+            1 => Step::Retry,
+            // `tag_of` answers a tag below 3: this is 2.
+            _ => Step::Failed,
+        })
+    })
 }
 
 #[cfg(test)]

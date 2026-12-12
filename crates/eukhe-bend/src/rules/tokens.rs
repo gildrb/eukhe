@@ -6,8 +6,8 @@
 //! test checks the file holds them, and its ignored twin writes them
 //! (`make dashboard-tokens`).
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::Writer;
+use crate::Entry;
 
 /// A generated block of `tokens.stylex.ts`: the object it fills, and its
 /// lines in order.
@@ -20,25 +20,18 @@ pub struct Block {
 /// The generated blocks, in file order.
 #[must_use]
 pub fn blocks() -> Vec<Block> {
-    expect_core(Entry::Tokens, blocks_call())
-}
-
-fn blocks_call() -> Result<Vec<Block>, Error> {
-    let mut request = Writer::new();
-    request.tag(0);
-    let reply = call(Entry::Tokens, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let mut blocks = Vec::new();
-    for _ in 0..reader.count()? {
-        let name = reader.str()?.to_owned();
-        let mut lines = Vec::new();
+    Entry::Tokens.evaluate(Writer::new().tag(0), |reader| {
+        let mut blocks = Vec::new();
         for _ in 0..reader.count()? {
-            lines.push(reader.str()?.to_owned());
+            let name = reader.str()?.to_owned();
+            let mut lines = Vec::new();
+            for _ in 0..reader.count()? {
+                lines.push(reader.str()?.to_owned());
+            }
+            blocks.push(Block { name, lines });
         }
-        blocks.push(Block { name, lines });
-    }
-    reader.end()?;
-    Ok(blocks)
+        Ok(blocks)
+    })
 }
 
 #[cfg(test)]

@@ -448,9 +448,7 @@ pub fn share_start(
     }
     put_amt(&mut request, free);
     request.nat(now).nat(until);
-    // Reader::count fixes one lifetime; query accepts any reply lifetime.
-    #[allow(clippy::redundant_closure_for_method_calls)]
-    Entry::BudgetShare.query(&mut request, |reader| reader.count())
+    Entry::BudgetShare.query(&mut request, crate::wire::read_count)
 }
 
 #[cfg(test)]

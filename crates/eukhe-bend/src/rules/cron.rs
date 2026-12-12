@@ -395,9 +395,7 @@ pub fn moves_aside(reading: Reading) -> bool {
         Reading::Read => false,
         Reading::Update => true,
     });
-    // Reader::bool fixes one lifetime; evaluate accepts any reply lifetime.
-    #[allow(clippy::redundant_closure_for_method_calls)]
-    Entry::Cron.evaluate(&mut request, |reader| reader.bool())
+    Entry::Cron.evaluate(&mut request, crate::wire::read_bool)
 }
 
 fn put_slots(request: &mut Writer, slots: &[Slot]) {

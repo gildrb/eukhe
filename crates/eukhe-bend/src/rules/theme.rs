@@ -8,7 +8,7 @@
 
 use crate::rules::color::get_rgb;
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::{expect_core, Entry};
 
 mod theme_rules;
 pub use theme_rules::THEME_RULES;
@@ -183,35 +183,15 @@ pub struct Resolution {
 /// The palette `file` completes to, or why it is invalid.
 #[must_use]
 pub fn load(file: &ThemeFile<'_>) -> Parsed {
-    expect_core(Entry::Theme, load_call(file))
+    let mut w = Writer::new();
+    put_file(w.tag(0), file);
+    Entry::Theme.evaluate(&mut w, get_parsed)
 }
 
 /// What `name` (empty: the default theme) resolves to over `sources`, in
 /// load order (the registered files, then the custom directory's).
 #[must_use]
 pub fn resolve(name: &str, sources: &[Source<'_>]) -> Resolution {
-    expect_core(Entry::Theme, resolve_call(name, sources))
-}
-
-/// The color each token of the shipped theme `index` (0 eukhe, 1 dark,
-/// 2 light) paints.
-#[must_use]
-pub fn shipped(index: u32) -> Vec<[u8; 3]> {
-    expect_core(Entry::Theme, shipped_call(index))
-}
-
-fn load_call(file: &ThemeFile<'_>) -> Result<Parsed, Error> {
-    let mut w = Writer::new();
-    w.tag(0);
-    put_file(&mut w, file);
-    let reply = call(Entry::Theme, &w.finish()?)?;
-    let mut r = Reader::reply(&reply)?;
-    let parsed = get_parsed(&mut r)?;
-    r.end()?;
-    Ok(parsed)
-}
-
-fn resolve_call(name: &str, sources: &[Source<'_>]) -> Result<Resolution, Error> {
     let mut w = Writer::new();
     w.tag(1).str(name).count(sources.len());
     for source in sources {
@@ -230,8 +210,27 @@ fn resolve_call(name: &str, sources: &[Source<'_>]) -> Result<Resolution, Error>
             }
         }
     }
-    let reply = call(Entry::Theme, &w.finish()?)?;
-    let mut r = Reader::reply(&reply)?;
+    // Framing errors take precedence over a mismatch between the pick and its palette.
+    let resolution = Entry::Theme.evaluate(&mut w, get_resolution);
+    expect_core(
+        Entry::Theme,
+        resolution.ok_or(WireError::Malformed {
+            at: 0,
+            expected: "a builtin, or a file with its palette",
+        }),
+    )
+}
+
+/// The color each token of the shipped theme `index` (0 eukhe, 1 dark,
+/// 2 light) paints.
+#[must_use]
+pub fn shipped(index: u32) -> Vec<[u8; 3]> {
+    Entry::Theme.evaluate(Writer::new().tag(2).tag(index), |r| {
+        (0..r.count()?).map(|_| get_rgb(r)).collect()
+    })
+}
+
+fn get_resolution(r: &mut Reader<'_>) -> Result<Option<Resolution>, WireError> {
     let theme = r.u32()?;
     let warned = r.bool()?;
     let cause = if r.maybe()? {
@@ -252,48 +251,33 @@ fn resolve_call(name: &str, sources: &[Source<'_>]) -> Result<Resolution, Error>
         .map(|_| {
             Ok(match r.tag_of(3, "an outcome")? {
                 0 => Outcome::Loaded,
-                1 => Outcome::Invalid(get_fault(&mut r)?),
+                1 => Outcome::Invalid(get_fault(r)?),
                 _ => Outcome::NoTheme,
             })
         })
         .collect::<Result<Vec<_>, WireError>>()?;
     let picked = if r.maybe()? {
-        Some(get_parsed(&mut r)?)
+        Some(get_parsed(r)?)
     } else {
         None
     };
-    r.end()?;
     let theme = match (theme.checked_sub(3), picked) {
         (None, None) => Pick::Builtin(usize::try_from(theme).unwrap_or(0)),
         (Some(at), Some(Parsed::Painted(palette))) => {
             Pick::File(usize::try_from(at).unwrap_or(usize::MAX), palette)
         }
         (None | Some(_), Some(Parsed::Rejected(_)) | None) | (None, Some(Parsed::Painted(_))) => {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "a builtin, or a file with its palette",
-            }
-            .into())
+            return Ok(None);
         }
     };
-    Ok(Resolution {
+    Ok(Some(Resolution {
         theme,
         warned,
         cause,
         clashes,
         broken,
         outcomes,
-    })
-}
-
-fn shipped_call(index: u32) -> Result<Vec<[u8; 3]>, Error> {
-    let reply = call(Entry::Theme, &Writer::new().tag(2).tag(index).finish()?)?;
-    let mut r = Reader::reply(&reply)?;
-    let colors = (0..r.count()?)
-        .map(|_| get_rgb(&mut r))
-        .collect::<Result<Vec<_>, _>>()?;
-    r.end()?;
-    Ok(colors)
+    }))
 }
 
 fn put_json(w: &mut Writer, json: Json<'_>) {

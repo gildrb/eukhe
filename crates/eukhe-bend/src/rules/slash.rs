@@ -6,34 +6,29 @@
 //! at least 2). Rust sends the typed name and the candidates and maps the
 //! answered index back to its candidate.
 
-use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{WireError, Writer};
+use crate::Entry;
 
 /// The candidate to suggest for the typed name `typed`, if any.
 #[must_use]
 pub fn suggestion<'a>(typed: &str, candidates: &[&'a str]) -> Option<&'a str> {
-    expect_core(Entry::SlashSuggest, suggestion_call(typed, candidates))
-}
-
-fn suggestion_call<'a>(typed: &str, candidates: &[&'a str]) -> Result<Option<&'a str>, Error> {
     let mut request = Writer::new();
     request.str(typed).count(candidates.len());
     for candidate in candidates {
         request.str(candidate);
     }
-    let reply = call(Entry::SlashSuggest, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let suggested = if reader.maybe()? {
+    Entry::SlashSuggest.evaluate(&mut request, |reader| {
+        if !reader.maybe()? {
+            return Ok(None);
+        }
         let index = reader.count()?;
-        Some(*candidates.get(index).ok_or(WireError::Malformed {
-            at: 0,
-            expected: "the index of a candidate",
-        })?)
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(suggested)
+        Ok(Some(*candidates.get(index).ok_or(
+            WireError::Malformed {
+                at: 0,
+                expected: "the index of a candidate",
+            },
+        )?))
+    })
 }
 
 #[cfg(test)]

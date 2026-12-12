@@ -9,7 +9,7 @@
 //! [`INCIDENT_RULES`] hands the incident shapes to eukhe-types' classifier.
 
 use crate::wire::{wire_text, Reader, Writer};
-use crate::{call, expect_core, Entry, Error, WireError};
+use crate::{Entry, WireError};
 use eukhe_types::incident::{IncidentRules, IncidentShape, ShapeFit};
 
 /// A fit of a shape: the chars from `start` to `end` (char offsets into
@@ -28,10 +28,22 @@ pub struct Fit {
 /// # Panics
 ///
 /// On an unknown shape id or a compiled-core failure (an inconsistent
-/// build: [`expect_core`]).
+/// build: [`crate::expect_core`]).
 #[must_use]
 pub fn first(ids: &[u32], text: &str) -> Option<(usize, Fit)> {
-    expect_core(Entry::Shape, first_call(ids, text))
+    let mut request = Writer::new();
+    request.tag(0).count(ids.len());
+    for id in ids {
+        request.u32(*id);
+    }
+    request.str(wire_text(text));
+    Entry::Shape.evaluate(&mut request, |reader| {
+        Ok(if reader.maybe()? {
+            Some((reader.count()?, read_fit(reader)?))
+        } else {
+            None
+        })
+    })
 }
 
 /// Every fit of the shape `id` in `text`, left to right: each search
@@ -40,10 +52,14 @@ pub fn first(ids: &[u32], text: &str) -> Option<(usize, Fit)> {
 ///
 /// # Panics
 ///
-/// On an unknown shape id or a compiled-core failure ([`expect_core`]).
+/// On an unknown shape id or a compiled-core failure ([`crate::expect_core`]).
 #[must_use]
 pub fn all(id: u32, text: &str) -> Vec<Fit> {
-    expect_core(Entry::Shape, all_call(id, text))
+    let mut request = Writer::new();
+    request.tag(1).u32(id).str(wire_text(text));
+    Entry::Shape.evaluate(&mut request, |reader| {
+        (0..reader.count()?).map(|_| read_fit(reader)).collect()
+    })
 }
 
 /// The incident shapes, asked of the compiled core.
@@ -58,38 +74,6 @@ fn incident_first(text: &str, shapes: &[IncidentShape]) -> Option<ShapeFit> {
         index,
         captures: fit.captures,
     })
-}
-
-fn first_call(ids: &[u32], text: &str) -> Result<Option<(usize, Fit)>, Error> {
-    let mut request = Writer::new();
-    request.tag(0).count(ids.len());
-    for id in ids {
-        request.u32(*id);
-    }
-    request.str(wire_text(text));
-    let reply = call(Entry::Shape, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let found = if reader.maybe()? {
-        let index = reader.count()?;
-        Some((index, read_fit(&mut reader)?))
-    } else {
-        None
-    };
-    reader.end()?;
-    Ok(found)
-}
-
-fn all_call(id: u32, text: &str) -> Result<Vec<Fit>, Error> {
-    let mut request = Writer::new();
-    request.tag(1).u32(id).str(wire_text(text));
-    let reply = call(Entry::Shape, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let n = reader.count()?;
-    let fits = (0..n)
-        .map(|_| read_fit(&mut reader))
-        .collect::<Result<Vec<_>, _>>()?;
-    reader.end()?;
-    Ok(fits)
 }
 
 fn read_fit(reader: &mut Reader<'_>) -> Result<Fit, WireError> {

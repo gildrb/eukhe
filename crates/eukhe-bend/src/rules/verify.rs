@@ -370,10 +370,7 @@ pub fn claims(facts: AnswerFacts) -> Result<bool, Error> {
         .bool(facts.checked)
         .bool(facts.claimed)
         .bool(facts.ended);
-    // `Reader::bool` is fixed to one reader lifetime; `query` needs a reader
-    // of any lifetime, which only a closure gives.
-    #[allow(clippy::redundant_closure_for_method_calls)]
-    Entry::Verify.query(&mut request, |reader| reader.bool())
+    Entry::Verify.query(&mut request, crate::wire::read_bool)
 }
 
 /// The label of the result on the state `now`.
@@ -399,9 +396,7 @@ pub fn exit(base: u64, now: u64, slots: &[Slot]) -> Result<u64, Error> {
     let mut request = Writer::new();
     request.tag(3).nat(base.min(NAT_MAX)).nat(now.min(NAT_MAX));
     write_slots(&mut request, slots);
-    // `Reader::nat` is fixed to one reader lifetime (see `claims`).
-    #[allow(clippy::redundant_closure_for_method_calls)]
-    Entry::Verify.query(&mut request, |reader| reader.nat())
+    Entry::Verify.query(&mut request, crate::wire::read_nat)
 }
 
 #[cfg(test)]

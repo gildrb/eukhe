@@ -5,8 +5,8 @@
 //! unless the agent itself stopped it (`handle.kill()`) or its own call
 //! took the result (a `jobs.cancel` that saw the job settle in time).
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::Writer;
+use crate::Entry;
 
 /// Who stopped a job; a job that ended by itself has none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,27 +34,19 @@ pub enum Notice {
 /// result.
 #[must_use]
 pub fn notice(stopped_by: Option<Stopper>, taken: bool) -> Notice {
-    expect_core(Entry::JobNotice, notice_call(stopped_by, taken))
-}
-
-fn notice_call(stopped_by: Option<Stopper>, taken: bool) -> Result<Notice, Error> {
     let tag = match stopped_by {
         None => 0,
         Some(Stopper::Agent) => 1,
         Some(Stopper::User) => 2,
         Some(Stopper::Interrupt) => 3,
     };
-    let mut request = Writer::new();
-    request.tag(tag).bool(taken);
-    let reply = call(Entry::JobNotice, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let notice = match reader.tag_of(2, "a job notice")? {
-        0 => Notice::Drop,
-        // `tag_of` answers a tag below 2: this is 1.
-        _ => Notice::Wake,
-    };
-    reader.end()?;
-    Ok(notice)
+    Entry::JobNotice.evaluate(Writer::new().tag(tag).bool(taken), |reader| {
+        Ok(match reader.tag_of(2, "a job notice")? {
+            0 => Notice::Drop,
+            // `tag_of` answers a tag below 2: this is 1.
+            _ => Notice::Wake,
+        })
+    })
 }
 
 #[cfg(test)]

@@ -3,10 +3,11 @@
 //! gates, and main's roster. Each function encodes its facts, calls
 //! [`Entry::Runners`] and decodes the decision.
 
-use eukhe_types::shell::{ShellEffect, ShellEffects};
+use eukhe_types::shell::ShellEffects;
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use super::shell::read_effects;
+use crate::wire::{Reader, WireError, Writer};
+use crate::Entry;
 
 /// How the gate covers a tool's code (`Ru.Gate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +33,7 @@ pub struct Tool {
 /// `single` session's, every child's.
 #[must_use]
 pub fn registry() -> Vec<Tool> {
-    expect_core(Entry::Runners, roster_call(Roster::Registry))
+    Entry::Runners.evaluate(Writer::new().tag(2), read_roster)
 }
 
 /// Whether main has chat memory (the chat memory's tools join its roster).
@@ -46,32 +47,19 @@ pub enum ChatMemory {
 /// (`Ru.main_roster`): read-only tools and the worker tools.
 #[must_use]
 pub fn main_roster(chat: ChatMemory) -> Vec<Tool> {
-    expect_core(Entry::Runners, roster_call(Roster::Main(chat)))
+    Entry::Runners.evaluate(
+        Writer::new().tag(3).bool(chat == ChatMemory::On),
+        read_roster,
+    )
 }
 
 /// The roster a request asks for: tag 2 the registry, tag 3 main's.
-#[derive(Clone, Copy)]
-enum Roster {
-    Registry,
-    Main(ChatMemory),
-}
-
-fn roster_call(roster: Roster) -> Result<Vec<Tool>, Error> {
-    let mut request = Writer::new();
-    match roster {
-        Roster::Registry => request.tag(2),
-        Roster::Main(chat) => request.tag(3).bool(chat == ChatMemory::On),
-    };
-    let reply = call(Entry::Runners, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
+fn read_roster(reader: &mut Reader<'_>) -> Result<Vec<Tool>, WireError> {
     let count = reader.count()?;
     let mut tools = Vec::with_capacity(count);
     for _ in 0..count {
         let name = reader.str()?.to_owned();
-        let mut caps = ShellEffects::NONE;
-        for _ in 0..reader.count()? {
-            caps.insert(ShellEffect::ALL[reader.tag_of(7, "an effect code")? as usize]);
-        }
+        let caps = read_effects(reader)?;
         let gate = match reader.tag_of(3, "a gate")? {
             0 => Covered::Ungated,
             1 => Covered::EachStep,
@@ -80,6 +68,5 @@ fn roster_call(roster: Roster) -> Result<Vec<Tool>, Error> {
         };
         tools.push(Tool { name, caps, gate });
     }
-    reader.end()?;
     Ok(tools)
 }

@@ -5,8 +5,8 @@
 //! intent parameter `i` is [`INTENT`]); each function encodes them, calls
 //! [`Entry::ToolSurface`] and decodes the decision.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{Reader, WireError, Writer};
+use crate::Entry;
 
 /// The number of a schema's intent parameter `i` (`Tl.intent`).
 pub const INTENT: u64 = 0;
@@ -22,73 +22,45 @@ pub struct Schema {
 /// (`Tl.build`).
 #[must_use]
 pub fn build(declared: &Schema) -> Schema {
-    expect_core(Entry::ToolSurface, build_call(declared))
-}
-
-fn build_call(declared: &Schema) -> Result<Schema, Error> {
-    let mut request = Writer::new();
-    request.tag(0);
-    nats(&mut request, &declared.params);
-    request.nat(declared.version);
-    let reply = call(Entry::ToolSurface, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let params = read_nats(&mut reader)?;
-    let version = reader.nat()?;
-    reader.end()?;
-    Ok(Schema { params, version })
+    let mut request = question(0, &declared.params, declared.version);
+    Entry::ToolSurface.evaluate(&mut request, |reader| {
+        Ok(Schema {
+            params: read_nats(reader)?,
+            version: reader.nat()?,
+        })
+    })
 }
 
 /// The dynamic tools (as the model keeps them) after `tool` joins
 /// (`Tl.step` of `Join`).
 #[must_use]
 pub fn join(dynamic: &[u64], tool: u64) -> Vec<u64> {
-    expect_core(Entry::ToolSurface, event_call(1, dynamic, tool))
+    Entry::ToolSurface.evaluate(&mut question(1, dynamic, tool), read_nats)
 }
 
 /// The dynamic tools after `tool` quits (`Tl.step` of `Quit`).
 #[must_use]
 pub fn quit(dynamic: &[u64], tool: u64) -> Vec<u64> {
-    expect_core(Entry::ToolSurface, event_call(2, dynamic, tool))
-}
-
-fn event_call(tag: u32, dynamic: &[u64], tool: u64) -> Result<Vec<u64>, Error> {
-    let mut request = Writer::new();
-    request.tag(tag);
-    nats(&mut request, dynamic);
-    request.nat(tool);
-    let reply = call(Entry::ToolSurface, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let after = read_nats(&mut reader)?;
-    reader.end()?;
-    Ok(after)
+    Entry::ToolSurface.evaluate(&mut question(2, dynamic, tool), read_nats)
 }
 
 /// Whether a call through `dyn` reaches `tool` (`Tl.dyn_call`).
 #[must_use]
 pub fn reaches(dynamic: &[u64], tool: u64) -> bool {
-    expect_core(Entry::ToolSurface, reaches_call(dynamic, tool))
+    Entry::ToolSurface.evaluate(&mut question(3, dynamic, tool), crate::wire::read_bool)
 }
 
-fn reaches_call(dynamic: &[u64], tool: u64) -> Result<bool, Error> {
+fn question(tag: u32, values: &[u64], last: u64) -> Writer {
     let mut request = Writer::new();
-    request.tag(3);
-    nats(&mut request, dynamic);
-    request.nat(tool);
-    let reply = call(Entry::ToolSurface, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let reached = reader.bool()?;
-    reader.end()?;
-    Ok(reached)
-}
-
-fn nats(request: &mut Writer, xs: &[u64]) {
-    request.count(xs.len());
-    for &x in xs {
-        request.nat(x);
+    request.tag(tag).count(values.len());
+    for &value in values {
+        request.nat(value);
     }
+    request.nat(last);
+    request
 }
 
-fn read_nats(reader: &mut Reader<'_>) -> Result<Vec<u64>, Error> {
+fn read_nats(reader: &mut Reader<'_>) -> Result<Vec<u64>, WireError> {
     let count = reader.count()?;
     let mut xs = Vec::with_capacity(count);
     for _ in 0..count {

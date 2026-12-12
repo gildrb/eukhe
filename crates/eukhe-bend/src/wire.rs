@@ -340,6 +340,19 @@ impl<'a> Reader<'a> {
         Ok(self.tag_of(2, "a Maybe tag")? == 1)
     }
 
+    /// Decode exactly the number of elements declared by a wire list.
+    pub(crate) fn list<T>(
+        &mut self,
+        mut element: impl FnMut(&mut Self) -> Result<T, WireError>,
+    ) -> Result<Vec<T>, WireError> {
+        let count = self.count()?;
+        let mut items = Vec::with_capacity(count);
+        for _ in 0..count {
+            items.push(element(self)?);
+        }
+        Ok(items)
+    }
+
     /// Nothing is left.
     ///
     /// # Errors
@@ -352,6 +365,28 @@ impl<'a> Reader<'a> {
             Err(WireError::Trailing { at: self.at })
         }
     }
+}
+
+// Unlike a Reader method item, each decoder accepts any reply lifetime.
+pub(crate) fn read_bool(reader: &mut Reader<'_>) -> Result<bool, WireError> {
+    reader.bool()
+}
+
+pub(crate) fn read_nat(reader: &mut Reader<'_>) -> Result<u64, WireError> {
+    reader.nat()
+}
+
+pub(crate) fn read_count(reader: &mut Reader<'_>) -> Result<usize, WireError> {
+    reader.count()
+}
+
+/// Owned string decoders for replies whose backing frame is released on return.
+pub(crate) fn read_string(reader: &mut Reader<'_>) -> Result<String, WireError> {
+    Ok(reader.str()?.to_owned())
+}
+
+pub(crate) fn read_optional_string(reader: &mut Reader<'_>) -> Result<Option<String>, WireError> {
+    reader.maybe()?.then(|| read_string(reader)).transpose()
 }
 
 #[cfg(test)]

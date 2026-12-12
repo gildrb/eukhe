@@ -6,8 +6,8 @@
 //! of times; a target gone, or changed once the rebases ran out, is
 //! refused.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::Writer;
+use crate::Entry;
 
 /// What the re-check of the target met.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,27 +35,19 @@ pub enum Step {
 /// `seen`.
 #[must_use]
 pub fn step(rebases: u32, seen: Seen) -> Step {
-    expect_core(Entry::DocPublish, step_call(rebases, seen))
-}
-
-fn step_call(rebases: u32, seen: Seen) -> Result<Step, Error> {
     let tag = match seen {
         Seen::Same => 0,
         Seen::Gone => 1,
         Seen::Moved => 2,
     };
-    let mut request = Writer::new();
-    request.u32(rebases).tag(tag);
-    let reply = call(Entry::DocPublish, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let step = match reader.tag_of(3, "a publish step")? {
-        0 => Step::Place,
-        1 => Step::Rebase,
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Step::Refuse,
-    };
-    reader.end()?;
-    Ok(step)
+    Entry::DocPublish.evaluate(Writer::new().u32(rebases).tag(tag), |reader| {
+        Ok(match reader.tag_of(3, "a publish step")? {
+            0 => Step::Place,
+            1 => Step::Rebase,
+            // `tag_of` answers a tag below 3: this is 2.
+            _ => Step::Refuse,
+        })
+    })
 }
 
 #[cfg(test)]

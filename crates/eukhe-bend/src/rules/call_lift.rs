@@ -10,7 +10,7 @@
 //! arguments a step added, and the receipts of what changed.
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::Entry;
 
 /// A stored call as the lift reads it: its stamp's family and rev, and
 /// its argument names in order.
@@ -64,10 +64,6 @@ pub enum Receipt {
 /// wire's longest string, so the request always fits.
 #[must_use]
 pub fn lift(calls: &[StoredCall<'_>]) -> Vec<Lift> {
-    expect_core(Entry::CallLift, lift_calls(calls))
-}
-
-fn lift_calls(calls: &[StoredCall<'_>]) -> Result<Vec<Lift>, Error> {
     let mut request = Writer::new();
     request.count(calls.len());
     for stored in calls {
@@ -79,22 +75,20 @@ fn lift_calls(calls: &[StoredCall<'_>]) -> Result<Vec<Lift>, Error> {
             request.str(key);
         }
     }
-    let reply = call(Entry::CallLift, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let n = reply.count()?;
-    if n != calls.len() {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "one lift per call",
+    Entry::CallLift.evaluate(&mut request, |reply| {
+        let n = reply.count()?;
+        if n != calls.len() {
+            return Err(WireError::Malformed {
+                at: 0,
+                expected: "one lift per call",
+            });
         }
-        .into());
-    }
-    let mut lifts = Vec::with_capacity(n);
-    for _ in 0..n {
-        lifts.push(get_lift(&mut reply)?);
-    }
-    reply.end()?;
-    Ok(lifts)
+        let mut lifts = Vec::with_capacity(n);
+        for _ in 0..n {
+            lifts.push(get_lift(reply)?);
+        }
+        Ok(lifts)
+    })
 }
 
 fn get_lift(reply: &mut Reader<'_>) -> Result<Lift, WireError> {

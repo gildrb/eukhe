@@ -6,8 +6,8 @@
 //! [`admit`] encodes them, calls [`Entry::Frames`] and decodes the
 //! verdict.
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::Writer;
+use crate::Entry;
 
 /// Whether a frame's id was seen before on the stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,10 +49,6 @@ pub enum Verdict {
 /// The verdict on a host-request frame under the limit `max` (bytes).
 #[must_use]
 pub fn admit(max: usize, id: Id, length: Length, typed: Typed) -> Verdict {
-    expect_core(Entry::Frames, admit_call(max, id, length, typed))
-}
-
-fn admit_call(max: usize, id: Id, length: Length, typed: Typed) -> Result<Verdict, Error> {
     let mut request = Writer::new();
     request
         .count(max)
@@ -66,18 +62,16 @@ fn admit_call(max: usize, id: Id, length: Length, typed: Typed) -> Result<Verdic
         Typed::Served => request.tag(1).bool(true),
         Typed::NotServed => request.tag(1).bool(false),
     };
-    let reply = call(Entry::Frames, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = match reader.tag_of(5, "a frame's verdict")? {
-        0 => Verdict::Serve,
-        1 => Verdict::Duplicate,
-        2 => Verdict::Oversize,
-        3 => Verdict::Kindless,
-        // `tag_of` answers a tag below 5: this is 4.
-        _ => Verdict::NotServed,
-    };
-    reader.end()?;
-    Ok(verdict)
+    Entry::Frames.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(5, "a frame's verdict")? {
+            0 => Verdict::Serve,
+            1 => Verdict::Duplicate,
+            2 => Verdict::Oversize,
+            3 => Verdict::Kindless,
+            // `tag_of` answers a tag below 5: this is 4.
+            _ => Verdict::NotServed,
+        })
+    })
 }
 
 #[cfg(test)]

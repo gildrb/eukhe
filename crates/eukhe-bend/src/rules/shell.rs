@@ -6,8 +6,8 @@
 
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 
-use crate::wire::{Reader, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{Reader, WireError, Writer};
+use crate::Entry;
 
 /// One part of a step as its verdict reads it (`bend/tools.bend` `Piece`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,10 +37,6 @@ pub enum Verdict {
 /// `Tl.verdict`).
 #[must_use]
 pub fn verdict(parts: &[StepPart]) -> (ShellEffects, Verdict) {
-    expect_core(Entry::Shell, verdict_call(parts))
-}
-
-fn verdict_call(parts: &[StepPart]) -> Result<(ShellEffects, Verdict), Error> {
     let mut request = Writer::new();
     request.tag(3);
     // bend/wire_flat.bend: each part is its two flags and its codes, each
@@ -55,25 +51,25 @@ fn verdict_call(parts: &[StepPart]) -> Result<(ShellEffects, Verdict), Error> {
         }
         request.nat(0);
     }
-    let reply = call(Entry::Shell, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let mut effects = ShellEffects::NONE;
-    for _ in 0..reader.count()? {
-        effects.insert(effect(&mut reader)?);
-    }
-    let verdict = match reader.tag_of(2, "a step's verdict")? {
-        0 => Verdict::Runs,
-        // `tag_of` answers a tag below 2: this is 1.
-        _ => Verdict::Refused,
-    };
-    reader.end()?;
-    Ok((effects, verdict))
+    Entry::Shell.evaluate(&mut request, |reader| {
+        let effects = read_effects(reader)?;
+        let verdict = match reader.tag_of(2, "a step's verdict")? {
+            0 => Verdict::Runs,
+            // `tag_of` answers a tag below 2: this is 1.
+            _ => Verdict::Refused,
+        };
+        Ok((effects, verdict))
+    })
 }
 
-/// The effect of a code of the reply.
-fn effect(reader: &mut Reader<'_>) -> Result<ShellEffect, Error> {
-    let code = reader.tag_of(7, "an effect code")?;
-    Ok(ShellEffect::ALL[code as usize])
+/// The effects of the codes in a step verdict or tool roster.
+pub(super) fn read_effects(reader: &mut Reader<'_>) -> Result<ShellEffects, WireError> {
+    let mut effects = ShellEffects::NONE;
+    for _ in 0..reader.count()? {
+        let code = reader.tag_of(7, "an effect code")?;
+        effects.insert(ShellEffect::ALL[code as usize]);
+    }
+    Ok(effects)
 }
 
 #[cfg(test)]
