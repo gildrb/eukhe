@@ -32,8 +32,6 @@
     clippy::struct_excessive_bools,
     clippy::struct_field_names
 )]
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -77,9 +75,9 @@ mod buffered_lines;
 
 /// A raw private-frame client for one session worker's own socket (the
 /// worker serves direct connections even while no supervisor exists).
-struct WorkerClient {
-    stream: UnixStream,
-}
+#[path = "../support/worker_frames.rs"]
+mod worker_frames;
+type WorkerClient = worker_frames::WorkerClient<10>;
 
 impl WorkerClient {
     fn connect(socket: &Path) -> (Self, Value) {
@@ -93,31 +91,6 @@ impl WorkerClient {
         assert_eq!(header["outboundType"], "daemon_hello", "worker hello");
         let hello: Value = serde_json::from_slice(&payload).expect("hello payload");
         (client, hello)
-    }
-
-    fn send_frame(&mut self, header: &Value, payload: &Value) {
-        let frame = eukhe_daemon::framing::encode_private_frame(
-            header,
-            &serde_json::to_vec(payload).expect("payload"),
-            eukhe_daemon::framing::DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .expect("encode frame");
-        self.stream.write_all(&frame).expect("write frame");
-        self.stream.flush().expect("flush");
-    }
-
-    fn read_frame(&mut self) -> (Value, Vec<u8>) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut prefix = [0u8; 8];
-        read_exact_timeout(&mut self.stream, &mut prefix, deadline);
-        let header_len = u32::from_be_bytes(prefix[0..4].try_into().unwrap()) as usize;
-        let payload_len = u32::from_be_bytes(prefix[4..8].try_into().unwrap()) as usize;
-        let mut header = vec![0u8; header_len];
-        read_exact_timeout(&mut self.stream, &mut header, deadline);
-        let mut payload = vec![0u8; payload_len];
-        read_exact_timeout(&mut self.stream, &mut payload, deadline);
-        let header: Value = serde_json::from_slice(&header).expect("frame header");
-        (header, payload)
     }
 
     /// One request/response round trip with a fresh request id.
@@ -144,21 +117,6 @@ impl WorkerClient {
                 value["id"] = json!(request_id);
                 return value;
             }
-        }
-    }
-}
-
-fn read_exact_timeout(stream: &mut UnixStream, buffer: &mut [u8], deadline: Instant) {
-    let mut read = 0usize;
-    while read < buffer.len() {
-        assert!(Instant::now() < deadline, "worker frame read timed out");
-        match stream.read(&mut buffer[read..]) {
-            Ok(0) => panic!("worker closed the connection mid-frame"),
-            Ok(n) => read += n,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::WouldBlock
-                    || error.kind() == std::io::ErrorKind::TimedOut => {}
-            Err(error) => panic!("worker read: {error}"),
         }
     }
 }
