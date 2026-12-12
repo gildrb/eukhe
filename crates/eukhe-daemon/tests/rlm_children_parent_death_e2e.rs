@@ -104,7 +104,7 @@ fn spawn_supervisor_with(socket: &Path, agent_dir: &Path, env: &[(&str, String)]
 
 #[path = "support/command_client.rs"]
 mod command_client;
-use command_client::Client;
+type Client = command_client::Client<120, 240>;
 
 /// Poll until a condition over the supervisor client yields a value.
 fn wait_until<T>(

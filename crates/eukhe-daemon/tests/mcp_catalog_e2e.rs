@@ -61,7 +61,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
 
 #[path = "support/command_client.rs"]
 mod command_client;
-use command_client::Client;
+type Client = command_client::Client<120, 240>;
 
 impl Client {
     /// Graceful supervisor stop: the supervisor routes `shutdown` to its

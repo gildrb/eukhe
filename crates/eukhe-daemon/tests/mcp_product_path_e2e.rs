@@ -69,7 +69,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
 
 #[path = "support/command_client.rs"]
 mod command_client;
-use command_client::Client;
+type Client = command_client::Client<120, 240>;
 
 /// The kernel cell: list the fixture server's tools, call `echo`, record the
 /// round trip on disk for the test (and print it so the tool result carries

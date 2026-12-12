@@ -65,7 +65,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
 
 #[path = "support/command_client.rs"]
 mod command_client;
-use command_client::Client;
+type Client = command_client::Client<120, 240>;
 
 /// The parent's tracked-children wire surface (`get_rlm_children`).
 fn rlm_children_rows(client: &mut Client, id: &str, parent: &str) -> Vec<Value> {

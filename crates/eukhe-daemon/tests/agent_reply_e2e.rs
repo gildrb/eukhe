@@ -45,7 +45,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
 
 #[path = "support/command_client.rs"]
 mod command_client;
-use command_client::Client;
+type Client = command_client::Client<120, 240>;
 
 /// Send one command and answer its successful response data.
 fn request(client: &mut Client, id: &str, command: &Value) -> Value {

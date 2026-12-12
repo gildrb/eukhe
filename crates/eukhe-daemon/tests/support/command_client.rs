@@ -7,17 +7,17 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-pub(super) struct Client {
+pub(super) struct Client<const LINE_SECS: u64, const RESPONSE_SECS: u64> {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
 }
 
-impl Client {
+impl<const LINE_SECS: u64, const RESPONSE_SECS: u64> Client<LINE_SECS, RESPONSE_SECS> {
     pub(super) fn connect(socket: &Path) -> (Self, Value) {
         let stream =
             eukhe_types::platform::transport::connect_std(socket).expect("connect supervisor");
         let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
+        let mut client = Self {
             reader: BufReader::new(stream),
             writer: write_stream,
         };
@@ -43,7 +43,7 @@ impl Client {
 
     pub(super) fn read_line(&mut self) -> Value {
         let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
+        let deadline = Instant::now() + Duration::from_secs(LINE_SECS);
         self.reader
             .get_mut()
             .set_read_timeout(Some(Duration::from_millis(100)))
@@ -64,7 +64,7 @@ impl Client {
     }
 
     pub(super) fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(4);
+        let deadline = Instant::now() + Duration::from_secs(RESPONSE_SECS);
         loop {
             assert!(Instant::now() < deadline, "no response for id {id}");
             let line = self.read_line();
