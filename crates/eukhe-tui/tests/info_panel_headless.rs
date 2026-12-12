@@ -38,7 +38,9 @@ use std::os::unix::net::UnixListener;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod empty_session;
 mod headless;
-use empty_session::{attach_data, write_json};
+use empty_session::attach_data;
+mod supervisor_wire;
+use supervisor_wire::write_json;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
 use headless::options;
@@ -64,13 +66,7 @@ impl MockSupervisor {
         let mut writer = write_stream;
         let mut reader = BufReader::new(stream);
 
-        let hello = json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": [],
-            "clientId": "mock",
-        });
-        write_json(&mut writer, &hello);
+        write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
         let mut line = String::new();
         loop {

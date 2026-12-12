@@ -6,9 +6,11 @@
 //   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use supervisor_wire::write_json;
 
 mod headless;
 
@@ -17,13 +19,6 @@ use eukhe_tui::interactive::{
 };
 use serde_json::{json, Value};
 
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
-}
-
 /// The mock supervisor: the hello, `attach`, the scripted answer to
 /// `refresh_models`, and an empty success for everything else. Returns the
 /// `refresh_models` commands it received.
@@ -31,15 +26,7 @@ fn serve(listener: &UnixListener, refresh: &Result<Value, &str>) -> Vec<Value> {
     let (stream, _) = listener.accept().expect("accept");
     let mut writer = stream.try_clone().expect("clone mock socket");
     let mut reader = BufReader::new(stream);
-    write_json(
-        &mut writer,
-        &json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": [],
-            "clientId": "mock",
-        }),
-    );
+    write_json(&mut writer, &supervisor_wire::hello(json!([])));
     let mut received = Vec::new();
     let mut line = String::new();
     loop {

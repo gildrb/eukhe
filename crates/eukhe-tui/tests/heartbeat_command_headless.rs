@@ -8,9 +8,11 @@
 //   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use supervisor_wire::write_json;
 
 mod headless;
 
@@ -20,13 +22,6 @@ use eukhe_tui::interactive::{
 use serde_json::{json, Value};
 
 const NEXT_RUN: &str = "2026-11-09T12:01:00.000Z";
-
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
-}
 
 /// The daemon's heartbeat job for a `heartbeat_set` (the worker's
 /// `create_heartbeat`: the default delivery is steer).
@@ -56,15 +51,7 @@ fn serve(listener: &UnixListener) -> Vec<Value> {
     let (stream, _) = listener.accept().expect("accept");
     let mut writer = stream.try_clone().expect("clone mock socket");
     let mut reader = BufReader::new(stream);
-    write_json(
-        &mut writer,
-        &json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": [],
-            "clientId": "mock",
-        }),
-    );
+    write_json(&mut writer, &supervisor_wire::hello(json!([])));
     let mut commands = Vec::new();
     let mut heartbeat = Value::Null;
     let mut line = String::new();

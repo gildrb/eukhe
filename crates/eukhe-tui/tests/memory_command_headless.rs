@@ -10,9 +10,11 @@
 //   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod headless;
@@ -32,13 +34,6 @@ const LIVE_GAUGE: &str = "mem 91K/128K";
 const OCT_1: &str = "2026-10-01T09:00:00.000+02:00";
 const OCT_2: &str = "2026-10-02T10:00:00.000+02:00";
 const OCT_3: &str = "2026-10-03T08:00:00.000+02:00";
-
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
-}
 
 fn status() -> Value {
     json!({
@@ -118,12 +113,7 @@ fn serve(listener: &UnixListener) {
     let mut reader = BufReader::new(stream);
     write_json(
         &mut writer,
-        &json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": ["memory", "memory_tree"],
-            "clientId": "mock",
-        }),
+        &supervisor_wire::hello(json!(["memory", "memory_tree"])),
     );
     let mut line = String::new();
     loop {

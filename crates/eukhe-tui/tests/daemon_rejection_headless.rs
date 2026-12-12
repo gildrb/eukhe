@@ -34,10 +34,12 @@
 //   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
-use std::io::{BufRead, BufReader, Write};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eukhe_tui::interactive::{
@@ -147,13 +149,7 @@ impl SharedAnswers {
         let mut writer = stream.try_clone().expect("clone mock socket");
         let mut reader = BufReader::new(stream);
 
-        let hello = json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": [],
-            "clientId": "mock",
-        });
-        write_json(&mut writer, &hello);
+        write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
         let mut line = String::new();
         loop {
@@ -342,13 +338,6 @@ fn write_session_event(writer: &mut UnixStream, event: &Value) {
             "event": event,
         }),
     );
-}
-
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
 }
 
 /// The slim attach result with an empty transcript.

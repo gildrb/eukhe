@@ -10,9 +10,11 @@
 //   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
-use std::io::{BufRead, BufReader, Write};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod headless;
@@ -21,13 +23,6 @@ use eukhe_tui::interactive::{
     run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
 use serde_json::{json, Value};
-
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
-}
 
 fn worker_row(state: &str) -> Value {
     json!({ "activeSessionId": "w1", "sessionId": "w-sess", "name": "worker", "state": state })
@@ -171,15 +166,7 @@ fn serve(listener: &UnixListener) -> Vec<String> {
     let (stream, _) = listener.accept().expect("accept");
     let mut writer = stream.try_clone().expect("clone mock socket");
     let mut reader = BufReader::new(stream);
-    write_json(
-        &mut writer,
-        &json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": [],
-            "clientId": "mock",
-        }),
-    );
+    write_json(&mut writer, &supervisor_wire::hello(json!([])));
     let mut asked = Vec::new();
     let mut line = String::new();
     loop {

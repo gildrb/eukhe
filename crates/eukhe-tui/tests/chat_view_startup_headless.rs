@@ -12,9 +12,11 @@
 //   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod headless;
@@ -33,13 +35,6 @@ const VIEW_TEXT: &str = "<chat>\n0+2|user: hi | bot: hello\n2+1|plan the release
 
 const SUMMARY: &str = "Chat view: 2 lines, 3 messages, 0.1 KB";
 
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
-}
-
 /// Serve one connection: the hello (with the `chat_view` lane), the
 /// attach snapshot of a settled exchange, the delayed `get_chat_view`,
 /// and an empty success for everything else.
@@ -47,15 +42,7 @@ fn serve(listener: &UnixListener) {
     let (stream, _) = listener.accept().expect("accept");
     let mut writer = stream.try_clone().expect("clone mock socket");
     let mut reader = BufReader::new(stream);
-    write_json(
-        &mut writer,
-        &json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": ["chat_view"],
-            "clientId": "mock",
-        }),
-    );
+    write_json(&mut writer, &supervisor_wire::hello(json!(["chat_view"])));
     let mut line = String::new();
     loop {
         line.clear();

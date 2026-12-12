@@ -39,8 +39,10 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixListener;
+use supervisor_wire::write_json;
 
 mod headless;
 
@@ -141,13 +143,7 @@ impl MockSupervisor {
         let mut writer = write_stream;
         let mut reader = BufReader::new(stream);
 
-        let hello = json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": [],
-            "clientId": "mock",
-        });
-        write_json(&mut writer, &hello);
+        write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
         let mut line = String::new();
         loop {
@@ -339,13 +335,6 @@ impl MockSupervisor {
             },
         })
     }
-}
-
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
 }
 
 /// Run the headless plan against a fresh mock supervisor and return the

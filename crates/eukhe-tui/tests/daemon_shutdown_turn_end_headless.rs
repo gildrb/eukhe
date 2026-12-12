@@ -41,11 +41,13 @@
 //   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
-use std::io::{BufRead, BufReader, Write};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eukhe_tui::interactive::{
@@ -286,12 +288,7 @@ fn accept(listener: &UnixListener, what: &str) -> UnixStream {
 /// reports (the first generation reports none — the banner reads only the
 /// successor's).
 fn daemon_hello(app_version: Option<&str>) -> Value {
-    let mut hello = json!({
-        "type": "daemon_hello",
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "serverCapabilities": [],
-        "clientId": "mock",
-    });
+    let mut hello = supervisor_wire::hello(json!([]));
     if let Some(app_version) = app_version {
         hello["appVersion"] = json!(app_version);
     }
@@ -336,13 +333,6 @@ fn write_session_event(writer: &mut UnixStream, event: &Value) {
             "event": event,
         }),
     );
-}
-
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
 }
 
 /// The slim attach result with an empty transcript.

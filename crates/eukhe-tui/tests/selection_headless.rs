@@ -4,10 +4,12 @@
 //! keeps its text while a turn streams rows and thinking below it.
 #![cfg(unix)]
 
-use std::io::{BufRead, BufReader, Write};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use supervisor_wire::write_json;
 
 use base64::Engine as _;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -54,15 +56,7 @@ impl MockSupervisor {
             .expect("blocking mock connection");
         let mut writer = stream.try_clone().expect("clone mock socket");
         let mut reader = BufReader::new(stream);
-        write_json(
-            &mut writer,
-            &json!({
-                "type": "daemon_hello",
-                "protocol": { "name": "eukhe.daemon", "version": 7 },
-                "serverCapabilities": [],
-                "clientId": "mock",
-            }),
-        );
+        write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
         let mut line = String::new();
         loop {
@@ -114,13 +108,6 @@ fn response(id: &str, command: &str, data: &Value) -> Value {
         "success": true,
         "data": data,
     })
-}
-
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
 }
 
 const ANSWER: &str = "The answer is forty two.\n\nIt holds for every case we tried.";

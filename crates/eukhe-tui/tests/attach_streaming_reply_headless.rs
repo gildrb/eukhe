@@ -3,8 +3,10 @@
 //! its cursor continue that reply in place, so the transcript shows the reply once.
 #![cfg(unix)]
 
-use std::io::{BufRead, BufReader, Write};
+mod supervisor_wire;
+use std::io::{BufRead, BufReader};
 use std::os::unix::net::{UnixListener, UnixStream};
+use supervisor_wire::write_json;
 
 mod headless;
 
@@ -27,15 +29,7 @@ fn serve(listener: &UnixListener) {
     let mut writer = stream.try_clone().expect("clone mock socket");
     let mut reader = BufReader::new(stream);
 
-    write_json(
-        &mut writer,
-        &json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": [],
-            "clientId": "mock",
-        }),
-    );
+    write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
     let mut line = String::new();
     loop {
@@ -127,13 +121,6 @@ fn stream_rest(writer: &mut UnixStream) {
     for frame in &frames {
         write_json(writer, frame);
     }
-}
-
-fn write_json(writer: &mut UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
 }
 
 /// The attach result mid-reply: the run is open, and the daemon appended the in-flight
