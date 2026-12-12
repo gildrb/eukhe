@@ -16,342 +16,226 @@ def ps.bump(b: Bool, x: Nat) -> Nat:
 
 # the count of a notice after one more entry: one more when the notice
 # reports the entry
-def ps.count_step(c: Sr.Count, pa: Bool, x: Sr.Class, n: Sr.Note) -> {Sr.Note.count(Sr.Count.part(pa, Sr.Count.add(c, x)), n) == ps.bump(Sr.Note.cls(n, x, pa), Sr.Note.count(c, n)) : Nat}:
+def ps.add(c: Sr.Count, x: Sr.Class, n: Sr.Note) -> {Sr.Note.count(Sr.Count.add(c, x), n) == ps.bump(Sr.Note.cls(n, x, False{}), Sr.Note.count(c, n)) : Nat}:
   match c:
     case Sr.Count{a, b, d, e, f, g, h, i, j, q}:
-      match pa:
-        case True{}:
+      match x:
+        case Sr.NoMatch{}:
+          match n:
+            case Sr.NSkip{w}:
+              match w:
+                case Sr.Binary{}:
+                  {==}
+                case Sr.Unreadable{}:
+                  {==}
+                case Sr.Excluded{}:
+                  {==}
+                case Sr.Link{}:
+                  {==}
+                case Sr.Broken{}:
+                  {==}
+            case Sr.NPartial{}:
+              {==}
+            case Sr.NUnsearched{}:
+              {==}
+        case Sr.Shown{}:
+          match n:
+            case Sr.NSkip{w}:
+              match w:
+                case Sr.Binary{}:
+                  {==}
+                case Sr.Unreadable{}:
+                  {==}
+                case Sr.Excluded{}:
+                  {==}
+                case Sr.Link{}:
+                  {==}
+                case Sr.Broken{}:
+                  {==}
+            case Sr.NPartial{}:
+              {==}
+            case Sr.NUnsearched{}:
+              {==}
+        case Sr.PagedOut{}:
+          match n:
+            case Sr.NSkip{w}:
+              match w:
+                case Sr.Binary{}:
+                  {==}
+                case Sr.Unreadable{}:
+                  {==}
+                case Sr.Excluded{}:
+                  {==}
+                case Sr.Link{}:
+                  {==}
+                case Sr.Broken{}:
+                  {==}
+            case Sr.NPartial{}:
+              {==}
+            case Sr.NUnsearched{}:
+              {==}
+        case Sr.Unsearched{}:
+          match n:
+            case Sr.NSkip{w}:
+              match w:
+                case Sr.Binary{}:
+                  {==}
+                case Sr.Unreadable{}:
+                  {==}
+                case Sr.Excluded{}:
+                  {==}
+                case Sr.Link{}:
+                  {==}
+                case Sr.Broken{}:
+                  {==}
+            case Sr.NPartial{}:
+              {==}
+            case Sr.NUnsearched{}:
+              {==}
+        case Sr.Skipped{v}:
+          match v:
+            case Sr.Binary{}:
+              match n:
+                case Sr.NSkip{w}:
+                  match w:
+                    case Sr.Binary{}:
+                      {==}
+                    case Sr.Unreadable{}:
+                      {==}
+                    case Sr.Excluded{}:
+                      {==}
+                    case Sr.Link{}:
+                      {==}
+                    case Sr.Broken{}:
+                      {==}
+                case Sr.NPartial{}:
+                  {==}
+                case Sr.NUnsearched{}:
+                  {==}
+            case Sr.Unreadable{}:
+              match n:
+                case Sr.NSkip{w}:
+                  match w:
+                    case Sr.Binary{}:
+                      {==}
+                    case Sr.Unreadable{}:
+                      {==}
+                    case Sr.Excluded{}:
+                      {==}
+                    case Sr.Link{}:
+                      {==}
+                    case Sr.Broken{}:
+                      {==}
+                case Sr.NPartial{}:
+                  {==}
+                case Sr.NUnsearched{}:
+                  {==}
+            case Sr.Excluded{}:
+              match n:
+                case Sr.NSkip{w}:
+                  match w:
+                    case Sr.Binary{}:
+                      {==}
+                    case Sr.Unreadable{}:
+                      {==}
+                    case Sr.Excluded{}:
+                      {==}
+                    case Sr.Link{}:
+                      {==}
+                    case Sr.Broken{}:
+                      {==}
+                case Sr.NPartial{}:
+                  {==}
+                case Sr.NUnsearched{}:
+                  {==}
+            case Sr.Link{}:
+              match n:
+                case Sr.NSkip{w}:
+                  match w:
+                    case Sr.Binary{}:
+                      {==}
+                    case Sr.Unreadable{}:
+                      {==}
+                    case Sr.Excluded{}:
+                      {==}
+                    case Sr.Link{}:
+                      {==}
+                    case Sr.Broken{}:
+                      {==}
+                case Sr.NPartial{}:
+                  {==}
+                case Sr.NUnsearched{}:
+                  {==}
+            case Sr.Broken{}:
+              match n:
+                case Sr.NSkip{w}:
+                  match w:
+                    case Sr.Binary{}:
+                      {==}
+                    case Sr.Unreadable{}:
+                      {==}
+                    case Sr.Excluded{}:
+                      {==}
+                    case Sr.Link{}:
+                      {==}
+                    case Sr.Broken{}:
+                      {==}
+                case Sr.NPartial{}:
+                  {==}
+                case Sr.NUnsearched{}:
+                  {==}
+
+def ps.skip(w: Sr.Reason, x: Sr.Class, count: Nat, before: Nat, h: {count == ps.bump(Sr.Note.cls(Sr.NSkip{w}, x, False{}), before) : Nat}) -> {count == ps.bump(Sr.Note.cls(Sr.NSkip{w}, x, True{}), before) : Nat}:
+  match x:
+    case Sr.NoMatch{}:
+      h
+    case Sr.Shown{}:
+      h
+    case Sr.PagedOut{}:
+      h
+    case Sr.Unsearched{}:
+      h
+    case Sr.Skipped{v}:
+      h
+
+# Partial status changes one counter independently of the entry class.
+def ps.partial(c: Sr.Count, n: Sr.Note, x: Sr.Class, before: Nat, h: {Sr.Note.count(c, n) == ps.bump(Sr.Note.cls(n, x, False{}), before) : Nat}) -> {Sr.Note.count(Sr.Count.part(True{}, c), n) == ps.bump(Sr.Note.cls(n, x, True{}), before) : Nat}:
+  match c:
+    case Sr.Count{a, b, d, e, f, g, i, j, k, q}:
+      match n:
+        case Sr.NPartial{}:
+          Equal.cong(Nat, Nat, y => 1n+y, q, before, h)
+        case Sr.NUnsearched{}:
           match x:
             case Sr.NoMatch{}:
-              match n:
-                case Sr.NSkip{w}:
-                  match w:
-                    case Sr.Binary{}:
-                      {==}
-                    case Sr.Unreadable{}:
-                      {==}
-                    case Sr.Excluded{}:
-                      {==}
-                    case Sr.Link{}:
-                      {==}
-                    case Sr.Broken{}:
-                      {==}
-                case Sr.NPartial{}:
-                  {==}
-                case Sr.NUnsearched{}:
-                  {==}
+              h
             case Sr.Shown{}:
-              match n:
-                case Sr.NSkip{w}:
-                  match w:
-                    case Sr.Binary{}:
-                      {==}
-                    case Sr.Unreadable{}:
-                      {==}
-                    case Sr.Excluded{}:
-                      {==}
-                    case Sr.Link{}:
-                      {==}
-                    case Sr.Broken{}:
-                      {==}
-                case Sr.NPartial{}:
-                  {==}
-                case Sr.NUnsearched{}:
-                  {==}
+              h
             case Sr.PagedOut{}:
-              match n:
-                case Sr.NSkip{w}:
-                  match w:
-                    case Sr.Binary{}:
-                      {==}
-                    case Sr.Unreadable{}:
-                      {==}
-                    case Sr.Excluded{}:
-                      {==}
-                    case Sr.Link{}:
-                      {==}
-                    case Sr.Broken{}:
-                      {==}
-                case Sr.NPartial{}:
-                  {==}
-                case Sr.NUnsearched{}:
-                  {==}
+              h
             case Sr.Unsearched{}:
-              match n:
-                case Sr.NSkip{w}:
-                  match w:
-                    case Sr.Binary{}:
-                      {==}
-                    case Sr.Unreadable{}:
-                      {==}
-                    case Sr.Excluded{}:
-                      {==}
-                    case Sr.Link{}:
-                      {==}
-                    case Sr.Broken{}:
-                      {==}
-                case Sr.NPartial{}:
-                  {==}
-                case Sr.NUnsearched{}:
-                  {==}
+              h
             case Sr.Skipped{v}:
-              match v:
-                case Sr.Binary{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
-                case Sr.Unreadable{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
-                case Sr.Excluded{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
-                case Sr.Link{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
-                case Sr.Broken{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
-        case False{}:
-          match x:
-            case Sr.NoMatch{}:
-              match n:
-                case Sr.NSkip{w}:
-                  match w:
-                    case Sr.Binary{}:
-                      {==}
-                    case Sr.Unreadable{}:
-                      {==}
-                    case Sr.Excluded{}:
-                      {==}
-                    case Sr.Link{}:
-                      {==}
-                    case Sr.Broken{}:
-                      {==}
-                case Sr.NPartial{}:
-                  {==}
-                case Sr.NUnsearched{}:
-                  {==}
-            case Sr.Shown{}:
-              match n:
-                case Sr.NSkip{w}:
-                  match w:
-                    case Sr.Binary{}:
-                      {==}
-                    case Sr.Unreadable{}:
-                      {==}
-                    case Sr.Excluded{}:
-                      {==}
-                    case Sr.Link{}:
-                      {==}
-                    case Sr.Broken{}:
-                      {==}
-                case Sr.NPartial{}:
-                  {==}
-                case Sr.NUnsearched{}:
-                  {==}
-            case Sr.PagedOut{}:
-              match n:
-                case Sr.NSkip{w}:
-                  match w:
-                    case Sr.Binary{}:
-                      {==}
-                    case Sr.Unreadable{}:
-                      {==}
-                    case Sr.Excluded{}:
-                      {==}
-                    case Sr.Link{}:
-                      {==}
-                    case Sr.Broken{}:
-                      {==}
-                case Sr.NPartial{}:
-                  {==}
-                case Sr.NUnsearched{}:
-                  {==}
-            case Sr.Unsearched{}:
-              match n:
-                case Sr.NSkip{w}:
-                  match w:
-                    case Sr.Binary{}:
-                      {==}
-                    case Sr.Unreadable{}:
-                      {==}
-                    case Sr.Excluded{}:
-                      {==}
-                    case Sr.Link{}:
-                      {==}
-                    case Sr.Broken{}:
-                      {==}
-                case Sr.NPartial{}:
-                  {==}
-                case Sr.NUnsearched{}:
-                  {==}
-            case Sr.Skipped{v}:
-              match v:
-                case Sr.Binary{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
-                case Sr.Unreadable{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
-                case Sr.Excluded{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
-                case Sr.Link{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
-                case Sr.Broken{}:
-                  match n:
-                    case Sr.NSkip{w}:
-                      match w:
-                        case Sr.Binary{}:
-                          {==}
-                        case Sr.Unreadable{}:
-                          {==}
-                        case Sr.Excluded{}:
-                          {==}
-                        case Sr.Link{}:
-                          {==}
-                        case Sr.Broken{}:
-                          {==}
-                    case Sr.NPartial{}:
-                      {==}
-                    case Sr.NUnsearched{}:
-                      {==}
+              h
+        case Sr.NSkip{w}:
+          match w:
+            case Sr.Binary{}:
+              ps.skip(Sr.Binary{}, x, f, before, h)
+            case Sr.Unreadable{}:
+              ps.skip(Sr.Unreadable{}, x, g, before, h)
+            case Sr.Excluded{}:
+              ps.skip(Sr.Excluded{}, x, i, before, h)
+            case Sr.Link{}:
+              ps.skip(Sr.Link{}, x, j, before, h)
+            case Sr.Broken{}:
+              ps.skip(Sr.Broken{}, x, k, before, h)
+
+def ps.count_step(+c: Sr.Count, pa: Bool, +x: Sr.Class, +n: Sr.Note) -> {Sr.Note.count(Sr.Count.part(pa, Sr.Count.add(c, x)), n) == ps.bump(Sr.Note.cls(n, x, pa), Sr.Note.count(c, n)) : Nat}:
+  match pa:
+    case False{}:
+      ps.add(c, x, n)
+    case True{}:
+      ps.partial(Sr.Count.add(c, x), n, x, Sr.Note.count(c, n), ps.add(c, x, n))
 
 def ps.count_zero(n: Sr.Note) -> {Sr.Note.count(Sr.Count.zero(), n) == 0n : Nat}:
   match n:
