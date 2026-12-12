@@ -14,7 +14,7 @@
 
 use crate::rules::budget::{get_acct, put_acct, put_amt, put_ask, Acct, Amt, Ask, Dim};
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// The kind of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,19 +239,6 @@ fn get_places(r: &mut Reader<'_>) -> Result<Vec<usize>, WireError> {
     Ok(places)
 }
 
-fn ask<T>(
-    write: impl FnOnce(&mut Writer),
-    read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
-) -> Result<T, Error> {
-    let mut request = Writer::new();
-    write(&mut request);
-    let reply = call(Entry::Limits, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let value = read(&mut reader)?;
-    reader.end()?;
-    Ok(value)
-}
-
 /// The limits of a run of `kind` paid by `auth`: per dimension `set` (the
 /// principal's limits for this run), else the last of `presets` (in the
 /// order typed) that gives it, else with `toggle` on `own` (the
@@ -269,7 +256,7 @@ pub fn fill(
     presets: &[Lims],
     own: &Lims,
 ) -> Result<Filled, Error> {
-    ask(
+    Entry::Limits.try_decide(
         |w| {
             w.tag(0).bool(toggle == Toggle::On);
             put_kind(w, kind);
@@ -304,7 +291,7 @@ pub fn fill(
 ///
 /// A failure of the compiled core.
 pub fn profile(kind: Kind, auth: Auth) -> Result<Lims, Error> {
-    ask(
+    Entry::Limits.try_decide(
         |w| {
             w.tag(1);
             put_kind(w, kind);
@@ -320,7 +307,7 @@ pub fn profile(kind: Kind, auth: Auth) -> Result<Lims, Error> {
 ///
 /// A failure of the compiled core.
 pub fn preset(scale: Scale, kind: Kind, auth: Auth) -> Result<Lims, Error> {
-    ask(
+    Entry::Limits.try_decide(
         |w| {
             w.tag(2).tag(match scale {
                 Scale::Quick => 0,
@@ -340,7 +327,7 @@ pub fn preset(scale: Scale, kind: Kind, auth: Auth) -> Result<Lims, Error> {
 ///
 /// A number past the wire, or a failure of the compiled core.
 pub fn plan_wraps(used_permille: &[u64], reserve_permille: u64) -> Result<Option<usize>, Error> {
-    ask(
+    Entry::Limits.try_decide(
         |w| {
             w.tag(3).count(used_permille.len());
             for used in used_permille {
@@ -370,7 +357,7 @@ pub fn plan_notice(
     reserve_permille: u64,
     told: &[String],
 ) -> Result<Told, Error> {
-    ask(
+    Entry::Limits.try_decide(
         |w| {
             w.tag(4).count(windows.len());
             for window in windows {
@@ -398,7 +385,7 @@ pub fn plan_notice(
 ///
 /// A number past the wire, or a failure of the compiled core.
 pub fn floor(lims: &Lims, first: Ask, keep: Ask) -> Result<Option<Dim>, Error> {
-    ask(
+    Entry::Limits.try_decide(
         |w| {
             w.tag(5);
             put_lims(w, lims);
@@ -430,7 +417,7 @@ pub fn floor(lims: &Lims, first: Ask, keep: Ask) -> Result<Option<Dim>, Error> {
 ///
 /// A number past the wire, or a failure of the compiled core.
 pub fn renew(lims: &Lims, mark: Amt, now: u64, acct: &Acct) -> Result<Acct, Error> {
-    ask(
+    Entry::Limits.try_decide(
         |w| {
             w.tag(6);
             put_lims(w, lims);
@@ -448,7 +435,7 @@ pub fn renew(lims: &Lims, mark: Amt, now: u64, acct: &Acct) -> Result<Acct, Erro
 ///
 /// A string past the wire, or a failure of the compiled core.
 pub fn prefix(text: &str, names: &[&str]) -> Result<Prefix, Error> {
-    ask(
+    Entry::Limits.try_decide(
         |w| {
             w.tag(7).str(text).count(names.len());
             for name in names {
@@ -710,7 +697,7 @@ mod tests {
                 "0,F0,1,1,5,0,0,0,0,0,0,0,0,0,0,",
                 "2,0,3,1,",
             ]
-            .map(|request| call(Entry::Limits, request).unwrap()),
+            .map(|request| crate::call(Entry::Limits, request).unwrap()),
             [
                 "2,2,1,14400000,1,4000,1,3200,0,0,2,2,2,",
                 "1,5,2,2,2,2,1,0,0,0,0,",

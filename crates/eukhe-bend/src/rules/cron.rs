@@ -9,8 +9,8 @@
 //! read. Each function encodes the facts the store read, calls the entry
 //! and decodes what each record becomes. Times are ms since the epoch.
 
-use crate::wire::{Reader, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{Reader, WireError, Writer, NAT_MAX};
+use crate::Entry;
 
 /// The largest time the store encodes: half the wire's largest Nat, so
 /// that a time plus an interval or a pause still fits the reply. A later
@@ -239,7 +239,7 @@ fn put_fact(request: &mut Writer, fact: &Fact) {
     request.nat(u64::from(fact.streak));
 }
 
-fn get_status(reader: &mut Reader<'_>) -> Result<Status, Error> {
+fn get_status(reader: &mut Reader<'_>) -> Result<Status, WireError> {
     Ok(match reader.tag_of(4, "a cron job status")? {
         0 => Status::Active,
         1 => Status::Paused,
@@ -249,7 +249,7 @@ fn get_status(reader: &mut Reader<'_>) -> Result<Status, Error> {
     })
 }
 
-fn get_time(reader: &mut Reader<'_>) -> Result<Option<u64>, Error> {
+fn get_time(reader: &mut Reader<'_>) -> Result<Option<u64>, WireError> {
     Ok(if reader.maybe()? {
         Some(reader.nat()?)
     } else {
@@ -257,7 +257,7 @@ fn get_time(reader: &mut Reader<'_>) -> Result<Option<u64>, Error> {
     })
 }
 
-fn get_next(reader: &mut Reader<'_>) -> Result<Next, Error> {
+fn get_next(reader: &mut Reader<'_>) -> Result<Next, WireError> {
     Ok(match reader.tag_of(3, "a cron next run")? {
         0 => Next::None,
         1 => Next::At(reader.nat()?),
@@ -266,7 +266,7 @@ fn get_next(reader: &mut Reader<'_>) -> Result<Next, Error> {
     })
 }
 
-fn get_become(reader: &mut Reader<'_>) -> Result<Become, Error> {
+fn get_become(reader: &mut Reader<'_>) -> Result<Become, WireError> {
     let status = get_status(reader)?;
     let next = get_next(reader)?;
     let streak = u32::try_from(reader.nat()?).unwrap_or(u32::MAX);
@@ -277,20 +277,7 @@ fn get_become(reader: &mut Reader<'_>) -> Result<Become, Error> {
     })
 }
 
-/// Call `entry` on `request` and decode its reply with `decode`.
-fn ask<T>(
-    entry: Entry,
-    request: &mut Writer,
-    decode: impl FnOnce(&mut Reader<'_>) -> Result<T, Error>,
-) -> Result<T, Error> {
-    let reply = call(entry, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let value = decode(&mut reader)?;
-    reader.end()?;
-    Ok(value)
-}
-
-fn get_took(reader: &mut Reader<'_>) -> Result<Took, Error> {
+fn get_took(reader: &mut Reader<'_>) -> Result<Took, WireError> {
     Ok(match reader.tag_of(3, "a claim pass")? {
         0 => Took::Keep,
         1 => Took::Roll(get_next(reader)?),
@@ -299,7 +286,7 @@ fn get_took(reader: &mut Reader<'_>) -> Result<Took, Error> {
     })
 }
 
-fn get_cut(reader: &mut Reader<'_>) -> Result<Cut, Error> {
+fn get_cut(reader: &mut Reader<'_>) -> Result<Cut, WireError> {
     Ok(match reader.tag_of(2, "a cancel")? {
         0 => Cut::Same,
         // `tag_of` answers a tag below 2: this is 1.
@@ -318,7 +305,7 @@ pub fn take(fact: &Fact, claimed: bool, due: u64, now: u64) -> Took {
     request.tag(0);
     put_fact(&mut request, fact);
     request.bool(claimed).nat(time(due)).nat(time(now));
-    expect_core(Entry::Cron, ask(Entry::Cron, &mut request, get_took))
+    Entry::Cron.evaluate(&mut request, get_took)
 }
 
 /// A cancel of a job.
@@ -327,7 +314,7 @@ pub fn cancel(fact: &Fact) -> Cut {
     let mut request = Writer::new();
     request.tag(4);
     put_fact(&mut request, fact);
-    expect_core(Entry::Cron, ask(Entry::Cron, &mut request, get_cut))
+    Entry::Cron.evaluate(&mut request, get_cut)
 }
 
 /// A resume of a job at `now`.
@@ -337,17 +324,14 @@ pub fn resume(fact: &Fact, now: u64) -> Again {
     request.tag(5);
     put_fact(&mut request, fact);
     request.nat(time(now));
-    expect_core(
-        Entry::Cron,
-        ask(Entry::Cron, &mut request, |reader| {
-            Ok(match reader.tag_of(3, "a resume")? {
-                0 => Again::Resumed(get_become(reader)?),
-                1 => Again::Ended,
-                // `tag_of` answers a tag below 3: this is 2.
-                _ => Again::NotRecurring,
-            })
-        }),
-    )
+    Entry::Cron.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(3, "a resume")? {
+            0 => Again::Resumed(get_become(reader)?),
+            1 => Again::Ended,
+            // `tag_of` answers a tag below 3: this is 2.
+            _ => Again::NotRecurring,
+        })
+    })
 }
 
 /// A pause, stop or delete of a job by the user.
@@ -361,7 +345,7 @@ pub fn halt(fact: &Fact, how: Halt) -> Cut {
         Halt::Stop => 1,
         Halt::Delete => 2,
     });
-    expect_core(Entry::Cron, ask(Entry::Cron, &mut request, get_cut))
+    Entry::Cron.evaluate(&mut request, get_cut)
 }
 
 /// An edit of a job; `first`: the first run of a new schedule, if any.
@@ -374,19 +358,16 @@ pub fn edit(fact: &Fact, first: Option<u64>) -> Edit {
         None => request.none(),
         Some(ms) => request.some().nat(time(ms)),
     };
-    expect_core(
-        Entry::Cron,
-        ask(Entry::Cron, &mut request, |reader| {
-            Ok(match reader.tag_of(2, "an edit")? {
-                0 => Edit::Locked,
-                // `tag_of` answers a tag below 2: this is 1.
-                _ => Edit::Edited {
-                    status: get_status(reader)?,
-                    next: get_time(reader)?,
-                },
-            })
-        }),
-    )
+    Entry::Cron.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(2, "an edit")? {
+            0 => Edit::Locked,
+            // `tag_of` answers a tag below 2: this is 1.
+            _ => Edit::Edited {
+                status: get_status(reader)?,
+                next: get_time(reader)?,
+            },
+        })
+    })
 }
 
 /// A new job whose schedule first runs at `first`.
@@ -394,19 +375,16 @@ pub fn edit(fact: &Fact, first: Option<u64>) -> Edit {
 pub fn make(first: u64) -> Made {
     let mut request = Writer::new();
     request.tag(8).nat(time(first));
-    expect_core(
-        Entry::Cron,
-        ask(Entry::Cron, &mut request, |reader| {
-            let status = get_status(reader)?;
-            let next = reader.nat()?;
-            let streak = u32::try_from(reader.nat()?).unwrap_or(u32::MAX);
-            Ok(Made {
-                status,
-                next,
-                streak,
-            })
-        }),
-    )
+    Entry::Cron.evaluate(&mut request, |reader| {
+        let status = get_status(reader)?;
+        let next = reader.nat()?;
+        let streak = u32::try_from(reader.nat()?).unwrap_or(u32::MAX);
+        Ok(Made {
+            status,
+            next,
+            streak,
+        })
+    })
 }
 
 /// Whether a corrupt jobs file read for `reading` is moved aside.
@@ -417,10 +395,9 @@ pub fn moves_aside(reading: Reading) -> bool {
         Reading::Read => false,
         Reading::Update => true,
     });
-    expect_core(
-        Entry::Cron,
-        ask(Entry::Cron, &mut request, |reader| Ok(reader.bool()?)),
-    )
+    // Reader::bool fixes one lifetime; evaluate accepts any reply lifetime.
+    #[allow(clippy::redundant_closure_for_method_calls)]
+    Entry::Cron.evaluate(&mut request, |reader| reader.bool())
 }
 
 fn put_slots(request: &mut Writer, slots: &[Slot]) {
@@ -438,9 +415,9 @@ fn put_key(request: &mut Writer, key: Option<u64>) {
     };
 }
 
-fn get_keeps(reader: &mut Reader<'_>) -> Result<Vec<bool>, Error> {
+fn get_keeps(reader: &mut Reader<'_>) -> Result<Vec<bool>, WireError> {
     let n = reader.count()?;
-    (0..n).map(|_| Ok(reader.bool()?)).collect()
+    (0..n).map(|_| reader.bool()).collect()
 }
 
 /// A claim pass over a file at `now`, its jobs due by `due`: what each
@@ -456,13 +433,10 @@ pub fn take_all(slots: &[Slot], claims: &[Option<u64>], due: u64, now: u64) -> V
         put_key(&mut request, *key);
     }
     request.nat(time(due)).nat(time(now));
-    expect_core(
-        Entry::CronFile,
-        ask(Entry::CronFile, &mut request, |reader| {
-            let n = reader.count()?;
-            (0..n).map(|_| get_took(reader)).collect()
-        }),
-    )
+    Entry::CronFile.evaluate(&mut request, |reader| {
+        let n = reader.count()?;
+        (0..n).map(|_| get_took(reader)).collect()
+    })
 }
 
 /// A recovery of a file: which claim records stay, and what each job
@@ -488,27 +462,24 @@ pub fn recover_all(slots: &[Slot], claims: &[Hold]) -> Swept {
             }
         }
     }
-    expect_core(
-        Entry::CronFile,
-        ask(Entry::CronFile, &mut request, |reader| {
-            let keep = get_keeps(reader)?;
-            let n = reader.count()?;
-            let jobs = (0..n)
-                .map(|_| {
-                    Ok(match reader.tag_of(3, "a recovery")? {
-                        0 => Back::Kept,
-                        1 => Back::Interrupted {
-                            status: get_status(reader)?,
-                            next: get_time(reader)?,
-                        },
-                        // `tag_of` answers a tag below 3: this is 2.
-                        _ => Back::Refire,
-                    })
+    Entry::CronFile.evaluate(&mut request, |reader| {
+        let keep = get_keeps(reader)?;
+        let n = reader.count()?;
+        let jobs = (0..n)
+            .map(|_| {
+                Ok(match reader.tag_of(3, "a recovery")? {
+                    0 => Back::Kept,
+                    1 => Back::Interrupted {
+                        status: get_status(reader)?,
+                        next: get_time(reader)?,
+                    },
+                    // `tag_of` answers a tag below 3: this is 2.
+                    _ => Back::Refire,
                 })
-                .collect::<Result<_, Error>>()?;
-            Ok(Swept { keep, jobs })
-        }),
-    )
+            })
+            .collect::<Result<_, WireError>>()?;
+        Ok(Swept { keep, jobs })
+    })
 }
 
 /// The finish step at `now` of a dispatch whose run `ran` (else it was
@@ -533,24 +504,21 @@ pub fn finish_all(slots: &[Slot], claims: &[Pin], ran: bool, failed: bool, now: 
         }
     }
     request.bool(ran).bool(failed).nat(time(now));
-    expect_core(
-        Entry::CronFile,
-        ask(Entry::CronFile, &mut request, |reader| {
-            let keep = get_keeps(reader)?;
-            let n = reader.count()?;
-            let jobs = (0..n)
-                .map(|_| {
-                    Ok(match reader.tag_of(3, "a finish step")? {
-                        0 => Finished::Untouched,
-                        1 => Finished::Ran(get_become(reader)?),
-                        // `tag_of` answers a tag below 3: this is 2.
-                        _ => Finished::Skipped(get_become(reader)?),
-                    })
+    Entry::CronFile.evaluate(&mut request, |reader| {
+        let keep = get_keeps(reader)?;
+        let n = reader.count()?;
+        let jobs = (0..n)
+            .map(|_| {
+                Ok(match reader.tag_of(3, "a finish step")? {
+                    0 => Finished::Untouched,
+                    1 => Finished::Ran(get_become(reader)?),
+                    // `tag_of` answers a tag below 3: this is 2.
+                    _ => Finished::Skipped(get_become(reader)?),
                 })
-                .collect::<Result<_, Error>>()?;
-            Ok(Closed { keep, jobs })
-        }),
-    )
+            })
+            .collect::<Result<_, WireError>>()?;
+        Ok(Closed { keep, jobs })
+    })
 }
 
 #[cfg(test)]

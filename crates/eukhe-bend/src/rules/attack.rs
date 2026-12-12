@@ -9,8 +9,8 @@
 
 use super::strength::{Gauge, Label};
 use super::verify::{write_slots, Label as VerifyLabel, Slot};
-use crate::wire::{Reader, WireError, Writer, NAT_MAX};
-use crate::{call, Entry, Error};
+use crate::wire::{Writer, NAT_MAX};
+use crate::{Entry, Error};
 
 /// How one attack ended (`At.Outcome`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,18 +69,6 @@ fn verify_label_tag(label: VerifyLabel) -> u32 {
     }
 }
 
-/// One request of the entry: its reply, read whole by `read`.
-fn ask<T>(
-    request: &mut Writer,
-    read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
-) -> Result<T, Error> {
-    let reply = call(Entry::Attack, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let value = read(&mut reader)?;
-    reader.end()?;
-    Ok(value)
-}
-
 /// How an attack that showed `run` ended.
 ///
 /// # Errors
@@ -97,7 +85,7 @@ pub fn outcome(run: Run) -> Result<Outcome, Error> {
         None => request.tag(0),
         Some(yes) => request.tag(1).bool(yes),
     };
-    ask(&mut request, |reader| {
+    Entry::Attack.query(&mut request, |reader| {
         Ok(match reader.tag_of(3, "an attack outcome")? {
             0 => Outcome::Survived,
             1 => Outcome::Clean,
@@ -126,7 +114,7 @@ pub fn label(
         .nat(now.min(NAT_MAX));
     write_gauges(&mut request, gauges);
     write_outcomes(&mut request, outcomes);
-    ask(&mut request, Label::read)
+    Entry::Attack.query(&mut request, Label::read)
 }
 
 /// The exit code of a headless run whose own code is `base`, with the
@@ -149,7 +137,7 @@ pub fn exit(
     write_outcomes(&mut request, outcomes);
     // `Reader::nat` is fixed to one reader lifetime (see `verify::claims`).
     #[allow(clippy::redundant_closure_for_method_calls)]
-    ask(&mut request, |reader| reader.nat())
+    Entry::Attack.query(&mut request, |reader| reader.nat())
 }
 
 #[cfg(test)]

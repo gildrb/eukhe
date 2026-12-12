@@ -150,17 +150,41 @@ pub fn decide<T>(
     write: impl FnOnce(&mut wire::Writer),
     read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
 ) -> T {
-    let result = (|| -> Result<T, Error> {
+    expect_core(entry, entry.try_decide(write, read))
+}
+
+impl Entry {
+    fn try_decide<T>(
+        self,
+        write: impl FnOnce(&mut wire::Writer),
+        read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
+    ) -> Result<T, Error> {
         let mut writer = wire::Writer::new();
         write(&mut writer);
-        let request = writer.finish()?;
-        let reply = call(entry, &request)?;
+        self.query(&mut writer, read)
+    }
+
+    /// A typed reply is valid only if the decoder consumed its whole frame.
+    fn query<T>(
+        self,
+        request: &mut wire::Writer,
+        read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
+    ) -> Result<T, Error> {
+        let reply = call(self, &request.finish()?)?;
         let mut reader = wire::Reader::reply(&reply)?;
         let value = read(&mut reader)?;
         reader.end()?;
         Ok(value)
-    })();
-    expect_core(entry, result)
+    }
+
+    /// For inputs whose bounds the caller has already established.
+    fn evaluate<T>(
+        self,
+        request: &mut wire::Writer,
+        read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
+    ) -> T {
+        expect_core(self, self.query(request, read))
+    }
 }
 
 /// A state of an entry's stepper, kept in the Bend heap. Each input replaces

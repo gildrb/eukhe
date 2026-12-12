@@ -23,7 +23,7 @@
 //! ledger refuses the operation.
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// An amount in each spent dimension: money, tokens, tool calls, model
 /// requests.
@@ -247,19 +247,6 @@ fn get_why(r: &mut Reader<'_>) -> Result<Why, WireError> {
     })
 }
 
-fn ask<T>(
-    write: impl FnOnce(&mut Writer),
-    read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
-) -> Result<T, Error> {
-    let mut request = Writer::new();
-    write(&mut request);
-    let reply = call(Entry::Budget, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let value = read(&mut reader)?;
-    reader.end()?;
-    Ok(value)
-}
-
 /// Reserves under `id`, for an agent in `phase` at `now` (Unix ms), the
 /// first of `want` and then `less` that fits what is free in `acct` and
 /// ends before its deadline, leaving `base` (the final-answer reserves of
@@ -287,7 +274,7 @@ pub fn reserve(
     less: &[Ask],
     acct: &Acct,
 ) -> Result<Grant, Error> {
-    ask(
+    Entry::Budget.try_decide(
         |w| {
             w.tag(0).tag(match use_ {
                 Use::Work => 0,
@@ -334,7 +321,7 @@ pub fn reserve(
 ///
 /// A number past the wire, or a failure of the compiled core.
 pub fn settle(id: u64, spend: Amt, acct: &Acct) -> Result<Acct, Error> {
-    ask(
+    Entry::Budget.try_decide(
         |w| {
             w.tag(1).nat(id);
             put_amt(w, spend);
@@ -352,7 +339,7 @@ pub fn settle(id: u64, spend: Amt, acct: &Acct) -> Result<Acct, Error> {
 ///
 /// A number past the wire, or a failure of the compiled core.
 pub fn carve(phase: Phase, now: u64, want: Ask, base: Ask, acct: &Acct) -> Result<Carve, Error> {
-    ask(
+    Entry::Budget.try_decide(
         |w| {
             w.tag(2);
             put_phase(w, phase);
@@ -381,7 +368,7 @@ pub fn carve(phase: Phase, now: u64, want: Ask, base: Ask, acct: &Acct) -> Resul
 ///
 /// A number past the wire, or a failure of the compiled core.
 pub fn close(child: &Acct, parent: &Acct) -> Result<Close, Error> {
-    ask(
+    Entry::Budget.try_decide(
         |w| {
             w.tag(3);
             put_acct(w, child);
@@ -406,7 +393,7 @@ pub fn close(child: &Acct, parent: &Acct) -> Result<Close, Error> {
 ///
 /// A number past the wire, or a failure of the compiled core.
 pub fn fund(n: Ask, acct: &Acct) -> Result<Acct, Error> {
-    ask(
+    Entry::Budget.try_decide(
         |w| {
             w.tag(4);
             put_ask(w, n);
@@ -461,11 +448,9 @@ pub fn share_start(
     }
     put_amt(&mut request, free);
     request.nat(now).nat(until);
-    let reply = call(Entry::BudgetShare, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let place = reader.count()?;
-    reader.end()?;
-    Ok(place)
+    // Reader::count fixes one lifetime; query accepts any reply lifetime.
+    #[allow(clippy::redundant_closure_for_method_calls)]
+    Entry::BudgetShare.query(&mut request, |reader| reader.count())
 }
 
 #[cfg(test)]

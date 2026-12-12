@@ -9,7 +9,7 @@
 use eukhe_types::pi_ai::StreamFailureKind;
 
 use crate::wire::{wire_text, Reader, WireError, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error};
+use crate::Entry;
 
 /// The content block a dropped stream was inside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +93,7 @@ const KINDS: [StreamFailureKind; 14] = [
     StreamFailureKind::Unknown,
 ];
 
-fn read_kind(reader: &mut Reader<'_>) -> Result<StreamFailureKind, Error> {
+fn read_kind(reader: &mut Reader<'_>) -> Result<StreamFailureKind, WireError> {
     let tag = reader.tag_of(14, "a stream failure kind")?;
     Ok(
         KINDS[usize::try_from(tag).map_err(|_| WireError::Malformed {
@@ -125,7 +125,7 @@ fn put_status(writer: &mut Writer, status: Option<u16>) {
     }
 }
 
-fn read_text(reader: &mut Reader<'_>) -> Result<Option<String>, Error> {
+fn read_text(reader: &mut Reader<'_>) -> Result<Option<String>, WireError> {
     Ok(if reader.maybe()? {
         Some(reader.str()?.to_owned())
     } else {
@@ -133,19 +133,8 @@ fn read_text(reader: &mut Reader<'_>) -> Result<Option<String>, Error> {
     })
 }
 
-fn ask<T>(
-    request: &mut Writer,
-    read: impl FnOnce(&mut Reader<'_>) -> Result<T, Error>,
-) -> Result<T, Error> {
-    let reply = call(Entry::StreamFailure, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let answer = read(&mut reader)?;
-    reader.end()?;
-    Ok(answer)
-}
-
-fn text_reply(request: &mut Writer) -> Result<String, Error> {
-    ask(request, |reader| Ok(reader.str()?.to_owned()))
+fn text_reply(request: &mut Reader<'_>) -> Result<String, WireError> {
+    Ok(request.str()?.to_owned())
 }
 
 /// The cause of a failure of the provider error type (when there is none,
@@ -156,7 +145,7 @@ pub fn classify(provider_error_type: Option<&str>, status: Option<u16>) -> Strea
     request.tag(0);
     put_text(&mut request, provider_error_type);
     put_status(&mut request, status);
-    expect_core(Entry::StreamFailure, ask(&mut request, read_kind))
+    Entry::StreamFailure.evaluate(&mut request, read_kind)
 }
 
 /// The user's message: `Provider overloaded (overloaded_error, 529):
@@ -169,7 +158,7 @@ pub fn message(parts: &Qualified<'_>) -> String {
     put_status(&mut request, parts.status);
     put_text(&mut request, parts.detail);
     put_text(&mut request, parts.request_id);
-    expect_core(Entry::StreamFailure, text_reply(&mut request))
+    Entry::StreamFailure.evaluate(&mut request, text_reply)
 }
 
 /// The cause, provider error type and message of an HTTP error.
@@ -183,16 +172,13 @@ pub fn http(facts: &HttpFacts<'_>) -> HttpCause {
     put_text(&mut request, facts.code);
     put_text(&mut request, facts.sdk_name);
     put_text(&mut request, facts.request_id);
-    expect_core(
-        Entry::StreamFailure,
-        ask(&mut request, |reader| {
-            Ok(HttpCause {
-                kind: read_kind(reader)?,
-                provider_error_type: read_text(reader)?,
-                message: read_text(reader)?,
-            })
-        }),
-    )
+    Entry::StreamFailure.evaluate(&mut request, |reader| {
+        Ok(HttpCause {
+            kind: read_kind(reader)?,
+            provider_error_type: read_text(reader)?,
+            message: read_text(reader)?,
+        })
+    })
 }
 
 /// The cause and message of a stream that ended with the provider stop
@@ -203,12 +189,9 @@ pub fn from_stop(raw: Option<&str>, request_id: Option<&str>) -> (StreamFailureK
     request.tag(3);
     put_text(&mut request, raw);
     put_text(&mut request, request_id);
-    expect_core(
-        Entry::StreamFailure,
-        ask(&mut request, |reader| {
-            Ok((read_kind(reader)?, reader.str()?.to_owned()))
-        }),
-    )
+    Entry::StreamFailure.evaluate(&mut request, |reader| {
+        Ok((read_kind(reader)?, reader.str()?.to_owned()))
+    })
 }
 
 /// The message of a stream the provider ended inside `block` without its
@@ -223,7 +206,7 @@ pub fn dropped(block: Block) -> String {
     };
     let mut request = Writer::new();
     request.tag(4).tag(tag);
-    expect_core(Entry::StreamFailure, text_reply(&mut request))
+    Entry::StreamFailure.evaluate(&mut request, text_reply)
 }
 
 /// The message of a stream with no event for `idle_ms` (the deadline as
@@ -232,7 +215,7 @@ pub fn dropped(block: Block) -> String {
 pub fn stalled(idle_ms: &str) -> String {
     let mut request = Writer::new();
     request.tag(5).str(wire_text(idle_ms));
-    expect_core(Entry::StreamFailure, text_reply(&mut request))
+    Entry::StreamFailure.evaluate(&mut request, text_reply)
 }
 
 /// A repeated line as a message shows it: its first 80 chars and `…` when
@@ -241,7 +224,7 @@ pub fn stalled(idle_ms: &str) -> String {
 pub fn shown(line: &str) -> String {
     let mut request = Writer::new();
     request.tag(6).str(wire_text(line));
-    expect_core(Entry::StreamFailure, text_reply(&mut request))
+    Entry::StreamFailure.evaluate(&mut request, text_reply)
 }
 
 /// The message of a stream whose last `limit` lines repeat with a period
@@ -255,12 +238,9 @@ pub fn repeating(limit: u32, period: u32, quoted: &str) -> (String, u32) {
         .nat(u64::from(limit))
         .nat(u64::from(period))
         .str(wire_text(quoted));
-    expect_core(
-        Entry::StreamFailure,
-        ask(&mut request, |reader| {
-            Ok((reader.str()?.to_owned(), reader.u32()?))
-        }),
-    )
+    Entry::StreamFailure.evaluate(&mut request, |reader| {
+        Ok((reader.str()?.to_owned(), reader.u32()?))
+    })
 }
 
 /// `NAT_MAX` bounds every number this entry sends: statuses and counts are

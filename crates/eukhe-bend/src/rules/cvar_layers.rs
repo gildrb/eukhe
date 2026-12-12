@@ -12,7 +12,7 @@
 //! ([`expect_core`]).
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry};
+use crate::Entry;
 
 /// A value: a Bool, or the caller's reference to a value of another type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,20 +180,6 @@ fn read_binds(r: &mut Reader<'_>) -> Result<Vec<Bind>, WireError> {
     (0..count).map(|_| read_bind(r)).collect()
 }
 
-/// Send the request `w` holds and read its reply with `read`.
-fn ask<T>(w: &mut Writer, read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>) -> T {
-    let request = expect_core(Entry::CvarLayers, w.finish());
-    let reply = expect_core(Entry::CvarLayers, call(Entry::CvarLayers, &request));
-    expect_core(
-        Entry::CvarLayers,
-        Reader::reply(&reply).and_then(|mut r| {
-            let out = read(&mut r)?;
-            r.end()?;
-            Ok(out)
-        }),
-    )
-}
-
 /// The first declaration of `decls` a registry drops (`Cv.refusal`): a
 /// second declaration of an id, or a default of the wrong type; `None`
 /// when every declaration is kept.
@@ -202,7 +188,7 @@ pub fn refusal(table: &[Decl]) -> Option<Refusal> {
     let mut w = Writer::new();
     w.tag(0);
     decls(&mut w, table);
-    ask(&mut w, |r| {
+    Entry::CvarLayers.evaluate(&mut w, |r| {
         Ok(match r.tag_of(3, "a refusal")? {
             0 => None,
             1 => Some(Refusal::Twice(r.nat()?)),
@@ -221,7 +207,7 @@ pub fn values(table: &[Decl], cfg: &[Bind], chain: &[Agent<'_>]) -> Vec<Resolved
     decls(&mut w, table);
     binds(&mut w, cfg);
     family(&mut w, chain);
-    ask(&mut w, |r| {
+    Entry::CvarLayers.evaluate(&mut w, |r| {
         let count = r.count()?;
         (0..count)
             .map(|_| {
@@ -247,7 +233,7 @@ pub fn toggle(table: &[Decl], cfg: &[Bind], chain: &[Agent<'_>], into: Layer, id
     family(&mut w, chain);
     layer(&mut w, into);
     w.nat(id);
-    ask(&mut w, |r| {
+    Entry::CvarLayers.evaluate(&mut w, |r| {
         Ok(match r.tag_of(4, "a toggle verdict")? {
             0 => Toggle::Undeclared,
             1 => Toggle::Global,
@@ -266,7 +252,7 @@ pub fn check(table: &[Decl], into: Layer, set: Bind) -> Check {
     layer(&mut w, into);
     w.nat(set.id);
     val(&mut w, set.val);
-    ask(&mut w, |r| {
+    Entry::CvarLayers.evaluate(&mut w, |r| {
         Ok(match r.tag_of(4, "a set verdict")? {
             0 => Check::Undeclared,
             1 => Check::Global,
@@ -288,7 +274,7 @@ pub fn written(table: &[Decl], sets: &[Bind], flag: Flag) -> Vec<Bind> {
         Flag::Persist => 0,
         Flag::Replicate => 1,
     });
-    ask(&mut w, read_binds)
+    Entry::CvarLayers.evaluate(&mut w, read_binds)
 }
 
 /// The config layer of a settings document (`Cv.document`): per
@@ -301,5 +287,5 @@ pub fn document(table: &[Decl], merged: &[Bind], global: &[Bind]) -> Vec<Bind> {
     decls(&mut w, table);
     binds(&mut w, merged);
     binds(&mut w, global);
-    ask(&mut w, read_binds)
+    Entry::CvarLayers.evaluate(&mut w, read_binds)
 }

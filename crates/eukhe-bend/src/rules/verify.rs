@@ -10,7 +10,7 @@
 //! code of a headless run ([`exit`]).
 
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// The verdict of one check on one state (`V.Verdict`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,18 +243,6 @@ pub enum Action {
     End(Label),
 }
 
-/// One request of the entry: its reply, read whole by `read`.
-fn ask<T>(
-    request: &mut Writer,
-    read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
-) -> Result<T, Error> {
-    let reply = call(Entry::Verify, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let value = read(&mut reader)?;
-    reader.end()?;
-    Ok(value)
-}
-
 /// The verdict of a command check: `expect` is the exit code its owner
 /// expects, `intact` whether every file the check protects is as the
 /// owner left it.
@@ -266,7 +254,7 @@ pub fn grade_command(expect: u64, intact: bool, evidence: Evidence) -> Result<Ve
     let mut request = Writer::new();
     request.tag(4).nat(expect.min(NAT_MAX)).bool(intact);
     evidence.write(&mut request);
-    ask(&mut request, Verdict::read)
+    Entry::Verify.query(&mut request, Verdict::read)
 }
 
 /// The verdict of a loop's until-condition.
@@ -278,7 +266,7 @@ pub fn grade_until(evidence: Evidence) -> Result<Verdict, Error> {
     let mut request = Writer::new();
     request.tag(5);
     evidence.write(&mut request);
-    ask(&mut request, Verdict::read)
+    Entry::Verify.query(&mut request, Verdict::read)
 }
 
 /// The verdict of a judge's answer.
@@ -296,7 +284,7 @@ pub fn grade_judge(answer: Answer) -> Result<Verdict, Error> {
     };
     let mut request = Writer::new();
     request.tag(6).tag(tag);
-    ask(&mut request, Verdict::read)
+    Entry::Verify.query(&mut request, Verdict::read)
 }
 
 /// One act of `who` on `acceptance`: whether it is admitted, and the
@@ -324,7 +312,7 @@ pub fn act(who: Actor, op: Op, acceptance: &Acceptance) -> Result<(bool, Accepta
             .nat(at.min(NAT_MAX)),
     };
     acceptance.write(&mut request);
-    ask(&mut request, |reader| {
+    Entry::Verify.query(&mut request, |reader| {
         Ok((reader.bool()?, Acceptance::read(reader)?))
     })
 }
@@ -340,7 +328,7 @@ pub fn advance(now: u64, cap: u64, acceptance: &Acceptance) -> Result<(Action, A
     let mut request = Writer::new();
     request.tag(1).nat(now.min(NAT_MAX)).nat(cap.min(NAT_MAX));
     acceptance.write(&mut request);
-    ask(&mut request, |reader| {
+    Entry::Verify.query(&mut request, |reader| {
         let action = match reader.tag_of(4, "a verifier action")? {
             0 => Action::Rest,
             1 => Action::Run {
@@ -382,10 +370,10 @@ pub fn claims(facts: AnswerFacts) -> Result<bool, Error> {
         .bool(facts.checked)
         .bool(facts.claimed)
         .bool(facts.ended);
-    // `Reader::bool` is fixed to one reader lifetime; `ask` needs a reader
+    // `Reader::bool` is fixed to one reader lifetime; `query` needs a reader
     // of any lifetime, which only a closure gives.
     #[allow(clippy::redundant_closure_for_method_calls)]
-    ask(&mut request, |reader| reader.bool())
+    Entry::Verify.query(&mut request, |reader| reader.bool())
 }
 
 /// The label of the result on the state `now`.
@@ -397,7 +385,7 @@ pub fn label(now: u64, slots: &[Slot]) -> Result<Label, Error> {
     let mut request = Writer::new();
     request.tag(2).nat(now.min(NAT_MAX));
     write_slots(&mut request, slots);
-    ask(&mut request, Label::read)
+    Entry::Verify.query(&mut request, Label::read)
 }
 
 /// The exit code of a headless run whose own code is `base`: `base` when
@@ -413,7 +401,7 @@ pub fn exit(base: u64, now: u64, slots: &[Slot]) -> Result<u64, Error> {
     write_slots(&mut request, slots);
     // `Reader::nat` is fixed to one reader lifetime (see `claims`).
     #[allow(clippy::redundant_closure_for_method_calls)]
-    ask(&mut request, |reader| reader.nat())
+    Entry::Verify.query(&mut request, |reader| reader.nat())
 }
 
 #[cfg(test)]

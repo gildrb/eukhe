@@ -10,7 +10,7 @@
 
 use super::verify::{write_slots, Actor, Label as VerifyLabel, Slot};
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// What the owner asks of a check (`St.Bar`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,18 +198,6 @@ pub enum Step {
     End(Label),
 }
 
-/// One request of the entry: its reply, read whole by `read`.
-fn ask<T>(
-    request: &mut Writer,
-    read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
-) -> Result<T, Error> {
-    let reply = call(Entry::Strength, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let value = read(&mut reader)?;
-    reader.end()?;
-    Ok(value)
-}
-
 /// The verifier's step after verify ended a claim with `ended` on the
 /// state `now`: measure the next gauged check with no mark on `now`, or
 /// end the claim with the label.
@@ -224,7 +212,7 @@ pub fn settle(ended: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Step, Er
         .tag(verify_label_tag(ended))
         .nat(now.min(NAT_MAX));
     write_gauges(&mut request, gauges);
-    ask(&mut request, |reader| {
+    Entry::Strength.query(&mut request, |reader| {
         Ok(match reader.tag_of(2, "a strength step")? {
             0 => Step::Measure {
                 index: reader.nat()?,
@@ -247,7 +235,7 @@ pub fn label(label: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Label, Er
         .tag(verify_label_tag(label))
         .nat(now.min(NAT_MAX));
     write_gauges(&mut request, gauges);
-    ask(&mut request, Label::read)
+    Entry::Strength.query(&mut request, Label::read)
 }
 
 /// The exit code of a headless run whose own code is `base`: verify's, and
@@ -264,7 +252,7 @@ pub fn exit(base: u64, now: u64, slots: &[Slot], gauges: &[Gauge]) -> Result<u64
     write_gauges(&mut request, gauges);
     // `Reader::nat` is fixed to one reader lifetime (see `verify::claims`).
     #[allow(clippy::redundant_closure_for_method_calls)]
-    ask(&mut request, |reader| reader.nat())
+    Entry::Strength.query(&mut request, |reader| reader.nat())
 }
 
 /// Record `mark` for check `index` as `who`: whether it is admitted (only
@@ -283,7 +271,7 @@ pub fn record(
     request.tag(3).tag(who.tag()).nat(index.min(NAT_MAX));
     mark.write(&mut request);
     write_gauges(&mut request, gauges);
-    ask(&mut request, |reader| {
+    Entry::Strength.query(&mut request, |reader| {
         let admitted = reader.bool()?;
         let count = reader.count()?;
         let mut after = Vec::with_capacity(count);
@@ -303,7 +291,7 @@ pub fn strength(now: u64, gauge: Gauge) -> Result<Strength, Error> {
     let mut request = Writer::new();
     request.tag(4).nat(now.min(NAT_MAX));
     gauge.write(&mut request);
-    ask(&mut request, |reader| {
+    Entry::Strength.query(&mut request, |reader| {
         Ok(match reader.tag_of(4, "a strength")? {
             0 => Strength::Strong,
             1 => Strength::Weak,
