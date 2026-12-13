@@ -9,14 +9,11 @@
 use serde_json::Value;
 
 use super::diff::EditDiff;
-use super::layout::{collapsed_images, images};
-use super::summary::{
-    argument_rows, duration, failed_output_rows, first_line, line_count, output_rows, string_arg,
-    SummaryRow,
-};
+use super::layout::NativeBody;
+use super::summary::{duration, first_line, line_count, string_arg, SummaryRow};
 use super::{format_size, panel_status, ToolCallCard};
 use crate::chat::Detail;
-use crate::element::{self, Element, Status, Tick};
+use crate::element::{self, Tick};
 use crate::theme::{Theme, ThemeColor};
 use crate::Line;
 
@@ -32,11 +29,6 @@ pub fn render(
     width: usize,
     show_images: bool,
 ) -> Vec<Line> {
-    let output = card
-        .result
-        .as_ref()
-        .map_or_default(|result| result.text_output(show_images));
-    let output = output.trim();
     let diff = card
         .result
         .as_ref()
@@ -46,32 +38,20 @@ pub fn render(
                 && !result.is_error
         })
         .and_then(|result| EditDiff::from_details(&result.details));
-    let summary = summary_row(card, output, diff.as_ref());
-    let failed = summary.status == Status::Error;
-    let mut rows = vec![summary.element(width)];
-    // An edit's diff is the change itself: it renders whole at every
-    // detail level, never behind the tool output's expansion.
-    if let Some(diff) = &diff {
-        rows.extend(diff.elements(None, theme, width));
-    }
-    if detail.tool_output_expanded() {
-        argument_rows(&mut rows, &card.args, &[]);
-        if diff.is_none() && !output.is_empty() {
-            let role = if failed {
-                ThemeColor::Muted
-            } else {
-                ThemeColor::ToolOutput
-            };
-            output_rows(&mut rows, output, role, theme, width);
-        }
-        rows.extend(images(card.result.as_ref(), show_images, theme));
+    let output;
+    let (body, summary) = if let Some(diff) = diff {
+        let summary = summary_row(card, "", Some(&diff));
+        (NativeBody::Diff(diff), summary)
     } else {
-        if failed && diff.is_none() && !output.is_empty() {
-            failed_output_rows(&mut rows, output, theme, width);
-        }
-        rows.extend(collapsed_images(card.result.as_ref(), show_images, theme));
-    }
-    element::render(&Element::Column(rows), theme, width, Tick(frame))
+        output = card
+            .result
+            .as_ref()
+            .map_or_default(|result| result.text_output(show_images));
+        let text = output.trim();
+        (NativeBody::Text(text), summary_row(card, text, None))
+    };
+    let column = body.column(card, summary, detail, theme, width, show_images);
+    element::render(&column, theme, width, Tick(frame))
 }
 
 /// The one-row summary (the whole card at the default detail). An edit
@@ -86,34 +66,26 @@ fn summary_row<'a>(
         let (added, removed) = diff.counts();
         results = vec![(row_counts(added, removed), ThemeColor::Dim)];
     }
-    let mut status = panel_status(card);
-    if let Some(result) = &card.result {
-        if card.name.as_str() == "zoom"
-            && card.args["id"].is_u64()
-            && !result.is_error
-            && !output.is_empty()
-        {
-            let line = first_line(output);
-            let cue = line
-                .strip_prefix(&argument)
-                .and_then(|s| s.strip_prefix('|'))
-                .unwrap_or(line);
-            argument.push(' ');
-            argument.push_str(&crate::memory_block::one_line(
-                &cue[..cue.floor_char_boundary(160)],
-            ));
-        }
-        if card.name != crate::tool_card::ToolName::Edit {
-            if let Some(count) = line_count(output) {
-                results.push((count, ThemeColor::Dim));
-            }
-        }
-        if !card.result_partial && result.is_error {
-            status = Status::Error;
-        }
+    if card.name.as_str() == "zoom"
+        && card.args["id"].is_u64()
+        && !output.is_empty()
+        && card.result.as_ref().is_some_and(|result| !result.is_error)
+    {
+        let line = first_line(output);
+        let cue = line
+            .strip_prefix(&argument)
+            .and_then(|s| s.strip_prefix('|'))
+            .unwrap_or(line);
+        argument.push(' ');
+        argument.push_str(&crate::memory_block::one_line(
+            &cue[..cue.floor_char_boundary(160)],
+        ));
+    }
+    if card.name != crate::tool_card::ToolName::Edit {
+        results.extend(line_count(output).map(|count| (count, ThemeColor::Dim)));
     }
     SummaryRow {
-        status,
+        status: panel_status(card),
         name: card.name.as_str(),
         argument,
         results,

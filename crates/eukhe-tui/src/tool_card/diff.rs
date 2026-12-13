@@ -140,23 +140,23 @@ fn parse(diff: &str) -> Vec<Row<'_>> {
     diff.split('\n')
         .filter_map(|line| {
             let (head, text) = line.split_once('|')?;
-            let kind = match head.as_bytes().first()? {
-                b'-' => Kind::Removed,
-                b'+' => Kind::Added,
-                b' ' => Kind::Context,
-                _ => return None,
-            };
-            let number: u64 = head[1..].parse().ok()?;
-            let (old_no, new_no) = match kind {
-                Kind::Removed => {
+            let (mark, digits) = head.split_at_checked(1)?;
+            let number: u64 = digits.parse().ok()?;
+            let (kind, old_no, new_no) = match mark {
+                "-" => {
                     shift -= 1;
-                    (Some(number), None)
+                    (Kind::Removed, Some(number), None)
                 }
-                Kind::Added => {
+                "+" => {
                     shift += 1;
-                    (None, Some(number))
+                    (Kind::Added, None, Some(number))
                 }
-                Kind::Context => (Some(number), number.checked_add_signed(shift)),
+                " " => (
+                    Kind::Context,
+                    Some(number),
+                    number.checked_add_signed(shift),
+                ),
+                _ => return None,
             };
             Some(Row {
                 kind,

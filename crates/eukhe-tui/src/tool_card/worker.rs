@@ -8,7 +8,7 @@
 use super::summary::{body_row, duration, string_arg, SummaryRow};
 use super::{panel_status, ToolCallCard};
 use crate::custom_message::forward::Forward;
-use crate::element::{self, Element, Inline, Status, Tick};
+use crate::element::{self, Element, Inline, Tick};
 use crate::error_summary::summarize_error_details;
 use crate::theme::{Theme, ThemeColor};
 use crate::Line;
@@ -34,24 +34,21 @@ pub fn render(card: &ToolCallCard, frame: usize, theme: &Theme, width: usize) ->
     );
     let worker = forward
         .as_ref()
-        .and_then(|forward| forward.worker.clone())
-        .or_else(|| string_arg(&card.args, "worker").map(str::to_string))
-        .unwrap_or_else(|| "worker".to_string());
-    let mut status = panel_status(card);
-    let mut error = None;
-    if let Some(result) = &card.result {
-        if !card.result_partial && result.is_error {
-            status = Status::Error;
-            error = Some(summarize_error_details(result.text_output(false).trim()));
-        }
-    }
+        .and_then(|forward| forward.worker.as_deref())
+        .or_else(|| string_arg(&card.args, "worker"))
+        .unwrap_or("worker");
+    let error = card
+        .result
+        .as_ref()
+        .filter(|result| !card.result_partial && result.is_error)
+        .map(|result| summarize_error_details(result.text_output(false).trim()));
     let argument = if kind.is_empty() {
         format!("{} {worker}", crate::glyphs::ARROW)
     } else {
         format!("{kind} {} {worker}", crate::glyphs::ARROW)
     };
     let mut rows = vec![SummaryRow {
-        status,
+        status: panel_status(card),
         name: card.name.as_str(),
         argument,
         results: Vec::new(),

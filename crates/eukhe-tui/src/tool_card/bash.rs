@@ -8,11 +8,8 @@
 
 use serde_json::Value;
 
-use super::layout::{collapsed_images, images};
-use super::summary::{
-    argument_rows, body_row, duration, failed_output_rows, first_line, line_count, output_rows,
-    string_arg, SummaryRow,
-};
+use super::layout::NativeBody;
+use super::summary::{body_row, duration, first_line, line_count, string_arg, SummaryRow};
 use super::{panel_status, ToolCallCard, ToolResultView};
 use crate::chat::Detail;
 use crate::element::{self, Element, Inline, Status, Tick};
@@ -35,51 +32,37 @@ pub fn render(
         .as_ref()
         .map_or_default(|result| result.text_output(show_images));
     let output = output.trim();
-    let mut summary = summary_row(card, script, output);
-    let failed = summary.status == Status::Error;
-    if failed && !output.is_empty() {
-        summary.error = None;
+    let summary = summary_row(card, script, output);
+    let column = NativeBody::Bash { script, output }.column(
+        card,
+        summary,
+        detail,
+        theme,
+        width,
+        show_images,
+    );
+    element::render(&column, theme, width, Tick(frame))
+}
+
+pub(super) fn script_rows(rows: &mut Vec<Element>, script: Option<&str>, output: &str) {
+    // `bash@1` output opens every step with its `$ <command>` echo, so
+    // the script shows once: as the output's echo rows when the output
+    // carries them, as rows of its own otherwise (a refusal before the
+    // first step, a pi-era `command` call).
+    let echoed = output.starts_with("$ ");
+    for (index, line) in script
+        .filter(|script| !script.is_empty() && !echoed)
+        .into_iter()
+        .flat_map(|script| script.split('\n'))
+        .enumerate()
+    {
+        let text = if index == 0 {
+            format!("$ {line}")
+        } else {
+            format!("  {line}")
+        };
+        rows.push(body_row(vec![Inline::role(text, ThemeColor::BashMode)]));
     }
-    let mut rows = vec![summary.element(width)];
-    if detail.tool_output_expanded() {
-        // `bash@1` output opens every step with its `$ <command>` echo, so
-        // the script shows once: as the output's echo rows when the output
-        // carries them, as rows of its own otherwise (a refusal before the
-        // first step, a pi-era `command` call).
-        let echoed = output.starts_with("$ ");
-        for (index, line) in script
-            .filter(|script| !script.is_empty() && !echoed)
-            .into_iter()
-            .flat_map(|script| script.split('\n'))
-            .enumerate()
-        {
-            let text = if index == 0 {
-                format!("$ {line}")
-            } else {
-                format!("  {line}")
-            };
-            rows.push(body_row(vec![Inline::role(text, ThemeColor::BashMode)]));
-        }
-        argument_rows(&mut rows, &card.args, &["script", "command"]);
-        if !output.is_empty() {
-            let role = if failed {
-                ThemeColor::Muted
-            } else {
-                ThemeColor::ToolOutput
-            };
-            output_rows(&mut rows, output, role, theme, width);
-        }
-        if let Some(warning) = card.result.as_ref().and_then(truncation_warning) {
-            rows.push(body_row(vec![Inline::role(warning, ThemeColor::Warning)]));
-        }
-        rows.extend(images(card.result.as_ref(), show_images, theme));
-    } else {
-        if failed && !output.is_empty() {
-            failed_output_rows(&mut rows, output, theme, width);
-        }
-        rows.extend(collapsed_images(card.result.as_ref(), show_images, theme));
-    }
-    element::render(&Element::Column(rows), theme, width, Tick(frame))
 }
 
 /// The script argument: eukhe's `bash@1` sends `script`; sessions
@@ -96,32 +79,30 @@ pub(super) const DETAIL_KEYS: &[&str] = &["status", "end", "truncation", "fullOu
 /// The script's exit status from the result details (`end.status`), the
 /// refusal word when a step was refused, and `detached` when the script
 /// outlived the blocking budget and went on as a job.
-enum Outcome {
-    Exited(i64),
-    Refused(String),
+enum Outcome<'a> {
+    NonzeroExit(i64),
+    Refused(&'a str),
     Detached,
-    Unknown,
+    Other,
 }
 
-fn outcome(result: &ToolResultView) -> Outcome {
+fn outcome(result: &ToolResultView) -> Outcome<'_> {
     if result.details.get("status").and_then(Value::as_str) == Some("detached") {
         return Outcome::Detached;
     }
-    let Some(end) = result.details.get("end") else {
-        return Outcome::Unknown;
-    };
+    let end = &result.details["end"];
     match end.get("kind").and_then(Value::as_str) {
         Some("refused") => Outcome::Refused(
             end.get("refusal")
                 .and_then(Value::as_str)
-                .unwrap_or("refused")
-                .replace('_', " "),
+                .unwrap_or("refused"),
         ),
         Some("finished" | "exited") => end
             .get("status")
             .and_then(Value::as_i64)
-            .map_or(Outcome::Unknown, Outcome::Exited),
-        Some(_) | None => Outcome::Unknown,
+            .filter(|&code| code != 0)
+            .map_or(Outcome::Other, Outcome::NonzeroExit),
+        Some(_) | None => Outcome::Other,
     }
 }
 
@@ -129,11 +110,10 @@ fn outcome(result: &ToolResultView) -> Outcome {
 pub(super) fn failed(card: &ToolCallCard) -> bool {
     card.result.as_ref().is_some_and(|result| {
         result.is_error
-            || match outcome(result) {
-                Outcome::Exited(code) => code != 0,
-                Outcome::Refused(_) => true,
-                Outcome::Detached | Outcome::Unknown => false,
-            }
+            || matches!(
+                outcome(result),
+                Outcome::NonzeroExit(_) | Outcome::Refused(_)
+            )
     })
 }
 
@@ -149,26 +129,24 @@ fn summary_row<'a>(card: &'a ToolCallCard, script: Option<&str>, output: &str) -
     let mut status = panel_status(card);
     let mut results = Vec::new();
     let mut error = None;
-    if let Some(result) = &card.result {
-        if let Some(count) = line_count(output) {
-            results.push((count, ThemeColor::Dim));
-        }
-        if !card.result_partial {
-            match outcome(result) {
-                Outcome::Exited(0) | Outcome::Unknown => {}
-                Outcome::Exited(code) => {
-                    status = Status::Error;
-                    results.push((format!("exit {code}"), ThemeColor::Error));
-                }
-                Outcome::Refused(refusal) => {
-                    status = Status::Error;
-                    results.push((refusal, ThemeColor::Error));
-                }
-                Outcome::Detached => results.push(("detached".to_string(), ThemeColor::Dim)),
+    if let Some(count) = line_count(output) {
+        results.push((count, ThemeColor::Dim));
+    }
+    if let Some(result) = card.result.as_ref().filter(|_| !card.result_partial) {
+        let failure = match outcome(result) {
+            Outcome::NonzeroExit(code) => Some(format!("exit {code}")),
+            Outcome::Refused(refusal) => Some(refusal.replace('_', " ")),
+            Outcome::Detached => {
+                results.push(("detached".to_string(), ThemeColor::Dim));
+                None
             }
-            if result.is_error && results.iter().all(|(_, role)| *role != ThemeColor::Error) {
-                error = Some(summarize_error_details(output));
-            }
+            Outcome::Other => None,
+        };
+        if let Some(reason) = failure {
+            status = Status::Error;
+            results.push((reason, ThemeColor::Error));
+        } else if result.is_error && output.is_empty() {
+            error = Some(summarize_error_details(output));
         }
     }
     SummaryRow {
@@ -183,52 +161,33 @@ fn summary_row<'a>(card: &'a ToolCallCard, script: Option<&str>, output: &str) -
 
 /// The truncation notice (`[Full output: ... . Truncated: ...]`, warning
 /// color) when the engine cut the output or spilled it to a file.
-fn truncation_warning(result: &ToolResultView) -> Option<String> {
-    let details = result.details.as_object();
-    let truncation = details.and_then(|d| d.get("truncation"));
-    let full_output_path = details
-        .and_then(|d| d.get("fullOutputPath"))
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty());
-    let truncated =
-        truncation.is_some_and(|t| t.get("truncated").and_then(Value::as_bool).unwrap_or(false));
-    if !truncated && full_output_path.is_none() {
-        return None;
-    }
-    let mut warnings: Vec<String> = Vec::new();
-    if let Some(path) = full_output_path {
+pub(super) fn truncation_warning(result: &ToolResultView) -> Option<String> {
+    let details = &result.details;
+    let path = details["fullOutputPath"].as_str().filter(|p| !p.is_empty());
+    let mut warnings = Vec::new();
+    if let Some(path) = path {
         warnings.push(format!("Full output: {path}"));
     }
-    if truncated {
-        let truncation = truncation.expect("checked");
-        let output_lines = truncation.get("outputLines").and_then(Value::as_u64);
-        let total_lines = truncation.get("totalLines").and_then(Value::as_u64);
-        let truncated_by_lines = truncation
-            .get("truncatedBy")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| kind == "lines");
-        match (output_lines, total_lines) {
-            (Some(output), Some(total)) if truncated_by_lines => {
-                warnings.push(format!("Truncated: showing {output} of {total} lines"));
-            }
-            (Some(output), Some(_)) => {
-                let max_bytes = truncation
-                    .get("maxBytes")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(eukhe_types::output::DEFAULT_MAX_BYTES)
-                    as usize;
-                warnings.push(format!(
-                    "Truncated: {output} lines shown ({} limit)",
-                    super::format_size(max_bytes)
-                ));
-            }
-            _ => {}
-        }
+    let truncation = &details["truncation"];
+    if let (Some(true), Some(output), Some(total)) = (
+        truncation["truncated"].as_bool(),
+        truncation["outputLines"].as_u64(),
+        truncation["totalLines"].as_u64(),
+    ) {
+        warnings.push(if truncation["truncatedBy"].as_str() == Some("lines") {
+            format!("Truncated: showing {output} of {total} lines")
+        } else {
+            let max_bytes = truncation["maxBytes"]
+                .as_u64()
+                .unwrap_or(eukhe_types::output::DEFAULT_MAX_BYTES)
+                as usize;
+            format!(
+                "Truncated: {output} lines shown ({} limit)",
+                super::format_size(max_bytes)
+            )
+        });
     }
-    if warnings.is_empty() {
-        return None;
-    }
-    Some(format!("[{}]", warnings.join(". ")))
+    (!warnings.is_empty()).then(|| format!("[{}]", warnings.join(". ")))
 }
 
 #[cfg(test)]

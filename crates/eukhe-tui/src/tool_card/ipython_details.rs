@@ -36,88 +36,52 @@ pub(crate) struct BashCommands {
 }
 
 fn read_bash_commands(value: &Value) -> Option<BashCommands> {
-    let record = value.as_object()?;
     Some(BashCommands {
-        first: record.get("first")?.as_str()?.to_string(),
-        count: record
-            .get("count")?
-            .as_u64()
-            .and_then(|count| usize::try_from(count).ok())?,
-        lines: record
-            .get("lines")?
-            .as_u64()
-            .and_then(|lines| usize::try_from(lines).ok())?,
+        first: value["first"].as_str()?.to_string(),
+        count: usize::try_from(value["count"].as_u64()?).ok()?,
+        lines: usize::try_from(value["lines"].as_u64()?).ok()?,
     })
 }
 
 pub(crate) fn read_error_details(value: &Value) -> Option<IpythonError> {
-    let record = value.as_object()?;
-    let ename = record.get("ename")?.as_str()?.to_string();
     Some(IpythonError {
-        ename,
-        evalue: record
-            .get("evalue")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+        ename: value["ename"].as_str()?.to_string(),
+        evalue: value["evalue"].as_str().unwrap_or_default().to_string(),
     })
 }
 
 /// The `job` details field: `{ id, kind?, label?, startedAtMs? }` (a
 /// job without `kind` is a cell: only a cell holds the kernel).
-fn read_job(value: &Value) -> Option<WaitingJob> {
-    let record = value.as_object()?;
+pub(super) fn read_job(value: &Value) -> Option<WaitingJob> {
     Some(WaitingJob {
-        id: JobId::new(record.get("id")?.as_str()?).ok()?,
-        kind: match record.get("kind").and_then(Value::as_str) {
+        id: JobId::new(value["id"].as_str()?).ok()?,
+        kind: match value["kind"].as_str() {
             Some("cell") | None => WaitingJobKind::Cell,
             Some("shell") => WaitingJobKind::Shell,
             Some(_) => WaitingJobKind::Unknown,
         },
-        label: record
-            .get("label")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        started_at_ms: record.get("startedAtMs").and_then(Value::as_u64),
+        label: value["label"].as_str().unwrap_or_default().to_string(),
+        started_at_ms: value["startedAtMs"].as_u64(),
     })
 }
 
 impl IpythonDetails {
     pub(crate) fn parse(details: &Value) -> IpythonDetails {
-        let empty = IpythonDetails {
-            duration_ms: None,
-            status: None,
-            error_ename: None,
-            error: None,
-            sent_agent_messages: Vec::new(),
-            bash_commands: None,
-            job: None,
-        };
-        let Some(record) = details.as_object() else {
-            return empty;
-        };
-        let error = record.get("error").and_then(read_error_details);
+        let error = details.get("error").and_then(read_error_details);
         IpythonDetails {
-            duration_ms: record.get("durationMs").and_then(Value::as_f64),
-            status: record
-                .get("status")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            error_ename: error.as_ref().map(|e| e.ename.clone()).or_else(|| {
-                record
-                    .get("errorEname")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            }),
+            duration_ms: details["durationMs"].as_f64(),
+            status: details["status"].as_str().map(str::to_string),
+            error_ename: error
+                .as_ref()
+                .map(|e| e.ename.clone())
+                .or_else(|| details["errorEname"].as_str().map(str::to_string)),
             error,
-            sent_agent_messages: record
-                .get("sentAgentMessages")
-                .and_then(Value::as_array)
+            sent_agent_messages: details["sentAgentMessages"]
+                .as_array()
                 .cloned()
                 .unwrap_or_default(),
-            bash_commands: record.get("bashCommands").and_then(read_bash_commands),
-            job: record.get("job").and_then(read_job),
+            bash_commands: details.get("bashCommands").and_then(read_bash_commands),
+            job: details.get("job").and_then(read_job),
         }
     }
 }
@@ -184,20 +148,20 @@ pub(crate) fn parse_sent_agent_message(value: &Value) -> Option<SentAgentMessage
 /// sent messages already summarized above the output (TS
 /// `isAgentMessageReceipt`).
 pub(crate) fn is_agent_message_receipt(text: Option<&str>, messages: &[Value]) -> bool {
-    let Some(text) = text else {
-        return false;
-    };
     if messages.is_empty() {
         return false;
     }
-    let stripped = strip_repr_quotes(text);
-    messages.iter().any(|message| {
-        let Some(id) = message.get("id").and_then(Value::as_str) else {
-            return false;
-        };
-        stripped.starts_with(&format!("{{'id': '{id}"))
-            || stripped.starts_with(&format!("{{\"id\": \"{id}"))
-    })
+    let stripped = strip_repr_quotes(text.unwrap_or_default());
+    let Some(receipt) = stripped
+        .strip_prefix("{'id': '")
+        .or_else(|| stripped.strip_prefix("{\"id\": \""))
+    else {
+        return false;
+    };
+    messages
+        .iter()
+        .filter_map(|message| message["id"].as_str())
+        .any(|id| receipt.starts_with(id))
 }
 
 /// A background shell launched by the cell (TS `readBackgroundShellHandle`:
@@ -210,15 +174,14 @@ pub(crate) struct BackgroundShell {
 /// TS `readLiteralShellLaunch`: the cell is a single `bash('...')` call
 /// (optionally assigned, optionally preceded by the rlm import).
 pub(crate) fn literal_shell_command(code: &str) -> Option<String> {
-    let launch: Vec<&str> = code
+    let source = code
         .trim()
         .lines()
         .filter(|line| {
             !line.trim().is_empty() && !line.trim_start().starts_with("from rlm import bash")
         })
-        .filter(|line| line.trim() != "import rlm")
-        .collect();
-    let source = launch.first()?.trim_end();
+        .find(|line| line.trim() != "import rlm")?
+        .trim_end();
     let open = source.find('(')?;
     if !source.ends_with(')') {
         return None;
@@ -231,12 +194,11 @@ pub(crate) fn literal_shell_command(code: &str) -> Option<String> {
     if !call_name.is_empty() {
         let trimmed = call_name.trim();
         let var = trimmed.strip_suffix('=').map(str::trim_end)?;
-        if var.is_empty()
-            || !var
-                .chars()
-                .next()
-                .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
-            || !var.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+        let mut chars = var.chars();
+        if !chars
+            .next()
+            .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+            || !chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
         {
             return None;
         }

@@ -6,15 +6,15 @@
 
 mod output;
 
-use output::render_output;
+use output::CellOutput;
 use serde_json::Value;
 
 use super::ipython_details::{
     format_duration, is_agent_message_receipt, parse_sent_agent_message, read_background_shell,
-    BackgroundShell, BashCommands, IpythonDetails, IpythonError,
+    read_job, BackgroundShell, IpythonDetails, IpythonError,
 };
 use super::layout::images;
-use super::summary::MARGIN;
+use super::summary::{SummaryParts, MARGIN};
 use super::{highlight, ToolCallCard};
 use crate::chat::Detail;
 use crate::code_preview::{
@@ -31,55 +31,68 @@ use crate::Line;
 /// The output continuation indent (TS `OUTPUT_INDENT`).
 const OUTPUT_INDENT: &str = "   ";
 
-/// The cell status (TS `statusKind`).
-fn cell_status(card: &ToolCallCard, details: &IpythonDetails) -> Status {
-    let result = card.result.as_ref();
-    let is_error = result.is_some_and(|r| r.is_error);
-    if !card.result_partial {
-        if let Some(background) =
-            result.and_then(|r| read_background_shell(cell_code(card), &r.details))
-        {
+/// Both the footer and the card use the same parsed execution and shell
+/// override. A partial cell can display a shell without taking its status.
+struct Cell<'a> {
+    card: &'a ToolCallCard,
+    code: &'a str,
+    details: IpythonDetails,
+    background: Option<BackgroundShell>,
+}
+
+impl<'a> Cell<'a> {
+    fn new(card: &'a ToolCallCard) -> Self {
+        let code = card.args["code"].as_str().unwrap_or_default().trim_end();
+        let raw = card.result.as_ref().map_or(&Value::Null, |r| &r.details);
+        Self {
+            card,
+            code,
+            details: IpythonDetails::parse(raw),
+            background: read_background_shell(code, raw),
+        }
+    }
+
+    fn is_error(&self) -> bool {
+        self.card.result.as_ref().is_some_and(|r| r.is_error)
+            || self.details.status.as_deref() == Some("error")
+    }
+
+    /// The cell status (TS `statusKind`).
+    fn status(&self) -> Status {
+        let card = self.card;
+        if let (false, Some(background)) = (card.result_partial, &self.background) {
             return match background.exit_code {
                 Some(0) => Status::Done,
                 Some(_) => Status::Error,
                 None => Status::Running,
             };
         }
+        if self.is_error() {
+            return Status::Error;
+        }
+        let details = &self.details;
+        if details.status.as_deref() == Some("aborted") {
+            return Status::Aborted;
+        }
+        if card.result_partial {
+            return Status::Running;
+        }
+        if card.started
+            || details.status.is_some()
+            || details.error.is_some()
+            || !details.sent_agent_messages.is_empty()
+            || card.result.as_ref().is_some_and(|r| !r.content.is_empty())
+        {
+            Status::Done
+        } else {
+            Status::Queued
+        }
     }
-    let status = details.status.as_deref();
-    if is_error || status == Some("error") {
-        return Status::Error;
-    }
-    if status == Some("aborted") {
-        return Status::Aborted;
-    }
-    let has_result = result.is_some_and(|r| {
-        details.error.is_some() || !details.sent_agent_messages.is_empty() || !r.content.is_empty()
-    });
-    if !card.result_partial && (status.is_some() || card.started || has_result) {
-        return Status::Done;
-    }
-    if card.result_partial || card.started {
-        Status::Running
-    } else {
-        Status::Queued
-    }
-}
-
-fn cell_code(card: &ToolCallCard) -> &str {
-    card.args
-        .get("code")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
 }
 
 /// The settled cell's `x`: the status mark [`render`] draws.
 pub(super) fn failed(card: &ToolCallCard) -> bool {
-    let details = card.result.as_ref().map_or_else(
-        || IpythonDetails::parse(&Value::Null),
-        |result| IpythonDetails::parse(&result.details),
-    );
-    cell_status(card, &details) == Status::Error
+    Cell::new(card).status() == Status::Error
 }
 
 /// Render the python cell card: the fixed summary line, then the expanded
@@ -93,117 +106,91 @@ pub fn render(
     width: usize,
     show_images: bool,
 ) -> Vec<Line> {
-    let code = cell_code(card).trim_end();
-    let details = card.result.as_ref().map_or_else(
-        || IpythonDetails::parse(&Value::Null),
-        |result| IpythonDetails::parse(&result.details),
-    );
-    let background = card
-        .result
-        .as_ref()
-        .and_then(|result| read_background_shell(code, &result.details));
+    let cell = Cell::new(card);
+    let output = CellOutput::new(&cell);
+    let bash = parse_ipython_bash_cell(cell.code);
+    let body = bash.as_ref().map_or(cell.code, |cell| cell.body.as_str());
+    let input = body.lines().filter(|line| !line.trim().is_empty()).count();
 
     // The top line is identical collapsed or expanded, so detail toggles
     // never shift the layout or indentation.
-    let mut rows = vec![collapsed_line(card, &details, background.as_ref(), code)];
+    let mut rows = vec![collapsed_line(
+        &cell,
+        input,
+        output.visible_lines,
+        bash.is_some(),
+    )];
     // TS renders the sent-message receipt rows below the code (and below
     // the diff rows, which this card does not render) even when the cell
     // is collapsed; the body opens up only when expanded.
-    if detail.tool_output_expanded() {
-        let has_code = render_code(&mut rows, code, theme);
-        render_sent_agent_messages(&mut rows, &details, true, theme, width);
-        render_output(card, &details, &mut rows, has_code, show_images);
+    let expanded = detail.tool_output_expanded();
+    if expanded {
+        render_code(&mut rows, cell.code, bash.is_some(), theme);
+    }
+    render_sent_agent_messages(&mut rows, &cell.details, expanded, theme, width);
+    if expanded {
+        output.render(&cell, &mut rows, show_images);
         // Image blocks render below the card when shown (TS the
         // `N images rendered below` note refers to these rows, which
         // `tool-execution.ts` adds for every tool shell).
         rows.extend(images(card.result.as_ref(), show_images, theme));
-    } else {
-        render_sent_agent_messages(&mut rows, &details, false, theme, width);
     }
     element::render(&Element::Column(rows), theme, width, Tick(frame))
 }
 
 /// The fixed marker + summary line (TS `collapsedLine`).
-fn collapsed_line(
-    card: &ToolCallCard,
-    details: &IpythonDetails,
-    background: Option<&BackgroundShell>,
-    code: &str,
-) -> Element {
-    let dominant = dominant_bash(details, code);
-    let preview = preview_ipython_code(code);
-    let is_bash_cell = parse_ipython_bash_cell(code).is_some();
-    let language_label = if dominant.is_some() {
-        "bash".to_string()
-    } else {
-        match (is_bash_cell, &preview.language) {
-            (true, CodePreviewLanguage::Python) => "bash - python".to_string(),
-            (true | false, CodePreviewLanguage::Bash) => "bash".to_string(),
-            (false, CodePreviewLanguage::Python) => "python".to_string(),
-        }
+fn collapsed_line(cell: &Cell<'_>, input: usize, output: usize, is_bash_cell: bool) -> Element {
+    let details = &cell.details;
+    let card = cell.card;
+    let dominant = details
+        .bash_commands
+        .as_ref()
+        .filter(|bash| bash.lines * BASH_DOMINANCE_DIVISOR >= input);
+    let preview = dominant.map_or_else(
+        || preview_ipython_code(cell.code),
+        |bash| preview_bash_command(&bash.first),
+    );
+    let language_label = match preview.language {
+        CodePreviewLanguage::Bash => "bash",
+        CodePreviewLanguage::Python if dominant.is_some() => "bash",
+        CodePreviewLanguage::Python if is_bash_cell => "bash - python",
+        CodePreviewLanguage::Python => "python",
     };
-
-    let mut parts: Vec<Inline> = vec![
-        Inline::Status {
-            status: cell_status(card, details),
-        },
-        Inline::plain(" "),
-        Inline::role(language_label, ThemeColor::Muted),
-    ];
-    let mut part = |text: String, role: ThemeColor| {
-        if parts.len() == 3 {
-            parts.push(Inline::plain("  "));
-        } else {
-            parts.push(Inline::role(crate::glyphs::SEP, ThemeColor::Dim));
-        }
-        parts.push(Inline::role(text, role));
-    };
-    if let Some(bash) = dominant {
-        let preview = preview_bash_command(&bash.first);
-        if !preview.text.is_empty() {
-            part(preview.text, ThemeColor::Dim);
-        }
-        if bash.count > 1 {
-            part(format!("+{} more", bash.count - 1), ThemeColor::Dim);
-        }
-    } else if !preview.text.is_empty() {
-        part(preview.text, ThemeColor::Dim);
-    } else if !card.started {
-        part("waiting for code".to_string(), ThemeColor::Dim);
+    let mut parts = SummaryParts::new(cell.status(), language_label);
+    if !preview.text.is_empty() {
+        parts.push(preview.text, ThemeColor::Dim);
+    } else if dominant.is_none() && !card.started {
+        parts.push("waiting for code".to_string(), ThemeColor::Dim);
     }
-    if let Some(counts) = line_counts(card, details, code) {
-        part(counts, ThemeColor::Dim);
+    if let Some(bash) = dominant.filter(|bash| bash.count > 1) {
+        parts.push(format!("+{} more", bash.count - 1), ThemeColor::Dim);
+    }
+    if let Some(counts) = line_counts(input, output) {
+        parts.push(counts, ThemeColor::Dim);
     }
     if let Some(job) = job_part(card, details) {
-        part(job, ThemeColor::Muted);
+        parts.push(job, ThemeColor::Muted);
     }
     if let Some(duration) = details.duration_ms {
-        let label = if background.is_some() {
+        let label = if cell.background.is_some() {
             format!("cell {}", format_duration(duration))
         } else {
             format_duration(duration)
         };
-        part(label, ThemeColor::Dim);
+        parts.push(label, ThemeColor::Dim);
     }
-    if !card.result_partial {
-        let error_name = details
-            .error
-            .as_ref()
-            .map(|e| e.ename.clone())
-            .or_else(|| details.error_ename.clone());
-        if let Some(ename) = error_name {
-            part(ename, ThemeColor::Error);
-        }
+    if let (false, Some(ename)) = (card.result_partial, &details.error_ename) {
+        parts.push(ename.clone(), ThemeColor::Error);
     }
-    if let Some(exit_code) = background.and_then(|shell| shell.exit_code) {
-        if exit_code != 0 {
-            part(format!("exit {exit_code}"), ThemeColor::Error);
-        }
+    if let Some(exit_code) = cell
+        .background
+        .as_ref()
+        .and_then(|shell| shell.exit_code)
+        .filter(|&code| code != 0)
+    {
+        parts.push(format!("exit {exit_code}"), ThemeColor::Error);
     }
-    Element::Inset {
-        left: MARGIN,
-        child: Box::new(Element::text(Fit::Keep, parts)),
-    }
+    parts.element()
 }
 
 /// The job the cell's call names on its summary line: `job <id>` once the
@@ -222,12 +209,14 @@ fn job_part(card: &ToolCallCard, details: &IpythonDetails) -> Option<String> {
 /// status: the kernel is held by that detached cell).
 #[must_use]
 pub fn waited_job(card: &ToolCallCard) -> Option<eukhe_types::daemon::WaitingJob> {
-    let result = card.result.as_ref().filter(|_| card.result_partial)?;
-    let details = IpythonDetails::parse(&result.details);
-    if card.name.is_python() && details.status.as_deref() == Some("waiting") {
-        return details.job;
+    let result = card
+        .result
+        .as_ref()
+        .filter(|_| card.result_partial && card.name.is_python())?;
+    if result.details["status"].as_str() != Some("waiting") {
+        return None;
     }
-    None
+    read_job(&result.details["job"])
 }
 
 /// A cell renders as bash when its executed `bash()` lines are at least
@@ -237,36 +226,9 @@ pub fn waited_job(card: &ToolCallCard) -> Option<eukhe_types::daemon::WaitingJob
 /// the non-bash Python.
 const BASH_DOMINANCE_DIVISOR: usize = 2;
 
-fn input_line_count(code: &str) -> usize {
-    let body = parse_ipython_bash_cell(code).map_or_else(|| code.to_string(), |cell| cell.body);
-    body.lines().filter(|line| !line.trim().is_empty()).count()
-}
-
-fn dominant_bash<'a>(details: &'a IpythonDetails, code: &str) -> Option<&'a BashCommands> {
-    details
-        .bash_commands
-        .as_ref()
-        .filter(|bash| bash.lines * BASH_DOMINANCE_DIVISOR >= input_line_count(code))
-}
-
 /// `^in vout lines` (TS `lineCounts`): non-empty input
 /// lines, output lines of the result text.
-fn line_counts(card: &ToolCallCard, details: &IpythonDetails, code: &str) -> Option<String> {
-    let input = input_line_count(code);
-
-    let blocks_text = text_from_blocks(card);
-    let output_text =
-        if is_agent_message_receipt(Some(blocks_text.as_str()), &details.sent_agent_messages) {
-            String::new()
-        } else {
-            blocks_text
-        };
-    let output = if output_text.trim().is_empty() {
-        0
-    } else {
-        output_text.trim().lines().count()
-    };
-
+fn line_counts(input: usize, output: usize) -> Option<String> {
     let mut segments: Vec<String> = Vec::new();
     if input > 0 {
         segments.push(format!("{} {input}", crate::glyphs::UP));
@@ -281,24 +243,6 @@ fn line_counts(card: &ToolCallCard, details: &IpythonDetails, code: &str) -> Opt
     }
 }
 
-/// The text of the result's text blocks (TS `textFromBlocks`).
-fn text_from_blocks(card: &ToolCallCard) -> String {
-    card.result.as_ref().map_or_default(|result| {
-        result
-            .content
-            .iter()
-            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-            .map(|block| {
-                block
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
-}
-
 /// `True` when the line is a magic `!command` line (TS `MAGIC_LINE_PATTERN`).
 fn is_magic_line(statement: &str) -> bool {
     statement.trim_start().starts_with('!')
@@ -307,16 +251,15 @@ fn is_magic_line(statement: &str) -> bool {
 /// The expanded source rows (TS `renderCode`): the first line guttered
 /// `BRANCH`, continuation lines indented; bash cells and magic
 /// lines render in bashMode, python lines syntax highlighted.
-fn render_code(rows: &mut Vec<Element>, code: &str, theme: &Theme) -> bool {
+fn render_code(rows: &mut Vec<Element>, code: &str, is_bash_cell: bool, theme: &Theme) {
     let branch = || vec![Inline::role(crate::glyphs::BRANCH, ThemeColor::Dim)];
     if code.is_empty() {
         rows.push(wrapped(
             branch(),
             vec![Inline::role("waiting for code", ThemeColor::Muted)],
         ));
-        return false;
+        return;
     }
-    let is_bash_cell = parse_ipython_bash_cell(code).is_some();
     let mut highlighted = if is_bash_cell {
         Vec::new()
     } else {
@@ -348,7 +291,6 @@ fn render_code(rows: &mut Vec<Element>, code: &str, theme: &Theme) -> bool {
         };
         rows.push(wrapped(gutter, body));
     }
-    true
 }
 
 /// TS `renderSentAgentMessages`: one summary row per sent receipt below
@@ -362,10 +304,11 @@ fn render_sent_agent_messages(
     theme: &Theme,
     width: usize,
 ) {
-    for sent in &details.sent_agent_messages {
-        let Some(sent) = parse_sent_agent_message(sent) else {
-            continue;
-        };
+    for sent in details
+        .sent_agent_messages
+        .iter()
+        .filter_map(parse_sent_agent_message)
+    {
         if expanded {
             rows.push(Element::blank());
         }

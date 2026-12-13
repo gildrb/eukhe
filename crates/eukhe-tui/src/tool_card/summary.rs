@@ -48,6 +48,36 @@ pub(super) struct SummaryRow<'a> {
     pub(super) error: Option<String>,
 }
 
+/// Both native and Python summaries separate the first part from the
+/// tool name by two spaces, then use a dim separator.
+pub(super) struct SummaryParts(Vec<Inline>);
+
+impl SummaryParts {
+    pub(super) fn new(status: Status, name: &str) -> Self {
+        Self(vec![
+            Inline::Status { status },
+            Inline::plain(" "),
+            Inline::role(name, ThemeColor::Muted),
+        ])
+    }
+
+    pub(super) fn push(&mut self, text: String, role: ThemeColor) {
+        self.0.push(if self.0.len() == 3 {
+            Inline::plain(NAME_GAP)
+        } else {
+            Inline::role(crate::glyphs::SEP, ThemeColor::Dim)
+        });
+        self.0.push(Inline::role(text, role));
+    }
+
+    pub(super) fn element(self) -> Element {
+        Element::Inset {
+            left: MARGIN,
+            child: Box::new(Element::text(Fit::Keep, self.0)),
+        }
+    }
+}
+
 impl SummaryRow<'_> {
     /// The row as one element, fitted to `width`.
     pub(super) fn element(self, width: usize) -> Element {
@@ -98,21 +128,9 @@ impl SummaryRow<'_> {
         };
         let error_budget = budget.saturating_sub(argument_budget);
 
-        let mut parts: Vec<Inline> = vec![
-            Inline::Status { status },
-            Inline::plain(" "),
-            Inline::role(name, ThemeColor::Muted),
-        ];
-        let mut part = |text: String, role: ThemeColor| {
-            if parts.len() == 3 {
-                parts.push(Inline::plain(NAME_GAP));
-            } else {
-                parts.push(Inline::role(sep, ThemeColor::Dim));
-            }
-            parts.push(Inline::role(text, role));
-        };
+        let mut parts = SummaryParts::new(status, name);
         if argument_budget > gap_width {
-            part(
+            parts.push(
                 truncate_to_width(
                     &argument,
                     argument_budget - gap_width,
@@ -122,21 +140,18 @@ impl SummaryRow<'_> {
             );
         }
         for (text, role) in tail {
-            part(text, role);
+            parts.push(text, role);
         }
         // A row too narrow to show more than the ellipsis drops the error
         // text; the `x` mark still says the call failed.
         let error_room = error_budget.saturating_sub(error_lead);
         if let Some(error) = error.filter(|_| error_room > str_width(crate::glyphs::ELLIPSIS)) {
-            part(
+            parts.push(
                 truncate_to_width(&error, error_room, crate::glyphs::ELLIPSIS),
                 ThemeColor::Error,
             );
         }
-        Element::Inset {
-            left: MARGIN,
-            child: Box::new(Element::text(Fit::Keep, parts)),
-        }
+        parts.element()
     }
 }
 
@@ -253,25 +268,11 @@ pub(super) fn failed_output_rows(rows: &mut Vec<Element>, text: &str, theme: &Th
     // (a `$ <command>` echo of a multi-kilobyte script) shows capped here;
     // its full text hangs below the row at the expanded detail.
     let body_width = Gutter::ToolQuote.body_width(width);
-    let lines: Vec<String> = text
-        .split('\n')
-        .map(|line| {
-            if str_width(line) <= body_width {
-                line.to_string()
-            } else {
-                truncate_to_width(line, body_width, crate::glyphs::ELLIPSIS)
-            }
-        })
-        .collect();
-    let count = lines.len();
+    let lines = text.split('\n');
+    let count = lines.clone().count();
+    let cap = |line: &str| truncate_to_width(line, body_width, crate::glyphs::ELLIPSIS);
     if count <= FAILED_HEAD_LINES + FAILED_TAIL_LINES {
-        quote(
-            rows,
-            lines.iter().map(String::as_str),
-            ThemeColor::Muted,
-            theme,
-            width,
-        );
+        quote(rows, lines.map(cap), ThemeColor::Muted, theme, width);
         return;
     }
     let hidden = format!(
@@ -281,33 +282,24 @@ pub(super) fn failed_output_rows(rows: &mut Vec<Element>, text: &str, theme: &Th
     );
     quote(
         rows,
-        lines.iter().take(FAILED_HEAD_LINES).map(String::as_str),
+        lines.clone().take(FAILED_HEAD_LINES).map(cap),
         ThemeColor::Muted,
         theme,
         width,
     );
+    quote(rows, std::iter::once(hidden), ThemeColor::Dim, theme, width);
     quote(
         rows,
-        std::iter::once(hidden.as_str()),
-        ThemeColor::Dim,
-        theme,
-        width,
-    );
-    quote(
-        rows,
-        lines
-            .iter()
-            .skip(count - FAILED_TAIL_LINES)
-            .map(String::as_str),
+        lines.skip(count - FAILED_TAIL_LINES).map(cap),
         ThemeColor::Muted,
         theme,
         width,
     );
 }
 
-fn quote<'a>(
+fn quote<T: Into<String>>(
     rows: &mut Vec<Element>,
-    lines: impl Iterator<Item = &'a str>,
+    lines: impl Iterator<Item = T>,
     role: ThemeColor,
     theme: &Theme,
     width: usize,
