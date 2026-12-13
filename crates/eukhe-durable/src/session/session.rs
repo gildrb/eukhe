@@ -28,8 +28,7 @@ use futures::future::{BoxFuture, FutureExt, Shared};
 use tokio::sync::{oneshot, watch};
 
 use crate::documents::{
-    check_record_scope, check_record_version, materialize_document, resolve_token_address,
-    DocToken, ResolvedAddress, RewindableDocToken,
+    materialize_document, resolve_token_address, DocToken, ResolvedAddress, RewindableDocToken,
 };
 use crate::types::{
     CommitChange, CommitPublication, ConversationRecord, DocumentAddress, DocumentCommitChange,
@@ -40,8 +39,8 @@ use super::cache::{document_retention, DocumentCache, DocumentCacheSizes, Pendin
 use super::error::{SessionError, SessionResult};
 use super::guarded::{FailureLatch, GuardedStorage};
 use super::observation::{
-    CommittedStateSource, CommittedWatch, DocumentWatch, ObservedDocumentValue, Ops,
-    RETIREMENT_OPERATIONS,
+    terminal_value, CommittedStateSource, CommittedWatch, DocumentWatch, ObservedDocumentValue,
+    Ops, RETIREMENT_OPERATIONS,
 };
 use super::transaction::{
     erase, join, Definition, LoadedDocument, TransactionHost, TransactionScope, Tx,
@@ -335,19 +334,8 @@ impl Session {
     /// Internal: resolves with `SessionFailed` the moment the Session fails,
     /// before work underway has ended; never resolves otherwise.
     pub fn failed(&self) -> impl Future<Output = SessionError> + Send + 'static {
-        let mut failed = self.inner.failed.subscribe();
-        async move {
-            let cause = failed
-                .wait_for(Option::is_some)
-                .await
-                .ok()
-                .and_then(|failure| failure.clone());
-            match cause {
-                Some(cause) => SessionError::session_failed(cause),
-                // The sender lives as long as the Session.
-                None => std::future::pending().await,
-            }
-        }
+        let failure = terminal_value(self.inner.failed.subscribe());
+        async move { SessionError::session_failed(failure.await) }
     }
 
     /// Internal: fail the Session with `error`, the first wins, and report it
@@ -412,10 +400,9 @@ impl Session {
         if let Err(error) = self.inner.assert_usable() {
             return ready(Err(error));
         }
-        let inner = Arc::clone(&self.inner);
         let cx = cx.clone();
         self.inner
-            .enqueue(async move { inner.run_commit(change, cx, scope).await })
+            .enqueue_healthy(move |inner| inner.run_commit(change, cx, scope))
             .boxed()
     }
 
@@ -432,10 +419,10 @@ impl Session {
         if let Err(error) = self.inner.assert_usable() {
             return ready(Err(error));
         }
-        let inner = Arc::clone(&self.inner);
         self.inner
-            .enqueue(async move {
-                inner.assert_healthy()?;
+            .enqueue_healthy(move |inner| async move {
+                // Keep the Session alive even if the caller drops its last handle.
+                let _session = inner;
                 job.await
             })
             .boxed()
@@ -468,8 +455,7 @@ impl Session {
         else {
             return Ok(None);
         };
-        check_record_scope(definition.as_ref(), &loaded.record)?;
-        check_record_version(definition.as_ref(), &loaded.record, loaded.stored_version())?;
+        loaded.check_definition(definition)?;
         Ok(Some(OnLineDocument {
             record: loaded.record.clone(),
             version: loaded.value_version,
@@ -549,11 +535,9 @@ impl Session {
             self.inner.touch_document(&resolved.id);
             ready(Ok(Some(cached)))
         } else {
-            let inner = Arc::clone(&self.inner);
             let (definition, cx) = (definition.clone(), cx.clone());
             self.inner
-                .enqueue(async move {
-                    inner.assert_healthy()?;
+                .enqueue_healthy(move |inner| async move {
                     inner
                         .load_document(definition, resolved.id, resolved.address, cx)
                         .await
@@ -564,8 +548,7 @@ impl Session {
             let Some(loaded) = loaded.await? else {
                 return Ok(None);
             };
-            check_record_scope(definition.as_ref(), &loaded.record)?;
-            check_record_version(definition.as_ref(), &loaded.record, loaded.stored_version())?;
+            loaded.check_definition(&definition)?;
             Ok(Some(loaded.value()))
         }
         .boxed()
@@ -582,36 +565,26 @@ impl Session {
         if let Err(error) = self.inner.assert_usable() {
             return ready(Err(error));
         }
-        let inner = Arc::clone(&self.inner);
-        let (definition, cx) = (definition.clone(), cx.clone());
         self.inner
-            .enqueue(async move {
-                inner.assert_healthy()?;
-                let Some(loaded) = inner
-                    .load_document(definition.clone(), resolved.id, resolved.address, cx)
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                let (source, detach) =
-                    inner.attach_document(&definition, &loaded, |value, release| {
-                        Observer::State(CommittedStateSource::new(&value, release))
+            .observe_document(
+                definition,
+                resolved,
+                cx,
+                /*cancellation*/ None,
+                |inner, loaded| {
+                    let (source, detach) = inner.attach_document(loaded, |value, release| {
+                        CommittedStateSource::new(&value, release)
                     })?;
-                let Observer::State(source) = source else {
-                    unreachable!("the factory creates a state source")
-                };
-                let reporter = inner.reporter();
-                let options = ReplicatedStateSourceOptions {
-                    on_error: Some(Arc::new(move |error| reporter(SessionError::other(error)))),
-                };
-                match replicated_state_from_source(&source, options) {
-                    Ok(state) => Ok(Some(state)),
-                    Err(error) => {
+                    let reporter = inner.reporter();
+                    let options = ReplicatedStateSourceOptions {
+                        on_error: Some(Arc::new(move |error| reporter(SessionError::other(error)))),
+                    };
+                    replicated_state_from_source(&source, options).map_err(|error| {
                         detach();
-                        Err(SessionError::other(error))
-                    }
-                }
-            })
+                        SessionError::other(error)
+                    })
+                },
+            )
             .boxed()
     }
 
@@ -627,28 +600,19 @@ impl Session {
             return ready(Err(error));
         }
         let signal = cx.abort_signal();
-        let inner = Arc::clone(&self.inner);
-        let (definition, job_cx) = (definition.clone(), cx.clone());
-        let job_signal = signal.clone();
-        let watch = self.inner.enqueue(async move {
-            inner.assert_healthy()?;
-            check_cancelled(job_signal.as_ref())?;
-            let loaded = inner
-                .load_document(definition.clone(), resolved.id, resolved.address, job_cx)
-                .await?;
-            check_cancelled(job_signal.as_ref())?;
-            let Some(loaded) = loaded else {
-                return Ok(None);
-            };
-            let report = inner.reporter();
-            let (watch, _) = inner.attach_document(&definition, &loaded, |value, release| {
-                Observer::Watch(CommittedWatch::new(value, release, report, None))
-            })?;
-            let Observer::Watch(watch) = watch else {
-                unreachable!("the factory creates a watch")
-            };
-            Ok(Some(watch))
-        });
+        let watch = self.inner.observe_document(
+            definition,
+            resolved,
+            cx,
+            signal.clone(),
+            |inner, loaded| {
+                let report = inner.reporter();
+                let (watch, _) = inner.attach_document(loaded, |value, release| {
+                    CommittedWatch::new(value, release, report, None)
+                })?;
+                Ok(watch)
+            },
+        );
         async move {
             let Some(watch) = watch.await? else {
                 return Ok(None);
@@ -681,11 +645,9 @@ impl Session {
                 "Session.snapshotAsOf() requires a conversation document",
             )));
         };
-        let inner = Arc::clone(&self.inner);
         let (definition, cx) = (definition.clone(), cx.clone());
         self.inner
-            .enqueue(async move {
-                inner.assert_healthy()?;
+            .enqueue_healthy(move |inner| async move {
                 let storage = &inner.storage;
                 let Some(stored_entry) = storage.entry_in(conversation_id, at, &cx).await? else {
                     return Err(SessionError::error(format!(
@@ -731,7 +693,8 @@ impl Session {
     ///
     /// The Session is closed or failed.
     pub fn subscribe_commits(&self, listener: CommitListener) -> SessionResult<Unsubscribe> {
-        self.inner.subscribe_commits(listener)
+        self.inner
+            .subscribe(|state| &mut state.commit_listeners, listener)
     }
 
     /// Internal: [`Session::subscribe_commits`] for the Session's own
@@ -743,7 +706,8 @@ impl Session {
     ///
     /// The Session is closed or failed.
     pub fn observe_commits(&self, listener: InternalCommitListener) -> SessionResult<Unsubscribe> {
-        self.inner.observe_commits(listener)
+        self.inner
+            .subscribe(|state| &mut state.internal_listeners, listener)
     }
 
     /// Register a listener called synchronously when close begins, also when
@@ -754,7 +718,8 @@ impl Session {
     ///
     /// The Session is closed or failed.
     pub fn subscribe_close(&self, listener: CloseListener) -> SessionResult<Unsubscribe> {
-        self.inner.subscribe_close(listener)
+        self.inner
+            .subscribe(|state| &mut state.close_listeners, listener)
     }
 
     /// Drop every loaded tracker on the mutation line; later access cold-loads
@@ -791,27 +756,31 @@ fn check_cancelled(signal: Option<&AbortSignal>) -> SessionResult<()> {
 }
 
 /// An observer attached to one committed incarnation.
-#[derive(Clone)]
-enum Observer {
-    State(CommittedStateSource),
-    Watch(DocumentWatch),
+/// Both callbacks run synchronously in Session listeners and must not block.
+trait Observer: Clone + Send + Sync + 'static {
+    fn advance_document(&self, value: ObservedDocumentValue, ops: Ops, cx: &Context);
+    fn end_session(&self, failure: Option<Arc<SessionError>>);
 }
 
-impl Observer {
-    fn advance(&self, value: ObservedDocumentValue, ops: Ops, cx: &Context) {
-        match self {
-            // A document state's frames carry no caller cancellation; a watch
-            // observes its own cancellation.
-            Self::State(source) => source.advance(&value, ops, without_abort_signal(cx)),
-            Self::Watch(watch) => watch.advance(value, ops, cx.clone()),
-        }
+impl Observer for CommittedStateSource {
+    fn advance_document(&self, value: ObservedDocumentValue, ops: Ops, cx: &Context) {
+        // A document state's frames carry no caller cancellation; a watch
+        // observes its own cancellation.
+        self.advance(&value, ops, without_abort_signal(cx));
     }
 
-    fn close_session(&self, failure: Option<Arc<SessionError>>) {
-        match self {
-            Self::State(source) => source.close_session(),
-            Self::Watch(watch) => watch.close_session(failure),
-        }
+    fn end_session(&self, _failure: Option<Arc<SessionError>>) {
+        self.close_session();
+    }
+}
+
+impl Observer for DocumentWatch {
+    fn advance_document(&self, value: ObservedDocumentValue, ops: Ops, cx: &Context) {
+        self.advance(value, ops, cx.clone());
+    }
+
+    fn end_session(&self, failure: Option<Arc<SessionError>>) {
+        self.close_session(failure);
     }
 }
 
@@ -843,6 +812,23 @@ impl SessionInner {
         job: impl Future<Output = SessionResult<T>> + Send + 'static,
     ) -> impl Future<Output = SessionResult<T>> + Send + 'static {
         join(tokio::spawn(self.line_turn(job)))
+    }
+
+    /// Admitted reads and commits may finish during close, but never start
+    /// their work after a failure earlier on the line.
+    fn enqueue_healthy<T, Fut>(
+        self: &Arc<Self>,
+        job: impl FnOnce(Arc<Self>) -> Fut + Send + 'static,
+    ) -> impl Future<Output = SessionResult<T>> + Send + 'static
+    where
+        T: Send + 'static,
+        Fut: Future<Output = SessionResult<T>> + Send + 'static,
+    {
+        let inner = Arc::clone(self);
+        self.enqueue(async move {
+            inner.assert_healthy()?;
+            job(inner).await
+        })
     }
 
     /// Take the next turn on the mutation line now; the returned future waits
@@ -887,17 +873,23 @@ impl SessionInner {
         }
     }
 
+    /// Latch the first cause before notifying waiters, listeners or reports.
+    fn record_failure(&self, cause: impl FnOnce() -> Arc<SessionError>) -> bool {
+        let mut state = self.lock();
+        if state.failure.is_some() {
+            return false;
+        }
+        state.failure = Some(cause());
+        true
+    }
+
     /// Fail the Session with `error`; the first wins. Admission ends, close
     /// listeners run now, the Session then closes itself in the background,
     /// and the error is reported once.
     fn fail(&self, error: SessionError) {
         let error = Arc::new(error);
-        {
-            let mut state = self.lock();
-            if state.failure.is_some() {
-                return;
-            }
-            state.failure = Some(Arc::clone(&error));
+        if !self.record_failure(|| Arc::clone(&error)) {
+            return;
         }
         self.failed.send_replace(Some(Arc::clone(&error)));
         // Seal first, so a report handler that calls back finds the Session
@@ -938,28 +930,16 @@ impl SessionInner {
                                 state.internal_listeners.clear();
                                 state.cache.close();
                             }
-                            match line.storage.close(&cleanup).await {
-                                Ok(()) => Ok(()),
-                                Err(error) => {
-                                    let error = SessionError::from(error);
-                                    // A Storage that cannot close is a failed
-                                    // one; an earlier failure stays the cause.
-                                    let first = {
-                                        let mut state = line.lock();
-                                        if state.failure.is_none() {
-                                            state.failure = Some(Arc::new(error.clone()));
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    };
-                                    if first {
-                                        line.failed.send_replace(Some(Arc::new(error.clone())));
-                                        line.hooks.report(error.clone());
-                                    }
-                                    Err(error)
+                            line.storage.close(&cleanup).await.map_err(|error| {
+                                let error = SessionError::from(error);
+                                // A Storage that cannot close is a failed
+                                // one; an earlier failure stays the cause.
+                                if line.record_failure(|| Arc::new(error.clone())) {
+                                    line.failed.send_replace(Some(Arc::new(error.clone())));
+                                    line.hooks.report(error.clone());
                                 }
-                            }
+                                error
+                            })
                         })
                         .await;
                     let end = match inner.lock().failure.clone() {
@@ -988,64 +968,27 @@ impl SessionInner {
         }
     }
 
-    fn observe_commits(&self, listener: InternalCommitListener) -> SessionResult<Unsubscribe> {
+    fn subscribe<L: 'static>(
+        &self,
+        listeners: fn(&mut SessionState) -> &mut Vec<(u64, L)>,
+        listener: L,
+    ) -> SessionResult<Unsubscribe> {
         self.assert_usable()?;
         let mut state = self.lock();
         let id = state.next_listener;
         state.next_listener += 1;
-        state.internal_listeners.push((id, listener));
+        listeners(&mut state).push((id, listener));
         let this = self.this.clone();
-        Ok(Unsubscribe {
-            remove: Box::new(move || {
-                let Some(inner) = this.upgrade() else {
-                    return false;
-                };
-                let mut state = inner.lock();
-                let before = state.internal_listeners.len();
-                state.internal_listeners.retain(|(other, _)| *other != id);
-                state.internal_listeners.len() != before
-            }),
-        })
-    }
-
-    fn subscribe_commits(&self, listener: CommitListener) -> SessionResult<Unsubscribe> {
-        self.assert_usable()?;
-        let mut state = self.lock();
-        let id = state.next_listener;
-        state.next_listener += 1;
-        state.commit_listeners.push((id, listener));
-        let this = self.this.clone();
-        Ok(Unsubscribe {
-            remove: Box::new(move || {
-                let Some(inner) = this.upgrade() else {
-                    return false;
-                };
-                let mut state = inner.lock();
-                let before = state.commit_listeners.len();
-                state.commit_listeners.retain(|(other, _)| *other != id);
-                state.commit_listeners.len() != before
-            }),
-        })
-    }
-
-    fn subscribe_close(&self, listener: CloseListener) -> SessionResult<Unsubscribe> {
-        self.assert_usable()?;
-        let mut state = self.lock();
-        let id = state.next_listener;
-        state.next_listener += 1;
-        state.close_listeners.push((id, listener));
-        let this = self.this.clone();
-        Ok(Unsubscribe {
-            remove: Box::new(move || {
-                let Some(inner) = this.upgrade() else {
-                    return false;
-                };
-                let mut state = inner.lock();
-                let before = state.close_listeners.len();
-                state.close_listeners.retain(|(other, _)| *other != id);
-                state.close_listeners.len() != before
-            }),
-        })
+        Ok(Unsubscribe::new(move || {
+            let Some(inner) = this.upgrade() else {
+                return false;
+            };
+            let mut state = inner.lock();
+            let entries = listeners(&mut state);
+            let before = entries.len();
+            entries.retain(|(other, _)| *other != id);
+            entries.len() != before
+        }))
     }
 
     async fn run_commit<T, F, Fut>(
@@ -1058,7 +1001,6 @@ impl SessionInner {
         F: FnOnce(Tx) -> Fut,
         Fut: Future<Output = SessionResult<T>>,
     {
-        self.assert_healthy()?;
         check_cancelled(cx.abort_signal().as_ref())?;
         let host: Arc<dyn TransactionHost> = Arc::clone(&self) as Arc<dyn TransactionHost>;
         let tx = Tx::new(host, cx.clone(), scope);
@@ -1075,42 +1017,29 @@ impl SessionInner {
                 return Err(error);
             }
         };
-        let writes = match tx.settle_success().await {
-            Ok(writes) => writes,
-            Err(error) => {
-                // Settlement aborted every change already.
-                self.sweep_documents();
-                return Err(error);
-            }
-        };
+        let writes = tx.settle_success().await.inspect_err(|_| {
+            // Settlement aborted every change already.
+            self.sweep_documents();
+        })?;
         if writes.is_empty() {
             tx.discard();
-            self.sweep_documents();
-            return Ok(result);
-        }
-        // Once admitted, caller cancellation does not interrupt Storage settlement.
-        let seq = match self
-            .storage
-            .commit(&writes, &without_abort_signal(&cx))
-            .await
-        {
-            Ok(seq) => seq,
-            Err(error) => {
-                // The guard has failed the Session.
-                tx.discard();
-                return Err(SessionError::from(error));
-            }
-        };
-        let documents = match tx.adopt(seq) {
-            Ok(documents) => documents,
-            Err(error) => {
+        } else {
+            // Once admitted, caller cancellation does not interrupt Storage settlement.
+            let seq = self
+                .storage
+                .commit(&writes, &without_abort_signal(&cx))
+                .await
+                .inspect_err(|_| {
+                    // The guard has failed the Session.
+                    tx.discard();
+                })?;
+            let documents = tx.adopt(seq).inspect_err(|error| {
                 // Storage already committed; a failed adoption leaves memory
                 // behind durable state.
                 self.fail(error.clone());
-                return Err(error);
-            }
-        };
-        self.publish(seq, writes, documents, &cx);
+            })?;
+            self.publish(seq, writes, documents, &cx);
+        }
         self.sweep_documents();
         Ok(result)
     }
@@ -1167,19 +1096,41 @@ impl SessionInner {
         }
     }
 
-    /// Attach an observer to one committed incarnation: check the definition,
-    /// then forward this incarnation's committed changes and close. The
+    /// Load, validate, and attach in one turn. A watch checks cancellation
+    /// on both sides of the load, even if the document turns out to be absent.
+    fn observe_document<T: Send + 'static>(
+        self: &Arc<Self>,
+        definition: &Definition,
+        resolved: ResolvedAddress,
+        cx: &Context,
+        cancellation: Option<AbortSignal>,
+        attach: impl FnOnce(&Self, &LoadedDocument) -> SessionResult<T> + Send + 'static,
+    ) -> impl Future<Output = SessionResult<Option<T>>> + Send + 'static {
+        let (definition, cx) = (definition.clone(), cx.clone());
+        self.enqueue_healthy(move |inner| async move {
+            check_cancelled(cancellation.as_ref())?;
+            let loaded = inner
+                .load_document(definition.clone(), resolved.id, resolved.address, cx)
+                .await?;
+            check_cancelled(cancellation.as_ref())?;
+            let Some(loaded) = loaded else {
+                return Ok(None);
+            };
+            loaded.check_definition(&definition)?;
+            attach(&inner, &loaded).map(Some)
+        })
+    }
+
+    /// Attach an observer to one validated incarnation, then forward this
+    /// incarnation's committed changes and close. The
     /// returned detach removes both subscriptions. Attached, the incarnation
     /// stays cached; once its last observer detaches, or it retires, it is
     /// idle again.
-    fn attach_document(
+    fn attach_document<O: Observer>(
         &self,
-        definition: &Definition,
-        loaded: &Arc<LoadedDocument>,
-        create: impl FnOnce(ObservedDocumentValue, Box<dyn FnOnce() + Send>) -> Observer,
-    ) -> SessionResult<(Observer, Arc<dyn Fn() + Send + Sync>)> {
-        check_record_scope(definition.as_ref(), &loaded.record)?;
-        check_record_version(definition.as_ref(), &loaded.record, loaded.stored_version())?;
+        loaded: &LoadedDocument,
+        create: impl FnOnce(ObservedDocumentValue, Box<dyn FnOnce() + Send>) -> O,
+    ) -> SessionResult<(O, Arc<dyn Fn() + Send + Sync>)> {
         let unpin = self.pin_document(&loaded.address_id, loaded.record.id);
         let subscriptions: Arc<Mutex<Vec<Unsubscribe>>> = Arc::default();
         let detach: Arc<dyn Fn() + Send + Sync> = {
@@ -1197,67 +1148,63 @@ impl SessionInner {
         };
         let release = Arc::clone(&detach);
         let observer = create(Some(loaded.value()), Box::new(move || release()));
-        let observed_version = Arc::new(Mutex::new(loaded.value_version));
+        let observed_version = Mutex::new(loaded.value_version);
         let record_id = loaded.record.id;
         let commit = {
             let observer = observer.clone();
             let unpin = Arc::clone(&unpin);
-            self.observe_commits(Arc::new(move |publication, cx| {
-                for change in &publication.changes {
-                    let CommitChange::Document(DocumentCommitChange::Document {
-                        record,
-                        version,
-                        value,
-                        ops,
-                        ..
-                    }) = change
-                    else {
-                        continue;
-                    };
-                    if record.id != record_id {
-                        continue;
+            self.subscribe::<InternalCommitListener>(
+                |state| &mut state.internal_listeners,
+                Arc::new(move |publication, cx| {
+                    for change in &publication.changes {
+                        let CommitChange::Document(DocumentCommitChange::Document {
+                            record,
+                            version,
+                            value,
+                            ops,
+                            ..
+                        }) = change
+                        else {
+                            continue;
+                        };
+                        if record.id != record_id {
+                            continue;
+                        }
+                        let ops = observed_operations(&observed_version, *version, value, ops);
+                        // A migration-only base changes nothing for an observer of
+                        // the new version.
+                        if ops.is_empty() {
+                            continue;
+                        }
+                        // A retired incarnation never changes again: its
+                        // observers keep their last value but pin nothing.
+                        if value.is_none() {
+                            unpin();
+                        }
+                        observer.advance_document(value.clone(), ops, cx);
                     }
-                    let ops = observed_operations(&observed_version, *version, value, ops);
-                    // A migration-only base changes nothing for an observer of
-                    // the new version.
-                    if ops.is_empty() {
-                        continue;
-                    }
-                    // A retired incarnation never changes again: its
-                    // observers keep their last value but pin nothing.
-                    if value.is_none() {
-                        unpin();
-                    }
-                    observer.advance(value.clone(), ops, cx);
-                }
-                Ok(())
-            }))
-        };
-        let commit = match commit {
-            Ok(commit) => commit,
-            Err(error) => {
-                unpin();
-                return Err(error);
-            }
-        };
+                    Ok(())
+                }),
+            )
+        }
+        .inspect_err(|_| unpin())?;
         let close = {
             let observer = observer.clone();
             let session = self.this.clone();
-            self.subscribe_close(Arc::new(move || {
-                let failure = session
-                    .upgrade()
-                    .and_then(|inner| inner.lock().failure.clone());
-                observer.close_session(failure);
-            }))
-        };
-        let close = match close {
-            Ok(close) => close,
-            Err(error) => {
-                commit.unsubscribe();
-                unpin();
-                return Err(error);
-            }
-        };
+            self.subscribe::<CloseListener>(
+                |state| &mut state.close_listeners,
+                Arc::new(move || {
+                    let failure = session
+                        .upgrade()
+                        .and_then(|inner| inner.lock().failure.clone());
+                    observer.end_session(failure);
+                }),
+            )
+        }
+        .inspect_err(|_| {
+            commit.unsubscribe();
+            unpin();
+        })?;
         subscriptions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

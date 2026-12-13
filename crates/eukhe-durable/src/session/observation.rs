@@ -44,11 +44,10 @@ struct SourceState {
     attachments: Vec<(u64, Arc<SessionSourceAttachment>)>,
     next_attachment: u64,
     release: Option<Box<dyn FnOnce() + Send>>,
-    /// Released on disposal.
+    /// Present until disposal, including a retired incarnation's JSON null.
     value: Option<JsonValue>,
     cursor: i64,
     retired: bool,
-    closed: bool,
 }
 
 fn lock_source(state: &Mutex<SourceState>) -> std::sync::MutexGuard<'_, SourceState> {
@@ -65,7 +64,6 @@ impl CommittedStateSource {
                 value: Some(value.to_json()),
                 cursor: 0,
                 retired: false,
-                closed: false,
             })),
         }
     }
@@ -74,15 +72,13 @@ impl CommittedStateSource {
     pub(crate) fn advance<T: ObservedValue>(&self, value: &T, ops: Ops, context: Context) {
         let (frame, attachments) = {
             let mut state = lock_source(&self.inner);
-            if state.closed || state.retired {
+            if state.value.is_none() || state.retired {
                 return;
             }
             let json = value.to_json();
             state.value = Some(json.clone());
             state.cursor += 1;
-            if value.is_retirement() {
-                state.retired = true;
-            }
+            state.retired = value.is_retirement();
             let frame = ReplicatedStateSourceFrame {
                 cursor: state.cursor,
                 value: json,
@@ -105,7 +101,7 @@ impl CommittedStateSource {
     pub(crate) fn close_session(&self) {
         let attachments: Vec<_> = {
             let state = lock_source(&self.inner);
-            if state.closed {
+            if state.value.is_none() {
                 return;
             }
             state
@@ -124,30 +120,25 @@ impl CommittedStateSource {
 fn finish_source_disposal(inner: &Mutex<SourceState>) {
     let release = {
         let mut state = lock_source(inner);
-        if state.closed {
+        let Some(release) = state.release.take() else {
             return;
-        }
-        state.closed = true;
+        };
         state.value = None;
-        state.release.take()
+        release
     };
-    if let Some(release) = release {
-        release();
-    }
+    release();
 }
 
 impl ReplicatedStateSource for CommittedStateSource {
     fn attach(&self) -> Result<Box<dyn ReplicatedStateSourceAttachment>, BoxError> {
         let mut state = lock_source(&self.inner);
-        if state.closed {
-            return Err("State source is closed".into());
-        }
+        let value = state.value.clone().ok_or("State source is closed")?;
         let id = state.next_attachment;
         state.next_attachment += 1;
         let source = Arc::downgrade(&self.inner);
         let attachment = Arc::new(SessionSourceAttachment {
             snapshot: ReplicatedStateSourceSnapshot {
-                value: state.value.clone().unwrap_or(JsonValue::Null),
+                value,
                 cursor: state.cursor,
             },
             state: Mutex::new(AttachmentState {
@@ -167,7 +158,6 @@ impl ReplicatedStateSource for CommittedStateSource {
                 frames: VecDeque::new(),
                 listener: None,
                 activated: false,
-                disposed: false,
                 scheduled: false,
                 delivering: false,
             }),
@@ -177,16 +167,12 @@ impl ReplicatedStateSource for CommittedStateSource {
     }
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "one-to-one port of the TS attachment's private flags"
-)]
 struct AttachmentState {
+    /// Taken on disposal. `activated` survives it for repeated activation errors.
     release: Option<Box<dyn FnOnce() + Send>>,
     frames: VecDeque<ReplicatedStateSourceFrame>,
     listener: Option<SourceFrameListener>,
     activated: bool,
-    disposed: bool,
     scheduled: bool,
     delivering: bool,
 }
@@ -203,7 +189,7 @@ impl SessionSourceAttachment {
 
     fn publish(self: &Arc<Self>, frame: ReplicatedStateSourceFrame) {
         let mut state = self.lock();
-        if state.disposed {
+        if state.release.is_none() {
             return;
         }
         state.frames.push_back(frame);
@@ -214,13 +200,7 @@ impl SessionSourceAttachment {
         let attachment = Arc::clone(self);
         // TS `queueMicrotask`: deliver after the publishing commit's listeners.
         tokio::spawn(async move {
-            {
-                let mut state = attachment.lock();
-                state.scheduled = false;
-                if state.disposed {
-                    return;
-                }
-            }
+            attachment.lock().scheduled = false;
             attachment.drain();
         });
     }
@@ -228,23 +208,20 @@ impl SessionSourceAttachment {
     fn dispose_now(&self) {
         let release = {
             let mut state = self.lock();
-            if state.disposed {
+            let Some(release) = state.release.take() else {
                 return;
-            }
-            state.disposed = true;
+            };
             state.frames.clear();
             state.listener = None;
-            state.release.take()
+            release
         };
-        if let Some(release) = release {
-            release();
-        }
+        release();
     }
 
     fn drain(&self) {
         let listener = {
             let mut state = self.lock();
-            if state.delivering || state.disposed {
+            if state.delivering {
                 return;
             }
             let Some(listener) = state.listener.clone() else {
@@ -254,14 +231,8 @@ impl SessionSourceAttachment {
             listener
         };
         loop {
-            let frame = {
-                let mut state = self.lock();
-                if state.disposed {
-                    break;
-                }
-                state.frames.pop_front()
-            };
-            let Some(frame) = frame else {
+            // Disposal clears both the listener and every undelivered frame.
+            let Some(frame) = self.lock().frames.pop_front() else {
                 break;
             };
             listener(frame);
@@ -284,7 +255,7 @@ impl ReplicatedStateSourceAttachment for AttachmentHandle {
             if state.activated {
                 return Err("State attachment is already active".into());
             }
-            if state.disposed {
+            if state.release.is_none() {
                 return Err("State attachment is disposed".into());
             }
             state.activated = true;
@@ -416,12 +387,6 @@ enum WatchPhase {
 }
 
 impl WatchPhase {
-    /// Whether a listener is installed (the old `started`).
-    #[must_use]
-    fn started(&self) -> bool {
-        !matches!(self, Self::NotStarted)
-    }
-
     /// The terminal result, if any (the old `end`).
     #[must_use]
     fn end(&self) -> Option<&WatchEnd> {
@@ -481,6 +446,20 @@ impl<T: ObservedValue> fmt::Debug for CommittedWatch<T> {
     }
 }
 
+/// Wait for a terminal value. Like an unresolved TS promise, this never
+/// settles if every sender disappears before publishing a result.
+pub(super) async fn terminal_value<T: Clone>(mut receiver: watch::Receiver<Option<T>>) -> T {
+    let value = receiver
+        .wait_for(Option::is_some)
+        .await
+        .ok()
+        .and_then(|value| value.clone());
+    match value {
+        Some(value) => value,
+        None => std::future::pending().await,
+    }
+}
+
 impl<T: ObservedValue> CommittedWatch<T> {
     /// A watch at `value`; `detach` runs once when it terminates. `report`
     /// gets a listener's failure, which also ends the watch. `replace` gives
@@ -530,22 +509,7 @@ impl<T: ObservedValue> CommittedWatch<T> {
     /// Settles when the watch terminates; an already-running callback remains
     /// caller-owned.
     pub fn closed(&self) -> impl Future<Output = WatchEnd> + Send + 'static {
-        let mut receiver = self.inner.closed.subscribe();
-        async move {
-            loop {
-                if let Some(end) = receiver.borrow_and_update().clone() {
-                    return end;
-                }
-                // Every handle dropped without the watch ending: like an
-                // unresolved TS promise, `closed` never settles.
-                if receiver.changed().await.is_err() {
-                    if let Some(end) = receiver.borrow().clone() {
-                        return end;
-                    }
-                    return std::future::pending().await;
-                }
-            }
-        }
+        terminal_value(self.inner.closed.subscribe())
     }
 
     /// Install the sole asynchronous listener. Never invokes it inline.
@@ -566,9 +530,7 @@ impl<T: ObservedValue> CommittedWatch<T> {
         }
         state.phase = WatchPhase::Idle;
         state.listener = Some(listener);
-        if !state.pending.is_empty() {
-            self.schedule(&mut state);
-        }
+        self.schedule(&mut state);
         Ok(())
     }
 
@@ -642,12 +604,10 @@ impl<T: ObservedValue> CommittedWatch<T> {
         if state.phase.end().is_some() || state.retired {
             return;
         }
-        if value.is_retirement() {
-            state.retired = true;
-        }
+        state.retired = value.is_retirement();
         state.queued += 1;
         let seq = state.queued;
-        if state.pending.len() >= MAX_PENDING_WATCH_FRAMES {
+        let (value, ops) = if state.pending.len() >= MAX_PENDING_WATCH_FRAMES {
             state.pending.clear();
             let replacement = self
                 .inner
@@ -655,27 +615,21 @@ impl<T: ObservedValue> CommittedWatch<T> {
                 .as_ref()
                 .map_or(value, |replace| replace());
             let ops: Ops = Arc::from(vec![Op::Replace(replacement.to_json())]);
-            state.pending.push_back(WatchFrame {
-                value: replacement,
-                ops,
-                context,
-                seq,
-            });
+            (replacement, ops)
         } else {
-            state.pending.push_back(WatchFrame {
-                value,
-                ops,
-                context,
-                seq,
-            });
-        }
-        if state.phase.started() {
-            self.schedule(&mut state);
-        }
+            (value, ops)
+        };
+        state.pending.push_back(WatchFrame {
+            value,
+            ops,
+            context,
+            seq,
+        });
+        self.schedule(&mut state);
     }
 
     fn schedule(&self, state: &mut WatchState<T>) {
-        if !matches!(state.phase, WatchPhase::Idle) {
+        if !matches!(state.phase, WatchPhase::Idle) || state.pending.is_empty() {
             return;
         }
         state.phase = WatchPhase::Scheduled;
@@ -698,9 +652,6 @@ impl<T: ObservedValue> CommittedWatch<T> {
         loop {
             let (frame, listener) = {
                 let mut state = self.lock();
-                if state.phase.end().is_some() {
-                    break;
-                }
                 let Some(frame) = state.pending.pop_front() else {
                     break;
                 };
@@ -733,9 +684,7 @@ impl<T: ObservedValue> CommittedWatch<T> {
             if matches!(state.phase, WatchPhase::Running) {
                 state.phase = WatchPhase::Idle;
             }
-            if state.phase.end().is_none() && !state.pending.is_empty() {
-                self.schedule(&mut state);
-            }
+            self.schedule(&mut state);
         }
         self.finish_if_ready();
     }
@@ -743,16 +692,14 @@ impl<T: ObservedValue> CommittedWatch<T> {
     fn terminate(&self, end: WatchEnd) {
         let detach = {
             let mut state = self.lock();
-            if state.phase.end().is_some() {
+            let Some(detach) = state.detach.take() else {
                 return;
-            }
+            };
             state.phase = WatchPhase::Terminated(end);
             state.pending.clear();
-            state.detach.take()
+            detach
         };
-        if let Some(detach) = detach {
-            detach();
-        }
+        detach();
         self.inner
             .delivery
             .send_modify(|delivery| delivery.ended = true);

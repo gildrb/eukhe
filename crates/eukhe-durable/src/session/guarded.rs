@@ -95,24 +95,18 @@ impl GuardedStorage {
             let underway = Underway(&self.underway);
             let result = run().await;
             drop(underway);
-            match result {
-                Ok(value) => {
-                    self.assert_healthy()?;
-                    Ok(value)
-                }
-                Err(error) => {
-                    self.assert_healthy()?;
-                    // An invalid read, or one its caller cancelled, says nothing
-                    // about the Storage; it fails that call only.
-                    let exempt = read.is_some_and(|cx| error.is_request() || cx.aborted());
-                    if !exempt {
-                        if let Some(latch) = self.latch.upgrade() {
-                            latch.fail(SessionError::from(error.clone()));
-                        }
+            self.assert_healthy()?;
+            if let Err(error) = &result {
+                // An invalid read, or one its caller cancelled, says nothing
+                // about the Storage; it fails that call only.
+                let exempt = read.is_some_and(|cx| error.is_request() || cx.aborted());
+                if !exempt {
+                    if let Some(latch) = self.latch.upgrade() {
+                        latch.fail(SessionError::from(error.clone()));
                     }
-                    Err(error)
                 }
             }
+            result
         }
         .boxed()
     }

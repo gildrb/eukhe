@@ -109,6 +109,12 @@ impl LoadedDocument {
         self.deltas_since_base.load(Ordering::Relaxed)
     }
 
+    pub(super) fn check_definition(&self, definition: &Definition) -> SessionResult<()> {
+        check_record_scope(definition.as_ref(), &self.record)?;
+        check_record_version(definition.as_ref(), &self.record, self.stored_version())?;
+        Ok(())
+    }
+
     /// Current tracked value.
     pub(crate) fn value(&self) -> Arc<JsonObject> {
         object_value(&self.tracker.value())
@@ -1079,8 +1085,7 @@ impl Tx {
         if let Some(loaded) = loaded {
             let mut state = self.lock();
             state.assert_open()?;
-            check_record_scope(definition.as_ref(), &loaded.record)?;
-            check_record_version(definition.as_ref(), &loaded.record, loaded.stored_version())?;
+            loaded.check_definition(&definition)?;
             let change = loaded.tracker.begin_change();
             return state.documents[index].begin(DocumentTarget::Loaded(loaded), change);
         }
