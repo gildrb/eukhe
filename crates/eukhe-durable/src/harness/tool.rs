@@ -235,10 +235,7 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
         Enter::Run { call, tool } => (call, tool),
         Enter::Unavailable(call) => {
             let agent = runtime.agent(&cx).await?;
-            let offered = match &input {
-                ToolTaskInput::Model { .. } => &agent.tools,
-                ToolTaskInput::Nested { .. } => &agent.callable,
-            };
+            let offered = agent.tools_for(&input);
             let error = harness_error(
                 "tool_unavailable",
                 &tool_unavailable_message(
@@ -277,7 +274,7 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
     let intent = ToolTaskCheckpoint::Execute {
         arguments: args.clone(),
         repairs: repairs.clone(),
-        replay: tool.replay.unwrap_or(ToolReplay::Unsafe),
+        replay: tool.replay_of(),
         probe: None,
     };
     // A nested slot shows the arguments the call runs with, which repair,
@@ -366,10 +363,7 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
             let policy = repeat_policy(policy(replay), now);
             match probed(&probe, record, Mode::Resume, policy).await {
                 Verdict::Launch => Recover::Rerun { call, tool },
-                Verdict::Adopt => {
-                    let result = landed(&call);
-                    return complete(&runtime, &input, &call, result, &cx).await;
-                }
+                Verdict::Adopt => return adopted(&runtime, &input, &call, &cx).await,
                 Verdict::Interrupt => Recover::Interrupted {
                     call,
                     tool: Some(tool),
@@ -438,10 +432,7 @@ async fn abort(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()
                 None => Verdict::Interrupt,
             };
             match verdict {
-                Verdict::Adopt => {
-                    let result = landed(&call);
-                    return complete(&runtime, &task.input, &call, result, &cx).await;
-                }
+                Verdict::Adopt => return adopted(&runtime, &task.input, &call, &cx).await,
                 Verdict::Abandon => {
                     let message = format!(
                         "Tool {} did not run: a restart ended its caller before its change landed",
@@ -539,6 +530,17 @@ fn landed(call: &ToolCall) -> ToolExecutionResult {
     }
 }
 
+/// Settle a call a restart found landed: it ran, though its own result died
+/// with the process.
+async fn adopted(
+    runtime: &Runtime,
+    input: &ToolTaskInput,
+    call: &ToolHookCall,
+    cx: &Context,
+) -> SessionResult<()> {
+    complete(runtime, input, call, landed(call), cx).await
+}
+
 /// Settle a call a restart cut, whose outcome nobody can tell and whose
 /// repeat is not safe: it is treated as not run. Its result says it was
 /// interrupted, and the effects ledger notes it in the same commit, for
@@ -628,7 +630,7 @@ fn policy(replay: ToolReplay) -> Replay {
 /// names none is unsafe).
 fn offered(tool: Option<Arc<ToolRegistration>>) -> Option<(Arc<ToolRegistration>, Replay)> {
     tool.map(|tool| {
-        let replay = policy(tool.replay.unwrap_or(ToolReplay::Unsafe));
+        let replay = policy(tool.replay_of());
         (tool, replay)
     })
 }
@@ -707,14 +709,13 @@ async fn resolve_call(
     let Some(call) = call else {
         return Ok((None, None));
     };
-    // The called tool: among the tools the model is offered for a model-issued
-    // call, else among those tools may call.
+    // The called tool: among the tools a call of this kind resolves among.
     let agent = runtime.agent(cx).await?;
-    let tools = match input {
-        ToolTaskInput::Model { .. } => &agent.tools,
-        ToolTaskInput::Nested { .. } => &agent.callable,
-    };
-    let tool = tools.iter().find(|tool| tool.name == call.name).cloned();
+    let tool = agent
+        .tools_for(input)
+        .iter()
+        .find(|tool| tool.name == call.name)
+        .cloned();
     Ok((Some(call), tool))
 }
 

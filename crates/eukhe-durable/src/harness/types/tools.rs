@@ -533,6 +533,13 @@ impl ToolRegistration {
         }
     }
 
+    /// The replay policy the gate reads: the named one, `Unsafe` for a
+    /// tool that names none.
+    #[must_use]
+    pub fn replay_of(&self) -> ToolReplay {
+        self.replay.unwrap_or(ToolReplay::Unsafe)
+    }
+
     /// The application data, when it is a `T`.
     #[must_use]
     pub fn extra<T: Any>(&self) -> Option<&T> {

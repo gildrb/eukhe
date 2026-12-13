@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::extension::{Extension, PromptSection};
 use super::tools::ToolRegistration;
+use crate::harness::tool::ToolTaskInput;
 use crate::types::{ConversationId, DocumentReader};
 
 /// Provider and model ID resolved through pi-ai `Models`.
@@ -140,6 +141,19 @@ pub struct Agent {
     pub sections: Vec<Arc<PromptSection>>,
     pub instructions: Option<String>,
     pub cwd: Option<String>,
+}
+
+impl Agent {
+    /// The tools a call of `input` resolves among: those the model is
+    /// offered for a model-issued call, those a tool may call through
+    /// `execute_tool()` for a nested one.
+    #[must_use]
+    pub fn tools_for(&self, input: &ToolTaskInput) -> &[Arc<ToolRegistration>] {
+        match input {
+            ToolTaskInput::Model { .. } => &self.tools,
+            ToolTaskInput::Nested { .. } => &self.callable,
+        }
+    }
 }
 
 /// What `HarnessOptions.env` builds an environment for.

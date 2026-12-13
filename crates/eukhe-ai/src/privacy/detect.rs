@@ -36,6 +36,17 @@ pub(super) struct Found {
     pub(super) end: usize,
 }
 
+impl Found {
+    /// A match all of whose bytes become the token.
+    fn whole(class: Class, end: usize) -> Found {
+        Found {
+            class,
+            keep: 0,
+            end,
+        }
+    }
+}
+
 /// A word char: a letter or digit of any script, or `_`.
 pub(super) fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -154,26 +165,26 @@ fn byte_before(text: &str, at: usize) -> Option<u8> {
     at.checked_sub(1).and_then(|before| byte(text, before))
 }
 
-/// The end of the run of bytes from `at` that `keep` accepts.
-fn run(text: &str, at: usize, keep: impl Fn(u8) -> bool) -> usize {
+/// The end of the run of bytes from `at` up to `stop` that `keep`
+/// accepts.
+fn run_to(text: &str, at: usize, stop: usize, keep: impl Fn(u8) -> bool) -> usize {
     let bytes = text.as_bytes();
-    let mut end = at;
-    while end < bytes.len() && keep(bytes[end]) {
-        end += 1;
-    }
-    end
-}
-
-/// [`run`], stopped after `limit` bytes: a grammar whose value is at most
-/// `limit - 1` long reads no further, so text of many starts stays linear.
-fn run_at_most(text: &str, at: usize, limit: usize, keep: impl Fn(u8) -> bool) -> usize {
-    let bytes = text.as_bytes();
-    let stop = bytes.len().min(at + limit);
     let mut end = at;
     while end < stop && keep(bytes[end]) {
         end += 1;
     }
     end
+}
+
+/// The end of the run of bytes from `at` that `keep` accepts.
+fn run(text: &str, at: usize, keep: impl Fn(u8) -> bool) -> usize {
+    run_to(text, at, text.len(), keep)
+}
+
+/// [`run`], stopped after `limit` bytes: a grammar whose value is at most
+/// `limit - 1` long reads no further, so text of many starts stays linear.
+fn run_at_most(text: &str, at: usize, limit: usize, keep: impl Fn(u8) -> bool) -> usize {
+    run_to(text, at, text.len().min(at + limit), keep)
 }
 
 /// The first class whose grammar matches at `at`: a literal that reads as
@@ -190,11 +201,7 @@ pub(super) fn detect(
     if let Some((class, end)) = token_at(text, at, mapped) {
         // A literal that reads as a token is itself a value of its class:
         // it gets a token of its own, so a token maps back to one value.
-        return Some(Found {
-            class,
-            keep: 0,
-            end,
-        });
+        return Some(Found::whole(class, end));
     }
     private_key(text, at)
         .or_else(|| term(text, at, terms))
@@ -205,13 +212,7 @@ pub(super) fn detect(
         .or_else(|| card(text, at))
         .or_else(|| ssn(text, at))
         .or_else(|| phone(text, at))
-        .or_else(|| {
-            ips.at(at).map(|end| Found {
-                class: Class::Ip,
-                keep: 0,
-                end,
-            })
-        })
+        .or_else(|| ips.at(at).map(|end| Found::whole(Class::Ip, end)))
 }
 
 /// A token of a `mapped` class at `at` (`IP_12`), followed by no word
@@ -248,11 +249,7 @@ fn private_key(text: &str, at: usize) -> Option<Found> {
     let close = format!("-----END {label}-----");
     let body = at + BEGIN.len() + label_len + "-----".len();
     let end = body + text[body..].find(&close)? + close.len();
-    Some(Found {
-        class: Class::Key,
-        keep: 0,
-        end,
-    })
+    Some(Found::whole(Class::Key, end))
 }
 
 /// What a vendor token's body must hold besides its charset.
@@ -484,11 +481,7 @@ fn vendor_key(text: &str, at: usize) -> Option<Found> {
         ((key.min..=key.max).contains(&len)
             && mixed(&text.as_bytes()[body..end], key.mix)
             && !word_at(text, end))
-        .then_some(Found {
-            class: Class::Key,
-            keep: 0,
-            end,
-        })
+        .then_some(Found::whole(Class::Key, end))
     })
 }
 
@@ -640,11 +633,8 @@ fn iban(text: &str, at: usize) -> Option<Found> {
         end = run(text, end, upper_digit);
         chars.extend_from_slice(&bytes[at + 4..end]);
     }
-    (chars.len() == *length && !word_at(text, end) && iban_sum(&chars) == 1).then_some(Found {
-        class: Class::Iban,
-        keep: 0,
-        end,
-    })
+    (chars.len() == *length && !word_at(text, end) && iban_sum(&chars) == 1)
+        .then_some(Found::whole(Class::Iban, end))
 }
 
 /// The mod-97 sum of an IBAN: its first four chars moved to the end,
@@ -743,11 +733,7 @@ fn card(text: &str, at: usize) -> Option<Found> {
             && network(digits)
             && luhn(digits)
             && !TEST_CARDS.iter().any(|test| test.as_bytes() == digits))
-        .then_some(Found {
-            class: Class::Card,
-            keep: 0,
-            end,
-        })
+        .then_some(Found::whole(Class::Card, end))
     })
 }
 
@@ -815,11 +801,7 @@ fn term(text: &str, at: usize, terms: &[Vec<char>]) -> Option<Found> {
             }
             end = at + index + seen.len_utf8();
         }
-        (!word_at(text, end)).then_some(Found {
-            class: Class::Person,
-            keep: 0,
-            end,
-        })
+        (!word_at(text, end)).then_some(Found::whole(Class::Person, end))
     })
 }
 
@@ -878,11 +860,7 @@ fn email(text: &str, at: usize) -> Option<Found> {
         && !scp_remote
         && !word_at(text, end)
         && !matches!(byte(text, end), Some(b'-' | b'@')))
-    .then_some(Found {
-        class: Class::Email,
-        keep: 0,
-        end,
-    })
+    .then_some(Found::whole(Class::Email, end))
 }
 
 /// Whether the digits at `at..at + count` are all digits.
@@ -908,30 +886,43 @@ fn number_goes_on(text: &str, end: usize) -> bool {
             && byte(text, end + 1).is_some_and(|b| b.is_ascii_digit()))
 }
 
+/// A dashed digit number at `at` — the shape the social security
+/// number `AAA-GG-SSSS` and the North American phone `NXX-NXX-XXXX`
+/// share: three digits, a dash, `mid` digits, a dash, `last` digits —
+/// as its three groups and its end, when nothing before or after
+/// continues the number.
+fn dashed_number(
+    text: &str,
+    at: usize,
+    mid: usize,
+    last: usize,
+) -> Option<(&str, &str, &str, usize)> {
+    let mid_at = at + 4;
+    let last_at = mid_at + mid + 1;
+    let end = last_at + last;
+    let shaped = digits_at(text, at, 3)
+        && byte(text, at + 3) == Some(b'-')
+        && digits_at(text, mid_at, mid)
+        && byte(text, last_at - 1) == Some(b'-')
+        && digits_at(text, last_at, last);
+    if !shaped || byte_before(text, at) == Some(b'-') || continues(text, end) {
+        return None;
+    }
+    Some((
+        &text[at..at + 3],
+        &text[mid_at..last_at - 1],
+        &text[last_at..end],
+        end,
+    ))
+}
+
 /// A US social security number `AAA-GG-SSSS` with an area that is
 /// assigned (not 000, 666 or 9xx), a group that is not 00 and a serial
 /// that is not 0000.
 fn ssn(text: &str, at: usize) -> Option<Found> {
-    let end = at + 11;
-    let shaped = digits_at(text, at, 3)
-        && byte(text, at + 3) == Some(b'-')
-        && digits_at(text, at + 4, 2)
-        && byte(text, at + 6) == Some(b'-')
-        && digits_at(text, at + 7, 4);
-    if !shaped || byte_before(text, at) == Some(b'-') || continues(text, end) {
-        return None;
-    }
-    let area = &text[at..at + 3];
-    (area != "000"
-        && area != "666"
-        && !area.starts_with('9')
-        && &text[at + 4..at + 6] != "00"
-        && &text[at + 7..at + 11] != "0000")
-        .then_some(Found {
-            class: Class::Id,
-            keep: 0,
-            end,
-        })
+    let (area, group, serial, end) = dashed_number(text, at, 2, 4)?;
+    (area != "000" && area != "666" && !area.starts_with('9') && group != "00" && serial != "0000")
+        .then_some(Found::whole(Class::Id, end))
 }
 
 /// A phone number: `+`, a country code and digits split by single
@@ -979,24 +970,11 @@ fn international_phone(text: &str, at: usize) -> Option<Found> {
     ((8..=15).contains(&digits)
         && byte(text, at + 1).is_some_and(|b| b.is_ascii_digit())
         && !number_goes_on(text, end))
-    .then_some(Found {
-        class: Class::Phone,
-        keep: 0,
-        end,
-    })
+    .then_some(Found::whole(Class::Phone, end))
 }
 
 fn north_american_phone(text: &str, at: usize) -> Option<Found> {
-    let end = at + 12;
-    let shaped = digits_at(text, at, 3)
-        && byte(text, at + 3) == Some(b'-')
-        && byte(text, at + 4).is_some_and(|b| (b'2'..=b'9').contains(&b))
-        && digits_at(text, at + 4, 3)
-        && byte(text, at + 7) == Some(b'-')
-        && digits_at(text, at + 8, 4);
-    (shaped && byte_before(text, at) != Some(b'-') && !continues(text, end)).then_some(Found {
-        class: Class::Phone,
-        keep: 0,
-        end,
-    })
+    let (_, exchange, _, end) = dashed_number(text, at, 3, 4)?;
+    let first = exchange.as_bytes()[0];
+    ((b'2'..=b'9').contains(&first)).then_some(Found::whole(Class::Phone, end))
 }

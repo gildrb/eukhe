@@ -422,18 +422,6 @@ fn is_digit_run_general(body: &str) -> bool {
     chars.all(|c| c.general_category() == category)
 }
 
-/// Does a digit run write ⟨bow⟩ where it borders a space on the left? The
-/// run's first character decides.
-fn digit_bow(body: &str) -> bool {
-    body.chars().next().is_some_and(digit_border)
-}
-
-/// Does a digit run write ⟨eow⟩ where it borders a single space on the right?
-/// The run's last character decides.
-fn digit_eow(body: &str) -> bool {
-    body.chars().next_back().is_some_and(digit_border)
-}
-
 /// Whether the border-marker branch can claim this character: punctuation,
 /// symbols, format characters, unassigned codepoints, and separator marks —
 /// excluding ideographic punctuation and everything astral.
@@ -472,18 +460,33 @@ fn marks_like_punct_general(c: char) -> bool {
     }
 }
 
-/// Whether the first character of a hard run takes a left border marker.
-fn hard_bow(body: &str) -> bool {
-    body.chars()
-        .next()
-        .is_some_and(|c| is_variation_selector(c) || marks_like_punct(c))
+/// A side of a run: the edge a border marker would be written on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
 }
 
-/// Whether the last character of a hard run takes a right border marker.
-fn hard_eow(body: &str) -> bool {
-    body.chars()
-        .next_back()
-        .is_some_and(|c| is_variation_selector(c) || marks_like_punct(c))
+/// Does a run write a punct-style boundary marker of its own on this side?
+/// Punct runs always do; a Digit/Hard run's border character decides — a
+/// digit run's edge via [`digit_border`] (the whole run must be uniform, so
+/// `½` is marked but `½中` is not), any other edge via a variation selector
+/// or [`marks_like_punct`]. Wordy, `StrayMark` and Space runs never do: the
+/// word arms bracket their own runs, and a space is its neighbors' border.
+fn takes_border(body: &str, cls: Class, side: Side) -> bool {
+    if cls == Class::Punct {
+        return true;
+    }
+    if !matches!(cls, Class::Digit | Class::Hard) {
+        return false;
+    }
+    let edge = match side {
+        Side::Left => body.chars().next(),
+        Side::Right => body.chars().next_back(),
+    };
+    edge.is_some_and(|c| {
+        is_variation_selector(c) || marks_like_punct(c) || (digit_border(c) && is_digit_run(body))
+    })
 }
 
 /// Which pretoken alternative a character of a HARD run belongs to. A HARD run
@@ -698,14 +701,6 @@ fn opens_word(s: &str, r: &Run, next: Option<&Run>) -> bool {
         && next.is_some_and(|n| matches!(n.cls, Class::Wordy | Class::StrayMark))
 }
 
-/// Does this run write a boundary marker of its own on its right edge?
-fn takes_right_border(s: &str, run: &Run) -> bool {
-    let body = &s[run.start..run.end];
-    run.cls == Class::Punct
-        || hard_eow(body)
-        || (matches!(run.cls, Class::Digit | Class::Hard) && is_digit_run(body) && digit_eow(body))
-}
-
 /// Does a lone apostrophe immediately left of wordy run `r` supply that word's
 /// ⟨bow⟩? `it's` is one word boundary, not two. Three conditions, all
 /// measured: the suffix is a contraction suffix (whole-word, lowercase); the
@@ -721,7 +716,7 @@ fn contraction_seam(s: &str, r: &Run, prev: Option<&Run>, prev2: Option<&Run>) -
     if prev.cls != Class::Punct || prev.end - prev.start != 1 || s.as_bytes()[prev.start] != b'\'' {
         return false;
     }
-    prev2.is_none_or(|p2| !takes_right_border(s, p2))
+    prev2.is_none_or(|p2| !takes_border(&s[p2.start..p2.end], p2.cls, Side::Right))
 }
 
 /// Whether raw (pre-normalization) units supply the leading space the frame
@@ -913,23 +908,23 @@ pub(crate) fn stream_norm(
     };
     let bytes = s.as_bytes();
 
-    // Whether the neighbor run on side `side` (-1 left, +1 right) supplies a
-    // border space; `None` is the message edge.
-    let borders_space = |neighbor: Option<&Run>, side: isize| -> bool {
+    // Whether the neighbor run on side `side` supplies a border space; `None`
+    // is the message edge.
+    let borders_space = |neighbor: Option<&Run>, side: Side| -> bool {
         let Some(r) = neighbor else {
             // Message start counts: the frame ends in ⟨bow⟩, which is a
             // space. Message end does not: the trailing frame is not a space.
-            return side < 0 && p.frame_bow;
+            return side == Side::Left && p.frame_bow;
         };
         if r.cls != Class::Space {
             return false;
         }
-        if side < 0 {
-            bytes[r.end - 1] == b' '
-        } else {
+        let body = &s[r.start..r.end];
+        match side {
+            Side::Left => body.ends_with(' '),
             // Run-kills-marker: a right-hand marker is written for the seam
             // space only, never before a run of two or more spaces.
-            bytes[r.start] == b' ' && (r.end - r.start < 2 || bytes[r.start + 1] != b' ')
+            Side::Right => body.starts_with(' ') && (body.len() < 2 || !body[1..].starts_with(' ')),
         }
     };
 
@@ -941,12 +936,9 @@ pub(crate) fn stream_norm(
     let head_quote = opens_word(s, &cur, next.as_ref());
     let first_body = &s[cur.start..cur.end];
     let has_own_bow = !head_quote
-        && (matches!(cur.cls, Class::Wordy | Class::Punct | Class::StrayMark)
-            || hard_bow(first_body)
-            || (matches!(cur.cls, Class::Digit | Class::Hard)
-                && is_digit_run(first_body)
-                && digit_bow(first_body))
-            || (cur.cls == Class::Space && bytes[cur.start] == b' '));
+        && (matches!(cur.cls, Class::Wordy | Class::StrayMark)
+            || (cur.cls == Class::Space && bytes[cur.start] == b' ')
+            || takes_border(first_body, cur.cls, Side::Left));
     if !has_own_bow && p.frame_bow {
         // The frame ends in ⟨bow⟩, always; a run that supplies none leaves it
         // to be written here, where it tiles as itself. A word-opening `'`
@@ -985,32 +977,27 @@ pub(crate) fn stream_norm(
                     stream.out.push(EOW);
                 }
             }
-            _ if r.cls == Class::Punct || hard_bow(body) || hard_eow(body) => {
-                // A punct span is marked only on the side that borders
-                // whitespace: `a! b` gets `!⟨eow⟩`, `a!b` a bare `!`.
-                let takes_bow = borders_space(prev.as_ref(), -1)
-                    && !opens_word(s, r, next.as_ref())
-                    && (r.cls == Class::Punct || hard_bow(body));
-                if takes_bow {
+            // A punct span is marked only on the side that borders
+            // whitespace: `a! b` gets `!⟨eow⟩`, `a!b` a bare `!`. Digit runs
+            // take the same markers, decided per border character;
+            // deliberately no lookback across the space.
+            Class::Punct | Class::Digit | Class::Hard => {
+                if borders_space(prev.as_ref(), Side::Left)
+                    && (r.cls != Class::Punct || !opens_word(s, r, next.as_ref()))
+                    && takes_border(body, r.cls, Side::Left)
+                {
                     stream.push_bow();
                 }
                 stream.text(body.as_bytes());
-                if borders_space(next.as_ref(), 1) && (r.cls == Class::Punct || hard_eow(body)) {
+                if borders_space(next.as_ref(), Side::Right)
+                    && takes_border(body, r.cls, Side::Right)
+                {
                     stream.out.push(EOW);
                 }
             }
-            Class::Digit | Class::Hard if is_digit_run(body) => {
-                // Same border markers as punctuation, decided per border
-                // character; deliberately no lookback across the space.
-                if digit_bow(body) && borders_space(prev.as_ref(), -1) {
-                    stream.push_bow();
-                }
-                stream.text(body.as_bytes());
-                if digit_eow(body) && borders_space(next.as_ref(), 1) {
-                    stream.out.push(EOW);
-                }
-            }
-            _ => stream.text(body.as_bytes()), // HARD letter scripts and whitespace
+            // Letter scripts and whitespace: neither word bracket nor punct
+            // marker applies.
+            Class::Space => stream.text(body.as_bytes()),
         }
         stream.settle();
         let Some(n) = next else {
@@ -1027,10 +1014,10 @@ pub(crate) fn stream_norm(
 #[cfg(test)]
 mod tests {
     use super::{
-        ASCII_CLASS, Class, classify, classify_nonascii, digit_border, digit_border_general,
+        ASCII_CLASS, Class, Side, classify, classify_nonascii, digit_border, digit_border_general,
         hard_kind, hard_kind_general, is_digit_run, is_digit_run_general, is_separator,
         is_separator_general, is_stray_mark, is_stray_mark_general, marks_like_punct,
-        marks_like_punct_general,
+        marks_like_punct_general, takes_border,
     };
 
     /// Every ASCII shortcut has to answer exactly what the Unicode-table path
@@ -1089,6 +1076,39 @@ mod tests {
                 "digit run {body:?}"
             );
         }
+    }
+
+    /// `takes_border` is the one place that decides whether a run writes a
+    /// punct-style marker of its own, so the class shortcuts inside it have
+    /// to be pinned against the full conditions they stand for. The digit
+    /// clause is the subtle one: only a *uniform* digit run takes the digit
+    /// border, so `½` (gc=No) is marked while `½中` (a mixed No/Hard run)
+    /// is not, even though its edge character is `½`.
+    #[test]
+    fn takes_border_matches_class_conditions() {
+        // Punct always; wordy, stray-mark and space never.
+        assert!(takes_border("!", Class::Punct, Side::Left));
+        assert!(takes_border("!", Class::Punct, Side::Right));
+        assert!(!takes_border("a", Class::Wordy, Side::Left));
+        assert!(!takes_border("a", Class::Wordy, Side::Right));
+        assert!(!takes_border("\u{0301}", Class::StrayMark, Side::Left));
+        assert!(!takes_border(" ", Class::Space, Side::Right));
+        // Uniform digit runs take the digit border on both sides.
+        assert!(takes_border("½", Class::Hard, Side::Left));
+        assert!(takes_border("½", Class::Hard, Side::Right));
+        assert!(takes_border("٣", Class::Digit, Side::Left));
+        // A mixed No/Hard run does not: its edge is `½`, but the run is not
+        // a digit run, and neither its No edge nor the Han character is
+        // punct-like — so no marker.
+        assert!(!takes_border("½中", Class::Hard, Side::Left));
+        assert!(!takes_border("½中", Class::Hard, Side::Right));
+        // Hard punctuation outside the ideographic block and variation
+        // selectors are marked; ideographic punctuation (。, U+3002) and a
+        // bare Han character (gc=Lo) are not.
+        assert!(takes_border("—", Class::Hard, Side::Left));
+        assert!(takes_border("\u{fe0f}", Class::Hard, Side::Right));
+        assert!(!takes_border("。", Class::Hard, Side::Left));
+        assert!(!takes_border("中", Class::Hard, Side::Right));
     }
 
     /// PUNCT is the class `marks_like_punct` mirrors on ASCII; if that ever
