@@ -460,8 +460,9 @@ pub enum FileEntry {
 /// Derived internally-tagged deserialization form of [`FileEntry`] over the
 /// known entry types; [`FileEntry`] falls back to [`FileEntry::Unknown`] for
 /// anything else (see [`FileEntry`] docs).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Deserialize)]
 #[serde(
+    remote = "FileEntry",
     tag = "type",
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
@@ -551,44 +552,13 @@ enum KnownFileEntry {
     },
 }
 
-impl From<KnownFileEntry> for FileEntry {
-    fn from(entry: KnownFileEntry) -> Self {
-        match entry {
-            KnownFileEntry::Header { header } => Self::Header { header },
-            KnownFileEntry::Message { message, base } => Self::Message { message, base },
-            KnownFileEntry::ThinkingLevelChange { payload, base } => {
-                Self::ThinkingLevelChange { payload, base }
-            }
-            KnownFileEntry::ServiceTierChange { payload, base } => {
-                Self::ServiceTierChange { payload, base }
-            }
-            KnownFileEntry::ModelChange { payload, base } => Self::ModelChange { payload, base },
-            KnownFileEntry::Compaction { payload, base } => Self::Compaction { payload, base },
-            KnownFileEntry::BranchSummary { payload, base } => {
-                Self::BranchSummary { payload, base }
-            }
-            KnownFileEntry::Custom { payload, base } => Self::Custom { payload, base },
-            KnownFileEntry::ChildUsageAttributed { payload, base } => {
-                Self::ChildUsageAttributed { payload, base }
-            }
-            KnownFileEntry::Label { payload, base } => Self::Label { payload, base },
-            KnownFileEntry::SessionInfo { payload, base } => Self::SessionInfo { payload, base },
-            KnownFileEntry::SessionState { payload, base } => Self::SessionState { payload, base },
-            KnownFileEntry::GitState { payload, base } => Self::GitState { payload, base },
-            KnownFileEntry::CustomMessage { payload, base } => {
-                Self::CustomMessage { payload, base }
-            }
-        }
-    }
-}
-
 impl<'de> Deserialize<'de> for FileEntry {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;
         // Known kinds parse through the tagged mirror; anything else degrades
         // to the verbatim `Unknown` entry instead of failing the load.
         match KnownFileEntry::deserialize(&value) {
-            Ok(entry) => Ok(FileEntry::from(entry)),
+            Ok(entry) => Ok(entry),
             Err(_) => match value {
                 Value::Object(rest) => Ok(FileEntry::Unknown { rest }),
                 other => Err(<D::Error as serde::de::Error>::custom(format!(
@@ -600,13 +570,16 @@ impl<'de> Deserialize<'de> for FileEntry {
 }
 
 impl FileEntry {
-    #[must_use]
-    pub fn id(&self) -> Option<&str> {
-        let base = match self {
-            FileEntry::Header { header } => return Some(&header.id),
-            FileEntry::Unknown { rest } => {
-                return rest.get("id").and_then(|v| v.as_str());
-            }
+    /// Project a shared field without decoding the rest of an unknown entry.
+    fn text_field<'a>(
+        &'a self,
+        key: &str,
+        header_field: impl FnOnce(&'a SessionHeader) -> Option<&'a str>,
+        base_field: impl FnOnce(&'a EntryBase) -> Option<&'a str>,
+    ) -> Option<&'a str> {
+        match self {
+            FileEntry::Header { header } => header_field(header),
+            FileEntry::Unknown { rest } => rest.get(key).and_then(Value::as_str),
             FileEntry::Message { base, .. }
             | FileEntry::ThinkingLevelChange { base, .. }
             | FileEntry::ServiceTierChange { base, .. }
@@ -619,62 +592,30 @@ impl FileEntry {
             | FileEntry::SessionInfo { base, .. }
             | FileEntry::SessionState { base, .. }
             | FileEntry::GitState { base, .. }
-            | FileEntry::CustomMessage { base, .. } => base,
-        };
-        base.id.as_deref()
+            | FileEntry::CustomMessage { base, .. } => base_field(base),
+        }
+    }
+
+    #[must_use]
+    pub fn id(&self) -> Option<&str> {
+        self.text_field("id", |header| Some(&header.id), |base| base.id.as_deref())
     }
 
     /// Parent entry id (None for the header / roots with no parent).
     #[must_use]
     pub fn parent_id(&self) -> Option<&str> {
-        let base = match self {
-            FileEntry::Header { .. } => return None,
-            FileEntry::Unknown { rest } => {
-                return rest.get("parentId").and_then(|v| v.as_str());
-            }
-            FileEntry::Message { base, .. }
-            | FileEntry::ThinkingLevelChange { base, .. }
-            | FileEntry::ServiceTierChange { base, .. }
-            | FileEntry::ModelChange { base, .. }
-            | FileEntry::Compaction { base, .. }
-            | FileEntry::BranchSummary { base, .. }
-            | FileEntry::Custom { base, .. }
-            | FileEntry::ChildUsageAttributed { base, .. }
-            | FileEntry::Label { base, .. }
-            | FileEntry::SessionInfo { base, .. }
-            | FileEntry::SessionState { base, .. }
-            | FileEntry::GitState { base, .. }
-            | FileEntry::CustomMessage { base, .. } => Some(base),
-        };
-        base?.parent_id.as_deref()
+        self.text_field("parentId", |_| None, |base| base.parent_id.as_deref())
     }
 
     /// ISO-8601 entry timestamp; empty string when absent (older v1 lines).
     #[must_use]
     pub fn timestamp(&self) -> &str {
-        let base = match self {
-            FileEntry::Header { header } => return header.timestamp.as_str(),
-            FileEntry::Unknown { rest } => {
-                return rest
-                    .get("timestamp")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default();
-            }
-            FileEntry::Message { base, .. }
-            | FileEntry::ThinkingLevelChange { base, .. }
-            | FileEntry::ServiceTierChange { base, .. }
-            | FileEntry::ModelChange { base, .. }
-            | FileEntry::Compaction { base, .. }
-            | FileEntry::BranchSummary { base, .. }
-            | FileEntry::Custom { base, .. }
-            | FileEntry::ChildUsageAttributed { base, .. }
-            | FileEntry::Label { base, .. }
-            | FileEntry::SessionInfo { base, .. }
-            | FileEntry::SessionState { base, .. }
-            | FileEntry::GitState { base, .. }
-            | FileEntry::CustomMessage { base, .. } => base,
-        };
-        base.timestamp.as_deref().unwrap_or_default()
+        self.text_field(
+            "timestamp",
+            |header| Some(&header.timestamp),
+            |base| base.timestamp.as_deref(),
+        )
+        .unwrap_or_default()
     }
 }
 

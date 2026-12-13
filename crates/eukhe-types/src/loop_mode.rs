@@ -58,39 +58,31 @@ pub enum LoopEvidence {
 /// it is the number shared with the verified-done pillar: 0 confirmed,
 /// 1 refuted, 2 broken, 3 unjudged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum LoopVerdict {
     /// The stop condition holds.
-    Confirmed,
+    Confirmed = 0,
     /// The stop condition does not hold yet.
-    Refuted,
+    Refuted = 1,
     /// The check itself is broken: never read as either.
-    Broken,
+    Broken = 2,
     /// Nothing was learned (the check was cancelled).
-    Unjudged,
+    Unjudged = 3,
 }
 
 impl LoopVerdict {
     /// The wire number.
     #[must_use]
     pub fn tag(self) -> u8 {
-        match self {
-            LoopVerdict::Confirmed => 0,
-            LoopVerdict::Refuted => 1,
-            LoopVerdict::Broken => 2,
-            LoopVerdict::Unjudged => 3,
-        }
+        self as u8
     }
 
     /// The verdict of a wire number.
     #[must_use]
     pub fn from_tag(tag: u8) -> Option<Self> {
-        match tag {
-            0 => Some(LoopVerdict::Confirmed),
-            1 => Some(LoopVerdict::Refuted),
-            2 => Some(LoopVerdict::Broken),
-            3 => Some(LoopVerdict::Unjudged),
-            _ => None,
-        }
+        [Self::Confirmed, Self::Refuted, Self::Broken, Self::Unjudged]
+            .get(usize::from(tag))
+            .copied()
     }
 }
 

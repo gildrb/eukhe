@@ -213,43 +213,22 @@ fn serialize_tagged_block<T: Serialize, S: serde::Serializer>(
     value.serialize(serializer)
 }
 
-/// The `type` tags of the modeled user content blocks.
-#[derive(Clone, Copy)]
-enum UserBlockKind {
-    Text,
-    Image,
-}
-
-impl UserBlockKind {
-    fn parse(tag: &str) -> Option<Self> {
-        match tag {
-            "text" => Some(Self::Text),
-            "image" => Some(Self::Image),
-            _ => None,
-        }
-    }
+/// Only a recognized tag is consumed. Unknown blocks keep their original map.
+fn block_payload(mut map: JsonMap) -> Value {
+    map.remove("type");
+    Value::Object(map)
 }
 
 impl<'de> Deserialize<'de> for UserContentBlock {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut map = match Value::deserialize(deserializer)? {
-            Value::Object(map) => map,
-            other => return Ok(Self::Raw(other)),
+        let value = Value::deserialize(deserializer)?;
+        let Value::Object(map) = value else {
+            return Ok(Self::Raw(value));
         };
-        let Some(kind) = map
-            .get("type")
-            .and_then(Value::as_str)
-            .and_then(UserBlockKind::parse)
-        else {
-            return Ok(Self::Raw(Value::Object(map)));
-        };
-        // The derived tagged form consumed the tag the same way and never
-        // exposed it in the content catch-all map.
-        map.remove("type");
-        let payload = Value::Object(map);
-        let block = match kind {
-            UserBlockKind::Text => serde_json::from_value(payload).map(Self::Text),
-            UserBlockKind::Image => serde_json::from_value(payload).map(Self::Image),
+        let block = match map.get("type").and_then(Value::as_str) {
+            Some("text") => serde_json::from_value(block_payload(map)).map(Self::Text),
+            Some("image") => serde_json::from_value(block_payload(map)).map(Self::Image),
+            _ => return Ok(Self::Raw(Value::Object(map))),
         };
         block.map_err(<D::Error as serde::de::Error>::custom)
     }

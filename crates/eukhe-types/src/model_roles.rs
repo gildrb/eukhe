@@ -60,62 +60,42 @@ impl ModelRole {
         Self::Dictation,
     ];
 
+    const fn details(self) -> (&'static str, &'static str, ModelRoleGroup) {
+        use ModelRoleGroup::{Chat, Local};
+
+        match self {
+            Self::Chat => ("chat", "Chat (this session, default)", Chat),
+            Self::Memory => ("memory", "Memory compactor", Chat),
+            Self::Auxiliary => ("auxiliary", "Compaction and summaries", Chat),
+            Self::Image => ("image", "Image turns", Chat),
+            Self::Subagent => ("subagent", "Subagents", Chat),
+            Self::Worker => ("worker", "Worker", Chat),
+            Self::Gateway => ("gateway", "Phone gateway", Chat),
+            Self::Query => ("query", "rlm.query calls", Chat),
+            Self::Titles => ("titles", "Titles", Local),
+            Self::Judge => ("judge", "Judge", Local),
+            Self::Translate => ("translate", "Translation", Local),
+            Self::Speech => ("speech", "Speech", Local),
+            Self::Dictation => ("dictation", "Dictation", Local),
+        }
+    }
+
     /// The role's id: its `/model` subcommand.
     #[must_use]
     pub const fn id(self) -> &'static str {
-        match self {
-            Self::Chat => "chat",
-            Self::Memory => "memory",
-            Self::Auxiliary => "auxiliary",
-            Self::Image => "image",
-            Self::Subagent => "subagent",
-            Self::Worker => "worker",
-            Self::Gateway => "gateway",
-            Self::Query => "query",
-            Self::Titles => "titles",
-            Self::Judge => "judge",
-            Self::Translate => "translate",
-            Self::Speech => "speech",
-            Self::Dictation => "dictation",
-        }
+        self.details().0
     }
 
     /// The role's label in the hub.
     #[must_use]
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::Chat => "Chat (this session, default)",
-            Self::Memory => "Memory compactor",
-            Self::Auxiliary => "Compaction and summaries",
-            Self::Image => "Image turns",
-            Self::Subagent => "Subagents",
-            Self::Worker => "Worker",
-            Self::Gateway => "Phone gateway",
-            Self::Query => "rlm.query calls",
-            Self::Titles => "Titles",
-            Self::Judge => "Judge",
-            Self::Translate => "Translation",
-            Self::Speech => "Speech",
-            Self::Dictation => "Dictation",
-        }
+        self.details().1
     }
 
     /// The models the role accepts.
     #[must_use]
     pub const fn group(self) -> ModelRoleGroup {
-        match self {
-            Self::Chat
-            | Self::Memory
-            | Self::Auxiliary
-            | Self::Image
-            | Self::Subagent
-            | Self::Worker
-            | Self::Gateway
-            | Self::Query => ModelRoleGroup::Chat,
-            Self::Titles | Self::Judge | Self::Translate | Self::Speech | Self::Dictation => {
-                ModelRoleGroup::Local
-            }
-        }
+        self.details().2
     }
 
     /// The role with `id`, if any.

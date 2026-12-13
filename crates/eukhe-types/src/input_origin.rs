@@ -187,8 +187,8 @@ impl Kin {
 
 /// A report delivered as input. Header values are sanitized by the
 /// producer: they hold no brackets, newlines, commas, or colons.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "report", rename_all = "camelCase", from = "ReportRecord")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "report", rename_all = "camelCase")]
 pub enum Report {
     /// A message from the recipient's parent, one of its children, or a
     /// user; `name` is the sender's name.
@@ -291,12 +291,17 @@ impl Report {
             Self::BashDone { .. }
             | Self::JobSettled { .. }
             | Self::ChildStopped { .. }
-            | Self::ChildFailed { .. } => true,
-            Self::ChildExited { exit, .. } => match exit {
-                ChildExit::NoReply => true,
-                ChildExit::Cancelled => false,
-            },
-            Self::AgentMessage { .. } | Self::Heartbeat { .. } => false,
+            | Self::ChildFailed { .. }
+            | Self::ChildExited {
+                exit: ChildExit::NoReply,
+                ..
+            } => true,
+            Self::AgentMessage { .. }
+            | Self::Heartbeat { .. }
+            | Self::ChildExited {
+                exit: ChildExit::Cancelled,
+                ..
+            } => false,
         }
     }
 
@@ -338,91 +343,77 @@ pub struct ReportTextError {
     header: String,
 }
 
-/// A stored [`Report`] as it reads back: the shape written today, or an
-/// agent message recorded before senders were typed (`sender`, a label
-/// `child:<name>`, `parent:<name>`, or another text).
-#[derive(Deserialize)]
-#[serde(tag = "report", rename_all = "camelCase")]
-enum ReportRecord {
-    AgentMessage {
-        #[serde(default)]
-        from: Option<Kin>,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        sender: Option<String>,
-    },
-    ChildExited {
-        child: String,
-        exit: ChildExit,
-    },
-    ChildStopped {
-        child: String,
-        left: usize,
-        items: usize,
-    },
-    ChildFailed {
-        child: String,
-        #[serde(default)]
-        failure: Option<ChildFailure>,
-    },
-    Heartbeat {
-        schedule: String,
-        run: u64,
-    },
-    #[serde(rename_all = "camelCase")]
-    BashDone {
-        pid: u32,
-        exit_code: i64,
-        #[serde(default)]
-        stopped_by: Option<BashStopper>,
-    },
-    JobSettled {
-        job: JobId,
-        status: CellStatus,
-    },
+// Keep the stored type name in serde's diagnostics. Only the sender needs
+// adaptation; every other variant decodes straight into the public type.
+impl<'de> Deserialize<'de> for Report {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use Report as ReportRecord;
+
+        #[derive(Deserialize)]
+        #[serde(remote = "ReportRecord", tag = "report", rename_all = "camelCase")]
+        enum StoredReport {
+            #[serde(deserialize_with = "deserialize_sender")]
+            AgentMessage {
+                from: Kin,
+                name: String,
+            },
+            ChildExited {
+                child: String,
+                exit: ChildExit,
+            },
+            ChildStopped {
+                child: String,
+                left: usize,
+                items: usize,
+            },
+            ChildFailed {
+                child: String,
+                #[serde(default)]
+                failure: Option<ChildFailure>,
+            },
+            Heartbeat {
+                schedule: String,
+                run: u64,
+            },
+            #[serde(rename_all = "camelCase")]
+            BashDone {
+                pid: u32,
+                exit_code: i64,
+                #[serde(default)]
+                stopped_by: Option<BashStopper>,
+            },
+            JobSettled {
+                job: JobId,
+                status: CellStatus,
+            },
+        }
+
+        StoredReport::deserialize(deserializer)
+    }
 }
 
-impl From<ReportRecord> for Report {
-    fn from(record: ReportRecord) -> Self {
-        match record {
-            ReportRecord::AgentMessage { from, name, sender } => {
-                // A record written before senders were typed carries only
-                // the label: a `child:` or `parent:` label keeps its kin,
-                // any other stays whole as a user's name, so the header
-                // renders as it was recorded.
-                let (from, name) = match (from, sender) {
-                    (Some(from), _) => (from, name.unwrap_or_default()),
-                    (None, Some(sender)) => match (
-                        sender.strip_prefix("child:"),
-                        sender.strip_prefix("parent:"),
-                    ) {
-                        (Some(child), _) => (Kin::Child, child.to_owned()),
-                        (None, Some(parent)) => (Kin::Parent, parent.to_owned()),
-                        (None, None) => (Kin::User, sender),
-                    },
-                    (None, None) => (Kin::User, name.unwrap_or_default()),
-                };
-                Self::AgentMessage { from, name }
-            }
-            ReportRecord::ChildExited { child, exit } => Self::ChildExited { child, exit },
-            ReportRecord::ChildStopped { child, left, items } => {
-                Self::ChildStopped { child, left, items }
-            }
-            ReportRecord::ChildFailed { child, failure } => Self::ChildFailed { child, failure },
-            ReportRecord::Heartbeat { schedule, run } => Self::Heartbeat { schedule, run },
-            ReportRecord::BashDone {
-                pid,
-                exit_code,
-                stopped_by,
-            } => Self::BashDone {
-                pid,
-                exit_code,
-                stopped_by,
-            },
-            ReportRecord::JobSettled { job, status } => Self::JobSettled { job, status },
-        }
+/// Older agent messages recorded the sender as a single header label.
+/// A typed `from` takes precedence even when the name is absent.
+fn deserialize_sender<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<(Kin, String), D::Error> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct AgentMessage {
+        from: Option<Kin>,
+        name: Option<String>,
+        sender: Option<String>,
     }
+
+    let AgentMessage { from, name, sender } = AgentMessage::deserialize(deserializer)?;
+    let (None, Some(label)) = (from, sender) else {
+        return Ok((from.unwrap_or(Kin::User), name.unwrap_or_default()));
+    };
+    Ok(match label.split_once(':') {
+        Some(("child", child)) => (Kin::Child, child.to_owned()),
+        Some(("parent", parent)) => (Kin::Parent, parent.to_owned()),
+        _ => (Kin::User, label),
+    })
 }
 
 #[cfg(test)]

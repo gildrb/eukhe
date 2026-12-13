@@ -26,14 +26,19 @@ pub fn time_bound_ms(raw: &str, now_ms: i64) -> Option<i64> {
     if rest.len() != 5 {
         return parse_timestamp(rest, Source::Bound);
     }
-    let hour = take_digits(&mut rest, 2)?;
-    rest = rest.strip_prefix(':')?;
-    let minute = take_digits(&mut rest, 2)?;
-    if hour > 23 || minute > 59 {
-        return None;
-    }
-    let time = i64::from(hour * 60 + minute) * 60_000;
+    let time = take_clock(&mut rest)?;
     now_ms.checked_add(time - now_ms.rem_euclid(86_400_000))
+}
+
+fn take_clock(rest: &mut &str) -> Option<i64> {
+    let hour = take_digits(rest, 2)?;
+    *rest = rest.strip_prefix(':')?;
+    let minute = take_digits(rest, 2)?;
+    clock_ms(hour, minute)
+}
+
+fn clock_ms(hour: u32, minute: u32) -> Option<i64> {
+    (hour < 24 && minute < 60).then(|| i64::from(hour * 60 + minute) * 60_000)
 }
 
 #[derive(Clone, Copy)]
@@ -53,16 +58,12 @@ fn parse_timestamp(mut rest: &str, source: Source) -> Option<i64> {
     }
     // Time-of-day and zone are optional: a date-only timestamp is UTC
     // midnight, matching `Date.parse("2026-09-10")`.
-    let mut hour = 0u32;
-    let mut minute = 0u32;
+    let mut time_ms = 0;
     let mut second = 0u32;
-    let mut millis = 0i64;
     let mut offset_ms = 0i64;
     if let Some(after_date) = rest.strip_prefix(['T', ' ']) {
         rest = after_date;
-        hour = take_digits(&mut rest, 2)?;
-        rest = rest.strip_prefix(':')?;
-        minute = take_digits(&mut rest, 2)?;
+        time_ms = take_clock(&mut rest)?;
         if let Some(after_minute) = rest.strip_prefix(':') {
             rest = after_minute;
             second = take_digits(&mut rest, 2)?;
@@ -78,7 +79,7 @@ fn parse_timestamp(mut rest: &str, source: Source) -> Option<i64> {
                     2 => 10,
                     _ => 1,
                 };
-                millis = rest[..len.min(3)].parse::<i64>().ok()? * scale;
+                time_ms += rest[..len.min(3)].parse::<i64>().ok()? * scale;
                 rest = &rest[len..];
             }
         }
@@ -99,28 +100,21 @@ fn parse_timestamp(mut rest: &str, source: Source) -> Option<i64> {
             rest = rest.strip_prefix(':').unwrap_or(rest);
             take_digits(&mut rest, 2)?
         };
-        if !rest.is_empty() || zone_hour > 23 || zone_minute > 59 {
+        if !rest.is_empty() {
             return None;
         }
-        offset_ms = sign * (i64::from(zone_hour) * 3_600_000 + i64::from(zone_minute) * 60_000);
+        offset_ms = sign * clock_ms(zone_hour, zone_minute)?;
     }
-    if hour > 23 || minute > 59 || second > 59 {
+    if second > 59 {
         return None;
     }
-    let days = days_from_civil(year, month, day)?;
+    let days = days_from_civil(year, month, day);
     // The date must round-trip: `2026-02-31` is not a day (Date.parse
     // returns NaN there; the line is skipped as unreadable).
     if civil_from_days(days) != (year, month, day) {
         return None;
     }
-    Some(
-        days * 86_400_000
-            + i64::from(hour) * 3_600_000
-            + i64::from(minute) * 60_000
-            + i64::from(second) * 1_000
-            + millis
-            - offset_ms,
-    )
+    Some(days * 86_400_000 + time_ms + i64::from(second) * 1_000 - offset_ms)
 }
 
 /// UTC year, month, day, hour, minute and second for epoch milliseconds.
@@ -150,27 +144,24 @@ fn take_digits(rest: &mut &str, len: usize) -> Option<u32> {
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
-/// `days_from_civil`); `None` for a date outside the i64 epoch-day range.
-fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
+/// `days_from_civil`). The parser supplies a four-digit year.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let month = i64::from(month);
     let day = i64::from(day);
-    if !(-999_999_999..=999_999_999).contains(&year) {
-        return None;
-    }
     let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let mp = if month > 2 { month - 3 } else { month + 9 };
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
+    era * 146_097 + doe - 719_468
 }
 
 /// `(year, month, day)` for days since 1970-01-01 (Howard Hinnant's
 /// `civil_from_days`).
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let y = yoe + era * 400;
@@ -187,15 +178,11 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 /// Parse one `agent.jsonl` line; malformed lines return `None` (TS
 /// `parseIncidentLogLine`).
 pub fn parse_incident_log_line(line: &str) -> Option<IncidentLogEntry> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let serde_json::Value::Object(record) = serde_json::from_str(trimmed).ok()? else {
+    let serde_json::Value::Object(record) = serde_json::from_str(line.trim()).ok()? else {
         return None;
     };
     let ts = record.get("ts")?.as_str()?;
-    let msg = record.get("msg")?.as_str()?.to_string();
+    let msg = record.get("msg")?.as_str()?;
     let time_ms = timestamp_to_ms(ts)?;
     Some(IncidentLogEntry {
         time_ms,
@@ -208,7 +195,7 @@ pub fn parse_incident_log_line(line: &str) -> Option<IncidentLogEntry> {
             .and_then(serde_json::Value::as_str)
             .unwrap_or("unknown")
             .to_string(),
-        msg,
+        msg: msg.to_owned(),
         socket_path: record
             .get("socketPath")
             .and_then(serde_json::Value::as_str)
@@ -243,27 +230,19 @@ pub fn parse_incident_daemon_log_line(
     let fit = (rules.first)(line.trim(), &[IncidentShape::DaemonLine])?;
     let ts = fit.get(1)?;
     let rest = fit.get(2)?;
-    if ts.is_empty() || rest.trim().is_empty() {
-        return None;
-    }
     let time_ms = timestamp_to_ms(ts)?;
-    let supervisor_line = rest.starts_with("supervisor:");
-    let msg = if supervisor_line {
-        rest.strip_prefix("supervisor:")?.trim()
+    let (component, msg) = if let Some(message) = rest.strip_prefix("supervisor:") {
+        ("coding-agent.daemon-supervisor", message.trim())
     } else {
-        rest
+        ("coding-agent.daemon", rest)
     };
-    if msg.is_empty() {
+    if msg.trim().is_empty() {
         return None;
     }
     Some(IncidentLogEntry {
         time_ms,
         level: LogLevel::Warn,
-        component: if supervisor_line {
-            "coding-agent.daemon-supervisor".to_string()
-        } else {
-            "coding-agent.daemon".to_string()
-        },
+        component: component.to_owned(),
         msg: msg.to_string(),
         socket_path: None,
         pid: None,

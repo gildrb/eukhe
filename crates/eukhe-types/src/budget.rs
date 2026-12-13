@@ -58,6 +58,20 @@ impl BudgetDimension {
     }
 }
 
+// All four wire records use the same field for a given dimension. Borrow
+// that field directly, including when a source holds a non-Copy preset name.
+macro_rules! dimension_field {
+    ($dimension:expr, $($borrow:tt)+) => {
+        match $dimension {
+            BudgetDimension::Cost => $($borrow)+.cost_micros,
+            BudgetDimension::Tokens => $($borrow)+.tokens,
+            BudgetDimension::Time => $($borrow)+.time_ms,
+            BudgetDimension::ToolCalls => $($borrow)+.tool_calls,
+            BudgetDimension::Requests => $($borrow)+.requests,
+        }
+    };
+}
+
 /// An amount in each dimension. `time_ms` is a duration wherever amounts
 /// are asked for or added (limits, added budget, a reservation's offers);
 /// in a [`BudgetReport`] only `free.time_ms` carries time (what is left
@@ -79,25 +93,13 @@ impl BudgetAmounts {
     /// The amount in `dimension`.
     #[must_use]
     pub fn get(&self, dimension: BudgetDimension) -> u64 {
-        match dimension {
-            BudgetDimension::Cost => self.cost_micros,
-            BudgetDimension::Tokens => self.tokens,
-            BudgetDimension::Time => self.time_ms,
-            BudgetDimension::ToolCalls => self.tool_calls,
-            BudgetDimension::Requests => self.requests,
-        }
+        *dimension_field!(dimension, &self)
     }
 
     /// The amounts with `dimension` set to `value`.
     #[must_use]
     pub fn with(mut self, dimension: BudgetDimension, value: u64) -> Self {
-        match dimension {
-            BudgetDimension::Cost => self.cost_micros = value,
-            BudgetDimension::Tokens => self.tokens = value,
-            BudgetDimension::Time => self.time_ms = value,
-            BudgetDimension::ToolCalls => self.tool_calls = value,
-            BudgetDimension::Requests => self.requests = value,
-        }
+        *dimension_field!(dimension, &mut self) = value;
         self
     }
 
@@ -133,25 +135,13 @@ impl BudgetLimits {
     /// The limit of `dimension`, if it has one.
     #[must_use]
     pub fn get(&self, dimension: BudgetDimension) -> Option<u64> {
-        match dimension {
-            BudgetDimension::Cost => self.cost_micros,
-            BudgetDimension::Tokens => self.tokens,
-            BudgetDimension::Time => self.time_ms,
-            BudgetDimension::ToolCalls => self.tool_calls,
-            BudgetDimension::Requests => self.requests,
-        }
+        *dimension_field!(dimension, &self)
     }
 
     /// The limits with `dimension` set to `value`.
     #[must_use]
     pub fn with(mut self, dimension: BudgetDimension, value: Option<u64>) -> Self {
-        match dimension {
-            BudgetDimension::Cost => self.cost_micros = value,
-            BudgetDimension::Tokens => self.tokens = value,
-            BudgetDimension::Time => self.time_ms = value,
-            BudgetDimension::ToolCalls => self.tool_calls = value,
-            BudgetDimension::Requests => self.requests = value,
-        }
+        *dimension_field!(dimension, &mut self) = value;
         self
     }
 
@@ -292,25 +282,13 @@ impl RunLimits {
     /// What this layer asks of `dimension`.
     #[must_use]
     pub fn get(&self, dimension: BudgetDimension) -> Option<LimitValue> {
-        match dimension {
-            BudgetDimension::Cost => self.cost_micros,
-            BudgetDimension::Tokens => self.tokens,
-            BudgetDimension::Time => self.time_ms,
-            BudgetDimension::ToolCalls => self.tool_calls,
-            BudgetDimension::Requests => self.requests,
-        }
+        *dimension_field!(dimension, &self)
     }
 
     /// The layer with `dimension` asked as `value`.
     #[must_use]
     pub fn with(mut self, dimension: BudgetDimension, value: Option<LimitValue>) -> Self {
-        match dimension {
-            BudgetDimension::Cost => self.cost_micros = value,
-            BudgetDimension::Tokens => self.tokens = value,
-            BudgetDimension::Time => self.time_ms = value,
-            BudgetDimension::ToolCalls => self.tool_calls = value,
-            BudgetDimension::Requests => self.requests = value,
-        }
+        *dimension_field!(dimension, &mut self) = value;
         self
     }
 
@@ -385,25 +363,13 @@ impl BudgetSources {
     /// The source of `dimension`'s limit.
     #[must_use]
     pub fn get(&self, dimension: BudgetDimension) -> &LimitSource {
-        match dimension {
-            BudgetDimension::Cost => &self.cost_micros,
-            BudgetDimension::Tokens => &self.tokens,
-            BudgetDimension::Time => &self.time_ms,
-            BudgetDimension::ToolCalls => &self.tool_calls,
-            BudgetDimension::Requests => &self.requests,
-        }
+        dimension_field!(dimension, &self)
     }
 
     /// The sources with `dimension`'s set to `source`.
     #[must_use]
     pub fn with(mut self, dimension: BudgetDimension, source: LimitSource) -> Self {
-        match dimension {
-            BudgetDimension::Cost => self.cost_micros = source,
-            BudgetDimension::Tokens => self.tokens = source,
-            BudgetDimension::Time => self.time_ms = source,
-            BudgetDimension::ToolCalls => self.tool_calls = source,
-            BudgetDimension::Requests => self.requests = source,
-        }
+        *dimension_field!(dimension, &mut self) = source;
         self
     }
 

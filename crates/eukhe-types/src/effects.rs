@@ -94,22 +94,22 @@ impl EffectResolution {
 #[serde(rename_all = "camelCase")]
 pub enum EffectClass {
     /// Reads files or shell state.
-    Read,
+    Read = 0,
     /// Changes files inside the workspace.
-    Write,
+    Write = 1,
     /// Runs a program.
-    Exec,
+    Exec = 2,
     /// Talks to the network.
-    Net,
+    Net = 3,
     /// Writes or deletes outside the workspace.
-    Outside,
+    Outside = 4,
     /// Writes a protected place (`.git`, a `.eukhe` dir, a `PATH` dir, an
     /// auto-start dir, eukhe's run dir, work root or executables dir).
-    Protected,
+    Protected = 5,
     /// Reads or writes a secret.
-    Secret,
+    Secret = 6,
     /// Past the vocabulary: an MCP tool not declared read-only.
-    Unknown,
+    Unknown = 7,
 }
 
 impl EffectClass {
@@ -128,16 +128,7 @@ impl EffectClass {
     /// The class's code (`bend/irreversible.bend`: 0 to 7).
     #[must_use]
     pub fn code(self) -> u8 {
-        match self {
-            Self::Read => 0,
-            Self::Write => 1,
-            Self::Exec => 2,
-            Self::Net => 3,
-            Self::Outside => 4,
-            Self::Protected => 5,
-            Self::Secret => 6,
-            Self::Unknown => 7,
-        }
+        self as u8
     }
 
     /// The class's wire name.
@@ -284,7 +275,7 @@ impl EffectClass {
         effects.iter().map(Self::of_shell_effect).collect()
     }
 
-    fn of_shell_effect(effect: ShellEffect) -> Self {
+    pub(crate) fn of_shell_effect(effect: ShellEffect) -> Self {
         match effect {
             ShellEffect::Read => Self::Read,
             ShellEffect::Write => Self::Write,

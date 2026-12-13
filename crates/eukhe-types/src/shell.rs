@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::effects::EffectClass;
 use crate::path_policy::PathClass;
 
 /// One effect a step may have. A command the classification table does
@@ -45,29 +46,13 @@ impl ShellEffect {
     /// The effect's wire name.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Write => "write",
-            Self::Exec => "exec",
-            Self::Net => "net",
-            Self::Outside => "outside",
-            Self::Protected => "protected",
-            Self::Secret => "secret",
-        }
+        EffectClass::of_shell_effect(self).as_str()
     }
 
     /// The effect's code (bend/tools.bend `Eff.code`).
     #[must_use]
     pub fn code(self) -> u8 {
-        match self {
-            Self::Read => 0,
-            Self::Write => 1,
-            Self::Exec => 2,
-            Self::Net => 3,
-            Self::Outside => 4,
-            Self::Protected => 5,
-            Self::Secret => 6,
-        }
+        EffectClass::of_shell_effect(self).code()
     }
 }
 
