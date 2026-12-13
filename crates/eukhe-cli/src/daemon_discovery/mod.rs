@@ -36,13 +36,13 @@
 //! socket's own holder ([`owner`]), verified as this user's eukhe-family
 //! supervisor before anything may signal it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use eukhe_client::daemon_client::{is_connect_failure, DaemonClient};
-use eukhe_types::daemon::DaemonCommand;
+use eukhe_client::daemon_client::{is_connect_failure, DaemonClient, DaemonClientEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::config;
 
@@ -254,13 +254,7 @@ fn state_root_matches(root: &DaemonStateRoot, socket_path: &Path) -> bool {
 
 /// True when `directory` is `parent` or sits below it (TS `isInside`).
 fn inside(directory: Option<&Path>, parent: &Path) -> bool {
-    let Some(directory) = directory else {
-        return false;
-    };
-    match directory.strip_prefix(parent) {
-        Ok(rest) => !rest.as_os_str().is_empty() || directory == parent,
-        Err(_) => false,
-    }
+    directory.is_some_and(|directory| directory.starts_with(parent))
 }
 
 /// Worker sockets: `worker-*.sock` files (TS `isWorkerSocketPath`) -- the
@@ -297,21 +291,24 @@ pub(crate) fn is_daemon_process_listening(
     scan_listening_daemons(root)
         .iter()
         .any(|daemon| daemon.pid == pid && daemon.socket_path == socket_path)
-        || matches!(
-            owner::socket_holder(socket_path),
-            Some(owner::SocketHolder::Daemon(holder)) if holder.pid == pid
-        )
+        || holder_pid(socket_path) == Some(pid)
+}
+
+fn holder_pid(socket_path: &Path) -> Option<u32> {
+    match owner::socket_holder(socket_path) {
+        Some(owner::SocketHolder::Daemon(holder)) => Some(holder.pid),
+        Some(owner::SocketHolder::Other { .. }) | None => None,
+    }
 }
 
 /// Endpoints in the given socket dir (TS `scanSocketDir`): listening
 /// abstract sockets named under it (Linux) and socket files there, live
 /// daemons and orphaned files alike. Never-touch paths are filtered out
 /// here too, so even a root handed in on purpose cannot sweep them.
-fn scan_socket_dir(socket_dir: &Path) -> Vec<PathBuf> {
+fn scan_socket_dir(socket_dir: &Path) -> impl Iterator<Item = PathBuf> {
     eukhe_types::platform::endpoints::endpoints_in(socket_dir)
         .into_iter()
         .filter(|path| !is_never_touch(path))
-        .collect()
 }
 
 /// One tracked worker from a supervisor descriptor (TS `TrackedWorker`).
@@ -325,31 +322,25 @@ pub(crate) struct TrackedWorker {
     pub recovery_journal_path: PathBuf,
 }
 
+/// Both descriptor and process scans skip unreadable directories and
+/// entries that disappeared during enumeration.
+fn directory_entries(path: impl AsRef<Path>) -> impl Iterator<Item = std::fs::DirEntry> {
+    std::fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+}
+
 /// Every tracked worker recorded in this agent dir (TS `findAllTrackedWorkers`):
 /// `daemon-workers/*/<worker>.json` descriptors. The `supervisor-config` file
 /// carries no `.json` extension and is skipped by construction.
 pub(crate) fn find_all_tracked_workers(agent_dir: &Path) -> Vec<TrackedWorker> {
-    let root = agent_dir.join("daemon-workers");
-    let Ok(entries) = std::fs::read_dir(&root) else {
-        return Vec::new();
-    };
-    let mut workers = Vec::new();
-    for directory in entries.flatten() {
-        if !directory.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        let Ok(files) = std::fs::read_dir(directory.path()) else {
-            continue;
-        };
-        for file in files.flatten() {
-            if file.file_name().to_string_lossy().ends_with(".json") {
-                if let Some(worker) = read_tracked_worker(&file.path()) {
-                    workers.push(worker);
-                }
-            }
-        }
-    }
-    workers
+    directory_entries(agent_dir.join("daemon-workers"))
+        .filter(|directory| directory.file_type().is_ok_and(|kind| kind.is_dir()))
+        .flat_map(|directory| directory_entries(directory.path()))
+        .filter(|file| file.file_name().to_string_lossy().ends_with(".json"))
+        .filter_map(|file| read_tracked_worker(&file.path()))
+        .collect()
 }
 
 /// Parse one descriptor file; invalid or concurrently removed descriptors
@@ -361,20 +352,17 @@ fn read_tracked_worker(path: &Path) -> Option<TrackedWorker> {
     if pid == 0 {
         return None;
     }
-    let worker_id = descriptor.get("workerId")?.as_str()?;
-    if worker_id.is_empty() {
+    let text = |key: &str| descriptor.get(key).and_then(Value::as_str);
+    if text("workerId")?.is_empty() {
         return None;
     }
     Some(TrackedWorker {
         descriptor_path: path.to_path_buf(),
-        supervisor_socket_path: PathBuf::from(descriptor.get("supervisorSocketPath")?.as_str()?),
-        worker_socket_path: PathBuf::from(descriptor.get("socketPath")?.as_str()?),
+        supervisor_socket_path: PathBuf::from(text("supervisorSocketPath")?),
+        worker_socket_path: PathBuf::from(text("socketPath")?),
         pid: pid as u32,
-        process_start_id: descriptor
-            .get("processStartId")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string),
-        recovery_journal_path: PathBuf::from(descriptor.get("recoveryJournalPath")?.as_str()?),
+        process_start_id: text("processStartId").map(str::to_string),
+        recovery_journal_path: PathBuf::from(text("recoveryJournalPath")?),
     })
 }
 
@@ -395,6 +383,30 @@ pub(crate) struct ProbeResult {
     reachable: bool,
 }
 
+/// Both discovery and shutdown treat a listener that did not greet as
+/// reachable. Run the command only after a successful hello.
+fn probe_socket(
+    socket_path: &Path,
+    hello_timeout_ms: u64,
+    on_hello: impl AsyncFnOnce(DaemonClient, UnboundedReceiver<DaemonClientEvent>),
+) -> bool {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    runtime.block_on(async {
+        match DaemonClient::connect_probe(socket_path, hello_timeout_ms).await {
+            Ok((client, events)) => {
+                on_hello(client, events).await;
+                true
+            }
+            Err(error) => !is_connect_failure(&error),
+        }
+    })
+}
+
 /// Probe one socket: connect, read the hello (1500ms), and ask for the
 /// session count over `list` (30s). A socket that accepts but does not greet
 /// is reachable with nothing known; only a failed connect is unreachable
@@ -405,28 +417,13 @@ pub(crate) fn probe_daemon(socket_path: &Path) -> ProbeResult {
         // caller's root says.
         return ProbeResult::default();
     }
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
-        return ProbeResult::default();
-    };
-    runtime.block_on(async {
-        let (client, mut events) =
-            match DaemonClient::connect_probe(socket_path, HELLO_TIMEOUT_MS).await {
-                Ok(connection) => connection,
-                Err(error) => {
-                    return ProbeResult {
-                        reachable: !is_connect_failure(&error),
-                        ..ProbeResult::default()
-                    }
-                }
-            };
+    let mut probe = ProbeResult::default();
+    let reachable = probe_socket(socket_path, HELLO_TIMEOUT_MS, async |client, mut events| {
         let hello = client.hello();
         let text = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
         let protocol = hello.get("protocol");
         let runtime_info = hello.get("runtime");
-        let mut probe = ProbeResult {
+        probe = ProbeResult {
             version: text(hello.get("appVersion")),
             protocol_version: protocol
                 .and_then(|protocol| protocol.get("version"))
@@ -437,36 +434,26 @@ pub(crate) fn probe_daemon(socket_path: &Path) -> ProbeResult {
             executable_path: ["launcherPath", "entrypointPath", "executablePath"]
                 .iter()
                 .find_map(|key| text(runtime_info.and_then(|runtime| runtime.get(*key)))),
-            session_count: None,
             supervisor_pid: hello
                 .get("supervisorPid")
                 .and_then(Value::as_u64)
                 .and_then(|pid| u32::try_from(pid).ok()),
             supervisor_process_start_id: text(hello.get("supervisorProcessStartId")),
-            reachable: true,
+            ..ProbeResult::default()
         };
-        let list = DaemonCommand::List {
-            id: None,
-            all: None,
-            cwd: None,
-            session_dir: None,
-            include_client_owned: None,
-            rest: serde_json::Map::default(),
-        };
-        if let Ok(response) =
-            crate::daemon_command::request(&client, &mut events, list, LIST_TIMEOUT_MS).await
-        {
-            if response.success {
-                probe.session_count = response
-                    .data
-                    .as_ref()
-                    .and_then(|data| data.get("sessions"))
-                    .and_then(Value::as_array)
-                    .and_then(|sessions| u64::try_from(sessions.len()).ok());
-            }
-        }
-        probe
-    })
+        let list = crate::daemon_command::list_command(/*all*/ None);
+        probe.session_count =
+            crate::daemon_command::request(&client, &mut events, list, LIST_TIMEOUT_MS)
+                .await
+                .ok()
+                .filter(|response| response.success)
+                .and_then(|response| response.data)
+                .as_ref()
+                .and_then(crate::daemon_command::list_sessions)
+                .map(|sessions| sessions.len() as u64);
+    });
+    probe.reachable = reachable;
+    probe
 }
 
 /// Probe deadlines (TS `probeDaemon`).
@@ -524,71 +511,66 @@ pub(crate) fn verify_hello_supervisor_pid(
 /// current root, tests pass their own fixture dirs. A daemon outside the
 /// root is never discovered, probed, or stopped.
 pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
-    let mut process_by_socket = std::collections::HashMap::new();
+    let mut listeners = HashMap::new();
     for daemon in scan_listening_daemons(root) {
-        if is_worker_socket_path(&daemon.socket_path) {
-            continue;
+        if !is_worker_socket_path(&daemon.socket_path) {
+            listeners.insert(daemon.socket_path, (daemon.pid, daemon.uptime_seconds));
         }
-        process_by_socket.insert(daemon.socket_path.clone(), daemon);
     }
-    let tracked = find_all_tracked_workers(&root.agent_dir);
-    let worker_sockets: BTreeSet<PathBuf> = tracked
-        .iter()
-        .map(|worker| worker.supervisor_socket_path.clone())
+    let worker_sockets: BTreeSet<_> = find_all_tracked_workers(&root.agent_dir)
+        .into_iter()
+        .map(|worker| worker.supervisor_socket_path)
         .collect();
     // Only the default scope sweeps the per-user socket dir: a scoped
     // invocation never even lists it.
-    let swept = match &root.scope {
-        DiscoveryScope::Default {
-            socket_dir,
-            legacy_socket_dir,
-        } => [socket_dir, legacy_socket_dir]
-            .into_iter()
-            .flat_map(|dir| scan_socket_dir(dir))
-            .collect(),
-        DiscoveryScope::Socket | DiscoveryScope::AgentDir => Vec::new(),
-    };
-    let mut sockets: BTreeSet<PathBuf> = process_by_socket
+    let mut swept = Vec::new();
+    if let DiscoveryScope::Default {
+        socket_dir,
+        legacy_socket_dir,
+    } = &root.scope
+    {
+        for dir in [socket_dir, legacy_socket_dir] {
+            swept.extend(scan_socket_dir(dir).filter(|path| !is_worker_socket_path(path)));
+        }
+    }
+    // The invocation's own socket is always a candidate: a custom
+    // `--daemon-socket`/`EUKHE_DAEMON_SOCKET` path outside the socket
+    // dir is otherwise found only by the listener census (never as an
+    // orphan file, and not at all where the census tools are missing).
+    let own = eukhe_types::platform::endpoints::endpoint_exists(&root.default_socket_path)
+        .then_some(&root.default_socket_path);
+    // Keep source order: equivalent paths can have different spellings.
+    // Borrow during deduplication and copy only the paths we actually probe.
+    let mut sockets: BTreeSet<_> = listeners
         .keys()
-        .cloned()
-        .chain(
-            swept
-                .into_iter()
-                .filter(|path| !is_worker_socket_path(path)),
-        )
-        .chain(worker_sockets.iter().cloned())
-        // The invocation's own socket is always a candidate: a custom
-        // `--daemon-socket`/`EUKHE_DAEMON_SOCKET` path outside the socket
-        // dir is otherwise found only by the listener census (never as an
-        // orphan file, and not at all where the census tools are missing).
-        .chain(
-            eukhe_types::platform::endpoints::endpoint_exists(&root.default_socket_path)
-                .then(|| root.default_socket_path.clone()),
-        )
+        .chain(&swept)
+        .chain(&worker_sockets)
+        .chain(own)
         .collect();
     sockets.retain(|path| state_root_matches(root, path));
 
     let mut infos: Vec<DaemonInfo> = sockets
         .into_iter()
         .map(|socket_path| {
-            let proc = process_by_socket.get(&socket_path);
-            let probe = probe_daemon(&socket_path);
+            let listener = listeners.get(socket_path).copied();
+            let probe = probe_daemon(socket_path);
             // The listener census matches by process name; a renamed or
             // older build holding the socket is found by the socket itself.
-            let listener_pid =
-                proc.map(|daemon| daemon.pid).or_else(|| {
-                    match owner::socket_holder(&socket_path) {
-                        Some(owner::SocketHolder::Daemon(holder)) => Some(holder.pid),
-                        Some(owner::SocketHolder::Other { .. }) | None => None,
-                    }
-                });
-            let pid = listener_pid.or_else(|| {
-                verify_hello_supervisor_pid(
-                    probe.supervisor_pid,
-                    probe.supervisor_process_start_id.as_deref(),
-                )
-            });
-            let has_tracked_workers = worker_sockets.contains(&socket_path);
+            let (listener_pid, uptime_seconds) = listener.map_or_else(
+                || (holder_pid(socket_path), None),
+                |(pid, uptime)| (Some(pid), uptime),
+            );
+            let (pid, pid_source) = listener_pid
+                .map(|pid| (pid, PidSource::Listener))
+                .or_else(|| {
+                    verify_hello_supervisor_pid(
+                        probe.supervisor_pid,
+                        probe.supervisor_process_start_id.as_deref(),
+                    )
+                    .map(|pid| (pid, PidSource::Hello))
+                })
+                .unzip();
+            let has_tracked_workers = worker_sockets.contains(socket_path);
             let status = if probe.reachable {
                 classify_reachable(&probe)
             } else if listener_pid.is_some() || has_tracked_workers {
@@ -597,17 +579,11 @@ pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
                 DaemonStatus::OrphanFile
             };
             DaemonInfo {
-                pid_source: pid.map(|_| {
-                    if listener_pid.is_some() {
-                        PidSource::Listener
-                    } else {
-                        PidSource::Hello
-                    }
-                }),
-                is_default: socket_path == root.default_socket_path,
-                socket_path,
+                pid_source,
+                is_default: socket_path == &root.default_socket_path,
+                socket_path: socket_path.clone(),
                 pid,
-                uptime_seconds: proc.and_then(|daemon| daemon.uptime_seconds),
+                uptime_seconds,
                 version: probe.version,
                 protocol_version: probe.protocol_version,
                 schema_id: probe.schema_id,

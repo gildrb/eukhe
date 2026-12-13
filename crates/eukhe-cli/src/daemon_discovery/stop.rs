@@ -15,11 +15,11 @@
 
 use std::path::Path;
 
-use eukhe_client::daemon_client::{is_connect_failure, DaemonClient};
+use crate::styling::Sgr;
 use eukhe_types::daemon::DaemonCommand;
 use serde::Serialize;
 
-use super::format::{print_reap_report, print_shutdown_report};
+use super::format::print_report;
 use super::kill::{
     force_kill_daemon, force_stop_tracked_workers, kill_daemon, remove_socket_file,
     terminate_verified_residuals,
@@ -38,13 +38,7 @@ use super::{
 pub(crate) fn run_ps(json: bool, root: &DaemonStateRoot) -> i32 {
     let daemons = discover_daemons(root);
     if json {
-        return match crate::json_out::print_json_document(&daemons) {
-            Ok(()) => 0,
-            Err(error) => {
-                eprintln!("Error: {error}");
-                1
-            }
-        };
+        return crate::json_out::print_result(&daemons);
     }
     if daemons.is_empty() {
         println!("No background services.");
@@ -61,70 +55,41 @@ pub(crate) fn run_ps(json: bool, root: &DaemonStateRoot) -> i32 {
 /// process exit code (always 0 -- failures are reported as kept lines).
 pub(crate) fn run_reap(json: bool, root: &DaemonStateRoot) -> i32 {
     let daemons = discover_daemons(root);
-    let mut reaped: Vec<(String, String)> = Vec::new();
-    let mut skipped: Vec<(String, String)> = Vec::new();
+    let mut report = StopReport::default();
     for action in plan_reap(&daemons, false) {
-        let socket_path = action.daemon.socket_path.display().to_string();
+        let socket = &action.daemon.socket_path;
         let pid = action.daemon.pid;
-        match action.kind {
-            ReapActionKind::Skip => skipped.push((socket_path, action.reason.unwrap_or_default())),
-            ReapActionKind::RemoveFile => {
-                // Re-probe before unlinking: the path may have become a live
-                // listener since discovery.
-                if probe_daemon(&action.daemon.socket_path).reachable {
-                    skipped.push((
-                        socket_path,
-                        "now reachable; not removing socket file".to_string(),
-                    ));
-                } else if remove_socket_file(&action.daemon.socket_path) {
-                    reaped.push((socket_path, "removed stale socket file".to_string()));
-                } else {
-                    skipped.push((socket_path, "could not remove socket file".to_string()));
-                }
+        let outcome = match action.kind {
+            ReapActionKind::Skip => StopOutcome::Skipped(action.reason.unwrap_or_default()),
+            // Re-probe before unlinking: a listener may have appeared.
+            ReapActionKind::RemoveFile if probe_daemon(socket).reachable => {
+                StopOutcome::Skipped("now reachable; not removing socket file".to_string())
             }
-            ReapActionKind::Kill => {
-                // Re-probe right before killing: a daemon classified
-                // unreachable at discovery may have started answering; never
-                // signal one that now responds.
-                if probe_daemon(&action.daemon.socket_path).reachable {
-                    apply(
-                        reap_reachable_daemon(&action.daemon.socket_path, pid),
-                        &socket_path,
-                        &mut reaped,
-                        &mut skipped,
-                    );
-                } else {
-                    kill_daemon(pid.unwrap_or(0));
-                    remove_socket_file(&action.daemon.socket_path);
-                    reaped.push((
-                        socket_path,
-                        format!("killed unreachable daemon (pid {})", pid.unwrap_or(0)),
-                    ));
-                }
+            ReapActionKind::RemoveFile => remove_stale_socket(socket),
+            // Never signal a daemon that started answering since discovery.
+            ReapActionKind::Kill if !probe_daemon(socket).reachable => {
+                let pid = pid.unwrap_or(0);
+                kill_daemon(pid);
+                remove_socket_file(socket);
+                StopOutcome::Reaped(format!("killed unreachable daemon (pid {pid})"))
             }
-            ReapActionKind::Shutdown => {
-                apply(
-                    reap_reachable_daemon(&action.daemon.socket_path, pid),
-                    &socket_path,
-                    &mut reaped,
-                    &mut skipped,
-                );
-            }
-        }
+            ReapActionKind::Kill | ReapActionKind::Shutdown => reap_reachable_daemon(socket, pid),
+        };
+        report.record(socket, outcome);
     }
     if json {
-        return match reap_report_json(&reaped, &skipped) {
-            Ok(text) => {
-                println!("{text}");
-                0
-            }
-            Err(error) => {
-                eprintln!("Error: {error}");
-                1
-            }
-        };
+        return crate::json_out::print_result(&ReapReport {
+            reaped: action_entries(&report.actions),
+            skipped: reason_entries(&report.reasons),
+        });
     }
-    print_reap_report(&reaped, &skipped);
+    print_report(
+        &report.actions,
+        &report.reasons,
+        "reaped",
+        "kept  ",
+        Sgr::Dim,
+    );
     0
 }
 
@@ -135,17 +100,16 @@ fn reap_reachable_daemon(socket_path: &Path, pid: Option<u32>) -> StopOutcome {
     if !probe.reachable {
         return StopOutcome::Skipped("no longer reachable".to_string());
     }
-    if probe.session_count != Some(0) {
-        let count = match probe.session_count {
-            Some(count) => format!(
-                "{} {}",
-                count,
-                if count == 1 { "session" } else { "sessions" }
-            ),
-            None => "an unknown number of sessions".to_string(),
-        };
-        return StopOutcome::Skipped(format!("now has {count}"));
-    }
+    let count = match probe.session_count {
+        Some(0) => return stop_idle_daemon(socket_path, pid),
+        Some(1) => "1 session".to_string(),
+        Some(count) => format!("{count} sessions"),
+        None => "an unknown number of sessions".to_string(),
+    };
+    StopOutcome::Skipped(format!("now has {count}"))
+}
+
+fn stop_idle_daemon(socket_path: &Path, pid: Option<u32>) -> StopOutcome {
     if shutdown_daemon(socket_path, false) {
         StopOutcome::Reaped(format!(
             "stopped idle background service{}",
@@ -161,15 +125,34 @@ enum StopOutcome {
     Skipped(String),
 }
 
-fn apply(
-    outcome: StopOutcome,
-    socket_path: &str,
-    reaped: &mut Vec<(String, String)>,
-    skipped: &mut Vec<(String, String)>,
-) {
-    match outcome {
-        StopOutcome::Reaped(action) => reaped.push((socket_path.to_string(), action)),
-        StopOutcome::Skipped(reason) => skipped.push((socket_path.to_string(), reason)),
+#[derive(Default)]
+struct StopReport {
+    actions: Vec<(String, String)>,
+    reasons: Vec<(String, String)>,
+}
+
+impl StopReport {
+    fn record(&mut self, socket: &Path, outcome: StopOutcome) {
+        let path = socket.display().to_string();
+        match outcome {
+            StopOutcome::Reaped(action) => self.actions.push((path, action)),
+            StopOutcome::Skipped(reason) => self.reasons.push((path, reason)),
+        }
+    }
+
+    fn shutdown_report(&self) -> ShutdownReport<'_> {
+        ShutdownReport {
+            stopped: action_entries(&self.actions),
+            failed: reason_entries(&self.reasons),
+        }
+    }
+}
+
+fn remove_stale_socket(socket: &Path) -> StopOutcome {
+    if remove_socket_file(socket) {
+        StopOutcome::Reaped("removed stale socket file".to_string())
+    } else {
+        StopOutcome::Skipped("could not remove socket file".to_string())
     }
 }
 
@@ -219,157 +202,99 @@ pub(crate) fn run_shutdown_all(json: bool, force: bool, root: &DaemonStateRoot) 
 /// TS `runShutdownAllConverging`: run the planned actions, then (with
 /// `force`) sweep residuals until the listener set quiets down.
 fn run_shutdown_converging(json: bool, force: bool, root: &DaemonStateRoot) -> i32 {
-    let mut stopped: Vec<(String, String)> = Vec::new();
-    let mut failed: Vec<(String, String)> = Vec::new();
+    let mut report = StopReport::default();
     let mut handled_pids: std::collections::HashSet<u32> = std::collections::HashSet::new();
 
     let daemons: Vec<DaemonInfo> = discover_daemons(root)
         .into_iter()
         .filter(|daemon| !super::is_worker_socket_path(&daemon.socket_path))
         .collect();
-    let action_order = |kind: &ReapActionKind| match kind {
-        ReapActionKind::Shutdown => 0,
-        ReapActionKind::RemoveFile => 1,
-        ReapActionKind::Kill => 2,
-        ReapActionKind::Skip => 3,
-    };
     let mut actions = plan_shutdown_all(&daemons, force);
-    actions.sort_by_key(|action| action_order(&action.kind));
+    actions.sort_by_key(|action| action.kind);
 
     for action in actions {
-        let socket_path = action.daemon.socket_path.display().to_string();
+        let socket = &action.daemon.socket_path;
         let pid = action.daemon.pid;
-        if let Some(pid) = pid {
-            if handled_pids.contains(&pid) {
-                remove_socket_file(&action.daemon.socket_path);
-                stopped.push((
-                    socket_path.clone(),
-                    format!("background service already stopped (pid {pid})"),
-                ));
-                if force {
-                    for reason in
-                        force_stop_tracked_workers(&action.daemon.socket_path, &root.agent_dir)
+        let outcome = if let Some(pid) = pid.filter(|pid| handled_pids.contains(pid)) {
+            remove_socket_file(socket);
+            StopOutcome::Reaped(format!("background service already stopped (pid {pid})"))
+        } else {
+            // A socket that started answering after discovery must go
+            // through graceful shutdown, never straight to unlink or kill.
+            let kind = if matches!(
+                action.kind,
+                ReapActionKind::RemoveFile | ReapActionKind::Kill
+            ) && probe_daemon(socket).reachable
+            {
+                ReapActionKind::Shutdown
+            } else {
+                action.kind
+            };
+            match kind {
+                ReapActionKind::Skip => {
+                    report.record(
+                        socket,
+                        StopOutcome::Skipped(action.reason.unwrap_or_default()),
+                    );
+                    continue;
+                }
+                ReapActionKind::RemoveFile => remove_stale_socket(socket),
+                ReapActionKind::Kill => {
+                    if let Some(pid) =
+                        pid.filter(|pid| is_daemon_process_listening(*pid, socket, root))
                     {
-                        failed.push((socket_path.clone(), reason));
-                    }
-                }
-                continue;
-            }
-        }
-        match action.kind {
-            ReapActionKind::Skip => {
-                failed.push((socket_path.clone(), action.reason.unwrap_or_default()));
-            }
-            ReapActionKind::RemoveFile => {
-                if probe_daemon(&action.daemon.socket_path).reachable {
-                    apply_stop(
-                        stop_background_service(
-                            &action.daemon.socket_path,
-                            pid,
-                            &mut handled_pids,
-                            force,
-                        ),
-                        &socket_path,
-                        &mut stopped,
-                        &mut failed,
-                    );
-                } else if remove_socket_file(&action.daemon.socket_path) {
-                    stopped.push((socket_path.clone(), "removed stale socket file".to_string()));
-                } else {
-                    failed.push((
-                        socket_path.clone(),
-                        "could not remove socket file".to_string(),
-                    ));
-                }
-            }
-            ReapActionKind::Kill => {
-                if probe_daemon(&action.daemon.socket_path).reachable {
-                    apply_stop(
-                        stop_background_service(
-                            &action.daemon.socket_path,
-                            pid,
-                            &mut handled_pids,
-                            force,
-                        ),
-                        &socket_path,
-                        &mut stopped,
-                        &mut failed,
-                    );
-                } else if let Some(pid) = pid.filter(|pid| {
-                    is_daemon_process_listening(*pid, &action.daemon.socket_path, root)
-                }) {
-                    apply_stop(
                         verified_force_kill(
                             pid,
-                            &action.daemon.socket_path,
+                            socket,
                             format!("killed unreachable background service (pid {pid})"),
                             &mut handled_pids,
-                        ),
-                        &socket_path,
-                        &mut stopped,
-                        &mut failed,
-                    );
-                } else {
-                    remove_socket_file(&action.daemon.socket_path);
-                    stopped.push((
-                        socket_path.clone(),
-                        "background service already stopped".to_string(),
-                    ));
+                        )
+                    } else {
+                        already_stopped(socket)
+                    }
+                }
+                ReapActionKind::Shutdown => {
+                    stop_background_service(socket, pid, &mut handled_pids, force)
                 }
             }
-            ReapActionKind::Shutdown => {
-                apply_stop(
-                    stop_background_service(
-                        &action.daemon.socket_path,
-                        pid,
-                        &mut handled_pids,
-                        force,
-                    ),
-                    &socket_path,
-                    &mut stopped,
-                    &mut failed,
-                );
-            }
-        }
-        if force && action.kind != ReapActionKind::Skip {
-            for reason in force_stop_tracked_workers(&action.daemon.socket_path, &root.agent_dir) {
-                failed.push((socket_path.clone(), reason));
+        };
+        report.record(socket, outcome);
+        if force {
+            for reason in force_stop_tracked_workers(socket, &root.agent_dir) {
+                report.record(socket, StopOutcome::Skipped(reason));
             }
         }
     }
 
     if force {
-        terminate_verified_residuals(root, &mut stopped, &mut failed, &handled_pids);
+        terminate_verified_residuals(
+            root,
+            &mut report.actions,
+            &mut report.reasons,
+            &handled_pids,
+        );
     }
 
     // The exit code follows the failures in both output modes (TS sets
     // process.exitCode = 1 for any failed stop).
+    let code = i32::from(!report.reasons.is_empty());
     if json {
-        return match shutdown_report_json(&stopped, &failed) {
-            Ok(text) => {
-                println!("{text}");
-                i32::from(!failed.is_empty())
-            }
-            Err(error) => {
-                eprintln!("Error: {error}");
-                1
-            }
-        };
+        let write_code = crate::json_out::print_result(&report.shutdown_report());
+        return code.max(write_code);
     }
-    print_shutdown_report(&stopped, &failed);
-    i32::from(!failed.is_empty())
+    print_report(
+        &report.actions,
+        &report.reasons,
+        "stopped",
+        "failed ",
+        Sgr::Red,
+    );
+    code
 }
 
-fn apply_stop(
-    outcome: StopOutcome,
-    socket_path: &str,
-    stopped: &mut Vec<(String, String)>,
-    failed: &mut Vec<(String, String)>,
-) {
-    match outcome {
-        StopOutcome::Reaped(action) => stopped.push((socket_path.to_string(), action)),
-        StopOutcome::Skipped(reason) => failed.push((socket_path.to_string(), reason)),
-    }
+fn already_stopped(socket: &Path) -> StopOutcome {
+    remove_socket_file(socket);
+    StopOutcome::Reaped("background service already stopped".to_string())
 }
 
 /// Stop one daemon gracefully, escalating only with `force` (TS
@@ -390,8 +315,7 @@ fn stop_background_service(
         ));
     }
     if !probe_daemon(socket_path).reachable {
-        remove_socket_file(socket_path);
-        return StopOutcome::Reaped("background service already stopped".to_string());
+        return already_stopped(socket_path);
     }
     let Some(pid) = pid else {
         return StopOutcome::Skipped("still listening but no pid to kill".to_string());
@@ -433,32 +357,21 @@ fn verified_force_kill(
 /// alone is not proof, so success is reported only once the socket stops
 /// accepting connections (TS `shutdownDaemon`).
 fn shutdown_daemon(socket_path: &Path, force: bool) -> bool {
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
-        return false;
-    };
-    let reached = runtime.block_on(async {
-        match DaemonClient::connect_probe(socket_path, crate::daemon_command::HELLO_TIMEOUT_MS)
-            .await
-        {
-            Ok((client, mut events)) => {
-                let shutdown = DaemonCommand::Shutdown {
-                    id: None,
-                    force: Some(force),
-                    if_idle: None,
-                    rest: serde_json::Map::default(),
-                };
-                // The daemon may stop before it answers; the connectivity
-                // check below is the source of truth.
-                let _ = crate::daemon_command::request(&client, &mut events, shutdown, 1_500).await;
-                true
-            }
-            // A live listener that never greets may still be stopping.
-            Err(error) => !is_connect_failure(&error),
-        }
-    });
+    let reached = super::probe_socket(
+        socket_path,
+        crate::daemon_command::HELLO_TIMEOUT_MS,
+        async |client, mut events| {
+            let shutdown = DaemonCommand::Shutdown {
+                id: None,
+                force: Some(force),
+                if_idle: None,
+                rest: serde_json::Map::default(),
+            };
+            // The daemon may stop before it answers; the connectivity
+            // check below is the source of truth.
+            let _ = crate::daemon_command::request(&client, &mut events, shutdown, 1_500).await;
+        },
+    );
     if !reached {
         return false;
     }
@@ -491,70 +404,50 @@ pub(crate) fn prompt_yes_no(message: &str) -> bool {
 /// first, then the action, or the reason on failure).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ActionEntry {
-    socket_path: String,
-    action: String,
+struct ActionEntry<'a> {
+    socket_path: &'a str,
+    action: &'a str,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ReasonEntry {
-    socket_path: String,
-    reason: String,
+struct ReasonEntry<'a> {
+    socket_path: &'a str,
+    reason: &'a str,
 }
 
 /// The reap JSON report (TS prints `{reaped, skipped}` in that order).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ReapReport {
-    reaped: Vec<ActionEntry>,
-    skipped: Vec<ReasonEntry>,
+struct ReapReport<'a> {
+    reaped: Vec<ActionEntry<'a>>,
+    skipped: Vec<ReasonEntry<'a>>,
 }
 
 /// The shutdown JSON report (TS prints `{stopped, failed}` in that order).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ShutdownReport {
-    stopped: Vec<ActionEntry>,
-    failed: Vec<ReasonEntry>,
+struct ShutdownReport<'a> {
+    stopped: Vec<ActionEntry<'a>>,
+    failed: Vec<ReasonEntry<'a>>,
 }
 
-fn action_entries(rows: &[(String, String)]) -> Vec<ActionEntry> {
+fn action_entries(rows: &[(String, String)]) -> Vec<ActionEntry<'_>> {
     rows.iter()
         .map(|(socket_path, action)| ActionEntry {
-            socket_path: socket_path.clone(),
-            action: action.clone(),
+            socket_path,
+            action,
         })
         .collect()
 }
 
-fn reason_entries(rows: &[(String, String)]) -> Vec<ReasonEntry> {
+fn reason_entries(rows: &[(String, String)]) -> Vec<ReasonEntry<'_>> {
     rows.iter()
         .map(|(socket_path, reason)| ReasonEntry {
-            socket_path: socket_path.clone(),
-            reason: reason.clone(),
+            socket_path,
+            reason,
         })
         .collect()
-}
-
-fn reap_report_json(
-    reaped: &[(String, String)],
-    skipped: &[(String, String)],
-) -> Result<String, String> {
-    crate::json_out::json_document(&ReapReport {
-        reaped: action_entries(reaped),
-        skipped: reason_entries(skipped),
-    })
-}
-
-fn shutdown_report_json(
-    stopped: &[(String, String)],
-    failed: &[(String, String)],
-) -> Result<String, String> {
-    crate::json_out::json_document(&ShutdownReport {
-        stopped: action_entries(stopped),
-        failed: reason_entries(failed),
-    })
 }
 
 #[cfg(test)]
@@ -603,15 +496,16 @@ mod tests {
         // Every failure path funnels into this report (TS prints
         // `{stopped, failed}`); the shape is the `--json` contract, so a
         // survived SIGKILL must surface as a `failed` reason entry.
+        let mut outcomes = StopReport::default();
+        outcomes.record(
+            Path::new("/tmp/r6-shape.sock"),
+            StopOutcome::Skipped(
+                "could not safely stop daemon (pid 4242); it survived SIGKILL".to_string(),
+            ),
+        );
         let report = serde_json::from_str::<serde_json::Value>(
-            &shutdown_report_json(
-                &[],
-                &[(
-                    "/tmp/r6-shape.sock".to_string(),
-                    "could not safely stop daemon (pid 4242); it survived SIGKILL".to_string(),
-                )],
-            )
-            .expect("the report serializes"),
+            &crate::json_out::json_document(&outcomes.shutdown_report())
+                .expect("the report serializes"),
         )
         .expect("well-formed JSON");
         assert_eq!(

@@ -7,14 +7,15 @@
 use super::{DaemonInfo, DaemonStatus};
 use crate::styling::{Sgr, Styling};
 
-/// The wire name of a status (TS serializes the kebab-case literal).
-fn status_name(status: DaemonStatus) -> String {
-    match status {
-        DaemonStatus::Current => "current".to_string(),
-        DaemonStatus::Stale => "stale".to_string(),
-        DaemonStatus::Unreachable => "unreachable".to_string(),
-        DaemonStatus::OrphanFile => "orphan-file".to_string(),
-    }
+/// One status determines both its wire label and severity color.
+fn color_status(styling: Styling, status: DaemonStatus) -> String {
+    let (label, color) = match status {
+        DaemonStatus::Current => ("current", Sgr::Green),
+        DaemonStatus::Stale => ("stale", Sgr::Yellow),
+        DaemonStatus::Unreachable => ("unreachable", Sgr::Red),
+        DaemonStatus::OrphanFile => ("orphan-file", Sgr::Dim),
+    };
+    styling.paint(color, label)
 }
 
 /// The discovered-daemon table (TS `formatDaemonListTable`): socket, pid,
@@ -33,7 +34,7 @@ pub(crate) fn format_daemon_list_table(daemons: &[DaemonInfo], styling: Styling)
                 },
                 daemon.pid.map_or_default(|pid| pid.to_string()),
                 daemon.version.clone().unwrap_or_default(),
-                color_status(styling, daemon.status, &status_name(daemon.status)),
+                color_status(styling, daemon.status),
                 daemon
                     .session_count
                     .map_or_default(|count| count.to_string()),
@@ -41,34 +42,7 @@ pub(crate) fn format_daemon_list_table(daemons: &[DaemonInfo], styling: Styling)
             ]
         })
         .collect();
-    let widths: Vec<usize> = headers
-        .iter()
-        .enumerate()
-        .map(|(column, header)| {
-            rows.iter()
-                .map(|row| eukhe_tui::width::str_width(&row[column]))
-                .chain([header.len()])
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    // Two spaces between columns (TS `formatTable`).
-    let mut lines = vec![headers
-        .iter()
-        .enumerate()
-        .map(|(column, header)| pad_end(header, widths[column]))
-        .collect::<Vec<_>>()
-        .join("  ")];
-    for row in &rows {
-        lines.push(
-            row.iter()
-                .enumerate()
-                .map(|(column, value)| pad_end(value, widths[column]))
-                .collect::<Vec<_>>()
-                .join("  "),
-        );
-    }
-    let table = lines.join("\n");
+    let table = crate::daemon_session_list::format_table(&headers, &rows);
     if daemons.iter().any(|daemon| daemon.is_default) {
         format!(
             "{table}\n\n{}",
@@ -77,18 +51,6 @@ pub(crate) fn format_daemon_list_table(daemons: &[DaemonInfo], styling: Styling)
     } else {
         table
     }
-}
-
-/// The status cell carries its severity color (TS `colorStatus`); the column
-/// width math runs on the visible text, not the escape codes.
-fn color_status(styling: Styling, status: DaemonStatus, value: &str) -> String {
-    let code = match status {
-        DaemonStatus::Current => Sgr::Green,
-        DaemonStatus::Stale => Sgr::Yellow,
-        DaemonStatus::Unreachable => Sgr::Red,
-        DaemonStatus::OrphanFile => Sgr::Dim,
-    };
-    styling.paint(code, value)
 }
 
 /// Compact uptime (TS `formatUptime`): seconds, minutes, hours, days, weeks.
@@ -114,57 +76,30 @@ pub(crate) fn format_uptime(uptime_seconds: Option<u64>) -> String {
     format!("{}w", days / 7)
 }
 
-/// Pad to a display width (TS `padEnd`); escape codes take no columns.
-fn pad_end(text: &str, width: usize) -> String {
-    let length = eukhe_tui::width::str_width(text);
-    if length >= width {
-        text.to_string()
-    } else {
-        format!("{text}{}", " ".repeat(width - length))
-    }
-}
-
-/// The reap report: green `reaped` lines then dim `kept` lines
-/// (TS `runReap` text output).
-pub(crate) fn print_reap_report(reaped: &[(String, String)], skipped: &[(String, String)]) {
-    if reaped.is_empty() && skipped.is_empty() {
+/// Print successes first, then the services kept or failed. The labels
+/// include the padding that aligns the two groups (TS `daemon-ps.ts`).
+pub(super) fn print_report(
+    actions: &[(String, String)],
+    reasons: &[(String, String)],
+    success: &str,
+    failure: &str,
+    failure_color: Sgr,
+) {
+    if actions.is_empty() && reasons.is_empty() {
         println!("No background services.");
         return;
     }
     let styling = Styling::for_stdout();
-    for (socket_path, action) in reaped {
-        println!(
-            "{}",
-            styling.paint(Sgr::Green, &format!("reaped {socket_path}: {action}"))
-        );
-    }
-    for (socket_path, reason) in skipped {
-        println!(
-            "{}",
-            styling.paint(Sgr::Dim, &format!("kept   {socket_path}: {reason}"))
-        );
-    }
-}
-
-/// The shutdown report: green `stopped` lines then red `failed` lines
-/// (TS `runShutdownAllConverging` text output).
-pub(crate) fn print_shutdown_report(stopped: &[(String, String)], failed: &[(String, String)]) {
-    if stopped.is_empty() && failed.is_empty() {
-        println!("No background services.");
-        return;
-    }
-    let styling = Styling::for_stdout();
-    for (socket_path, action) in stopped {
-        println!(
-            "{}",
-            styling.paint(Sgr::Green, &format!("stopped {socket_path}: {action}"))
-        );
-    }
-    for (socket_path, reason) in failed {
-        println!(
-            "{}",
-            styling.paint(Sgr::Red, &format!("failed  {socket_path}: {reason}"))
-        );
+    for (rows, label, color) in [
+        (actions, success, Sgr::Green),
+        (reasons, failure, failure_color),
+    ] {
+        for (socket_path, detail) in rows {
+            println!(
+                "{}",
+                styling.paint(color, &format!("{label} {socket_path}: {detail}"))
+            );
+        }
     }
 }
 

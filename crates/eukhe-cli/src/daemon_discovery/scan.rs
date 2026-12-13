@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{state_root_matches, DaemonStateRoot, DiscoveredDaemonProcess};
+use super::{directory_entries, state_root_matches, DaemonStateRoot, DiscoveredDaemonProcess};
 
 /// Linux comm names (and thus the process name `ss` reports) cap at 15 chars.
 const MAX_COMM_LENGTH: usize = 15;
@@ -17,19 +17,6 @@ fn process_name_matches(name: &str, app_name: &str) -> bool {
     name == app_name || app_name.get(..MAX_COMM_LENGTH) == Some(name)
 }
 
-/// Lexical socket identity (TS `normalizeSocketPath`): the absolute path,
-/// without requiring the socket to exist.
-fn normalize_socket_path(path: &str) -> PathBuf {
-    let absolute = Path::new(path);
-    if absolute.is_absolute() {
-        absolute.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(path)
-    }
-}
-
 /// Parse `ss -lxp` output into the product daemons listening on unix sockets
 /// (TS `parseSsListeners`): LISTEN rows with a unix socket path (a file, or
 /// an abstract name spelling a path, shown as `@/...`) and an owner
@@ -37,11 +24,14 @@ fn normalize_socket_path(path: &str) -> PathBuf {
 pub(crate) fn parse_ss_listeners(stdout: &str, app_name: &str) -> Vec<DiscoveredDaemonProcess> {
     let mut daemons = Vec::new();
     for line in stdout.split('\n') {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() < 5 || fields[1] != "LISTEN" {
+        let mut fields = line.split_whitespace();
+        if fields.nth(1) != Some("LISTEN") {
             continue;
         }
-        let socket_path = fields[4].strip_prefix('@').unwrap_or(fields[4]);
+        let Some(socket_path) = fields.nth(2) else {
+            continue;
+        };
+        let socket_path = socket_path.strip_prefix('@').unwrap_or(socket_path);
         if !socket_path.starts_with('/') {
             continue;
         }
@@ -53,7 +43,7 @@ pub(crate) fn parse_ss_listeners(stdout: &str, app_name: &str) -> Vec<Discovered
         }
         daemons.push(DiscoveredDaemonProcess {
             pid,
-            socket_path: normalize_socket_path(socket_path),
+            socket_path: PathBuf::from(socket_path),
             uptime_seconds: None,
         });
     }
@@ -62,8 +52,7 @@ pub(crate) fn parse_ss_listeners(stdout: &str, app_name: &str) -> Vec<Discovered
 
 /// `users:(("name",pid=123,...))` -- the first owner of a listening socket.
 fn ss_listener_owner(line: &str) -> Option<(&str, u32)> {
-    let marker = line.find("users:((\"")?;
-    let rest = &line[marker + "users:((\"".len()..];
+    let (_, rest) = line.split_once("users:((\"")?;
     let name = rest.split('"').next()?;
     let pid = rest
         .find("pid=")
@@ -87,11 +76,11 @@ pub(crate) fn parse_lsof_listeners(stdout: &str) -> Vec<DiscoveredDaemonProcess>
             pid = value.parse().ok();
         } else if field == 'n' && value.starts_with('/') {
             let Some(pid) = pid else { continue };
-            let socket_path = normalize_socket_path(value);
-            if seen.insert((pid, socket_path.clone())) {
+            let socket_path = Path::new(value);
+            if seen.insert((pid, socket_path)) {
                 daemons.push(DiscoveredDaemonProcess {
                     pid,
-                    socket_path,
+                    socket_path: socket_path.to_owned(),
                     uptime_seconds: None,
                 });
             }
@@ -105,25 +94,20 @@ pub(crate) fn parse_lsof_listeners(stdout: &str) -> Vec<DiscoveredDaemonProcess>
 pub(crate) fn parse_eukhe_process_ids(stdout: &str, app_name: &str) -> Vec<u32> {
     let mut pids = Vec::new();
     for line in stdout.split('\n') {
-        let trimmed = line.trim_start();
-        let mut fields = trimmed.splitn(2, char::is_whitespace);
+        let mut fields = line.split_whitespace();
         let Some(pid) = fields.next().and_then(|value| value.parse().ok()) else {
             continue;
         };
-        let rest = fields.next().unwrap_or("").trim_start();
-        let mut rest_fields = rest.splitn(2, char::is_whitespace);
-        let command = rest_fields.next().unwrap_or("");
-        let args = rest_fields.next().unwrap_or("").trim();
-        let argv0 = args.split_whitespace().next().unwrap_or("");
-        let command_base = Path::new(command)
-            .file_name()
-            .map_or_default(|name| name.to_string_lossy().to_string());
-        let argv0_base = Path::new(argv0)
-            .file_name()
-            .map_or_default(|name| name.to_string_lossy().to_string());
-        if process_name_matches(&command_base, app_name)
-            || process_name_matches(&argv0_base, app_name)
-        {
+        let is_product = |path: &str| {
+            let name = Path::new(path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            process_name_matches(name, app_name)
+        };
+        let command = fields.next().unwrap_or_default();
+        let argv0 = fields.next().unwrap_or_default();
+        if is_product(command) || is_product(argv0) {
             pids.push(pid);
         }
     }
@@ -183,10 +167,7 @@ pub(crate) fn merge_discovered(
 #[cfg(target_os = "linux")]
 pub(super) fn proc_socket_inodes() -> Vec<(u32, String, std::collections::HashSet<String>)> {
     let mut processes = Vec::new();
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return processes;
-    };
-    for entry in entries.flatten() {
+    for entry in directory_entries("/proc") {
         let Some(pid) = entry
             .file_name()
             .to_str()
@@ -197,22 +178,16 @@ pub(super) fn proc_socket_inodes() -> Vec<(u32, String, std::collections::HashSe
         let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm")) else {
             continue;
         };
-        let mut inodes = std::collections::HashSet::new();
-        if let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) {
-            for fd in fds.flatten() {
-                let Ok(target) = fd.path().read_link() else {
-                    continue;
-                };
-                let Some(target) = target.to_str() else {
-                    continue;
-                };
-                if let Some(rest) = target.strip_prefix("socket:[") {
-                    if let Some(inode) = rest.strip_suffix(']') {
-                        inodes.insert(inode.to_string());
-                    }
-                }
-            }
-        }
+        let inodes = directory_entries(format!("/proc/{pid}/fd"))
+            .filter_map(|fd| fd.path().read_link().ok())
+            .filter_map(|target| {
+                target
+                    .to_str()?
+                    .strip_prefix("socket:[")?
+                    .strip_suffix(']')
+                    .map(str::to_owned)
+            })
+            .collect();
         processes.push((pid, comm.trim_end().to_string(), inodes));
     }
     processes.sort_by_key(|process| process.0);
@@ -308,26 +283,22 @@ fn scan_listening_daemons_machine_wide(app_name: &str) -> Vec<DiscoveredDaemonPr
     if let Some(stdout) = capture_stdout("ss", &["-lxp"]) {
         return parse_ss_listeners(&stdout, app_name);
     }
-    let mut by_name = Vec::new();
-    if let Some(stdout) = capture_stdout("lsof", &["-nP", "-F", "pn", "-U", "-a", "-c", app_name]) {
-        by_name = parse_lsof_listeners(&stdout);
-    }
-    let mut by_pid = Vec::new();
-    if let Some(stdout) = capture_stdout("ps", &["-axo", "pid=,comm=,args="]) {
-        let pids = parse_eukhe_process_ids(&stdout, app_name);
-        if !pids.is_empty() {
+    let lsof = |selector: &str, value: &str| {
+        capture_stdout("lsof", &["-nP", "-F", "pn", "-U", "-a", selector, value])
+            .map_or_default(|stdout| parse_lsof_listeners(&stdout))
+    };
+    let by_name = lsof("-c", app_name);
+    let by_pid = capture_stdout("ps", &["-axo", "pid=,comm=,args="])
+        .map(|stdout| parse_eukhe_process_ids(&stdout, app_name))
+        .filter(|pids| !pids.is_empty())
+        .map_or_default(|pids| {
             let pid_list = pids
                 .iter()
-                .map(std::string::ToString::to_string)
+                .map(u32::to_string)
                 .collect::<Vec<_>>()
                 .join(",");
-            if let Some(stdout) =
-                capture_stdout("lsof", &["-nP", "-F", "pn", "-U", "-a", "-p", &pid_list])
-            {
-                by_pid = parse_lsof_listeners(&stdout);
-            }
-        }
-    }
+            lsof("-p", &pid_list)
+        });
     let from_proc = scan_proc_listeners(app_name);
     merge_discovered(&[by_name, by_pid, from_proc])
 }

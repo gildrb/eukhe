@@ -161,6 +161,25 @@ impl Daemon {
         }
         text(data)
     }
+
+    /// Both schedule changes use the daemon's job id if present; JSON
+    /// still prints the untouched reply.
+    fn render_job(
+        &mut self,
+        command: DaemonCommand,
+        json: bool,
+        fallback: &str,
+        text: impl FnOnce(&str, &Value),
+    ) -> Result<()> {
+        self.render(command, json, |data| {
+            if let Some(id) = string_field(&data, "job.id") {
+                text(id, &data);
+            } else {
+                println!("{fallback}");
+            }
+            Ok(())
+        })
+    }
 }
 
 /// A [`DaemonClient::connect_probe`] failure in the CLI's words: Node's
@@ -343,7 +362,7 @@ fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> 
         return Err(usage_error(format!("Unknown {command} option: {arg}")));
     }
     let all = !args.is_empty();
-    let data = client.data(list_command(all))?;
+    let data = client.data(list_command(Some(all)))?;
     if json {
         if command == "list" {
             return print_json(&data);
@@ -382,10 +401,10 @@ fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> 
     Ok(())
 }
 
-fn list_command(all: bool) -> DaemonCommand {
+pub(crate) fn list_command(all: Option<bool>) -> DaemonCommand {
     DaemonCommand::List {
         id: None,
-        all: Some(all),
+        all,
         cwd: None,
         session_dir: None,
         include_client_owned: None,
@@ -393,51 +412,54 @@ fn list_command(all: bool) -> DaemonCommand {
     }
 }
 
-fn session_rows(data: &Value) -> Result<&[Value]> {
+pub(crate) fn list_sessions(data: &Value) -> Option<&[Value]> {
     data.get("sessions")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
-        .ok_or_else(|| anyhow!("Daemon returned an invalid list response"))
+}
+
+fn session_rows(data: &Value) -> Result<&[Value]> {
+    list_sessions(data).ok_or_else(|| anyhow!("Daemon returned an invalid list response"))
 }
 
 /// `resolveLiveSessionSelector`: match a name/id/session-id selector against
 /// the live session list, with unambiguous hex-suffix fallback.
 fn resolve_live_session_selector(client: &mut Daemon, selector: Option<&str>) -> Result<String> {
-    let data = client.data(list_command(false))?;
-    let sessions = session_rows(&data)?
+    let data = client.data(list_command(Some(false)))?;
+    let mut sessions = session_rows(&data)?
         .iter()
         .filter_map(|row| string_field(row, "activeSessionId").map(|id| (id, row)));
-    // Without an operand the only live agent is the target.
-    let Some(selector) = selector else {
-        let mut ids = sessions.map(|(id, _)| id);
-        return match (ids.next(), ids.next()) {
-            (Some(id), None) => Ok(id.to_owned()),
-            (None, _) => Err(anyhow!("No active agents.")),
-            (Some(_), Some(_)) => Err(anyhow!(
-                "Several active agents; name one (see \"eukhe list\")."
-            )),
-        };
-    };
-    let mut exact = sessions.clone().filter(|(id, row)| {
-        *id == selector
-            || string_field(row, "sessionId") == Some(selector)
-            || string_field(row, "sessionName") == Some(selector)
-    });
-    // Try the more expensive normalized suffixes only when no exact id or name matched.
-    let matches = if let Some(first) = exact.next() {
-        (Some(first), exact.next())
-    } else {
-        let mut suffix = sessions.filter(|(id, row)| {
-            matches_session_id_suffix(id, selector)
-                || string_field(row, "sessionId")
-                    .is_some_and(|id| matches_session_id_suffix(id, selector))
+    // With no selector every live agent is a candidate. Only pay for
+    // normalized suffixes when an explicit selector had no exact match.
+    let (first, second) = if let Some(selector) = selector {
+        let mut exact = sessions.clone().filter(|(id, row)| {
+            *id == selector
+                || string_field(row, "sessionId") == Some(selector)
+                || string_field(row, "sessionName") == Some(selector)
         });
-        (suffix.next(), suffix.next())
+        if let Some(first) = exact.next() {
+            (Some(first), exact.next())
+        } else {
+            let mut suffix = sessions.filter(|(id, row)| {
+                matches_session_id_suffix(id, selector)
+                    || string_field(row, "sessionId")
+                        .is_some_and(|id| matches_session_id_suffix(id, selector))
+            });
+            (suffix.next(), suffix.next())
+        }
+    } else {
+        (sessions.next(), sessions.next())
     };
-    match matches {
-        (Some((id, _)), None) => Ok(id.to_owned()),
-        (None, _) => Err(anyhow!("Unknown active session: {selector}")),
-        (Some(_), Some(_)) => Err(anyhow!("Ambiguous active session \"{selector}\"")),
+    match (first, second, selector) {
+        (Some((id, _)), None, _) => Ok(id.to_owned()),
+        (None, _, None) => Err(anyhow!("No active agents.")),
+        (None, _, Some(selector)) => Err(anyhow!("Unknown active session: {selector}")),
+        (Some(_), Some(_), None) => Err(anyhow!(
+            "Several active agents; name one (see \"eukhe list\")."
+        )),
+        (Some(_), Some(_), Some(selector)) => {
+            Err(anyhow!("Ambiguous active session \"{selector}\""))
+        }
     }
 }
 
@@ -528,22 +550,22 @@ fn run_rename(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
 /// `state [<agent>] [--since <cursor>] [--follow]` and `state rewind-plan
 /// <cursor> [<agent>]`: the session state tree of one live agent.
 fn run_state(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
-    let (rewind_target, operands) = match args.split_first() {
-        Some((first, rest)) if first == "rewind-plan" => {
-            let (cursor, rest) = rest
-                .split_first()
-                .ok_or_else(|| usage_error("Usage: eukhe state rewind-plan <cursor> [<agent>]"))?;
-            let cursor: u64 = cursor
+    let mut operands = args.iter().map(String::as_str).peekable();
+    let rewind_target = if operands.next_if_eq(&"rewind-plan").is_some() {
+        let cursor = operands
+            .next()
+            .ok_or_else(|| usage_error("Usage: eukhe state rewind-plan <cursor> [<agent>]"))?;
+        Some(
+            cursor
                 .parse()
-                .map_err(|_| usage_error(format!("invalid cursor: {cursor}")))?;
-            (Some(cursor), rest)
-        }
-        Some(_) | None => (None, args),
+                .map_err(|_| usage_error(format!("invalid cursor: {cursor}")))?,
+        )
+    } else {
+        None
     };
     let mut since: Option<u64> = None;
     let mut follow = false;
     let mut selector: Option<&str> = None;
-    let mut operands = operands.iter().map(String::as_str);
     while let Some(operand) = operands.next() {
         if operand == "--since" && rewind_target.is_none() {
             let value = operands
@@ -621,7 +643,7 @@ fn run_state(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
         println!("{}", lines.join("\n"));
     }
     if follow {
-        follow_state_tree(client, &active_session_id, cursor, json)?;
+        return follow_state_tree(client, &active_session_id, cursor, json);
     }
     Ok(())
 }
@@ -760,15 +782,17 @@ fn state_op_line(op: &StateTreeOp) -> String {
 
 /// What one `eukhe effects` run asks.
 #[derive(Debug, PartialEq, Eq)]
-enum EffectsRequest<'a> {
-    /// `effects [<agent>]`: the ledger.
-    List { selector: Option<&'a str> },
-    /// `effects resolve <id> <ran|not-run> [<agent>]`: correct one.
-    Resolve {
-        effect_id: &'a str,
-        resolution: EffectResolution,
-        selector: Option<&'a str>,
-    },
+struct EffectsRequest<'a> {
+    selector: Option<&'a str>,
+    /// With no correction, `effects [<agent>]` lists the ledger.
+    correction: Option<EffectCorrection<'a>>,
+}
+
+/// `effects resolve <id> <ran|not-run> [<agent>]`: correct one.
+#[derive(Debug, PartialEq, Eq)]
+struct EffectCorrection<'a> {
+    effect_id: &'a str,
+    resolution: EffectResolution,
 }
 
 const EFFECTS_RESOLVE_USAGE: &str = "Usage: eukhe effects resolve <id> <ran|not-run> [<agent>]";
@@ -776,34 +800,38 @@ const EFFECTS_RESOLVE_USAGE: &str = "Usage: eukhe effects resolve <id> <ran|not-
 /// Parse the `effects` operands (the options are gone already).
 fn parse_effects_args(args: &[String]) -> Result<EffectsRequest<'_>> {
     let unknown = |operand: &str| usage_error(format!("Unknown effects operand: {operand}"));
-    match args.split_first() {
-        Some((first, rest)) if first == "resolve" => {
-            let [effect_id, word, selector @ ..] = rest else {
-                return Err(usage_error(EFFECTS_RESOLVE_USAGE));
-            };
-            let resolution = EffectResolution::from_word(word).ok_or_else(|| {
-                usage_error(format!(
-                    "Unknown resolution: {word} (ran or not-run).\n\n{EFFECTS_RESOLVE_USAGE}"
-                ))
-            })?;
-            let selector = match selector {
-                [] => None,
-                [agent] if !agent.starts_with("--") => Some(agent.as_str()),
-                [extra, ..] => return Err(unknown(extra.as_str())),
-            };
-            Ok(EffectsRequest::Resolve {
-                effect_id: effect_id.as_str(),
+    let (correction, operands) = if args.first().is_some_and(|first| first == "resolve") {
+        let [_, effect_id, word, rest @ ..] = args else {
+            return Err(usage_error(EFFECTS_RESOLVE_USAGE));
+        };
+        let resolution = EffectResolution::from_word(word).ok_or_else(|| {
+            usage_error(format!(
+                "Unknown resolution: {word} (ran or not-run).\n\n{EFFECTS_RESOLVE_USAGE}"
+            ))
+        })?;
+        (
+            Some(EffectCorrection {
+                effect_id,
                 resolution,
-                selector,
-            })
+            }),
+            rest,
+        )
+    } else {
+        // The list form diagnoses the second operand before checking the first.
+        if let Some(extra) = args.get(1) {
+            return Err(unknown(extra));
         }
-        None => Ok(EffectsRequest::List { selector: None }),
-        Some((agent, [])) if !agent.starts_with("--") => Ok(EffectsRequest::List {
-            selector: Some(agent.as_str()),
-        }),
-        Some((first, [])) => Err(unknown(first.as_str())),
-        Some((_, [extra, ..])) => Err(unknown(extra.as_str())),
-    }
+        (None, args)
+    };
+    let selector = match operands {
+        [] => None,
+        [agent] if !agent.starts_with("--") => Some(agent.as_str()),
+        [extra, ..] => return Err(unknown(extra)),
+    };
+    Ok(EffectsRequest {
+        selector,
+        correction,
+    })
 }
 
 /// `effects [<agent>]` and `effects resolve <id> <ran|not-run>
@@ -812,15 +840,11 @@ fn parse_effects_args(args: &[String]) -> Result<EffectsRequest<'_>> {
 /// any), and an optional correction of one of those steps.
 fn run_effects(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     let request = parse_effects_args(args)?;
-    let selector = match &request {
-        EffectsRequest::List { selector } | EffectsRequest::Resolve { selector, .. } => *selector,
-    };
-    let active_session_id = resolve_live_session_selector(client, selector)?;
-    let EffectsRequest::Resolve {
+    let active_session_id = resolve_live_session_selector(client, request.selector)?;
+    let Some(EffectCorrection {
         effect_id,
         resolution,
-        ..
-    } = request
+    }) = request.correction
     else {
         return list_effects(client, active_session_id, json);
     };
@@ -1062,15 +1086,9 @@ fn run_cron_add(client: &mut Daemon, args: &[String], json: bool) -> Result<()> 
         promote_owned_session: None,
         rest: serde_json::Map::new(),
     };
-    client.render(command, json, |data| {
-        match string_field(&data, "job.id") {
-            Some(id) => {
-                let next_run = string_field(&data, "job.nextRunAt").unwrap_or("-");
-                println!("Scheduled {id} next={next_run}");
-            }
-            None => println!("Scheduled prompt."),
-        }
-        Ok(())
+    client.render_job(command, json, "Scheduled prompt.", |id, data| {
+        let next_run = string_field(data, "job.nextRunAt").unwrap_or("-");
+        println!("Scheduled {id} next={next_run}");
     })
 }
 
@@ -1084,12 +1102,8 @@ fn run_cron_cancel(client: &mut Daemon, args: &[String], json: bool) -> Result<(
         job_id: job_id.clone(),
         rest: serde_json::Map::new(),
     };
-    client.render(command, json, |data| {
-        match string_field(&data, "job.id") {
-            Some(id) => println!("Cancelled {id}"),
-            None => println!("Cancelled cron job."),
-        }
-        Ok(())
+    client.render_job(command, json, "Cancelled cron job.", |id, _| {
+        println!("Cancelled {id}");
     })
 }
 
@@ -1229,30 +1243,38 @@ mod tests {
         let list = args(&[]);
         assert_eq!(
             parse_effects_args(&list).unwrap(),
-            EffectsRequest::List { selector: None }
+            EffectsRequest {
+                selector: None,
+                correction: None
+            }
         );
         let agent = args(&["worker"]);
         assert_eq!(
             parse_effects_args(&agent).unwrap(),
-            EffectsRequest::List {
-                selector: Some("worker")
+            EffectsRequest {
+                selector: Some("worker"),
+                correction: None,
             }
         );
         let resolve = args(&["resolve", "tool:c1", "not-run", "worker"]);
         assert_eq!(
             parse_effects_args(&resolve).unwrap(),
-            EffectsRequest::Resolve {
-                effect_id: "tool:c1",
-                resolution: EffectResolution::NotRun,
+            EffectsRequest {
+                correction: Some(EffectCorrection {
+                    effect_id: "tool:c1",
+                    resolution: EffectResolution::NotRun,
+                }),
                 selector: Some("worker"),
             }
         );
         let ran = args(&["resolve", "job:7", "ran"]);
         assert_eq!(
             parse_effects_args(&ran).unwrap(),
-            EffectsRequest::Resolve {
-                effect_id: "job:7",
-                resolution: EffectResolution::Ran,
+            EffectsRequest {
+                correction: Some(EffectCorrection {
+                    effect_id: "job:7",
+                    resolution: EffectResolution::Ran,
+                }),
                 selector: None,
             }
         );
@@ -1409,7 +1431,7 @@ mod tests {
                 .unwrap();
         });
         let mut daemon = Daemon::connect(&socket).unwrap();
-        let error = daemon.request(list_command(false)).unwrap_err();
+        let error = daemon.request(list_command(Some(false))).unwrap_err();
         assert_eq!(
             error.to_string(),
             format!(

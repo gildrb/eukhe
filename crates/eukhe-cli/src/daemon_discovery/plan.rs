@@ -7,11 +7,13 @@ use std::collections::HashMap;
 use super::{DaemonInfo, DaemonStatus};
 
 /// One planned action for a discovered daemon (TS `ReapAction`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Declaration order is shutdown execution priority. Equal kinds keep
+/// discovery order, including the default service first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ReapActionKind {
+    Shutdown,
     RemoveFile,
     Kill,
-    Shutdown,
     Skip,
 }
 
@@ -22,16 +24,32 @@ pub(crate) struct ReapAction<'a> {
     pub reason: Option<String>,
 }
 
+impl<'a> ReapAction<'a> {
+    fn new(daemon: &'a DaemonInfo, kind: ReapActionKind) -> Self {
+        Self {
+            daemon,
+            kind,
+            reason: None,
+        }
+    }
+
+    fn skip(daemon: &'a DaemonInfo, reason: impl Into<String>) -> Self {
+        Self {
+            daemon,
+            kind: ReapActionKind::Skip,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
 /// What `doctor --fix` may do with each discovered daemon (pure; TS
 /// `planReap`). Only clearly-safe targets are touched: orphaned socket
 /// files, and reachable idle daemons on non-default sockets. The default
 /// daemon, and any daemon with live sessions, are never touched.
 pub(crate) fn plan_reap(daemons: &[DaemonInfo], force: bool) -> Vec<ReapAction<'_>> {
     let mut pid_counts: HashMap<u32, usize> = HashMap::new();
-    for daemon in daemons {
-        if let Some(pid) = daemon.pid {
-            *pid_counts.entry(pid).or_default() += 1;
-        }
+    for pid in daemons.iter().filter_map(|daemon| daemon.pid) {
+        *pid_counts.entry(pid).or_default() += 1;
     }
     daemons
         .iter()
@@ -40,61 +58,33 @@ pub(crate) fn plan_reap(daemons: &[DaemonInfo], force: bool) -> Vec<ReapAction<'
             // safe even on the default path (a stale daemon.sock left by a
             // crash) -- decided before the default guard.
             if daemon.status == DaemonStatus::OrphanFile {
-                return ReapAction {
-                    kind: ReapActionKind::RemoveFile,
-                    daemon,
-                    reason: None,
-                };
+                return ReapAction::new(daemon, ReapActionKind::RemoveFile);
             }
             if daemon.is_default {
-                return ReapAction {
-                    kind: ReapActionKind::Skip,
-                    daemon,
-                    reason: Some("default background service".to_string()),
-                };
+                return ReapAction::skip(daemon, "default background service");
             }
             if daemon.status == DaemonStatus::Unreachable {
-                if !force || daemon.pid.is_none() {
-                    return ReapAction {
-                        kind: ReapActionKind::Skip,
+                let Some(pid) = daemon.pid.filter(|_| force) else {
+                    return ReapAction::skip(
                         daemon,
-                        reason: Some(
-                            r#"unreachable; use "eukhe shutdown --force" to stop it"#.to_string(),
-                        ),
-                    };
-                }
-                let pid = daemon.pid.unwrap();
-                if pid_counts.get(&pid).copied().unwrap_or(0) > 1 {
-                    return ReapAction {
-                        kind: ReapActionKind::Skip,
-                        daemon,
-                        reason: Some(format!(
-                            "unreachable; pid {pid} also backs another daemon, not killing"
-                        )),
-                    };
-                }
-                return ReapAction {
-                    kind: ReapActionKind::Kill,
-                    daemon,
-                    reason: None,
+                        r#"unreachable; use "eukhe shutdown --force" to stop it"#,
+                    );
                 };
+                if pid_counts[&pid] > 1 {
+                    return ReapAction::skip(
+                        daemon,
+                        format!("unreachable; pid {pid} also backs another daemon, not killing"),
+                    );
+                }
+                return ReapAction::new(daemon, ReapActionKind::Kill);
             }
             if daemon.session_count != Some(0) {
-                let count = match daemon.session_count {
-                    Some(count) => count.to_string(),
-                    None => "unknown".to_string(),
-                };
-                return ReapAction {
-                    kind: ReapActionKind::Skip,
-                    daemon,
-                    reason: Some(format!("has {count} session(s)")),
-                };
+                let count = daemon
+                    .session_count
+                    .map_or_else(|| "unknown".to_string(), |count| count.to_string());
+                return ReapAction::skip(daemon, format!("has {count} session(s)"));
             }
-            ReapAction {
-                kind: ReapActionKind::Shutdown,
-                daemon,
-                reason: None,
-            }
+            ReapAction::new(daemon, ReapActionKind::Shutdown)
         })
         .collect()
 }
@@ -107,48 +97,22 @@ pub(crate) fn plan_shutdown_all(daemons: &[DaemonInfo], force: bool) -> Vec<Reap
         .iter()
         .map(|daemon| {
             if daemon.status == DaemonStatus::OrphanFile {
-                return ReapAction {
-                    kind: ReapActionKind::RemoveFile,
-                    daemon,
-                    reason: None,
-                };
+                return ReapAction::new(daemon, ReapActionKind::RemoveFile);
             }
-            if daemon.status == DaemonStatus::Unreachable {
-                if daemon.pid.is_none() {
-                    return if force || !daemon.has_tracked_workers.unwrap_or(false) {
-                        ReapAction {
-                            kind: ReapActionKind::RemoveFile,
-                            daemon,
-                            reason: None,
-                        }
-                    } else {
-                        ReapAction {
-                            kind: ReapActionKind::Skip,
-                            daemon,
-                            reason: Some(
-                                "has unreachable workers; use --force to kill".to_string(),
-                            ),
-                        }
-                    };
-                }
-                return if force {
-                    ReapAction {
-                        kind: ReapActionKind::Kill,
-                        daemon,
-                        reason: None,
-                    }
+            if daemon.status != DaemonStatus::Unreachable {
+                return ReapAction::new(daemon, ReapActionKind::Shutdown);
+            }
+            if daemon.pid.is_none() {
+                return if force || !daemon.has_tracked_workers.unwrap_or(false) {
+                    ReapAction::new(daemon, ReapActionKind::RemoveFile)
                 } else {
-                    ReapAction {
-                        kind: ReapActionKind::Skip,
-                        daemon,
-                        reason: Some("unreachable; use --force to kill".to_string()),
-                    }
+                    ReapAction::skip(daemon, "has unreachable workers; use --force to kill")
                 };
             }
-            ReapAction {
-                kind: ReapActionKind::Shutdown,
-                daemon,
-                reason: None,
+            if force {
+                ReapAction::new(daemon, ReapActionKind::Kill)
+            } else {
+                ReapAction::skip(daemon, "unreachable; use --force to kill")
             }
         })
         .collect()
