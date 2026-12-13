@@ -96,6 +96,20 @@ enum Syntax {
     Grep,
 }
 
+/// A lone `-` is an operand, even for commands with their own option grammar.
+fn flags(arg: &str) -> Option<&str> {
+    arg.strip_prefix('-').filter(|flags| !flags.is_empty())
+}
+
+/// Defaults apply only when no operand was given, not to an empty name.
+fn operands_or<'a>(operands: &'a [&'a str], default: &'a [&'a str]) -> &'a [&'a str] {
+    if operands.is_empty() {
+        default
+    } else {
+        operands
+    }
+}
+
 /// Single-letter flags and operands, interspersed until `--`. Only grep
 /// accepts `-e PATTERN` and `--color`; unsupported flags defer the whole
 /// operation to the external command before any I/O.
@@ -111,12 +125,13 @@ fn options(args: &[String], syntax: Syntax) -> Option<Options<'_>> {
             parsed.operands.extend(rest);
             break;
         }
-        if arg == "-" || !arg.starts_with('-') {
+        let Some(flags) = flags(arg) else {
             parsed.operands.push(arg);
-        } else if matches!(syntax, Syntax::Grep) && arg == "-e" {
+            continue;
+        };
+        if matches!(syntax, Syntax::Grep) && flags == "e" {
             parsed.patterns.push(rest.next()?);
-        } else if !(matches!(syntax, Syntax::Grep) && arg.starts_with("--color")) {
-            let flags = &arg[1..];
+        } else if !(matches!(syntax, Syntax::Grep) && flags.starts_with("-color")) {
             if !flags.chars().all(|flag| allowed.contains(flag)) {
                 return None;
             }

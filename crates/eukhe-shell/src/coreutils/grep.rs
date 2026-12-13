@@ -9,31 +9,30 @@ use grep_regex::RegexMatcherBuilder;
 use grep_searcher::sinks::Lossy;
 use grep_searcher::SearcherBuilder;
 
-use super::{broken, message, options, reason, Io, Options, Syntax};
+use super::{broken, message, operands_or, options, reason, Io, Options, Syntax};
 
 /// A basic regular expression as the engine's syntax: `\(`, `\)`, `\{`,
 /// `\}`, `\|`, `\+`, `\?` are the operators, their bare forms literals;
 /// `\<` and `\>` are word boundaries; a leading `*` is literal.
 fn basic(pattern: &str) -> String {
+    const OPERATORS: &str = "(){}|+?";
     let mut out = String::with_capacity(pattern.len());
     let mut chars = pattern.chars();
     let mut start = true;
     while let Some(c) = chars.next() {
         match c {
-            '\\' => match chars.next() {
-                Some(op @ ('(' | ')' | '{' | '}' | '|' | '+' | '?')) => out.push(op),
-                Some('<' | '>') => out.push_str("\\b"),
-                Some(other) => {
+            '\\' => match chars.next().unwrap_or('\\') {
+                op if OPERATORS.contains(op) => out.push(op),
+                '<' | '>' => out.push_str("\\b"),
+                other => {
                     out.push('\\');
                     out.push(other);
                 }
-                None => out.push_str("\\\\"),
             },
-            '(' | ')' | '{' | '}' | '|' | '+' | '?' => {
+            c if OPERATORS.contains(c) || (start && c == '*') => {
                 out.push('\\');
                 out.push(c);
             }
-            '*' if start => out.push_str("\\*"),
             c => out.push(c),
         }
         start = c == '^' && out.len() == 1;
@@ -104,10 +103,14 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
         .build();
     // The inputs: `None` is stdin.
     let mut inputs: Vec<(String, Option<PathBuf>)> = Vec::new();
-    if operands.is_empty() {
-        operands = if recursive { &["."] } else { &["-"] };
-    }
+    let operands = operands_or(operands, if recursive { &["."] } else { &["-"] });
     let mut failed = false;
+    let mut fail = |name: &str, error: &std::io::Error| {
+        failed = true;
+        if !has('s') {
+            message(*stderr, "grep", &format!("{name}: {}", reason(error)));
+        }
+    };
     for &operand in operands {
         if operand == "-" {
             inputs.push(("(standard input)".to_string(), None));
@@ -134,30 +137,31 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
                 inputs.push((shown, Some(file)));
             }
         } else {
-            failed = true;
-            if !has('s') {
-                message(*stderr, "grep", &format!("{operand}: Is a directory"));
-            }
+            fail(operand, &std::io::ErrorKind::IsADirectory.into());
         }
     }
     let named = has('H') || (!has('h') && (operands.len() > 1 || recursive));
     let quiet = has('q');
     let stop_at_first = has('l') || quiet;
-    let count_only = has('c');
+    let count_only = !stop_at_first && has('c');
     let numbers = has('n');
     let mut found = false;
+    let mut text = String::new();
     for (name, path) in inputs {
+        // The name prefix is the same on every line and on a count.
+        text.clear();
+        if named && !stop_at_first {
+            text.push_str(&name);
+            text.push(':');
+        }
+        let prefix = text.len();
         let mut count = 0u64;
         // A line that could not be written ends the search.
         let mut unwritten: Option<std::io::Error> = None;
         let sink = Lossy(|number, line| {
             count += 1;
             if !stop_at_first && !count_only {
-                let mut text = String::new();
-                if named {
-                    text.push_str(&name);
-                    text.push(':');
-                }
+                text.truncate(prefix);
                 if numbers {
                     text.push_str(&number.to_string());
                     text.push(':');
@@ -182,31 +186,24 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
             return Some(broken("grep", &error, *stderr));
         }
         if let Err(error) = outcome {
-            failed = true;
-            if !has('s') {
-                message(*stderr, "grep", &format!("{name}: {}", reason(&error)));
-            }
+            fail(&name, &error);
             continue;
         }
-        found |= count > 0;
-        if quiet && found {
+        let has_match = count > 0;
+        found |= has_match;
+        if quiet && has_match {
             return Some(0);
         }
-        let summary = if stop_at_first {
-            (count > 0).then(|| format!("{name}\n"))
-        } else if count_only {
-            Some(if named {
-                format!("{name}:{count}\n")
-            } else {
-                format!("{count}\n")
-            })
+        if count_only {
+            text.push_str(&count.to_string());
+        } else if stop_at_first && has_match {
+            text.push_str(&name);
         } else {
-            None
-        };
-        if let Some(summary) = summary {
-            if let Err(error) = stdout.write_all(summary.as_bytes()) {
-                return Some(broken("grep", &error, *stderr));
-            }
+            continue;
+        }
+        text.push('\n');
+        if let Err(error) = stdout.write_all(text.as_bytes()) {
+            return Some(broken("grep", &error, *stderr));
         }
     }
     Some(if failed { 2 } else { i32::from(!found) })

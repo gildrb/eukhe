@@ -627,3 +627,58 @@ async fn a_step_before_refuses_stops_the_script() {
         (true, 0)
     );
 }
+
+#[tokio::test]
+async fn redirects_open_in_order_and_duplicates_keep_the_previous_target() {
+    let bench = Bench::new();
+    let record = Record::default();
+    let got = bench
+        .shell()
+        .run(
+            "X=log; echo first > \"$X\"; cat missing 2>&1 >> \"$X\"; cat missing &>> \"$X\"; cat < log; echo lost > made < absent || echo failed",
+            &bench.paths(),
+            &Unasked,
+            &record,
+        )
+        .await;
+    let steps = seen(&got, &record);
+    let actual: Vec<_> = steps
+        .iter()
+        .map(|step| {
+            (
+                step.run.command.as_str(),
+                step.run.status,
+                step.stdout.as_str(),
+                step.stderr.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("X=log", 0, "", ""),
+            ("echo first >log", 0, "", ""),
+            (
+                "cat missing 2>&1 >>log",
+                1,
+                "cat: missing: No such file or directory\n",
+                ""
+            ),
+            ("cat missing >>log 2>&1", 1, "", ""),
+            (
+                "cat <log",
+                0,
+                "first\ncat: missing: No such file or directory\n",
+                ""
+            ),
+            (
+                "echo lost >made <absent",
+                1,
+                "",
+                "eukhe-shell: absent: No such file or directory (os error 2)\n"
+            ),
+            ("echo failed", 0, "failed\n", ""),
+        ]
+    );
+    assert_eq!(std::fs::read(bench.work().join("made")).unwrap(), b"");
+}

@@ -28,7 +28,7 @@ use tokio::task::JoinSet;
 use crate::coreutils::{self, Io};
 use crate::effect::{classify, reads_cwd, shallow_list, targets};
 use crate::expand::Scope;
-use crate::parse::{self, Command, Link, Pipeline, RedirectOp};
+use crate::parse::{self, Command, FileMode, Link, Pipeline, Redirect};
 use crate::shown::quote;
 
 /// Which of the script's streams a chunk of output went to.
@@ -155,17 +155,64 @@ struct Plan {
     outputs: Vec<PathBuf>,
 }
 
+/// Expanded arguments and file targets, before any stream is opened.
+#[derive(Default)]
+struct Expanded {
+    argv: Vec<String>,
+    assigns: Vec<(String, String)>,
+    redirects: Vec<Redirect<String>>,
+}
+
 /// One command of a pipeline, expanded and classified.
 struct Planned {
     step: u64,
-    argv: Vec<String>,
-    assigns: Vec<(String, String)>,
-    redirects: Vec<(u32, RedirectOp, String)>,
+    expanded: Expanded,
     /// The step as it will run, for people.
     command: String,
     effects: ShellEffects,
     /// The first own path the step writes: the step is refused.
     own: Option<OwnWrite>,
+}
+
+impl Expanded {
+    /// Both a simple command and the fallback shell are one step. Show
+    /// exactly the arguments that will run, including any added by classify.
+    fn plan(self, step: u64, parts: &[StepPart], own: Option<OwnWrite>) -> Planned {
+        let (effects, verdict) = gate::verdict(parts);
+        let words = self
+            .assigns
+            .iter()
+            .map(|(name, value)| format!("{name}={}", quote(value)))
+            .chain(self.argv.iter().map(|word| quote(word)))
+            .chain(self.redirects.iter().map(shown_redirect))
+            .collect::<Vec<_>>();
+        Planned {
+            step,
+            command: words.join(" "),
+            expanded: self,
+            effects,
+            own: refused(verdict, own),
+        }
+    }
+}
+
+fn shown_redirect(redirect: &Redirect<String>) -> String {
+    let (fd, default, sign, target) = match redirect {
+        Redirect::File { fd, mode, target } => {
+            let sign = match mode {
+                FileMode::Read => "<",
+                FileMode::Truncate => ">",
+                FileMode::Append => ">>",
+            };
+            (*fd, mode.default_fd(), sign, quote(target))
+        }
+        Redirect::Dup { fd, to } => (*fd, 1, ">&", to.to_string()),
+    };
+    if fd == default {
+        format!("{sign}{target}")
+    } else {
+        format!("{fd}{sign}{target}")
+    }
 }
 
 /// Where a command's fd 1 or fd 2 goes.
@@ -334,8 +381,24 @@ impl Shell {
         sink: &impl Sink,
     ) -> Ran {
         let mut steps = Vec::new();
-        let list = match parse::parse(script) {
-            Ok(list) => list,
+        let end = match parse::parse(script) {
+            Ok(list) => {
+                for pipeline in &list {
+                    let runs = match pipeline.link {
+                        Link::Always => true,
+                        Link::And => self.status == 0,
+                        Link::Or => self.status != 0,
+                    };
+                    if !runs {
+                        continue;
+                    }
+                    let plan = self.plan(pipeline, steps.len() as u64, paths);
+                    if let Some(end) = self.pipeline(plan, hooks, sink, &mut steps).await {
+                        return Ran { steps, end };
+                    }
+                }
+                None
+            }
             Err(unsupported) => {
                 tracing::debug!(why = unsupported.0, "the script runs in the external shell");
                 // One step: the external shell runs every command the
@@ -348,99 +411,68 @@ impl Shell {
                 let mut own = None;
                 let mut plan = Plan::default();
                 for part in parse::parts(script) {
-                    let (assigns, mut argv, redirects) = self.expand(&part);
-                    let (more, written) =
-                        self.parts(&assigns, &mut argv, &redirects, paths, &mut plan.outputs);
+                    let (_, more, written) = self.expand(&part, paths, &mut plan.outputs);
                     parts.extend(more);
                     own = own.or(written);
                 }
-                let (effects, verdict) = gate::verdict(&parts);
-                let argv = vec![
-                    self.external.display().to_string(),
-                    "-c".to_string(),
-                    script.to_string(),
-                ];
-                let command = argv
-                    .iter()
-                    .map(|word| quote(word))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                plan.stages.push(Planned {
-                    step: 0,
-                    argv,
-                    assigns: Vec::new(),
-                    redirects: Vec::new(),
-                    command,
-                    effects,
-                    own: refused(verdict, own),
-                });
-                let end = self.pipeline(plan, hooks, sink, &mut steps).await;
-                return Ran {
-                    steps,
-                    end: end.unwrap_or(End::Finished {
-                        status: self.status,
-                    }),
+                let shell = Expanded {
+                    argv: vec![
+                        self.external.display().to_string(),
+                        "-c".to_string(),
+                        script.to_string(),
+                    ],
+                    ..Expanded::default()
                 };
+                plan.stages.push(shell.plan(0, &parts, own));
+                self.pipeline(plan, hooks, sink, &mut steps).await
             }
         };
-        for pipeline in &list {
-            let runs = match pipeline.link {
-                Link::Always => true,
-                Link::And => self.status == 0,
-                Link::Or => self.status != 0,
-            };
-            if !runs {
-                continue;
-            }
-            let planned = self.plan(pipeline, steps.len() as u64, paths);
-            if let Some(end) = self.pipeline(planned, hooks, sink, &mut steps).await {
-                return Ran { steps, end };
-            }
-        }
         Ran {
             steps,
-            end: End::Finished {
+            end: end.unwrap_or(End::Finished {
                 status: self.status,
-            },
+            }),
         }
     }
 
     /// A command's assignments, fields and redirections (with their
-    /// targets), expanded in the shell's state.
-    #[allow(clippy::type_complexity)] // The three parts of one expanded command.
+    /// targets), expanded and classified in the shell's state.
     fn expand(
         &self,
         command: &Command,
-    ) -> (
-        Vec<(String, String)>,
-        Vec<String>,
-        Vec<(u32, RedirectOp, String)>,
-    ) {
+        paths: &PathPolicy,
+        outputs: &mut Vec<PathBuf>,
+    ) -> (Expanded, Vec<StepPart>, Option<OwnWrite>) {
         let scope = Scope {
             vars: &self.vars,
             status: self.status,
             cwd: &self.cwd,
         };
-        let argv: Vec<String> = command.words.iter().flat_map(|w| scope.fields(w)).collect();
-        let assigns: Vec<(String, String)> = command
+        let argv = command.words.iter().flat_map(|w| scope.fields(w)).collect();
+        let assigns = command
             .assigns
             .iter()
             .map(|assign| (assign.name.clone(), scope.text(&assign.value)))
             .collect();
-        let redirects: Vec<(u32, RedirectOp, String)> = command
+        let redirects = command
             .redirects
             .iter()
-            .map(|redirect| {
-                let target = match &redirect.op {
-                    RedirectOp::Read(word) | RedirectOp::Write(word) | RedirectOp::Append(word) => {
-                        scope.text(word)
-                    }
-                    RedirectOp::Dup(to) => to.to_string(),
-                };
-                (redirect.fd, redirect.op.clone(), target)
+            .map(|redirect| match redirect {
+                Redirect::File { fd, mode, target } => Redirect::File {
+                    fd: *fd,
+                    mode: *mode,
+                    target: scope.text(target),
+                },
+                Redirect::Dup { fd, to } => Redirect::Dup { fd: *fd, to: *to },
             })
             .collect();
-        (assigns, argv, redirects)
+        let mut expanded = Expanded {
+            argv,
+            assigns,
+            redirects,
+        };
+        let (parts, own) = self.parts(&mut expanded, paths, outputs);
+        (expanded, parts, own)
     }
 
     /// The parts of one expanded command (bend/tools.bend `Piece`; the
@@ -457,12 +489,15 @@ impl Shell {
     /// writes own.
     fn parts(
         &self,
-        assigns: &[(String, String)],
-        argv: &mut Vec<String>,
-        redirects: &[(u32, RedirectOp, String)],
+        expanded: &mut Expanded,
         paths: &PathPolicy,
         outputs: &mut Vec<PathBuf>,
     ) -> (Vec<StepPart>, Option<OwnWrite>) {
+        let Expanded {
+            assigns,
+            argv,
+            redirects,
+        } = expanded;
         let cwd_read = reads_cwd(argv);
         targets::collect(&self.cwd, argv, outputs);
         let mut own_written = None;
@@ -471,14 +506,14 @@ impl Shell {
             names_secret: false,
             writes_own: false,
         }];
-        for (_, op, target) in redirects {
-            let (own, writes): (fn(PathClass) -> ShellEffects, bool) = match op {
-                RedirectOp::Read(_) => (ShellEffects::read_of, false),
-                RedirectOp::Write(_) | RedirectOp::Append(_) if target != "/dev/null" => {
-                    (ShellEffects::write_to, true)
-                }
-                RedirectOp::Write(_) | RedirectOp::Append(_) | RedirectOp::Dup(_) => continue,
+        for redirect in redirects.iter() {
+            let Redirect::File { mode, target, .. } = redirect else {
+                continue;
             };
+            let writes = *mode != FileMode::Read;
+            if writes && target == "/dev/null" {
+                continue;
+            }
             let path = self.cwd.join(target);
             let real = resolve(&path);
             let class = crate::paths::judge(paths, &real).class;
@@ -486,7 +521,11 @@ impl Shell {
                 .then(|| crate::paths::own_write(paths, &real, class))
                 .flatten();
             parts.push(StepPart {
-                own: own(class),
+                own: if writes {
+                    ShellEffects::write_to(class)
+                } else {
+                    ShellEffects::read_of(class)
+                },
                 names_secret: class == PathClass::Secret,
                 writes_own: written.is_some(),
             });
@@ -505,13 +544,13 @@ impl Shell {
         // step. A descending command (`find`, `grep -r`, `rg`, `du`,
         // `ls -R`) never lists shallow.
         let shallow = shallow_list(argv);
-        let named = argv
-            .iter()
-            .skip(1)
-            .filter_map(|word| match word.split_once('=') {
-                Some((option, value)) if option.starts_with('-') => Some(value),
-                Some(_) | None => (!word.starts_with('-')).then_some(word.as_str()),
-            });
+        let named = argv.iter().skip(1).filter_map(|word| {
+            if word.starts_with('-') {
+                word.split_once('=').map(|(_, value)| value)
+            } else {
+                Some(word.as_str())
+            }
+        });
         for word in named {
             let real = resolve(&self.cwd.join(word));
             let judged = crate::paths::judge(paths, &real);
@@ -552,38 +591,8 @@ impl Shell {
             outputs: Vec::new(),
         };
         for (step, command) in (first..).zip(&pipeline.commands) {
-            let (assigns, mut argv, redirects) = self.expand(command);
-            let (parts, own) =
-                self.parts(&assigns, &mut argv, &redirects, paths, &mut plan.outputs);
-            let (effects, verdict) = gate::verdict(&parts);
-            let mut words: Vec<String> = assigns
-                .iter()
-                .map(|(name, value)| format!("{name}={}", quote(value)))
-                .chain(argv.iter().map(|word| quote(word)))
-                .collect();
-            for (fd, op, target) in &redirects {
-                let (default, sign) = match op {
-                    RedirectOp::Read(_) => (0, "<"),
-                    RedirectOp::Write(_) => (1, ">"),
-                    RedirectOp::Append(_) => (1, ">>"),
-                    RedirectOp::Dup(_) => (1, ">&"),
-                };
-                let prefix = if *fd == default {
-                    String::new()
-                } else {
-                    fd.to_string()
-                };
-                words.push(format!("{prefix}{sign}{}", quote(target)));
-            }
-            plan.stages.push(Planned {
-                step,
-                argv,
-                assigns,
-                redirects,
-                command: words.join(" "),
-                effects,
-                own: refused(verdict, own),
-            });
+            let (expanded, parts, own) = self.expand(command, paths, &mut plan.outputs);
+            plan.stages.push(expanded.plan(step, &parts, own));
         }
         plan
     }
@@ -642,8 +651,12 @@ impl Shell {
         for stage in &planned {
             sink.begin(stage.step, &stage.command);
         }
-        let exits =
-            place == Place::Alone && planned[0].argv.first().is_some_and(|name| name == "exit");
+        let exits = place == Place::Alone
+            && planned[0]
+                .expanded
+                .argv
+                .first()
+                .is_some_and(|name| name == "exit");
         let first = steps.len();
         self.launch(planned, place, sink, steps).await;
         for ran in &steps[first..] {
@@ -705,7 +718,8 @@ impl Shell {
                     continue;
                 }
             };
-            if let Some((status, message)) = self.state(&stage.argv, &stage.assigns, place) {
+            let Expanded { argv, assigns, .. } = stage.expanded;
+            if let Some((status, message)) = self.state(&argv, &assigns, place) {
                 // A closed stderr loses only the message.
                 let _ = wired.stderr.write_all(message.as_bytes());
                 steps[at].status = status;
@@ -713,12 +727,7 @@ impl Shell {
             }
             let env = std::sync::Arc::clone(&env);
             let cwd = self.cwd.clone();
-            running.spawn(async move {
-                (
-                    at,
-                    command(stage.argv, env, stage.assigns, cwd, wired).await,
-                )
-            });
+            running.spawn(async move { (at, command(argv, env, assigns, cwd, wired).await) });
         }
         drop(chunks);
         while let Some(chunk) = arrived.recv().await {
@@ -746,50 +755,57 @@ impl Shell {
     ) -> Result<Wired, WireError> {
         let mut stdin = stdin;
         let mut fds = [stdout, Target::Capture(Stream::Stderr)];
-        for (fd, op, target) in &stage.redirects {
-            let path = self.cwd.join(target);
-            let failed = |source: std::io::Error| WireError::Redirect {
-                target: target.clone(),
-                source,
-            };
-            let slot = (*fd as usize).clamp(1, 2) - 1;
-            match op {
-                RedirectOp::Read(_) => stdin = Some(File::open(&path).map_err(failed)?),
-                RedirectOp::Write(_) => {
-                    fds[slot] = Target::Open(File::create(&path).map_err(failed)?);
-                }
-                RedirectOp::Append(_) => {
-                    let file = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                        .map_err(failed)?;
-                    fds[slot] = Target::Open(file);
-                }
-                RedirectOp::Dup(to) => {
-                    fds[slot] = match to {
-                        0 => Target::Capture(Stream::Stdout),
-                        to => fds[(*to as usize).min(2) - 1].try_clone().map_err(failed)?,
+        for redirect in &stage.expanded.redirects {
+            let (fd, output) = match redirect {
+                Redirect::File { fd, mode, target } => {
+                    let path = self.cwd.join(target);
+                    let failed = |source| WireError::Redirect {
+                        target: target.clone(),
+                        source,
                     };
+                    let file = match mode {
+                        FileMode::Read => {
+                            stdin = Some(File::open(path).map_err(failed)?);
+                            continue;
+                        }
+                        FileMode::Truncate => File::create(path),
+                        FileMode::Append => std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(path),
+                    }
+                    .map_err(failed)?;
+                    (*fd, Target::Open(file))
                 }
-            }
+                Redirect::Dup { fd, to } => {
+                    let output = match to {
+                        0 => Target::Capture(Stream::Stdout),
+                        to => fds[(*to as usize).min(2) - 1]
+                            .try_clone()
+                            .map_err(|source| WireError::Redirect {
+                                target: to.to_string(),
+                                source,
+                            })?,
+                    };
+                    (*fd, output)
+                }
+            };
+            fds[(fd as usize).clamp(1, 2) - 1] = output;
         }
-        // One pipe per captured stream, shared by `2>&1`.
-        let mut captured: [Option<File>; 2] = [None, None];
+        // Only fd 1 and fd 2 reach here. The second can share the first
+        // pipe (e.g. `2>&1`) only when both capture the same stream.
+        let mut captured: Option<(Stream, File)> = None;
         let mut open = |target: Target| -> std::io::Result<File> {
             match target {
                 Target::Open(file) => Ok(file),
                 Target::Capture(stream) => {
-                    let slot = match stream {
-                        Stream::Stdout => 0,
-                        Stream::Stderr => 1,
-                    };
-                    if let Some(file) = &captured[slot] {
+                    if let Some((_, file)) = captured.as_ref().filter(|(first, _)| *first == stream)
+                    {
                         return file.try_clone();
                     }
                     let file = capture(stage.step, stream, chunks, readers)?;
                     let opened = file.try_clone()?;
-                    captured[slot] = Some(file);
+                    captured = Some((stream, file));
                     Ok(opened)
                 }
             }

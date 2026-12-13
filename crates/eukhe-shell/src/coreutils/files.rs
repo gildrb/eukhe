@@ -3,7 +3,7 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use super::{reason, Options, Output};
+use super::{operands_or, reason, Options, Output};
 
 /// `ls` with `-1`, `-a`, `-A`: one name per line, as when its output is
 /// not a terminal.
@@ -11,13 +11,10 @@ pub(super) fn ls(options: Options<'_>, cwd: &Path) -> Output {
     let Options {
         set, mut operands, ..
     } = options;
-    if operands.is_empty() {
-        operands.push(".");
-    }
     operands.sort_unstable();
     let mut out = Output::default();
     let (mut files, mut dirs) = (Vec::new(), Vec::new());
-    for operand in operands {
+    for &operand in operands_or(&operands, &["."]) {
         match std::fs::metadata(cwd.join(operand)) {
             Ok(meta) if meta.is_dir() => dirs.push(operand),
             Ok(_) => files.push(operand),

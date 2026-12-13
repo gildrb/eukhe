@@ -70,28 +70,24 @@ pub(crate) enum Part {
     Tilde,
 }
 
+/// Only file targets need word expansion. A duplicate always names an fd.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Redirect {
-    pub fd: u32,
-    pub op: RedirectOp,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RedirectOp {
-    /// `<`.
-    Read(Word),
-    /// `>`.
-    Write(Word),
-    /// `>>`.
-    Append(Word),
-    /// `>&N`: the fd goes where fd N goes.
-    Dup(u32),
+pub(crate) enum Redirect<T = Word> {
+    File { fd: u32, mode: FileMode, target: T },
+    Dup { fd: u32, to: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WriteMode {
+pub(crate) enum FileMode {
+    Read,
     Truncate,
     Append,
+}
+
+impl FileMode {
+    pub(crate) fn default_fd(self) -> u32 {
+        u32::from(self != Self::Read)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +99,7 @@ enum Token {
     /// `<`, `>`, `>>` before their target word.
     Redirect {
         fd: u32,
-        op: RedirectKind,
+        mode: FileMode,
     },
     /// `>&N`.
     Dup {
@@ -111,24 +107,7 @@ enum Token {
         to: u32,
     },
     /// `&>`, `&>>` before their target word.
-    Both(WriteMode),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RedirectKind {
-    Read,
-    Write(WriteMode),
-}
-
-impl RedirectKind {
-    /// The redirection of `word` this kind names.
-    fn op(self, word: Word) -> RedirectOp {
-        match self {
-            Self::Read => RedirectOp::Read(word),
-            Self::Write(WriteMode::Truncate) => RedirectOp::Write(word),
-            Self::Write(WriteMode::Append) => RedirectOp::Append(word),
-        }
-    }
+    Both(FileMode),
 }
 
 /// Words that start syntax outside the grammar at command position.
@@ -244,48 +223,45 @@ pub(crate) fn parts(source: &str) -> Vec<Command> {
             continue;
         }
         let mut command = Command::default();
-        let mut redirect: Option<RedirectKind> = None;
+        let mut redirect = None;
         for raw in words {
             let rest = raw.trim_start_matches(|c: char| c.is_ascii_digit());
-            let (kind, text) = if let Some(text) = rest.strip_prefix(">>") {
-                (Some(RedirectKind::Write(WriteMode::Append)), text)
+            let (mode, text) = if let Some(text) = rest.strip_prefix(">>") {
+                (Some(FileMode::Append), text)
             } else if let Some(text) = rest.strip_prefix('>') {
-                (Some(RedirectKind::Write(WriteMode::Truncate)), text)
+                (Some(FileMode::Truncate), text)
             } else if rest.starts_with('<') {
-                (Some(RedirectKind::Read), rest.trim_start_matches('<'))
+                (Some(FileMode::Read), rest.trim_start_matches('<'))
             } else {
                 (None, raw)
             };
             let text: String = text.chars().filter(|&c| c != '\'' && c != '"').collect();
-            let pending = redirect.take();
-            let kind = kind.or(pending);
+            redirect = mode.or(redirect);
             if text.is_empty() {
-                redirect = kind;
                 continue;
             }
-            let word = match text.strip_prefix('~') {
-                Some(rest) if rest.is_empty() || rest.starts_with('/') => Word {
-                    parts: vec![
-                        Part::Tilde,
-                        Part::Lit {
-                            text: rest.to_string(),
-                            quoting: Quoting::Quoted,
-                        },
-                    ],
-                },
-                Some(_) | None => Word {
-                    parts: vec![Part::Lit {
-                        text,
-                        quoting: Quoting::Quoted,
-                    }],
-                },
+            let mut word = Word::default();
+            let text = if let Some(rest) = text
+                .strip_prefix('~')
+                .filter(|s| s.is_empty() || s.starts_with('/'))
+            {
+                word.parts.push(Part::Tilde);
+                rest.to_string()
+            } else {
+                text
             };
-            match kind {
-                None => command.words.push(word),
-                Some(kind) => command.redirects.push(Redirect {
-                    fd: u32::from(kind != RedirectKind::Read),
-                    op: kind.op(word),
-                }),
+            word.parts.push(Part::Lit {
+                text,
+                quoting: Quoting::Quoted,
+            });
+            if let Some(mode) = redirect.take() {
+                command.redirects.push(Redirect::File {
+                    fd: mode.default_fd(),
+                    mode,
+                    target: word,
+                });
+            } else {
+                command.words.push(word);
             }
         }
         if !(command.words.is_empty() && command.redirects.is_empty()) {
@@ -327,25 +303,21 @@ fn command(tokens: &mut Tokens) -> Result<(Command, Option<Link>), Unsupported> 
                 }
                 command.words.push(word);
             }
-            Some(Token::Redirect { fd, op }) => {
-                command.redirects.push(Redirect {
+            Some(Token::Redirect { fd, mode }) => {
+                command.redirects.push(Redirect::File {
                     fd,
-                    op: op.op(target(tokens)?),
+                    mode,
+                    target: target(tokens)?,
                 });
             }
-            Some(Token::Dup { fd, to }) => {
-                command.redirects.push(Redirect {
-                    fd,
-                    op: RedirectOp::Dup(to),
-                });
-            }
+            Some(Token::Dup { fd, to }) => command.redirects.push(Redirect::Dup { fd, to }),
             Some(Token::Both(mode)) => {
-                let op = RedirectKind::Write(mode).op(target(tokens)?);
-                command.redirects.push(Redirect { fd: 1, op });
-                command.redirects.push(Redirect {
-                    fd: 2,
-                    op: RedirectOp::Dup(1),
+                command.redirects.push(Redirect::File {
+                    fd: 1,
+                    mode,
+                    target: target(tokens)?,
                 });
+                command.redirects.push(Redirect::Dup { fd: 2, to: 1 });
             }
             Some(Token::Pipe) => break None,
             Some(Token::Newline) | None => break Some(Link::Always),
@@ -474,17 +446,13 @@ fn dollar(
     word: &mut Option<Word>,
     quoting: Quoting,
 ) -> Result<(), Unsupported> {
-    let next = chars.get(*at + 1).copied();
-    match next {
-        Some('(') => Err(Unsupported("command substitution (`$(`)")),
-        Some('\'') => Err(Unsupported("ANSI-C quoting (`$'`)")),
-        Some('"') => Err(Unsupported("locale quoting (`$\"`)")),
+    let part = match chars.get(*at + 1).copied() {
+        Some('(') => return Err(Unsupported("command substitution (`$(`)")),
+        Some('\'') => return Err(Unsupported("ANSI-C quoting (`$'`)")),
+        Some('"') => return Err(Unsupported("locale quoting (`$\"`)")),
         Some('?') => {
             *at += 2;
-            word.get_or_insert_with(Word::default)
-                .parts
-                .push(Part::Status { quoting });
-            Ok(())
+            Part::Status { quoting }
         }
         Some('{') => {
             let start = *at + 2;
@@ -496,10 +464,7 @@ fn dollar(
                 return Err(Unsupported("a parameter expansion other than `${NAME}`"));
             }
             *at = start + len + 1;
-            word.get_or_insert_with(Word::default)
-                .parts
-                .push(Part::Var { name, quoting });
-            Ok(())
+            Part::Var { name, quoting }
         }
         Some(c) if c.is_ascii_alphabetic() || c == '_' => {
             let start = *at + 1;
@@ -509,20 +474,19 @@ fn dollar(
                 .unwrap_or(chars.len() - start);
             let name: String = chars[start..start + len].iter().collect();
             *at = start + len;
-            word.get_or_insert_with(Word::default)
-                .parts
-                .push(Part::Var { name, quoting });
-            Ok(())
+            Part::Var { name, quoting }
         }
         Some(c) if c.is_ascii_digit() || matches!(c, '@' | '*' | '#' | '$' | '!' | '-') => {
-            Err(Unsupported("a special or positional parameter"))
+            return Err(Unsupported("a special or positional parameter"));
         }
         _ => {
             *at += 1;
             push_text(word, "$", quoting);
-            Ok(())
+            return Ok(());
         }
-    }
+    };
+    word.get_or_insert_with(Word::default).parts.push(part);
+    Ok(())
 }
 
 /// The digits of the word being built when it is a bare number: the fd
@@ -554,8 +518,8 @@ fn lex(source: &str) -> Result<Vec<Token>, Unsupported> {
     let mut quoting = Quoting::Bare;
     while let Some(&c) = chars.get(at) {
         let next = chars.get(at + 1).copied();
-        match c {
-            '"' => {
+        match (c, next) {
+            ('"', _) => {
                 // An empty `""` is still a word.
                 quoting = if quoting == Quoting::Bare {
                     push_text(&mut word, "", Quoting::Quoted);
@@ -565,48 +529,42 @@ fn lex(source: &str) -> Result<Vec<Token>, Unsupported> {
                 };
                 at += 1;
             }
-            '`' => return Err(Unsupported("command substitution (`` ` ``)")),
-            '$' => dollar(&chars, &mut at, &mut word, quoting)?,
-            '\\' => match next {
-                Some('\n') => at += 2,
-                Some(escaped)
-                    if quoting == Quoting::Bare || matches!(escaped, '$' | '`' | '"' | '\\') =>
-                {
-                    push_text(&mut word, escaped.encode_utf8(&mut [0; 4]), Quoting::Quoted);
-                    at += 2;
-                }
-                _ => {
-                    push_text(&mut word, "\\", quoting);
-                    at += 1;
-                }
-            },
-            c if quoting == Quoting::Quoted => {
+            ('`', _) => return Err(Unsupported("command substitution (`` ` ``)")),
+            ('$', _) => dollar(&chars, &mut at, &mut word, quoting)?,
+            ('\\', Some('\n')) => at += 2,
+            ('\\', Some(escaped))
+                if quoting == Quoting::Bare || matches!(escaped, '$' | '`' | '"' | '\\') =>
+            {
+                push_text(&mut word, escaped.encode_utf8(&mut [0; 4]), Quoting::Quoted);
+                at += 2;
+            }
+            (c, _) if quoting == Quoting::Quoted => {
                 push_text(&mut word, c.encode_utf8(&mut [0; 4]), quoting);
                 at += 1;
             }
-            ' ' | '\t' => {
+            (' ' | '\t', _) => {
                 flush(&mut word, &mut tokens);
                 at += 1;
             }
-            '\n' => {
+            ('\n', _) => {
                 flush(&mut word, &mut tokens);
                 tokens.push(Token::Newline);
                 at += 1;
             }
-            '#' if word.is_none() => {
+            ('#', _) if word.is_none() => {
                 while chars.get(at).is_some_and(|&c| c != '\n') {
                     at += 1;
                 }
             }
-            ';' | '&' | '|' => {
+            (';' | '&' | '|', _) => {
                 let (token, width) = match (c, next) {
                     (';', Some(';')) => return Err(Unsupported("a `;;` outside `case`")),
                     (';', _) => (Token::Join(Link::Always), 1),
                     ('&', Some('&')) => (Token::Join(Link::And), 2),
                     ('&', Some('>')) if chars.get(at + 2) == Some(&'>') => {
-                        (Token::Both(WriteMode::Append), 3)
+                        (Token::Both(FileMode::Append), 3)
                     }
-                    ('&', Some('>')) => (Token::Both(WriteMode::Truncate), 2),
+                    ('&', Some('>')) => (Token::Both(FileMode::Truncate), 2),
                     ('&', _) => return Err(Unsupported("a background job (`&`)")),
                     ('|', Some('|')) => (Token::Join(Link::Or), 2),
                     ('|', Some('&')) => return Err(Unsupported("a `|&` pipe")),
@@ -616,21 +574,20 @@ fn lex(source: &str) -> Result<Vec<Token>, Unsupported> {
                 tokens.push(token);
                 at += width;
             }
-            '<' | '>' => {
+            ('<' | '>', _) => {
                 let fd = take_fd(&mut word);
                 flush(&mut word, &mut tokens);
-                let fd = fd.unwrap_or_else(|| u32::from(c == '>'));
-                if fd > 2 {
+                if fd.is_some_and(|fd| fd > 2) {
                     return Err(Unsupported("a file descriptor above 2"));
                 }
-                let (op, width) = match (c, next) {
+                let (mode, width) = match (c, next) {
                     ('<', Some('<')) => return Err(Unsupported("a here-document (`<<`)")),
                     ('<', Some('(')) => return Err(Unsupported("process substitution (`<(`)")),
                     ('<', Some('>' | '&')) => {
                         return Err(Unsupported("a `<>` or `<&` redirection"))
                     }
-                    ('<', _) => (RedirectKind::Read, 1),
-                    ('>', Some('>')) => (RedirectKind::Write(WriteMode::Append), 2),
+                    ('<', _) => (FileMode::Read, 1),
+                    ('>', Some('>')) => (FileMode::Append, 2),
                     ('>', Some('&')) => {
                         let Some(&to @ ('0' | '1' | '2')) = chars
                             .get(at + 2)
@@ -639,23 +596,23 @@ fn lex(source: &str) -> Result<Vec<Token>, Unsupported> {
                             return Err(Unsupported("a `>&` other than `>&0`, `>&1`, `>&2`"));
                         };
                         tokens.push(Token::Dup {
-                            fd,
+                            fd: fd.unwrap_or(1),
                             to: u32::from(to) - u32::from('0'),
                         });
                         at += 3;
                         continue;
                     }
                     ('>', Some('(')) => return Err(Unsupported("process substitution (`>(`)")),
-                    _ => (
-                        RedirectKind::Write(WriteMode::Truncate),
-                        1 + usize::from(next == Some('|')),
-                    ),
+                    _ => (FileMode::Truncate, 1 + usize::from(next == Some('|'))),
                 };
-                tokens.push(Token::Redirect { fd, op });
+                tokens.push(Token::Redirect {
+                    fd: fd.unwrap_or_else(|| mode.default_fd()),
+                    mode,
+                });
                 at += width;
             }
-            '(' | ')' => return Err(Unsupported("a subshell or group (`(`)")),
-            '\'' => {
+            ('(' | ')', _) => return Err(Unsupported("a subshell or group (`(`)")),
+            ('\'', _) => {
                 let start = at + 1;
                 let Some(len) = chars[start..].iter().position(|&c| c == '\'') else {
                     return Err(Unsupported("an unterminated quote"));
@@ -664,13 +621,13 @@ fn lex(source: &str) -> Result<Vec<Token>, Unsupported> {
                 push_text(&mut word, &text, Quoting::Quoted);
                 at = start + len + 1;
             }
-            '~' if word.is_none() && next.is_none_or(|c| c == '/' || ends_word(c)) => {
+            ('~', _) if word.is_none() && next.is_none_or(|c| c == '/' || ends_word(c)) => {
                 word.get_or_insert_with(Word::default)
                     .parts
                     .push(Part::Tilde);
                 at += 1;
             }
-            '{' => {
+            ('{', _) => {
                 let rest: String = chars[at + 1..]
                     .iter()
                     .take_while(|&&c| !ends_word(c) && c != '\'' && c != '"')
@@ -684,7 +641,7 @@ fn lex(source: &str) -> Result<Vec<Token>, Unsupported> {
                 push_text(&mut word, "{", Quoting::Bare);
                 at += 1;
             }
-            c => {
+            (c, _) => {
                 push_text(&mut word, c.encode_utf8(&mut [0; 4]), Quoting::Bare);
                 at += 1;
             }
@@ -757,9 +714,10 @@ mod tests {
                                     },
                                 ]),
                             ],
-                            redirects: vec![Redirect {
+                            redirects: vec![Redirect::File {
                                 fd: 0,
-                                op: RedirectOp::Read(word(vec![lit("in")])),
+                                mode: FileMode::Read,
+                                target: word(vec![lit("in")]),
                             }],
                         },
                         simple(
@@ -769,13 +727,11 @@ mod tests {
                                 word(vec![lit("x")])
                             ],
                             vec![
-                                Redirect {
-                                    fd: 2,
-                                    op: RedirectOp::Dup(1),
-                                },
-                                Redirect {
+                                Redirect::Dup { fd: 2, to: 1 },
+                                Redirect::File {
                                     fd: 1,
-                                    op: RedirectOp::Append(word(vec![lit("out")])),
+                                    mode: FileMode::Append,
+                                    target: word(vec![lit("out")]),
                                 },
                             ],
                         ),
@@ -901,9 +857,10 @@ mod tests {
                         word(vec![lit("cat")]),
                         word(vec![Part::Tilde, lit("/.ssh/k")])
                     ],
-                    vec![Redirect {
+                    vec![Redirect::File {
                         fd: 1,
-                        op: RedirectOp::Write(word(vec![lit("out.txt")])),
+                        mode: FileMode::Truncate,
+                        target: word(vec![lit("out.txt")]),
                     }],
                 ),
                 simple(vec![word(vec![quoted("echo")])], Vec::new()),

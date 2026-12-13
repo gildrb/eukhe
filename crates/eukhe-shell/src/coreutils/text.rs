@@ -4,13 +4,13 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
-use super::{broken, message, options, reason, Io, Output, Syntax};
+use super::{broken, flags, message, operands_or, options, reason, Io, Output, Syntax};
 
 pub(super) fn echo(args: &[String]) -> Option<Output> {
-    let (newline, words) = match args.first().map(String::as_str) {
-        Some("-n") => (false, &args[1..]),
-        Some(first) if first.starts_with('-') && first.len() > 1 => return None,
-        Some(_) | None => (true, args),
+    let (newline, words) = match args.first().and_then(|arg| flags(arg)) {
+        Some("n") => (false, &args[1..]),
+        Some(_) => return None,
+        None => (true, args),
     };
     let mut stdout = words.join(" ").into_bytes();
     if newline {
@@ -38,13 +38,8 @@ fn stream(
     io: &mut Io,
     mut process: impl FnMut(&mut dyn Read, &mut dyn Write) -> Result<(), Failure>,
 ) -> i32 {
-    let operands = if operands.is_empty() {
-        &["-"][..]
-    } else {
-        operands
-    };
     let mut status = 0;
-    for &operand in operands {
+    for &operand in operands_or(operands, &["-"]) {
         let result = if operand == "-" {
             process(io.stdin, io.stdout)
         } else {
@@ -102,7 +97,7 @@ pub(super) fn head_tail(name: &str, args: &[String], cwd: &Path, io: &mut Io) ->
     let mut operand = None;
     let mut rest = args.iter().map(String::as_str);
     while let Some(arg) = rest.next() {
-        if let Some(flag) = arg.strip_prefix('-').filter(|flag| !flag.is_empty()) {
+        if let Some(flag) = flags(arg) {
             let value = if flag == "n" {
                 rest.next()?
             } else {
