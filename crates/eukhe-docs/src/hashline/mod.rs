@@ -53,7 +53,11 @@ use self::{
     patcher::{stage_patch, StagedFile, StagedOp, Workspace},
 };
 use crate::{
-    diff_string::build_compact_diff_preview, error::EditError, store::EditStore, text::lf_text,
+    commit::{Fate, Note},
+    diff_string::build_compact_diff_preview,
+    error::EditError,
+    store::EditStore,
+    text::lf_text,
 };
 
 /// The `edit` tool description: omp's hashline prompt without the block
@@ -249,10 +253,6 @@ pub fn section_paths(input: &str) -> Result<Vec<String>, EditError> {
 /// Returns the model-facing parse, anchor, stale-tag, or seen-line error; a
 /// no-op repeated `NOOP_HARD_LIMIT` times; or the writer's error when no
 /// file landed.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one edit in order: split, stage, write, the core's reply, commit, render"
-)]
 pub fn apply_hashline(
     input: &str,
     options: &HashlineOptions<'_>,
@@ -285,99 +285,55 @@ pub fn apply_hashline(
     // What became of each staged file; the reply is the core's choice
     // (`answer` of bend/doc_commit.bend). The engine knows only whether a
     // write landed: the warning's kind does not enter the reply.
-    let mut by_file: Vec<Option<Published>> = Vec::with_capacity(staged.len());
-    let fates: Vec<crate::commit::Fate> = staged
+    let fates: Vec<_> = staged
         .iter()
         .map(|file| match file.op {
-            StagedOp::Noop { .. } => {
-                by_file.push(None);
-                crate::commit::Fate::Noop
-            }
+            StagedOp::Noop { .. } => Fate::Noop,
             StagedOp::Update { .. } | StagedOp::Delete => {
-                let Some(write) = published.next() else {
-                    by_file.push(None);
-                    return crate::commit::Fate::Untried;
-                };
-                let outcome = match &write {
-                    Published::Landed { .. } => {
-                        crate::commit::Outcome::Lands(crate::commit::Warn::None)
-                    }
-                    Published::Failed(_) => crate::commit::Outcome::Fails,
-                };
-                by_file.push(Some(write));
-                crate::commit::Fate::Wrote(outcome)
+                published.next().map_or(Fate::Untried, Fate::Wrote)
             }
         })
         .collect();
     let (notes, partial) = match crate::commit::answer(&fates) {
         crate::commit::Verdict::Failure => {
-            let first = by_file.into_iter().flatten().find_map(|write| match write {
-                Published::Failed(error) => Some(error),
-                Published::Landed { .. } => None,
+            let first = fates.into_iter().find_map(|fate| match fate {
+                Fate::Wrote(Published::Failed(error)) => Some(error),
+                Fate::Wrote(Published::Landed { .. }) | Fate::Noop | Fate::Untried => None,
             });
             return Err(first.unwrap_or_else(|| crate::commit::inconsistent("a failed write")));
         }
         crate::commit::Verdict::Summary { notes, partial } => (notes, partial),
     };
-    let displays: Vec<String> = staged.iter().map(|file| file.display.clone()).collect();
     let mut files = Vec::with_capacity(staged.len());
-    for ((file, write), note) in staged.into_iter().zip(by_file).zip(notes) {
-        let write = match (note, write) {
-            (crate::commit::Note::Untouched, _) => Write::Unneeded,
-            (
-                crate::commit::Note::Written,
-                Some(Published::Landed {
-                    written,
-                    basis,
-                    warnings,
-                }),
-            ) => Write::Landed {
-                written,
-                basis,
-                warnings,
-            },
-            (crate::commit::Note::Unwritten, Some(Published::Failed(error))) => {
-                Write::NotWritten(error.to_string())
-            }
-            (crate::commit::Note::Skipped(at), None) => Write::NotWritten(format!(
-                "not tried: the write of {} failed first",
-                displays[at]
-            )),
-            (
-                crate::commit::Note::Written
-                | crate::commit::Note::Unwritten
-                | crate::commit::Note::Skipped(_),
-                _,
-            ) => crate::commit::inconsistent("a note the write allows"),
-        };
-        files.push(commit(file, write, store));
+    for ((file, fate), note) in staged.into_iter().zip(fates).zip(notes) {
+        files.push(commit(file, fate, note, &files, store));
     }
-    let landed: Vec<&str> = files
-        .iter()
-        .filter(|file| match file.change {
-            FileChange::Updated | FileChange::Moved { .. } | FileChange::Deleted => true,
-            FileChange::Unchanged | FileChange::NotWritten { .. } => false,
-        })
-        .map(|file| file.display.as_str())
-        .collect();
-    let not_written: Vec<&str> = files
-        .iter()
-        .filter(|file| matches!(file.change, FileChange::NotWritten { .. }))
-        .map(|file| file.display.as_str())
-        .collect();
-    let mut texts: Vec<String> = Vec::with_capacity(files.len() + 1);
+    let mut texts = Vec::with_capacity(files.len() + 1);
+    let summary;
     if partial {
-        texts.push(format!(
+        let mut landed = Vec::new();
+        let mut not_written = Vec::new();
+        for file in &files {
+            match file.change {
+                FileChange::Updated | FileChange::Moved { .. } | FileChange::Deleted => {
+                    landed.push(file.display.as_str());
+                }
+                FileChange::NotWritten { .. } => not_written.push(file.display.as_str()),
+                FileChange::Unchanged => {}
+            }
+        }
+        summary = format!(
             "Applied to {}; NOT applied to {}. The applied files have the new tags below; \
              re-read the others before you edit them again.",
             landed.join(", "),
             not_written.join(", ")
-        ));
+        );
+        texts.push(summary.as_str());
     }
     texts.extend(
         files
             .iter()
-            .map(|file| file.text.clone())
+            .map(|file| file.text.as_str())
             .filter(|text| !text.is_empty()),
     );
     let text = texts.join(EDIT_RESULT_SEPARATOR);
@@ -411,42 +367,53 @@ fn write_request(file: &StagedFile) -> Option<WriteRequest<'_>> {
     })
 }
 
-/// What the writer did with one staged file.
-enum Write {
-    /// A no-op: nothing to write.
-    Unneeded,
-    /// The change is on disk.
-    Landed {
-        written: String,
-        basis: Basis,
-        warnings: Vec<String>,
-    },
-    /// The change is not on disk, for this reason.
-    NotWritten(String),
+fn not_written(file: StagedFile, reason: String) -> FileOutcome {
+    let text = format!("NOT applied to {}: {reason}", file.display);
+    FileOutcome {
+        display: file.display,
+        absolute: file.absolute,
+        change: FileChange::NotWritten { reason },
+        diff: file.diff,
+        first_changed_line: file.first_changed_line,
+        warnings: file.warnings,
+        tag: None,
+        text,
+    }
 }
 
 /// Update the store with what landed of one staged file and render its
 /// result text.
-fn commit(mut file: StagedFile, write: Write, store: &EditStore) -> FileOutcome {
-    let (written, basis, warnings) = match write {
-        Write::Unneeded => (String::new(), Basis::Staged, Vec::new()),
-        Write::Landed {
-            written,
-            basis,
-            warnings,
-        } => (written, basis, warnings),
-        Write::NotWritten(reason) => {
-            let text = format!("NOT applied to {}: {reason}", file.display);
-            return FileOutcome {
-                display: file.display,
-                absolute: file.absolute,
-                change: FileChange::NotWritten { reason },
-                diff: file.diff,
-                first_changed_line: file.first_changed_line,
-                warnings: file.warnings,
-                tag: None,
-                text,
-            };
+fn commit(
+    mut file: StagedFile,
+    fate: Fate,
+    note: Note,
+    previous: &[FileOutcome],
+    store: &EditStore,
+) -> FileOutcome {
+    let (written, basis, warnings) = match (note, fate) {
+        (Note::Untouched, _) => (String::new(), Basis::Staged, Vec::new()),
+        (
+            Note::Written,
+            Fate::Wrote(Published::Landed {
+                written,
+                basis,
+                warnings,
+            }),
+        ) => (written, basis, warnings),
+        (Note::Unwritten, Fate::Wrote(Published::Failed(error))) => {
+            return not_written(file, error.to_string())
+        }
+        (Note::Skipped(at), Fate::Noop | Fate::Untried) => {
+            return not_written(
+                file,
+                format!(
+                    "not tried: the write of {} failed first",
+                    previous[at].display
+                ),
+            )
+        }
+        (Note::Written | Note::Unwritten | Note::Skipped(_), _) => {
+            crate::commit::inconsistent("a note the write allows")
         }
     };
     file.warnings.extend(warnings);
@@ -468,38 +435,11 @@ fn commit(mut file: StagedFile, write: Write, store: &EditStore) -> FileOutcome 
             // The editable text that landed: `after` when the host wrote
             // exactly what was sent, else the reported bytes normalized.
             let recorded = if written == *persisted {
-                file.after.clone()
+                std::borrow::Cow::Borrowed(file.after.as_str())
             } else {
-                lf_text(&written)
+                std::borrow::Cow::Owned(lf_text(&written))
             };
-            // The lines of the new text the model saw: the lines of the
-            // base it saw that the edit kept, and every line the edit
-            // wrote, less every line another program wrote meanwhile (a
-            // rebased edit); `None` when the session holds no seen lines of
-            // the base.
-            let before = lf_text(&file.before_raw);
-            let seen = store
-                .by_content(&file.canonical, &before)
-                .and_then(|snapshot| snapshot.seen_lines)
-                .map(|seen| match basis {
-                    Basis::Staged => {
-                        carry_seen(&before, &recorded, |line| seen.contains(&line), Added::Seen)
-                    }
-                    Basis::Rebased => {
-                        let edited = carry_seen(
-                            &before,
-                            &file.after,
-                            |line| seen.contains(&line),
-                            Added::Seen,
-                        );
-                        carry_seen(
-                            &file.after,
-                            &recorded,
-                            |line| edited.binary_search(&line).is_ok(),
-                            Added::Unseen,
-                        )
-                    }
-                });
+            let seen = seen_after_write(&file, basis, &recorded, store);
             let (key, change) = if let Some(destination) = &file.move_to {
                 let key = real_path(&destination.absolute);
                 store.relocate(&file.canonical, &key);
@@ -539,6 +479,31 @@ fn commit(mut file: StagedFile, write: Write, store: &EditStore) -> FileOutcome 
     }
 }
 
+/// Keep seen base lines and the model's additions, never lines another
+/// program added during a rebase. No base history means no seen lines.
+fn seen_after_write(
+    file: &StagedFile,
+    basis: Basis,
+    recorded: &str,
+    store: &EditStore,
+) -> Option<Vec<u32>> {
+    let before = lf_text(&file.before_raw);
+    let seen = store.by_content(&file.canonical, &before)?.seen_lines?;
+    let edited = |text: &str| carry_seen(&before, text, |line| seen.contains(&line), Added::Seen);
+    Some(match basis {
+        Basis::Staged => edited(recorded),
+        Basis::Rebased => {
+            let lines = edited(&file.after);
+            carry_seen(
+                &file.after,
+                recorded,
+                |line| lines.binary_search(&line).is_ok(),
+                Added::Unseen,
+            )
+        }
+    })
+}
+
 /// Who wrote the lines a change added.
 #[derive(Clone, Copy)]
 pub(crate) enum Added {
@@ -557,27 +522,18 @@ pub(crate) fn carry_seen(
     seen: impl Fn(u32) -> bool,
     added: Added,
 ) -> Vec<u32> {
-    let (mut at_old, mut at_new) = (1_u32, 1_u32);
+    use crate::diff::Kind;
     let mut carried = Vec::new();
     for run in crate::diff::line_runs(old, new) {
-        match (run.added, run.removed) {
-            (true, false | true) => {
-                match added {
-                    Added::Seen => carried.extend(at_new..at_new + run.count),
-                    Added::Unseen => {}
-                }
-                at_new += run.count;
-            }
-            (false, true) => at_old += run.count,
-            (false, false) => {
-                carried.extend(
-                    (0..run.count)
-                        .filter(|offset| seen(at_old + offset))
-                        .map(|offset| at_new + offset),
-                );
-                at_old += run.count;
-                at_new += run.count;
-            }
+        let lines = run.new.map(|line| line as u32 + 1);
+        match run.kind {
+            Kind::Added if matches!(added, Added::Seen) => carried.extend(lines),
+            Kind::Added | Kind::Removed => {}
+            Kind::Context => carried.extend(
+                run.old
+                    .zip(lines)
+                    .filter_map(|(old, new)| seen(old as u32 + 1).then_some(new)),
+            ),
         }
     }
     carried

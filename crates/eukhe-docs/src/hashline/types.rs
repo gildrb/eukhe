@@ -40,15 +40,12 @@ pub(crate) enum Edit {
         text: String,
         /// 1-indexed payload line this edit came from (for messages).
         line_num: u32,
-        /// Position in the section's op list.
-        index: u32,
         /// Replacement-payload insert (vs. literal insertion).
         replacement: bool,
     },
     Delete {
         anchor: Anchor,
         line_num: u32,
-        index: u32,
     },
     /// Clipboard cut (`CUT N.=M @r`); captures range lines during the
     /// clipboard pre-pass and lowers to per-line deletes.
@@ -56,7 +53,6 @@ pub(crate) enum Edit {
         range: ParsedRange,
         register: Option<String>,
         line_num: u32,
-        index: u32,
     },
     /// Clipboard insertion or replacement (`PUT <N @r` / `PUT >N @r` /
     /// `PUT N.=M @r` or the anonymous equivalents).
@@ -64,11 +60,13 @@ pub(crate) enum Edit {
         at: PasteTarget,
         register: Option<String>,
         line_num: u32,
-        index: u32,
     },
     /// Block-locator edit (`PUT N*:`, `PUT >N*:`, `CUT N*`, register forms).
     /// eukhe has no block resolver, so staging rejects it.
-    Block { anchor: Anchor, line_num: u32 },
+    Block {
+        anchor: Anchor,
+        line_num: u32,
+    },
 }
 
 impl Edit {

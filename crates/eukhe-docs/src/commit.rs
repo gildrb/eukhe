@@ -9,6 +9,8 @@
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::{call, expect_core, Entry, Error};
 
+use crate::hashline::Published;
+
 /// What the check of one file of an edit met (`Met`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Met {
@@ -58,10 +60,10 @@ pub(crate) enum Outcome {
 }
 
 /// What became of one staged file (`Fate`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(crate) enum Fate {
     Noop,
-    Wrote(Outcome),
+    Wrote(Published),
     Untried,
 }
 
@@ -207,12 +209,9 @@ pub(crate) fn answer(fates: &[Fate]) -> Verdict {
     for fate in fates {
         match fate {
             Fate::Noop => writer.tag(0),
-            Fate::Wrote(Outcome::Lands(warn)) => writer.tag(1).tag(0).tag(match warn {
-                Warn::None => 0,
-                Warn::Sync => 1,
-                Warn::Remove => 2,
-            }),
-            Fate::Wrote(Outcome::Fails) => writer.tag(1).tag(1),
+            // The core's summary needs only the landing, never its warning.
+            Fate::Wrote(Published::Landed { .. }) => writer.tag(1).tag(0).tag(0),
+            Fate::Wrote(Published::Failed(_)) => writer.tag(1).tag(1),
             Fate::Untried => writer.tag(2),
         };
     }

@@ -109,6 +109,16 @@ fn write_register(
         .iter()
         .map(|&line| line.to_owned())
         .collect();
+    capture(clipboard, range, register, captured);
+    Ok(())
+}
+
+fn capture(
+    clipboard: &mut Clipboard,
+    range: ParsedRange,
+    register: Option<&str>,
+    captured: Vec<String>,
+) {
     if let Some(register) = register {
         clipboard
             .named
@@ -121,7 +131,6 @@ fn write_register(
             .get_or_insert_with(Vec::new)
             .push(describe_cut(range, register));
     }
-    Ok(())
 }
 
 /// Lower cut/paste operations into inserts and deletes against the original
@@ -135,8 +144,7 @@ pub(crate) fn resolve_clipboard_edits(
     if !has_clipboard_edit(edits) {
         return Ok(edits.to_vec());
     }
-    let mut resolved = Vec::new();
-    let mut synth_index = 0;
+    let mut resolved = Vec::with_capacity(edits.len());
     for edit in edits {
         match edit {
             Edit::Cut {
@@ -159,19 +167,8 @@ pub(crate) fn resolve_clipboard_edits(
             } => {
                 let lines =
                     read_register(register.as_deref(), *at, clipboard, *line_num, on_warning)?;
-                match at {
-                    PasteTarget::Gap { cursor } => {
-                        for text in lines {
-                            resolved.push(Edit::Insert {
-                                cursor: *cursor,
-                                text,
-                                line_num: *line_num,
-                                index: synth_index,
-                                replacement: false,
-                            });
-                            synth_index += 1;
-                        }
-                    }
+                let (cursor, span) = match at {
+                    PasteTarget::Gap { cursor } => (*cursor, None),
                     PasteTarget::Span { range } => {
                         if range.start.line == 0 || range.end.line as usize > file_lines.len() {
                             let register = register
@@ -185,28 +182,22 @@ pub(crate) fn resolve_clipboard_edits(
                                 file_lines.len()
                             )));
                         }
-                        let cursor = Cursor::BeforeAnchor(Anchor {
-                            line: range.start.line,
-                        });
-                        for text in lines {
-                            resolved.push(Edit::Insert {
-                                cursor,
-                                text,
-                                line_num: *line_num,
-                                index: synth_index,
-                                replacement: true,
-                            });
-                            synth_index += 1;
-                        }
-                        for line in range.start.line..=range.end.line {
-                            resolved.push(Edit::Delete {
-                                anchor: Anchor { line },
-                                line_num: *line_num,
-                                index: synth_index,
-                            });
-                            synth_index += 1;
-                        }
+                        (Cursor::BeforeAnchor(range.start), Some(range))
                     }
+                };
+                resolved.extend(lines.into_iter().map(|text| Edit::Insert {
+                    cursor,
+                    text,
+                    line_num: *line_num,
+                    replacement: span.is_some(),
+                }));
+                if let Some(range) = span {
+                    resolved.extend(
+                        (range.start.line..=range.end.line).map(|line| Edit::Delete {
+                            anchor: Anchor { line },
+                            line_num: *line_num,
+                        }),
+                    );
                 }
             }
             Edit::Insert { .. } | Edit::Delete { .. } | Edit::Block { .. } => {
@@ -229,16 +220,7 @@ pub(crate) fn validate_clipboard_sequence(
             Edit::Cut {
                 range, register, ..
             } => {
-                if let Some(register) = register {
-                    fork.named
-                        .get_or_insert_with(Default::default)
-                        .insert(register.clone(), Vec::new());
-                } else {
-                    fork.lines = Some(Vec::new());
-                    fork.pending_anon_cuts
-                        .get_or_insert_with(Vec::new)
-                        .push(describe_cut(*range, None));
-                }
+                capture(&mut fork, *range, register.as_deref(), Vec::new());
             }
             Edit::Paste {
                 at,

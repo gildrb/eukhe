@@ -12,7 +12,7 @@ use super::{
         END_PATCH_MARKER, HL_FILE_HASH_LENGTH, HL_HEADER_RULE,
     },
     parser::parse_patch,
-    tokenizer::{classify_line, header_path_has_orphan_bracket, Token},
+    tokenizer::{header_path_has_orphan_bracket, parse_header},
     types::{Edit, FileOp},
 };
 use crate::error::EditError;
@@ -28,7 +28,7 @@ static APPLY_PATCH_PATH_NOISE_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RECOVERY_TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"#([0-9A-Fa-f]{4})\s*$").expect("valid regex"));
-static UNIFIED_HUNK_RE: LazyLock<Regex> =
+pub(super) static UNIFIED_HUNK_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^@@\s+[-+]?\d+,\d+\s+[-+]?\d+,\d+\s+@@").expect("valid regex"));
 
 /// Parsed edits, optional file operation, and parser warnings for one section.
@@ -61,14 +61,6 @@ impl PatchSection {
             *dest = normalize_hashline_path(dest, None);
         }
         Ok(parsed)
-    }
-
-    /// The same section bound to another path.
-    pub(crate) fn with_path(&self, path: &str) -> Self {
-        Self {
-            path: path.to_owned(),
-            ..self.clone()
-        }
     }
 }
 
@@ -158,11 +150,8 @@ fn parse_header_line(line: &str, cwd: &Path) -> Result<Option<PatchSection>, Edi
     if !trimmed.starts_with('[') {
         return Ok(None);
     }
-    if let Token::Header {
-        path, file_hash, ..
-    } = classify_line(trimmed, 0)
-    {
-        let path = normalize_hashline_path(&path, Some(cwd));
+    if let Some((path, file_hash)) = parse_header(trimmed) {
+        let path = normalize_hashline_path(path, Some(cwd));
         if path.is_empty() {
             return Err(EditError::parse(
                 "Input header \"[]\" is empty; provide a file path.",
@@ -242,19 +231,16 @@ fn unbracket_envelope_markers(line: &str) -> &str {
     }
 }
 
-fn strip_leading_blanks(input: &str) -> String {
-    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let mut lines: Vec<&str> = input.split('\n').collect();
-    let leading = lines
-        .iter()
-        .take_while(|line| {
-            let clean = unbracket_envelope_markers(line.trim_end_matches('\r'));
-            clean.trim().is_empty()
-                || matches!(classify_line(clean, 0), Token::EnvelopeBegin { .. })
+fn section_lines(input: &str) -> impl Iterator<Item = &str> {
+    input
+        .strip_prefix('\u{feff}')
+        .unwrap_or(input)
+        .split('\n')
+        .skip_while(|line| {
+            let clean = unbracket_envelope_markers(line.trim_end_matches('\r')).trim_end();
+            clean.is_empty() || clean == BEGIN_PATCH_MARKER
         })
-        .count();
-    lines.drain(..leading);
-    lines.join("\n")
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
 }
 
 fn split_raw_sections(input: &str, cwd: &Path) -> Result<Vec<PatchSection>, EditError> {
@@ -265,13 +251,9 @@ fn split_raw_sections(input: &str, cwd: &Path) -> Result<Vec<PatchSection>, Edit
             break;
         }
     }
-    let stripped = strip_leading_blanks(input);
-    let lines: Vec<&str> = stripped
-        .split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .collect();
-    let first = lines.first().copied().unwrap_or("");
-    if parse_header_line(first, cwd)?.is_none() {
+    let mut lines = section_lines(input);
+    let first = lines.next().unwrap_or("");
+    let Some(mut current) = parse_header_line(first, cwd)? else {
         if UNIFIED_HUNK_RE.is_match(first.trim_end()) {
             return Err(EditError::parse(format!(
                 "unified-diff hunk header (`@@ -N,M +N,M @@`) is not valid in hashline. A file \
@@ -284,43 +266,32 @@ fn split_raw_sections(input: &str, cwd: &Path) -> Result<Vec<PatchSection>, Edit
              got: {}.",
             json_quote(&preview)
         )));
-    }
+    };
     let mut sections = Vec::new();
-    let mut current: Option<PatchSection> = None;
     let mut body = Vec::new();
     for line in lines {
         let clean = unbracket_envelope_markers(line.trim_end());
-        match classify_line(clean, 0) {
-            Token::EnvelopeEnd { .. } | Token::Abort { .. } => break,
-            Token::EnvelopeBegin { .. } => continue,
-            Token::Blank { .. }
-            | Token::Header { .. }
-            | Token::OpBlock { .. }
-            | Token::PayloadLiteral { .. }
-            | Token::Raw { .. } => {}
+        match clean {
+            END_PATCH_MARKER | ABORT_MARKER => break,
+            BEGIN_PATCH_MARKER => continue,
+            _ => {}
         }
-        if clean.starts_with('[') {
-            if let Some(header) = parse_header_line(clean, cwd)? {
-                flush_section(&mut sections, &mut current, &mut body);
-                current = Some(header);
-                continue;
-            }
+        if let Some(header) = parse_header_line(clean, cwd)? {
+            flush_section(&mut sections, current, &mut body);
+            current = header;
+            continue;
         }
         body.push(line);
     }
-    flush_section(&mut sections, &mut current, &mut body);
+    flush_section(&mut sections, current, &mut body);
     Ok(sections)
 }
 
 fn flush_section(
     sections: &mut Vec<PatchSection>,
-    current: &mut Option<PatchSection>,
+    mut section: PatchSection,
     body: &mut Vec<&str>,
 ) {
-    let Some(mut section) = current.take() else {
-        body.clear();
-        return;
-    };
     if body.iter().any(|line| !line.trim().is_empty()) {
         section.diff = body.join("\n");
         sections.push(section);

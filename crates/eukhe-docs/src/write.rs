@@ -36,7 +36,7 @@ use crate::error::EditError;
 use crate::gate::{Access, AccessGate, AccessRefusal};
 use crate::hashline::{Basis, EditWriter, Published, WriteOp, WriteRequest as EditWriteRequest};
 use crate::store::EditStore;
-use crate::text::{self, encoding_name, LineEnding, Projection, BOM};
+use crate::text::{self, encoding_name, LineEnding, Projection};
 
 /// An exclusive lock on one canonical path; released on drop.
 #[derive(Debug)]
@@ -87,6 +87,7 @@ fn sweep_temps(directory: &Path, digest: &str, prefix: &str) {
         return;
     };
     let mut probed = Vec::new();
+    let mut facts = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
         if !name.as_encoded_bytes().starts_with(prefix.as_bytes()) {
@@ -98,14 +99,11 @@ fn sweep_temps(directory: &Path, digest: &str, prefix: &str) {
         };
         // A lock taken here is kept until the removal (the handle lives).
         let held = file.try_lock().is_err();
-        probed.push((name.to_string_lossy().into_owned(), held, path, file));
+        facts.push((name.to_string_lossy().into_owned(), held));
+        probed.push((path, file));
     }
-    let facts: Vec<(String, bool)> = probed
-        .iter()
-        .map(|(name, held, _, _)| (name.clone(), *held))
-        .collect();
     for at in crate::commit::gone(digest, &facts) {
-        let _left_for_a_later_sweep = std::fs::remove_file(&probed[at].2);
+        let _left_for_a_later_sweep = std::fs::remove_file(&probed[at].0);
     }
 }
 
@@ -214,15 +212,9 @@ pub(crate) enum PublishError {
 }
 
 /// What became of a temporary file once its publish looked at the target.
-enum Staged<T> {
+enum Staged {
     /// It is at the target.
     Placed,
-    /// It was removed; the target is as it was.
-    Dropped(T),
-}
-
-/// Why a replace dropped its temporary file.
-enum Retry {
     /// The target holds these bytes, not the base: rebase onto them.
     Rebase(Vec<u8>),
     /// Leave the target as it is.
@@ -259,12 +251,10 @@ pub(crate) fn publish(
     };
     let rebased = match mode {
         Publish::Create => {
-            match temps.stage(bytes, |temp| {
-                place_new(temp, target).map(|()| Staged::<std::convert::Infallible>::Placed)
-            })? {
-                Staged::Placed => None,
-                Staged::Dropped(never) => match never {},
-            }
+            temps.stage(bytes, |temp| {
+                place_new(temp, target).map(|()| Staged::Placed)
+            })?;
+            None
         }
         Publish::Replace { base } => {
             // The bytes the staged text was rebased onto, and that text.
@@ -286,17 +276,17 @@ pub(crate) fn publish(
                     };
                     match (doc_publish::step(rebases, seen), head) {
                         (Step::Place, _) => std::fs::rename(temp, target).map(|()| Staged::Placed),
-                        (Step::Rebase, Some(head)) => Ok(Staged::Dropped(Retry::Rebase(head))),
+                        (Step::Rebase, Some(head)) => Ok(Staged::Rebase(head)),
                         (Step::Rebase, None) => {
                             crate::commit::inconsistent("a rebase onto other bytes")
                         }
-                        (Step::Refuse, _) => Ok(Staged::Dropped(Retry::Refuse)),
+                        (Step::Refuse, _) => Ok(Staged::Refuse),
                     }
                 })?;
                 let head = match staged_at {
                     Staged::Placed => break restaged.map(|(_, text)| text),
-                    Staged::Dropped(Retry::Rebase(head)) => head,
-                    Staged::Dropped(Retry::Refuse) => return Err(PublishError::Changed),
+                    Staged::Rebase(head) => head,
+                    Staged::Refuse => return Err(PublishError::Changed),
                 };
                 // Only text rebases: bytes that are not UTF-8 refuse the file.
                 let text = match (
@@ -342,11 +332,11 @@ impl Temps<'_> {
     /// Write and sync `bytes` to a new temporary file, then let `then`
     /// place it while its lock is held; a temporary file not placed is
     /// removed.
-    fn stage<T>(
+    fn stage(
         &self,
         bytes: &[u8],
-        then: impl FnOnce(&Path) -> std::io::Result<Staged<T>>,
-    ) -> std::io::Result<Staged<T>> {
+        then: impl FnOnce(&Path) -> std::io::Result<Staged>,
+    ) -> std::io::Result<Staged> {
         let temp = self.directory.join(format!(
             "{}{}-{}",
             self.prefix,
@@ -357,13 +347,9 @@ impl Temps<'_> {
             self.faults.inject(self.target, Stage::BeforeRename)?;
             then(&temp)
         });
-        match &staged {
-            Ok(Staged::Placed) => {}
-            // The temporary file may not exist; the write error is the one
-            // to report.
-            Ok(Staged::Dropped(_)) | Err(_) => {
-                let _cleanup = std::fs::remove_file(&temp);
-            }
+        // The temporary file may not exist; the write error is the one to report.
+        if !matches!(staged, Ok(Staged::Placed)) {
+            let _cleanup = std::fs::remove_file(&temp);
         }
         staged
     }
@@ -382,13 +368,21 @@ fn place_new(temp: &Path, target: &Path) -> std::io::Result<()> {
             Ok(())
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
-        Err(_) => match std::fs::symlink_metadata(target) {
-            Ok(_) => Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::rename(temp, target)
+        Err(_) => {
+            if destination_exists(target)? {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
             }
-            Err(error) => Err(error),
-        },
+            std::fs::rename(temp, target)
+        }
+    }
+}
+
+/// A dangling symlink also occupies the destination.
+fn destination_exists(target: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(target) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -500,13 +494,6 @@ fn permissions_if_unchanged(
     Ok(Some(std::fs::metadata(canonical)?.permissions()))
 }
 
-fn ending_name(ending: LineEnding) -> &'static str {
-    match ending {
-        LineEnding::Lf => "LF",
-        LineEnding::CrLf => "CRLF",
-    }
-}
-
 /// Create or overwrite `absolute` with `content` under its path lock, when
 /// its current bytes are `base`, after `gate` let the write of its real
 /// path and `witness` recorded the change.
@@ -589,7 +576,7 @@ pub(crate) fn write_file(
     let (persisted, permissions, disposition, mode) = if let Some((bytes, permissions)) = &existing
     {
         let previous = String::from_utf8_lossy(bytes);
-        if std::str::from_utf8(bytes).is_err() {
+        if matches!(previous, std::borrow::Cow::Owned(_)) {
             warnings.push(format!(
                 "{display} was {}; it is now UTF-8.",
                 encoding_name(bytes)
@@ -598,27 +585,15 @@ pub(crate) fn write_file(
         let asked = Projection::of(content);
         let kept = text::kept(&Projection::of(&previous), &asked);
         if kept.warn {
-            // A warning means the content's first ending is the other one.
-            let had = match kept.sep {
-                LineEnding::Lf => LineEnding::CrLf,
-                LineEnding::CrLf => LineEnding::Lf,
+            let (kept_name, asked_name) = match kept.sep {
+                LineEnding::Lf => ("LF", "CRLF"),
+                LineEnding::CrLf => ("CRLF", "LF"),
             };
             warnings.push(format!(
-                "{display} keeps its {} line endings; the content had {}.",
-                ending_name(kept.sep),
-                ending_name(had)
+                "{display} keeps its {kept_name} line endings; the content had {asked_name}."
             ));
         }
-        let mut persisted = String::with_capacity(content.len() + 3);
-        if kept.bom {
-            persisted.push_str(BOM);
-        }
-        for (at, line) in asked.lines.iter().enumerate() {
-            if at > 0 {
-                persisted.push_str(kept.sep.as_str());
-            }
-            persisted.push_str(line.text);
-        }
+        let persisted = asked.join(kept.bom, kept.sep);
         (
             persisted,
             Some(permissions.clone()),
@@ -652,11 +627,9 @@ pub(crate) fn write_file(
         &NoFaults,
     )
     .map_err(|error| match error {
-        PublishError::Io(error) => match error.kind() {
-            // Another program created the file after the check.
-            std::io::ErrorKind::AlreadyExists => unseen(),
-            _ => io(error),
-        },
+        // Another program created the file after the check.
+        PublishError::Io(error) if error.kind() == std::io::ErrorKind::AlreadyExists => unseen(),
+        PublishError::Io(error) => io(error),
         PublishError::Changed => changed(),
     })?;
     let landed = crate::commit::outcome(crate::commit::Pub::Updated(crate::commit::Placed::Yes {
@@ -665,9 +638,7 @@ pub(crate) fn write_file(
     if let (crate::commit::Outcome::Lands(crate::commit::Warn::Sync), Some(error)) =
         (landed, &placed.unsynced)
     {
-        warnings.push(format!(
-            "{display} was written, but its directory sync failed: {error}"
-        ));
+        warnings.push(sync_warning(display, error));
     }
     let (sent, persisted) = if let Some(text) = placed.rebased {
         warnings.push(rebased_warning(display));
@@ -676,9 +647,9 @@ pub(crate) fn write_file(
         store.saw_bytes(&canonical, persisted.as_bytes());
         (None, persisted)
     };
-    let projection = Projection::of(&persisted);
-    let text = projection.lf_text();
     let tag = (persisted.len() as u64 <= crate::store::MAX_SNAPSHOT_FILE_BYTES).then(|| {
+        let projection = Projection::of(&persisted);
+        let text = projection.lf_text();
         // Every line the write sent is seen; a line another program wrote
         // meanwhile (a rebased write) is not, and the write tool may not
         // replace those bytes.
@@ -688,7 +659,7 @@ pub(crate) fn write_file(
                 (1..=u32::try_from(line_count).unwrap_or(u32::MAX)).collect()
             }
             Some(sent) => crate::hashline::carry_seen(
-                &Projection::of(sent).lf_text(),
+                &text::lf_text(sent),
                 &text,
                 |_| true,
                 crate::hashline::Added::Unseen,
@@ -731,17 +702,45 @@ pub(crate) struct LockedWriter<'a> {
     pub(crate) faults: &'a dyn Faults,
 }
 
-/// The real paths of one request that the gate let: its source and, for a
-/// move, its destination.
-struct Allowed {
-    source: PathBuf,
-    target: Option<PathBuf>,
+/// A path and its checked real path. Only a move has a second one.
+struct AllowedPath<'a> {
+    absolute: &'a Path,
+    display: &'a str,
+    real: PathBuf,
+}
+
+struct Allowed<'a> {
+    source: AllowedPath<'a>,
+    before: &'a [u8],
+    action: Action<'a>,
+}
+
+enum Action<'a> {
+    Update(&'a str),
+    Delete,
+    Move {
+        destination: AllowedPath<'a>,
+        content: &'a str,
+    },
+}
+
+impl Allowed<'_> {
+    fn destination(&self) -> Option<&AllowedPath<'_>> {
+        match &self.action {
+            Action::Move { destination, .. } => Some(destination),
+            Action::Update(_) | Action::Delete => None,
+        }
+    }
 }
 
 impl LockedWriter<'_> {
     /// Let the gate check the write of `absolute` (shown as `display`);
     /// its real path.
-    fn allow(&self, absolute: &Path, display: &str) -> Result<PathBuf, EditError> {
+    fn allow<'a>(
+        &self,
+        absolute: &'a Path,
+        display: &'a str,
+    ) -> Result<AllowedPath<'a>, EditError> {
         let real = resolve(absolute);
         self.gate
             .check(Access::Write, &real, display)
@@ -749,16 +748,22 @@ impl LockedWriter<'_> {
                 display: display.to_owned(),
                 reason: WriteRefusal::Gate(refusal),
             })?;
-        Ok(real.into_path())
+        Ok(AllowedPath {
+            absolute,
+            display,
+            real: real.into_path(),
+        })
     }
 
-    /// Lock every path of `pairs` (each the written path, its real path at
-    /// the gate, and its display), then fail if a real path changed
-    /// meanwhile.
-    fn lock_all(&self, pairs: &[(&Path, &Path, &str)]) -> Result<Vec<PathLock>, EditError> {
-        let mut keys: Vec<(&Path, &str)> = pairs
-            .iter()
-            .map(|(_, real, display)| (*real, *display))
+    /// Lock every path, then fail if a real path changed meanwhile.
+    fn lock_all(&self, allowed: &[Allowed<'_>]) -> Result<Vec<PathLock>, EditError> {
+        let paths = || {
+            allowed
+                .iter()
+                .flat_map(|plan| std::iter::once(&plan.source).chain(plan.destination()))
+        };
+        let mut keys: Vec<(&Path, &str)> = paths()
+            .map(|path| (path.real.as_path(), path.display))
             .collect();
         // One global order keeps two writers of the same files from deadlocking.
         keys.sort_unstable_by_key(|(real, _)| *real);
@@ -769,179 +774,139 @@ impl LockedWriter<'_> {
                 lock(self.lock_dir, key).map_err(|source| io_error(display, key, source))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        match pairs
-            .iter()
-            .find(|(absolute, real, _)| real_path(absolute) != *real)
-        {
-            Some((_, _, display)) => Err(EditError::Refused {
-                display: (*display).to_owned(),
+        match paths().find(|path| real_path(path.absolute) != path.real) {
+            Some(path) => Err(EditError::Refused {
+                display: path.display.to_owned(),
                 reason: WriteRefusal::Moved,
             }),
             None => Ok(locks),
         }
     }
 
-    /// Phase 2 of one request: publish it; its real paths are `allowed`,
-    /// locked and checked, and `permissions` are the source file's. What
-    /// the publish did is the core's choice ([`crate::commit::outcome`]).
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one publish in order: place, remove the source, the core's outcome"
-    )]
-    fn publish(
+    /// Place a move's destination, without touching the source on failure.
+    fn place_move(
         &self,
-        request: &EditWriteRequest<'_>,
-        allowed: &Allowed,
+        display: &str,
+        destination: &AllowedPath<'_>,
+        content: &str,
         permissions: Permissions,
-    ) -> Published {
+    ) -> Result<Placed, EditError> {
+        let target = &destination.real;
+        let name = destination.display;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| io_error(name, parent, error))?;
+        }
+        publish(
+            target,
+            content.as_bytes(),
+            Some(permissions),
+            Publish::Create,
+            self.witness,
+            self.faults,
+        )
+        .map_err(|error| match error {
+            PublishError::Io(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                io_error(name, target, error)
+            }
+            // A create never rebases: it never replaces a file.
+            PublishError::Io(_) | PublishError::Changed => destination_taken(display, name),
+        })
+    }
+
+    /// Publish one checked request. The core chooses whether it landed and
+    /// which warning to report, including when removal failed after a move.
+    fn publish(&self, plan: &Allowed<'_>, permissions: Permissions) -> Published {
         use crate::commit::{outcome, Outcome, Placed as Spot, Pub, Warn};
-        let source = &allowed.source;
-        let display = request.display;
-        let spot = |placed: &Option<Placed>| match placed {
-            Some(placed) => Spot::Yes {
+        let source = &plan.source.real;
+        let display = plan.source.display;
+        let spot = |result: &Result<Placed, EditError>| match result {
+            Ok(placed) => Spot::Yes {
                 synced: placed.unsynced.is_none(),
             },
-            None => Spot::No,
+            Err(_) => Spot::No,
         };
-        let mut failure = None;
         let mut remove_warning = None;
-        let (facts, written, placed) = match request.op {
-            WriteOp::Update {
-                before_raw,
-                content,
-            } => {
-                let placed = match publish(
+        let (facts, written, result) = match &plan.action {
+            Action::Update(content) => {
+                let result = publish(
                     source,
                     content.as_bytes(),
                     Some(permissions),
-                    Publish::Replace {
-                        base: before_raw.as_bytes(),
-                    },
+                    Publish::Replace { base: plan.before },
                     self.witness,
                     self.faults,
-                ) {
-                    Ok(placed) => Some(placed),
-                    Err(PublishError::Io(error)) => {
-                        failure = Some(io_error(display, source, error));
-                        None
-                    }
-                    Err(PublishError::Changed) => {
-                        failure = Some(EditError::apply(format!(
-                            "Edit not applied to {display}: another program changed it while \
-                             the edit was being written, and the edit could not be rebased \
-                             onto its new bytes. {display} keeps them; re-read it and retry."
-                        )));
-                        None
-                    }
-                };
-                (Pub::Updated(spot(&placed)), content, placed)
+                )
+                .map_err(|error| match error {
+                    PublishError::Io(error) => io_error(display, source, error),
+                    PublishError::Changed => EditError::apply(format!(
+                        "Edit not applied to {display}: another program changed it while \
+                         the edit was being written, and the edit could not be rebased \
+                         onto its new bytes. {display} keeps them; re-read it and retry."
+                    )),
+                });
+                (Pub::Updated(spot(&result)), *content, result.map(Some))
             }
-            WriteOp::Delete { .. } => {
-                let removed = match std::fs::remove_file(source) {
-                    Ok(()) => true,
-                    Err(error) => {
-                        failure = Some(io_error(display, source, error));
-                        false
-                    }
-                };
-                (Pub::Deleted { removed }, "", None)
-            }
-            WriteOp::Move {
-                destination,
-                destination_display,
-                content,
-                ..
-            } => {
-                let target = allowed
-                    .target
-                    .clone()
-                    .unwrap_or_else(|| real_path(destination));
-                let parent = target
-                    .parent()
-                    .map(|parent| (parent, std::fs::create_dir_all(parent)));
-                let placed = match parent {
-                    Some((parent, Err(error))) => {
-                        failure = Some(io_error(destination_display, parent, error));
-                        None
-                    }
-                    Some((_, Ok(()))) | None => match publish(
-                        &target,
-                        content.as_bytes(),
-                        Some(permissions),
-                        Publish::Create,
-                        self.witness,
-                        self.faults,
-                    ) {
-                        Ok(placed) => Some(placed),
-                        Err(PublishError::Io(error))
-                            if error.kind() == std::io::ErrorKind::AlreadyExists =>
-                        {
-                            failure = Some(destination_taken(display, destination_display));
-                            None
-                        }
-                        Err(PublishError::Io(error)) => {
-                            failure = Some(io_error(destination_display, &target, error));
-                            None
-                        }
-                        // A create never rebases: it never replaces a file.
-                        Err(PublishError::Changed) => {
-                            failure = Some(destination_taken(display, destination_display));
-                            None
-                        }
+            Action::Delete => {
+                let result =
+                    std::fs::remove_file(source).map_err(|error| io_error(display, source, error));
+                (
+                    Pub::Deleted {
+                        removed: result.is_ok(),
                     },
-                };
-                let removed = match &placed {
-                    Some(_) => match self
+                    "",
+                    result.map(|()| None),
+                )
+            }
+            Action::Move {
+                destination,
+                content,
+            } => {
+                let result = self.place_move(display, destination, content, permissions);
+                if result.is_ok() {
+                    let destination_display = destination.display;
+                    remove_warning = self
                         .faults
                         .inject(source, Stage::RemoveSource)
                         .and_then(|()| std::fs::remove_file(source))
-                    {
-                        Ok(()) => true,
-                        Err(error) => {
-                            remove_warning = Some(format!(
-                                "{display} was copied to {destination_display}, but it could not be \
-                                 removed: {error}. Remove it with a REM edit."
-                            ));
-                            false
-                        }
-                    },
-                    None => true,
-                };
-                (
-                    Pub::Moved {
-                        placed: spot(&placed),
-                        removed,
-                    },
-                    content,
-                    placed,
-                )
-            }
-        };
-        let (rebased, unsynced) = match placed {
-            Some(Placed { rebased, unsynced }) => (rebased, unsynced),
-            None => (None, None),
-        };
-        let sync_warning = unsynced
-            .map(|error| format!("{display} was written, but its directory sync failed: {error}"));
-        match (outcome(facts), failure) {
-            (Outcome::Lands(warn), _) => {
-                let (written, basis, mut warnings) = match rebased {
-                    Some(text) => (text, Basis::Rebased, vec![rebased_warning(display)]),
-                    None => (written.to_owned(), Basis::Staged, Vec::new()),
-                };
-                warnings.extend(match warn {
-                    Warn::None => None,
-                    Warn::Sync => sync_warning,
-                    Warn::Remove => remove_warning,
-                });
-                Published::Landed {
-                    written,
-                    basis,
-                    warnings,
+                        .err()
+                        .map(|error| {
+                            format!(
+                            "{display} was copied to {destination_display}, but it could not be \
+                             removed: {error}. Remove it with a REM edit."
+                        )
+                        });
                 }
+                let facts = Pub::Moved {
+                    placed: spot(&result),
+                    removed: remove_warning.is_none(),
+                };
+                (facts, *content, result.map(Some))
             }
-            (Outcome::Fails, Some(error)) => Published::Failed(error),
-            (Outcome::Fails, None) => crate::commit::inconsistent("a landed publish"),
+        };
+        let Outcome::Lands(warn) = outcome(facts) else {
+            return Published::Failed(
+                result
+                    .err()
+                    .unwrap_or_else(|| crate::commit::inconsistent("a landed publish")),
+            );
+        };
+        let (rebased, unsynced) = match result {
+            Ok(Some(Placed { rebased, unsynced })) => (rebased, unsynced),
+            Ok(None) | Err(_) => (None, None),
+        };
+        let (written, basis, mut warnings) = match rebased {
+            Some(text) => (text, Basis::Rebased, vec![rebased_warning(display)]),
+            None => (written.to_owned(), Basis::Staged, Vec::new()),
+        };
+        warnings.extend(match warn {
+            Warn::None => None,
+            Warn::Sync => unsynced.map(|error| sync_warning(display, &error)),
+            Warn::Remove => remove_warning,
+        });
+        Published::Landed {
+            written,
+            basis,
+            warnings,
         }
     }
 }
@@ -971,6 +936,10 @@ fn changed_on_disk(display: &str) -> EditError {
     ))
 }
 
+fn sync_warning(display: &str, error: &std::io::Error) -> String {
+    format!("{display} was written, but its directory sync failed: {error}")
+}
+
 /// The warning of a change rebased, while it was written, onto the bytes
 /// another program wrote to `display`.
 fn rebased_warning(display: &str) -> String {
@@ -984,54 +953,36 @@ fn rebased_warning(display: &str) -> String {
 impl LockedWriter<'_> {
     /// Tell the witness every change of the call before any lands: a move
     /// creates its destination and removes its source.
-    fn witness_all(
-        &self,
-        requests: &[EditWriteRequest<'_>],
-        allowed: &[Allowed],
-    ) -> Result<(), EditError> {
-        let destinations: Vec<Option<PathBuf>> = requests
-            .iter()
-            .zip(allowed)
-            .map(|(request, paths)| match request.op {
-                WriteOp::Move { destination, .. } => Some(
-                    paths
-                        .target
-                        .clone()
-                        .unwrap_or_else(|| real_path(destination)),
-                ),
-                WriteOp::Update { .. } | WriteOp::Delete { .. } => None,
-            })
-            .collect();
-        let mut changes = Vec::with_capacity(requests.len() + destinations.len());
-        for ((request, paths), destination) in requests.iter().zip(allowed).zip(&destinations) {
-            let (before_raw, next) = match request.op {
-                WriteOp::Update {
-                    before_raw,
-                    content,
-                } => (before_raw, Some(content.as_bytes())),
-                WriteOp::Delete { before_raw } | WriteOp::Move { before_raw, .. } => {
-                    (before_raw, None)
-                }
+    fn witness_all(&self, allowed: &[Allowed<'_>]) -> Result<(), EditError> {
+        let Some(first) = allowed.first() else {
+            return Ok(());
+        };
+        let mut changes = Vec::with_capacity(allowed.len());
+        for plan in allowed {
+            let next = match plan.action {
+                Action::Update(content) => Some(content.as_bytes()),
+                Action::Delete | Action::Move { .. } => None,
             };
             changes.push(Change {
-                real: &paths.source,
-                base: Some(before_raw.as_bytes()),
+                real: &plan.source.real,
+                base: Some(plan.before),
                 next,
             });
-            if let (WriteOp::Move { content, .. }, Some(destination)) = (request.op, destination) {
+            if let Action::Move {
+                destination,
+                content,
+            } = &plan.action
+            {
                 changes.push(Change {
-                    real: destination,
+                    real: &destination.real,
                     base: None,
                     next: Some(content.as_bytes()),
                 });
             }
         }
-        if let (Some(first), Some(paths)) = (requests.first(), allowed.first()) {
-            self.witness
-                .changing(&changes)
-                .map_err(|error| io_error(first.display, &paths.source, error))?;
-        }
-        Ok(())
+        self.witness
+            .changing(&changes)
+            .map_err(|error| io_error(first.source.display, &first.source.real, error))
     }
 }
 
@@ -1040,60 +991,44 @@ impl EditWriter for LockedWriter<'_> {
         let mut allowed = Vec::with_capacity(requests.len());
         for request in requests {
             let source = self.allow(request.absolute, request.display)?;
-            let target = match request.op {
-                WriteOp::Move {
-                    destination,
-                    destination_display,
-                    ..
-                } => Some(self.allow(destination, destination_display)?),
-                WriteOp::Update { .. } | WriteOp::Delete { .. } => None,
-            };
-            allowed.push(Allowed { source, target });
-        }
-        let mut pairs: Vec<(&Path, &Path, &str)> = Vec::with_capacity(requests.len());
-        for (request, paths) in requests.iter().zip(&allowed) {
-            pairs.push((request.absolute, &paths.source, request.display));
-            match (request.op, &paths.target) {
-                (
-                    WriteOp::Move {
-                        destination,
-                        destination_display,
-                        ..
-                    },
-                    Some(target),
-                ) => pairs.push((destination, target, destination_display)),
-                (WriteOp::Move { .. } | WriteOp::Update { .. } | WriteOp::Delete { .. }, _) => {}
-            }
-        }
-        let _locks = self.lock_all(&pairs)?;
-        let mut checked = Vec::with_capacity(requests.len());
-        let mut mets = Vec::with_capacity(requests.len());
-        for (request, paths) in requests.iter().zip(&allowed) {
-            let source = &paths.source;
-            let (before_raw, taken) = match request.op {
-                WriteOp::Update { before_raw, .. } | WriteOp::Delete { before_raw } => {
-                    (before_raw, false)
-                }
+            let (before, action) = match request.op {
+                WriteOp::Update {
+                    before_raw,
+                    content,
+                } => (before_raw, Action::Update(content)),
+                WriteOp::Delete { before_raw } => (before_raw, Action::Delete),
                 WriteOp::Move {
                     before_raw,
                     destination,
                     destination_display,
-                    ..
-                } => {
-                    let target = paths
-                        .target
-                        .clone()
-                        .unwrap_or_else(|| real_path(destination));
-                    let taken = match std::fs::symlink_metadata(&target) {
-                        Ok(_) => true,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-                        Err(error) => return Err(io_error(destination_display, &target, error)),
-                    };
-                    (before_raw, taken)
-                }
+                    content,
+                } => (
+                    before_raw,
+                    Action::Move {
+                        destination: self.allow(destination, destination_display)?,
+                        content,
+                    },
+                ),
             };
-            let permissions = permissions_if_unchanged(source, before_raw.as_bytes())
-                .map_err(|error| io_error(request.display, source, error))?;
+            allowed.push(Allowed {
+                source,
+                before: before.as_bytes(),
+                action,
+            });
+        }
+        let _locks = self.lock_all(&allowed)?;
+        let mut checked = Vec::with_capacity(requests.len());
+        let mut mets = Vec::with_capacity(requests.len());
+        for plan in &allowed {
+            let taken = if let Some(destination) = plan.destination() {
+                destination_exists(&destination.real)
+                    .map_err(|error| io_error(destination.display, &destination.real, error))?
+            } else {
+                false
+            };
+            let source = &plan.source;
+            let permissions = permissions_if_unchanged(&source.real, plan.before)
+                .map_err(|error| io_error(source.display, &source.real, error))?;
             mets.push(crate::commit::Met {
                 changed: permissions.is_none(),
                 taken,
@@ -1101,31 +1036,24 @@ impl EditWriter for LockedWriter<'_> {
             checked.push(permissions);
         }
         if let Some((at, why)) = crate::commit::check(&mets) {
-            let request = &requests[at];
-            return Err(match (why, request.op) {
-                (
-                    crate::commit::Why::Taken,
-                    WriteOp::Move {
-                        destination_display,
-                        ..
-                    },
-                ) => destination_taken(request.display, destination_display),
-                (crate::commit::Why::Changed, _)
-                | (crate::commit::Why::Taken, WriteOp::Update { .. } | WriteOp::Delete { .. }) => {
-                    changed_on_disk(request.display)
+            let plan = &allowed[at];
+            let display = plan.source.display;
+            return Err(match (why, plan.destination()) {
+                (crate::commit::Why::Taken, Some(destination)) => {
+                    destination_taken(display, destination.display)
+                }
+                (crate::commit::Why::Changed, _) | (crate::commit::Why::Taken, None) => {
+                    changed_on_disk(display)
                 }
             });
         }
-        self.witness_all(requests, &allowed)?;
+        self.witness_all(&allowed)?;
         let mut published = Vec::with_capacity(requests.len());
-        for ((request, paths), permissions) in requests.iter().zip(&allowed).zip(checked) {
+        for (plan, permissions) in allowed.iter().zip(checked) {
             let permissions =
                 permissions.unwrap_or_else(|| crate::commit::inconsistent("a checked file"));
-            let result = self.publish(request, paths, permissions);
-            let failed = match &result {
-                Published::Landed { .. } => false,
-                Published::Failed(_) => true,
-            };
+            let result = self.publish(plan, permissions);
+            let failed = matches!(result, Published::Failed(_));
             published.push(result);
             if failed {
                 break;

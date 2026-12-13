@@ -4,7 +4,18 @@
 //! Ported from omp `crates/tools/src/diag.rs` and the `<diag>` projection in
 //! `crates/session/src/projection.rs`.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
+
+/// Append one `<diag>` line per notice.
+pub(crate) fn with_notices(mut rendered: String, notices: &[Notice]) -> String {
+    for notice in notices {
+        if !rendered.is_empty() {
+            rendered.push('\n');
+        }
+        let _infallible = write!(rendered, "{notice}");
+    }
+    rendered
+}
 
 /// How much a notice matters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -109,6 +120,10 @@ pub struct Notice {
 }
 
 impl Notice {
+    pub(crate) fn missing_paths(paths: &[String]) -> Option<Self> {
+        (!paths.is_empty()).then(|| Self::warn(NoticeKind::MissingPaths, paths.join(", ")))
+    }
+
     pub(crate) fn info(kind: NoticeKind, text: String) -> Self {
         Self {
             severity: Severity::Info,
@@ -158,16 +173,15 @@ impl Tally {
 
     /// `{count} {what}: a, b, c` (with `, ...` when more were counted than
     /// named); `None` when the class is empty.
-    pub(crate) fn describe(&self, what: &str) -> Option<String> {
+    pub(crate) fn warning(&self, kind: NoticeKind, what: impl fmt::Display) -> Option<Notice> {
         if self.count == 0 {
             return None;
         }
         let named = u64::try_from(self.examples.len()).unwrap_or(u64::MAX);
         let more = if self.count > named { ", ..." } else { "" };
-        Some(format!(
-            "{} {what}: {}{more}",
-            self.count,
-            self.examples.join(", ")
+        Some(Notice::warn(
+            kind,
+            format!("{} {what}: {}{more}", self.count, self.examples.join(", ")),
         ))
     }
 }

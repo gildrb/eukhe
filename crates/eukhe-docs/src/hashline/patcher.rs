@@ -19,9 +19,9 @@ use super::{
         RevealedLine, UnseenLinesReveal, HEADTAIL_DRIFT_WARNING, RECOVERY_REBASE_WARNING,
     },
     mismatch::{mismatch_error, MismatchDetails},
-    recovery::try_recover,
+    recovery::{try_recover, AnchoredEdits},
     seen,
-    types::{ApplyResult, Cursor, Edit, FileOp, Landing, PasteTarget},
+    types::{ApplyResult, Edit, FileOp, Landing},
 };
 use crate::{
     diff_string::generate_diff_string,
@@ -51,8 +51,12 @@ impl Workspace<'_> {
     /// is unwrapped first.
     fn resolve(&self, authored: &str) -> Resolved {
         let display = unwrap_hashline_header_path(authored).to_owned();
-        let absolute = lexical_normalize(&crate::path::resolve(self.cwd, self.home, &display));
+        let absolute = self.absolute(&display);
         Resolved { absolute, display }
+    }
+
+    fn absolute(&self, display: &str) -> PathBuf {
+        lexical_normalize(&crate::path::resolve(self.cwd, self.home, display))
     }
 }
 
@@ -191,8 +195,6 @@ pub(crate) struct StagedFile {
     /// Numbered diff (`+N|`, `-N|`, ` N|` rows).
     pub(crate) diff: String,
     pub(crate) first_changed_line: Option<u32>,
-    /// [`Landing::Already`] when the section was found on disk already.
-    pub(crate) landing: Landing,
     pub(crate) warnings: Vec<String>,
     /// Clipboard to publish once this file's write lands.
     pub(crate) clipboard_after: Clipboard,
@@ -218,55 +220,6 @@ fn no_change_loop_diagnostic(path: &str, count: u32) -> String {
          tag, then author a different edit). This exact payload will keep being rejected until it \
          changes."
     )
-}
-
-fn has_anchor_scoped_edit(edits: &[Edit]) -> bool {
-    edits.iter().any(|edit| match edit {
-        Edit::Delete { .. }
-        | Edit::Block { .. }
-        | Edit::Cut { .. }
-        | Edit::Paste {
-            at: PasteTarget::Span { .. },
-            ..
-        } => true,
-        Edit::Paste {
-            at: PasteTarget::Gap { cursor },
-            ..
-        }
-        | Edit::Insert { cursor, .. } => {
-            matches!(cursor, Cursor::BeforeAnchor(_) | Cursor::AfterAnchor(_))
-        }
-    })
-}
-
-/// Concrete anchor lines in ascending order without duplicates.
-fn collect_anchor_lines(edits: &[Edit]) -> Vec<u32> {
-    let mut lines = Vec::new();
-    for edit in edits {
-        match edit {
-            Edit::Delete { anchor, .. } | Edit::Block { anchor, .. } => lines.push(anchor.line),
-            Edit::Cut { range, .. }
-            | Edit::Paste {
-                at: PasteTarget::Span { range },
-                ..
-            } => {
-                lines.extend(range.start.line..=range.end.line);
-            }
-            Edit::Paste {
-                at: PasteTarget::Gap { cursor },
-                ..
-            }
-            | Edit::Insert { cursor, .. } => match cursor {
-                Cursor::BeforeAnchor(anchor) | Cursor::AfterAnchor(anchor) => {
-                    lines.push(anchor.line);
-                }
-                Cursor::Bof | Cursor::Eof => {}
-            },
-        }
-    }
-    lines.sort_unstable();
-    lines.dedup();
-    lines
 }
 
 /// Reject a section whose tag does not name the live text. Records the
@@ -382,7 +335,7 @@ fn recover_stale(
     canonical: &Path,
     live: &str,
     tag: &str,
-    edits: &[Edit],
+    edits: &AnchoredEdits<'_>,
     clipboard: &mut Clipboard,
     seen_guard: Option<SeenGuard<'_>>,
 ) -> Result<Option<ApplyResult>, EditError> {
@@ -392,7 +345,15 @@ fn recover_stale(
         return Ok(Some(recovered));
     }
     let mut fork = clipboard.fork();
-    let Some(rebased) = rebase_stale(store, canonical, live, tag, edits, &mut fork, seen_guard)?
+    let Some(rebased) = rebase_stale(
+        store,
+        canonical,
+        live,
+        tag,
+        edits.edits,
+        &mut fork,
+        seen_guard,
+    )?
     else {
         return Ok(None);
     };
@@ -485,15 +446,22 @@ fn apply_with_recovery(
     enforce_seen_lines: bool,
 ) -> Result<ApplyResult, EditError> {
     reject_block_edits(edits)?;
-    let anchor_lines = collect_anchor_lines(edits);
-    let anchored = has_anchor_scoped_edit(edits);
+    let anchored_edits = AnchoredEdits::new(edits);
+    let anchored = !anchored_edits.lines.is_empty();
     let stored = store.by_hash(canonical, tag);
     let live_matches = file_hash(normalized).eq_ignore_ascii_case(tag)
         && (store.by_content(canonical, normalized).is_some() || (anchored && stored.is_none()));
     validate_clipboard_sequence(edits, clipboard)?;
     if live_matches {
         if enforce_seen_lines {
-            assert_seen_lines(display, &anchor_lines, tag, canonical, store, normalized)?;
+            assert_seen_lines(
+                display,
+                &anchored_edits.lines,
+                tag,
+                canonical,
+                store,
+                normalized,
+            )?;
         }
         return apply_edits(normalized, edits, clipboard);
     }
@@ -518,16 +486,22 @@ fn apply_with_recovery(
     }
     let seen_guard = enforce_seen_lines.then_some(SeenGuard {
         display,
-        anchor_lines: &anchor_lines,
+        anchor_lines: &anchored_edits.lines,
     });
     if let Some(recovered) = recover_stale(
-        store, canonical, normalized, tag, edits, clipboard, seen_guard,
+        store,
+        canonical,
+        normalized,
+        tag,
+        &anchored_edits,
+        clipboard,
+        seen_guard,
     )? {
         return Ok(recovered);
     }
     Err(mismatch(
         display,
-        anchor_lines,
+        anchored_edits.lines,
         canonical,
         normalized,
         tag,
@@ -538,16 +512,13 @@ fn apply_with_recovery(
 /// Rebind a section whose path does not exist to the one retained snapshot
 /// with the same file name and tag, when it lies under the workspace.
 fn recover_target(
-    section: &PatchSection,
+    tag: &str,
     initial: Resolved,
     workspace: &Workspace<'_>,
     store: &EditStore,
-) -> (PatchSection, Resolved) {
-    let Some(tag) = section.file_hash.as_deref() else {
-        return (section.clone(), initial);
-    };
+) -> Resolved {
     if initial.absolute.exists() {
-        return (section.clone(), initial);
+        return initial;
     }
     let authored_name = initial.absolute.file_name();
     let mut candidates = store
@@ -562,17 +533,14 @@ fn recover_target(
     candidates.dedup();
     let cwd = lexical_normalize(workspace.cwd);
     if candidates.len() != 1 || !lexical_normalize(&candidates[0]).starts_with(&cwd) {
-        return (section.clone(), initial);
+        return initial;
     }
     let path = candidates.remove(0);
     let display = path.to_string_lossy().into_owned();
-    (
-        section.with_path(&display),
-        Resolved {
-            absolute: path,
-            display,
-        },
-    )
+    Resolved {
+        absolute: path,
+        display,
+    }
 }
 
 /// Refuse a `REM` or `MV` unless `tag` names the live text of `canonical`
@@ -619,10 +587,12 @@ pub(crate) fn stage_patch(
     let mut clipboard = store.start_clipboard_batch();
     let mut staged = Vec::with_capacity(sections.len());
     let mut canonical_paths = HashMap::<PathBuf, String>::new();
+    let mut first_noop = None;
     for original in sections {
         let parsed = original.parse()?;
+        let absolute = workspace.absolute(unwrap_hashline_header_path(&original.path));
         let Some(tag) = original.file_hash.as_deref() else {
-            let size = std::fs::metadata(workspace.resolve(&original.path).absolute)
+            let size = std::fs::metadata(&absolute)
                 .ok()
                 .map(|metadata| metadata.len());
             return Err(EditError::apply(missing_snapshot_tag_message(
@@ -630,12 +600,17 @@ pub(crate) fn stage_patch(
                 size,
             )));
         };
-        let initial = workspace.resolve(&original.path);
-        let (section, resolved) = recover_target(original, initial, workspace, store);
-        let read = FileRead::load(&resolved.absolute, &section.path)?.ok_or_else(|| {
+        // The source is reported as authored, even if its path was wrapped
+        // in a second header. Only a recovered path replaces the spelling.
+        let initial = Resolved {
+            absolute,
+            display: original.path.clone(),
+        };
+        let resolved = recover_target(tag, initial, workspace, store);
+        let read = FileRead::load(&resolved.absolute, &resolved.display)?.ok_or_else(|| {
             EditError::apply(format!(
                 "File not found: {}. Use the write tool to create new files.",
-                section.path
+                resolved.display
             ))
         })?;
         if let Some(previous) =
@@ -653,28 +628,31 @@ pub(crate) fn stage_patch(
                 if eukhe_types::path_policy::real_path(&destination.absolute) == read.canonical {
                     return Err(EditError::apply(format!(
                         "MV destination is the same as {}.",
-                        section.path
+                        resolved.display
                     )));
                 }
                 Some(destination)
             }
             Some(FileOp::Rem) | None => None,
         };
-        let edits = match parsed.file_op {
-            Some(FileOp::Rem) => &[][..],
-            Some(FileOp::Move { .. }) | None => parsed.edits.as_slice(),
-        };
         // The lines an earlier process of the session saw of this text.
         store.restore(&read.canonical, &read.text);
         if let Some(op) = &parsed.file_op {
-            require_live_tag(&section.path, tag, op, &read.canonical, &read.text, store)?;
+            require_live_tag(
+                &resolved.display,
+                tag,
+                op,
+                &read.canonical,
+                &read.text,
+                store,
+            )?;
         }
         let apply = apply_with_recovery(
-            &section.path,
+            &resolved.display,
             tag,
             &read.canonical,
             &read.text,
-            edits,
+            &parsed.edits,
             &mut clipboard,
             store,
             enforce_seen_lines,
@@ -684,13 +662,13 @@ pub(crate) fn stage_patch(
             .extension()
             .is_some_and(|extension| extension == "rs");
         if rust && apply.landing == Landing::Fresh {
-            doc_guard::check(&section.path, &read.text, &apply.text, &apply.origins)?;
+            doc_guard::check(&resolved.display, &read.text, &apply.text, &apply.origins)?;
         }
         let mut warnings = parsed.warnings;
-        if section.path != original.path {
+        if resolved.display != original.path {
             warnings.push(path_recovered_from_tag_message(
                 &original.path,
-                &section.path,
+                &resolved.display,
                 tag,
             ));
         }
@@ -701,26 +679,19 @@ pub(crate) fn stage_patch(
             (None, Landing::Already) => StagedOp::Noop {
                 diagnostic: already_landed_message(&original.path),
             },
-            (None, Landing::Fresh) if apply.text == read.text => StagedOp::Noop {
-                diagnostic: no_change_diagnostic(&original.path),
-            },
+            (None, Landing::Fresh) if apply.text == read.text => {
+                first_noop.get_or_insert(staged.len());
+                StagedOp::Noop {
+                    diagnostic: no_change_diagnostic(&original.path),
+                }
+            }
             (Some(FileOp::Move { .. }), Landing::Fresh | Landing::Already)
             | (None, Landing::Fresh) => StagedOp::Update {
                 persisted: read.persist(&apply.text, &apply.origins),
             },
         };
-        let repeated_noop = matches!(op, StagedOp::Noop { .. }) && apply.landing == Landing::Fresh;
-        if repeated_noop && sections.len() == 1 {
-            let (count, escalate) = store.record_noop(&read.canonical, payload_hash(raw_input));
-            if escalate {
-                return Err(EditError::apply(no_change_loop_diagnostic(
-                    &original.path,
-                    count,
-                )));
-            }
-        }
         staged.push(StagedFile {
-            display: section.path.clone(),
+            display: resolved.display,
             absolute: resolved.absolute,
             canonical: read.canonical,
             op,
@@ -729,22 +700,25 @@ pub(crate) fn stage_patch(
             after: apply.text,
             diff: diff.diff,
             first_changed_line: apply.first_changed_line.or(diff.first_changed_line),
-            landing: apply.landing,
             warnings,
             clipboard_after: clipboard.fork(),
         });
     }
-    if staged.len() > 1 {
-        if let Some(item) = staged
-            .iter()
-            .find(|item| matches!(item.op, StagedOp::Noop { .. }) && item.landing == Landing::Fresh)
-        {
-            let (count, escalate) = store.record_noop(&item.canonical, payload_hash(raw_input));
-            return Err(EditError::apply(if escalate {
-                no_change_loop_diagnostic(&item.display, count)
-            } else {
-                no_change_diagnostic(&item.display)
-            }));
+    // Only fresh byte-identical edits count. A multi-file call must finish
+    // staging before its first no-op can reject the batch.
+    if let Some(at) = first_noop {
+        let item = &staged[at];
+        let (count, escalate) = store.record_noop(&item.canonical, payload_hash(raw_input));
+        let path = if staged.len() == 1 {
+            &sections[at].path
+        } else {
+            &item.display
+        };
+        if escalate {
+            return Err(EditError::apply(no_change_loop_diagnostic(path, count)));
+        }
+        if staged.len() > 1 {
+            return Err(EditError::apply(no_change_diagnostic(path)));
         }
     }
     Ok(staged)

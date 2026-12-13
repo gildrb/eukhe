@@ -15,32 +15,25 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-/// A run of lines sharing one edit classification, in forward order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One jsdiff run, with zero-based half-open spans in both texts.
+/// Added lines have an empty old span; removed lines an empty new one.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Run {
-    /// Number of lines in this run.
-    pub(crate) count: u32,
-    /// The run exists only in the new text.
-    pub(crate) added: bool,
-    /// The run exists only in the old text.
-    pub(crate) removed: bool,
+    pub(crate) kind: Kind,
+    pub(crate) old: std::ops::Range<usize>,
+    pub(crate) new: std::ops::Range<usize>,
 }
 
-/// One run joined back to its text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Change {
-    /// Joined lines of this run (taken from the new text for common runs).
-    pub(crate) value: String,
-    /// The run exists only in the new text.
-    pub(crate) added: bool,
-    /// The run exists only in the old text.
-    pub(crate) removed: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Added,
+    Removed,
+    Context,
 }
 
 struct Component {
     count: usize,
-    added: bool,
-    removed: bool,
+    kind: Kind,
     prev: Option<Rc<Self>>,
 }
 
@@ -53,7 +46,7 @@ struct PathState {
 
 /// Extend `path` along its diagonal while tokens match, recording the common
 /// run. Returns the new-token position (jsdiff `extractCommon`).
-fn extract_common(path: &mut PathState, new: &[u32], old: &[u32], diagonal: isize) -> isize {
+fn extract_common<T: Eq>(path: &mut PathState, new: &[T], old: &[T], diagonal: isize) -> isize {
     let new_len = new.len() as isize;
     let old_len = old.len() as isize;
     let mut old_pos = path.old_pos;
@@ -70,8 +63,7 @@ fn extract_common(path: &mut PathState, new: &[u32], old: &[u32], diagonal: isiz
     if common > 0 {
         path.last = Some(Rc::new(Component {
             count: common,
-            added: false,
-            removed: false,
+            kind: Kind::Context,
             prev: path.last.take(),
         }));
     }
@@ -81,38 +73,35 @@ fn extract_common(path: &mut PathState, new: &[u32], old: &[u32], diagonal: isiz
 
 /// Branch from `path` with one added or removed token (jsdiff `addToPath`,
 /// which merges into the previous component when the edit kind repeats).
-fn add_to_path(path: &PathState, added: bool, removed: bool, old_pos_inc: isize) -> PathState {
-    match &path.last {
-        Some(last) if last.added == added && last.removed == removed => PathState {
-            old_pos: path.old_pos + old_pos_inc,
-            last: Some(Rc::new(Component {
-                count: last.count + 1,
-                added,
-                removed,
-                prev: last.prev.clone(),
-            })),
-        },
-        Some(_) | None => PathState {
-            old_pos: path.old_pos + old_pos_inc,
-            last: Some(Rc::new(Component {
-                count: 1,
-                added,
-                removed,
-                prev: path.last.clone(),
-            })),
-        },
+fn add_to_path(path: &PathState, kind: Kind) -> PathState {
+    let (count, prev) = match &path.last {
+        Some(last) if last.kind == kind => (last.count + 1, last.prev.clone()),
+        Some(_) | None => (1, path.last.clone()),
+    };
+    PathState {
+        old_pos: path.old_pos + isize::from(kind == Kind::Removed),
+        last: Some(Rc::new(Component { count, kind, prev })),
     }
 }
 
 /// Convert the winning component chain into forward-ordered runs.
-fn build_runs(last: Option<&Component>) -> Vec<Run> {
+fn build_runs(last: Option<&Component>, mut old: usize, mut new: usize) -> Vec<Run> {
     let mut runs = Vec::new();
     let mut cursor = last;
     while let Some(component) = cursor {
+        let kind = component.kind;
+        let old_end = old;
+        let new_end = new;
+        if kind != Kind::Added {
+            old -= component.count;
+        }
+        if kind != Kind::Removed {
+            new -= component.count;
+        }
         runs.push(Run {
-            count: component.count as u32,
-            added: component.added,
-            removed: component.removed,
+            kind,
+            old: old..old_end,
+            new: new..new_end,
         });
         cursor = component.prev.as_deref();
     }
@@ -123,7 +112,7 @@ fn build_runs(last: Option<&Component>) -> Vec<Run> {
 /// Myers O(ND) diff over interned token ids, replicating jsdiff's default
 /// execution path (no `oneChangePerToken`, timeout, or `maxEditLength`) so
 /// the run structure is identical.
-fn myers_diff(old: &[u32], new: &[u32]) -> Vec<Run> {
+pub(crate) fn myers_diff<T: Eq>(old: &[T], new: &[T]) -> Vec<Run> {
     let old_len = old.len() as isize;
     let new_len = new.len() as isize;
     let max_edit = old_len + new_len;
@@ -138,7 +127,7 @@ fn myers_diff(old: &[u32], new: &[u32]) -> Vec<Run> {
     };
     let seed_new_pos = extract_common(&mut seed, new, old, 0);
     if seed.old_pos + 1 >= old_len && seed_new_pos + 1 >= new_len {
-        return build_runs(seed.last.as_deref());
+        return build_runs(seed.last.as_deref(), old.len(), new.len());
     }
     best[offset as usize] = Some(seed);
 
@@ -149,49 +138,28 @@ fn myers_diff(old: &[u32], new: &[u32]) -> Vec<Run> {
         let mut diagonal = min_diagonal.max(-edit_length);
         while diagonal <= max_diagonal.min(edit_length) {
             let idx = (diagonal + offset) as usize;
-            let remove_path = best[idx - 1].take();
-            let add_path_old_pos = best[idx + 1].as_ref().map(|path| path.old_pos);
-            let can_add = add_path_old_pos.is_some_and(|old_pos| {
-                let add_new_pos = old_pos - diagonal;
-                add_new_pos >= 0 && add_new_pos < new_len
-            });
-            let can_remove = remove_path
+            let remove = best[idx - 1]
+                .take()
+                .filter(|path| path.old_pos + 1 < old_len);
+            let add = best[idx + 1]
                 .as_ref()
-                .is_some_and(|path| path.old_pos + 1 < old_len);
-            if !can_add && !can_remove {
-                best[idx] = None;
-                diagonal += 2;
-                continue;
-            }
-            // Branch from the prior path whose old-text position is furthest
-            // along, preferring the insertion path on ties (jsdiff order).
-            let prefer_add = !can_remove
-                || (can_add
-                    && remove_path.as_ref().is_some_and(|path| {
-                        add_path_old_pos.is_some_and(|add_old| path.old_pos < add_old)
-                    }));
-            let mut base_path = if prefer_add {
-                add_to_path(
-                    best[idx + 1]
-                        .as_ref()
-                        .expect("can_add implies a live add path"),
-                    true,
-                    false,
-                    0,
-                )
-            } else {
-                add_to_path(
-                    remove_path
-                        .as_ref()
-                        .expect("can_remove implies a live remove path"),
-                    false,
-                    true,
-                    1,
-                )
+                .filter(|path| (0..new_len).contains(&(path.old_pos - diagonal)));
+            // Prefer the insertion when it reaches at least as far in the old text.
+            let mut base_path = match (remove.as_ref(), add) {
+                (Some(left), Some(right)) if left.old_pos < right.old_pos => {
+                    add_to_path(right, Kind::Added)
+                }
+                (Some(left), _) => add_to_path(left, Kind::Removed),
+                (None, Some(right)) => add_to_path(right, Kind::Added),
+                (None, None) => {
+                    best[idx] = None;
+                    diagonal += 2;
+                    continue;
+                }
             };
             let new_pos = extract_common(&mut base_path, new, old, diagonal);
             if base_path.old_pos + 1 >= old_len && new_pos + 1 >= new_len {
-                return build_runs(base_path.last.as_deref());
+                return build_runs(base_path.last.as_deref(), old.len(), new.len());
             }
             if base_path.old_pos + 1 >= old_len {
                 max_diagonal = max_diagonal.min(diagonal - 1);
@@ -229,45 +197,27 @@ pub(crate) fn line_runs(old: &str, new: &str) -> Vec<Run> {
     diff_tokens(&line_tokens(old), &line_tokens(new))
 }
 
-/// Line changes with jsdiff `diffLines` semantics.
-pub(crate) fn line_changes(old: &str, new: &str) -> Vec<Change> {
-    let old_tokens = line_tokens(old);
-    let new_tokens = line_tokens(new);
-    let runs = diff_tokens(&old_tokens, &new_tokens);
-    let mut old_pos = 0usize;
-    let mut new_pos = 0usize;
-    runs.iter()
-        .map(|run| {
-            let count = run.count as usize;
-            let value = if run.removed {
-                let value = old_tokens[old_pos..old_pos + count].concat();
-                old_pos += count;
-                value
-            } else {
-                let value = new_tokens[new_pos..new_pos + count].concat();
-                new_pos += count;
-                if !run.added {
-                    old_pos += count;
-                }
-                value
-            };
-            Change {
-                value,
-                added: run.added,
-                removed: run.removed,
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn lines(old: &str, new: &str) -> Vec<(String, bool, bool)> {
-        line_changes(old, new)
+        let old_tokens = line_tokens(old);
+        let new_tokens = line_tokens(new);
+        line_runs(old, new)
             .into_iter()
-            .map(|change| (change.value, change.added, change.removed))
+            .map(|run| {
+                let lines = if run.kind == Kind::Removed {
+                    &old_tokens[run.old]
+                } else {
+                    &new_tokens[run.new]
+                };
+                (
+                    lines.concat(),
+                    run.kind == Kind::Added,
+                    run.kind == Kind::Removed,
+                )
+            })
             .collect()
     }
 
@@ -298,9 +248,15 @@ mod tests {
 
     #[test]
     fn line_runs_preserve_empty_lines() {
-        let shaped: Vec<(u32, bool, bool)> = line_runs("a\n\nb", "a\n\nc")
+        let shaped: Vec<(usize, bool, bool)> = line_runs("a\n\nb", "a\n\nc")
             .into_iter()
-            .map(|run| (run.count, run.added, run.removed))
+            .map(|run| {
+                (
+                    run.old.len().max(run.new.len()),
+                    run.kind == Kind::Added,
+                    run.kind == Kind::Removed,
+                )
+            })
             .collect();
         assert_eq!(
             shaped,

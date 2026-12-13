@@ -16,190 +16,135 @@ use super::{
     messages::{
         RECOVERY_EXTERNAL_WARNING, RECOVERY_LINE_REMAP_WARNING, RECOVERY_SESSION_CHAIN_WARNING,
     },
-    types::{Anchor, ApplyResult, Cursor, Edit, ParsedRange, PasteTarget},
+    types::{ApplyResult, Cursor, Edit, PasteTarget},
 };
 use crate::store::{Clipboard, EditStore};
 
-fn edit_anchors(edit: &Edit) -> Vec<Anchor> {
-    match edit {
-        Edit::Delete { anchor, .. } | Edit::Block { anchor, .. } => vec![*anchor],
-        Edit::Cut { range, .. } => (range.start.line..=range.end.line)
-            .map(|line| Anchor { line })
-            .collect(),
-        Edit::Paste {
-            at: PasteTarget::Span { range },
-            ..
-        } => (range.start.line..=range.end.line)
-            .map(|line| Anchor { line })
-            .collect(),
-        Edit::Paste {
-            at: PasteTarget::Gap { cursor },
-            ..
+/// The section's concrete anchor lines in ascending order, shared by
+/// the seen guard, stale recovery, and mismatch reporting.
+pub(super) struct AnchoredEdits<'a> {
+    pub(super) edits: &'a [Edit],
+    pub(super) lines: Vec<u32>,
+}
+
+impl<'a> AnchoredEdits<'a> {
+    pub(super) fn new(edits: &'a [Edit]) -> Self {
+        let mut lines = Vec::new();
+        for edit in edits {
+            match edit {
+                Edit::Delete { anchor, .. } | Edit::Block { anchor, .. } => lines.push(anchor.line),
+                Edit::Cut { range, .. }
+                | Edit::Paste {
+                    at: PasteTarget::Span { range },
+                    ..
+                } => {
+                    lines.extend(range.start.line..=range.end.line);
+                }
+                Edit::Paste {
+                    at: PasteTarget::Gap { cursor },
+                    ..
+                }
+                | Edit::Insert { cursor, .. } => match cursor {
+                    Cursor::BeforeAnchor(anchor) | Cursor::AfterAnchor(anchor) => {
+                        lines.push(anchor.line);
+                    }
+                    Cursor::Bof | Cursor::Eof => {}
+                },
+            }
         }
-        | Edit::Insert { cursor, .. } => match cursor {
-            Cursor::BeforeAnchor(anchor) | Cursor::AfterAnchor(anchor) => vec![*anchor],
-            Cursor::Bof | Cursor::Eof => Vec::new(),
-        },
+        lines.sort_unstable();
+        lines.dedup();
+        Self { edits, lines }
     }
 }
 
 fn build_line_map(previous: &str, current: &str) -> HashMap<u32, u32> {
     let mut map = HashMap::new();
-    let mut previous_line = 1_u32;
-    let mut current_line = 1_u32;
     for run in crate::diff::line_runs(previous, current) {
-        if run.added {
-            current_line += run.count;
-        } else if run.removed {
-            previous_line += run.count;
-        } else {
-            for offset in 0..run.count {
-                map.insert(previous_line + offset, current_line + offset);
-            }
-            previous_line += run.count;
-            current_line += run.count;
+        for (old, new) in run.old.zip(run.new) {
+            map.insert(old as u32 + 1, new as u32 + 1);
         }
     }
     map
 }
 
-fn duplicated_values(lines: &[&str]) -> HashSet<String> {
+fn duplicated_values<'a>(lines: &[&'a str]) -> HashSet<&'a str> {
     let mut seen = HashSet::new();
     let mut duplicated = HashSet::new();
     for line in lines {
         if !seen.insert(*line) {
-            duplicated.insert((*line).to_owned());
+            duplicated.insert(*line);
         }
     }
     duplicated
 }
 
-#[derive(Clone, Copy)]
-struct Neighbors {
-    before: Option<u32>,
-    after: Option<u32>,
-}
-
-fn anchor_neighbors(anchor_lines: &HashSet<u32>, line_count: usize) -> HashMap<u32, Neighbors> {
-    let mut sorted: Vec<_> = anchor_lines.iter().copied().collect();
-    sorted.sort_unstable();
-    let mut neighbors = HashMap::new();
-    let mut i = 0;
-    while i < sorted.len() {
-        let mut j = i;
-        while j + 1 < sorted.len() && sorted[j + 1] == sorted[j] + 1 {
-            j += 1;
-        }
-        let start = sorted[i];
-        let end = sorted[j];
-        let before = (start > 1).then_some(start - 1);
-        let after = ((end as usize) < line_count).then_some(end + 1);
-        for &line in &sorted[i..=j] {
-            neighbors.insert(line, Neighbors { before, after });
-        }
-        i = j + 1;
-    }
-    neighbors
-}
-
-fn validate_context(
+/// All anchors must move by the same offset. A maximal run of anchors
+/// shares two neighbors; a duplicate anywhere in it requires both existing
+/// neighbors to match, otherwise one matching neighbor is sufficient.
+fn validated_offset(
     previous: &str,
     current: &str,
     line_map: &HashMap<u32, u32>,
-    edits: &[Edit],
-) -> bool {
+    anchors: &[u32],
+) -> Option<i64> {
     let previous_lines: Vec<_> = previous.split('\n').collect();
     let current_lines: Vec<_> = current.split('\n').collect();
-    let anchors: HashSet<_> = edits
-        .iter()
-        .flat_map(edit_anchors)
-        .map(|anchor| anchor.line)
-        .collect();
     let previous_duplicates = duplicated_values(&previous_lines);
     let current_duplicates = duplicated_values(&current_lines);
-    for (line, neighbors) in anchor_neighbors(&anchors, previous_lines.len()) {
-        let Some(&mapped) = line_map.get(&line) else {
-            return false;
+    let mut offset = None;
+    for run in anchors.chunk_by(|left, right| *right == *left + 1) {
+        let start = run[0];
+        let end = run[run.len() - 1];
+        let before = (start > 1).then_some(start - 1);
+        let after = ((end as usize) < previous_lines.len()).then_some(end + 1);
+        let mut duplicate = false;
+        for &line in run {
+            let mapped = line_map.get(&line)?;
+            let delta = i64::from(*mapped) - i64::from(line);
+            if *offset.get_or_insert(delta) != delta {
+                return None;
+            }
+            // A mapping only exists for identical source and current lines.
+            let value = previous_lines[(line - 1) as usize];
+            duplicate |= previous_duplicates.contains(value) || current_duplicates.contains(value);
+        }
+        let delta = offset?;
+        let matches = |line: u32| {
+            line_map
+                .get(&line)
+                .is_some_and(|&mapped| i64::from(mapped) == i64::from(line) + delta)
         };
-        let previous_value = previous_lines
-            .get((line - 1) as usize)
-            .copied()
-            .unwrap_or("");
-        let current_value = current_lines
-            .get((mapped - 1) as usize)
-            .copied()
-            .unwrap_or("");
-        if !previous_duplicates.contains(previous_value)
-            && !current_duplicates.contains(current_value)
-        {
-            let offset = i64::from(mapped) - i64::from(line);
-            let after_matches = neighbors.after.is_some_and(|after| {
-                line_map
-                    .get(&after)
-                    .is_some_and(|&value| i64::from(value) == i64::from(after) + offset)
-            });
-            let before_matches = neighbors.before.is_some_and(|before| {
-                line_map
-                    .get(&before)
-                    .is_some_and(|&value| i64::from(value) == i64::from(before) + offset)
-            });
-            if !after_matches && !before_matches {
-                return false;
-            }
-        } else {
-            let mut checked = false;
-            if let Some(before) = neighbors.before {
-                checked = true;
-                if line_map.get(&before).copied() != mapped.checked_sub(line - before) {
-                    return false;
-                }
-            }
-            if let Some(after) = neighbors.after {
-                checked = true;
-                if line_map.get(&after).copied() != Some(mapped + (after - line)) {
-                    return false;
-                }
-            }
-            if !checked {
-                return false;
-            }
+        if !before.is_some_and(matches) && !after.is_some_and(matches) {
+            return None;
+        }
+        if duplicate && !(before.is_none_or(matches) && after.is_none_or(matches)) {
+            return None;
         }
     }
-    true
+    offset
 }
 
-fn map_line(line_map: &HashMap<u32, u32>, line: u32, offsets: &mut Vec<i64>) -> Option<u32> {
-    let mapped = *line_map.get(&line)?;
-    offsets.push(i64::from(mapped) - i64::from(line));
-    Some(mapped)
-}
-
-fn remap_edits(previous: &str, current: &str, edits: &[Edit]) -> Option<(Vec<Edit>, i64)> {
+fn remap_edits(
+    previous: &str,
+    current: &str,
+    section: &AnchoredEdits<'_>,
+) -> Option<(Vec<Edit>, i64)> {
     let line_map = build_line_map(previous, current);
-    if !validate_context(previous, current, &line_map, edits) {
-        return None;
-    }
-    let mut offsets = Vec::new();
-    let mut remapped = edits.to_vec();
+    let offset = validated_offset(previous, current, &line_map, &section.lines)?;
+    let mut remapped = section.edits.to_vec();
     for edit in &mut remapped {
         match edit {
             Edit::Delete { anchor, .. } | Edit::Block { anchor, .. } => {
-                anchor.line = map_line(&line_map, anchor.line, &mut offsets)?;
+                anchor.line = line_map[&anchor.line];
             }
             Edit::Cut { range, .. }
             | Edit::Paste {
                 at: PasteTarget::Span { range },
                 ..
             } => {
-                let start = map_line(&line_map, range.start.line, &mut offsets)?;
-                let mut end = start;
-                for line in range.start.line + 1..=range.end.line {
-                    end = map_line(&line_map, line, &mut offsets)?;
-                }
-                *range = ParsedRange {
-                    start: Anchor { line: start },
-                    end: Anchor { line: end },
-                };
+                range.start.line = line_map[&range.start.line];
+                range.end.line = line_map[&range.end.line];
             }
             Edit::Paste {
                 at: PasteTarget::Gap { cursor },
@@ -207,17 +152,13 @@ fn remap_edits(previous: &str, current: &str, edits: &[Edit]) -> Option<(Vec<Edi
             }
             | Edit::Insert { cursor, .. } => match cursor {
                 Cursor::BeforeAnchor(anchor) | Cursor::AfterAnchor(anchor) => {
-                    anchor.line = map_line(&line_map, anchor.line, &mut offsets)?;
+                    anchor.line = line_map[&anchor.line];
                 }
                 Cursor::Bof | Cursor::Eof => {}
             },
         }
     }
-    let (&first, rest) = offsets.split_first()?;
-    if rest.iter().any(|offset| *offset != first) {
-        return None;
-    }
-    Some((remapped, first))
+    Some((remapped, offset))
 }
 
 /// Remap `edits`, authored against the snapshot `store` holds for
@@ -226,12 +167,12 @@ fn remap_edits(previous: &str, current: &str, edits: &[Edit]) -> Option<(Vec<Edi
 /// `None` when no snapshot carries the tag, the remap does not hold, the
 /// remapped edits do not apply, or they change nothing: the caller then
 /// rejects the section as stale.
-pub(crate) fn try_recover(
+pub(super) fn try_recover(
     store: &EditStore,
     path: &Path,
     current_text: &str,
     file_hash: &str,
-    edits: &[Edit],
+    edits: &AnchoredEdits<'_>,
     clipboard: &mut Clipboard,
 ) -> Option<ApplyResult> {
     let snapshot = store.by_hash(path, file_hash)?;

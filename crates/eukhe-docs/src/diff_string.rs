@@ -11,9 +11,11 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
-const DIFF_GAP_ROW: &str = "";
+use crate::diff::{line_runs, Kind, Run};
+
 const DIFF_CONTEXT_LINES: usize = 2;
 const ADDED_RUN_CONTEXT_LINES: usize = 2;
 const PREVIEW_ELISION_MARKER: &str = "…";
@@ -28,298 +30,70 @@ pub(crate) struct DiffOutput {
     pub(crate) first_changed_line: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DiffPrefix {
-    Added,
-    Removed,
-    Context,
-}
-
-#[derive(Debug)]
-struct ParsedNumberedDiffRow {
-    prefix: DiffPrefix,
-    line_number: u32,
-}
-
-fn format_numbered_diff_line(prefix: char, line_number: u32, content: &str) -> String {
-    format!("{prefix}{line_number}|{content}")
-}
-
-fn parse_numbered_diff_row(row: &str) -> Option<ParsedNumberedDiffRow> {
-    let (prefix, body) = match row.as_bytes().first().copied()? {
-        b'+' => (DiffPrefix::Added, &row[1..]),
-        b'-' => (DiffPrefix::Removed, &row[1..]),
-        b' ' => (DiffPrefix::Context, &row[1..]),
-        _ => return None,
-    };
-    let separator = body.find('|')?;
-    let line_number = body[..separator].parse().ok()?;
-    Some(ParsedNumberedDiffRow {
-        prefix,
-        line_number,
-    })
-}
-
-fn is_diff_change_row(row: &str) -> bool {
-    row.starts_with(['+', '-'])
-}
-
-fn parse_source_row_line_number(row: &str) -> Option<u32> {
-    let parsed = parse_numbered_diff_row(row)?;
-    (parsed.prefix != DiffPrefix::Added).then_some(parsed.line_number)
-}
-
-/// Drop the gap rows that lead, repeat, or sit between adjacent source lines.
-fn normalize_diff_gap_rows(rows: &mut Vec<String>) {
-    let mut kept: Vec<usize> = Vec::with_capacity(rows.len());
-    for (index, row) in rows.iter().enumerate() {
-        if row != DIFF_GAP_ROW {
-            kept.push(index);
+/// Lines of a text visible before adding enclosing bracket context. A common
+/// run adjoins a change at each end except at the file boundaries.
+fn visible_lines(runs: &[Run], span: impl Fn(&Run) -> &std::ops::Range<usize>) -> BTreeSet<usize> {
+    let mut visible = BTreeSet::new();
+    for (index, run) in runs.iter().enumerate() {
+        let lines = span(run);
+        if run.kind != Kind::Context {
+            visible.extend(lines.clone());
             continue;
         }
-        if kept.last().is_none_or(|&last| rows[last].is_empty()) {
-            continue;
+        if index > 0 {
+            visible.extend(lines.clone().take(DIFF_CONTEXT_LINES));
         }
-        let before = kept
-            .iter()
-            .rev()
-            .find_map(|&candidate| parse_source_row_line_number(&rows[candidate]));
-        let after = rows[index + 1..]
-            .iter()
-            .filter(|candidate| !candidate.is_empty())
-            .find_map(|candidate| parse_source_row_line_number(candidate));
-        if matches!((before, after), (Some(left), Some(right)) if right > left + 1) {
-            kept.push(index);
+        if index + 1 < runs.len() {
+            visible.extend(lines.clone().rev().take(DIFF_CONTEXT_LINES));
         }
     }
-    let mut kept = kept.into_iter().peekable();
-    let mut index = 0;
-    rows.retain(|_| {
-        let keep = kept.next_if_eq(&index).is_some();
-        index += 1;
-        keep
-    });
-}
-
-fn adjusted_context_insert_index(rows: &[String], index: usize) -> usize {
-    let mut start = index;
-    while start > 0
-        && rows
-            .get(start - 1)
-            .is_some_and(|row| is_diff_change_row(row))
-    {
-        start -= 1;
-    }
-    let mut end = index;
-    while end < rows.len() && rows.get(end).is_some_and(|row| is_diff_change_row(row)) {
-        end += 1;
-    }
-    if index > start && index < end {
-        end
-    } else {
-        index
-    }
-}
-
-fn insert_bracket_context_rows<'a>(
-    rows: &mut Vec<String>,
-    context_lines: impl IntoIterator<Item = (u32, &'a str)>,
-) {
-    for (line_number, text) in context_lines {
-        let row = format_numbered_diff_line(' ', line_number, text);
-        // A context row is never a gap row, so the rows are the seen set.
-        if rows.contains(&row) {
-            continue;
-        }
-
-        let mut insert_index = rows.len();
-        let mut previous_source_line = None;
-        let mut next_source_line = None;
-        for (index, candidate) in rows.iter().enumerate() {
-            let Some(parsed) = parse_numbered_diff_row(candidate) else {
-                continue;
-            };
-            if parsed.prefix == DiffPrefix::Added {
-                continue;
-            }
-            if parsed.line_number < line_number {
-                previous_source_line = Some(parsed.line_number);
-                continue;
-            }
-            next_source_line = Some(parsed.line_number);
-            insert_index = index;
-            break;
-        }
-
-        let mut chunk = Vec::with_capacity(3);
-        if previous_source_line.is_some_and(|previous| line_number > previous + 1) {
-            chunk.push(String::new());
-        }
-        chunk.push(row);
-        if next_source_line.is_some_and(|next| next > line_number + 1) {
-            chunk.push(String::new());
-        }
-
-        let insert_index = adjusted_context_insert_index(rows, insert_index);
-        rows.splice(insert_index..insert_index, chunk);
-    }
-}
-
-fn add_matching_bracket_context_rows(
-    rows: &mut Vec<String>,
-    old_lines: &[&str],
-    new_lines: &[&str],
-) {
-    let mut old_visible = Vec::new();
-    let mut new_visible = Vec::new();
-    let mut changes: Vec<(i64, i64)> = Vec::new();
-    let mut offset = 0_i64;
-
-    for row in rows.iter() {
-        let Some(parsed) = parse_numbered_diff_row(row) else {
-            continue;
-        };
-        match parsed.prefix {
-            DiffPrefix::Removed => {
-                old_visible.push(parsed.line_number);
-                changes.push((i64::from(parsed.line_number) + offset, -1));
-                offset -= 1;
-            }
-            DiffPrefix::Added => {
-                new_visible.push(parsed.line_number);
-                changes.push((i64::from(parsed.line_number), 1));
-                offset += 1;
-            }
-            DiffPrefix::Context => {
-                old_visible.push(parsed.line_number);
-                let shifted = i64::from(parsed.line_number) + offset;
-                if let Ok(line) = u32::try_from(shifted) {
-                    new_visible.push(line);
-                }
-            }
-        }
-    }
-
-    let to_old_line_number = |new_line_number: u32| {
-        let new_line_number = i64::from(new_line_number);
-        let shift: i64 = changes
-            .iter()
-            .filter(|(new_position, _)| *new_position <= new_line_number)
-            .map(|(_, delta)| delta)
-            .sum();
-        u32::try_from(new_line_number - shift).ok()
-    };
-
-    let mut context_rows = find_block_context_lines(old_lines, &old_visible)
-        .into_iter()
-        .collect::<BTreeMap<_, _>>();
-    for (line_number, text) in find_block_context_lines(new_lines, &new_visible) {
-        if let Some(old_line_number) = to_old_line_number(line_number) {
-            context_rows.entry(old_line_number).or_insert(text);
-        }
-    }
-    insert_bracket_context_rows(rows, context_rows);
-    normalize_diff_gap_rows(rows);
+    visible
 }
 
 /// Generate a numbered diff with nearby and enclosing-block context.
 pub(crate) fn generate_diff_string(old: &str, new: &str) -> DiffOutput {
-    let parts = crate::diff::line_changes(old, new);
-    let context_lines = DIFF_CONTEXT_LINES;
-    let mut output = Vec::new();
-    let mut old_line_number = 1_u32;
-    let mut new_line_number = 1_u32;
-    let mut last_was_change = false;
+    let runs = line_runs(old, new);
+    let old_lines: Vec<_> = old.split('\n').collect();
+    let new_lines: Vec<_> = new.split('\n').collect();
+    let old_visible = visible_lines(&runs, |run| &run.old);
+    let new_visible = visible_lines(&runs, |run| &run.new);
+    let old_brackets = find_block_context_lines(&old_lines, &old_visible);
+    let new_brackets = find_block_context_lines(&new_lines, &new_visible);
+    let mut diff = String::new();
     let mut first_changed_line = None;
-
-    for (index, part) in parts.iter().enumerate() {
-        let mut raw = part.value.split('\n').collect::<Vec<_>>();
-        if raw.last() == Some(&"") {
-            raw.pop();
-        }
-
-        if part.added || part.removed {
-            first_changed_line.get_or_insert(new_line_number);
-            for line in raw {
-                if part.added {
-                    output.push(format_numbered_diff_line('+', new_line_number, line));
-                    new_line_number += 1;
-                } else {
-                    output.push(format_numbered_diff_line('-', old_line_number, line));
-                    old_line_number += 1;
+    for run in runs {
+        if run.kind == Kind::Context {
+            // Every changed line was visible already. A bracket outside the
+            // window therefore belongs to a common run, in both coordinate
+            // systems. Only gaps next to those extra rows get a blank row.
+            let mut previous = None;
+            for (from, to) in run.old.zip(run.new) {
+                let extra = !old_visible.contains(&from);
+                if extra && !old_brackets.contains(&from) && !new_brackets.contains(&to) {
+                    continue;
                 }
+                if previous.is_some_and(|(line, was_extra)| from > line + 1 && (extra || was_extra))
+                {
+                    diff.push('\n');
+                }
+                previous = Some((from, extra));
+                writeln!(diff, " {}|{}", from + 1, old_lines[from]).expect("writing a string");
             }
-            last_was_change = true;
         } else {
-            let next_part_is_change = parts
-                .get(index + 1)
-                .is_some_and(|next| next.added || next.removed);
-            if last_was_change || next_part_is_change {
-                let raw = raw.as_slice();
-                let (leading_skip, first, middle_skip, second, trailing_skip): (
-                    usize,
-                    &[&str],
-                    usize,
-                    &[&str],
-                    usize,
-                ) = if last_was_change && next_part_is_change {
-                    if raw.len() > context_lines * 2 {
-                        (
-                            0,
-                            &raw[..context_lines],
-                            raw.len() - context_lines * 2,
-                            &raw[raw.len() - context_lines..],
-                            0,
-                        )
-                    } else {
-                        (0, raw, 0, &[], 0)
-                    }
-                } else if next_part_is_change {
-                    let leading_skip = raw.len().saturating_sub(context_lines);
-                    (leading_skip, &raw[leading_skip..], 0, &[], 0)
-                } else {
-                    let shown = raw.len().min(context_lines);
-                    (
-                        0,
-                        &raw[..shown],
-                        0,
-                        &[],
-                        raw.len().saturating_sub(context_lines),
-                    )
-                };
-
-                old_line_number += u32::try_from(leading_skip).unwrap_or(u32::MAX);
-                new_line_number += u32::try_from(leading_skip).unwrap_or(u32::MAX);
-                for line in first {
-                    output.push(format_numbered_diff_line(' ', old_line_number, line));
-                    old_line_number += 1;
-                    new_line_number += 1;
-                }
-                if middle_skip > 0 {
-                    old_line_number += u32::try_from(middle_skip).unwrap_or(u32::MAX);
-                    new_line_number += u32::try_from(middle_skip).unwrap_or(u32::MAX);
-                    for line in second {
-                        output.push(format_numbered_diff_line(' ', old_line_number, line));
-                        old_line_number += 1;
-                        new_line_number += 1;
-                    }
-                }
-                old_line_number += u32::try_from(trailing_skip).unwrap_or(u32::MAX);
-                new_line_number += u32::try_from(trailing_skip).unwrap_or(u32::MAX);
+            first_changed_line.get_or_insert(run.new.start as u32 + 1);
+            let (prefix, span, lines) = if run.kind == Kind::Added {
+                ('+', run.new, &new_lines)
             } else {
-                let skipped = u32::try_from(raw.len()).unwrap_or(u32::MAX);
-                old_line_number += skipped;
-                new_line_number += skipped;
+                ('-', run.old, &old_lines)
+            };
+            for index in span {
+                writeln!(diff, "{prefix}{}|{}", index + 1, lines[index]).expect("writing a string");
             }
-            last_was_change = false;
         }
     }
-
-    let old_lines = old.split('\n').collect::<Vec<_>>();
-    let new_lines = new.split('\n').collect::<Vec<_>>();
-    add_matching_bracket_context_rows(&mut output, &old_lines, &new_lines);
+    diff.pop();
     DiffOutput {
-        diff: output.join("\n"),
+        diff,
         first_changed_line,
     }
 }
@@ -327,25 +101,21 @@ pub(crate) fn generate_diff_string(old: &str, new: &str) -> DiffOutput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScannerMode {
     Code,
-    Single,
-    Double,
-    Template,
+    Quoted(char),
     BlockComment,
 }
 
 #[derive(Debug)]
-struct StackEntry<'a> {
+struct StackEntry {
     opener: char,
-    line_number: u32,
-    text: &'a str,
+    line_number: usize,
     visible: bool,
 }
 
 fn is_hash_comment_start(line: &str, byte_index: usize) -> bool {
-    line.as_bytes().get(byte_index) == Some(&b'#')
-        && line.as_bytes()[..byte_index]
-            .iter()
-            .all(|byte| matches!(byte, b' ' | b'\t'))
+    line.as_bytes()[..byte_index]
+        .iter()
+        .all(|byte| matches!(byte, b' ' | b'\t'))
 }
 
 /// Off-window lines holding the bracket that opens or closes a visible one.
@@ -353,22 +123,16 @@ fn is_hash_comment_start(line: &str, byte_index: usize) -> bool {
 /// omp asks tree-sitter first and falls back to this lexical scan for files
 /// without a grammar; eukhe has no grammars yet, so the scan is the whole
 /// behavior.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one lexical scanner state machine, ported as one function from omp"
-)]
-fn find_block_context_lines<'a>(full_lines: &[&'a str], visible: &[u32]) -> Vec<(u32, &'a str)> {
-    let visible = visible.iter().copied().collect::<BTreeSet<_>>();
-    if visible.is_empty() || (!full_lines.is_empty() && visible.len() >= full_lines.len()) {
-        return Vec::new();
+fn find_block_context_lines(full_lines: &[&str], visible: &BTreeSet<usize>) -> BTreeSet<usize> {
+    let mut context = BTreeSet::new();
+    if visible.is_empty() || visible.len() >= full_lines.len() {
+        return context;
     }
-    let mut context = BTreeMap::new();
     let mut stack: Vec<StackEntry> = Vec::new();
     let mut mode = ScannerMode::Code;
     let mut escaped = false;
 
-    for (line_index, &line) in full_lines.iter().enumerate() {
-        let line_number = u32::try_from(line_index + 1).unwrap_or(u32::MAX);
+    for (line_number, &line) in full_lines.iter().enumerate() {
         let line_visible = visible.contains(&line_number);
         let mut chars = line.char_indices().peekable();
         while let Some((byte_index, character)) = chars.next() {
@@ -380,10 +144,7 @@ fn find_block_context_lines<'a>(full_lines: &[&'a str], visible: &[u32]) -> Vec<
                 }
                 continue;
             }
-            if matches!(
-                mode,
-                ScannerMode::Single | ScannerMode::Double | ScannerMode::Template
-            ) {
+            if let ScannerMode::Quoted(quote) = mode {
                 if escaped {
                     escaped = false;
                     continue;
@@ -392,10 +153,7 @@ fn find_block_context_lines<'a>(full_lines: &[&'a str], visible: &[u32]) -> Vec<
                     escaped = true;
                     continue;
                 }
-                if (mode == ScannerMode::Single && character == '\'')
-                    || (mode == ScannerMode::Double && character == '"')
-                    || (mode == ScannerMode::Template && character == '`')
-                {
+                if character == quote {
                     mode = ScannerMode::Code;
                 }
                 continue;
@@ -411,26 +169,14 @@ fn find_block_context_lines<'a>(full_lines: &[&'a str], visible: &[u32]) -> Vec<
             if character == '#' && is_hash_comment_start(line, byte_index) {
                 break;
             }
-            if character == '\'' {
-                mode = ScannerMode::Single;
-                escaped = false;
-                continue;
-            }
-            if character == '"' {
-                mode = ScannerMode::Double;
-                escaped = false;
-                continue;
-            }
-            if character == '`' {
-                mode = ScannerMode::Template;
-                escaped = false;
+            if matches!(character, '\'' | '"' | '`') {
+                mode = ScannerMode::Quoted(character);
                 continue;
             }
             if matches!(character, '(' | '[' | '{') {
                 stack.push(StackEntry {
                     opener: character,
                     line_number,
-                    text: line,
                     visible: line_visible,
                 });
                 continue;
@@ -447,22 +193,19 @@ fn find_block_context_lines<'a>(full_lines: &[&'a str], visible: &[u32]) -> Vec<
                 let matched = stack.remove(match_index);
                 stack.truncate(match_index);
                 if line_visible && !matched.visible {
-                    context.insert(matched.line_number, matched.text);
+                    context.insert(matched.line_number);
                 }
                 if matched.visible && !line_visible {
-                    context.insert(line_number, line);
+                    context.insert(line_number);
                 }
             }
         }
-        if matches!(mode, ScannerMode::Single | ScannerMode::Double) {
+        if matches!(mode, ScannerMode::Quoted('\'' | '"')) {
             mode = ScannerMode::Code;
             escaped = false;
         }
     }
-    for line_number in &visible {
-        context.remove(line_number);
-    }
-    context.into_iter().collect()
+    context
 }
 
 fn is_preview_separator(line: &str) -> bool {
@@ -485,7 +228,7 @@ fn append_preview_line<'a>(output: &mut Vec<Cow<'a, str>>, line: Cow<'a, str>) {
 
 #[derive(Debug)]
 struct ParsedCompactDiffLine<'a> {
-    kind: DiffPrefix,
+    kind: Kind,
     line_number: i64,
     content: &'a str,
 }
@@ -513,9 +256,9 @@ fn parse_integer_prefix(value: &str) -> Option<i64> {
 
 fn parse_compact_diff_line(line: &str) -> Option<ParsedCompactDiffLine<'_>> {
     let (kind, body) = match line.as_bytes().first().copied()? {
-        b'+' => (DiffPrefix::Added, &line[1..]),
-        b'-' => (DiffPrefix::Removed, &line[1..]),
-        b' ' => (DiffPrefix::Context, &line[1..]),
+        b'+' => (Kind::Added, &line[1..]),
+        b'-' => (Kind::Removed, &line[1..]),
+        b' ' => (Kind::Context, &line[1..]),
         _ => return None,
     };
     let separator = body.find('|')?;
@@ -563,15 +306,15 @@ pub(crate) fn build_compact_diff_preview(diff: &str) -> String {
             continue;
         };
         match parsed.kind {
-            DiffPrefix::Added => {
+            Kind::Added => {
                 added_lines += 1;
                 added_run.push(format!("{}:{}", parsed.line_number, parsed.content));
             }
-            DiffPrefix::Removed => {
+            Kind::Removed => {
                 append_added_run(&mut formatted, &mut added_run, added_run_context);
                 removed_lines += 1;
             }
-            DiffPrefix::Context => {
+            Kind::Context => {
                 append_added_run(&mut formatted, &mut added_run, added_run_context);
                 let new_line_number = parsed.line_number
                     + i64::try_from(added_lines).unwrap_or(i64::MAX)

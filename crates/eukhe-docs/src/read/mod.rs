@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use eukhe_types::path_policy::{resolve, RealPath};
 
 use crate::gate::{Access, AccessGate, AccessRefusal};
-use crate::notice::{Notice, NoticeKind, Omitted, Unit};
+use crate::notice::{with_notices, Notice, NoticeKind, Omitted, Unit};
 use crate::store::{EditStore, MAX_SNAPSHOT_FILE_BYTES};
 use crate::text::{encoding_name, format_bytes, Line, Projection};
 use crate::url::{Located, Url, UrlError};
@@ -69,6 +69,20 @@ pub enum ReadError {
         #[source]
         reason: AccessRefusal,
     },
+}
+
+fn open_error(
+    source: std::io::Error,
+    authored: &str,
+    display: impl FnOnce() -> String,
+) -> ReadError {
+    match source.kind() {
+        std::io::ErrorKind::NotFound => ReadError::NotFound(authored.to_owned()),
+        _ => ReadError::Io {
+            display: display(),
+            source,
+        },
+    }
 }
 
 /// One inclusive, one-based span of source lines.
@@ -188,12 +202,8 @@ pub(crate) fn read_under(
     })?;
     let real = std::fs::canonicalize(&located.path)
         .map(|real| resolve(&real))
-        .map_err(|source| match source.kind() {
-            std::io::ErrorKind::NotFound => ReadError::NotFound(authored.clone()),
-            _ => ReadError::Io {
-                display: display_path(&located.path, cwd, home),
-                source,
-            },
+        .map_err(|source| {
+            open_error(source, &authored, || display_path(&located.path, cwd, home))
         })?;
     if !real.path().starts_with(&real_root) {
         return Err(UrlError::Leaves {
@@ -238,13 +248,12 @@ fn project_path(
     let open = real.path();
     let selector = selector::parse_selector(selector)?;
     let display = display_path(&absolute, cwd, home);
-    let metadata = std::fs::metadata(open).map_err(|source| match source.kind() {
-        std::io::ErrorKind::NotFound => ReadError::NotFound(authored.to_owned()),
-        _ => ReadError::Io {
-            display: display.clone(),
-            source,
-        },
-    })?;
+    let metadata = std::fs::metadata(open)
+        .map_err(|source| open_error(source, authored, || display.clone()))?;
+    let io = |source| ReadError::Io {
+        display: display.clone(),
+        source,
+    };
     let access = if metadata.is_dir() {
         Access::List
     } else {
@@ -268,10 +277,7 @@ fn project_path(
                 [] | [_, _, ..] => return Err(SelectorError::directory_multi_range().into()),
             },
         };
-        let entries = listing::list(open).map_err(|source| ReadError::Io {
-            display: display.clone(),
-            source,
-        })?;
+        let entries = listing::list(open).map_err(io)?;
         let listing = listing::render(&entries, listing::now_ms(), offset, limit);
         return Ok(ReadView {
             path: display,
@@ -281,10 +287,7 @@ fn project_path(
             diags: listing.diags,
         });
     }
-    let bytes = std::fs::read(open).map_err(|source| ReadError::Io {
-        display: display.clone(),
-        source,
-    })?;
+    let bytes = std::fs::read(open).map_err(io)?;
     if matches!(selector, Selector::Whole) {
         if let Some((format, width, height)) = image::sniff(&bytes) {
             return Ok(ReadView {
@@ -306,7 +309,8 @@ fn project_path(
         }
     }
     let sniffed_nul = bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0);
-    let utf8 = std::str::from_utf8(&bytes).is_ok();
+    let decoded = std::str::from_utf8(&bytes);
+    let utf8 = decoded.is_ok();
     let utf16 = matches!(bytes.as_slice(), [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
     let facts = Facts {
         raw: selector.is_raw(),
@@ -329,32 +333,20 @@ fn project_path(
             })
         }
     }
-    let key = open.to_path_buf();
-    store.saw_bytes(&key, &bytes);
+    store.saw_bytes(open, &bytes);
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let raw_text = match String::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
-    };
+    let raw_text = decoded.map_or_else(
+        |_| String::from_utf8_lossy(&bytes),
+        std::borrow::Cow::Borrowed,
+    );
     let lines = Projection::of(&raw_text);
     let text = lines.lf_text();
     let shown = view::view(&selector, utf8, size > MAX_SNAPSHOT_FILE_BYTES, &lines);
     let page = page(&lines, &shown, &display, size);
-    let tag = shown.tag.then(|| store.record(&key, &text, None));
-    let (rendered, rows) = match (&tag, shown.raw) {
-        (Some(tag), false) => {
-            let rows = page
-                .rows
-                .iter()
-                .map(|row| Row {
-                    line: row.line,
-                    at: row.at + 1,
-                })
-                .collect();
-            (format!("[{display}#{tag}]\n{}", page.text), rows)
-        }
-        (None, false) => (page.text, page.rows),
-        (Some(_) | None, true) => (page.text, Vec::new()),
+    let tag = shown.tag.then(|| store.record(open, &text, None));
+    let rendered = match (&tag, shown.raw) {
+        (Some(tag), false) => format!("[{display}#{tag}]\n{}", page.text),
+        _ => page.text,
     };
     let rendered = with_notices(rendered, &page.diags);
     Ok(ReadView {
@@ -365,22 +357,11 @@ fn project_path(
             total_lines: shown.total,
             shown: page.shown,
             text,
-            rows,
+            rows: page.rows,
         }),
         rendered,
         diags: page.diags,
     })
-}
-
-/// Append one `<diag>` line per notice.
-fn with_notices(mut rendered: String, diags: &[Notice]) -> String {
-    for diag in diags {
-        if !rendered.is_empty() {
-            rendered.push('\n');
-        }
-        let _infallible = write!(rendered, "{diag}");
-    }
-    rendered
 }
 
 /// The edit anchor of `path`: relative inside `cwd`, `~/...` inside
@@ -419,8 +400,13 @@ struct Page {
 
 /// Write the `N:TEXT` rows of lines `start..=end` to `out` and record each
 /// in `rows`.
-fn numbered(lines: &[Line<'_>], span: LineSpan, out: &mut String, rows: &mut Vec<Row>) {
-    let mut at = out.bytes().filter(|byte| *byte == b'\n').count();
+fn numbered(
+    lines: &[Line<'_>],
+    span: LineSpan,
+    out: &mut String,
+    rows: &mut Vec<Row>,
+    mut at: usize,
+) -> usize {
     for (offset, line) in lines[span.start_line - 1..span.end_line].iter().enumerate() {
         if !out.is_empty() {
             out.push('\n');
@@ -433,6 +419,7 @@ fn numbered(lines: &[Line<'_>], span: LineSpan, out: &mut String, rows: &mut Vec
         });
         let _infallible = write!(out, "{number}:{}", line.text);
     }
+    at
 }
 
 /// The text, rows and notices of what the core decided a read of `lines`
@@ -442,6 +429,9 @@ fn page(lines: &Projection<'_>, shown: &View, label: &str, size: u64) -> Page {
     let mut text = String::new();
     let mut rows = Vec::new();
     let mut spans = Vec::with_capacity(shown.spans.len());
+    // Numbered pages with a tag start one row below the header. Each gap
+    // consumes one more row; no need to rescan the preceding spans.
+    let mut at = usize::from(shown.tag);
     for span in &shown.spans {
         let span_lines = LineSpan {
             start_line: span.start,
@@ -462,8 +452,9 @@ fn page(lines: &Projection<'_>, shown: &View, label: &str, size: u64) -> Page {
             if span.gap {
                 text.push('\n');
                 text.push_str(ELLIPSIS);
+                at += 1;
             }
-            numbered(&lines.lines, span_lines, &mut text, &mut rows);
+            at = numbered(&lines.lines, span_lines, &mut text, &mut rows, at);
         }
     }
     let diags = shown

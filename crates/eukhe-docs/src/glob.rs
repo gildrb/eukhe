@@ -10,10 +10,9 @@
 mod ranking;
 
 use std::{
-    fmt::Write as _,
     fs,
     num::NonZeroUsize,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -26,8 +25,8 @@ use crate::{
     notice::{Notice, NoticeKind, Tally},
     path_tree::format_grouped_paths,
     scope::{
-        has_glob_chars, is_eukhe_temp, is_missing, normalize_path_input, resolve_input_path,
-        split_top_level_semicolons, workspace_relative,
+        glob_start, is_eukhe_temp, normalize_path_input, search_target, split_top_level_semicolons,
+        workspace_relative,
     },
 };
 
@@ -142,14 +141,7 @@ impl GlobOutput {
     /// The text followed by one `<diag>` line per notice.
     #[must_use]
     pub fn render(&self) -> String {
-        let mut rendered = self.text.clone();
-        for notice in &self.notices {
-            if !rendered.is_empty() {
-                rendered.push('\n');
-            }
-            let _ = write!(rendered, "{notice}");
-        }
-        rendered
+        crate::notice::with_notices(self.text.clone(), &self.notices)
     }
 }
 
@@ -206,26 +198,20 @@ fn glob_until(
     let mut targets = Vec::new();
     let mut found_paths = 0_usize;
     for input in inputs {
-        let literal = resolve_input_path(&root, &input);
-        let (base, pattern, target_path, metadata) = match fs::metadata(&literal) {
-            Ok(metadata) => (input.clone(), None, literal, metadata),
-            Err(error) if is_missing(&error) => {
+        let (base, pattern, target_path, metadata) =
+            if let Some((literal, metadata)) = search_target(&root, &input)? {
+                (input.clone(), None, literal, metadata)
+            } else {
                 let (base, pattern) = parse_find_pattern(&input);
                 if base.bytes().all(|byte| byte == b'/') {
                     return Err(GlobError::RootSearch);
                 }
-                let target_path = resolve_input_path(&root, &base);
-                match fs::metadata(&target_path) {
-                    Ok(metadata) => (base, pattern, target_path, metadata),
-                    Err(error) if is_missing(&error) => {
-                        missing_paths.push(input);
-                        continue;
-                    }
-                    Err(error) => return Err(GlobError::Workspace(error)),
-                }
-            }
-            Err(error) => return Err(GlobError::Workspace(error)),
-        };
+                let Some((target_path, metadata)) = search_target(&root, &base)? else {
+                    missing_paths.push(input);
+                    continue;
+                };
+                (base, pattern, target_path, metadata)
+            };
         let canonical = fs::canonicalize(&target_path)?;
         let resolved = eukhe_types::path_policy::resolve(&canonical);
         gate.check(Access::List, &resolved, &input)
@@ -236,7 +222,7 @@ fn glob_until(
         // Walk the canonical root, but keep an external absolute root's spelling
         // for display, normalizing only lexical `.` and `..`.
         let visible_root = (Path::new(&base).is_absolute() && !canonical.starts_with(&root))
-            .then(|| lexical_normalize_absolute(&target_path));
+            .then(|| crate::path::lexical_normalize(&target_path));
         found_paths += 1;
         if (!metadata.is_file() && !metadata.is_dir()) || (pattern.is_some() && !metadata.is_dir())
         {
@@ -252,7 +238,7 @@ fn glob_until(
             visible_root,
         });
     }
-    if targets.is_empty() && found_paths == 0 {
+    if found_paths == 0 {
         return Err(GlobError::PathNotFound {
             paths: missing_paths,
         });
@@ -330,20 +316,14 @@ fn glob_until(
             )
         });
     }
-    if let Some(text) = excluded.describe(
+    notices.extend(excluded.warning(NoticeKind::Skipped,
         "excluded directories not listed (`.git` always; `node_modules` unless the pattern names it)",
-    ) {
-        notices.push(Notice::warn(NoticeKind::Skipped, text));
-    }
-    if let Some(text) = unreadable.describe("entries skipped (the walk could not read them)") {
-        notices.push(Notice::warn(NoticeKind::Skipped, text));
-    }
-    if !missing_paths.is_empty() {
-        notices.push(Notice::warn(
-            NoticeKind::MissingPaths,
-            missing_paths.join(", "),
-        ));
-    }
+    ));
+    notices.extend(unreadable.warning(
+        NoticeKind::Skipped,
+        "entries skipped (the walk could not read them)",
+    ));
+    notices.extend(Notice::missing_paths(&missing_paths));
     let text = if matches.is_empty() {
         if timed_out {
             String::new()
@@ -369,7 +349,7 @@ fn glob_until(
 /// The `;`-separated inputs; one input when the whole spelling exists or has
 /// no top-level `;`.
 fn split_inputs(root: &Path, raw: &str) -> Result<Vec<String>, GlobError> {
-    if fs::metadata(resolve_input_path(root, raw)).is_ok() {
+    if fs::metadata(root.join(raw)).is_ok() {
         return Ok(vec![raw.to_owned()]);
     }
     let parts = split_top_level_semicolons(raw);
@@ -394,11 +374,10 @@ fn split_inputs(root: &Path, raw: &str) -> Result<Vec<String>, GlobError> {
 /// Without a glob, the input is the base and the pattern is `None`.
 fn parse_find_pattern(input: &str) -> (String, Option<String>) {
     let normalized = input.replace('\\', "/");
-    let segments: Vec<&str> = normalized.split('/').collect();
-    let Some(first_glob) = segments.iter().position(|segment| has_glob_chars(segment)) else {
+    let Some(start) = glob_start(&normalized) else {
         return (normalized, None);
     };
-    if first_glob == 0 {
+    if start == 0 {
         let pattern = if normalized.starts_with("**/") {
             normalized
         } else {
@@ -406,10 +385,8 @@ fn parse_find_pattern(input: &str) -> (String, Option<String>) {
         };
         return (".".to_owned(), Some(pattern));
     }
-    (
-        segments[..first_glob].join("/"),
-        Some(segments[first_glob..].join("/")),
-    )
+    let (base, pattern) = normalized.split_at(start);
+    (base[..start - 1].to_owned(), Some(pattern.to_owned()))
 }
 
 struct WalkOutcome {
@@ -548,27 +525,6 @@ fn display_path(
             .replace('\\', "/"));
     }
     Ok(workspace_relative(root, path)?)
-}
-
-fn lexical_normalize_absolute(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-                normalized.push(component.as_os_str());
-            }
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(
-                    normalized.components().next_back(),
-                    Some(Component::Normal(_))
-                ) {
-                    normalized.pop();
-                }
-            }
-        }
-    }
-    normalized
 }
 
 fn modified_ms(metadata: &fs::Metadata) -> u64 {

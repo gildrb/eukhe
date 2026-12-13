@@ -5,7 +5,7 @@
 //! `crates/tools/src/read/selector.rs`.
 
 use std::{
-    io,
+    fs, io,
     path::{Component, Path, PathBuf},
 };
 
@@ -46,29 +46,33 @@ pub(crate) fn split_top_level_semicolons(input: &str) -> Vec<&str> {
     parts
 }
 
-/// Whether a path segment holds glob syntax.
-pub(crate) fn has_glob_chars(segment: &str) -> bool {
-    segment
-        .bytes()
-        .any(|byte| matches!(byte, b'*' | b'?' | b'[' | b'{'))
+/// Offset of the first segment with glob syntax in a slash-separated input.
+pub(crate) fn glob_start(input: &str) -> Option<usize> {
+    let metachar = input.find(['*', '?', '[', '{'])?;
+    Some(input[..metachar].rfind('/').map_or(0, |slash| slash + 1))
 }
 
-/// Joins a relative input onto `root`; absolute inputs stay as they are.
-pub(crate) fn resolve_input_path(root: &Path, input: &str) -> PathBuf {
-    let path = Path::new(input);
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        root.join(path)
+/// Resolve a search target. A missing component is a skipped input; other
+/// filesystem failures stop the search.
+pub(crate) fn search_target(
+    root: &Path,
+    input: &str,
+) -> io::Result<Option<(PathBuf, fs::Metadata)>> {
+    let path = root.join(input);
+    match fs::metadata(&path) {
+        Ok(metadata) => Ok(Some((path, metadata))),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::NotADirectory
+                    | io::ErrorKind::InvalidInput
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
-}
-
-/// Whether a metadata failure means the target does not exist.
-pub(crate) fn is_missing(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::InvalidInput
-    )
 }
 
 /// The name prefix of every temporary file of a document write: `temp()`

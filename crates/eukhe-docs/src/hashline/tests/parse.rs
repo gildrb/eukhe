@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::super::{
     input::split_sections,
+    messages::AbsoluteRangeOp,
     mismatch::{mismatch_error, MismatchDetails},
     parser::parse_patch,
     tokenizer::{tokenize, BlockTarget, Token},
@@ -526,7 +527,11 @@ fn tokenizer_recognizes_headers_ops_payloads_and_envelope() {
         &tokens[2],
         Token::OpBlock {
             line_num: 3,
-            target: BlockTarget::Replace { .. },
+            target: BlockTarget::Span {
+                op: AbsoluteRangeOp::Replace,
+                ..
+            },
+            register: None,
             had_colon: true,
         }
     ));
@@ -534,7 +539,10 @@ fn tokenizer_recognizes_headers_ops_payloads_and_envelope() {
     assert!(matches!(
         &tokens[4],
         Token::OpBlock {
-            target: BlockTarget::CutBlock { .. },
+            target: BlockTarget::Block {
+                op: AbsoluteRangeOp::Cut,
+                ..
+            },
             ..
         }
     ));

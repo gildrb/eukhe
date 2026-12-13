@@ -38,9 +38,7 @@ use crate::{
         selector::{line_in_ranges, parse_selector, split_path_and_selector, LineRange, Selector},
         Row,
     },
-    scope::{
-        has_glob_chars, is_missing, normalize_path_input, resolve_input_path, workspace_relative,
-    },
+    scope::{glob_start, normalize_path_input, search_target, workspace_relative},
     store::{EditStore, MAX_SNAPSHOT_FILE_BYTES},
     text::{format_bytes, lf_text},
 };
@@ -247,14 +245,7 @@ impl GrepOutput {
     /// The text followed by one `<diag>` line per notice.
     #[must_use]
     pub fn render(&self) -> String {
-        let mut rendered = self.text.clone();
-        for notice in &self.notices {
-            if !rendered.is_empty() {
-                rendered.push('\n');
-            }
-            let _ = write!(rendered, "{notice}");
-        }
-        rendered
+        crate::notice::with_notices(self.text.clone(), &self.notices)
     }
 }
 
@@ -402,13 +393,17 @@ pub(crate) fn grep_with(
     let roots = split_roots(&root, &request.path);
     let mut targets = Vec::new();
     let mut missing_paths = Vec::new();
+    let mut dirs = 0;
     for input in &roots {
         let (path, ranges) = parse_root(input)?;
         match resolve_target(&root, path)? {
             Some(target) => {
                 let (access, real) = match &target {
                     Target::File(path) => (Access::Read, path),
-                    Target::Directory { path, .. } => (Access::Search, path),
+                    Target::Directory { path, .. } => {
+                        dirs += 1;
+                        (Access::Search, path)
+                    }
                 };
                 gate.check(access, &resolve(real), input)
                     .map_err(|reason| GrepError::Refused {
@@ -425,13 +420,6 @@ pub(crate) fn grep_with(
             paths: missing_paths,
         });
     }
-    let dirs = targets
-        .iter()
-        .filter(|scoped| match scoped.target {
-            Target::File(_) => false,
-            Target::Directory { .. } => true,
-        })
-        .count();
     let scope = decide::scope(
         roots.len(),
         dirs,
@@ -564,39 +552,32 @@ fn notices(facts: &Noticed<'_>) -> Vec<Notice> {
         limits,
     } = *facts;
     let mut notices = Vec::new();
-    if !missing_paths.is_empty() {
-        notices.push(Notice::warn(
-            NoticeKind::MissingPaths,
-            missing_paths.join(", "),
-        ));
-    }
+    notices.extend(Notice::missing_paths(missing_paths));
     let size = format_bytes(limits.max_file_bytes);
     let skipped = [
-        (&searched.binary, "binary files (a NUL byte) not searched".to_owned()),
-        (&searched.unreadable, "unreadable files not searched".to_owned()),
+        (&searched.binary, "binary files (a NUL byte) not searched"),
+        (&searched.unreadable, "unreadable files not searched"),
         (
             &collected.excluded,
-            "excluded directories not searched (`.git` always; `node_modules` unless the path or glob names it)".to_owned(),
+            "excluded directories not searched (`.git` always; `node_modules` unless the path or glob names it)",
         ),
         (
             &collected.symlinks,
-            "symlinks not followed (name the target path to search it)".to_owned(),
+            "symlinks not followed (name the target path to search it)",
         ),
-        (&collected.walk_errors, "walk errors (these entries were not searched)".to_owned()),
+        (&collected.walk_errors, "walk errors (these entries were not searched)"),
     ];
     for (tally, what) in skipped {
-        if let Some(text) = tally.describe(&what) {
-            notices.push(Notice::warn(NoticeKind::Skipped, text));
-        }
+        notices.extend(tally.warning(NoticeKind::Skipped, what));
     }
-    if let Some(text) = searched.partial.describe(&format!(
-        "files over {size}: only their first {size} was searched"
-    )) {
-        notices.push(Notice::warn(NoticeKind::PartialScan, text));
-    }
-    if let Some(text) = untagged.describe("shown files have no tag, so `edit` cannot change them") {
-        notices.push(Notice::warn(NoticeKind::NotEditable, text));
-    }
+    notices.extend(searched.partial.warning(
+        NoticeKind::PartialScan,
+        format_args!("files over {size}: only their first {size} was searched"),
+    ));
+    notices.extend(untagged.warning(
+        NoticeKind::NotEditable,
+        "shown files have no tag, so `edit` cannot change them",
+    ));
     if searched.unsearched > 0 {
         notices.push(Notice::warn(
             NoticeKind::LimitReached,
@@ -830,7 +811,7 @@ fn parse_root(original: &str) -> Result<(&str, Vec<LineRange>), GrepError> {
             }
         },
     };
-    if !ranges.is_empty() && has_glob_chars(split.path) {
+    if !ranges.is_empty() && glob_start(split.path).is_some() {
         return Err(GrepError::InvalidSelector {
             message: format!("Line-range selector requires a single file, not a glob: {original}"),
         });
@@ -889,7 +870,7 @@ fn page_files(found: Vec<FileHit>, request: &GrepRequest, scope: decide::Scope) 
 /// existing path.
 fn split_roots(root: &Path, path: &str) -> Vec<String> {
     let whole = normalize_path_input(path);
-    if path.contains(';') && fs::metadata(resolve_input_path(root, whole)).is_ok() {
+    if path.contains(';') && fs::metadata(root.join(whole)).is_ok() {
         return vec![whole.to_owned()];
     }
     let roots: Vec<String> = path
@@ -908,42 +889,36 @@ fn split_roots(root: &Path, path: &str) -> Vec<String> {
 /// An existing file or directory, else the directory before the first glob
 /// segment with the rest as its glob; `None` when neither exists.
 fn resolve_target(root: &Path, input: &str) -> Result<Option<Target>, GrepError> {
-    let literal = resolve_input_path(root, input);
-    match fs::metadata(&literal) {
-        Ok(metadata) => {
-            let canonical = fs::canonicalize(&literal)?;
-            return Ok(Some(if metadata.is_dir() {
-                Target::Directory {
-                    path: canonical,
-                    glob: None,
-                }
-            } else {
-                Target::File(canonical)
-            }));
-        }
-        Err(error) if is_missing(&error) => {}
-        Err(error) => return Err(GrepError::Workspace(error)),
+    if let Some((literal, metadata)) = search_target(root, input)? {
+        let canonical = fs::canonicalize(&literal)?;
+        return Ok(Some(if metadata.is_dir() {
+            Target::Directory {
+                path: canonical,
+                glob: None,
+            }
+        } else {
+            Target::File(canonical)
+        }));
     }
     let normalized = input.replace('\\', "/");
-    let segments: Vec<&str> = normalized.split('/').collect();
-    let Some(first_glob) = segments.iter().position(|segment| has_glob_chars(segment)) else {
+    let Some(start) = glob_start(&normalized) else {
         return Ok(None);
     };
-    let base = if first_glob == 0 {
-        ".".to_owned()
+    let base = if start == 0 {
+        "."
     } else {
-        segments[..first_glob].join("/")
+        &normalized[..start - 1]
     };
-    let base = resolve_input_path(root, &base);
-    match fs::metadata(&base) {
-        Ok(metadata) if metadata.is_dir() => Ok(Some(Target::Directory {
-            path: fs::canonicalize(&base)?,
-            glob: Some(segments[first_glob..].join("/")),
-        })),
-        Ok(_) => Ok(None),
-        Err(error) if is_missing(&error) => Ok(None),
-        Err(error) => Err(GrepError::Workspace(error)),
+    let Some((path, metadata)) = search_target(root, base)? else {
+        return Ok(None);
+    };
+    if !metadata.is_dir() {
+        return Ok(None);
     }
+    Ok(Some(Target::Directory {
+        path: fs::canonicalize(path)?,
+        glob: Some(normalized[start..].to_owned()),
+    }))
 }
 
 /// The model-facing text of `files` and, per file, the rows it shows.

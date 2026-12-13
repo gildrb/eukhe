@@ -113,11 +113,21 @@ impl<'a> Projection<'a> {
     /// The text without its BOM, each line ending made `\n`.
     #[must_use]
     pub fn lf_text(&self) -> String {
-        let mut out =
-            String::with_capacity(self.lines.iter().map(|line| line.text.len() + 1).sum());
+        self.join(false, LineEnding::Lf)
+    }
+
+    /// Join the projected lines with one separator, optionally restoring the BOM.
+    pub(crate) fn join(&self, bom: bool, ending: LineEnding) -> String {
+        let separator = ending.as_str();
+        let mark = if bom { BOM } else { "" };
+        let size = self.lines.iter().map(|line| line.text.len()).sum::<usize>()
+            + self.lines.len().saturating_sub(1) * separator.len()
+            + mark.len();
+        let mut out = String::with_capacity(size);
+        out.push_str(mark);
         for (at, line) in self.lines.iter().enumerate() {
             if at > 0 {
-                out.push('\n');
+                out.push_str(separator);
             }
             out.push_str(line.text);
         }
@@ -144,7 +154,10 @@ impl<'a> Projection<'a> {
 /// stays).
 #[must_use]
 pub fn lf_text(content: &str) -> String {
-    Projection::of(content).lf_text()
+    content
+        .strip_prefix(BOM)
+        .unwrap_or(content)
+        .replace("\r\n", "\n")
 }
 
 /// One call of `bend/ffi_doc_lines.bend`: the request's kind mark (`L`,

@@ -103,8 +103,7 @@ pub(crate) fn format_anchored_context<S: AsRef<str>>(
     rows
 }
 
-/// Concrete range operation rejected because its absolute end precedes its
-/// start.
+/// An absolute range operation, including its spelling in a parse error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum AbsoluteRangeOp {
     Replace,
@@ -120,38 +119,19 @@ impl std::fmt::Display for AbsoluteRangeOp {
     }
 }
 
-fn reg_suffix(register: Option<&str>) -> String {
+fn range_op(
+    op: AbsoluteRangeOp,
+    locator: impl std::fmt::Display,
+    register: Option<&str>,
+) -> String {
+    let keyword = match op {
+        AbsoluteRangeOp::Replace => HL_PUT_KEYWORD,
+        AbsoluteRangeOp::Cut => HL_CUT_KEYWORD,
+    };
     match register {
-        Some(reg) => format!(" @{reg}"),
-        None => String::new(),
-    }
-}
-
-fn range_op_single(op: AbsoluteRangeOp, line: u32, register: Option<&str>) -> String {
-    let suffix = reg_suffix(register);
-    match op {
-        AbsoluteRangeOp::Replace => {
-            if register.is_some() {
-                format!("{HL_PUT_KEYWORD} {line}{suffix}")
-            } else {
-                format!("{HL_PUT_KEYWORD} {line}:")
-            }
-        }
-        AbsoluteRangeOp::Cut => format!("{HL_CUT_KEYWORD} {line}{suffix}"),
-    }
-}
-
-fn range_op_range(op: AbsoluteRangeOp, start: u32, end: u32, register: Option<&str>) -> String {
-    let suffix = reg_suffix(register);
-    match op {
-        AbsoluteRangeOp::Replace => {
-            if register.is_some() {
-                format!("{HL_PUT_KEYWORD} {start}{HL_RANGE_SEP}{end}{suffix}")
-            } else {
-                format!("{HL_PUT_KEYWORD} {start}{HL_RANGE_SEP}{end}:")
-            }
-        }
-        AbsoluteRangeOp::Cut => format!("{HL_CUT_KEYWORD} {start}{HL_RANGE_SEP}{end}{suffix}"),
+        Some(name) => format!("{keyword} {locator} @{name}"),
+        None if op == AbsoluteRangeOp::Replace => format!("{keyword} {locator}:"),
+        None => format!("{keyword} {locator}"),
     }
 }
 
@@ -166,7 +146,7 @@ pub(crate) fn invalid_absolute_range_message(
     op: AbsoluteRangeOp,
     register: Option<&str>,
 ) -> String {
-    let single = range_op_single(op, start, register);
+    let single = range_op(op, start, register);
     let message = format!(
         "line {patch_line}: Invalid absolute range: start {start}, end {end}. The value after \
          `{HL_RANGE_SEP}` is an absolute source line, not a line count or replacement length. For \
@@ -174,7 +154,11 @@ pub(crate) fn invalid_absolute_range_message(
     );
     match start.checked_add(end).and_then(|sum| sum.checked_sub(1)) {
         Some(counted_end) if counted_end >= start => {
-            let counted = range_op_range(op, start, counted_end, register);
+            let counted = range_op(
+                op,
+                format_args!("{start}{HL_RANGE_SEP}{counted_end}"),
+                register,
+            );
             format!("{message} For {end} lines starting at {start}, use `{counted}`.")
         }
         Some(_) | None => message,
@@ -414,16 +398,7 @@ pub(crate) fn empty_register_paste_warning(name: &str, known: &[&str]) -> String
         "`@{name}` was empty — no `CUT … @{name}` precedes this op in this call and no persisted \
          register has that name — so nothing was pasted."
     );
-    if known.is_empty() {
-        base
-    } else {
-        let available = known
-            .iter()
-            .map(|k| format!("`@{k}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("{base} Available registers: {available}.")
-    }
+    with_registers(base, known)
 }
 
 /// Named paste over a *span* read a register that holds nothing.
@@ -438,16 +413,20 @@ pub(crate) fn empty_register_span_paste_message(name: &str, known: &[&str]) -> S
          nothing back. Capture the register first (`CUT … @{name}`), or use `CUT` if deleting the \
          range is what you meant."
     );
-    if known.is_empty() {
-        base
-    } else {
-        let available = known
-            .iter()
-            .map(|k| format!("`@{k}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("{base} Available registers: {available}.")
+    with_registers(base, known)
+}
+
+fn with_registers(mut base: String, known: &[&str]) -> String {
+    if let Some((first, rest)) = known.split_first() {
+        base.push_str(" Available registers: `@");
+        base.push_str(first);
+        for name in rest {
+            base.push_str("`, `@");
+            base.push_str(name);
+        }
+        base.push_str("`.");
     }
+    base
 }
 
 /// Unlabeled paste with two or more unlabeled cuts pending.
@@ -629,32 +608,20 @@ pub(crate) fn path_recovered_from_tag_message(
 /// Compress a line list into a sorted `1-4, 7, 10-12` range string.
 fn format_line_ranges(lines: &[u32]) -> String {
     let set: BTreeSet<u32> = lines.iter().copied().collect();
-    if set.is_empty() {
-        return String::new();
-    }
     let sorted: Vec<u32> = set.into_iter().collect();
-    let mut parts = Vec::new();
-    let mut start = sorted[0];
-    let mut prev = sorted[0];
-    for &current in &sorted[1..] {
-        if current == prev + 1 {
-            prev = current;
-            continue;
-        }
-        if start == prev {
-            parts.push(format!("{start}"));
-        } else {
-            parts.push(format!("{start}-{prev}"));
-        }
-        start = current;
-        prev = current;
-    }
-    if start == prev {
-        parts.push(format!("{start}"));
-    } else {
-        parts.push(format!("{start}-{prev}"));
-    }
-    parts.join(", ")
+    sorted
+        .chunk_by(|prev, current| *current == *prev + 1)
+        .map(|range| {
+            let start = range[0];
+            let end = range[range.len() - 1];
+            if start == end {
+                start.to_string()
+            } else {
+                format!("{start}-{end}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// One anchored line whose actual content is being surfaced in an error
