@@ -29,7 +29,7 @@ use serde_json::{json, Map, Value};
 use crate::protocol::{response_failure, response_success, DaemonOutbound, DaemonResponse};
 use crate::worker::{EventPump, HostedSession, OutboundFrame, SessionSlot};
 
-const SIDE_QUESTION_INSTRUCTION: &str = "The user asked this via `/btw` — a temporary side thread cloned from the main conversation to answer a question without interrupting the main work. Tools (including `python`) are deactivated in this side thread and return an error if called; answer using only the conversation context above. The user may send follow-up side questions. Nothing here is added to the main session, so don't start or plan main-session work from this thread.";
+const SIDE_QUESTION_INSTRUCTION: &str = "The user asked this via `/btw` — a temporary side thread cloned from the main conversation to answer a question without interrupting the main work. Tools (including `python`) are deactivated in this side thread and return an error if called; answer using only the conversation context above. The user may send follow-up side questions. Nothing here is added to the main session, so don't start or plan main-session work from this thread.\n\n";
 
 /// The deactivated-tool answer a side-thread tool call reads.
 const SIDE_QUESTION_TOOL_BLOCKED: &str =
@@ -41,12 +41,12 @@ const SIDE_QUESTION_MAX_TURNS: u32 = 3;
 /// Prompt sent to the side run: the question wrapped in a side-question tag,
 /// with the side-thread instruction prepended on the first turn.
 fn side_question_prompt(question: &str, is_first_turn: bool) -> String {
-    let body = if is_first_turn {
-        format!("{SIDE_QUESTION_INSTRUCTION}\n\n{question}")
+    let prefix = if is_first_turn {
+        SIDE_QUESTION_INSTRUCTION
     } else {
-        question.to_string()
+        ""
     };
-    format!("<side_question>\n{body}\n</side_question>")
+    format!("<side_question>\n{prefix}{question}\n</side_question>")
 }
 
 /// One completed side-question exchange, replayed into a follow-up run.
@@ -103,35 +103,46 @@ fn side_question_event_value(
 }
 
 impl SideQuestionOutcome {
-    /// The TS wire status of this outcome.
-    fn status_str(&self) -> &'static str {
-        match self {
-            SideQuestionOutcome::Complete { .. } => SIDE_QUESTION_STATUS_COMPLETE,
-            SideQuestionOutcome::Aborted { .. } => SIDE_QUESTION_STATUS_CANCELLED,
-            SideQuestionOutcome::Failed { .. } => SIDE_QUESTION_STATUS_ERROR,
-        }
+    /// The TS status, answer (partial on abort/failure), and optional error
+    /// belong to one terminal event.
+    fn event(&self, request: &SideQuestionRequest) -> Value {
+        let (answer, status, error) = match self {
+            Self::Complete { answer } => (answer, SIDE_QUESTION_STATUS_COMPLETE, None),
+            Self::Aborted { answer } => (answer, SIDE_QUESTION_STATUS_CANCELLED, None),
+            Self::Failed { answer, error } => {
+                (answer, SIDE_QUESTION_STATUS_ERROR, Some(error.as_str()))
+            }
+        };
+        side_question_event_value(request, answer, status, error)
     }
 
-    /// The answer text carried by the final event (partial on abort/failure).
-    fn answer(&self) -> &str {
-        match self {
-            SideQuestionOutcome::Complete { answer }
-            | SideQuestionOutcome::Aborted { answer }
-            | SideQuestionOutcome::Failed { answer, .. } => answer,
-        }
-    }
-
-    /// The error message carried by the final event, when the run failed.
-    fn error_message(&self) -> Option<&str> {
-        match self {
-            SideQuestionOutcome::Failed { error, .. } => Some(error.as_str()),
-            SideQuestionOutcome::Complete { .. } | SideQuestionOutcome::Aborted { .. } => None,
+    fn answered(answer: String) -> Self {
+        if answer.is_empty() {
+            Self::Failed {
+                answer,
+                error: "The side question ended without an answer".to_string(),
+            }
+        } else {
+            Self::Complete { answer }
         }
     }
 }
 
 fn cx() -> &'static Context {
     &BACKGROUND_CONTEXT
+}
+
+/// Both commands identify a run by its id and the same client default.
+fn run_identity(payload: &Value) -> (&str, &str) {
+    let id = payload
+        .get("sideQuestionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let client = payload
+        .get("clientId")
+        .and_then(Value::as_str)
+        .unwrap_or("anonymous");
+    (id, client)
 }
 
 /// A live run (TS `sideQuestionRuns` entries): which client owns it and how
@@ -173,45 +184,22 @@ impl SideQuestionManager {
     /// the response acknowledges before the run answers, results stream as
     /// `side_question_event` frames.
     pub(crate) fn start(&self, payload: &Value) -> DaemonResponse {
-        let side_question_id = payload
-            .get("sideQuestionId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        const COMMAND: &str = "start_side_question";
+        let fail = |message: &str| response_failure(None, COMMAND, message, None);
+        let (side_question_id, client_id) = run_identity(payload);
         if side_question_id.is_empty() {
-            return response_failure(
-                None,
-                "start_side_question",
-                "Side question id is required",
-                None,
-            );
+            return fail("Side question id is required");
         }
         let question = payload
             .get("question")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+            .unwrap_or_default();
         if question.is_empty() {
-            return response_failure(
-                None,
-                "start_side_question",
-                "Question cannot be empty",
-                None,
-            );
+            return fail("Question cannot be empty");
         }
         let Some(hosted) = self.session.get() else {
-            return response_failure(
-                None,
-                "start_side_question",
-                "Session is still initializing",
-                None,
-            );
+            return fail("Session is still initializing");
         };
-        let client_id = payload
-            .get("clientId")
-            .and_then(Value::as_str)
-            .unwrap_or("anonymous")
-            .to_string();
         let previous_turns: Vec<SideQuestionTurn> = payload
             .get("previousTurns")
             .and_then(Value::as_array)
@@ -230,33 +218,21 @@ impl SideQuestionManager {
             // either admitted before the close's aborts (and aborted with
             // the rest) or rejected once the close owns the registry.
             if self.closing.load(Ordering::SeqCst) {
-                return response_failure(
-                    None,
-                    "start_side_question",
-                    &format!("Active session {} is closing", self.active_session_id),
-                    None,
-                );
+                return fail(&format!(
+                    "Active session {} is closing",
+                    self.active_session_id
+                ));
             }
-            if runs.contains_key(&side_question_id) {
-                return response_failure(
-                    None,
-                    "start_side_question",
-                    &format!("Side question already exists: {side_question_id}"),
-                    None,
-                );
+            if runs.contains_key(side_question_id) {
+                return fail(&format!("Side question already exists: {side_question_id}"));
             }
             if runs.values().any(|run| run.client_id == client_id) {
-                return response_failure(
-                    None,
-                    "start_side_question",
-                    "A side question is already running for this client and session",
-                    None,
-                );
+                return fail("A side question is already running for this client and session");
             }
             runs.insert(
-                side_question_id.clone(),
+                side_question_id.to_owned(),
                 SideQuestionRun {
-                    client_id,
+                    client_id: client_id.to_owned(),
                     abort: controller.clone(),
                 },
             );
@@ -264,32 +240,27 @@ impl SideQuestionManager {
         self.spawn_run(
             hosted,
             SideQuestionRequest {
-                side_question_id,
-                question,
+                side_question_id: side_question_id.to_owned(),
+                question: question.to_owned(),
                 previous_turns,
             },
             controller.signal(),
         );
-        response_success(None, "start_side_question", None)
+        response_success(None, COMMAND, None)
     }
 
     /// `abort_side_question` (TS handler): only the owner client can abort.
     pub(crate) fn abort(&self, payload: &Value) -> DaemonResponse {
-        let side_question_id = payload
-            .get("sideQuestionId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let client_id = payload
-            .get("clientId")
-            .and_then(Value::as_str)
-            .unwrap_or("anonymous");
+        let (side_question_id, client_id) = run_identity(payload);
         let runs = self.runs.lock().unwrap();
-        let aborted = match runs.get(side_question_id) {
-            Some(run) if run.client_id == client_id => {
-                run.abort.abort(None);
-                true
-            }
-            _ => false,
+        let owned = runs
+            .get(side_question_id)
+            .filter(|run| run.client_id == client_id);
+        let aborted = if let Some(run) = owned {
+            run.abort.abort(None);
+            true
+        } else {
+            false
         };
         response_success(
             None,
@@ -366,13 +337,13 @@ impl SideQuestionManager {
                 );
             };
             emit_running("");
-            let outcome = run_side_question(&hosted, &request, &signal, &emit_running).await;
-            let event = side_question_event_value(
-                &request,
-                outcome.answer(),
-                outcome.status_str(),
-                outcome.error_message(),
-            );
+            let outcome = run_side_question(&hosted, &request, &signal, &emit_running)
+                .await
+                .unwrap_or_else(|error| SideQuestionOutcome::Failed {
+                    answer: String::new(),
+                    error: error.to_string(),
+                });
+            let event = outcome.event(&request);
             // The registry entry drops BEFORE the terminal frame queues, and
             // both run under ONE registry hold: a same-id restart that reacts
             // to the cancelled event can only take the lock after this hold
@@ -411,33 +382,25 @@ async fn run_side_question(
     request: &SideQuestionRequest,
     signal: &AbortSignal,
     on_update: &(dyn Fn(&str) + Send + Sync),
-) -> SideQuestionOutcome {
-    let failed = |error: String| SideQuestionOutcome::Failed {
-        answer: String::new(),
-        error,
-    };
-    let main = match hosted.main() {
-        Ok(main) => main,
-        Err(error) => return failed(error.to_string()),
-    };
-    let (agent, view) = match futures::try_join!(
+) -> anyhow::Result<SideQuestionOutcome> {
+    let main = hosted.main()?;
+    let (agent, view) = futures::try_join!(
         main.agent(cx()),
         main.context(
             cx(),
             eukhe_durable::harness::types::ContextOptions::default()
         )
-    ) {
-        Ok(read) => read,
-        Err(error) => return failed(error.to_string()),
-    };
-    let Some(model) = agent.model.as_ref().and_then(|model| {
-        hosted
-            .deps()
-            .models
-            .get_model(&model.provider, &model.model_id)
-    }) else {
-        return failed("Select a model before asking a side question".to_string());
-    };
+    )?;
+    let model = agent
+        .model
+        .as_ref()
+        .and_then(|model| {
+            hosted
+                .deps()
+                .models
+                .get_model(&model.provider, &model.model_id)
+        })
+        .ok_or_else(|| anyhow::anyhow!("Select a model before asking a side question"))?;
     // The tools the main context offers, declared the same so the cache
     // prefix holds; the side loop never executes one.
     let tools: Vec<Tool> = agent.tools.iter().map(|tool| tool.tool()).collect();
@@ -457,7 +420,7 @@ async fn run_side_question(
             &turn.question,
             index == 0,
         )));
-        let mut answer: AssistantMessage = match serde_json::from_value(json!({
+        let answer: AssistantMessage = serde_json::from_value(json!({
             "role": "assistant",
             "content": [{ "type": "text", "text": turn.answer }],
             "api": model.api,
@@ -469,11 +432,7 @@ async fn run_side_question(
             },
             "stopReason": "stop",
             "timestamp": 0,
-        })) {
-            Ok(answer) => answer,
-            Err(error) => return failed(error.to_string()),
-        };
-        answer.thinking_level = None;
+        }))?;
         messages.push(Message::Assistant(answer));
     }
     messages.push(user_message(side_question_prompt(
@@ -482,9 +441,8 @@ async fn run_side_question(
     )));
 
     let mut answer = String::new();
-    // The text of every assistant turn this run appended (a turn-capped
-    // run ends on tool results; its answer is the last non-empty text).
-    let mut turn_texts: Vec<String> = Vec::new();
+    // At the tool cap the last non-empty turn wins over the streamed partial.
+    let mut last_text = None;
     let mut tool_turns = 0u32;
     let mut retries = 0u64;
     loop {
@@ -519,39 +477,14 @@ async fn run_side_question(
         }
         let message = stream.result().await;
         if signal.aborted() || message.stop_reason == StopReason::Aborted {
-            return SideQuestionOutcome::Aborted { answer };
+            return Ok(SideQuestionOutcome::Aborted { answer });
         }
-        let text = assistant_text(&message);
-        let calls: Vec<ToolCall> = message
-            .content
-            .iter()
-            .filter_map(|block| match block {
-                AssistantContentBlock::ToolCall(call) => Some(call.clone()),
-                AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-            })
-            .collect();
-        messages.push(Message::Assistant(message.clone()));
-        turn_texts.push(text);
-        if !calls.is_empty() && message.stop_reason != StopReason::Error {
-            // Tools are deactivated in this side thread: each call
-            // answers the block error, and the next turn answers from
-            // context; the cap backstops a model that keeps calling.
-            tool_turns += 1;
-            if tool_turns >= SIDE_QUESTION_MAX_TURNS {
-                return capped_answer(turn_texts, answer);
-            }
-            for call in calls {
-                messages.push(Message::ToolResult(blocked_result(&call)));
-            }
-            continue;
-        }
-        match message.stop_reason {
-            StopReason::Error
-                if retry.enabled
-                    && retries < u64::from(retry.max_retries)
-                    && is_retryable_assistant_error(&message) =>
+        if message.stop_reason == StopReason::Error {
+            if retry.enabled
+                && retries < u64::from(retry.max_retries)
+                && is_retryable_assistant_error(&message)
             {
-                // Drop the failed assistant turn and re-run (the old
+                // Leave the failed assistant turn out of the re-run (the old
                 // engine's recovery), after the policy's backoff, never
                 // before the server's wait; a server wait above the cap
                 // fails at once with the server's time. A cancel that
@@ -568,55 +501,51 @@ async fn run_side_question(
                     RetryWait::After(delay) => delay,
                     RetryWait::Refused { server_ms, cap_ms } => {
                         let error = message.error_message.as_deref().unwrap_or_default();
-                        return SideQuestionOutcome::Failed {
+                        return Ok(SideQuestionOutcome::Failed {
                             answer,
                             error: RetryWait::refusal(server_ms, cap_ms, error),
-                        };
+                        });
                     }
                 };
-                messages.pop();
-                turn_texts.pop();
                 let cancelled = signal.cancellation_token();
                 tokio::select! {
                     () = tokio::time::sleep(Duration::from_millis(delay as u64)) => {}
-                    () = cancelled.cancelled() => return SideQuestionOutcome::Aborted { answer },
+                    () = cancelled.cancelled() => return Ok(SideQuestionOutcome::Aborted { answer }),
                 }
                 retries += 1;
+                continue;
             }
-            StopReason::Error => {
-                return SideQuestionOutcome::Failed {
-                    answer,
-                    error: message
-                        .error_message
-                        .unwrap_or_else(|| "Side question failed".to_string()),
-                };
-            }
-            _ if answer.is_empty() => {
-                return SideQuestionOutcome::Failed {
-                    answer,
-                    error: "The side question ended without an answer".to_string(),
-                };
-            }
-            _ => return SideQuestionOutcome::Complete { answer },
+            return Ok(SideQuestionOutcome::Failed {
+                answer,
+                error: message
+                    .error_message
+                    .unwrap_or_else(|| "Side question failed".to_string()),
+            });
         }
-    }
-}
 
-/// The answer of a turn-capped run (it ended on tool results): the last
-/// non-empty text its turns produced, else the streamed partial.
-fn capped_answer(turn_texts: Vec<String>, streamed: String) -> SideQuestionOutcome {
-    let answer = turn_texts
-        .into_iter()
-        .rev()
-        .find(|text| !text.is_empty())
-        .unwrap_or(streamed);
-    if answer.is_empty() {
-        SideQuestionOutcome::Failed {
-            answer: String::new(),
-            error: "The side question ended without an answer".to_string(),
+        let mut calls = message
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                AssistantContentBlock::ToolCall(call) => Some(call),
+                AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
+            })
+            .peekable();
+        if calls.peek().is_none() {
+            return Ok(SideQuestionOutcome::answered(answer));
         }
-    } else {
-        SideQuestionOutcome::Complete { answer }
+        // Tools are deactivated in this side thread: each call answers
+        // the block error, and the next turn answers from context.
+        let text = assistant_text(&message);
+        if !text.is_empty() {
+            last_text = Some(text);
+        }
+        tool_turns += 1;
+        if tool_turns >= SIDE_QUESTION_MAX_TURNS {
+            return Ok(SideQuestionOutcome::answered(last_text.unwrap_or(answer)));
+        }
+        messages.push(Message::Assistant(message.clone()));
+        messages.extend(calls.map(|call| Message::ToolResult(blocked_result(call))));
     }
 }
 

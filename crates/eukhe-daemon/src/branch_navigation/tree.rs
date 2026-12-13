@@ -28,7 +28,7 @@ use eukhe_durable::types::{
     EntryQuery, EntryRecord, Storage,
 };
 use eukhe_types::pi_ai::{ContentBlockText, Message, UserContent, UserContentBlock};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::worker::durable_host::wire_messages::{
     assistant_context_tokens, entry_wire_message_with,
@@ -287,59 +287,47 @@ fn entry_json(entry: &TreeEntry) -> Option<Value> {
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let kind = record.kind.as_str();
-    let mut object = Map::new();
-    let entry_type = if kind == COMPACTION_ENTRY.kind() {
-        "compaction"
-    } else if is_custom_entry(record) {
-        "custom_message"
-    } else if kind == BRANCH_SUMMARY_ENTRY.kind() {
-        "branch_summary"
-    } else {
-        "message"
+    let header = |entry_type: &str| {
+        json!({
+            "type": entry_type,
+            "id": record.id.to_string(),
+            "parentId": entry.parent.map(|parent| parent.to_string()),
+            "timestamp": crate::util::iso_from_unix_ms(timestamp),
+        })
     };
-    object.insert("type".to_owned(), json!(entry_type));
-    object.insert("id".to_owned(), json!(record.id.to_string()));
-    object.insert(
-        "parentId".to_owned(),
-        entry
-            .parent
-            .map_or(Value::Null, |parent| json!(parent.to_string())),
-    );
-    object.insert(
-        "timestamp".to_owned(),
-        json!(crate::util::iso_from_unix_ms(timestamp)),
-    );
-    match entry_type {
-        "compaction" => {
-            object.insert("summary".to_owned(), message["summary"].clone());
-            let first_kept = record.head.unwrap_or(record.id);
-            object.insert("firstKeptEntryId".to_owned(), json!(first_kept.to_string()));
-            object.insert("tokensBefore".to_owned(), json!(entry.tokens_before));
-        }
-        "custom_message" => {
-            for key in ["customType", "content", "details", "display"] {
-                if let Some(value) = message.get(key) {
-                    object.insert(key.to_owned(), value.clone());
-                }
+    let object = if kind == COMPACTION_ENTRY.kind() {
+        let mut object = header("compaction");
+        object["summary"] = message["summary"].clone();
+        object["firstKeptEntryId"] = Value::String(record.head.unwrap_or(record.id).to_string());
+        object["tokensBefore"] = json!(entry.tokens_before);
+        object
+    } else if is_custom_entry(record) {
+        let mut object = header("custom_message");
+        for key in ["customType", "content", "details", "display"] {
+            if let Some(value) = message.get(key) {
+                object[key] = value.clone();
             }
         }
-        "branch_summary" => {
-            let data: BranchSummaryData =
-                serde_json::from_value(Value::from(record.data.as_ref()?)).ok()?;
-            object.insert("fromId".to_owned(), json!(data.from_id));
-            object.insert("summary".to_owned(), json!(data.summary));
-            if let Some(details) = data.details {
-                object.insert("details".to_owned(), details);
-            }
-            if let Some(from_hook) = data.from_hook {
-                object.insert("fromHook".to_owned(), json!(from_hook));
-            }
+        object
+    } else if kind == BRANCH_SUMMARY_ENTRY.kind() {
+        let mut object = header("branch_summary");
+        let data: BranchSummaryData =
+            serde_json::from_value(Value::from(record.data.as_ref()?)).ok()?;
+        object["fromId"] = Value::String(data.from_id);
+        object["summary"] = Value::String(data.summary);
+        if let Some(details) = data.details {
+            object["details"] = details;
         }
-        _ => {
-            object.insert("message".to_owned(), message);
+        if let Some(from_hook) = data.from_hook {
+            object["fromHook"] = json!(from_hook);
         }
-    }
-    Some(Value::Object(object))
+        object
+    } else {
+        let mut object = header("message");
+        object["message"] = message;
+        object
+    };
+    Some(object)
 }
 
 /// The user-facing conversations (the root and the ownerless forks), in

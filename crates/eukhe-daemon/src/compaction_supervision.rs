@@ -22,6 +22,7 @@
 //! `compaction_end` broadcast clears every attached loader.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -63,20 +64,40 @@ pub(crate) struct CompactionSupervision {
 /// same attached clients), the run's reason, and the abort bookkeeping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InFlightCompaction {
-    active_session_id: String,
-    reason: CompactionReason,
+    subject: TerminalCompaction,
     /// The abort counter at the moment the arm was taken: a watch task
     /// declares terminal only for the abort it observed.
     abort_epoch: u64,
-    abort_requested_at_epoch: Option<u64>,
+    phase: AbortPhase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AbortPhase {
+    Running,
+    Requested,
     /// The supervisor already declared this run terminal (the synthetic
     /// end went out); a late real end must not redeclare.
-    terminal: bool,
+    Declared,
     /// The run is the empty-slot fallback's synthetic stand-in, armed
     /// before its real `compaction_start` was ever observed: a start
     /// frame that arrives while this run holds a pending abort reveals
     /// the very run that abort targeted, so the abort carries onto it.
-    synthetic: bool,
+    Fallback,
+}
+
+impl InFlightCompaction {
+    fn request_abort(&mut self) -> Option<u64> {
+        match self.phase {
+            AbortPhase::Declared => return None,
+            AbortPhase::Running => self.phase = AbortPhase::Requested,
+            AbortPhase::Requested | AbortPhase::Fallback => {}
+        }
+        Some(self.abort_epoch)
+    }
+
+    fn pending(&self) -> bool {
+        matches!(self.phase, AbortPhase::Requested | AbortPhase::Fallback)
+    }
 }
 
 /// The terminal declaration returned to the watch task: everything the
@@ -103,19 +124,22 @@ impl CompactionSupervision {
             .next_epoch
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut state = self.state.lock().expect("compaction supervision lock");
-        let carried_abort = match state.as_ref() {
-            Some(run) if run.synthetic && !run.terminal => Some(epoch),
-            _ => None,
-        };
+        let carry = state
+            .as_ref()
+            .is_some_and(|run| run.phase == AbortPhase::Fallback);
         *state = Some(InFlightCompaction {
-            active_session_id: active_session_id.to_string(),
-            reason,
+            subject: TerminalCompaction {
+                active_session_id: active_session_id.to_string(),
+                reason,
+            },
             abort_epoch: epoch,
-            abort_requested_at_epoch: carried_abort,
-            terminal: false,
-            synthetic: false,
+            phase: if carry {
+                AbortPhase::Requested
+            } else {
+                AbortPhase::Running
+            },
         });
-        carried_abort
+        carry.then_some(epoch)
     }
 
     /// Arm the fallback run of an abort that found no observed run and no
@@ -131,28 +155,17 @@ impl CompactionSupervision {
     /// `None`.
     pub(crate) fn arm_aborted_fallback(&self, active_session_id: &str) -> Option<u64> {
         let mut state = self.state.lock().expect("compaction supervision lock");
-        match state.as_mut() {
-            Some(run) if run.terminal => None,
-            Some(run) => {
-                let epoch = run.abort_epoch;
-                run.abort_requested_at_epoch = Some(epoch);
-                Some(epoch)
-            }
-            None => {
-                let epoch = self
-                    .next_epoch
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                *state = Some(InFlightCompaction {
-                    active_session_id: active_session_id.to_string(),
-                    reason: CompactionReason::Manual,
-                    abort_epoch: epoch,
-                    abort_requested_at_epoch: Some(epoch),
-                    terminal: false,
-                    synthetic: true,
-                });
-                Some(epoch)
-            }
-        }
+        let run = state.get_or_insert_with(|| InFlightCompaction {
+            subject: TerminalCompaction {
+                active_session_id: active_session_id.to_string(),
+                reason: CompactionReason::Manual,
+            },
+            abort_epoch: self
+                .next_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+            phase: AbortPhase::Fallback,
+        });
+        run.request_abort()
     }
 
     /// A `compaction_end` frame flowed through: the run settled on its
@@ -169,18 +182,10 @@ impl CompactionSupervision {
     /// before the relaunch replays the create.
     pub(crate) fn observe_worker_gone(&self) -> Option<TerminalCompaction> {
         let mut state = self.state.lock().expect("compaction supervision lock");
-        let declared = match state.as_mut() {
-            Some(run) if run.abort_requested_at_epoch.is_some() && !run.terminal => {
-                run.terminal = true;
-                Some(TerminalCompaction {
-                    active_session_id: run.active_session_id.clone(),
-                    reason: run.reason,
-                })
-            }
-            _ => None,
-        };
-        *state = None;
-        declared
+        state
+            .take()
+            .filter(InFlightCompaction::pending)
+            .map(|run| run.subject)
     }
 
     /// An `abort_compaction` landed at the supervisor: mark the armed run
@@ -188,13 +193,7 @@ impl CompactionSupervision {
     /// means nothing to supervise — the TS abort is a silent no-op then.
     pub(crate) fn request_abort(&self) -> Option<u64> {
         let mut state = self.state.lock().expect("compaction supervision lock");
-        let run = state.as_mut()?;
-        if run.terminal {
-            return None;
-        }
-        let epoch = run.abort_epoch;
-        run.abort_requested_at_epoch = Some(epoch);
-        Some(epoch)
+        state.as_mut()?.request_abort()
     }
 
     /// Declare the run terminal when the abort this watch task observed
@@ -204,14 +203,11 @@ impl CompactionSupervision {
     pub(crate) fn declare_terminal_if_unresolved(&self, epoch: u64) -> Option<TerminalCompaction> {
         let mut state = self.state.lock().expect("compaction supervision lock");
         let run = state.as_mut()?;
-        if run.terminal || run.abort_requested_at_epoch != Some(epoch) {
+        if run.abort_epoch != epoch || !run.pending() {
             return None;
         }
-        run.terminal = true;
-        Some(TerminalCompaction {
-            active_session_id: run.active_session_id.clone(),
-            reason: run.reason,
-        })
+        run.phase = AbortPhase::Declared;
+        Some(run.subject.clone())
     }
 }
 
@@ -264,9 +260,6 @@ impl TerminalCompactionJournal {
         };
         let mut latest = HashMap::new();
         for line in content.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
             let Ok(record) = serde_json::from_str::<TerminalCompactionRecord>(line) else {
                 continue;
             };
@@ -294,14 +287,20 @@ impl TerminalCompactionJournal {
         {
             return Ok(());
         }
+        self.persist(record)
+    }
+
+    /// First attempt and replay take the same durable-write path. The
+    /// manual displacement rule applies only to new declarations.
+    fn persist(&mut self, record: TerminalCompactionRecord) -> Result<()> {
         let session = record.active_session_id.clone();
         let durable = crate::journal::append_record(&self.path, &serde_json::to_value(&record)?);
         if let Err(error) = durable {
             self.retryable.insert(session, record);
             return Err(error);
         }
-        self.latest.insert(session.clone(), record);
         self.retryable.remove(&session);
+        self.latest.insert(session, record);
         Ok(())
     }
 
@@ -341,13 +340,7 @@ impl TerminalCompactionJournal {
         active_session_id: &str,
     ) -> Result<Option<&TerminalCompactionRecord>> {
         if let Some(record) = self.retryable.remove(active_session_id) {
-            if let Err(error) =
-                crate::journal::append_record(&self.path, &serde_json::to_value(&record)?)
-            {
-                self.retryable.insert(active_session_id.to_string(), record);
-                return Err(error);
-            }
-            self.latest.insert(active_session_id.to_string(), record);
+            self.persist(record)?;
         }
         Ok(self.latest.get(active_session_id))
     }
@@ -388,21 +381,15 @@ impl crate::supervisor::Supervisor {
         command_id: &str,
         type_name: &str,
     ) -> (Vec<serde_json::Value>, bool) {
-        let selector = match command.active_session_id() {
-            Some(selector) => selector.to_string(),
-            None => {
-                return (
-                    vec![crate::protocol::response_line(
-                        &crate::protocol::response_failure(
-                            Some(command_id),
-                            type_name,
-                            &format!("Supervisor cannot route daemon command: {type_name}"),
-                            None,
-                        ),
-                    )],
-                    false,
-                )
-            }
+        let fail = |message: &str| {
+            let response =
+                crate::protocol::response_failure(Some(command_id), type_name, message, None);
+            (vec![crate::protocol::response_line(&response)], false)
+        };
+        let Some(selector) = command.active_session_id() else {
+            return fail(&format!(
+                "Supervisor cannot route daemon command: {type_name}"
+            ));
         };
         // The abort's contract is the immediate acknowledgment: an unknown
         // session fails fast — the client's local recovery clears the
@@ -412,27 +399,13 @@ impl crate::supervisor::Supervisor {
         // contract, and the abort reaches the session's CURRENT worker
         // instead of failing while the compaction it meant to cancel keeps
         // running on the replacement.
-        let resident = match self.registry.resolve(&selector).await {
-            Ok(resident) => resident,
-            Err(_) => {
-                if let Some(resident) = self.binding_target(&selector).await {
-                    self.rebind_connection(&selector, &resident, attached).await;
-                    resident
-                } else {
-                    let message = format!("Unknown active session: {selector}");
-                    return (
-                        vec![crate::protocol::response_line(
-                            &crate::protocol::response_failure(
-                                Some(command_id),
-                                type_name,
-                                &message,
-                                None,
-                            ),
-                        )],
-                        false,
-                    );
-                }
-            }
+        let resident = if let Ok(resident) = self.registry.resolve(selector).await {
+            resident
+        } else if let Some(resident) = self.binding_target(selector).await {
+            self.rebind_connection(selector, &resident, attached).await;
+            resident
+        } else {
+            return fail(&format!("Unknown active session: {selector}"));
         };
         // The supervisor-visible token takes the abort even when the
         // worker cannot answer; the best-effort forward below is what a
@@ -441,7 +414,6 @@ impl crate::supervisor::Supervisor {
         let watch_epoch = resident.compaction.request_abort();
         let forward = self.forward_abort_compaction(&resident, command, client_id);
         let supervisor = Arc::clone(self);
-        let resident = Arc::clone(&resident);
         tokio::spawn(async move {
             let epoch = if let Some(epoch) = watch_epoch {
                 // The armed path never gates on the forward: it runs
@@ -456,7 +428,7 @@ impl crate::supervisor::Supervisor {
                 // run, so the abort still resolves the client's loader.
                 // A real run that armed during the probe wait takes the
                 // abort instead of being stomped.
-                if matches!(forward.await, Some(Ok(_))) {
+                if forward.await {
                     return;
                 }
                 let active_session_id = resident
@@ -465,10 +437,11 @@ impl crate::supervisor::Supervisor {
                     .await
                     .root_active_session_id
                     .clone();
-                match resident.compaction.arm_aborted_fallback(&active_session_id) {
-                    Some(epoch) => epoch,
-                    None => return,
-                }
+                let Some(epoch) = resident.compaction.arm_aborted_fallback(&active_session_id)
+                else {
+                    return;
+                };
+                epoch
             };
             supervisor
                 .watch_unresolved_compaction_abort(resident, epoch)
@@ -486,43 +459,33 @@ impl crate::supervisor::Supervisor {
     /// a healthy worker aborts its run and emits the real `compaction_end`
     /// (which clears the token through the forwarded-events hook); a
     /// wedged worker never answers and the bounded timeout retires the
-    /// pending request. The returned future settles with the forward's
-    /// outcome (`None` when the command never serialized).
+    /// pending request. Only a successful reply settles the empty-slot
+    /// probe; serialization, routing and worker failures all need fallback.
     fn forward_abort_compaction(
         self: &Arc<Self>,
         resident: &Arc<crate::registry::ResidentWorker>,
         command: &eukhe_types::daemon::DaemonCommand,
         client_id: &str,
-    ) -> impl std::future::Future<Output = Option<Result<eukhe_types::daemon::DaemonResponse>>> + Send
-    {
+    ) -> impl Future<Output = bool> + Send {
         let payload = crate::supervisor::client_command_payload(command, client_id)
             .ok()
             .map(|(_type_name, payload)| payload);
         let supervisor = Arc::clone(self);
         let resident = Arc::clone(resident);
         async move {
-            let payload = payload?;
-            Some(
-                supervisor
-                    .route_command_typed(
-                        &resident,
-                        "abort_compaction",
-                        payload,
-                        ABORT_FORWARD_TIMEOUT_MS,
-                        RouteAdmission::Control,
-                    )
-                    .await
-                    .and_then(|response| {
-                        if response.success {
-                            Ok(response)
-                        } else {
-                            Err(anyhow::anyhow!(
-                                "abort_compaction forward failed: {}",
-                                response.error.unwrap_or_default()
-                            ))
-                        }
-                    }),
-            )
+            let Some(payload) = payload else {
+                return false;
+            };
+            supervisor
+                .route_command_typed(
+                    &resident,
+                    "abort_compaction",
+                    payload,
+                    ABORT_FORWARD_TIMEOUT_MS,
+                    RouteAdmission::Control,
+                )
+                .await
+                .is_ok_and(|response| response.success)
         }
     }
 

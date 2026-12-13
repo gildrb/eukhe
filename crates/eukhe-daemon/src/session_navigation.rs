@@ -29,6 +29,7 @@
 //! stored session cwd that no longer exists answers the TS
 //! `MissingSessionCwdError` text.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -156,7 +157,7 @@ impl SessionNavigation {
                 None,
             ));
         }
-        let location = SessionLocation::from_path(path.clone());
+        let location = SessionLocation::from_path(path);
         self.prepare_existing(COMMAND, live, &location, payload, agent_dir, cx)
             .await
     }
@@ -258,19 +259,20 @@ impl SessionNavigation {
         let cwd_override = payload
             .get("cwdOverride")
             .and_then(Value::as_str)
-            .filter(|cwd| !cwd.is_empty())
-            .map(str::to_owned);
+            .filter(|cwd| !cwd.is_empty());
         let stored = read_session_cwd(location, cx)
             .await
             .filter(|cwd| !cwd.is_empty());
-        let cwd = cwd_override.clone().or_else(|| stored.clone());
-        if let Some(cwd) = cwd.as_deref() {
-            if !Path::new(cwd).is_dir() {
-                let path = location.path().display().to_string();
-                // The typed error info lets clients render the TS
-                // missing-cwd prompt (the issue carries the fallback cwd
-                // the confirm answers with).
-                return Err(response_failure(
+        let agent_cwd = cwd_override
+            .filter(|cwd| stored.as_deref() != Some(*cwd))
+            .map(str::to_owned);
+        let cwd = agent_cwd.clone().or(stored);
+        if let Some(cwd) = cwd.as_deref().filter(|cwd| !Path::new(cwd).is_dir()) {
+            let path = location.path().display().to_string();
+            // The typed error info lets clients render the TS
+            // missing-cwd prompt (the issue carries the fallback cwd
+            // the confirm answers with).
+            return Err(response_failure(
                     None,
                     command,
                     &format!(
@@ -285,17 +287,9 @@ impl SessionNavigation {
                         }),
                     }),
                 ));
-            }
         }
-        let session_dir = location
-            .storage_dir()
-            .parent()
-            .map_or_else(
-                || sessions_dir_of(None, agent_dir),
-                |dir| Ok(dir.to_path_buf()),
-            )
+        let session_dir = sessions_dir_of(Some(&location.storage_dir()), agent_dir)
             .map_err(|error| response_failure(None, command, &error.to_string(), None))?;
-        let agent_cwd = cwd_override.filter(|cwd| stored.as_ref() != Some(cwd));
         Ok(PreparedReplacement {
             params: replacement_params(
                 live,
@@ -422,11 +416,19 @@ fn replacement_params(
     }
 }
 
-/// `response` re-tagged with `command` (the shared open/install helpers
-/// answer as `create`).
-fn retag(mut response: DaemonResponse, command: &str) -> DaemonResponse {
-    command.clone_into(&mut response.command);
-    response
+/// Keep typed refusals intact, re-tagging the shared open/install helpers'
+/// `create` answers as the navigation command.
+pub(crate) fn replacement_response(
+    command: &str,
+    result: Result<Value, Box<DaemonResponse>>,
+) -> DaemonResponse {
+    match result {
+        Ok(data) => response_success(None, command, Some(data)),
+        Err(mut response) => {
+            command.clone_into(&mut response.command);
+            *response
+        }
+    }
 }
 
 /// Whether `params` reopens the storage `live` holds.
@@ -444,9 +446,12 @@ impl Worker {
     async fn run_session_replacement(
         &self,
         command: &'static str,
-        prepared: Result<PreparedReplacement, DaemonResponse>,
+        prepare: impl Future<Output = Result<PreparedReplacement, DaemonResponse>>,
     ) -> DaemonResponse {
-        let mut prepared = match prepared {
+        if let Err(response) = self.require_created(command) {
+            return response;
+        }
+        let mut prepared = match prepare.await {
             Ok(prepared) => prepared,
             // A prepare failure never touched the live session.
             Err(response) => return response,
@@ -458,7 +463,8 @@ impl Worker {
         // One replacement at a time: open, retire, and install are one
         // serialized critical section.
         let _replacement_gate = self.replacement_gate.lock().await;
-        self.replace_session_locked(command, prepared).await
+        let result = self.replace_session_locked(command, prepared).await;
+        replacement_response(command, result.map(|()| json!({ "cancelled": false })))
     }
 
     /// The replacement flow's open, retire, and install phases; the caller
@@ -467,28 +473,23 @@ impl Worker {
         &self,
         command: &'static str,
         prepared: PreparedReplacement,
-    ) -> DaemonResponse {
+    ) -> Result<(), Box<DaemonResponse>> {
         let cx = BACKGROUND_CONTEXT.clone();
         let live = self.session.get();
-        let same_storage = live
-            .as_deref()
-            .is_some_and(|live| reopens_live(&prepared.params, live));
-        if same_storage {
+        let mut to_retire = live.as_deref();
+        if let Some(reopening) = to_retire.filter(|live| reopens_live(&prepared.params, live)) {
             // One owner per storage: the live session closes before it
             // reopens as its own replacement.
-            if let Some(live) = &live {
-                self.retire_session(live, &cx).await;
-            }
+            self.retire_session(reopening, &cx).await;
+            to_retire = None;
             self.close_hosted_session().await;
         }
-        let hosted = match self.open_hosted(&prepared.params, &cx).await {
-            Ok(hosted) => hosted,
-            Err(response) => return retag(*response, command),
-        };
+        let hosted = self.open_hosted(&prepared.params, &cx).await?;
         if let Some(cwd) = prepared.agent_cwd {
-            let configured = match hosted.main() {
-                Ok(main) => {
-                    main.configure(
+            let configured = async {
+                hosted
+                    .main()?
+                    .configure(
                         AgentChange {
                             cwd: FieldChange::Set(cwd),
                             ..AgentChange::default()
@@ -496,32 +497,32 @@ impl Worker {
                         &cx,
                     )
                     .await
-                }
-                Err(error) => Err(error),
-            };
+            }
+            .await;
             if let Err(error) = configured {
                 if let Err(close) = hosted.close(&cx).await {
                     eprintln!(
                         "eukhe-daemon worker: closing the unused replacement failed: {close}"
                     );
                 }
-                return response_failure(None, command, &error.to_string(), None);
+                return Err(Box::new(response_failure(
+                    None,
+                    command,
+                    &error.to_string(),
+                    None,
+                )));
             }
         }
-        if !same_storage {
-            if let Some(live) = &live {
-                self.retire_session(live, &cx).await;
-            }
+        if let Some(live) = to_retire {
+            self.retire_session(live, &cx).await;
         }
         // The successor's withdrawn inputs come from its own durable
         // store: `install_hosted` seeds the caches from it.
-        if let Err(response) = self.install_hosted(hosted, &prepared.params, &cx).await {
-            return retag(*response, command);
-        }
+        self.install_hosted(hosted, &prepared.params, &cx).await?;
         self.reseed_service_tier_for_replacement();
-        if let Err(error) = self.bind_scheduled_jobs().await {
-            return response_failure(None, command, &error.to_string(), None);
-        }
+        self.bind_scheduled_jobs()
+            .await
+            .map_err(|error| response_failure(None, command, &error.to_string(), None))?;
         self.push_roster_delta();
         let (busy, session_ref) = {
             let core = lock_core(&self.core);
@@ -534,7 +535,7 @@ impl Worker {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .session_started(busy, session_ref);
-        response_success(None, command, Some(json!({ "cancelled": false })))
+        Ok(())
     }
 
     /// Retire the live session before its replacement (TS
@@ -565,36 +566,36 @@ impl Worker {
 
     /// `new_session`.
     pub(crate) async fn handle_new_session(&self, _payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("new_session") {
-            return response;
-        }
-        let prepared = self.navigation.prepare_new_session(&self.config.agent_dir);
-        self.run_session_replacement("new_session", prepared).await
+        self.run_session_replacement("new_session", async {
+            self.navigation.prepare_new_session(&self.config.agent_dir)
+        })
+        .await
     }
 
     /// `switch_session`.
     pub(crate) async fn handle_switch_session(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("switch_session") {
-            return response;
-        }
-        let prepared = self
-            .navigation
-            .prepare_switch_session(payload, &self.config.agent_dir, &BACKGROUND_CONTEXT)
-            .await;
-        self.run_session_replacement("switch_session", prepared)
-            .await
+        self.run_session_replacement(
+            "switch_session",
+            self.navigation.prepare_switch_session(
+                payload,
+                &self.config.agent_dir,
+                &BACKGROUND_CONTEXT,
+            ),
+        )
+        .await
     }
 
     /// `import_jsonl`.
     pub(crate) async fn handle_import_jsonl(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("import_jsonl") {
-            return response;
-        }
-        let prepared = self
-            .navigation
-            .prepare_import_jsonl(payload, &self.config.agent_dir, &BACKGROUND_CONTEXT)
-            .await;
-        self.run_session_replacement("import_jsonl", prepared).await
+        self.run_session_replacement(
+            "import_jsonl",
+            self.navigation.prepare_import_jsonl(
+                payload,
+                &self.config.agent_dir,
+                &BACKGROUND_CONTEXT,
+            ),
+        )
+        .await
     }
 }
 

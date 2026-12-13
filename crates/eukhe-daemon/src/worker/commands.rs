@@ -178,14 +178,14 @@ impl Worker {
             "cvar" => self.handle_cvar(payload).await,
             "cvar_save" => self.handle_cvar_save().await,
             "abort_retry" => self.handle_abort_retry().await,
-            "get_session_tree" => self.tree_navigation.get_session_tree().await,
+            "get_session_tree" => reply(self.tree_navigation.get_session_tree().await),
             "get_user_messages_for_forking" => {
-                self.tree_navigation.get_user_messages_for_forking().await
+                reply(self.tree_navigation.get_user_messages_for_forking().await)
             }
             "set_session_entry_label" => {
-                self.tree_navigation.set_session_entry_label(payload).await
+                reply(self.tree_navigation.set_session_entry_label(payload).await)
             }
-            "navigate_tree" => self.handle_navigate_tree(payload).await,
+            "navigate_tree" => reply(self.handle_navigate_tree(payload).await),
             "fork" => self.handle_fork(payload).await,
             "abort_branch_summary" => {
                 self.tree_navigation.abort();

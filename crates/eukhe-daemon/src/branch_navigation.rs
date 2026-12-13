@@ -45,10 +45,10 @@ use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, EntryId, EntryRecord};
 use serde_json::{json, Value};
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::session_navigation::PreparedReplacement;
+use crate::protocol::{response_failure, DaemonResponse};
+use crate::session_navigation::{replacement_response, PreparedReplacement};
 use crate::worker::durable_host::bridge::{resubmit_queued, stop_turn, QueuedInput};
-use crate::worker::{lock_core, HostedSession, SessionSlot, Worker};
+use crate::worker::{lock_core, CommandResult, HostedSession, SessionSlot, Worker};
 use summary::{SummaryError, SummaryOutcome, SummaryRequest};
 use tree::{custom_entry_text, is_custom_entry, user_entry_text, SessionTree};
 
@@ -100,104 +100,82 @@ impl TreeNavigation {
         }
     }
 
-    /// The hosted session and its tree, or the failure `command` answers.
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
-    async fn load(
-        &self,
-        command: &str,
-    ) -> Result<(std::sync::Arc<HostedSession>, SessionTree), DaemonResponse> {
-        let Some(hosted) = self.session.get() else {
-            return Err(response_failure(
-                None,
-                command,
-                "Session is still initializing",
-                None,
-            ));
-        };
-        let fail = |error: SessionError| response_failure(None, command, &error.to_string(), None);
-        let main = hosted.main().map_err(fail)?;
-        let tree = SessionTree::load(hosted.harness(), main.id(), &BACKGROUND_CONTEXT)
-            .await
-            .map_err(fail)?;
+    /// The hosted session and its tree. These commands read the slot
+    /// directly, without the run admission checks of a tree move.
+    async fn load(&self) -> anyhow::Result<(std::sync::Arc<HostedSession>, SessionTree)> {
+        let hosted = self
+            .session
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("Session is still initializing"))?;
+        let main = hosted.main()?;
+        let tree = SessionTree::load(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
         Ok((hosted, tree))
     }
 
     /// `get_session_tree`: every shown entry with its label plus the
     /// current leaf id (TS `getFlatTree` + `getLeafId`).
-    pub(crate) async fn get_session_tree(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_session_tree";
-        let (hosted, tree) = match self.load(COMMAND).await {
-            Ok(loaded) => loaded,
-            Err(response) => return response,
-        };
-        let labels = match labels::read_labels(hosted.harness(), &BACKGROUND_CONTEXT).await {
-            Ok(labels) => labels,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
-        response_success(
-            None,
-            COMMAND,
-            Some(json!({
-                "flatNodes": tree.flat_nodes(|id| labels.get(id)),
-                "leafId": tree.leaf().map(|id| id.to_string()),
-            })),
-        )
+    pub(crate) async fn get_session_tree(&self) -> CommandResult {
+        let (hosted, tree) = self.load().await?;
+        let labels = labels::read_labels(hosted.harness(), &BACKGROUND_CONTEXT).await?;
+        Ok(Some(json!({
+            "flatNodes": tree.flat_nodes(|id| labels.get(id)),
+            "leafId": tree.leaf().map(|id| id.to_string()),
+        })))
     }
 
     /// `get_user_messages_for_forking`: the user messages with text (TS
     /// `getUserMessagesForForking`).
-    pub(crate) async fn get_user_messages_for_forking(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_user_messages_for_forking";
-        match self.load(COMMAND).await {
-            Ok((_, tree)) => response_success(
-                None,
-                COMMAND,
-                Some(json!({ "messages": tree.user_messages_for_forking() })),
-            ),
-            Err(response) => response,
-        }
+    pub(crate) async fn get_user_messages_for_forking(&self) -> CommandResult {
+        let (_, tree) = self.load().await?;
+        Ok(Some(
+            json!({ "messages": tree.user_messages_for_forking() }),
+        ))
     }
 
     /// `set_session_entry_label`: set or clear (`label` absent or null) an
     /// entry's label (TS `appendLabelChange`; a missing target errors like
     /// the TS throw).
-    pub(crate) async fn set_session_entry_label(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "set_session_entry_label";
-        let entry_id = payload
-            .get("entryId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+    pub(crate) async fn set_session_entry_label(&self, payload: &Value) -> CommandResult {
+        let entry_id = entry_id(payload);
+        let (hosted, tree) = self.load().await?;
+        tree.target(entry_id)?;
         let label = payload
             .get("label")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let (hosted, tree) = match self.load(COMMAND).await {
-            Ok(loaded) => loaded,
-            Err(response) => return response,
-        };
-        if parse_entry_id(entry_id)
-            .and_then(|id| tree.entry(id))
-            .is_none()
-        {
-            return response_failure(None, COMMAND, &format!("Entry {entry_id} not found"), None);
-        }
-        match labels::set_label(
+        labels::set_label(
             hosted.harness(),
             entry_id.to_owned(),
             label,
             &BACKGROUND_CONTEXT,
         )
-        .await
-        {
-            Ok(()) => response_success(None, COMMAND, None),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+        .await?;
+        Ok(None)
     }
 }
 
-/// A wire entry id (the decimal durable id).
-fn parse_entry_id(id: &str) -> Option<EntryId> {
-    id.parse().ok().map(EntryId::from_number)
+fn entry_id(payload: &Value) -> &str {
+    payload
+        .get("entryId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+impl SessionTree {
+    /// Resolve a wire entry id (the decimal durable id) against shown entries.
+    fn wire_entry(&self, id: &str) -> Option<&EntryRecord> {
+        id.parse()
+            .ok()
+            .and_then(|number| self.entry(EntryId::from_number(number)))
+            .map(|entry| &entry.record)
+    }
+
+    fn target(&self, id: &str) -> Result<&EntryRecord, NavigateError> {
+        self.wire_entry(id)
+            .ok_or_else(|| NavigateError::EntryNotFound {
+                target_id: id.to_owned(),
+            })
+    }
 }
 
 /// Where the main conversation moves: the history of `source` through
@@ -383,22 +361,18 @@ impl Worker {
     /// response carries `editorText` when the target was a user message or
     /// custom message (the text re-enters the input bar) and the
     /// `summaryEntry` a summary wrote.
-    pub(crate) async fn handle_navigate_tree(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "navigate_tree";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_navigate_tree(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
         let _replacement_gate = self.replacement_gate.lock().await;
         // The navigation withdraws the queued inputs, may run a branch
         // summary, and admits the inputs again: it holds the run gate for
         // all of it, so an idle shutdown never stops it halfway.
         let _admission = crate::worker::RunAdmission::enter(&self.core).await;
         let request = NavigateRequest::parse(payload);
-        match self.navigate(&hosted, &request, &BACKGROUND_CONTEXT).await {
-            Ok(data) => response_success(None, COMMAND, Some(data)),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+        Ok(Some(
+            self.navigate(&hosted, &request, &BACKGROUND_CONTEXT)
+                .await?,
+        ))
     }
 
     async fn navigate(
@@ -411,37 +385,28 @@ impl Worker {
         let main = hosted.main()?;
         let tree = SessionTree::load(harness, main.id(), cx).await?;
         let target_id = request.target_id.as_str();
-        let Some(target) = parse_entry_id(target_id).and_then(|id| tree.entry(id)) else {
-            return Err(NavigateError::EntryNotFound {
-                target_id: target_id.to_owned(),
-            });
-        };
-        let target = target.record.clone();
+        let target = tree.target(target_id)?;
         // No-op when already at the target.
         if tree.leaf() == Some(target.id) {
             return Ok(json!({ "cancelled": false }));
         }
-        let (point, editor_text) = if let Some(user_text) = user_entry_text(&target) {
+        let (point, editor_text) = if let Some(text) = user_entry_text(target) {
+            (MovePoint::before(harness, target, cx).await?, Some(text))
+        } else if is_custom_entry(target) {
             (
-                MovePoint::before(harness, &target, cx).await?,
-                Some(user_text),
-            )
-        } else if is_custom_entry(&target) {
-            (
-                MovePoint::before(harness, &target, cx).await?,
-                custom_entry_text(&target),
+                MovePoint::before(harness, target, cx).await?,
+                custom_entry_text(target),
             )
         } else {
-            (MovePoint::at(&target), None)
+            (MovePoint::at(target), None)
         };
         let withdrawn = self.interrupt_main(&main, cx).await?;
 
         // The abandoned-branch summary (TS `generateBranchSummary` over
         // `collectEntriesForBranchSummary`).
+        // The auxiliary-model notice travels with the completed summary,
+        // shown in the conversation the user sees once the move settles.
         let mut branch_summary = None;
-        // The auxiliary-model notice of the summary run, shown in the
-        // conversation the user sees once the move settles.
-        let mut summary_notice = None;
         if request.summarize {
             let old_leaf = tree.leaf().map(|id| id.to_string());
             let collected = collect_entries_for_branch_summary(
@@ -466,8 +431,7 @@ impl Worker {
                 self.tree_navigation.end_summary(run);
                 match summarized.outcome {
                     SummaryOutcome::Complete(summary) => {
-                        branch_summary = Some(*summary);
-                        summary_notice = summarized.notice;
+                        branch_summary = Some((summary, summarized.notice));
                     }
                     SummaryOutcome::Aborted => {
                         if let Some(notice) = summarized.notice {
@@ -492,15 +456,16 @@ impl Worker {
         // main conversation, warm (TS `navigateTree` keeps it).
         transfer_kernel(hosted.deps(), main.id(), moved.id()).await;
         let orphans = stop_orphan_jobs(hosted, point).await;
-        let summary_entry = match branch_summary {
-            Some(branch_summary) => Some(
-                summary::write_summary(&moved, point.summary_from_id(), branch_summary, cx).await?,
-            ),
-            None => None,
+        let summary_entry = if let Some((summary, notice)) = branch_summary {
+            let entry =
+                summary::write_summary(&moved, point.summary_from_id(), *summary, cx).await?;
+            if let Some(notice) = notice {
+                show_auxiliary_notice(&moved, notice, cx).await;
+            }
+            Some(entry)
+        } else {
+            None
         };
-        if let Some(notice) = summary_notice {
-            show_auxiliary_notice(&moved, notice, cx).await;
-        }
         // A created summary takes the label; a plain move labels the target.
         if let Some(label) = &request.label {
             let labeled = summary_entry.unwrap_or(target.id).to_string();
@@ -539,67 +504,58 @@ impl Worker {
     /// in-memory session forks its main conversation in place (TS
     /// non-persisted branching); the fork's kernel starts cold there too.
     pub(crate) async fn handle_fork(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "fork";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let _replacement_gate = self.replacement_gate.lock().await;
-        let cx = &BACKGROUND_CONTEXT;
-        let (point, selected_text) = match fork_point(&hosted, payload, cx).await {
-            Ok(resolved) => resolved,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
-        let mut orphans = Orphans::default();
-        let mut response = match hosted.storage_dir() {
-            Some(storage_dir) => {
-                match self
-                    .fork_into_session(&hosted, storage_dir, point, cx)
-                    .await
-                {
-                    Ok(prepared) => {
-                        orphans = stop_orphan_jobs(&hosted, point).await;
-                        self.replace_session_locked(COMMAND, prepared).await
-                    }
-                    Err(response) => response,
-                }
-            }
-            None => match self.fork_in_place(&hosted, point, cx).await {
-                Ok(()) => {
-                    orphans = stop_orphan_jobs(&hosted, point).await;
-                    response_success(None, COMMAND, Some(json!({ "cancelled": false })))
-                }
-                Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-            },
-        };
-        if let (true, Some(data)) = (response.success, response.data.as_mut()) {
-            name_orphans(data, orphans);
-        }
-        if let (true, Some(selected_text), Some(data)) =
-            (response.success, selected_text, response.data.as_mut())
-        {
-            data["selectedText"] = json!(selected_text);
-        }
-        response
+        replacement_response("fork", self.fork(payload).await)
     }
 
-    /// Settle the live run, then fork `point` of the session at
+    async fn fork(&self, payload: &Value) -> Result<Value, Box<DaemonResponse>> {
+        const COMMAND: &str = "fork";
+        let fail = |error: SessionError| response_failure(None, COMMAND, &error.to_string(), None);
+        let hosted = self.hosted(COMMAND)?;
+        let _replacement_gate = self.replacement_gate.lock().await;
+        let cx = &BACKGROUND_CONTEXT;
+        let (point, selected_text) = fork_point(&hosted, payload, cx)
+            .await
+            .map_err(|error| response_failure(None, COMMAND, &error.to_string(), None))?;
+        let main = hosted.main().map_err(fail)?;
+        self.interrupt_main(&main, cx).await.map_err(fail)?;
+        let prepared = if let Some(storage_dir) = hosted.storage_dir() {
+            Some(self.fork_into_session(storage_dir, point, cx).await?)
+        } else {
+            // An in-memory session's fork becomes the main conversation
+            // and is shown; the replaced main conversation's kernel is disposed.
+            let forked = fork_main(&hosted, point, cx).await.map_err(fail)?;
+            release_settled_kernel(hosted.deps(), main.id()).await;
+            self.show_conversation(&hosted, &forked)
+                .await
+                .map_err(fail)?;
+            self.push_roster_delta();
+            None
+        };
+        drop(main);
+        let orphans = stop_orphan_jobs(&hosted, point).await;
+        if let Some(prepared) = prepared {
+            self.replace_session_locked(COMMAND, prepared).await?;
+        }
+        let mut data = json!({ "cancelled": false });
+        name_orphans(&mut data, orphans);
+        if let Some(text) = selected_text {
+            data["selectedText"] = Value::String(text);
+        }
+        Ok(data)
+    }
+
+    /// Fork `point` of the settled session at
     /// `storage_dir` into a new storage beside it: the replacement the
     /// fork's prepare phase hands over.
     #[allow(clippy::result_large_err)] // the error is the wire response itself
     async fn fork_into_session(
         &self,
-        hosted: &HostedSession,
         storage_dir: &Path,
         point: MovePoint,
         cx: &Context,
     ) -> Result<PreparedReplacement, DaemonResponse> {
         const COMMAND: &str = "fork";
         let fail = |error: String| response_failure(None, COMMAND, &error, None);
-        let main = hosted.main().map_err(|error| fail(error.to_string()))?;
-        self.interrupt_main(&main, cx)
-            .await
-            .map_err(|error| fail(error.to_string()))?;
         let sessions_dir = storage_dir.parent().ok_or_else(|| {
             fail(format!(
                 "Session storage {} has no parent",
@@ -620,23 +576,6 @@ impl Worker {
         self.navigation
             .prepare_fork(forked_dir, &self.config.agent_dir)
     }
-
-    /// An in-memory session's fork: the fork becomes the main conversation
-    /// and is shown; the replaced main conversation's kernel is disposed.
-    async fn fork_in_place(
-        &self,
-        hosted: &HostedSession,
-        point: MovePoint,
-        cx: &Context,
-    ) -> SessionResult<()> {
-        let main = hosted.main()?;
-        self.interrupt_main(&main, cx).await?;
-        let forked = fork_main(hosted, point, cx).await?;
-        release_settled_kernel(hosted.deps(), main.id()).await;
-        self.show_conversation(hosted, &forked).await?;
-        self.push_roster_delta();
-        Ok(())
-    }
 }
 
 /// Resolve the fork target of a `fork` payload: the move point and, for a
@@ -647,22 +586,19 @@ async fn fork_point(
     payload: &Value,
     cx: &Context,
 ) -> Result<(MovePoint, Option<String>), ForkPointError> {
-    let entry_id = payload
-        .get("entryId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let entry_id = entry_id(payload);
     let at = payload.get("position").and_then(Value::as_str) == Some("at");
     let harness = hosted.harness();
     let main = hosted.main()?;
     let tree = SessionTree::load(harness, main.id(), cx).await?;
-    let Some(target) = parse_entry_id(entry_id).and_then(|id| tree.entry(id)) else {
-        return Err(ForkPointError::InvalidEntry);
-    };
+    let target = tree
+        .wire_entry(entry_id)
+        .ok_or(ForkPointError::InvalidEntry)?;
     if at {
-        return Ok((MovePoint::at(&target.record), None));
+        return Ok((MovePoint::at(target), None));
     }
-    let text = user_entry_text(&target.record).ok_or(ForkPointError::InvalidEntry)?;
-    let point = MovePoint::before(harness, &target.record, cx).await?;
+    let text = user_entry_text(target).ok_or(ForkPointError::InvalidEntry)?;
+    let point = MovePoint::before(harness, target, cx).await?;
     Ok((point, Some(text)))
 }
 
