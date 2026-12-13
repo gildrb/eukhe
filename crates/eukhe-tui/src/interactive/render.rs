@@ -2,6 +2,7 @@
 //! startup chrome seeding, the tmux keyboard check, and the suspend-cycle
 //! terminal handoff.
 
+use super::headless::WaitFor;
 use super::{
     mpsc, terminal, AgentView, Duration, ExitGuard, HeadlessStep, InteractiveOptions, KeyEvent,
     Result, SessionUi, UiInput, UiMode,
@@ -10,23 +11,29 @@ use crate::screen_mode::ScreenMode;
 
 /// One typed string as key events: characters become `Char` presses, `\n`
 /// becomes Enter, and `\t` becomes Tab (the keys autocomplete reacts to).
-fn typed_keys(text: &str) -> Vec<KeyEvent> {
-    text.chars()
-        .map(|c| match c {
-            '\n' | '\r' => KeyEvent::new(
-                crossterm::event::KeyCode::Enter,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            '\t' => KeyEvent::new(
-                crossterm::event::KeyCode::Tab,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            other => KeyEvent::new(
-                crossterm::event::KeyCode::Char(other),
-                crossterm::event::KeyModifiers::NONE,
-            ),
-        })
-        .collect()
+fn typed_keys(text: &str) -> impl Iterator<Item = KeyEvent> + '_ {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    text.chars().map(|c| {
+        let code = match c {
+            '\n' | '\r' => KeyCode::Enter,
+            '\t' => KeyCode::Tab,
+            other => KeyCode::Char(other),
+        };
+        KeyEvent::new(code, KeyModifiers::NONE)
+    })
+}
+
+pub(super) fn resize_view(view: &mut AgentView) {
+    if let Ok((_, height)) = terminal::size() {
+        view.set_terminal_rows(height);
+    }
+    view.note_resize();
+}
+
+fn mouse_input(mouse: crossterm::event::MouseEvent) -> UiInput {
+    crate::screen_mode::wheel_scroll(mouse).map_or(UiInput::Mouse(mouse), |direction| {
+        UiInput::Scroll(crate::view::ScrollRequest::wheel(direction))
+    })
 }
 
 /// Seed the static chrome state for a fresh interactive run: the splash
@@ -214,34 +221,27 @@ pub(super) async fn hand_terminal_to_requests(
 /// forward pastes without bracketed markers) into one editor paste -- TS
 /// `StdinBuffer`'s `isRawMultilinePaste`.
 fn spawn_session_reader(ui_tx: mpsc::UnboundedSender<UiInput>, exit_guard: ExitGuard) {
-    crate::input::spawn_paste_aware_reader(move |input| match input {
-        crate::input::ReaderInput::BurstPaste(text) => ui_tx.send(UiInput::Paste(text)).is_ok(),
-        crate::input::ReaderInput::Event(event) => match event {
-            crossterm::event::Event::Key(key) => {
+    use crate::input::ReaderInput::{BurstPaste, Event};
+    use crossterm::event::Event as TerminalEvent;
+    crate::input::spawn_paste_aware_reader(move |input| {
+        let input = match input {
+            Event(TerminalEvent::Key(key)) => {
                 exit_guard.observe_key(&key);
-                ui_tx.send(UiInput::Key(key)).is_ok()
+                UiInput::Key(key)
             }
-            crossterm::event::Event::Paste(text) => ui_tx.send(UiInput::Paste(text)).is_ok(),
+            BurstPaste(text) | Event(TerminalEvent::Paste(text)) => UiInput::Paste(text),
             // TS forces a full re-render on resize (tui.ts
             // widthChanged/heightChanged); the loop replays the history at
             // the new size.
-            crossterm::event::Event::Resize(..) => ui_tx.send(UiInput::Resize).is_ok(),
+            Event(TerminalEvent::Resize(..)) => UiInput::Resize,
             // Wheel and button reports arrive only while a fullscreen
             // surface has reporting on: the wheel scrolls, the buttons go
             // to the text selection; the focus reports carry nothing the
             // surface reads.
-            crossterm::event::Event::Mouse(mouse) => {
-                match crate::screen_mode::wheel_scroll(mouse) {
-                    Some(direction) => ui_tx
-                        .send(UiInput::Scroll(crate::view::ScrollRequest::wheel(
-                            direction,
-                        )))
-                        .is_ok(),
-                    None => ui_tx.send(UiInput::Mouse(mouse)).is_ok(),
-                }
-            }
-            crossterm::event::Event::FocusGained | crossterm::event::Event::FocusLost => true,
-        },
+            Event(TerminalEvent::Mouse(mouse)) => mouse_input(mouse),
+            Event(TerminalEvent::FocusGained | TerminalEvent::FocusLost) => return true,
+        };
+        ui_tx.send(input).is_ok()
     });
 }
 
@@ -294,19 +294,10 @@ impl Renderer {
                     .any(|step| matches!(step, HeadlessStep::FrameGate));
                 tokio::spawn(async move {
                     for step in steps {
-                        match step {
-                            HeadlessStep::Submit(text) => {
-                                if ui_tx.send(UiInput::Submit(text)).is_err() {
-                                    return;
-                                }
-                            }
+                        let input = match step {
+                            HeadlessStep::Submit(text) => UiInput::Submit(text),
                             HeadlessStep::SubmitAndSettle { text, timeout_ms } => {
-                                if ui_tx
-                                    .send(UiInput::SubmitAndSettle { text, timeout_ms })
-                                    .is_err()
-                                {
-                                    return;
-                                }
+                                UiInput::SubmitAndSettle { text, timeout_ms }
                             }
                             HeadlessStep::Type(text) => {
                                 for key in typed_keys(&text) {
@@ -314,58 +305,32 @@ impl Renderer {
                                         return;
                                     }
                                 }
+                                continue;
                             }
-                            HeadlessStep::Paste(text) => {
-                                if ui_tx.send(UiInput::Paste(text)).is_err() {
-                                    return;
-                                }
-                            }
-                            HeadlessStep::SettleIdle => {
-                                if ui_tx.send(UiInput::SettleIdle).is_err() {
-                                    return;
-                                }
-                            }
-                            HeadlessStep::WaitIdle { timeout_ms } => {
-                                if ui_tx.send(UiInput::WaitIdle { timeout_ms }).is_err() {
-                                    return;
-                                }
-                            }
-                            HeadlessStep::WaitRender { needle, timeout_ms } => {
-                                if ui_tx
-                                    .send(UiInput::WaitRender { needle, timeout_ms })
-                                    .is_err()
-                                {
-                                    return;
-                                }
-                            }
-                            HeadlessStep::WaitGone { needle, timeout_ms } => {
-                                if ui_tx
-                                    .send(UiInput::WaitGone { needle, timeout_ms })
-                                    .is_err()
-                                {
-                                    return;
-                                }
-                            }
+                            HeadlessStep::Paste(text) => UiInput::Paste(text),
+                            HeadlessStep::SettleIdle => UiInput::SettleIdle,
+                            HeadlessStep::WaitIdle { timeout_ms } => UiInput::Wait {
+                                condition: WaitFor::Idle,
+                                timeout_ms,
+                            },
+                            HeadlessStep::WaitRender { needle, timeout_ms } => UiInput::Wait {
+                                condition: WaitFor::Render(needle),
+                                timeout_ms,
+                            },
+                            HeadlessStep::WaitGone { needle, timeout_ms } => UiInput::Wait {
+                                condition: WaitFor::Gone(needle),
+                                timeout_ms,
+                            },
                             HeadlessStep::WaitMs(ms) => {
                                 tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                                continue;
                             }
-                            HeadlessStep::Key(key) => {
-                                if ui_tx.send(UiInput::Key(key)).is_err() {
-                                    return;
-                                }
-                            }
-                            HeadlessStep::Mouse(mouse) => {
-                                let input = match crate::screen_mode::wheel_scroll(mouse) {
-                                    Some(direction) => UiInput::Scroll(
-                                        crate::view::ScrollRequest::wheel(direction),
-                                    ),
-                                    None => UiInput::Mouse(mouse),
-                                };
-                                if ui_tx.send(input).is_err() {
-                                    return;
-                                }
-                            }
-                            HeadlessStep::FrameGate => {}
+                            HeadlessStep::Key(key) => UiInput::Key(key),
+                            HeadlessStep::Mouse(mouse) => mouse_input(mouse),
+                            HeadlessStep::FrameGate => continue,
+                        };
+                        if ui_tx.send(input).is_err() {
+                            return;
                         }
                     }
                     let _ = ui_tx.send(UiInput::HeadlessDone);
@@ -388,51 +353,45 @@ impl Renderer {
     /// keep their plain pipes. The shared exit tail ends the hand-back --
     /// the same whole-terminal contract every exit guarantees.
     fn suspend(&mut self) -> Result<()> {
-        match self {
-            Renderer::Terminal { term, shown, .. } => {
-                // The raw-mode bracket takes the enhanced-key modes with
-                // it (TS `stop` on suspend: paste markers off, kitty
-                // flags popped); `resume` re-enables both.
-                let mut out = std::io::stdout();
-                let _ = crate::enhanced_keys::disable(&mut out);
-                if !crate::screen_mode::leave_alt_screen(&mut out) {
-                    term.release(&mut out)?;
-                }
-                *shown = None;
-                crate::exit_restore::terminal_release_tail(&mut out);
-                Ok(())
+        if let Renderer::Terminal { term, shown, .. } = self {
+            // The raw-mode bracket takes the enhanced-key modes with
+            // it (TS `stop` on suspend: paste markers off, kitty
+            // flags popped); `resume` re-enables both.
+            let mut out = std::io::stdout();
+            let _ = crate::enhanced_keys::disable(&mut out);
+            if !crate::screen_mode::leave_alt_screen(&mut out) {
+                term.release(&mut out)?;
             }
-            Renderer::Headless { .. } => Ok(()),
+            *shown = None;
+            crate::exit_restore::terminal_release_tail(&mut out);
         }
+        Ok(())
     }
 
     /// Take the terminal back after a suspended client command. The next
     /// frame starts a new live area below whatever the command printed,
     /// or (fullscreen) re-enters the alternate screen and repaints it.
     pub(super) fn resume(&mut self) -> Result<()> {
-        match self {
-            Renderer::Terminal { term, .. } => {
-                // A stop armed at the shell while the process sat
-                // suspended must never hold the resume's repaint: Linux
-                // lifts it when the raw re-arm's `cfmakeraw` clears IXON,
-                // xnu does not, so the explicit lift follows the re-arm
-                // (verified by the flow e2e's suspend route).
-                terminal::enable_raw_mode()?;
-                eukhe_types::platform::terminal::restart_output();
-                // The raw-mode bracket re-arms the enhanced-key modes (TS
-                // `start` on SIGCONT re-runs the paste enable and the kitty
-                // query; the port resolves the kitty capability once per
-                // process, so a resume re-applies the resolved state --
-                // crossterm's support check monopolizes the event-reader
-                // lock for its 2s budget and must not run on the resume
-                // path).
-                crate::enhanced_keys::enable(&mut std::io::stdout())?;
-                let (width, height) = terminal::size()?;
-                *term = crate::inline_term::InlineTerminal::new(width, height);
-                Ok(())
-            }
-            Renderer::Headless { .. } => Ok(()),
+        if let Renderer::Terminal { term, .. } = self {
+            // A stop armed at the shell while the process sat
+            // suspended must never hold the resume's repaint: Linux
+            // lifts it when the raw re-arm's `cfmakeraw` clears IXON,
+            // xnu does not, so the explicit lift follows the re-arm
+            // (verified by the flow e2e's suspend route).
+            terminal::enable_raw_mode()?;
+            eukhe_types::platform::terminal::restart_output();
+            // The raw-mode bracket re-arms the enhanced-key modes (TS
+            // `start` on SIGCONT re-runs the paste enable and the kitty
+            // query; the port resolves the kitty capability once per
+            // process, so a resume re-applies the resolved state --
+            // crossterm's support check monopolizes the event-reader
+            // lock for its 2s budget and must not run on the resume
+            // path).
+            crate::enhanced_keys::enable(&mut std::io::stdout())?;
+            let (width, height) = terminal::size()?;
+            *term = crate::inline_term::InlineTerminal::new(width, height);
         }
+        Ok(())
     }
 
     /// Whether this run owns a real terminal (the force-quit guard arms on
@@ -451,7 +410,7 @@ impl Renderer {
     }
 
     /// Paint one frame on the terminal; headless runs capture through
-    /// [`Renderer::render_headless`] instead. The first frame (and the
+    /// [`Renderer::paint`] instead. The first frame (and the
     /// first after a resume or a `/settings` switch) sets the screen up
     /// for the view's mode.
     pub(super) fn draw(&mut self, view: &mut AgentView) -> Result<()> {
@@ -490,11 +449,11 @@ impl Renderer {
         }
     }
 
-    /// Capture one session frame as plain text (headless assertions).
+    /// Paint a session frame or capture it as plain text (headless assertions).
     /// Inline: every history row composed so far, then the live area.
     /// Fullscreen: the screen-sized frame. A frame that has not changed
     /// does not add a duplicate.
-    pub(super) fn render_headless(&mut self, session: &mut SessionUi, view: &mut AgentView) {
+    pub(super) fn paint(&mut self, session: &mut SessionUi, view: &mut AgentView) -> Result<()> {
         session.dirty = false;
         let Renderer::Headless {
             width,
@@ -504,7 +463,7 @@ impl Renderer {
             ..
         } = self
         else {
-            return;
+            return self.draw(view);
         };
         let (width, height) = (usize::from(*width), usize::from(*height));
         let text = match view.screen_mode {
@@ -530,6 +489,7 @@ impl Renderer {
         if frames.last().map(String::as_str) != Some(text.as_str()) {
             frames.push(text);
         }
+        Ok(())
     }
 
     /// The headless capture's frames (None on a terminal renderer): the

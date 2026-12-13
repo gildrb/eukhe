@@ -50,19 +50,14 @@ pub(super) async fn finish_failed_connect(
             match input {
                 UiInput::Key(_) => break,
                 UiInput::Resize => {
-                    if let Ok((_width, height)) = crossterm::terminal::size() {
-                        view.set_terminal_rows(height);
-                    }
-                    view.note_resize();
+                    super::render::resize_view(view);
                     renderer.draw(view)?;
                 }
                 UiInput::Paste(_)
                 | UiInput::Submit(_)
                 | UiInput::SubmitAndSettle { .. }
                 | UiInput::SettleIdle
-                | UiInput::WaitIdle { .. }
-                | UiInput::WaitRender { .. }
-                | UiInput::WaitGone { .. }
+                | UiInput::Wait { .. }
                 | UiInput::Scroll(_)
                 | UiInput::Mouse(_)
                 | UiInput::HeadlessDone => {}

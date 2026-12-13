@@ -79,7 +79,7 @@ impl Editor {
 
     /// Extend the selection by running `motion`: the first extension
     /// anchors at the cursor, later ones keep the anchor.
-    fn extend_selection(&mut self, motion: fn(&mut Editor)) {
+    pub(super) fn extend_selection(&mut self, motion: fn(&mut Editor)) {
         if self.selection_anchor.is_none() {
             // The anchor floors at the hidden bang prefix (the cursor
             // itself never sits below it, but the anchor is what
@@ -93,54 +93,6 @@ impl Editor {
             // empty, so drop it (shift+left at the anchor round-trip).
             self.selection_anchor = None;
         }
-    }
-
-    pub(crate) fn select_left(&mut self) {
-        self.extend_selection(|e| e.move_cursor(0, -1));
-    }
-
-    pub(crate) fn select_right(&mut self) {
-        self.extend_selection(|e| e.move_cursor(0, 1));
-    }
-
-    pub(crate) fn select_up(&mut self) {
-        self.extend_selection(|e| e.move_cursor(-1, 0));
-    }
-
-    pub(crate) fn select_down(&mut self) {
-        self.extend_selection(|e| e.move_cursor(1, 0));
-    }
-
-    pub(crate) fn select_word_left(&mut self) {
-        self.extend_selection(Editor::move_word_backwards);
-    }
-
-    pub(crate) fn select_word_right(&mut self) {
-        self.extend_selection(Editor::move_word_forwards);
-    }
-
-    pub(crate) fn select_line_start(&mut self) {
-        self.extend_selection(Editor::move_to_line_start);
-    }
-
-    pub(crate) fn select_line_end(&mut self) {
-        self.extend_selection(Editor::move_to_line_end);
-    }
-
-    pub(crate) fn select_doc_start(&mut self) {
-        self.extend_selection(Editor::move_to_doc_start);
-    }
-
-    pub(crate) fn select_doc_end(&mut self) {
-        self.extend_selection(Editor::move_to_doc_end);
-    }
-
-    pub(crate) fn select_paragraph_up(&mut self) {
-        self.extend_selection(Editor::move_paragraph_backward);
-    }
-
-    pub(crate) fn select_paragraph_down(&mut self) {
-        self.extend_selection(Editor::move_paragraph_forward);
     }
 
     /// Select the whole text (macOS `Cmd+A` / editors' select-all): the

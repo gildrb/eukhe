@@ -36,9 +36,11 @@ impl Editor {
         // inside the argument (`/model g|p`) would filter the picker on
         // the head and leave the tail behind on accept. Only intercept
         // when the cursor sits at the argument's end.
-        let line: Vec<char> = self.lines[self.cursor_line].chars().collect();
-        let remainder = &line[self.cursor_col.min(line.len())..];
-        if remainder.iter().any(|c| !c.is_whitespace()) {
+        if self.lines[self.cursor_line]
+            .chars()
+            .skip(self.cursor_col)
+            .any(|c| !c.is_whitespace())
+        {
             return None;
         }
         // Applying from the picker clears the editor (the command is
@@ -57,15 +59,12 @@ impl Editor {
     }
 
     pub(crate) fn is_slash_name_completion_at_prompt_start(&self) -> bool {
-        let ctx = self.current_slash_command_context();
-        let kind_slash = self
-            .autocomplete
-            .as_ref()
-            .is_some_and(|s| s.kind == Some(crate::autocomplete::SuggestionKind::SlashCommand));
-        let default_slash = self.autocomplete.is_some()
-            && self.autocomplete.as_ref().unwrap().prefix.starts_with('/');
-        (kind_slash || default_slash)
-            && matches!(ctx, Some(c) if c.kind == crate::autocomplete::SlashKind::Name && c.at_prompt_start)
+        self.autocomplete.as_ref().is_some_and(|state| {
+            state.kind == Some(crate::autocomplete::SuggestionKind::SlashCommand)
+                || state.prefix.starts_with('/')
+        }) && self.current_slash_command_context().is_some_and(|context| {
+            context.kind == crate::autocomplete::SlashKind::Name && context.at_prompt_start
+        })
     }
 
     pub(crate) fn apply_completion(
@@ -199,15 +198,14 @@ impl Editor {
     }
 
     pub(crate) fn handle_tab_completion(&mut self) {
-        if self.autocomplete_provider.is_none() {
-            return;
-        }
         // An empty prompt has nothing to complete: the forced file pass
         // would otherwise list the whole cwd (`file_suggestions("")`),
         // a junk menu with no anchor token. Tab on an empty (or
         // whitespace-only) prompt is a no-op; completion after text is
         // typed keeps its existing behavior.
-        if self.get_text().trim().is_empty() {
+        if self.autocomplete_provider.is_none()
+            || self.lines.iter().all(|line| line.trim().is_empty())
+        {
             return;
         }
         // Tab at the end of a slash command: the command paths' key rule
@@ -215,12 +213,10 @@ impl Editor {
         if self.apply_path_key(PathKey::Tab, None) {
             return;
         }
-        if matches!(self.current_slash_command_context(), Some(c) if c.kind == crate::autocomplete::SlashKind::Name)
-        {
-            self.request_autocomplete(false, true);
-        } else {
-            self.request_autocomplete(true, true);
-        }
+        let slash = self
+            .current_slash_command_context()
+            .is_some_and(|ctx| ctx.kind == crate::autocomplete::SlashKind::Name);
+        self.request_autocomplete(!slash, true);
     }
 
     pub(crate) fn maybe_autocomplete_after_insert(&mut self, ch: &str) {
@@ -357,20 +353,14 @@ impl Editor {
         suggestions: Option<crate::autocomplete::Suggestions>,
         request: PendingAutocomplete,
     ) {
-        let Some(suggestions) = suggestions else {
+        let Some(suggestions) = suggestions.filter(|rows| !rows.items.is_empty()) else {
             self.cancel_autocomplete();
             return;
         };
-        if suggestions.items.is_empty() {
-            self.cancel_autocomplete();
-            return;
-        }
         if request.force && request.explicit_tab && suggestions.items.len() == 1 {
-            let item = suggestions.items[0].clone();
             self.push_undo_snapshot();
             self.last_action = None;
-            let prefix = suggestions.prefix;
-            let result = self.apply_completion(&item, &prefix);
+            let result = self.apply_completion(&suggestions.items[0], &suggestions.prefix);
             self.lines = result.lines;
             self.cursor_line = result.cursor_line;
             self.set_cursor_col(result.cursor_col);
@@ -382,12 +372,8 @@ impl Editor {
             return;
         }
         let state = menu_with_best_match(suggestions, 5);
-        let was_showing = self.autocomplete.is_some();
-        self.autocomplete = Some(state);
-        if was_showing != self.autocomplete.is_some() {
-            self.emit(EditorEvent::AutocompleteToggled(
-                self.autocomplete.is_some(),
-            ));
+        if self.autocomplete.replace(state).is_none() {
+            self.emit(EditorEvent::AutocompleteToggled(true));
         }
     }
 
@@ -442,25 +428,25 @@ impl Editor {
     }
 
     pub(crate) fn refresh_autocomplete_after_edit(&mut self, retrigger: bool) {
-        let current_line = &self.lines[self.cursor_line];
-        let before = char_prefix(current_line, self.cursor_col);
-        let has_ctx =
-            self.current_slash_command_context().is_some() || ends_with_symbol_token(&before);
-
         // An edit that empties the prompt cancels both the open menu and
         // the parked request (a parked request can exist without an open
         // menu; if it survived, it would materialize a dropdown on an
         // empty prompt).
-        if self.get_text().trim().is_empty() {
+        if self.lines.iter().all(|line| line.trim().is_empty()) {
             self.cancel_autocomplete();
             return;
         }
-        if self.autocomplete.is_some() {
-            let force = self.autocomplete.as_ref().is_some_and(|s| s.forced);
-            self.request_autocomplete(force, false);
+        if let Some(state) = &self.autocomplete {
+            self.request_autocomplete(state.forced, false);
             return;
         }
-        if retrigger && has_ctx {
+        if retrigger
+            && (self.current_slash_command_context().is_some()
+                || ends_with_symbol_token(&char_prefix(
+                    &self.lines[self.cursor_line],
+                    self.cursor_col,
+                )))
+        {
             self.request_autocomplete(false, false);
         }
     }

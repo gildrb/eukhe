@@ -3,427 +3,332 @@
 
 use super::text_utils::{char_at, decode_printable};
 use super::{Editor, EditorEvent, JumpDirection};
+use crate::command_paths::PathKey;
+
+type Command = fn(&mut Editor);
+
+// A press may carry several actions. The editor's order, not the order
+// in the user's bind, determines the first action that takes the key.
+fn first_command<T: Copy>(bound: impl Fn(&str) -> bool, commands: &[(&str, T)]) -> Option<T> {
+    commands
+        .iter()
+        .find(|(id, _)| bound(id))
+        .map(|(_, run)| *run)
+}
+
+const EDITS: &[(&str, Command)] = &[
+    ("tui.editor.undo", Editor::undo),
+    ("tui.editor.redo", Editor::redo),
+    ("tui.editor.selectAll", Editor::select_all),
+    ("tui.editor.cutSelection", |e| {
+        e.write_selection(Editor::cut_selection);
+    }),
+    ("tui.editor.copySelection", |e| {
+        e.write_selection(Editor::copy_selection);
+    }),
+    ("tui.editor.transposeChars", Editor::transpose_chars),
+];
+
+const SELECTION: &[(&str, Command)] = &[
+    ("tui.editor.selectLeft", |e| e.move_cursor(0, -1)),
+    ("tui.editor.selectRight", |e| e.move_cursor(0, 1)),
+    ("tui.editor.selectUp", |e| e.move_cursor(-1, 0)),
+    ("tui.editor.selectDown", |e| e.move_cursor(1, 0)),
+    ("tui.editor.selectWordLeft", Editor::move_word_backwards),
+    ("tui.editor.selectWordRight", Editor::move_word_forwards),
+    ("tui.editor.selectLineStart", Editor::move_to_line_start),
+    ("tui.editor.selectLineEnd", Editor::move_to_line_end),
+    (
+        "tui.editor.selectParagraphUp",
+        Editor::move_paragraph_backward,
+    ),
+    (
+        "tui.editor.selectParagraphDown",
+        Editor::move_paragraph_forward,
+    ),
+    ("tui.editor.selectDocStart", Editor::move_to_doc_start),
+    ("tui.editor.selectDocEnd", Editor::move_to_doc_end),
+];
+
+const DELETIONS: &[(&str, Command)] = &[
+    ("tui.editor.deleteToLineEnd", Editor::delete_to_end_of_line),
+    (
+        "tui.editor.deleteToLineStart",
+        Editor::delete_to_start_of_line,
+    ),
+    (
+        "tui.editor.deleteWordBackward",
+        Editor::delete_word_backwards,
+    ),
+    ("tui.editor.deleteWordForward", Editor::delete_word_forward),
+];
+
+#[derive(Clone, Copy)]
+enum Action {
+    Edit(Command),
+    Motion(Command),
+    Jump(Command),
+}
+
+use Action::{Edit, Jump, Motion};
+
+const ORDINARY: &[(&str, Action)] = &[
+    ("tui.editor.yank", Edit(Editor::yank)),
+    ("tui.editor.yankPop", Edit(Editor::yank_pop)),
+    (
+        "tui.editor.cursorLineStart",
+        Motion(Editor::move_to_line_start),
+    ),
+    ("tui.editor.cursorLineEnd", Motion(Editor::move_to_line_end)),
+    ("tui.editor.cursorDocStart", Jump(Editor::move_to_doc_start)),
+    ("tui.editor.cursorDocEnd", Jump(Editor::move_to_doc_end)),
+    (
+        "tui.editor.cursorParagraphUp",
+        Jump(Editor::move_paragraph_backward),
+    ),
+    (
+        "tui.editor.cursorParagraphDown",
+        Jump(Editor::move_paragraph_forward),
+    ),
+    (
+        "tui.editor.cursorWordLeft",
+        Motion(Editor::move_word_backwards),
+    ),
+    (
+        "tui.editor.cursorWordRight",
+        Motion(Editor::move_word_forwards),
+    ),
+    ("tui.input.newLine", Edit(Editor::add_new_line)),
+    ("tui.input.submit", Edit(Editor::submit_key)),
+    ("tui.editor.cursorUp", Motion(Editor::cursor_up)),
+    ("tui.editor.cursorDown", Motion(Editor::cursor_down)),
+    ("tui.editor.cursorRight", Edit(Editor::cursor_right)),
+    ("tui.editor.cursorLeft", Motion(|e| e.move_cursor(0, -1))),
+    ("tui.editor.pageUp", Motion(|e| e.page_scroll(-1))),
+    ("tui.editor.pageDown", Motion(|e| e.page_scroll(1))),
+    (
+        "tui.editor.jumpForward",
+        Motion(|e| e.jump_mode = Some(JumpDirection::Forward)),
+    ),
+    (
+        "tui.editor.jumpBackward",
+        Motion(|e| e.jump_mode = Some(JumpDirection::Backward)),
+    ),
+];
 
 impl Editor {
     // ---- input dispatch ----------------------------------------------------
 
-    fn kb_matches(&self, input: &str, binding: &str) -> bool {
-        self.keybindings.matches(input, binding)
-    }
-
     /// Handle one key event (already decoded to a TS-style key id, e.g.
     /// "ctrl+k", or a literal character for printable input).
     pub fn handle_input(&mut self, input: &str) {
-        if let Some(direction) = self.jump_mode {
-            if self.kb_matches(input, "tui.editor.jumpForward")
-                || self.kb_matches(input, "tui.editor.jumpBackward")
-            {
-                self.jump_mode = None;
+        let bound = self.keybindings.matcher(input);
+        if let Some(direction) = self.jump_mode.take() {
+            if bound("tui.editor.jumpForward") || bound("tui.editor.jumpBackward") {
                 return;
             }
             if let Some(printable) = decode_printable(input) {
-                self.jump_mode = None;
                 self.jump_to_char(&printable, direction == JumpDirection::Forward);
                 return;
             }
-            self.jump_mode = None;
         }
 
-        if self.kb_matches(input, "tui.input.copy") {
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.undo") {
-            self.undo();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.redo") {
-            self.redo();
+        if bound("tui.input.copy") {
             return;
         }
         // The selection families (standard editors' shift+arrow set; no TS
         // counterpart -- see selection.rs): every plain motion below
         // collapses the selection, so these arms run first.
-        if self.kb_matches(input, "tui.editor.selectAll") {
-            self.select_all();
+        if let Some(run) = first_command(bound, EDITS) {
+            run(self);
             return;
         }
-        if self.kb_matches(input, "tui.editor.cutSelection") {
-            if let Some(text) = self.cut_selection() {
-                self.emit(EditorEvent::ClipboardWrite(text));
-            }
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.copySelection") {
-            if let Some(text) = self.copy_selection() {
-                self.emit(EditorEvent::ClipboardWrite(text));
-            }
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.transposeChars") {
-            self.transpose_chars();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectLeft") {
+        if let Some(motion) = first_command(bound, SELECTION) {
             // Selection motions move the cursor away from the completion
             // token: the dropdown closes instead of holding a stale
             // anchor for the next Enter.
             self.cancel_autocomplete();
-            self.select_left();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectRight") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_right();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectUp") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_up();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectDown") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_down();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectWordLeft") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_word_left();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectWordRight") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_word_right();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectLineStart") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_line_start();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectLineEnd") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_line_end();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectParagraphUp") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_paragraph_up();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectParagraphDown") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_paragraph_down();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectDocStart") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_doc_start();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.selectDocEnd") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
-            self.cancel_autocomplete();
-            self.select_doc_end();
+            self.extend_selection(motion);
             return;
         }
 
-        if self.autocomplete.is_some() {
-            if self.kb_matches(input, "tui.select.cancel") {
+        let cancel = bound("tui.select.cancel");
+        let tab = bound("tui.input.tab");
+        if let Some(state) = &mut self.autocomplete {
+            if cancel {
                 self.cancel_autocomplete();
                 return;
             }
-            if self.kb_matches(input, "tui.select.up") || self.kb_matches(input, "tui.select.down")
-            {
-                let up = self.kb_matches(input, "tui.select.up");
-                if let Some(state) = self.autocomplete.as_mut() {
-                    if up {
-                        state.move_up();
-                    } else {
-                        state.move_down();
-                    }
-                }
+            if bound("tui.select.up") {
+                state.move_up();
                 return;
             }
-            if self.kb_matches(input, "tui.input.tab")
-                || self.kb_matches(input, "tui.select.confirm")
-            {
-                let argument = self.autocomplete.as_ref().is_some_and(|state| {
-                    state.kind == Some(crate::autocomplete::SuggestionKind::Argument)
-                });
-                // Enter on an argument menu whose token is empty or typed
-                // in full runs the line as typed; Tab and a partial token
-                // complete.
-                if argument
-                    && !self.kb_matches(input, "tui.input.tab")
-                    && self.autocomplete.as_ref().is_some_and(|state| {
-                        state.prefix.is_empty()
-                            || state
-                                .selected_item()
-                                .is_some_and(|item| item.value.eq_ignore_ascii_case(&state.prefix))
-                    })
-                {
-                    self.cancel_autocomplete();
-                }
-                let selected = self
-                    .autocomplete
-                    .as_ref()
-                    .and_then(crate::autocomplete::AutocompleteState::selected_item);
-                // A row of the command table at the end of a slash
-                // command: the command paths decide (complete, descend,
-                // submit).
-                if let Some(place) = selected.as_ref().and_then(|item| item.path_row) {
-                    let key = if self.kb_matches(input, "tui.input.tab") {
-                        crate::command_paths::PathKey::Tab
-                    } else {
-                        crate::command_paths::PathKey::Enter
-                    };
-                    if self.apply_path_key(key, Some(place)) {
-                        return;
-                    }
-                }
-                if let Some(item) = selected {
-                    let is_typed_exact = self.is_slash_name_completion_at_prompt_start();
-                    self.push_undo_snapshot();
-                    self.last_action = None;
-                    // A completion rewrites the buffer at the cursor: the
-                    // selection collapses with it.
-                    self.selection_anchor = None;
-                    let (cl, cc) = (self.cursor_line, self.cursor_col);
-                    let prefix = self
-                        .autocomplete
-                        .as_ref()
-                        .map_or_default(|s| s.prefix.clone());
-                    let result = self.apply_completion(&item, &prefix);
-                    let completed_noop = result.lines == self.lines
-                        && result.cursor_line == cl
-                        && result.cursor_col == cc;
-                    self.lines = result.lines;
-                    self.cursor_line = result.cursor_line;
-                    self.set_cursor_col(result.cursor_col);
-                    self.cancel_autocomplete();
-                    if !is_typed_exact || !completed_noop {
-                        self.emit(EditorEvent::Changed(self.get_text()));
-                        if argument {
-                            // The next place's rows (`/budget set ` lists
-                            // the keys).
-                            self.request_autocomplete(false, false);
-                        }
-                        return;
-                    }
-                    // Exact slash command typed: fall through so Enter submits.
-                }
+            if bound("tui.select.down") {
+                state.move_down();
+                return;
             }
         }
 
-        if self.predictions.is_some()
-            && self.kb_matches(input, "tui.select.cancel")
-            && self.dismiss_prediction()
-        {
+        // A completion can fall through to the ordinary key (notably
+        // Enter on a fully typed command). Resolve it before editing.
+        let complete = tab || bound("tui.select.confirm");
+        let command = Self::ordinary_command(input, bound);
+        let key = if tab { PathKey::Tab } else { PathKey::Enter };
+        if complete && self.complete_menu(key) {
             return;
         }
-        if self.kb_matches(input, "tui.input.tab") && self.autocomplete.is_none() {
+        if cancel && self.dismiss_prediction() {
+            return;
+        }
+        if tab && self.autocomplete.is_none() {
             if !self.accept_prediction() {
                 self.handle_tab_completion();
             }
             return;
         }
+        match command {
+            Some(Edit(run)) => run(self),
+            Some(Motion(motion)) => self.move_plain(motion),
+            Some(Jump(motion)) => {
+                // Doc/paragraph jumps have no TS counterpart, so an open
+                // completion dropdown has no anchor semantics for them: the
+                // dropdown closes instead of staying stale at the old token.
+                self.cancel_autocomplete();
+                self.move_plain(motion);
+            }
+            None if input == "shift+space" => self.insert_character(" "),
+            None => {
+                if let Some(printable) = decode_printable(input) {
+                    self.insert_character(&printable);
+                }
+            }
+        }
+    }
 
-        if self.kb_matches(input, "tui.editor.deleteToLineEnd") {
-            self.delete_to_end_of_line();
+    fn write_selection(&mut self, read: fn(&mut Editor) -> Option<String>) {
+        if let Some(text) = read(self) {
+            self.emit(EditorEvent::ClipboardWrite(text));
+        }
+    }
+
+    fn complete_menu(&mut self, key: PathKey) -> bool {
+        let Some(state) = &self.autocomplete else {
+            return false;
+        };
+        let argument = state.kind == Some(crate::autocomplete::SuggestionKind::Argument);
+        let selected = state.selected_item();
+        // Enter on an argument menu whose token is empty or typed
+        // in full runs the line as typed; Tab and a partial token
+        // complete.
+        if argument
+            && key == PathKey::Enter
+            && (state.prefix.is_empty()
+                || selected
+                    .as_ref()
+                    .is_some_and(|item| item.value.eq_ignore_ascii_case(&state.prefix)))
+        {
+            self.cancel_autocomplete();
+            return false;
+        }
+        let Some(item) = selected else {
+            return false;
+        };
+        // A row of the command table at the end of a slash
+        // command: the command paths decide (complete, descend,
+        // submit).
+        if item.path_row.is_some() && self.apply_path_key(key, item.path_row) {
+            return true;
+        }
+        let is_typed_exact = self.is_slash_name_completion_at_prompt_start();
+        self.push_undo_snapshot();
+        self.last_action = None;
+        // A completion rewrites the buffer at the cursor: the
+        // selection collapses with it.
+        self.selection_anchor = None;
+        let prefix = self.autocomplete.as_ref().map_or("", |s| s.prefix.as_str());
+        let result = self.apply_completion(&item, prefix);
+        let completed_noop = is_typed_exact
+            && result.cursor_line == self.cursor_line
+            && result.cursor_col == self.cursor_col
+            && result.lines == self.lines;
+        self.lines = result.lines;
+        self.cursor_line = result.cursor_line;
+        self.set_cursor_col(result.cursor_col);
+        self.cancel_autocomplete();
+        if !completed_noop {
+            self.emit(EditorEvent::Changed(self.get_text()));
+            if argument {
+                // The next place's rows (`/budget set ` lists
+                // the keys).
+                self.request_autocomplete(false, false);
+            }
+            return true;
+        }
+        // Exact slash command typed: fall through so Enter submits.
+        false
+    }
+
+    fn ordinary_command(input: &str, bound: impl Fn(&str) -> bool + Copy) -> Option<Action> {
+        if let Some(delete) = first_command(bound, DELETIONS) {
+            return Some(Edit(delete));
+        }
+        if bound("tui.editor.deleteCharBackward") || input == "shift+backspace" {
+            return Some(Edit(Self::handle_backspace));
+        }
+        if bound("tui.editor.deleteCharForward") || input == "shift+delete" {
+            return Some(Edit(Self::handle_forward_delete));
+        }
+        first_command(bound, ORDINARY)
+    }
+
+    fn cursor_right(&mut self) {
+        if !self.accept_prediction() {
+            self.move_plain(|e| e.move_cursor(0, 1));
+        }
+    }
+
+    fn move_plain(&mut self, motion: Command) {
+        self.clear_selection();
+        motion(self);
+    }
+
+    fn submit_key(&mut self) {
+        if self.disable_submit {
             return;
         }
-        if self.kb_matches(input, "tui.editor.deleteToLineStart") {
-            self.delete_to_start_of_line();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.deleteWordBackward") {
-            self.delete_word_backwards();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.deleteWordForward") {
-            self.delete_word_forward();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.deleteCharBackward") || input == "shift+backspace" {
+        let current_line = &self.lines[self.cursor_line];
+        if self.cursor_col > 0 && char_at(current_line, self.cursor_col - 1) == Some('\\') {
             self.handle_backspace();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.deleteCharForward") || input == "shift+delete" {
-            self.handle_forward_delete();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.yank") {
-            self.yank();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.yankPop") {
-            self.yank_pop();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorLineStart") {
-            self.clear_selection();
-            self.move_to_line_start();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorLineEnd") {
-            self.clear_selection();
-            self.move_to_line_end();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorDocStart") {
-            // Doc/paragraph jumps have no TS counterpart, so an open
-            // completion dropdown has no anchor semantics for them: the
-            // dropdown closes instead of staying stale at the old token.
-            self.cancel_autocomplete();
-            self.clear_selection();
-            self.move_to_doc_start();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorDocEnd") {
-            self.cancel_autocomplete();
-            self.clear_selection();
-            self.move_to_doc_end();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorParagraphUp") {
-            self.cancel_autocomplete();
-            self.clear_selection();
-            self.move_paragraph_backward();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorParagraphDown") {
-            self.cancel_autocomplete();
-            self.clear_selection();
-            self.move_paragraph_forward();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorWordLeft") {
-            self.clear_selection();
-            self.move_word_backwards();
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorWordRight") {
-            self.clear_selection();
-            self.move_word_forwards();
-            return;
-        }
-        if self.kb_matches(input, "tui.input.newLine") {
             self.add_new_line();
             return;
         }
-        if self.kb_matches(input, "tui.input.submit") {
-            if self.disable_submit {
-                return;
-            }
-            let current_line = self.lines[self.cursor_line].clone();
-            if self.cursor_col > 0 && char_at(&current_line, self.cursor_col - 1) == Some('\\') {
-                self.handle_backspace();
-                self.add_new_line();
-                return;
-            }
-            // Enter at the end of a slash command: the command paths
-            // submit it, or open the menu of a bare path with no default.
-            if self.apply_path_key(crate::command_paths::PathKey::Enter, None) {
-                return;
-            }
+        // Enter at the end of a slash command: the command paths
+        // submit it, or open the menu of a bare path with no default.
+        if !self.apply_path_key(PathKey::Enter, None) {
             self.submit_value();
-            return;
         }
-        if self.kb_matches(input, "tui.editor.cursorUp") {
-            self.clear_selection();
-            if self.is_empty()
-                || (self.is_history_navigation_active() && self.is_on_first_visual_line())
-            {
-                self.navigate_history(-1);
-            } else if self.is_on_first_visual_line() {
-                self.move_to_line_start();
-            } else {
-                self.move_cursor(-1, 0);
-            }
-            return;
+    }
+
+    fn cursor_up(&mut self) {
+        let empty = self.is_empty();
+        let first = empty || self.is_on_first_visual_line();
+        if first && (empty || self.is_history_navigation_active()) {
+            self.navigate_history(-1);
+        } else if first {
+            self.move_to_line_start();
+        } else {
+            self.move_cursor(-1, 0);
         }
-        if self.kb_matches(input, "tui.editor.cursorDown") {
-            self.clear_selection();
-            if self.is_history_navigation_active() && self.is_on_last_visual_line() {
-                self.navigate_history(1);
-            } else if self.is_on_last_visual_line() {
-                self.move_to_line_end();
-            } else {
-                self.move_cursor(1, 0);
-            }
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorRight") {
-            if !self.accept_prediction() {
-                self.clear_selection();
-                self.move_cursor(0, 1);
-            }
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.cursorLeft") {
-            self.clear_selection();
-            self.move_cursor(0, -1);
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.pageUp") {
-            self.clear_selection();
-            self.page_scroll(-1);
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.pageDown") {
-            self.clear_selection();
-            self.page_scroll(1);
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.jumpForward") {
-            self.clear_selection();
-            self.jump_mode = Some(JumpDirection::Forward);
-            return;
-        }
-        if self.kb_matches(input, "tui.editor.jumpBackward") {
-            self.clear_selection();
-            self.jump_mode = Some(JumpDirection::Backward);
-            return;
-        }
-        if input == "shift+space" {
-            self.insert_character(" ");
-            return;
-        }
-        if let Some(printable) = decode_printable(input) {
-            self.insert_character(&printable);
+    }
+
+    fn cursor_down(&mut self) {
+        let last = self.is_on_last_visual_line();
+        if self.is_history_navigation_active() && last {
+            self.navigate_history(1);
+        } else if last {
+            self.move_to_line_end();
+        } else {
+            self.move_cursor(1, 0);
         }
     }
 }

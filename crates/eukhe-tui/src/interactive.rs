@@ -385,19 +385,8 @@ enum UiInput {
     },
     /// One materialized input-idle tick (the headless `SettleIdle` step).
     SettleIdle,
-    WaitIdle {
-        timeout_ms: u64,
-    },
-    /// The headless `WaitRender` barrier's condition: a frame rendered
-    /// after arming must contain `needle`.
-    WaitRender {
-        needle: String,
-        timeout_ms: u64,
-    },
-    /// The headless `WaitGone` barrier's condition: the newest frame must
-    /// no longer contain `needle`.
-    WaitGone {
-        needle: String,
+    Wait {
+        condition: headless::WaitFor,
         timeout_ms: u64,
     },
     /// The terminal was resized: the next draw replays the history at

@@ -4,16 +4,18 @@
 //! routes, the terminal handoffs, the spinner cadence, and the reconnect
 //! attempts live in their own modules.
 
-use super::headless::{settled_sequence, wait_idle_holds};
+use super::headless::{settled_sequence, WaitFor};
 use super::open_failure::{finish_failed_connect, finish_failed_open, OpenFailure};
 use super::reconnect::{close_expired_recovery, retry_session_attach};
-use super::render::{hand_terminal_to_requests, next_spinner_deadline, SPINNER_INTERVAL_MS};
+use super::render::{
+    hand_terminal_to_requests, next_spinner_deadline, resize_view, SPINNER_INTERVAL_MS,
+};
 use super::{
     apply_startup_chrome, arm_shutdown_recovery, check_tmux_keyboard_setup, mpsc, AgentView,
     DaemonClient, DaemonClientEvent, DaemonLink, Duration, ExitGuard, Future, HeadlessSettle,
     Instant, InteractiveOptions, InteractiveOutcome, Pin, ReconnectConnect, ReconnectLoop,
-    RecoveryKind, Renderer, Result, SessionReconnect, SessionSelection, SessionUi, SurfaceExit,
-    UiInput, UiMode, VecDeque,
+    Renderer, Result, SessionReconnect, SessionSelection, SessionUi, SurfaceExit, UiInput, UiMode,
+    VecDeque,
 };
 use crate::view::SelectionKey;
 use anyhow::Context;
@@ -42,6 +44,30 @@ const MIN_RENDER_INTERVAL: Duration = Duration::from_millis(16);
 /// The input-idle window the quiet tick waits out before materializing
 /// parked work.
 const QUIET_TICK_INTERVAL: Duration = Duration::from_millis(50);
+
+/// An absent source must not wake the surface. In particular a pending
+/// timer must not restart merely because a different input won the select.
+async fn when_armed<F: Future>(source: Option<F>) -> F::Output {
+    match source {
+        Some(future) => future.await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn wake_at(deadline: Option<impl Into<tokio::time::Instant>>) {
+    when_armed(deadline.map(|at| tokio::time::sleep_until(at.into()))).await;
+}
+
+fn lost_connection(session: &mut SessionUi, view: &mut AgentView) -> ReconnectLoop {
+    session.note_as(
+        "the daemon connection closed -- reconnecting...",
+        crate::chat::StatusKind::Warning,
+        view,
+    );
+    session.dirty = true;
+    ReconnectLoop::start_lost()
+}
+
 /// [`run_interactive_with`] on a daemon that is up. A plain function: the
 /// caller awaits the very future of [`run_interactive_with`], with no
 /// wrapper state around it.
@@ -90,9 +116,9 @@ pub async fn run_interactive_with(
     // actually mounted.
     let surface_mounted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mounted = std::sync::Arc::clone(&surface_mounted);
-    match surface_on_heap(options, ui, link, mounted).await {
-        Ok(outcome) => Ok(outcome),
-        Err(error) => {
+    surface_on_heap(options, ui, link, mounted)
+        .await
+        .inspect_err(|_| {
             // Restore when THIS run changed the terminal state (the flag
             // arms at the raw-mode entry inside `Renderer::setup`) OR
             // when it entered on a terminal already in raw mode (the
@@ -107,9 +133,7 @@ pub async fn run_interactive_with(
             {
                 crate::exit_restore::restore_terminal();
             }
-            Err(error)
-        }
-    }
+        })
 }
 
 /// The surface's future, boxed. Its state (the whole session loop with
@@ -139,17 +163,15 @@ fn surface_request_error(
     view: &mut AgentView,
     outcome: Result<()>,
 ) -> Result<()> {
-    match outcome {
-        Ok(()) => Ok(()),
-        Err(error)
-            if eukhe_client::daemon_client::is_daemon_rejection(&error)
-                || eukhe_client::daemon_client::is_daemon_unreachable(&error) =>
+    if let Err(error) = &outcome {
+        if eukhe_client::daemon_client::is_daemon_rejection(error)
+            || eukhe_client::daemon_client::is_daemon_unreachable(error)
         {
             session.error_row(&format!("{error:#}"), view);
-            Ok(())
+            return Ok(());
         }
-        Err(error) => Err(error),
     }
+    outcome
 }
 
 /// The startup open's daemon connection: the client and its event stream.
@@ -371,11 +393,11 @@ async fn run_interactive_surface(
     // (a direct open into an existing session) and headless capture
     // runs never paint during the open -- the first draw stays the
     // open's content frame.
-    let opening_paints = !headless
-        && matches!(
-            &options.session,
-            SessionSelection::New | SessionSelection::NewChild { .. }
-        );
+    let new_session = matches!(
+        &options.session,
+        SessionSelection::New | SessionSelection::NewChild { .. }
+    );
+    let opening_paints = !headless && new_session;
     if opening_paints {
         renderer.draw(&mut view)?;
     }
@@ -464,10 +486,7 @@ async fn run_interactive_surface(
     // exactly. A NEW session owns no stash, so its launches keep the
     // echo path (headless new-session plans included: no stash exists to
     // protect).
-    let mut echoing = matches!(
-        &options.session,
-        SessionSelection::New | SessionSelection::NewChild { .. }
-    );
+    let mut echoing = new_session;
     let mut ui_input_closed = false;
     let mut last_render_at: Option<Instant> = None;
     let mut render_deadline: Option<Instant> = None;
@@ -477,19 +496,11 @@ async fn run_interactive_surface(
             // The open completing is the phase's exit; the failure arms
             // below run against the same error exactly as before.
             open_result = &mut open_task => {
-                break match open_result {
-                    Ok(outcome) => outcome,
-                    Err(join_error) => Err(OpenFailure::Open(anyhow::anyhow!(
-                        "the session open task failed: {join_error}"
-                    ))),
-                };
+                break open_result.unwrap_or_else(|join_error| Err(OpenFailure::Open(
+                    anyhow::anyhow!("the session open task failed: {join_error}"),
+                )));
             }
-            start_line = async {
-                match start_lines.as_mut() {
-                    Some(lines) => lines.recv().await,
-                    None => std::future::pending::<Option<String>>().await,
-                }
-            } => {
+            start_line = when_armed(start_lines.as_mut().map(mpsc::UnboundedReceiver::recv)) => {
                 match start_line {
                     // The start ended: nothing more comes.
                     None => start_lines = None,
@@ -511,13 +522,7 @@ async fn run_interactive_surface(
                     }
                 }
             }
-            maybe_input = async {
-                if ui_input_closed {
-                    std::future::pending::<Option<UiInput>>().await
-                } else {
-                    ui_rx.recv().await
-                }
-            } => {
+            maybe_input = ui_rx.recv(), if !ui_input_closed => {
                 match maybe_input {
                     None => {
                         // The reader side is gone: park the arm instead of
@@ -525,8 +530,7 @@ async fn run_interactive_surface(
                         // channel while the open task still runs.
                         ui_input_closed = true;
                     }
-                    Some(input) => match input {
-                        UiInput::Key(key) => {
+                    Some(UiInput::Key(key)) => {
                             if let Some(id) = crate::keys::key_event_to_id(&key) {
                                 // `app.exit` on the empty editor (default
                                 // ctrl+d) is the one exit that must not
@@ -538,19 +542,13 @@ async fn run_interactive_surface(
                                 // open). A queue already holding input
                                 // keeps the exit's ordering instead: the
                                 // exit dispatches with the rest.
-                                if view
-                                    .editor
-                                    .keybindings()
-                                    .matches(&id, "app.exit")
+                                if echoing
+                                    && view.editor.keybindings().matches(&id, "app.exit")
                                     && view.editor.get_text().is_empty()
-                                    && echoing
                                 {
                                     exit_guard.arm_for_exit();
                                     renderer.finish(SurfaceExit::Process, &view);
-                                    return Ok(InteractiveOutcome {
-                                        frames: Vec::new(),
-                                        ..Default::default()
-                                    });
+                                    return Ok(InteractiveOutcome::default());
                                 }
                                 // Pure editor keys echo now (the TS
                                 // editor path) while the stream is still a
@@ -589,39 +587,31 @@ async fn run_interactive_surface(
                                 }
                             }
                         }
-                        UiInput::Paste(text) => {
-                            if echoing {
-                                let _ = view.editor.handle_paste(&text);
-                                opening_dirty = true;
-                            } else {
-                                pending.push_back(UiInput::Paste(text));
-                            }
-                        }
+                    Some(UiInput::Paste(text)) if echoing => {
+                        let _ = view.editor.handle_paste(&text);
+                        opening_dirty = true;
+                    }
                         // Order-insensitive like a resize: the window moves
                         // now and the echo path stays open.
-                        UiInput::Scroll(request) => {
+                    Some(UiInput::Scroll(request)) => {
                             view.selection_wheel();
                             view.scroll_viewport(request);
                             opening_dirty = true;
                         }
-                        UiInput::Resize => {
+                    Some(UiInput::Resize) => {
                             // Geometry is order-insensitive, so the resize
                             // always applies now: the same update the run
                             // loop's resize arm performs, so the editor lays
                             // its window out against the new row count and
                             // the echo frames below paint at the new
                             // geometry instead of the stale one.
-                            if let Ok((_width, height)) = crossterm::terminal::size() {
-                                view.set_terminal_rows(height);
-                            }
-                            view.note_resize();
+                            resize_view(&mut view);
                             opening_dirty = true;
                         }
-                        other => {
+                    Some(other) => {
                             echoing = false;
                             pending.push_back(other);
                         }
-                    },
                 }
                 // The echo frame coalesces on the run loop's own
                 // MIN_RENDER_INTERVAL: a typing burst paints as one
@@ -643,14 +633,7 @@ async fn run_interactive_surface(
             }
             // The coalesced echo frame's deadline (armed only while a
             // dirty frame waits out the render interval).
-            () = async {
-                match render_deadline {
-                    Some(deadline) => {
-                        tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
-                    }
-                    None => std::future::pending::<()>().await,
-                }
-            }, if render_deadline.is_some() => {
+            () = wake_at(render_deadline), if render_deadline.is_some() => {
                 render_deadline = None;
                 renderer.draw(&mut view)?;
                 last_render_at = Some(Instant::now());
@@ -758,10 +741,6 @@ async fn run_interactive_surface(
     // named error when a member never drains -- see
     // [`HEADLESS_SETTLE_TIMEOUT_MS`]).
     let mut headless_settle_deadline: Option<Instant> = None;
-    // Whether the settle gate is waiting out a member: the quiet
-    // tick's wake condition reads it (the gate re-checks each
-    // wake -- see the gate below).
-    let mut headless_settle_pending = false;
     if let Some(initial) = &options.initial_message {
         session
             .submit_prompt(initial, crate::session_ui::SubmitBehavior::Steer, &mut view)
@@ -775,12 +754,7 @@ async fn run_interactive_surface(
     // queued inputs would paint only their own deltas over a state the
     // verifier never saw rendered.
     if !pending.is_empty() && session.dirty {
-        if renderer.is_terminal() {
-            renderer.draw(&mut view)?;
-        } else {
-            renderer.render_headless(&mut session, &mut view);
-        }
-        session.dirty = false;
+        renderer.paint(&mut session, &mut view)?;
     }
     status.sync(&session, &view)?;
 
@@ -807,16 +781,9 @@ async fn run_interactive_surface(
     // expired between iterations).
     let mut hint_painted = false;
     let mut running = true;
-    let mut wait_idle_deadline: Option<Instant> = None;
-    // The headless `SubmitAndSettle` barrier's target and deadline.
-    let mut settle_target: Option<(u64, Instant)> = None;
-    // The headless render barrier's armed state: its deadline, and the
-    // frames captured at arming (the `WaitRender` condition scans only
-    // frames rendered after the barrier became the queue's head, so a
-    // needle that already scrolled out of an older frame still satisfies
-    // it; `WaitGone` checks only the newest frame).
-    let mut wait_render_deadline: Option<Instant> = None;
-    let mut wait_render_baseline: usize = 0;
+    // Only the queue head can arm a barrier. Its deadline and captured
+    // frame count are set once and released together.
+    let mut barrier: Option<(Instant, usize)> = None;
     // The reconnect loop after a daemon loss or an announced closing.
     // Retry with backoff inside the driver's window; each attempt
     // reattaches by durable session id (the supervisor queues the attach
@@ -829,10 +796,6 @@ async fn run_interactive_surface(
     // render; the reattach leg runs inline on the loop under its own
     // bound).
     let mut reconnect_connect: Option<ReconnectConnect> = None;
-    // Mirrors `reconnect_connect`'s in-flight state as a plain copy so the
-    // tick arm's future can park without borrowing the attempt receiver
-    // (the attempt arm owns its mutable borrow).
-    let mut reconnect_attempt_in_flight = false;
     // The reader-death watch is one-shot: once the loss is handled, the
     // arm parks so the closed watch cannot hot-spin the select loop.
     let mut reader_loss_handled = false;
@@ -861,40 +824,25 @@ async fn run_interactive_surface(
         // user cannot escape. A WaitIdle step is a barrier: it stays at the
         // head of the queue until the turn finishes (or its deadline),
         // holding everything queued behind it.
-        let mut inputs_pending = !pending.is_empty();
-        while inputs_pending {
-            if let Some(UiInput::WaitIdle { timeout_ms }) = pending.front() {
-                let timeout_ms = *timeout_ms;
-                // The barrier reads idle only with no turn, nothing parked or
-                // starting, and no submit round trip armed (see
-                // `wait_idle_holds`).
-                let submits = session.prompt_submits_in_flight();
-                if wait_idle_holds(session.turn_active, &view.queued, submits) {
-                    if wait_idle_deadline.is_none() {
-                        wait_idle_deadline =
-                            Some(Instant::now() + Duration::from_millis(timeout_ms));
-                    } else if Instant::now() > wait_idle_deadline.unwrap() {
-                        wait_idle_deadline = None;
-                        pending.pop_front();
-                        session.note("timed out waiting for the turn to finish", &mut view);
-                    }
-                    // The barrier holds the batch: the queued inputs stay
-                    // until the turn delivers them.
-                    inputs_pending = false;
-                } else {
-                    wait_idle_deadline = None;
-                    pending.pop_front();
-                }
-            } else if let Some((text, timeout_ms)) = match pending.front() {
-                Some(UiInput::SubmitAndSettle { text, timeout_ms }) => {
-                    Some((text.clone(), *timeout_ms))
-                }
-                _ => None,
-            } {
-                // The supervisor races its response and event queues in
-                // one select, so the response arriving proves nothing:
-                // hold until this run has processed the settled sequence.
-                let Some((settled, deadline)) = settle_target else {
+        while let Some(input) = pending.pop_front() {
+            if !matches!(
+                input,
+                UiInput::Wait { .. } | UiInput::SubmitAndSettle { .. }
+            ) {
+                session.dirty = true;
+            }
+            if matches!(
+                input,
+                UiInput::Key(_) | UiInput::Paste(_) | UiInput::Submit(_)
+            ) {
+                status.user_acted(&session);
+                follow_up.cancel();
+            }
+            match input {
+                UiInput::SubmitAndSettle { text, timeout_ms } => {
+                    // The supervisor races its response and event queues in
+                    // one select, so the response arriving proves nothing:
+                    // hold until this run has processed the settled sequence.
                     match settled_sequence(
                         &session.client,
                         session.active_session_id.clone(),
@@ -904,292 +852,223 @@ async fn run_interactive_surface(
                     .await
                     {
                         Ok(settled) => {
-                            settle_target =
-                                Some((settled, Instant::now() + Duration::from_millis(timeout_ms)));
+                            barrier = Some((Instant::now() + Duration::from_millis(timeout_ms), 0));
+                            pending.push_front(UiInput::Wait {
+                                condition: WaitFor::Sequence(settled),
+                                timeout_ms,
+                            });
                         }
                         Err(error) => {
                             session.note(&format!("settle barrier failed: {error:#}"), &mut view);
-                            pending.pop_front();
                         }
                     }
                     continue;
-                };
-                if session.last_event_sequence >= settled {
-                    settle_target = None;
-                    pending.pop_front();
-                } else if Instant::now() > deadline {
-                    session.note("timed out waiting for the turn to settle", &mut view);
-                    settle_target = None;
-                    pending.pop_front();
-                } else {
-                    inputs_pending = false;
                 }
-            } else if let Some((needle, timeout_ms, present)) = match pending.front() {
-                Some(UiInput::WaitRender { needle, timeout_ms }) => {
-                    Some((needle.clone(), *timeout_ms, true))
-                }
-                Some(UiInput::WaitGone { needle, timeout_ms }) => {
-                    Some((needle.clone(), *timeout_ms, false))
-                }
-                _ => None,
-            } {
-                // The render barrier: `WaitRender` holds until a frame
-                // rendered after arming contains the needle (daemon-driven
-                // rows land on the loop's event/tick cadence, so this rides
-                // out any load latency instead of a fixed wall-clock
-                // window); `WaitGone` holds until the newest frame cleared
-                // it. Frames captured before the barrier reached the queue
-                // head never satisfy it -- the baseline is recorded at
-                // arming and only subsequent frames count, except for the
-                // newest frame at arming time (the current state: a
-                // condition that already holds pops immediately instead of
-                // stalling on a repaint that may never come). Like the
-                // idle barrier it holds the whole queued batch behind it,
-                // and its timeout pops with a note (the note never embeds
-                // the needle: the note row renders into frames, and quoting
-                // the needle would make a timed-out wait satisfy the very
-                // condition that failed).
-                let current_state_ok = renderer.headless_frames().is_some_and(|frames| {
-                    frames
-                        .last()
-                        .is_some_and(|frame| frame.contains(needle.as_str()) == present)
-                });
-                if wait_render_deadline.is_none() {
-                    if current_state_ok {
-                        pending.pop_front();
-                    } else {
-                        wait_render_baseline =
-                            renderer.headless_frames().map_or(0, <[String]>::len);
-                        wait_render_deadline =
-                            Some(Instant::now() + Duration::from_millis(timeout_ms));
-                        inputs_pending = false;
+                UiInput::Wait {
+                    condition,
+                    timeout_ms,
+                } => {
+                    // The barrier reads idle only with no turn, nothing parked or
+                    // starting, and no submit round trip armed (see
+                    // `wait_idle_holds`).
+                    // The render barrier: `WaitRender` holds until a frame
+                    // rendered after arming contains the needle (daemon-driven
+                    // rows land on the loop's event/tick cadence, so this rides
+                    // out any load latency instead of a fixed wall-clock
+                    // window); `WaitGone` holds until the newest frame cleared
+                    // it. Frames captured before the barrier reached the queue
+                    // head never satisfy it -- the baseline is recorded at
+                    // arming and only subsequent frames count, except for the
+                    // newest frame at arming time (the current state: a
+                    // condition that already holds pops immediately instead of
+                    // stalling on a repaint that may never come). Like the
+                    // idle barrier it holds the whole queued batch behind it,
+                    // and its timeout pops with a note (the note never embeds
+                    // the needle: the note row renders into frames, and quoting
+                    // the needle would make a timed-out wait satisfy the very
+                    // condition that failed).
+                    let frames = renderer.headless_frames().unwrap_or_default();
+                    if !condition.holds(&session, &view, frames, barrier.map(|(_, count)| count)) {
+                        barrier = None;
+                        continue;
                     }
-                } else {
-                    let satisfied = renderer.headless_frames().is_some_and(|frames| {
-                        if present {
-                            frames
-                                .get(wait_render_baseline..)
-                                .unwrap_or_default()
-                                .iter()
-                                .any(|frame| frame.contains(needle.as_str()))
-                        } else {
-                            !frames
-                                .last()
-                                .is_some_and(|frame| frame.contains(needle.as_str()))
+                    if barrier.is_some_and(|(deadline, _)| Instant::now() > deadline) {
+                        barrier = None;
+                        session.note(condition.timeout_note(), &mut view);
+                        // Idle timeout yields one frame; render and sequence
+                        // timeouts let the next input proceed in this batch.
+                        if matches!(condition, WaitFor::Idle) {
+                            break;
                         }
+                        continue;
+                    }
+                    barrier.get_or_insert_with(|| {
+                        (
+                            Instant::now() + Duration::from_millis(timeout_ms),
+                            frames.len(),
+                        )
                     });
-                    if satisfied {
-                        wait_render_deadline = None;
-                        pending.pop_front();
-                    } else if Instant::now() > wait_render_deadline.unwrap() {
-                        wait_render_deadline = None;
-                        pending.pop_front();
-                        session.note(
-                            if present {
-                                "timed out waiting for the headless render condition"
-                            } else {
-                                "timed out waiting for the headless render to clear"
-                            },
-                            &mut view,
-                        );
+                    pending.push_front(UiInput::Wait {
+                        condition,
+                        timeout_ms,
+                    });
+                    break;
+                }
+                // The text selection sees the key first: the copy key
+                // over a shown selection copies it again, and an Esc
+                // that cleared a shown selection is spent there.
+                UiInput::Key(key) => match view.selection_key(&key) {
+                    SelectionKey::Spent => {}
+                    SelectionKey::Copy(text) => session.copy_selection(&text, &mut view),
+                    SelectionKey::Pass => {
+                        let handled = session.handle_key(key, &mut view, &mut running).await;
+                        surface_request_error(&mut session, &mut view, handled)?;
+                        hand_terminal_to_requests(&mut session, &mut view, &mut renderer).await;
+                        // The `/mcp` view resolved to an auth request (its
+                        // Enter on a connection, or the pasteable service's
+                        // paste flow): mount the inline auth panel and spawn
+                        // the client auth command against it -- the
+                        // typed-command arg path is gone, so the view never
+                        // resolves through a submitted `/mcp <args>`
+                        // string, and no flow touches the terminal.
+                        if session.pending_mcp_auth() {
+                            session.run_mcp_auth(&mut view);
+                        }
+                    }
+                },
+                UiInput::Paste(text) => {
+                    // The inline auth panel owns the frame: the paste
+                    // lands in its field, never in the editor behind
+                    // it.
+                    if view.auth_panel.is_some() {
+                        session.paste_to_auth_panel(&text, &mut view);
                     } else {
-                        // The barrier holds the batch while the render
-                        // catches up.
-                        inputs_pending = false;
+                        session.handle_paste(&text, &mut view);
                     }
                 }
-            } else if let Some(input) = pending.pop_front() {
-                session.dirty = true;
-                if matches!(
-                    input,
-                    UiInput::Key(_) | UiInput::Paste(_) | UiInput::Submit(_)
-                ) {
-                    status.user_acted(&session);
-                    follow_up.cancel();
+                // The headless plan's pause step: the queued keystroke
+                // batch ahead of this barrier is fully handled, so the
+                // parked suggestions materialize now -- the same state the
+                // terminal loop's 50 ms idle tick produces after a real
+                // user pauses typing.
+                UiInput::SettleIdle => {
+                    session.materialize_editor_autocomplete(&mut view);
                 }
-                match input {
-                    // The text selection sees the key first: the copy key
-                    // over a shown selection copies it again, and an Esc
-                    // that cleared a shown selection is spent there.
-                    UiInput::Key(key) => match view.selection_key(&key) {
-                        SelectionKey::Spent => {}
-                        SelectionKey::Copy(text) => session.copy_selection(&text, &mut view),
-                        SelectionKey::Pass => {
-                            let handled = session.handle_key(key, &mut view, &mut running).await;
-                            surface_request_error(&mut session, &mut view, handled)?;
-                            hand_terminal_to_requests(&mut session, &mut view, &mut renderer).await;
-                            // The `/mcp` view resolved to an auth request (its
-                            // Enter on a connection, or the pasteable service's
-                            // paste flow): mount the inline auth panel and spawn
-                            // the client auth command against it -- the
-                            // typed-command arg path is gone, so the view never
-                            // resolves through a submitted `/mcp <args>`
-                            // string, and no flow touches the terminal.
-                            if session.pending_mcp_auth() {
-                                session.run_mcp_auth(&mut view);
-                            }
-                        }
-                    },
-                    UiInput::Paste(text) => {
-                        // The inline auth panel owns the frame: the paste
-                        // lands in its field, never in the editor behind
-                        // it.
-                        if view.auth_panel.is_some() {
-                            session.paste_to_auth_panel(&text, &mut view);
-                        } else {
-                            session.handle_paste(&text, &mut view);
-                        }
-                    }
-                    // The headless plan's pause step: the queued keystroke
-                    // batch ahead of this barrier is fully handled, so the
-                    // parked suggestions materialize now -- the same state the
-                    // terminal loop's 50 ms idle tick produces after a real
-                    // user pauses typing.
-                    UiInput::SettleIdle => {
-                        session.materialize_editor_autocomplete(&mut view);
-                    }
-                    UiInput::Submit(text) => {
-                        // No submitted text needs the terminal: the
-                        // `/mcp` typed-arg form is gone (its login flow
-                        // resolved through the view's own auth seam above).
-                        let dispatched = session
-                            .submit_prompt(
-                                &text,
-                                crate::session_ui::SubmitBehavior::Steer,
-                                &mut view,
-                            )
-                            .await;
-                        if let Err(error) = dispatched {
-                            // TS: a rejected submission surfaces the `! Error`
-                            // row and keeps the client mounted with the draft
-                            // restored -- a failed prompt never exits the UI.
-                            session.error_row(&format!("{error:#}"), &mut view);
-                            view.editor.set_text(&text);
-                            session.dirty = true;
-                        }
-                    }
-                    UiInput::HeadlessDone => headless_done = true,
-                    UiInput::WaitRender { .. } | UiInput::WaitGone { .. } => {
-                        unreachable!("render barrier handled above")
-                    }
-                    UiInput::Scroll(request) => {
-                        view.selection_wheel();
-                        view.scroll_viewport(request);
-                    }
-                    UiInput::Mouse(mouse) => {
-                        if let Some(text) =
-                            view.selection_mouse(mouse.kind, mouse.column, mouse.row)
-                        {
-                            session.copy_selection(&text, &mut view);
-                        }
-                    }
-                    UiInput::Resize => {
-                        // The editor lays its window out against the new row
-                        // count. The scrollback stays as it is: the next
-                        // frame redraws only the live area at the new size
-                        // (fullscreen paints again in full).
-                        if let Ok((_width, height)) = crossterm::terminal::size() {
-                            view.set_terminal_rows(height);
-                        }
-                        view.note_resize();
-                    }
-                    UiInput::WaitIdle { .. } | UiInput::SubmitAndSettle { .. } => {
-                        unreachable!("barrier handled above")
+                UiInput::Submit(text) => {
+                    // No submitted text needs the terminal: the
+                    // `/mcp` typed-arg form is gone (its login flow
+                    // resolved through the view's own auth seam above).
+                    let dispatched = session
+                        .submit_prompt(&text, crate::session_ui::SubmitBehavior::Steer, &mut view)
+                        .await;
+                    if let Err(error) = dispatched {
+                        // TS: a rejected submission surfaces the `! Error`
+                        // row and keeps the client mounted with the draft
+                        // restored -- a failed prompt never exits the UI.
+                        session.error_row(&format!("{error:#}"), &mut view);
+                        view.editor.set_text(&text);
+                        session.dirty = true;
                     }
                 }
-                // Paint the handled input in this iteration: the select below can
-                // otherwise wait out its 50ms tick before the next draw, and
-                // that wait is felt directly as keystroke-to-render lag.
-                // A handoff paints nothing: the next surface owns the
-                // terminal (TS `returnToAgentsView` hands it over without a
-                // final repaint), so the chat's last layout is dead work
-                // that only delays the switch.
-                // A burst still queued behind this input paints once at its
-                // end (the frame gate below the drain), not per key -- except
-                // ahead of a session switch the input asked for (`/new`,
-                // `app.session.new`): TS clears the submitted text and
-                // renders while `handleClearCommand` awaits, so the
-                // submitted `/new` and its menu never stay on screen for
-                // the length of the create and attach.
-                let new_session = session.take_new_session_request();
-                if renderer.is_terminal() && (pending.is_empty() || new_session.is_some()) {
-                    if !session.open_agents_view && session.pending_selection.is_none() {
-                        // The inline paint must reflect tray state the
-                        // handled key just armed (the Ctrl+C exit hint:
-                        // TS `showCtrlCExitHint` requestRender's on the
-                        // key). The loop's refresh below the select only
-                        // reaches the frame gate, and the inline paint
-                        // clears `dirty` -- an idle terminal would
-                        // otherwise never show the armed hint.
-                        view.chrome.tray_override = session.tray_override(&view);
-                        renderer.draw(&mut view)?;
-                        // The frame scheduler's bookkeeping follows the
-                        // inline paint: the 16ms gate below now measures its
-                        // interval from this frame, and a paint satisfied
-                        // any armed deadline.
-                        last_render_at = Some(Instant::now());
-                        last_pulse_phase = view.pulse_frame;
-                        render_deadline = None;
+                UiInput::HeadlessDone => headless_done = true,
+                UiInput::Scroll(request) => {
+                    view.selection_wheel();
+                    view.scroll_viewport(request);
+                }
+                UiInput::Mouse(mouse) => {
+                    if let Some(text) = view.selection_mouse(mouse.kind, mouse.column, mouse.row) {
+                        session.copy_selection(&text, &mut view);
                     }
-                    session.dirty = false;
                 }
-                if let Some(request) = new_session {
-                    if !renderer.is_terminal() {
-                        // The headless capture records the same frame.
-                        view.chrome.tray_override = session.tray_override(&view);
-                        renderer.render_headless(&mut session, &mut view);
-                    }
-                    let started = session.start_new_session(request, &mut view).await;
-                    surface_request_error(&mut session, &mut view, started)?;
+                UiInput::Resize => {
+                    // The editor lays its window out against the new row
+                    // count. The scrollback stays as it is: the next
+                    // frame redraws only the live area at the new size
+                    // (fullscreen paints again in full).
+                    resize_view(&mut view);
                 }
-                // An exit key must not wait out the select tick before the
-                // bounded shutdown path runs.
-                if !running {
-                    break;
+            }
+            // Paint the handled input in this iteration: the select below can
+            // otherwise wait out its 50ms tick before the next draw, and
+            // that wait is felt directly as keystroke-to-render lag.
+            // A handoff paints nothing: the next surface owns the
+            // terminal (TS `returnToAgentsView` hands it over without a
+            // final repaint), so the chat's last layout is dead work
+            // that only delays the switch.
+            // A burst still queued behind this input paints once at its
+            // end (the frame gate below the drain), not per key -- except
+            // ahead of a session switch the input asked for (`/new`,
+            // `app.session.new`): TS clears the submitted text and
+            // renders while `handleClearCommand` awaits, so the
+            // submitted `/new` and its menu never stay on screen for
+            // the length of the create and attach.
+            let new_session = session.take_new_session_request();
+            if !headless && (pending.is_empty() || new_session.is_some()) {
+                if !session.open_agents_view && session.pending_selection.is_none() {
+                    // The inline paint must reflect tray state the
+                    // handled key just armed (the Ctrl+C exit hint:
+                    // TS `showCtrlCExitHint` requestRender's on the
+                    // key). The loop's refresh below the select only
+                    // reaches the frame gate, and the inline paint
+                    // clears `dirty` -- an idle terminal would
+                    // otherwise never show the armed hint.
+                    view.chrome.tray_override = session.tray_override(&view);
+                    renderer.draw(&mut view)?;
+                    // The frame scheduler's bookkeeping follows the
+                    // inline paint: the 16ms gate below now measures its
+                    // interval from this frame, and a paint satisfied
+                    // any armed deadline.
+                    last_render_at = Some(Instant::now());
+                    last_pulse_phase = view.pulse_frame;
+                    render_deadline = None;
                 }
-                // `exit_requested` is the same leave-now signal (agents-back,
-                // `/resume`, `/exit`): in terminal mode the teardown below must
-                // run this iteration, not after the select's 50ms idle tick
-                // parks the loop -- that park reads directly as switch latency
-                // (TS's event loop leaves on the key). A HANDOFF takes the
-                // leave now: the bare `break` below only leaves the
-                // input-drain loop, and the select after it parks the exit
-                // for the tick -- measured as ~50ms of chat->agents switch
-                // latency on every handoff. The handoff's next surface owns
-                // the terminal (the chat's live area is cleared), so nothing the
-                // tail pass paints can reach the user. A non-handoff exit
-                // (`/exit`, `/quit`) keeps the tail pass: its frame gate
-                // paints the final chat frame the exit's main-screen flush
-                // shows. Headless runs keep the tail pass so captured
-                // frames stay identical.
-                if renderer.is_terminal()
-                    && session.exit_requested
-                    && (session.open_agents_view || session.pending_selection.is_some())
-                {
-                    break 'run;
+                session.dirty = false;
+            }
+            if let Some(request) = new_session {
+                if headless {
+                    // The headless capture records the same frame.
+                    view.chrome.tray_override = session.tray_override(&view);
+                    renderer.paint(&mut session, &mut view)?;
                 }
-                if session.exit_requested && renderer.is_terminal() {
-                    break;
-                }
-                // Headless input keeps the one-step-per-iteration order the
-                // plans were written against: every step renders before the
-                // next applies (a plan step is not a terminal burst, and the
-                // captured frame sequence IS the verifier evidence -- a
-                // batched drain would collapse intermediate states like the
-                // expanded compaction block or an open panel out of the
-                // capture). The terminal path keeps the full batch
-                // drain, the input-starvation fix.
-                if !renderer.is_terminal() {
-                    inputs_pending = false;
-                }
-            } else {
-                // The batch drained: everything queued was handled in this
-                // one pass (TS dispatches a stdin chunk's events the same
-                // way). Without this arm the drain loop would spin on the
-                // empty queue -- the select below would never run again,
-                // starving every render and input after the first batch
-                // (the trapped, 90%+ CPU state the dogfood hit).
-                inputs_pending = false;
+                let started = session.start_new_session(request, &mut view).await;
+                surface_request_error(&mut session, &mut view, started)?;
+            }
+            // An exit key must not wait out the select tick before the
+            // bounded shutdown path runs.
+            if !running {
+                break;
+            }
+            // `exit_requested` is the same leave-now signal (agents-back,
+            // `/resume`, `/exit`): in terminal mode the teardown below must
+            // run this iteration, not after the select's 50ms idle tick
+            // parks the loop -- that park reads directly as switch latency
+            // (TS's event loop leaves on the key). A HANDOFF takes the
+            // leave now: the bare `break` below only leaves the
+            // input-drain loop, and the select after it parks the exit
+            // for the tick -- measured as ~50ms of chat->agents switch
+            // latency on every handoff. The handoff's next surface owns
+            // the terminal (the chat's live area is cleared), so nothing the
+            // tail pass paints can reach the user. A non-handoff exit
+            // (`/exit`, `/quit`) keeps the tail pass: its frame gate
+            // paints the final chat frame the exit's main-screen flush
+            // shows. Headless runs keep the tail pass so captured
+            // frames stay identical.
+            if !headless
+                && session.exit_requested
+                && (session.open_agents_view || session.pending_selection.is_some())
+            {
+                break 'run;
+            }
+            // Headless input keeps the one-step-per-iteration order the
+            // plans were written against: every step renders before the
+            // next applies (a plan step is not a terminal burst, and the
+            // captured frame sequence IS the verifier evidence -- a
+            // batched drain would collapse intermediate states like the
+            // expanded compaction block or an open panel out of the
+            // capture). The terminal path keeps the full batch
+            // drain, the input-starvation fix.
+            if headless || session.exit_requested {
+                break;
             }
         }
         status.sync(&session, &view)?;
@@ -1200,10 +1079,15 @@ async fn run_interactive_surface(
         // never ends
         // the run on its own). The members are snapshotted so the bound
         // below can name exactly what stuck.
-        let settle = headless_done.then(|| {
-            HeadlessSettle::snapshot(&session, &view, pending.len(), wait_idle_deadline.is_some())
-        });
-        if let Some(settle) = settle {
+        if headless_done {
+            let idle_barrier = matches!(
+                pending.front(),
+                Some(UiInput::Wait {
+                    condition: WaitFor::Idle,
+                    ..
+                })
+            );
+            let settle = HeadlessSettle::snapshot(&session, &view, pending.len(), idle_barrier);
             if settle.settled() {
                 break;
             }
@@ -1213,7 +1097,6 @@ async fn run_interactive_surface(
             // fails the run with its name instead of wedging the test
             // binary forever (the CI wedge family: a 30-45min job
             // budget with no failure row).
-            headless_settle_pending = true;
             let deadline = headless_settle_deadline.get_or_insert_with(|| {
                 Instant::now() + Duration::from_millis(HEADLESS_SETTLE_TIMEOUT_MS)
             });
@@ -1255,50 +1138,26 @@ async fn run_interactive_surface(
         // and the next iteration re-arms while the state persists).
         // A frame the off-screen check rejected was not written (the
         // writer logged it): a toast shows it, with the next frame.
-        if crate::app::show_rejection(&mut view) {
-            session.dirty = true;
-        }
-        // Streamed text still behind its pace needs the next frame.
-        if view.is_pacing() {
-            session.dirty = true;
-        }
+        session.dirty |= crate::app::show_rejection(&mut view) || view.is_pacing();
         if session.dirty && render_deadline.is_none() {
             render_deadline = Some(Instant::now());
         }
-        for deadline in [
-            wait_idle_deadline,
-            wait_render_deadline,
-            settle_target.map(|(_, deadline)| deadline),
+        render_deadline = [
+            render_deadline,
+            barrier.map(|(deadline, _)| deadline),
+            session.ctrl_c_hint_expiry(),
+            view.toasts.next_expiry(),
+            // The animating loader's next phase boundary: every paint clears
+            // the deadline it satisfied, and the boundary is the only wake a
+            // quiet turn has between stream events (a running tool, a
+            // provider gap, silent thinking) -- without this arm the select
+            // parked until the 2s bash-activity poll, freezing the spinner
+            // and skipping whole seconds of the elapsed counter.
+            anim_started.map(|started| next_spinner_deadline(started, Instant::now())),
         ]
         .into_iter()
         .flatten()
-        {
-            if render_deadline.is_none_or(|armed| deadline < armed) {
-                render_deadline = Some(deadline);
-            }
-        }
-        if let Some(expiry) = session.ctrl_c_hint_expiry() {
-            if render_deadline.is_none_or(|armed| expiry < armed) {
-                render_deadline = Some(expiry);
-            }
-        }
-        if let Some(expiry) = view.toasts.next_expiry() {
-            if render_deadline.is_none_or(|armed| expiry < armed) {
-                render_deadline = Some(expiry);
-            }
-        }
-        // The animating loader's next phase boundary: every paint clears
-        // the deadline it satisfied, and the boundary is the only wake a
-        // quiet turn has between stream events (a running tool, a
-        // provider gap, silent thinking) -- without this arm the select
-        // parked until the 2s bash-activity poll, freezing the spinner
-        // and skipping whole seconds of the elapsed counter.
-        if let Some(started) = anim_started {
-            let next = next_spinner_deadline(started, Instant::now());
-            if render_deadline.is_none_or(|armed| next < armed) {
-                render_deadline = Some(next);
-            }
-        }
+        .min();
         let was_active = session.turn_active;
         // The quiet tick's arming state, snapshotted before the select:
         // parked autocomplete requests are the work the tick exists for,
@@ -1315,17 +1174,15 @@ async fn run_interactive_surface(
         // settle forever, and the bound itself fires only on an
         // iteration. Terminal runs never arm it (`headless_done`
         // exists only on the headless harness).
-        let settle_recheck_wanted = headless_done && headless_settle_pending;
         // The window anchors at the first iteration that sees pending
         // work: another arm's wake (a stream frame, a spinner phase) must
         // not restart it, or a streaming reply starves the parked request.
-        quiet_tick_deadline = if autocomplete_pending || settle_recheck_wanted {
+        quiet_tick_deadline = if autocomplete_pending || headless_done {
             quiet_tick_deadline.or_else(|| Some(Instant::now() + QUIET_TICK_INTERVAL))
         } else {
             None
         };
         tokio::select! {
-            maybe_event = async {
                 // A closed channel's recv() resolves None instantly and
                 // forever; while the reconnect driver owns the run
                 // that always-ready arm would hot-spin the loop and starve
@@ -1333,12 +1190,8 @@ async fn run_interactive_surface(
                 // deadline). Park the arm instead: the tick drives the
                 // retries until the successor connection replaces the
                 // channel.
-                if events_closed && reconnect.is_some() {
-                    std::future::pending::<()>().await;
-                }
-                events.recv().await
-            } => {
-                                if let Some(event) = maybe_event {
+            maybe_event = events.recv(), if !events_closed || reconnect.is_none() => {
+                if let Some(event) = maybe_event {
                     session.apply_client_event(event, &mut view);
                     // Batch the rest of the queued frames before this
                     // iteration's render: a stream burst applies as one
@@ -1410,12 +1263,7 @@ async fn run_interactive_surface(
                             // restore it -- the full reconnect driver
                             // replaces the client and reattaches.
                             if supervisor_lost && reconnect.is_none() {
-                                session.note_as(
-                                    "the daemon connection closed -- reconnecting...",
-                                    crate::chat::StatusKind::Warning,
-                                    &mut view,
-                                );
-                                reconnect = Some(ReconnectLoop::start_lost());
+                                reconnect = Some(lost_connection(&mut session, &mut view));
                                 supervisor_lost = false;
                             } else if reconnect.is_some() {
                                 // TS #2458: a full reconnect driver (the
@@ -1437,45 +1285,31 @@ async fn run_interactive_surface(
                     }
                 } else {
                     events_closed = true;
-                    if arm_shutdown_recovery(
+                    arm_shutdown_recovery(
                         &mut session,
                         &mut view,
                         &mut reconnect,
                         &mut session_reconnect,
-                    ) {
+                    );
                         // TS #2458: the announced closing owns the
                         // recovery, not the hiccup loop.
-                    } else if reconnect.is_some() {
                         // Already reconnecting: the dead channel's
                         // terminal None frames are expected.
-                    } else {
                         // An unexpected connection loss is a daemon
                         // hiccup, not a session end: the pane keeps its
                         // transcript and retries with a bounded window
                         // and backoff. The user can leave at any point;
                         // the window expires into the honest exit note.
-                        session.note_as(
-                            "the daemon connection closed -- reconnecting...",
-                            crate::chat::StatusKind::Warning,
-                            &mut view,
-                        );
-                        reconnect = Some(ReconnectLoop::start_lost());
-                        session.dirty = true;
-                    }
+                    reconnect.get_or_insert_with(|| lost_connection(&mut session, &mut view));
                 }
                 for note in deferred_prompt_notes.drain(..) {
                     session.apply_prompt_outcome(note, &mut view).await?;
                 }
             }
-            reader_death = async {
                 // One-shot: after the loss is handled (or suppressed), park
                 // the arm -- the watch stays closed for the rest of the run
                 // and a ready arm would hot-spin the select.
-                if reader_loss_handled {
-                    std::future::pending::<()>().await;
-                }
-                reader_dead.changed().await
-            } => {
+            reader_death = reader_dead.changed(), if !reader_loss_handled => {
                 reader_loss_handled = true;
                 if reader_death.is_ok() && *reader_dead.borrow_and_update() {
                     // A shutdown close frame can race this signal (the
@@ -1488,7 +1322,7 @@ async fn run_interactive_surface(
                     while let Ok(event) = events.try_recv() {
                         session.apply_client_event(event, &mut view);
                     }
-                    if arm_shutdown_recovery(
+                    if !arm_shutdown_recovery(
                         &mut session,
                         &mut view,
                         &mut reconnect,
@@ -1498,7 +1332,7 @@ async fn run_interactive_surface(
                         // #2458): the supervisor socket's death joins its
                         // driver -- the direct link below must not retain
                         // the loss behind it.
-                    } else if session.client.direct_session_id().is_some() {
+                        let direct = session.client.direct_session_id().is_some();
                         // A supervisor socket loss while a live direct link
                         // still serves the session: session-plane commands
                         // ride the link, but the workers lose their
@@ -1507,39 +1341,17 @@ async fn run_interactive_surface(
                         // link keeps serving the pane. The retained loss
                         // hands the recovery to a new driver if the link
                         // dies after this one ended.
-                        supervisor_lost = true;
-                        if reconnect.is_none() {
-                            session.note_as(
-                                "the daemon connection closed -- reconnecting...",
-                                crate::chat::StatusKind::Warning,
-                                &mut view,
-                            );
-                            reconnect = Some(ReconnectLoop::start_lost());
-                        }
-                        session.dirty = true;
-                    } else if session_reconnect.is_some() {
+                        if direct {
+                            supervisor_lost = true;
+                        } else {
                         // The direct link already died and the session-plane
                         // driver is retrying through the NOW-DEAD
                         // supervisor: stop it (it would ride a dead client)
                         // and hand the recovery to the full driver.
-                        session_reconnect = None;
-                        if reconnect.is_none() {
-                            session.note_as(
-                                "the daemon connection closed -- reconnecting...",
-                                crate::chat::StatusKind::Warning,
-                                &mut view,
-                            );
-                            reconnect = Some(ReconnectLoop::start_lost());
+                            session.dirty |= session_reconnect.take().is_some();
                         }
-                        session.dirty = true;
-                    } else if reconnect.is_none() {
-                        session.note_as(
-                            "the daemon connection closed -- reconnecting...",
-                            crate::chat::StatusKind::Warning,
-                            &mut view,
-                        );
-                        reconnect = Some(ReconnectLoop::start_lost());
-                        session.dirty = true;
+                        session.dirty |= direct;
+                        reconnect.get_or_insert_with(|| lost_connection(&mut session, &mut view));
                     }
                     // The prompt outcomes deferred behind the drained
                     // frames fold in now, after the loss decision -- the
@@ -1554,16 +1366,10 @@ async fn run_interactive_surface(
                     }
                 }
             }
-            maybe_input = async {
                 // The headless driver drops its sender after HeadlessDone.
                 // A closed recv is always ready and would starve turn events
                 // while the final submitted prompt is still settling.
-                if headless_done {
-                    std::future::pending::<Option<UiInput>>().await
-                } else {
-                    ui_rx.recv().await
-                }
-            } => {
+            maybe_input = ui_rx.recv(), if !headless_done => {
                 if let Some(input) = maybe_input {
                     // A keystroke restarts the window: the rest of a typed
                     // burst (a command plus its Enter) applies before a
@@ -1575,105 +1381,52 @@ async fn run_interactive_surface(
                     // A burst (typed text without bracketed paste, held
                     // keys) joins this batch whole: the drain applies it
                     // and paints once, instead of one frame per key.
-                    if renderer.is_terminal() {
+                    if !headless {
                         while let Ok(more) = ui_rx.try_recv() {
                             pending.push_back(more);
                         }
                     }
                 }
             }
-            maybe_note = notes_rx.recv() => {
-                if let Some(note) = maybe_note {
-                    session.apply_background_note(note, &mut view);
-                }
+            Some(note) = notes_rx.recv() => session.apply_background_note(note, &mut view),
+            Some(outcome) = compaction_abort_rx.recv() => {
+                session.apply_compaction_abort_outcome(outcome, &mut view);
             }
-            maybe_compaction_abort = compaction_abort_rx.recv() => {
-                if let Some(outcome) = maybe_compaction_abort {
-                    session.apply_compaction_abort_outcome(outcome, &mut view);
-                }
+            Some(outcome) = reload_rx.recv() => session.apply_reload_outcome(outcome, &mut view).await,
+            Some(update) = catalog_rx.recv() => session.apply_catalog_landing(update, &mut view),
+            Some(request) = auth_panel_rx.recv() => {
+                session.apply_auth_panel_request(request, &mut view).await;
             }
-            maybe_reload = reload_rx.recv() => {
-                if let Some(outcome) = maybe_reload {
-                    session.apply_reload_outcome(outcome, &mut view).await;
-                }
-            }
-            maybe_catalog = catalog_rx.recv() => {
-                if let Some(update) = maybe_catalog {
-                    session.apply_catalog_landing(update, &mut view);
-                }
-            }
-            maybe_auth_panel = auth_panel_rx.recv() => {
-                if let Some(request) = maybe_auth_panel {
-                    session.apply_auth_panel_request(request, &mut view).await;
-                }
-            }
-            maybe_heartbeats = heartbeats_rx.recv() => {
-                if let Some(update) = maybe_heartbeats {
-                    session.apply_heartbeat_update(update, &mut view);
-                }
-            }
-            maybe_bash = bash_rx.recv() => {
-                if let Some(update) = maybe_bash {
-                    session.apply_bash_activity(update, &mut view);
-                }
-            }
+            Some(update) = heartbeats_rx.recv() => session.apply_heartbeat_update(update, &mut view),
+            Some(update) = bash_rx.recv() => session.apply_bash_activity(update, &mut view),
             Some(update) = workflow_rx.recv() => session.apply_workflow_update(update, &mut view),
-            maybe_factory = factory_rx.recv() => {
-                if let Some(update) = maybe_factory {
-                    session.apply_factory_update(update, &mut view);
-                }
-            }
-            maybe_commands = commands_rx.recv() => {
-                if let Some(update) = maybe_commands {
-                    session.apply_command_catalog(update, &mut view);
-                }
-            }
-            maybe_chat_view = chat_view_rx.recv() => {
-                if let Some(update) = maybe_chat_view {
-                    session.apply_chat_view(update, &mut view);
-                }
-            }
-            maybe_memory_tree = memory_tree_rx.recv() => {
-                if let Some(update) = maybe_memory_tree {
-                    session.apply_memory_tree_update(update, &mut view);
-                }
-            }
-            maybe_agent_message = agent_messages_rx.recv() => {
-                if let Some(outcome) = maybe_agent_message {
-                    session.apply_agents_update(outcome, &mut view);
-                }
-            }
+            Some(update) = factory_rx.recv() => session.apply_factory_update(update, &mut view),
+            Some(update) = commands_rx.recv() => session.apply_command_catalog(update, &mut view),
+            Some(update) = chat_view_rx.recv() => session.apply_chat_view(update, &mut view),
+            Some(update) = memory_tree_rx.recv() => session.apply_memory_tree_update(update, &mut view),
+            Some(outcome) = agent_messages_rx.recv() => session.apply_agents_update(outcome, &mut view),
             suggestion = follow_up.receive() => {
                 if let Some(text) = suggestion {
                     view.editor.set_prediction(Some(text));
                     session.dirty = true;
                 }
             }
-            maybe_dictation = dictation_rx.recv() => {
-                if let Some(update) = maybe_dictation {
-                    session.apply_dictation_update(update, &mut view);
-                }
-            }
+            Some(update) = dictation_rx.recv() => session.apply_dictation_update(update, &mut view),
             Some(placement) = git_rx.recv() => {
                 if view.chrome.git != placement {
                     view.chrome.git = placement;
                     session.dirty = true;
                 }
             }
-            staged = async {
-                match staged_update.as_mut() {
-                    Some(watch) => watch.changed().await,
-                    None => std::future::pending().await,
-                }
-            } => {
-                match staged {
-                    Ok(()) => session.show_update_notice(&mut view),
+            staged = when_armed(staged_update.as_mut().map(tokio::sync::watch::Receiver::changed)) => {
+                if staged.is_ok() {
+                    session.show_update_notice(&mut view);
+                } else {
                     // The seam dropped its sender: nothing more is staged.
-                    Err(_) => staged_update = None,
+                    staged_update = None;
                 }
             }
-            maybe_prompt = prompt_rx.recv() => {
-                if let Some(note) = maybe_prompt {
+            Some(note) = prompt_rx.recv() => {
                     if events.is_empty() {
                         // Protocol corruption stays fatal exactly like the
                         // inline submit's ladder (the handle-key catch's
@@ -1682,28 +1435,14 @@ async fn run_interactive_surface(
                     } else {
                         deferred_prompt_notes.push(note);
                     }
-                }
             }
-            _reconnect_tick = async {
                 // Park the tick while an attempt is in flight: the armed
                 // `next_attempt` is in the past (the attempt consumed it),
                 // so an unparked tick would resolve instantly and
                 // busy-spin the loop for the attempt's duration.
-                if reconnect_attempt_in_flight {
-                    std::future::pending::<()>().await;
-                }
-                match reconnect.as_ref() {
-                    Some(state) => tokio::time::sleep_until(state.next_attempt).await,
-                    None => std::future::pending::<()>().await,
-                }
-            } => {
-                if reconnect_connect.is_some() {
-                    continue;
-                }
-                let (deadline, kind, failed_connects) = match reconnect.as_ref() {
-                    Some(state) => (state.deadline, state.kind, state.failed_connects),
-                    None => continue,
-                };
+            () = wake_at(reconnect.as_ref().map(|state| state.next_attempt)), if reconnect_connect.is_none() => {
+                let Some(state) = &reconnect else { continue };
+                let (deadline, kind, failed_connects) = (state.deadline, state.kind, state.failed_connects);
                 if tokio::time::Instant::now() > deadline {
                     close_expired_recovery(&mut session, &mut view, kind);
                     reconnect = None;
@@ -1718,7 +1457,6 @@ async fn run_interactive_surface(
                 let socket_path = options.socket_path.clone();
                 let (attempt_tx, attempt_rx) = tokio::sync::oneshot::channel();
                 reconnect_connect = Some(attempt_rx);
-                reconnect_attempt_in_flight = true;
                 // One bounded connect+hello per attempt (TS #2458: the
                 // shutdown recovery's discovery waits no longer than the
                 // bound); the loop's own cadence retries. After the first
@@ -1757,33 +1495,19 @@ async fn run_interactive_surface(
                     let _ = attempt_tx.send(DaemonClient::connect(&socket_path).await);
                 });
             }
-            maybe_attempt = async {
-                match reconnect_connect.as_mut() {
-                    Some(receiver) => receiver.await,
                     // Nothing in flight: park the arm -- the type is
                     // inferred from the in-flight arm, and the tick is the
                     // only spawner (a plain `None` return would hot-spin).
-                    None => std::future::pending().await,
-                }
-            } => {
+            maybe_attempt = when_armed(reconnect_connect.as_mut()) => {
                 reconnect_connect = None;
-                reconnect_attempt_in_flight = false;
                 // The deadline check runs here too: the tick arm parks
                 // while an attempt is in flight, so the window can never
                 // overrun its advertised bound by more than the in-flight
                 // attempt's connect leg -- the expiry note fires as soon as
                 // the leg reports back.
-                let expired = match reconnect.as_ref() {
-                    Some(state) => tokio::time::Instant::now() > state.deadline,
-                    None => continue,
-                };
-                let kind = match reconnect.as_ref() {
-                    Some(state) => state.kind,
-                    None => continue,
-                };
-                if expired {
-                    close_expired_recovery(&mut session, &mut view, kind);
-                    reconnect = None;
+                let Some(mut state) = reconnect.take() else { continue };
+                if tokio::time::Instant::now() > state.deadline {
+                    close_expired_recovery(&mut session, &mut view, state.kind);
                     session.dirty = true;
                     running = false;
                     continue;
@@ -1812,8 +1536,6 @@ async fn run_interactive_surface(
                                 // reader can die later, and the one-shot
                                 // latch must not park that loss.
                                 reader_loss_handled = false;
-                                reconnect = None;
-                                session.dirty = true;
                             }
                             Ok(crate::session_ui::ReattachOutcome::AttachBudgetExceeded) => {
                                 // The queued attach outlived the attempt's
@@ -1823,10 +1545,7 @@ async fn run_interactive_surface(
                                     "the daemon is still restoring -- retrying...",
                                     &mut view,
                                 );
-                                session.dirty = true;
-                                if let Some(state) = reconnect.take() {
-                                    reconnect = Some(state.next_attempt());
-                                }
+                                reconnect = Some(state.next_attempt());
                             }
                             Err(error) => {
                                 // An unexpected-loss reattach failure is a
@@ -1836,52 +1555,33 @@ async fn run_interactive_surface(
                                 // saved-transcript close (TS #2458): keep
                                 // retrying through the window instead of
                                 // exiting -- the pane never dies to it (the
-                                // operator's kicked-out class). The update
-                                // path keeps its exit semantics.
-                                if matches!(kind, RecoveryKind::Lost | RecoveryKind::Shutdown) {
+                                // operator's kicked-out class).
                                     session.note_as(
                                         &format!("reattach failed: {error:#} -- retrying..."),
                                         crate::chat::StatusKind::Warning,
                                         &mut view,
                                     );
-                                    session.dirty = true;
-                                    if let Some(state) = reconnect.take() {
-                                        reconnect = Some(state.next_attempt());
-                                    }
-                                } else {
-                                    session.note(
-                                        &format!("reattach after the update failed: {error:#} -- run `eukhe attach` to resume"),
-                                        &mut view,
-                                    );
-                                    session.dirty = true;
-                                    running = false;
-                                }
+                                reconnect = Some(state.next_attempt());
                             }
                         }
+                        session.dirty = true;
                     }
                     Ok(Err(_)) => {
-                        if let Some(mut state) = reconnect.take() {
                             state.failed_connects += 1;
                             reconnect = Some(state.next_attempt());
-                        }
                     }
                     Err(_) => {
                         // The attempt leg was dropped (a superseded
                         // attempt): the next tick re-arms.
+                        reconnect = Some(state);
                     }
                 }
             }
-            _session_reconnect_tick = async {
-                match session_reconnect.as_ref() {
-                    Some(state) => tokio::time::sleep_until(state.next_attempt).await,
-                    None => std::future::pending::<()>().await,
-                }
-            } => {
+            () = wake_at(session_reconnect.as_ref().map(|state| state.next_attempt)) => {
                 if let Some(state) = session_reconnect.take() {
                     session_reconnect = retry_session_attach(&mut session, &mut view, state).await;
                 }
             }
-            () = async {
                 // The quiet tick runs only while work is actually
                 // pending: a parked editor autocomplete request (TS
                 // resolves suggestions asynchronously after the
@@ -1893,13 +1593,7 @@ async fn run_interactive_surface(
                 // animates, scheduleRender arms only on a render
                 // request), so the unconditional tick spent its wakeups
                 // on nothing observable.
-                match quiet_tick_deadline {
-                    Some(deadline) => {
-                        tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
-                    }
-                    None => std::future::pending::<()>().await,
-                }
-            } => {
+            () = wake_at(quiet_tick_deadline) => {
                 quiet_tick_deadline = None;
                 // A keystroke already queued when the tick fires comes
                 // first: the loop can wake to both ready at once (a long
@@ -1908,61 +1602,34 @@ async fn run_interactive_surface(
                 // arm's receipt would have, so the parked request waits
                 // for the rest of the burst instead of a mid-burst
                 // dropdown taking its Enter.
-                match ui_rx.try_recv() {
-                    Ok(input) if matches!(input, UiInput::Key(_) | UiInput::Paste(_)) => {
-                        pending.push_back(input);
-                    }
-                    Ok(input) => {
-                        pending.push_back(input);
-                        session.materialize_editor_autocomplete(&mut view);
-                    }
-                    Err(_) => session.materialize_editor_autocomplete(&mut view),
+                let input = ui_rx.try_recv().ok();
+                let typing = matches!(input, Some(UiInput::Key(_) | UiInput::Paste(_)));
+                pending.extend(input);
+                if !typing {
+                    session.materialize_editor_autocomplete(&mut view);
                 }
             }
-            () = async {
                 // The 2s bash-activity poll, on its own absolute
                 // deadline and only on daemons that advertise the
                 // kernel-bash registry (the same gate the spawn applies --
                 // without the capability every fire was a no-op, so the
                 // arm parks and an idle surface spends no wakeups on it).
-                if !bash_refresh_wanted {
-                    std::future::pending::<()>().await;
-                }
-                tokio::time::sleep_until(
-                    tokio::time::Instant::from_std(last_bash_refresh + Duration::from_secs(2)),
-                )
-                .await;
-            } => {
+            () = wake_at(bash_refresh_wanted.then(|| last_bash_refresh + Duration::from_secs(2))) => {
                 last_bash_refresh = Instant::now();
                 session.spawn_bash_activity_refresh();
             }
-            () = async {
                 // The factory lane's 2s poll: the bash poll's cadence
                 // and gate, armed on daemons that advertise the
                 // factory lane. The poll runs whether or not the page
                 // is open (the dock's factory count stays live); an
                 // open page adds its selected run's watch ahead of the
                 // graph inside the same serialized cycle.
-                if !factory_refresh_wanted {
-                    std::future::pending::<()>().await;
-                }
-                tokio::time::sleep_until(
-                    tokio::time::Instant::from_std(last_factory_refresh + Duration::from_secs(2)),
-                )
-                .await;
-            } => {
+            () = wake_at(factory_refresh_wanted.then(|| last_factory_refresh + Duration::from_secs(2))) => {
                 last_factory_refresh = Instant::now();
                 session.spawn_factory_refresh();
                 session.spawn_workflow_refresh();
             }
-            _frame = async {
-                match render_deadline {
-                    Some(deadline) => {
-                        tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
-                    }
-                    None => std::future::pending::<()>().await,
-                }
-            } => {
+            () = wake_at(render_deadline) => {
                 // The coalesced frame's deadline arrived: the render gate
                 // below paints the accumulated state now.
             }
@@ -1998,9 +1665,7 @@ async fn run_interactive_surface(
             let started = *anim_started.get_or_insert(now);
             let phase = (now.duration_since(started).as_millis() / SPINNER_INTERVAL_MS) as usize;
             view.pulse_frame = phase;
-            if phase != last_pulse_phase {
-                session.dirty = true;
-            }
+            session.dirty |= phase != last_pulse_phase;
             // Arm the next phase boundary: without a deadline the select
             // would only wake on the 50ms tick, adding up to a full tick
             // of spinner latency to every phase change.
@@ -2020,19 +1685,14 @@ async fn run_interactive_surface(
         // comment there): the wake fires at the expiry, this check marks
         // the row dirty, and the same iteration's frame gate repaints
         // it away.
-        if session.ctrl_c_hint_expiry().is_some() {
-            hint_painted = true;
-        } else if hint_painted {
-            session.dirty = true;
-            hint_painted = false;
-        }
+        let hint_visible = session.ctrl_c_hint_expiry().is_some();
+        session.dirty |= hint_painted && !hint_visible;
+        hint_painted = hint_visible;
 
         // The action toasts auto-dismiss on their TTL: once one goes, the
         // overlay repaints away (the same tick-driven repaint the exit
         // hint's expiry uses).
-        if view.toasts.prune_expired(Instant::now()) {
-            session.dirty = true;
-        }
+        session.dirty |= view.toasts.prune_expired(Instant::now());
 
         // The tray override row (the Ctrl+C exit hint, or the streaming
         // follow-up hint over a draft) follows the session's hint state on
@@ -2058,17 +1718,12 @@ async fn run_interactive_surface(
             let interval_elapsed = !renderer.frame_gated()
                 || last_render_at.is_none_or(|at| at.elapsed() >= MIN_RENDER_INTERVAL);
             if interval_elapsed {
-                if renderer.is_terminal() {
-                    renderer.draw(&mut view)?;
-                } else {
-                    // The paint bookkeeping matches the terminal's: a
-                    // paint satisfied the armed deadline, and the
-                    // pre-select inventory re-arms every wake still
-                    // pending, so the harness runs the terminal's wake
-                    // path.
-                    renderer.render_headless(&mut session, &mut view);
-                }
-                session.dirty = false;
+                // The paint bookkeeping matches the terminal's: a
+                // paint satisfied the armed deadline, and the
+                // pre-select inventory re-arms every wake still
+                // pending, so the harness runs the terminal's wake
+                // path.
+                renderer.paint(&mut session, &mut view)?;
                 last_render_at = Some(Instant::now());
                 last_pulse_phase = view.pulse_frame;
                 render_deadline = None;
@@ -2083,9 +1738,7 @@ async fn run_interactive_surface(
             // that wakeup even when nothing else is dirty.
             render_deadline = None;
         }
-        if session.exit_requested {
-            running = false;
-        }
+        running &= !session.exit_requested;
     }
 
     // The run decided to leave: arm the force-quit deadline so every
@@ -2107,7 +1760,7 @@ async fn run_interactive_surface(
             last_run: session.last_run_end(),
         }
     })?;
-    if renderer.is_terminal() && !handing_off {
+    if !headless && !handing_off {
         exit_guard.arm_for_exit();
     }
     // TS `returnToAgentsView` -> `stashDraftForAgentsView` + the
@@ -2115,7 +1768,7 @@ async fn run_interactive_surface(
     // `/resume <selector>` chain -- this build's switch surfaces) stashes
     // the live draft for the session being left; every exit releases the
     // run's binding (a held draft stays in the store for the next view).
-    if session.open_agents_view || session.pending_selection.is_some() {
+    if handing_off {
         session.stash_draft_for_agents_view(&view);
     }
     session.release_prompt_stash_session();
@@ -2147,7 +1800,7 @@ async fn run_interactive_surface(
     // Agents-back, `/resume`, and `/resume <selector>` hand the terminal to
     // the next surface in-process: the live area clears for it. Every
     // other exit leaves the live area as the final output.
-    let surface_exit = if session.open_agents_view || session.pending_selection.is_some() {
+    let surface_exit = if handing_off {
         SurfaceExit::Handoff
     } else {
         SurfaceExit::Process
@@ -2177,10 +1830,7 @@ async fn run_interactive_surface(
     // running, and `/restart` replaces it: retire the watchdog. Every
     // other completion is a process exit, where the deadline dies with the
     // process -- or fires when the exit wedged, which is the point.
-    if outcome.return_to_agents_view
-        || outcome.selection_request.is_some()
-        || outcome.restart.is_some()
-    {
+    if handing_off || outcome.restart.is_some() {
         exit_guard.cancel();
     }
     Ok(outcome)

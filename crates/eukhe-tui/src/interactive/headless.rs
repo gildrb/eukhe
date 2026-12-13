@@ -80,6 +80,52 @@ pub enum HeadlessStep {
     FrameGate,
 }
 
+/// A barrier at the front of the input queue. A settled submission
+/// waits for the event stream to catch up with the supervisor's reply.
+pub(super) enum WaitFor {
+    Idle,
+    Sequence(u64),
+    Render(String),
+    Gone(String),
+}
+
+impl WaitFor {
+    pub(super) fn holds(
+        &self,
+        session: &SessionUi,
+        view: &AgentView,
+        frames: &[String],
+        baseline: Option<usize>,
+    ) -> bool {
+        match self {
+            Self::Idle => wait_idle_holds(
+                session.turn_active,
+                &view.queued,
+                session.prompt_submits_in_flight(),
+            ),
+            Self::Sequence(target) => session.last_event_sequence < *target,
+            // At arming only the newest frame can qualify. Later any
+            // frame since the baseline counts, even if it scrolled out.
+            Self::Render(needle) => {
+                let first = baseline.unwrap_or_else(|| frames.len().saturating_sub(1));
+                !frames[first..].iter().any(|frame| frame.contains(needle))
+            }
+            Self::Gone(needle) => frames
+                .last()
+                .map_or_else(|| baseline.is_none(), |frame| frame.contains(needle)),
+        }
+    }
+
+    pub(super) fn timeout_note(&self) -> &'static str {
+        match self {
+            Self::Idle => "timed out waiting for the turn to finish",
+            Self::Sequence(_) => "timed out waiting for the turn to settle",
+            Self::Render(_) => "timed out waiting for the headless render condition",
+            Self::Gone(_) => "timed out waiting for the headless render to clear",
+        }
+    }
+}
+
 /// The headless exit gate's settle, snapshotted: the members the gate
 /// requires before the run may end (every one is work the harness must
 /// not cut short -- a live terminal never ends the run on its own; TS

@@ -638,9 +638,13 @@ impl KeybindingsManager {
     /// `keybinding`; matching is case- and modifier-order-insensitive.
     #[must_use]
     pub fn matches(&self, data: &str, keybinding: &str) -> bool {
-        canonical_key(data)
-            .and_then(|key| self.actions.get(&key))
-            .is_some_and(|actions| actions.iter().any(|id| id == keybinding))
+        self.matcher(data)(keybinding)
+    }
+
+    /// Resolve a press once when several actions compete for the same key.
+    pub(crate) fn matcher(&self, data: &str) -> impl Fn(&str) -> bool + Copy + '_ {
+        let actions = canonical_key(data).and_then(|key| self.actions.get(&key));
+        move |binding| actions.is_some_and(|ids| ids.iter().any(|id| id == binding))
     }
 
     /// The keys whose press runs the action `keybinding`: the definition's
