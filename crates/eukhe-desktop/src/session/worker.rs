@@ -15,7 +15,7 @@ use crate::ax::tree::{FindQuery, FoundNode};
 use crate::ax::{self, AxRead, Completeness, ElementRef, Liveness, Registry, WindowRead};
 use crate::backend::{Delivery, PointerEvent, Typing};
 use crate::control::intervention::{InputWatch, Listener};
-use crate::control::{CancelSource, InputLease, Token};
+use crate::control::{CancelSource, InputLease, Sent, Token};
 use crate::error::{
     Detail, Done, Effect, ElementError, Error, Feature, Quoted, Refusal, StaleCause, StaleRef,
     Unverified,
@@ -154,7 +154,7 @@ impl Worker<'_> {
     ) -> Result<Observation, Error> {
         let began = Instant::now();
         let window = self.window(selector)?;
-        token.check()?;
+        token.check_sent(Sent::Nothing)?;
         self.touch(&window);
         let screenshot = match options.screenshot {
             Some(caps) => {
@@ -208,7 +208,7 @@ impl Worker<'_> {
 
     fn open(&mut self, request: &OpenRequest, token: &Token) -> Result<Opened, Error> {
         let _lease = InputLease::acquire(&self.options.input_lock, &self.options.holder, token)?;
-        token.check()?;
+        token.check_sent(Sent::Nothing)?;
         applications::open(request)
     }
 
@@ -250,7 +250,7 @@ impl Worker<'_> {
     }
 
     fn step(&mut self, attempt: Attempt<'_>, step: &Step) -> Result<Done, Error> {
-        attempt.token.check()?;
+        attempt.token.check_sent(Sent::Nothing)?;
         match step {
             Step::Press { target } => self
                 .on_element(attempt, *target, |backend, handle, delivery| {

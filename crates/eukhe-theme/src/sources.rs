@@ -10,7 +10,9 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::palette::{Palette, ThemeFileError, BUILTIN_THEME_NAMES, DEFAULT_THEME_NAME};
+use crate::palette::{
+    read_theme, Palette, ThemeFileError, BUILTIN_THEME_NAMES, DEFAULT_THEME_NAME,
+};
 use crate::rules::{Cause, Choice, Outcome, Picked, RawSource, RawTheme, ThemeRules};
 
 /// Where theme names resolve. The composition root fills it from the
@@ -201,18 +203,6 @@ impl ThemeSources {
 /// The theme rules number a file 3 + its index as a U32 and decode the
 /// files one stack frame each, so a load stays far below both limits.
 const MAX_THEME_FILES: usize = 4096;
-
-/// The theme object of the file at `path`, or why it is none.
-fn read_theme(path: &Path) -> Result<RawTheme, ThemeFileError> {
-    let raw = std::fs::read_to_string(path).map_err(|source| ThemeFileError::Read {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    RawTheme::decode(&raw).map_err(|source| ThemeFileError::Parse {
-        path: path.to_path_buf(),
-        source,
-    })
-}
 
 /// What one source path gave: its theme files, each with its canonical key,
 /// or a warning.

@@ -17,12 +17,13 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use crate::callback::Disposer;
 use crate::context::Context;
 use crate::error::ChordError;
 use crate::json::JsonValue;
+use crate::sync::lock;
 use crate::types::{ServiceToken, StateListener};
 
 use super::consumer::{MemberSlot, ServiceFacade};
@@ -30,10 +31,6 @@ use super::dispatch::{MethodFuture, RemoteServiceObject, ServiceMember};
 
 /// A TS `assertAccess(): void` guard: fails when a handle may not be used.
 pub type AccessGuard = Arc<dyn Fn() -> Result<(), ChordError> + Send + Sync>;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// What a slot is bound to.
 #[derive(Clone)]

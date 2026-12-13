@@ -5,12 +5,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::ops::{is_reserved_segment, Op, Path, Seg};
+use super::ops::{child_path, is_reserved_segment, Op, Path, Seg};
 use super::overlap::overlap;
+use super::{MAX_DELTA_OPERATIONS, OVERLAP_SCAN};
 use crate::json::{utf16_len, utf16_skip, write_js_number, JsonValue};
 
-const DEFAULT_OVERLAP_SCAN: usize = 65_536;
-const MAX_DELTA_OPERATIONS: usize = 4_096;
 const MAX_IDENTITY_CANDIDATES: usize = 200_000;
 const MAX_SEMANTIC_CELLS: usize = 65_536;
 
@@ -61,13 +60,6 @@ impl Batch {
     }
 }
 
-fn extend(path: &[Seg], segment: Seg) -> Path {
-    let mut next = Vec::with_capacity(path.len() + 1);
-    next.extend_from_slice(path);
-    next.push(segment);
-    next
-}
-
 fn same_value(left: &JsonValue, right: &JsonValue) -> bool {
     left.strict_equals(right) || left == right
 }
@@ -100,7 +92,7 @@ fn emit_string(before: &str, after: &str, path: Path, batch: &mut Batch) {
         batch.emit(Op::Append(path, after[before.len()..].to_owned()));
         return;
     }
-    let shared = overlap(before, after, DEFAULT_OVERLAP_SCAN);
+    let shared = overlap(before, after, OVERLAP_SCAN);
     if shared == 0 {
         batch.emit(Op::Set(path, JsonValue::from(after)));
         return;
@@ -356,7 +348,7 @@ fn process_array_matches(
             diff_value(
                 &before[before_match],
                 &after[after_match],
-                &extend(path, Seg::Index(output_at)),
+                &child_path(path, Seg::Index(output_at)),
                 batch,
             );
         }
@@ -489,7 +481,7 @@ fn diff_array_region(
         diff_value(
             &before[before_start],
             &after[after_start],
-            &extend(path, Seg::Index(output_start)),
+            &child_path(path, Seg::Index(output_start)),
             batch,
         );
         return;
@@ -553,7 +545,7 @@ fn diff_object(before: &JsonValue, after: &JsonValue, path: &[Seg], batch: &mut 
         if batch.overflowed {
             return;
         }
-        let next = extend(path, Seg::Key(Arc::clone(key)));
+        let next = child_path(path, Seg::Key(Arc::clone(key)));
         match before_object.get(key) {
             Some(before_value) => diff_value(before_value, after_value, &next, batch),
             None => batch.emit_set(next, after_value.clone()),
@@ -564,7 +556,7 @@ fn diff_object(before: &JsonValue, after: &JsonValue, path: &[Seg], batch: &mut 
             return;
         }
         if !after_object.contains_key(key) {
-            batch.emit(Op::Delete(extend(path, Seg::Key(Arc::clone(key)))));
+            batch.emit(Op::Delete(child_path(path, Seg::Key(Arc::clone(key)))));
         }
     }
 }

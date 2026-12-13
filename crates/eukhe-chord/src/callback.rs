@@ -9,7 +9,7 @@
 
 use std::fmt;
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use futures::FutureExt;
@@ -91,7 +91,7 @@ impl Disposer {
     pub fn once(dispose: impl FnOnce() + Send + 'static) -> Self {
         let slot = Mutex::new(Some(dispose));
         Self::new(move || {
-            let dispose = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let dispose = crate::sync::lock(&slot).take();
             if let Some(dispose) = dispose {
                 dispose();
             }

@@ -99,15 +99,9 @@ impl Token {
         self.state.generation.load(Ordering::Acquire) != self.generation
     }
 
-    /// `Cancelled` once the operation was cancelled.
-    pub(crate) fn check(&self) -> Result<(), Error> {
-        if self.cancelled() {
-            return Err(Error::Refused(Refusal::Cancelled));
-        }
-        Ok(())
-    }
-
-    /// [`Self::check`] before a press, saying whether input already went out.
+    /// Refuses once the operation was cancelled, saying whether input
+    /// already went out: `Cancelled` before any input, an interruption after
+    /// some.
     pub(crate) fn check_sent(&self, sent: Sent) -> Result<(), Error> {
         match (self.cancelled(), sent) {
             (false, _) => Ok(()),
@@ -133,7 +127,7 @@ impl Token {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         loop {
-            self.check()?;
+            self.check_sent(Sent::Nothing)?;
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(());
@@ -168,7 +162,7 @@ impl InputLease {
         let file = open_lock(path)?;
         let limit = Instant::now() + LEASE_WAIT;
         loop {
-            token.check()?;
+            token.check_sent(Sent::Nothing)?;
             match file.try_lock() {
                 Ok(()) => {
                     record(&file, holder)
@@ -326,6 +320,6 @@ mod tests {
                 Interruption::Escape
             )))
         );
-        assert_eq!(source.token().check(), Ok(()));
+        assert_eq!(source.token().check_sent(Sent::Nothing), Ok(()));
     }
 }

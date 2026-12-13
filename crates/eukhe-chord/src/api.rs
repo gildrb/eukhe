@@ -7,7 +7,7 @@
 //! `defineService(id, { local: true })` is [`define_local_service`].
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use futures::FutureExt;
@@ -118,10 +118,7 @@ impl FacetLoader for CombinedFacetLoader {
                 .collect();
             let disposed = Mutex::new(false);
             Ok(LoadedFacets::new(facets, move || {
-                let first = !std::mem::replace(
-                    &mut *disposed.lock().unwrap_or_else(PoisonError::into_inner),
-                    true,
-                );
+                let first = !std::mem::replace(&mut *crate::sync::lock(&disposed), true);
                 let reversed: Vec<LoadedFacets> = loaded.iter().rev().cloned().collect();
                 async move {
                     if !first {

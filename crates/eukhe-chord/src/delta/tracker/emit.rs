@@ -9,13 +9,12 @@ use std::sync::Arc;
 use super::ordered::OrderedMap;
 use super::overlay::{ContextState, NodeId, Slot};
 use super::pieces::{build_plan, PieceKind};
-use crate::delta::ops::{is_reserved_segment, Op, Path, Seg};
+use crate::delta::ops::{child_path, is_reserved_segment, Op, Path, Seg};
 use crate::delta::overlap::overlap;
+use crate::delta::{MAX_DELTA_OPERATIONS, OVERLAP_SCAN};
 use crate::json::{utf16_len, utf16_skip, JsonValue};
 
-const MAX_DELTA_OPERATIONS: usize = 4_096;
 const MAX_SIMPLE_OBJECT_NODES: usize = 128;
-const OVERLAP_SCAN: usize = 65_536;
 
 /// Dirty base-array indices; switches to a bitmap at 256 entries.
 struct DenseCandidates {
@@ -103,13 +102,6 @@ fn has_reserved_segment(path: &[Seg]) -> bool {
 fn reserved_position(path: &[Seg]) -> Option<usize> {
     path.iter()
         .position(|segment| matches!(segment, Seg::Key(key) if is_reserved_segment(key)))
-}
-
-fn extend(path: &[Seg], segment: Seg) -> Path {
-    let mut next = Vec::with_capacity(path.len() + 1);
-    next.extend_from_slice(path);
-    next.push(segment);
-    next
 }
 
 fn emit_set(operations: &mut Vec<Op>, path: Path, value: JsonValue) {
@@ -430,7 +422,7 @@ impl ContextState {
         operations: &mut Vec<Op>,
         key: &Arc<str>,
     ) -> bool {
-        let next_path = extend(path, Seg::Key(Arc::clone(key)));
+        let next_path = child_path(path, Seg::Key(Arc::clone(key)));
         let before = if self.nodes[node].readded.contains_key(key) {
             None
         } else {
@@ -460,7 +452,7 @@ impl ContextState {
         let readded: Vec<Arc<str>> = self.nodes[node].readded.keys().cloned().collect();
         for key in readded {
             if self.nodes[node].base.get(&key).is_some() {
-                operations.push(Op::Delete(extend(path, Seg::Key(key))));
+                operations.push(Op::Delete(child_path(path, Seg::Key(key))));
             }
         }
         let mut normalized_container_write = false;
@@ -479,7 +471,7 @@ impl ContextState {
                 return normalized_container_write;
             }
             if self.nodes[node].base.get(&key).is_some() {
-                operations.push(Op::Delete(extend(path, Seg::Key(key))));
+                operations.push(Op::Delete(child_path(path, Seg::Key(key))));
             }
         }
         normalized_container_write
@@ -564,7 +556,7 @@ impl ContextState {
                 self.clone_slot(Slot::Entry(node, PieceKind::Base, base_index), value, false);
             emit_changed_value(
                 operations,
-                extend(path, Seg::Index(index)),
+                child_path(path, Seg::Index(index)),
                 before.as_ref(),
                 after,
             );
@@ -602,7 +594,7 @@ impl ContextState {
                 if !current.strict_equals(&self.nodes[node].base) {
                     return None;
                 }
-                extend(&parent_path, Seg::Key(key))
+                child_path(&parent_path, Seg::Key(key))
             }
             Slot::Entry(parent, kind, source_index) => {
                 let parent_path = self.resolve_path(parent)?;
@@ -612,7 +604,7 @@ impl ContextState {
                 if !current.strict_equals(&self.nodes[node].base) {
                     return None;
                 }
-                extend(&parent_path, Seg::Index(index))
+                child_path(&parent_path, Seg::Index(index))
             }
         };
         self.nodes[node].prepared_path = Some(path.clone());

@@ -10,7 +10,7 @@ mod pieces;
 mod retention_tests;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use overlay::{ContextState, Status};
 
@@ -83,7 +83,7 @@ pub(crate) struct ContextCell {
 
 impl ContextCell {
     pub(crate) fn lock(&self) -> MutexGuard<'_, ContextState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::sync::lock(&self.state)
     }
 }
 
@@ -146,10 +146,7 @@ pub fn track(initial: JsonValue) -> Result<Tracker, TrackerError> {
 
 impl Tracker {
     fn lock(&self) -> MutexGuard<'_, TrackerState> {
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        crate::sync::lock(&self.inner.state)
     }
 
     /// The latest adopted revision.
@@ -400,7 +397,7 @@ pub struct Change {
 
 impl Change {
     fn lock(&self) -> MutexGuard<'_, ChangeState> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::sync::lock(&self.inner)
     }
 
     /// The root draft (`change.state`).

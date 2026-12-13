@@ -12,7 +12,7 @@ use super::{
     ActionNames, Availability, AxProps, AxRead, Completeness, ElementRef, Identity, Registry, Role,
     Selection, Settable, Unread, WalkBounds,
 };
-use crate::control::Token;
+use crate::control::{Sent, Token};
 use crate::error::{Error, Refusal};
 use crate::geometry::ElementBounds;
 use crate::types::{Focus, Window};
@@ -281,7 +281,7 @@ fn walk_at<'t, A: AxRead>(
         state.truncation = Truncation::Truncated;
         return Ok((None, state));
     }
-    state.token.check()?;
+    state.token.check_sent(Sent::Nothing)?;
     state.visited += 1;
     // Children past the depth limit are never visited, so none is read.
     let max_children = if depth < state.limits.max_depth {

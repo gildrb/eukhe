@@ -9,9 +9,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use futures::future::{join_all, try_join_all, BoxFuture};
+
 use futures::FutureExt;
 use indexmap::IndexMap;
 
@@ -20,6 +21,7 @@ use crate::context::{await_with_context, Context, BACKGROUND_CONTEXT};
 use crate::delta::Op;
 use crate::error::{AggregateError, ChordError, ErrorReporter};
 use crate::json::JsonValue;
+use crate::sync::lock;
 use crate::task::{microtask, ready_task, spawn_detached, spawn_eager, Task};
 use crate::types::{
     RemoteServiceTransport, ServiceCall, ServiceInstanceAddress, ServiceInstanceSnapshot,
@@ -33,10 +35,6 @@ use super::errors::{RemoteServiceError, RemoteServiceErrorCode};
 use super::handle::{AccessGuard, ServiceHandle, ServiceSlot, SlotTarget};
 use super::instances::{ExistingInstance, InstanceDirectory, InstanceDirectoryEntry, Readiness};
 use super::state::{service_delivery_context, ReplicatedStateReplica};
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 type ActiveCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 type Invoke = Arc<dyn Fn(Vec<JsonValue>, &Context) -> MethodFuture + Send + Sync>;

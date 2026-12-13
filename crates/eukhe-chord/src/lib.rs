@@ -29,6 +29,7 @@ mod callback;
 mod error;
 mod facets;
 mod services;
+mod sync;
 mod task;
 #[cfg(test)]
 mod tests;

@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, ThreadId};
 
 use crate::callback::{Disposer, Outcome};
@@ -23,6 +23,7 @@ use crate::error::{
     collected, uncaught_reporter, AggregateError, BoxError, ChordError, ErrorReporter,
 };
 use crate::json::JsonValue;
+use crate::sync::lock;
 use crate::task::spawn_detached;
 use crate::types::{
     DeliveryKind, ReplicatedState, ReplicatedStateDelivery, ReplicatedStateSource,
@@ -39,10 +40,6 @@ const PENDING_LIMIT: usize = 100;
 
 /// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_CURSOR: u64 = (1 << 53) - 1;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 #[derive(Clone)]
 struct StateDelivery {

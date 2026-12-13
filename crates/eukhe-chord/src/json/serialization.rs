@@ -148,7 +148,8 @@ impl ser::Error for JsonError {
     }
 }
 
-fn number(value: f64) -> Result<JsonValue, JsonError> {
+/// A finite double as a JSON number; non-finite values are not JSON.
+pub(crate) fn number(value: f64) -> Result<JsonValue, JsonError> {
     JsonNumber::new(value)
         .map(JsonValue::Number)
         .ok_or(JsonError::NonFinite)

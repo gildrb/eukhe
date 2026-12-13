@@ -18,17 +18,35 @@ pub const DEFAULT_THEME_NAME: &str = "forge";
 /// The builtin theme of the light mode.
 pub const LIGHT_THEME_NAME: &str = "light";
 
+/// The bundled themes in lookup order (the rules' builtins 0, 1, 2): each
+/// name and the file it loads.
+const BUILTINS: [(&str, &str); 3] = [
+    (DEFAULT_THEME_NAME, include_str!("../themes/forge.json")),
+    ("dark", include_str!("../themes/dark.json")),
+    (LIGHT_THEME_NAME, include_str!("../themes/light.json")),
+];
+
 /// The bundled theme names, in lookup order (the rules' builtins 0, 1, 2).
-pub const BUILTIN_THEME_NAMES: [&str; 3] = [DEFAULT_THEME_NAME, "dark", LIGHT_THEME_NAME];
+pub const BUILTIN_THEME_NAMES: [&str; 3] = [BUILTINS[0].0, BUILTINS[1].0, BUILTINS[2].0];
+
+/// The theme object of the file at `path`, or why it is none.
+pub(crate) fn read_theme(path: &Path) -> Result<RawTheme, ThemeFileError> {
+    let raw = std::fs::read_to_string(path).map_err(|source| ThemeFileError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    RawTheme::decode(&raw).map_err(|source| ThemeFileError::Parse {
+        path: path.to_path_buf(),
+        source,
+    })
+}
 
 /// The bundled theme file of `name`.
 fn builtin_json(name: &str) -> Option<&'static str> {
-    match name {
-        DEFAULT_THEME_NAME => Some(include_str!("../themes/forge.json")),
-        "dark" => Some(include_str!("../themes/dark.json")),
-        LIGHT_THEME_NAME => Some(include_str!("../themes/light.json")),
-        _ => None,
-    }
+    BUILTINS
+        .iter()
+        .find(|(bundled, _)| *bundled == name)
+        .map(|(_, json)| *json)
 }
 
 /// A token's color after variable resolution.
@@ -237,20 +255,11 @@ impl Palette {
     /// A [`ThemeFileError`] naming the path and, when the file is a theme
     /// object, the name it advertises.
     pub fn load(path: &Path, rules: ThemeRules) -> Result<Palette, ThemeFileError> {
-        let raw = std::fs::read_to_string(path).map_err(|source| ThemeFileError::Read {
+        let theme = read_theme(path)?;
+        (rules.load)(&theme).map_err(|source| ThemeFileError::Invalid {
             path: path.to_path_buf(),
+            name: theme.name,
             source,
-        })?;
-        Palette::parse(&raw, rules).map_err(|error| match error {
-            ThemeError::Parse(source) => ThemeFileError::Parse {
-                path: path.to_path_buf(),
-                source,
-            },
-            ThemeError::Invalid { name, source } => ThemeFileError::Invalid {
-                path: path.to_path_buf(),
-                name,
-                source,
-            },
         })
     }
 

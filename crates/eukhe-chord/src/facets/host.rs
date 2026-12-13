@@ -16,9 +16,10 @@ use std::any::Any;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use futures::future::{join_all, try_join_all, BoxFuture};
+
 use futures::FutureExt;
 use indexmap::IndexMap;
 
@@ -37,13 +38,10 @@ use crate::services::provider::{
     validate_remote_service_implementation, RemoteServiceProvider, ServiceProviderDefinition,
 };
 use crate::services::state::{replicated_state, MutableReplicatedState};
+use crate::sync::lock;
 use crate::types::{Service, ServiceCatalogueEntry, ServiceMode, ServiceToken};
 
 use super::slots::{HostServiceSlots, KeyedSource, LocalKeyedServiceRegistry};
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// One application unit: declares its service requirements and provisions
 /// during a synchronous setup.

@@ -1,20 +1,17 @@
 //! Keyed instance lifetime and the cancellable tasks observing those
 //! instances (port of `services/instances.ts`).
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 
 use crate::callback::{Disposer, Outcome};
 use crate::context::{with_cancel, CancelContext, Context, BACKGROUND_CONTEXT};
 use crate::error::{ChordError, ErrorReporter};
+use crate::sync::lock;
 use crate::task::spawn_detached;
 
 use super::handle::SlotTarget;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// One live keyed instance incarnation.
 pub(crate) trait InstanceDirectoryEntry: Send + Sync {
@@ -33,6 +30,15 @@ struct Observer<E> {
     handler: InstanceObserver,
     tasks: Vec<(Arc<E>, CancelContext)>,
     closed: bool,
+}
+
+impl<E> Observer<E> {
+    /// Close the observer and hand back its tasks, to cancel once the lock is
+    /// released. A closed observer yields none.
+    fn close(&mut self) -> Vec<(Arc<E>, CancelContext)> {
+        self.closed = true;
+        std::mem::take(&mut self.tasks)
+    }
 }
 
 struct DirectoryState<E> {
@@ -216,12 +222,9 @@ impl<E: InstanceDirectoryEntry + 'static> InstanceDirectory<E> {
                 if observer_state.closed {
                     return;
                 }
-                observer_state.closed = true;
-                std::mem::take(&mut observer_state.tasks)
+                observer_state.close()
             };
-            for (_, cancel) in tasks {
-                cancel.cancel(None);
-            }
+            cancel_tasks(tasks);
             if let Some(directory) = directory.upgrade() {
                 lock(&directory)
                     .observers
@@ -242,14 +245,8 @@ impl<E: InstanceDirectoryEntry + 'static> InstanceDirectory<E> {
             (observers, entries)
         };
         for observer in observers {
-            let tasks = {
-                let mut observer = lock(&observer);
-                observer.closed = true;
-                std::mem::take(&mut observer.tasks)
-            };
-            for (_, cancel) in tasks {
-                cancel.cancel(None);
-            }
+            let tasks = lock(&observer).close();
+            cancel_tasks(tasks);
         }
         for entry in entries {
             entry.deactivate();
@@ -353,6 +350,13 @@ fn start<E: InstanceDirectoryEntry>(
         service: entry.service(),
         context,
     })
+}
+
+/// Cancel the contexts of the tasks an observer held.
+fn cancel_tasks<E>(tasks: Vec<(Arc<E>, CancelContext)>) {
+    for (_, cancel) in tasks {
+        cancel.cancel(None);
+    }
 }
 
 fn assert_active<E>(state: &DirectoryState<E>) -> Result<(), ChordError> {

@@ -386,9 +386,7 @@ impl TryFrom<f64> for JsonValue {
 
     /// Fails for NaN and the infinities.
     fn try_from(value: f64) -> Result<Self, JsonError> {
-        JsonNumber::new(value)
-            .map(Self::Number)
-            .ok_or(JsonError::NonFinite)
+        serialization::number(value)
     }
 }
 

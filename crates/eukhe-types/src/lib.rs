@@ -88,15 +88,12 @@ impl From<u64> for JsNumber {
 }
 
 impl Serialize for JsNumber {
+    /// [`pi_ai::js_number::finite_form`]: integral values below 2^53 as
+    /// integers, other values shortest.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let v = self.0;
-        if v.is_finite() && v.fract() == 0.0 && v.abs() < 9.007_199_254_740_992e15 {
-            // The guard proves the conversion exact: whole value, |v| < 2^53.
-            #[allow(clippy::cast_possible_truncation)]
-            let whole = v as i64;
-            serializer.serialize_i64(whole)
-        } else {
-            serializer.serialize_f64(v)
+        match pi_ai::js_number::finite_form(self.0) {
+            pi_ai::js_number::FiniteForm::Integer(whole) => serializer.serialize_i64(whole),
+            pi_ai::js_number::FiniteForm::Float(value) => serializer.serialize_f64(value),
         }
     }
 }

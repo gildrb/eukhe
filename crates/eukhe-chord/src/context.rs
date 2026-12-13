@@ -15,10 +15,12 @@ use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+
+use crate::sync::lock;
 
 /// Why a signal aborted: the JS `AbortSignal.reason`.
 pub type AbortReason = Arc<dyn std::error::Error + Send + Sync + 'static>;
@@ -29,12 +31,8 @@ pub type AbortReason = Arc<dyn std::error::Error + Send + Sync + 'static>;
 #[error("This operation was aborted")]
 pub struct AbortError;
 
-/// Locks a follower list. Every critical section only pushes or drains
-/// handles, so a panic in another thread leaves the list consistent.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
+/// Every critical section only pushes or drains handles, so a panic in
+/// another thread leaves the list consistent.
 #[derive(Default)]
 struct Followers {
     signals: Vec<Weak<SignalInner>>,

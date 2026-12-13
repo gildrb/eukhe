@@ -3,7 +3,7 @@
 //! `facets/host.ts`).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use crate::callback::{Closer, Disposer};
 use crate::error::{ChordError, ErrorReporter};
@@ -12,13 +12,10 @@ use crate::services::handle::{AccessGuard, ServiceHandle, ServiceSlot, SlotTarge
 use crate::services::instances::{
     ExistingInstance, InstanceDirectory, InstanceDirectoryEntry, InstanceObserver, Readiness,
 };
+use crate::sync::lock;
 use crate::types::ServiceToken;
 
 use super::host::Erased;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 struct LocalEntry {
     key: String,

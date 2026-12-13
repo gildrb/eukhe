@@ -15,9 +15,10 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use futures::future::BoxFuture;
+
 use futures::FutureExt;
 use indexmap::IndexMap;
 
@@ -26,6 +27,7 @@ use crate::context::Context;
 use crate::delta::Op;
 use crate::error::{collected, ChordError};
 use crate::json::JsonValue;
+use crate::sync::lock;
 use crate::task::settle_detached;
 use crate::types::{
     ServiceCall, ServiceCatalogueEntry, ServiceInstanceAddress, ServiceInstanceSnapshot,
@@ -42,10 +44,6 @@ use super::wire::{catalogue_json, decode_service_control_call, ServiceControlCal
 
 /// The most updates that wait for one subscriber before a reset.
 const BUFFER_LIMIT: usize = 100;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// Member kinds, for singleton replacement shape checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

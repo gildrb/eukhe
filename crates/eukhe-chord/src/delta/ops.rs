@@ -90,6 +90,15 @@ impl fmt::Display for Seg {
 /// A path from the root: object keys and array indices. Empty is the root.
 pub type Path = Vec<Seg>;
 
+/// `path` with `segment` appended: the path of a child of `path`.
+#[must_use]
+pub(crate) fn child_path(path: &[Seg], segment: Seg) -> Path {
+    let mut next = Vec::with_capacity(path.len() + 1);
+    next.extend_from_slice(path);
+    next.push(segment);
+    next
+}
+
 /// Render a path as `JSON.stringify(path)`.
 #[must_use]
 pub fn path_json(path: &[Seg]) -> JsonValue {
