@@ -15,22 +15,26 @@ use crate::workspace_snapshot::git::git_command;
 /// The suffix of the copy [`replace`] stages beside its target.
 pub(super) const STAGED_SUFFIX: &str = ".eukhe-handback";
 
+fn optional<T>(
+    result: io::Result<T>,
+    absent: impl Fn(&io::Error) -> bool,
+) -> io::Result<Option<T>> {
+    match result {
+        Err(error) if absent(&error) => Ok(None),
+        other => other.map(Some),
+    }
+}
+
 /// An absent entry is fine during cleanup. A non-directory ancestor
 /// still blocks the operation and must surface as an error.
 pub(super) fn if_present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
-    match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        other => other.map(Some),
-    }
+    optional(result, |error| error.kind() == io::ErrorKind::NotFound)
 }
 
 /// A listed source may disappear or lose an ancestor directory before
 /// it is copied, compared or stamped.
 pub(super) fn listed<T>(result: io::Result<T>) -> io::Result<Option<T>> {
-    match result {
-        Err(error) if gone(&error) => Ok(None),
-        other => other.map(Some),
-    }
+    optional(result, gone)
 }
 
 /// The content of one path: a file (the digest of its bytes and its
@@ -127,15 +131,19 @@ fn clone_file(from: &Path, to: &Path, meta: &fs::Metadata) -> io::Result<()> {
     cloned
 }
 
+fn destination(to: &Path) -> io::Result<(&Path, &OsStr)> {
+    to.parent().zip(to.file_name()).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("no directory and name in {}", to.display()),
+        )
+    })
+}
+
 /// Clone `from` into the new file `to` (its data and its metadata).
 #[cfg(target_os = "macos")]
 fn clone_file(from: &Path, to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
-    let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("no directory and name in {}", to.display()),
-        ));
-    };
+    let (dir, name) = destination(to)?;
     let source = fs::File::open(from)?;
     let dir = fs::File::open(dir)?;
     rustix::fs::fclonefileat(&source, &dir, name, rustix::fs::CloneFlags::empty())
@@ -156,12 +164,7 @@ fn clone_file(_from: &Path, _to: &Path, _meta: &fs::Metadata) -> io::Result<()> 
 /// `to` old or new, never half written; the copy's name is the same in
 /// every run, so the run after a crash removes the copy it left.
 pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("no directory and name in {}", to.display()),
-        ));
-    };
+    let (dir, name) = destination(to)?;
     let mut staged_name = OsStr::new(".").to_os_string();
     staged_name.push(name);
     staged_name.push(STAGED_SUFFIX);

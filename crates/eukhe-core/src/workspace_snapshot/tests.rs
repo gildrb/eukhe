@@ -489,18 +489,17 @@ async fn a_directory_replaced_by_a_file_deletes_its_tracked_paths() {
     let error = build_manifest(
         root,
         staging.path(),
-        &GitStatus {
+        GitStatus {
             head_commit: Some(head_commit(root)),
             entries: vec![],
         },
-        BaselineMode::HeadTree,
-        &[HeadTreeEntry {
+        Some(&[HeadTreeEntry {
             path: "dir/x".to_string(),
             mode: "100644".to_string(),
             gitlink: false,
             skip_worktree: false,
             oid: git_blob_oid(b"x\n", false),
-        }],
+        }]),
         &limits(),
     )
     .unwrap_err();
@@ -873,9 +872,8 @@ fn baseline_rejects_concurrent_mutation_loudly() {
     let error = build_manifest(
         bare.path(),
         staging.path(),
-        &status,
-        BaselineMode::HeadTree,
-        &[expected],
+        status,
+        Some(&[expected]),
         &limits,
     )
     .unwrap_err();

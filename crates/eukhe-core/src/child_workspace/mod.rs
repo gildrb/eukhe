@@ -586,7 +586,7 @@ fn hand_back_at(
         .map(|path| parent.join(path))
         .collect();
     claims.claim(&targets)?;
-    let keep = |path: &Path| files::replace(&tree.join(path), &root.join(CONFLICTS).join(path));
+    let mut conflicts = None;
     let mut handback = ScopedHandback {
         taken: Vec::new(),
         outside: Vec::new(),
@@ -596,37 +596,35 @@ fn hand_back_at(
     };
     for path in &changed {
         let name = path.to_string_lossy().into_owned();
-        if !applies(path) {
-            keep(path)?;
-            handback.outside.push(name);
-            continue;
-        }
-        let ours = files::content(&parent.join(path))?;
-        let found = files::content(&base.join(path))?;
-        let theirs = files::content(&tree.join(path))?;
-        match merge::plan(ours.as_ref(), found.as_ref(), theirs.as_ref()) {
-            Plan::Keep { taken } => {
-                if taken {
-                    handback.taken.push(name);
+        let child = tree.join(path);
+        let kept = if applies(path) {
+            let target = parent.join(path);
+            let ours = files::content(&target)?;
+            let found = files::content(&base.join(path))?;
+            let theirs = files::content(&child)?;
+            match merge::plan(ours.as_ref(), found.as_ref(), theirs.as_ref()) {
+                Plan::Keep { taken } => {
+                    if taken {
+                        handback.taken.push(name);
+                    }
+                    continue;
                 }
+                Plan::Take if blocked(&parent, path)? => &mut handback.conflicts,
+                Plan::Take | Plan::Drop => {
+                    files::replace(&child, &target)?;
+                    handback.taken.push(name);
+                    continue;
+                }
+                Plan::Clash => &mut handback.conflicts,
             }
-            Plan::Clash => {
-                keep(path)?;
-                handback.conflicts.push(name);
-            }
-            Plan::Take if blocked(&parent, path)? => {
-                keep(path)?;
-                handback.conflicts.push(name);
-            }
-            Plan::Take | Plan::Drop => {
-                files::replace(&tree.join(path), &parent.join(path))?;
-                handback.taken.push(name);
-            }
-        }
+        } else {
+            &mut handback.outside
+        };
+        let directory = conflicts.get_or_insert_with(|| root.join(CONFLICTS));
+        files::replace(&child, &directory.join(path))?;
+        kept.push(name);
     }
-    if !(handback.outside.is_empty() && handback.conflicts.is_empty()) {
-        handback.kept = Some(root.join(CONFLICTS).to_string_lossy().into_owned());
-    }
+    handback.kept = conflicts.map(|dir| dir.to_string_lossy().into_owned());
     write_json(&root.join(HANDBACK), &handback)?;
     Ok(handback)
 }

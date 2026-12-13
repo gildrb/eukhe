@@ -255,14 +255,22 @@ pub(crate) async fn read_head_tree(
 ) -> Result<Vec<HeadTreeEntry>, SnapshotError> {
     let output = run_git(&["ls-tree", "-r", "-z", commit], root, timeout_ms).await?;
     let index = run_git(&["ls-files", "-t", "-z"], root, timeout_ms).await?;
-    let text = String::from_utf8(index).map_err(|_| SnapshotError::MalformedStatus {
-        detail: "ls-files output is not UTF-8".to_string(),
-    })?;
-    let skip_worktree: HashSet<&str> = text
-        .split('\0')
+    let skip_worktree: HashSet<&str> = records(&index, "ls-files")?
         .filter_map(|record| record.strip_prefix("S "))
         .collect();
     parse_head_tree(&output, &skip_worktree)
+}
+
+/// All three listings use NUL separators. Validate the entire output
+/// before interpreting a record, so encoding errors take precedence.
+fn records<'a>(
+    output: &'a [u8],
+    command: &str,
+) -> Result<impl Iterator<Item = &'a str>, SnapshotError> {
+    let text = std::str::from_utf8(output).map_err(|_| SnapshotError::MalformedStatus {
+        detail: format!("{command} output is not UTF-8"),
+    })?;
+    Ok(text.split('\0').filter(|record| !record.is_empty()))
 }
 
 /// Parse NUL-separated `git ls-tree -r -z` records:
@@ -271,14 +279,8 @@ fn parse_head_tree(
     output: &[u8],
     skip_worktree: &HashSet<&str>,
 ) -> Result<Vec<HeadTreeEntry>, SnapshotError> {
-    let text = std::str::from_utf8(output).map_err(|_| SnapshotError::MalformedStatus {
-        detail: "ls-tree output is not UTF-8".to_string(),
-    })?;
     let mut entries = Vec::new();
-    for record in text.split('\0') {
-        if record.is_empty() {
-            continue;
-        }
+    for record in records(output, "ls-tree")? {
         let Some((meta, path)) = record.split_once('\t') else {
             return Err(SnapshotError::MalformedStatus {
                 detail: format!("unrecognized ls-tree record {record:?}"),
@@ -311,15 +313,9 @@ fn parse_head_tree(
 /// Parse NUL-separated `git status --porcelain=v2 --branch` output into a
 /// [`GitStatus`]. Records are sorted by path for deterministic capture.
 pub(crate) fn parse_status(output: &[u8]) -> Result<GitStatus, SnapshotError> {
-    let text = std::str::from_utf8(output).map_err(|_| SnapshotError::MalformedStatus {
-        detail: "status output is not UTF-8".to_string(),
-    })?;
     let mut head_commit = None;
     let mut entries = Vec::new();
-    for record in text.split('\0') {
-        if record.is_empty() {
-            continue;
-        }
+    for record in records(output, "status")? {
         if let Some(oid) = record.strip_prefix("# branch.oid ") {
             // An unborn branch reports "(initial)"; no commit exists yet.
             if oid != "(initial)" {
@@ -327,17 +323,14 @@ pub(crate) fn parse_status(output: &[u8]) -> Result<GitStatus, SnapshotError> {
             }
             continue;
         }
-        if record.starts_with('#') {
-            continue; // branch.head / branch.upstream / branch.ab headers.
+        if record.starts_with('#') || record.starts_with("! ") {
+            continue; // Other branch headers and ignored paths.
         }
         if let Some(path) = record.strip_prefix("? ") {
             entries.push(StatusEntry::Untracked {
                 path: path.to_string(),
             });
             continue;
-        }
-        if record.starts_with("! ") {
-            continue; // ignored paths are never captured.
         }
         if record.starts_with("1 ") || record.starts_with("u ") {
             entries.push(parse_tracked_record(record)?);

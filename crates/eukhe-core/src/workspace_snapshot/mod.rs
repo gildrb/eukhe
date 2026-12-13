@@ -202,24 +202,23 @@ pub async fn create_workspace_snapshot(
     // no commits and no tracked paths to restore - its delta already is
     // the whole worktree - so it stages no baseline and the manifest
     // says so explicitly (head commit and baseline are both null).
-    let head_tree = match (&status.head_commit, baseline_mode) {
-        (None, _) | (Some(_), BaselineMode::External) => Vec::new(),
-        // Enumerate the tree of the commit status just reported, never
-        // `HEAD` again: another process committing in between would
-        // otherwise pair the old `head_commit` with a newer HEAD's tree.
-        // With the enumeration pinned, the manifest's delta, baseline,
-        // and head commit all describe one revision, and any later
-        // worktree drift fails loudly per path instead.
-        (Some(commit), BaselineMode::HeadTree) => {
-            git::read_head_tree(&worktree_root, commit, limits.git_timeout_ms).await?
-        }
-    };
+    let head_tree =
+        if let (Some(commit), BaselineMode::HeadTree) = (&status.head_commit, baseline_mode) {
+            // Enumerate the tree of the commit status just reported, never
+            // `HEAD` again: another process committing in between would
+            // otherwise pair the old `head_commit` with a newer HEAD's tree.
+            // With the enumeration pinned, the manifest's delta, baseline,
+            // and head commit all describe one revision, and any later
+            // worktree drift fails loudly per path instead.
+            Some(git::read_head_tree(&worktree_root, commit, limits.git_timeout_ms).await?)
+        } else {
+            None
+        };
     let manifest = build_manifest(
         &worktree_root,
         staging_dir,
-        &status,
-        baseline_mode,
-        &head_tree,
+        status,
+        head_tree.as_deref(),
         limits,
     )?;
     let manifest_path = write_manifest(staging_dir, &manifest)?;
@@ -267,9 +266,8 @@ fn prepare_staging_dir(staging_dir: &Path, worktree_root: &Path) -> Result<(), S
 fn build_manifest(
     worktree_root: &Path,
     staging_dir: &Path,
-    status: &GitStatus,
-    baseline_mode: BaselineMode,
-    head_tree: &[HeadTreeEntry],
+    status: GitStatus,
+    head_tree: Option<&[HeadTreeEntry]>,
     limits: &SnapshotLimits,
 ) -> Result<SnapshotManifest, SnapshotError> {
     if status.entries.len() > limits.max_entries {
@@ -282,12 +280,12 @@ fn build_manifest(
             ),
         ));
     }
-    if head_tree.len() > limits.max_baseline_entries {
+    let baseline_entries = head_tree.map_or(0, <[_]>::len);
+    if baseline_entries > limits.max_baseline_entries {
         return Err(limit_error(
             "max_baseline_entries",
             format!(
-                "{} paths in HEAD's tree, cap is {}",
-                head_tree.len(),
+                "{baseline_entries} paths in HEAD's tree, cap is {}",
                 limits.max_baseline_entries
             ),
         ));
@@ -302,48 +300,47 @@ fn build_manifest(
     // (untracked) row describes the worktree leaf that actually ships, so
     // it replaces the tracked row; both classify the same leaf, and a
     // duplicated path would trip verify's strictly-sorted check.
-    let mut delta_rows: Vec<&StatusEntry> = Vec::with_capacity(status.entries.len());
-    let mut seen: HashSet<&str> = HashSet::with_capacity(status.entries.len());
-    for entry in status.entries.iter().rev() {
-        if seen.insert(entry.path()) {
-            delta_rows.push(entry);
-        }
-    }
-    delta_rows.reverse();
+    let mut seen = HashSet::with_capacity(status.entries.len());
+    let delta_rows = status
+        .entries
+        .chunk_by(|a, b| a.path() == b.path())
+        .filter_map(<[_]>::last)
+        .map(|entry| {
+            seen.insert(entry.path());
+            Source::Delta(entry)
+        });
     let (captured, excluded) = capture_layer(
         worktree_root,
         &blobs_dir,
-        delta_rows.into_iter().map(Source::Delta),
+        delta_rows,
         limits,
         &mut total_bytes,
     )?;
-    let baseline = match (&status.head_commit, baseline_mode) {
-        (None, _) => None,
-        (Some(_), BaselineMode::External) => Some(Baseline::External),
-        (Some(_), BaselineMode::HeadTree) => {
-            // HEAD's tree content, staged from the worktree (a path git
-            // status does not list matches HEAD), minus every path the
-            // delta already carries - the delta holds the newer state.
-            // No history ships and the same secret denylist applies; a
-            // credential under an innocuous name still stages, in either
-            // layer.
-            let uncovered = head_tree
-                .iter()
-                .filter(|entry| !seen.contains(entry.path.as_str()))
-                .map(Source::Head);
-            let (entries, excluded) = capture_layer(
-                worktree_root,
-                &blobs_dir,
-                uncovered,
-                limits,
-                &mut total_bytes,
-            )?;
-            Some(Baseline::HeadTree { entries, excluded })
-        }
+    let baseline = if let Some(head_tree) = head_tree {
+        // HEAD's tree content, staged from the worktree (a path git
+        // status does not list matches HEAD), minus every path the
+        // delta already carries - the delta holds the newer state.
+        // No history ships and the same secret denylist applies; a
+        // credential under an innocuous name still stages, in either
+        // layer.
+        let uncovered = head_tree
+            .iter()
+            .filter(|entry| !seen.contains(entry.path.as_str()))
+            .map(Source::Head);
+        let (entries, excluded) = capture_layer(
+            worktree_root,
+            &blobs_dir,
+            uncovered,
+            limits,
+            &mut total_bytes,
+        )?;
+        Some(Baseline::HeadTree { entries, excluded })
+    } else {
+        status.head_commit.as_ref().map(|_| Baseline::External)
     };
     Ok(SnapshotManifest {
         version: MANIFEST_VERSION,
-        head_commit: status.head_commit.clone(),
+        head_commit: status.head_commit,
         baseline,
         captured,
         excluded,
