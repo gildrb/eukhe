@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use eukhe_bend::rules::shell::{self as gate, StepPart, Verdict};
-use eukhe_types::path_policy::{resolve, OwnWrite, PathClass, PathPolicy};
+use eukhe_types::path_policy::{resolve, OwnWrite, PathClass, PathPolicy, RealPath};
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::mpsc;
@@ -29,6 +29,7 @@ use crate::coreutils::{self, Io};
 use crate::effect::{classify, reads_cwd, shallow_list, targets};
 use crate::expand::Scope;
 use crate::parse::{self, Command, FileMode, Link, Pipeline, Redirect};
+use crate::paths::Judged;
 use crate::shown::quote;
 
 /// Which of the script's streams a chunk of output went to.
@@ -517,9 +518,7 @@ impl Shell {
             let path = self.cwd.join(target);
             let real = resolve(&path);
             let class = crate::paths::judge(paths, &real).class;
-            let written = writes
-                .then(|| crate::paths::own_write(paths, &real, class))
-                .flatten();
+            let written = reaches_own(paths, &real, class, writes);
             parts.push(StepPart {
                 own: if writes {
                     ShellEffects::write_to(class)
@@ -554,7 +553,6 @@ impl Shell {
         for word in named {
             let real = resolve(&self.cwd.join(word));
             let judged = crate::paths::judge(paths, &real);
-            let above = shallow && paths.ancestor_of_secret_of_resolved(&real);
             let (own, written_secret) = match (writes, judged.class) {
                 (false, _) | (true, PathClass::Inside) => (ShellEffects::NONE, false),
                 (true, PathClass::Outside) => (ShellEffects::of(&[ShellEffect::Outside]), false),
@@ -563,25 +561,23 @@ impl Shell {
                 }
                 (true, PathClass::Secret) => (ShellEffects::NONE, true),
             };
-            let written = writes
-                .then(|| crate::paths::own_write(paths, &real, judged.class))
-                .flatten();
+            let written = reaches_own(paths, &real, judged.class, writes);
             parts.push(StepPart {
                 own,
-                names_secret: (judged.holds_secret && !above) || written_secret,
+                names_secret: names_secret(paths, &real, judged, shallow) || written_secret,
                 writes_own: written.is_some(),
             });
             own_written = own_written.or(written);
         }
         if cwd_read {
-            // One resolution: the ancestor test and the judgment must see
+            // One resolution: the shallow test and the judgment must see
             // the same real path (a second resolution could follow a link
             // that moved).
             let cwd = resolve(&self.cwd);
-            let cwd_above = shallow && paths.ancestor_of_secret_of_resolved(&cwd);
+            let judged = crate::paths::judge(paths, &cwd);
             parts.push(StepPart {
                 own: ShellEffects::NONE,
-                names_secret: crate::paths::judge(paths, &cwd).holds_secret && !cwd_above,
+                names_secret: names_secret(paths, &cwd, judged, shallow),
                 writes_own: false,
             });
         }
@@ -1009,6 +1005,28 @@ fn exit_status(status: std::process::ExitStatus) -> i32 {
     {
         status.code().unwrap_or(1)
     }
+}
+
+/// The own path a step that writes `real` (judged `class`) reaches; a step
+/// that only reads it reaches none.
+fn reaches_own(
+    paths: &PathPolicy,
+    real: &RealPath,
+    class: PathClass,
+    writes: bool,
+) -> Option<OwnWrite> {
+    if writes {
+        crate::paths::own_write(paths, real, class)
+    } else {
+        None
+    }
+}
+
+/// Whether naming `real` (judged `judged`) reads a secret: it is or holds
+/// one, unless a shallow `ls` names only its entries and the secret lies
+/// below it.
+fn names_secret(paths: &PathPolicy, real: &RealPath, judged: Judged, shallow: bool) -> bool {
+    judged.holds_secret && !(shallow && paths.ancestor_of_secret_of_resolved(real))
 }
 
 /// The own path of a refused step: the core's verdict decides, the path

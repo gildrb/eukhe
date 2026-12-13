@@ -244,10 +244,9 @@ pub fn fill(
             put_kind(w, kind);
             put_auth(w, auth);
             put_lims(w, set);
-            w.count(presets.len());
-            for preset in presets {
+            w.list(presets, |w, preset| {
                 put_lims(w, preset);
-            }
+            });
             put_lims(w, own);
         },
         |r| {

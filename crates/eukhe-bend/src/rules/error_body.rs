@@ -5,7 +5,7 @@
 //! string of the status, the body, the message and a provider's prefix;
 //! and the cut of a text to a cap.
 
-use crate::wire::{wire_text, Writer, NAT_MAX};
+use crate::wire::{saturate, wire_text, Writer};
 use crate::Entry;
 
 /// What one place of a provider error holds, as the core reads it.
@@ -82,10 +82,7 @@ pub fn show(parts: &Shown<'_>) -> String {
 #[must_use]
 pub fn truncate(text: &str, cap: usize) -> String {
     let mut request = Writer::new();
-    request
-        .tag(2)
-        .str(wire_text(text))
-        .nat(u64::try_from(cap).map_or(NAT_MAX, |cap| cap.min(NAT_MAX)));
+    request.tag(2).str(wire_text(text)).nat(saturate(cap));
     Entry::ErrorBody.evaluate(&mut request, crate::wire::read_string)
 }
 

@@ -12,7 +12,7 @@
 
 use std::fmt;
 
-use crate::wire::{Reader, WireError, Writer};
+use crate::wire::{read_reply, Reader, WireError, Writer};
 use crate::{Entry, Error, Stepper};
 
 /// Which way the primary metric improves.
@@ -225,16 +225,7 @@ impl Lab {
     /// build.
     pub fn open() -> Result<Lab, Error> {
         let (stepper, reply) = Stepper::open(Entry::Autoresearch, "")?;
-        let mut reader = Reader::reply(&reply)?;
-        if !reader.bool()? {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "an open lab",
-            }
-            .into());
-        }
-        reader.end()?;
-        Ok(Lab { stepper })
+        Ok(read_reply(&reply, get_open).map(|()| Lab { stepper })?)
     }
 
     /// One event: its outcome, or a refusal that leaves the lab as it was.
@@ -244,11 +235,7 @@ impl Lab {
     /// A string longer than the wire carries, or a failure of the compiled
     /// core ([`Error`]).
     pub fn step(&mut self, event: &Event) -> Result<Result<Outcome, Refusal>, Error> {
-        let mut request = Writer::new();
-        put_event(&mut request, event);
-        let request = request.finish()?;
-        let reply = self.stepper.step(&request)?;
-        Ok(read_answer(&reply)?)
+        self.stepper.try_decide(|w| put_event(w, event), get_answer)
     }
 
     /// The lab's state.
@@ -258,17 +245,19 @@ impl Lab {
     /// A failure of the compiled core ([`Error`]): only an inconsistent
     /// build.
     pub fn snapshot(&mut self) -> Result<Snapshot, Error> {
-        let request = Writer::new().tag(SNAPSHOT).finish()?;
-        let reply = self.stepper.step(&request)?;
-        Ok(read_snapshot(&reply)?)
+        self.stepper.try_decide(
+            |w| {
+                w.tag(SNAPSHOT);
+            },
+            get_snapshot,
+        )
     }
 }
 
 fn put_strs(w: &mut Writer, xs: &[String]) {
-    w.count(xs.len());
-    for x in xs {
+    w.list(xs, |w, x| {
         w.str(x);
-    }
+    });
 }
 
 fn put_config(w: &mut Writer, c: &Config) {
@@ -340,8 +329,15 @@ fn put_event(w: &mut Writer, e: &Event) {
     }
 }
 
-fn read_answer(reply: &str) -> Result<Result<Outcome, Refusal>, WireError> {
-    let mut r = Reader::reply(reply)?;
+/// The open's reply: a lab opened.
+fn get_open(r: &mut Reader<'_>) -> Result<(), WireError> {
+    if !r.bool()? {
+        return Err(WireError::malformed("an open lab"));
+    }
+    Ok(())
+}
+
+fn get_answer(r: &mut Reader<'_>) -> Result<Result<Outcome, Refusal>, WireError> {
     let answer = if r.tag_of(2, "an answer: taken or refused")? == 0 {
         let effect = r.choice(
             "an effect",
@@ -354,13 +350,11 @@ fn read_answer(reply: &str) -> Result<Result<Outcome, Refusal>, WireError> {
             text: r.str()?.to_string(),
         })
     };
-    r.end()?;
     Ok(answer)
 }
 
 fn get_strs(r: &mut Reader<'_>) -> Result<Vec<String>, WireError> {
-    let n = r.count()?;
-    (0..n).map(|_| r.str().map(str::to_string)).collect()
+    r.list(crate::wire::read_string)
 }
 
 fn get_config(r: &mut Reader<'_>) -> Result<Config, WireError> {
@@ -404,19 +398,13 @@ fn get_metric(r: &mut Reader<'_>) -> Result<Metric, WireError> {
     let negative = r.bool()?;
     let count = r.count()?;
     if count > 15 {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "a metric of at most 15 digits",
-        });
+        return Err(WireError::malformed("a metric of at most 15 digits"));
     }
     let mut digits: u64 = 0;
     for _ in 0..count {
         let d = r.nat()?;
         if d > 9 {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "a decimal digit",
-            });
+            return Err(WireError::malformed("a decimal digit"));
         }
         digits = digits * 10 + d;
     }
@@ -435,10 +423,7 @@ fn get_row(r: &mut Reader<'_>) -> Result<RunRow, WireError> {
     let abandoned = r.bool()?;
     let finished = r.bool()?;
     let metric = r.optional(get_metric)?;
-    let n = r.count()?;
-    let metrics = (0..n)
-        .map(|_| Ok((r.str()?.to_string(), get_metric(r)?)))
-        .collect::<Result<Vec<_>, WireError>>()?;
+    let metrics = r.list(|r| Ok((r.str()?.to_string(), get_metric(r)?)))?;
     let passed = r.bool()?;
     let flagged = r.bool()?;
     let description = r.str()?.to_string();
@@ -456,21 +441,16 @@ fn get_row(r: &mut Reader<'_>) -> Result<RunRow, WireError> {
     })
 }
 
-fn read_snapshot(reply: &str) -> Result<Snapshot, WireError> {
-    let mut r = Reader::reply(reply)?;
+fn get_snapshot(r: &mut Reader<'_>) -> Result<Snapshot, WireError> {
     let config = r.optional(get_config)?;
     let segment = r.u32()?;
     let mode = r.choice("a mode", &[Mode::On, Mode::Off])?;
-    let n = r.count()?;
-    let runs = (0..n)
-        .map(|_| get_row(&mut r))
-        .collect::<Result<Vec<_>, WireError>>()?;
+    let runs = r.list(get_row)?;
     let pending = r.optional(Reader::u32)?;
     let baseline = r.optional(get_metric)?;
     let best = r.optional(get_metric)?;
     let logged_in_segment = r.u32()?;
     let confidence_tenths = r.optional(Reader::u32)?;
-    r.end()?;
     Ok(Snapshot {
         config,
         segment,

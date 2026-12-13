@@ -8,7 +8,7 @@
 //! (`wait_entry_once`), whatever order the polls come in
 //! (`wait_step_is_model`).
 
-use crate::wire::{Reader, WireError, Writer};
+use crate::wire::{read_reply, Reader, WireError};
 use crate::{expect_core, Entry, Stepper};
 
 /// What a race found ready at one poll.
@@ -52,41 +52,35 @@ impl Wait {
     /// A wait with `deadline`, and the end its open answers.
     #[must_use]
     pub fn open(deadline: Deadline) -> (Self, Option<End>) {
-        let mut request = Writer::new();
-        match deadline {
-            Deadline::Never => request.none(),
-            Deadline::Set => request.some().nat(1),
-        };
-        let request = expect_core(Entry::WaitRace, request.finish());
-        let (stepper, reply) =
-            expect_core(Entry::WaitRace, Stepper::open(Entry::WaitRace, &request));
+        let opened = Stepper::open_with(Entry::WaitRace, |w| match deadline {
+            Deadline::Never => {
+                w.none();
+            }
+            Deadline::Set => {
+                w.some().nat(1);
+            }
+        });
+        let (stepper, reply) = expect_core(Entry::WaitRace, opened);
         (
             Wait { stepper },
-            expect_core(Entry::WaitRace, read_end(&reply)),
+            expect_core(Entry::WaitRace, read_reply(&reply, get_end)),
         )
     }
 
     /// The end the poll that found `ready` brings; `None`: none yet.
     pub fn poll(&mut self, ready: Ready) -> Option<End> {
-        let request = expect_core(
-            Entry::WaitRace,
-            Writer::new()
-                .bool(ready.work)
-                .bool(ready.cancel)
-                .bool(ready.deadline)
-                .finish(),
-        );
-        let reply = expect_core(Entry::WaitRace, self.stepper.step(&request));
-        expect_core(Entry::WaitRace, read_end(&reply))
+        self.stepper.decide(
+            |w| {
+                w.bool(ready.work).bool(ready.cancel).bool(ready.deadline);
+            },
+            get_end,
+        )
     }
 }
 
 /// The ends of a reply: none, or one.
-fn read_end(reply: &str) -> Result<Option<End>, WireError> {
-    let mut r = Reader::reply(reply)?;
-    let end = r.optional(|r| r.choice("a race's end", &[End::Work, End::Deadline, End::Cancel]))?;
-    r.end()?;
-    Ok(end)
+fn get_end(r: &mut Reader<'_>) -> Result<Option<End>, WireError> {
+    r.optional(|r| r.choice("a race's end", &[End::Work, End::Deadline, End::Cancel]))
 }
 
 #[cfg(test)]

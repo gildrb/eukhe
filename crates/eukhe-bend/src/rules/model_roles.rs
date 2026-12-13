@@ -50,23 +50,25 @@ pub fn role_sources(
     request.optional(all.then_some(ALL_SELECTOR), Writer::nat);
     Entry::ModelRoles.query(&mut request, |reader| {
         if reader.count()? != ModelRole::ALL.len() {
-            return Err(malformed("one row per model role"));
+            return Err(WireError::malformed("one row per model role"));
         }
         let mut rows = Vec::with_capacity(ModelRole::ALL.len());
         for (tag, role) in (0u32..).zip(ModelRole::ALL) {
             if reader.tag()? != tag {
-                return Err(malformed("the model roles in ModelRole::ALL order"));
+                return Err(WireError::malformed(
+                    "the model roles in ModelRole::ALL order",
+                ));
             }
             let source = match reader.tag_of(3, "a model role source")? {
                 0 => {
                     if reader.nat()? != u64::from(tag) + 1 {
-                        return Err(malformed("the role's own selector"));
+                        return Err(WireError::malformed("the role's own selector"));
                     }
                     RoleSource::Own
                 }
                 1 => {
                     if reader.nat()? != ALL_SELECTOR {
-                        return Err(malformed("the all-roles selector"));
+                        return Err(WireError::malformed("the all-roles selector"));
                     }
                     RoleSource::All
                 }
@@ -77,10 +79,6 @@ pub fn role_sources(
         }
         Ok(rows)
     })
-}
-
-fn malformed(expected: &'static str) -> WireError {
-    WireError::Malformed { at: 0, expected }
 }
 
 #[cfg(test)]

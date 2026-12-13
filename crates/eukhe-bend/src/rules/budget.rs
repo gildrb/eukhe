@@ -297,10 +297,9 @@ pub fn reserve(
             put_ask(w, keep);
             put_ask(w, step);
             put_ask(w, want);
-            w.count(less.len());
-            for offer in less {
+            w.list(less, |w, offer| {
                 put_ask(w, *offer);
-            }
+            });
             put_acct(w, acct);
         },
         |r| {
@@ -448,10 +447,9 @@ pub fn share_start(
     put_ask(&mut request, base);
     put_ask(&mut request, keep);
     put_ask(&mut request, want);
-    request.count(less.len());
-    for offer in less {
-        put_ask(&mut request, *offer);
-    }
+    request.list(less, |w, offer| {
+        put_ask(w, *offer);
+    });
     put_amt(&mut request, free);
     request.nat(now).nat(until);
     Entry::BudgetShare.query(&mut request, crate::wire::read_count)

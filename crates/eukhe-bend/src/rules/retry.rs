@@ -9,7 +9,7 @@
 //! first, where the laws state the model's answer does not change (or
 //! saturates with it).
 
-use crate::wire::{Reader, WireError, Writer, NAT_MAX};
+use crate::wire::{read_reply, Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Error, Stepper};
 
 /// The kind a stream failure recorded, in the order of `Cause` in
@@ -197,59 +197,59 @@ impl Idle {
             reason = "a whole, non-negative f64 saturates into u64; the wire saturates it once more"
         )]
         let whole = (magnitude.trunc() as u64).min(NAT_MAX);
-        let request = expect_core(
-            Entry::RetryIdle,
-            Writer::new()
-                .bool(timeout_ms.is_nan())
+        let opened = Stepper::open_with(Entry::RetryIdle, |w| {
+            w.bool(timeout_ms.is_nan())
                 .bool(timeout_ms < 0.0)
                 .nat(whole)
                 .bool(magnitude.fract() != 0.0)
-                .nat(deadline_us.min(NAT_MAX))
-                .finish(),
-        );
-        let (stepper, reply) =
-            expect_core(Entry::RetryIdle, Stepper::open(Entry::RetryIdle, &request));
-        expect_core(Entry::RetryIdle, read_answer(&reply)).map(|first| (Idle { stepper }, first))
+                .nat(deadline_us.min(NAT_MAX));
+        });
+        let (stepper, reply) = expect_core(Entry::RetryIdle, opened);
+        expect_core(Entry::RetryIdle, read_reply(&reply, get_answer))
+            .map(|first| (Idle { stepper }, first))
     }
 
     /// The stream showed life at `now_us`.
     pub fn life(&mut self, now_us: u64) {
-        self.quiet(Writer::new().tag(0).nat(now_us.min(NAT_MAX)));
+        self.quiet(|w| {
+            w.tag(0).nat(now_us.min(NAT_MAX));
+        });
     }
 
     /// A hold of the stream's clock starts.
     pub fn hold(&mut self) {
-        self.quiet(Writer::new().tag(1));
+        self.quiet(|w| {
+            w.tag(1);
+        });
     }
 
     /// A hold of the stream's clock ends at `now_us`.
     pub fn free(&mut self, now_us: u64) {
-        self.quiet(Writer::new().tag(2).nat(now_us.min(NAT_MAX)));
+        self.quiet(|w| {
+            w.tag(2).nat(now_us.min(NAT_MAX));
+        });
     }
 
     /// The deadline's timer fired at `now_us`: what it does now; `None`:
     /// nothing (the deadline had already stalled).
     pub fn fire(&mut self, now_us: u64) -> Option<Wake> {
-        let reply = self.step(Writer::new().tag(3).nat(now_us.min(NAT_MAX)));
-        expect_core(Entry::RetryIdle, read_answer(&reply))
+        self.stepper.decide(
+            |w| {
+                w.tag(3).nat(now_us.min(NAT_MAX));
+            },
+            get_answer,
+        )
     }
 
     /// Send an event that answers nothing to do (`idle_only_fires_answer`).
-    fn quiet(&mut self, event: &mut Writer) {
-        let reply = self.step(event);
-        expect_core(Entry::RetryIdle, read_nothing(&reply));
-    }
-
-    fn step(&mut self, event: &mut Writer) -> String {
-        let event = expect_core(Entry::RetryIdle, event.finish());
-        expect_core(Entry::RetryIdle, self.stepper.step(&event))
+    fn quiet(&mut self, write: impl FnOnce(&mut Writer)) {
+        self.stepper.decide(write, get_nothing);
     }
 }
 
 /// A reply: nothing to do, or the timer's decision.
-fn read_answer(reply: &str) -> Result<Option<Wake>, WireError> {
-    let mut r = Reader::reply(reply)?;
-    let wake = if r.maybe()? {
+fn get_answer(r: &mut Reader<'_>) -> Result<Option<Wake>, WireError> {
+    Ok(if r.maybe()? {
         Some(if r.tag_of(2, "a Wake")? == 0 {
             Wake::Stall
         } else {
@@ -257,21 +257,15 @@ fn read_answer(reply: &str) -> Result<Option<Wake>, WireError> {
         })
     } else {
         None
-    };
-    r.end()?;
-    Ok(wake)
+    })
 }
 
 /// The reply to an event that is not a fire: nothing to do.
-fn read_nothing(reply: &str) -> Result<(), WireError> {
-    let mut r = Reader::reply(reply)?;
+fn get_nothing(r: &mut Reader<'_>) -> Result<(), WireError> {
     if r.maybe()? {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "nothing to do",
-        });
+        return Err(WireError::malformed("nothing to do"));
     }
-    r.end()
+    Ok(())
 }
 
 #[cfg(test)]

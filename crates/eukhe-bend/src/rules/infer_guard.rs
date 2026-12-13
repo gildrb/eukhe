@@ -3,7 +3,7 @@
 //! in the Bend heap, the caller sends one id per
 //! chunk (equal chunks, equal ids) and reads whether it cut the stream.
 
-use crate::wire::{Reader, Writer};
+use crate::wire::{read_reply, Reader, WireError};
 use crate::{expect_core, Entry, Error, Stepper};
 
 /// Where the guard cut its stream (`Cuts`).
@@ -29,10 +29,10 @@ impl Guard {
     #[must_use]
     pub fn new(limit: u32) -> Guard {
         let opened = (|| -> Result<Guard, Error> {
-            let mut request = Writer::new();
-            request.u32(limit);
-            let (core, reply) = Stepper::open(Entry::InferGuard, &request.finish()?)?;
-            Reader::reply(&reply)?.end()?;
+            let (core, reply) = Stepper::open_with(Entry::InferGuard, |w| {
+                w.u32(limit);
+            })?;
+            read_reply(&reply, |_| Ok(()))?;
             Ok(Guard { core })
         })();
         expect_core(Entry::InferGuard, opened)
@@ -43,25 +43,25 @@ impl Guard {
     /// periodic window. A cut stream stays cut: every later chunk answers
     /// the same cut.
     pub fn feed(&mut self, chunk: u64) -> Option<Cut> {
-        expect_core(Entry::InferGuard, self.feed_call(chunk))
+        self.core.decide(
+            |w| {
+                w.nat(chunk);
+            },
+            get_cut,
+        )
     }
+}
 
-    fn feed_call(&mut self, chunk: u64) -> Result<Option<Cut>, Error> {
-        let mut request = Writer::new();
-        request.nat(chunk);
-        let reply = self.core.step(&request.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let cut = if reader.tag_of(2, "a guard's answer")? == 0 {
-            None
-        } else {
-            Some(Cut {
-                chunks: reader.nat()?,
-                period: reader.u32()?,
-            })
-        };
-        reader.end()?;
-        Ok(cut)
-    }
+/// The guard's answer: the cut when it made one.
+fn get_cut(reader: &mut Reader<'_>) -> Result<Option<Cut>, WireError> {
+    Ok(if reader.tag_of(2, "a guard's answer")? == 0 {
+        None
+    } else {
+        Some(Cut {
+            chunks: reader.nat()?,
+            period: reader.u32()?,
+        })
+    })
 }
 
 #[cfg(test)]

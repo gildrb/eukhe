@@ -113,10 +113,9 @@ impl Compaction {
         for size in range.sizes {
             request.nat((*size).min(NAT_MAX));
         }
-        request.count(range.cuts.len());
-        for cut in range.cuts {
-            request.nat((*cut).min(NAT_MAX));
-        }
+        request.list(range.cuts, |w, cut| {
+            w.nat((*cut).min(NAT_MAX));
+        });
         Entry::InferThreshold.evaluate(&mut request, |reader| {
             let over = reader.choice(
                 "a compaction threshold",

@@ -203,10 +203,9 @@ pub fn resolve(name: &str, sources: &[Source<'_>]) -> Resolution {
     let resolution = Entry::Theme.evaluate(&mut w, get_resolution);
     expect_core(
         Entry::Theme,
-        resolution.ok_or(WireError::Malformed {
-            at: 0,
-            expected: "a builtin, or a file with its palette",
-        }),
+        resolution.ok_or(WireError::malformed(
+            "a builtin, or a file with its palette",
+        )),
     )
 }
 
@@ -331,10 +330,9 @@ fn get_fault(r: &mut Reader<'_>) -> Result<Fault, WireError> {
 fn get_value(r: &mut Reader<'_>) -> Result<Value, WireError> {
     Ok(match r.tag_of(3, "a value")? {
         0 => Value::Default,
-        1 => Value::Indexed(u8::try_from(r.u32()?).map_err(|_| WireError::Malformed {
-            at: 0,
-            expected: "an xterm-256 index",
-        })?),
+        1 => Value::Indexed(
+            u8::try_from(r.u32()?).map_err(|_| WireError::malformed("an xterm-256 index"))?,
+        ),
         _ => Value::Rgb(get_rgb(r)?),
     })
 }
@@ -345,10 +343,7 @@ fn get_tokens<T: Copy + Default>(
     item: fn(&mut Reader<'_>) -> Result<T, WireError>,
 ) -> Result<[T; TOKENS], WireError> {
     if r.count()? != TOKENS {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "a value per token",
-        });
+        return Err(WireError::malformed("a value per token"));
     }
     let mut out = [T::default(); TOKENS];
     for slot in &mut out {

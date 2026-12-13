@@ -22,10 +22,7 @@ pub fn suggestion<'a>(typed: &str, candidates: &[&'a str]) -> Option<&'a str> {
             candidates
                 .get(reader.count()?)
                 .copied()
-                .ok_or(WireError::Malformed {
-                    at: 0,
-                    expected: "the index of a candidate",
-                })
+                .ok_or(WireError::malformed("the index of a candidate"))
         })
     })
 }

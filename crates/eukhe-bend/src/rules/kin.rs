@@ -79,10 +79,9 @@ pub fn admit(message: &Message<'_>) -> Admission {
     for edge in message.edges {
         request.str(edge.child);
     }
-    request.count(message.edges.len());
-    for edge in message.edges {
-        request.str(edge.parent);
-    }
+    request.list(message.edges, |w, edge| {
+        w.str(edge.parent);
+    });
     Entry::Kin.evaluate(&mut request, |reader| {
         if reader.tag_of(2, "a kin verdict")? != 0 {
             return Ok(Admission::Refuse(reader.str()?.to_owned()));

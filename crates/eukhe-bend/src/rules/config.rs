@@ -51,10 +51,7 @@ fn take<T>(items: &mut [Option<T>], place: u64) -> Result<T, WireError> {
         .ok()
         .and_then(|place| items.get_mut(place))
         .and_then(Option::take)
-        .ok_or(WireError::Malformed {
-            at: 0,
-            expected: "a place the request sent, once",
-        })
+        .ok_or(WireError::malformed("a place the request sent, once"))
 }
 
 /// What a read/modify/write of `edit` over the document `read` writes
@@ -308,12 +305,7 @@ pub fn merge<N: PartialEq, V>(global: Vec<(N, V)>, project: Vec<(N, V)>) -> Vec<
                     [(key, value)] if key == value => {
                         found.push((name, take(&mut values, *value)?));
                     }
-                    _ => {
-                        return Err(WireError::Malformed {
-                            at: 0,
-                            expected: "an entry of one field",
-                        })
-                    }
+                    _ => return Err(WireError::malformed("an entry of one field")),
                 }
             }
         }

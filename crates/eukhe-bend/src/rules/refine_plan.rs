@@ -242,10 +242,9 @@ pub fn back(id: &str, was: &[Was]) -> Back {
         let picks = reader.list(|reader| {
             let at = reader.count()?;
             if at >= was.len() {
-                return Err(WireError::Malformed {
-                    at: 0,
-                    expected: "a rollback row index below the row count",
-                });
+                return Err(WireError::malformed(
+                    "a rollback row index below the row count",
+                ));
             }
             Ok(Pick {
                 at,
@@ -348,10 +347,9 @@ fn put_ed(writer: &mut Writer, ed: &Ed) {
 }
 
 fn put_eds(writer: &mut Writer, eds: &[Ed]) {
-    writer.count(eds.len());
-    for ed in eds {
-        put_ed(writer, ed);
-    }
+    writer.list(eds, |w, ed| {
+        put_ed(w, ed);
+    });
 }
 
 fn verb_tag(verb: Verb) -> u32 {

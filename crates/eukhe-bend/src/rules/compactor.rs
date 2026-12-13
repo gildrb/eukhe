@@ -5,7 +5,7 @@
 //! sends their lengths in UTF-8 bytes; each function encodes them, calls
 //! [`Entry::Compactor`] and decodes the decision.
 
-use crate::wire::{Reader, Writer, NAT_MAX};
+use crate::wire::{saturate, Reader, Writer};
 use crate::{Entry, WireError};
 
 /// A line being written (`Lst`): the calls it may still make, the calls it
@@ -75,12 +75,6 @@ impl Line {
         };
         Entry::Compactor.evaluate(&mut request, next_of)
     }
-}
-
-/// A length on the wire: a text past [`NAT_MAX`] bytes (100 TB) cannot be
-/// in memory, so the bound never changes a decision.
-fn saturate(n: usize) -> u64 {
-    u64::try_from(n).map_or(NAT_MAX, |n| n.min(NAT_MAX))
 }
 
 fn next_of(reader: &mut Reader<'_>) -> Result<Next, WireError> {

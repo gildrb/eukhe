@@ -23,6 +23,12 @@ pub(crate) fn wire_text(text: &str) -> &str {
         .map_or(text, |(end, _)| &text[..end])
 }
 
+/// A number as the wire carries it: past [`NAT_MAX`] it is [`NAT_MAX`]
+/// (past every limit a rule bounds, so the bound never changes a decision).
+pub(crate) fn saturate<T: TryInto<u64>>(n: T) -> u64 {
+    n.try_into().unwrap_or(u64::MAX).min(NAT_MAX)
+}
+
 /// `text` cut into runs of at most [`STR_MAX`] chars, in order.
 pub(crate) fn chunks(text: &str) -> Vec<&str> {
     let mut chunks = Vec::new();
@@ -72,6 +78,14 @@ impl fmt::Display for WireError {
 }
 
 impl std::error::Error for WireError {}
+
+impl WireError {
+    /// A reply that does not hold the value its decoder reads, as a whole:
+    /// no byte offset in it names the fault.
+    pub(crate) fn malformed(expected: &'static str) -> WireError {
+        WireError::Malformed { at: 0, expected }
+    }
+}
 
 /// Encodes one request: each method appends one value.
 #[derive(Debug, Default)]
@@ -144,6 +158,16 @@ impl Writer {
     /// A constructor's tag: its index in its type, from 0.
     pub fn tag(&mut self, t: u32) -> &mut Writer {
         self.u32(t)
+    }
+
+    /// A list: its length, then each item. The count and the items come
+    /// from the same slice, so a list's count is always its length.
+    pub fn list<T>(&mut self, items: &[T], mut write: impl FnMut(&mut Writer, &T)) -> &mut Writer {
+        self.count(items.len());
+        for item in items {
+            write(self, item);
+        }
+        self
     }
 
     /// A list's length; the items follow.
@@ -389,6 +413,27 @@ impl<'a> Reader<'a> {
             Err(WireError::Trailing { at: self.at })
         }
     }
+}
+
+/// A reply that is text, not a wire value: only the error form is refused.
+///
+/// # Errors
+///
+/// [`WireError::Rejected`] when the reply is the error form.
+pub(crate) fn reject_error(reply: &str) -> Result<(), WireError> {
+    Reader::reply(reply).map(drop)
+}
+
+/// One reply decoded whole: `read` must consume every byte of it, so a
+/// decoder that stops early is a [`WireError::Trailing`], not a value.
+pub(crate) fn read_reply<T>(
+    reply: &str,
+    read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
+) -> Result<T, WireError> {
+    let mut reader = Reader::reply(reply)?;
+    let value = read(&mut reader)?;
+    reader.end()?;
+    Ok(value)
 }
 
 // Unlike a Reader method item, each decoder accepts any reply lifetime.

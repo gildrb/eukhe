@@ -362,24 +362,21 @@ fn put_dir(w: &mut Writer, dir: Dir) {
 }
 
 fn put_path(w: &mut Writer, path: &[Dir]) {
-    w.count(path.len());
-    for dir in path {
+    w.list(path, |w, dir| {
         put_dir(w, *dir);
-    }
+    });
 }
 
 fn put_scope(w: &mut Writer, scope: &[bool]) {
-    w.count(scope.len());
-    for unit in scope {
+    w.list(scope, |w, unit| {
         w.bool(*unit);
-    }
+    });
 }
 
 fn put_patch(w: &mut Writer, patch: &[Option<u64>]) {
-    w.count(patch.len());
-    for unit in patch {
+    w.list(patch, |w, unit| {
         w.optional(*unit, |w, v| w.nat(v.min(NAT_MAX)));
-    }
+    });
 }
 
 fn put_info(w: &mut Writer, info: &Info) {
@@ -522,8 +519,7 @@ fn get_dir(r: &mut Reader<'_>) -> Result<Dir, WireError> {
 }
 
 fn get_path(r: &mut Reader<'_>) -> Result<Vec<Dir>, WireError> {
-    let n = r.count()?;
-    (0..n).map(|_| get_dir(r)).collect()
+    r.list(get_dir)
 }
 
 fn get_help(r: &mut Reader<'_>) -> Result<Help, WireError> {
@@ -538,14 +534,12 @@ fn get_help(r: &mut Reader<'_>) -> Result<Help, WireError> {
 
 fn get_crown(r: &mut Reader<'_>) -> Result<Crown, WireError> {
     let tree = get_node(r)?;
-    let n = r.count()?;
-    let helps = (0..n).map(|_| get_help(r)).collect::<Result<_, _>>()?;
+    let helps = r.list(get_help)?;
     Ok(Crown { tree, helps })
 }
 
 fn get_scope(r: &mut Reader<'_>) -> Result<Scope, WireError> {
-    let n = r.count()?;
-    (0..n).map(|_| r.bool()).collect()
+    r.list(Reader::bool)
 }
 
 fn get_patch(r: &mut Reader<'_>) -> Result<Patch, WireError> {

@@ -338,15 +338,15 @@ struct Walker {
 enum Patterns {
     /// Every operand is a path.
     Paths,
-    /// The first operand is the pattern, unless one of these short
-    /// letters or long names gives it (or `files` asks for the list of
-    /// files).
-    First {
-        short: &'static str,
-        long: &'static [&'static str],
-        files: Option<&'static str>,
-    },
+    /// The first operand is the pattern, unless [`PATTERN_SHORT`] or
+    /// [`PATTERN_LONG`] gives it (or `files` asks for the list of files).
+    First { files: Option<&'static str> },
 }
+
+/// The options that give a grep-family command its pattern instead of
+/// taking one as an operand: `-e PATTERN`, `-f FILE`.
+const PATTERN_SHORT: &str = "ef";
+const PATTERN_LONG: &[&str] = &["regexp", "file"];
 
 /// The operands of a [`Walker`] command.
 struct Operands {
@@ -430,8 +430,6 @@ const RG: Walker = Walker {
         "type-not",
     ],
     patterns: Patterns::First {
-        short: "ef",
-        long: &["regexp", "file"],
         files: Some("--files"),
     },
 };
@@ -455,11 +453,7 @@ const GREP: Walker = Walker {
         "max-count",
         "regexp",
     ],
-    patterns: Patterns::First {
-        short: "ef",
-        long: &["regexp", "file"],
-        files: None,
-    },
+    patterns: Patterns::First { files: None },
 };
 
 const GIT_GREP: Walker = Walker {
@@ -474,11 +468,7 @@ const GIT_GREP: Walker = Walker {
         "regexp",
         "threads",
     ],
-    patterns: Patterns::First {
-        short: "ef",
-        long: &["regexp", "file"],
-        files: None,
-    },
+    patterns: Patterns::First { files: None },
 };
 
 const GIT_LS_FILES: Walker = Walker {
@@ -499,7 +489,7 @@ const GIT_LS_FILES: Walker = Walker {
 fn walk_operands(walker: &Walker, args: &[String]) -> Operands {
     let (pattern_short, pattern_long, files) = match &walker.patterns {
         Patterns::Paths => ("", &[][..], None),
-        Patterns::First { short, long, files } => (*short, *long, *files),
+        Patterns::First { files } => (PATTERN_SHORT, PATTERN_LONG, *files),
     };
     let mut operands = Operands {
         before: 0,

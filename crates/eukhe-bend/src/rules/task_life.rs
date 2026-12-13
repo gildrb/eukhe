@@ -349,14 +349,12 @@ pub fn join(policy: Policy, members: &[Member]) -> Result<Join, Error> {
     let mut request = Writer::new();
     request.tag(2);
     put_policy(&mut request, policy);
-    request.count(members.len());
-    for member in members {
-        request.bool(member.live);
-    }
-    request.count(members.len());
-    for member in members {
-        request.bool(member.failed);
-    }
+    request.list(members, |w, member| {
+        w.bool(member.live);
+    });
+    request.list(members, |w, member| {
+        w.bool(member.failed);
+    });
     Entry::TaskLife.query(&mut request, |reply| {
         Ok(Join {
             ready: reply.bool()?,
@@ -394,11 +392,10 @@ pub fn cascade(state: State, mark: Mark, rows: &[Row]) -> Result<Vec<Mark>, Erro
     request.tag(4);
     put_state(&mut request, state);
     put_mark(&mut request, mark);
-    request.count(rows.len());
-    for row in rows {
-        request.bool(row.live).bool(row.background);
-        put_mark(&mut request, row.mark);
-    }
+    request.list(rows, |w, row| {
+        w.bool(row.live).bool(row.background);
+        put_mark(w, row.mark);
+    });
     Entry::TaskLife.query(&mut request, |reply| reply.list(get_mark))
 }
 

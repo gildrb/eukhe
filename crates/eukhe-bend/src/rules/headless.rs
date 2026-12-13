@@ -234,10 +234,7 @@ pub struct Exit {
 }
 
 fn exit_code(reader: &mut Reader<'_>) -> Result<u8, WireError> {
-    u8::try_from(reader.nat()?).map_err(|_| WireError::Malformed {
-        at: 0,
-        expected: "an exit code",
-    })
+    u8::try_from(reader.nat()?).map_err(|_| WireError::malformed("an exit code"))
 }
 
 /// The exit code of a finished headless run, and its cause.

@@ -246,10 +246,7 @@ pub fn classify(text: &ConditionText<'_>) -> Result<LoopCondition, Error> {
         .bool(text.quoted)
         .bool(text.found);
     let condition = Entry::Loop.query(&mut w, read_condition)?;
-    Ok(condition.ok_or(WireError::Malformed {
-        at: 0,
-        expected: "a loop condition",
-    })?)
+    Ok(condition.ok_or(WireError::malformed("a loop condition"))?)
 }
 
 fn put_condition(w: &mut Writer, condition: Option<&LoopCondition>) {

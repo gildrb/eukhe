@@ -19,8 +19,8 @@
 //! stored bytes), below [`NAT_MAX`] (100 TB). This is a trusted boundary:
 //! the laws reason about unbounded numbers and cannot see the runtime's.
 
-use crate::wire::{Reader, WireError, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error, Stepper};
+use crate::wire::{read_reply, saturate, Reader, WireError, Writer, NAT_MAX};
+use crate::{expect_core, Entry, Error, Stepper};
 
 /// Why a stream refuses a text or a skip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -63,7 +63,7 @@ fn slice_call(text: &str, cap: Cap) -> Result<Slice, Error> {
     request.nat(0);
     write_cap(&mut request, cap);
     write_body(&mut request, text, cap.bytes);
-    let reply = nats(&call(Entry::Bound, &request.finish()?)?)?;
+    let reply = Entry::Bound.query(&mut request, get_nats)?;
     let [from, to, dropped_bytes, dropped_lines] = sizes(&reply, "a window of a text")?;
     let (from, to) = span(text, from, to)?;
     Ok(Slice {
@@ -99,11 +99,11 @@ fn notice_call(tail: bool, dropped: u64, still: bool) -> Result<Option<At>, Erro
         .nat(bit(tail))
         .nat(dropped.min(NAT_MAX))
         .nat(bit(still));
-    match nats(&call(Entry::Bound, &request.finish()?)?)?[..] {
+    match Entry::Bound.query(&mut request, get_nats)?[..] {
         [] => Ok(None),
         [0] => Ok(Some(At::End)),
         [1] => Ok(Some(At::Start)),
-        _ => Err(malformed("a notice").into()),
+        _ => Err(WireError::malformed("a notice").into()),
     }
 }
 
@@ -150,11 +150,12 @@ impl Stream {
     }
 
     fn open_call(cap: Cap) -> Result<Stream, Error> {
-        let mut request = Writer::new();
-        request.count(3);
-        write_cap(&mut request, cap);
-        let (core, reply) = Stepper::open(Entry::Bound, &request.finish()?)?;
-        let skips = flag(&nats(&reply)?, "whether it takes skips")?;
+        let opened = Stepper::open_with(Entry::Bound, |w| {
+            w.count(3);
+            write_cap(w, cap);
+        });
+        let (core, reply) = opened?;
+        let skips = flag(&read_reply(&reply, get_nats)?, "whether it takes skips")?;
         Ok(Stream {
             core,
             cap,
@@ -198,19 +199,19 @@ impl Stream {
     }
 
     fn out_call(&mut self, bytes: u64, newlines: u64, open: bool) -> Result<Act, Error> {
-        let mut request = Writer::new();
-        request
-            .count(4)
-            .nat(0)
-            .nat(bytes)
-            .nat(newlines)
-            .nat(bit(open));
-        match nats(&self.core.step(&request.finish()?)?)?[..] {
-            [0] => Ok(Act::Drop),
-            [1] => Ok(Act::Store),
-            [2] => Ok(Act::Trim),
-            _ => Err(malformed("what to do with a text").into()),
-        }
+        self.core.try_decide(
+            |w| {
+                w.count(4).nat(0).nat(bytes).nat(newlines).nat(bit(open));
+            },
+            |reader| {
+                Ok(match get_nats(reader)?[..] {
+                    [0] => Act::Drop,
+                    [1] => Act::Store,
+                    [2] => Act::Trim,
+                    _ => return Err(WireError::malformed("what to do with a text")),
+                })
+            },
+        )
     }
 
     /// A shell left out `bytes` bytes of `newlines` newlines, after which
@@ -235,15 +236,16 @@ impl Stream {
     }
 
     fn skip_call(&mut self, bytes: u64, newlines: u64, open: bool) -> Result<bool, Error> {
-        let mut request = Writer::new();
-        request
-            .count(4)
-            .nat(1)
-            .nat(bytes.min(NAT_MAX))
-            .nat(newlines.min(NAT_MAX))
-            .nat(bit(open));
-        let reply = nats(&self.core.step(&request.finish()?)?)?;
-        Ok(flag(&reply, "whether to clear")?)
+        self.core.try_decide(
+            |w| {
+                w.count(4)
+                    .nat(1)
+                    .nat(bytes.min(NAT_MAX))
+                    .nat(newlines.min(NAT_MAX))
+                    .nat(bit(open));
+            },
+            |reader| flag(&get_nats(reader)?, "whether to clear"),
+        )
     }
 
     /// The window of the whole output, read from the text it stores
@@ -254,15 +256,18 @@ impl Stream {
     }
 
     fn look_call(&mut self, stored: &str) -> Result<Look, Error> {
-        let mut request = Writer::new();
-        request.count(5 + lines_of(stored));
-        request.nat(2);
-        write_body(&mut request, stored, self.cap.bytes);
-        let reply = nats(&self.core.step(&request.finish()?)?)?;
+        let reply = self.core.try_decide(
+            |w| {
+                w.count(5 + lines_of(stored));
+                w.nat(2);
+                write_body(w, stored, self.cap.bytes);
+            },
+            get_nats,
+        )?;
         let [from, to, dropped_bytes, dropped_lines, cut] = sizes(&reply, "a look")?;
         let (from, to) = span(stored, from, to)?;
         if !stored.is_char_boundary(cut) {
-            return Err(malformed("a cut of the stored text").into());
+            return Err(WireError::malformed("a cut of the stored text").into());
         }
         Ok(Look {
             from,
@@ -272,12 +277,6 @@ impl Stream {
             cut,
         })
     }
-}
-
-/// A count on the wire: a text past [`NAT_MAX`] bytes (100 TB) cannot be
-/// in memory, so the bound never changes a decision.
-fn saturate(n: usize) -> u64 {
-    u64::try_from(n).map_or(NAT_MAX, |n| n.min(NAT_MAX))
 }
 
 fn bit(b: bool) -> u64 {
@@ -340,28 +339,17 @@ fn character_start(bytes: &[u8], index: usize) -> usize {
     start
 }
 
-/// A reply that is not the list the request answers; the decoder read
-/// the list whole, so no offset in it is wrong.
-fn malformed(expected: &'static str) -> WireError {
-    WireError::Malformed { at: 0, expected }
-}
-
-/// The list of Nats a reply is, whole.
-fn nats(reply: &str) -> Result<Vec<u64>, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    let xs = (0..reader.count()?)
-        .map(|_| reader.nat())
-        .collect::<Result<Vec<u64>, WireError>>()?;
-    reader.end()?;
-    Ok(xs)
+/// The list of Nats a reply is.
+fn get_nats(reader: &mut Reader<'_>) -> Result<Vec<u64>, WireError> {
+    reader.list(Reader::nat)
 }
 
 /// A reply of exactly N byte counts.
 fn sizes<const N: usize>(xs: &[u64], expected: &'static str) -> Result<[usize; N], WireError> {
-    let xs: &[u64; N] = xs.try_into().map_err(|_| malformed(expected))?;
+    let xs: &[u64; N] = xs.try_into().map_err(|_| WireError::malformed(expected))?;
     let mut out = [0; N];
     for (to, &x) in out.iter_mut().zip(xs) {
-        *to = usize::try_from(x).map_err(|_| malformed(expected))?;
+        *to = usize::try_from(x).map_err(|_| WireError::malformed(expected))?;
     }
     Ok(out)
 }
@@ -371,7 +359,7 @@ fn flag(xs: &[u64], expected: &'static str) -> Result<bool, WireError> {
     match xs {
         [0] => Ok(false),
         [1] => Ok(true),
-        _ => Err(malformed(expected)),
+        _ => Err(WireError::malformed(expected)),
     }
 }
 
@@ -380,7 +368,7 @@ fn span(text: &str, from: usize, to: usize) -> Result<(usize, usize), WireError>
     if from <= to && text.get(from..to).is_some() {
         Ok((from, to))
     } else {
-        Err(malformed("a window of the text"))
+        Err(WireError::malformed("a window of the text"))
     }
 }
 

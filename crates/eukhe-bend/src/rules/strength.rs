@@ -136,10 +136,9 @@ impl Gauge {
 }
 
 pub(super) fn write_gauges(request: &mut Writer, gauges: &[Gauge]) {
-    request.count(gauges.len());
-    for gauge in gauges {
-        gauge.write(request);
-    }
+    request.list(gauges, |w, gauge| {
+        gauge.write(w);
+    });
 }
 
 /// The strength of a check on a state (`St.Strength`).

@@ -6,7 +6,7 @@
 //! each only when the request wants it. More than three marked blocks is a
 //! caller bug the request fails with ([`excess`]).
 
-use crate::wire::{WireError, Writer, NAT_MAX};
+use crate::wire::{saturate, WireError, Writer};
 use crate::Entry;
 
 /// The error text of a request that marks `marked` user text blocks, when
@@ -14,7 +14,7 @@ use crate::Entry;
 #[must_use]
 pub fn excess(marked: usize) -> Option<String> {
     let mut request = Writer::new();
-    request.tag(0).nat(saturated(marked));
+    request.tag(0).nat(saturate(marked));
     Entry::CacheMarks.evaluate(&mut request, crate::wire::read_optional_string)
 }
 
@@ -23,16 +23,13 @@ pub fn excess(marked: usize) -> Option<String> {
 #[must_use]
 pub fn grant<const N: usize>(placed: usize, wants: [bool; N]) -> [bool; N] {
     let mut request = Writer::new();
-    request.tag(1).nat(saturated(placed)).count(N);
+    request.tag(1).nat(saturate(placed)).count(N);
     for want in wants {
         request.bool(want);
     }
     Entry::CacheMarks.evaluate(&mut request, |reader| {
         if reader.count()? != N {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "one answer per wanted mark",
-            });
+            return Err(WireError::malformed("one answer per wanted mark"));
         }
         let mut granted = [false; N];
         for slot in &mut granted {
@@ -40,12 +37,6 @@ pub fn grant<const N: usize>(placed: usize, wants: [bool; N]) -> [bool; N] {
         }
         Ok(granted)
     })
-}
-
-/// A count as the wire carries it: a count past [`NAT_MAX`] is as far past
-/// every limit of the budget as `NAT_MAX` itself.
-fn saturated(count: usize) -> u64 {
-    u64::try_from(count).map_or(NAT_MAX, |count| count.min(NAT_MAX))
 }
 
 #[cfg(test)]

@@ -84,10 +84,7 @@ fn put_ids(writer: &mut Writer, ids: &[u64]) {
 /// The flat edits of a `Rebased` reply. Checked to be one per edit sent,
 /// sorted and within the head: the caller splices with them.
 fn landed(reader: &mut Reader<'_>, head: usize, edits: usize) -> Result<Vec<LineEdit>, WireError> {
-    let malformed = WireError::Malformed {
-        at: 0,
-        expected: "one edit per edit sent, sorted and within the head",
-    };
+    let malformed = WireError::malformed("one edit per edit sent, sorted and within the head");
     let mut left = reader.count()?;
     let mut out = Vec::with_capacity(edits);
     let mut floor = 0;

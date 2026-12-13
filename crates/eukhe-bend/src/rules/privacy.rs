@@ -17,7 +17,7 @@
 //!   asks the tokens of one text's values, one step the values of one
 //!   text's tokens.
 
-use crate::wire::{Reader, Writer};
+use crate::wire::{read_reply, Reader, WireError, Writer};
 use crate::{expect_core, Entry, Error, Stepper};
 
 /// The class of a scrubbed value (`Tk.Class`, in its wire order).
@@ -148,7 +148,7 @@ impl Tokens {
     #[must_use]
     pub fn open() -> Self {
         let (stepper, reply) = expect_core(Entry::Privacy, Stepper::open(Entry::Privacy, ""));
-        let mapped = expect_core(Entry::Privacy, read_classes(&reply));
+        let mapped = expect_core(Entry::Privacy, read_reply(&reply, get_classes));
         Tokens { stepper, mapped }
     }
 
@@ -167,39 +167,36 @@ impl Tokens {
     /// A value is longer than the wire carries ([`crate::wire::STR_MAX`]
     /// chars): nothing was asked and the map is unchanged.
     pub fn scrub(&mut self, values: &[(Class, &str)]) -> Result<Vec<Token>, Error> {
-        let mut event = Writer::new();
-        event.tag(0).count(values.len());
-        for (class, _) in values {
-            event.tag(class.tag());
-        }
-        event.count(values.len());
-        for (_, value) in values {
-            event.str(value);
-        }
-        let event = event.finish()?;
-        let reply = expect_core(Entry::Privacy, self.stepper.step(&event));
-        Ok(expect_core(
-            Entry::Privacy,
-            read_tokens(&reply, values.len()),
-        ))
+        self.stepper.try_decide(
+            |w| {
+                w.tag(0).count(values.len());
+                for (class, _) in values {
+                    w.tag(class.tag());
+                }
+                w.list(values, |w, (_, value)| {
+                    w.str(value);
+                });
+            },
+            |reader| get_tokens(reader, values.len()),
+        )
     }
 
     /// The value of each token of one text, in order (`None`: no value the
     /// map holds, or a class that goes one way).
     #[must_use]
     pub fn restore(&mut self, tokens: &[(Class, u32)]) -> Vec<Option<String>> {
-        let mut event = Writer::new();
-        event.tag(1).count(tokens.len());
-        for (class, _) in tokens {
-            event.tag(class.tag());
-        }
-        event.count(tokens.len());
-        for (_, index) in tokens {
-            event.nat(u64::from(*index));
-        }
-        let event = expect_core(Entry::Privacy, event.finish());
-        let reply = expect_core(Entry::Privacy, self.stepper.step(&event));
-        expect_core(Entry::Privacy, read_values(&reply, tokens.len()))
+        self.stepper.decide(
+            |w| {
+                w.tag(1).count(tokens.len());
+                for (class, _) in tokens {
+                    w.tag(class.tag());
+                }
+                w.list(tokens, |w, (_, index)| {
+                    w.nat(u64::from(*index));
+                });
+            },
+            |reader| get_values(reader, tokens.len()),
+        )
     }
 }
 
@@ -209,40 +206,28 @@ fn class_of(tag: u64) -> Option<Class> {
         .find(|class| u64::from(class.tag()) == tag)
 }
 
-fn read_classes(reply: &str) -> Result<Vec<Class>, Error> {
-    let mut reader = Reader::reply(reply)?;
-    let classes = reader.list(|reader| {
+fn get_classes(reader: &mut Reader<'_>) -> Result<Vec<Class>, WireError> {
+    reader.list(|reader| {
         let tag = reader.nat()?;
-        class_of(tag).ok_or(crate::wire::WireError::Malformed {
-            at: 0,
-            expected: "a class tag",
-        })
-    })?;
-    reader.end()?;
-    Ok(classes)
+        class_of(tag).ok_or(WireError::malformed("a class tag"))
+    })
 }
 
-fn read_tokens(reply: &str, expected: usize) -> Result<Vec<Token>, Error> {
-    let mut reader = Reader::reply(reply)?;
-    let tokens = reader.one_per(expected, "one token per value", |reader| {
+fn get_tokens(reader: &mut Reader<'_>, expected: usize) -> Result<Vec<Token>, WireError> {
+    reader.one_per(expected, "one token per value", |reader| {
         Ok(match reader.nat()? {
             0 => Token::OneWay,
             index => Token::Mapped(index),
         })
-    })?;
-    reader.end()?;
-    Ok(tokens)
+    })
 }
 
-fn read_values(reply: &str, expected: usize) -> Result<Vec<Option<String>>, Error> {
-    let mut reader = Reader::reply(reply)?;
-    let values = reader.one_per(
+fn get_values(reader: &mut Reader<'_>, expected: usize) -> Result<Vec<Option<String>>, WireError> {
+    reader.one_per(
         expected,
         "one value per token",
         crate::wire::read_optional_string,
-    )?;
-    reader.end()?;
-    Ok(values)
+    )
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@
 //! after a restart only when its policy is safe (`effect_once`); the
 //! answers are the spec's (`tool_call_gate_is_spec`).
 
-use crate::wire::{Reader, WireError, Writer};
+use crate::wire::{read_reply, Reader, WireError, Writer};
 use crate::{expect_core, Entry, Stepper};
 
 /// Which attempt of a call opens.
@@ -60,38 +60,35 @@ impl CallJournal {
     /// The call of `attempt`, and what its open journals.
     #[must_use]
     pub fn open(attempt: Attempt) -> (Self, Begin) {
-        let request = expect_core(
-            Entry::ToolCall,
-            Writer::new().bool(attempt == Attempt::First).finish(),
-        );
-        let (stepper, reply) =
-            expect_core(Entry::ToolCall, Stepper::open(Entry::ToolCall, &request));
-        let begin = expect_core(Entry::ToolCall, read_begin(&reply));
+        let opened = Stepper::open_with(Entry::ToolCall, |w| {
+            w.bool(attempt == Attempt::First);
+        });
+        let (stepper, reply) = expect_core(Entry::ToolCall, opened);
+        let begin = expect_core(Entry::ToolCall, read_reply(&reply, get_begin));
         (CallJournal { stepper }, begin)
     }
 
     /// The tool reports: whether the report is stored (false once the
     /// call ended).
     pub fn report(&mut self) -> bool {
-        let request = expect_core(Entry::ToolCall, Writer::new().tag(0).finish());
-        let reply = expect_core(Entry::ToolCall, self.stepper.step(&request));
-        expect_core(Entry::ToolCall, read_report(&reply))
+        self.stepper.decide(
+            |w| {
+                w.tag(0);
+            },
+            get_report,
+        )
     }
 
     /// The tool's execute returned `executed`, its signal `aborted` or
     /// not: how the call settles, or `None` when it had already ended
     /// (nothing to do).
     pub fn end<T, E>(&mut self, executed: Result<T, E>, aborted: bool) -> Option<Ending<T, E>> {
-        let request = expect_core(
-            Entry::ToolCall,
-            Writer::new()
-                .tag(1)
-                .bool(executed.is_err())
-                .bool(aborted)
-                .finish(),
-        );
-        let reply = expect_core(Entry::ToolCall, self.stepper.step(&request));
-        let how = expect_core(Entry::ToolCall, read_end(&reply))?;
+        let how = self.stepper.decide(
+            |w| {
+                w.tag(1).bool(executed.is_err()).bool(aborted);
+            },
+            get_end,
+        )?;
         Some(expect_core(Entry::ToolCall, ending(how, executed)))
     }
 }
@@ -104,38 +101,24 @@ enum How {
     Cancelled,
 }
 
-fn read_begin(reply: &str) -> Result<Begin, WireError> {
-    let mut r = Reader::reply(reply)?;
-    let begin = r.choice("an open's record", &[Begin::Start, Begin::Clear])?;
-    r.end()?;
-    Ok(begin)
+fn get_begin(r: &mut Reader<'_>) -> Result<Begin, WireError> {
+    r.choice("an open's record", &[Begin::Start, Begin::Clear])
 }
 
-fn read_report(reply: &str) -> Result<bool, WireError> {
-    let mut r = Reader::reply(reply)?;
-    let kept = r.tag_of(2, "a report's answer: keep or refuse")? == 0;
-    r.end()?;
-    Ok(kept)
+fn get_report(r: &mut Reader<'_>) -> Result<bool, WireError> {
+    Ok(r.tag_of(2, "a report's answer: keep or refuse")? == 0)
 }
 
-fn read_end(reply: &str) -> Result<Option<How>, WireError> {
-    let mut r = Reader::reply(reply)?;
-    let how = match r.tag_of(4, "an end's answer")? {
+fn get_end(r: &mut Reader<'_>) -> Result<Option<How>, WireError> {
+    Ok(match r.tag_of(4, "an end's answer")? {
         2 => Some(r.choice(
             "a settle's ending",
             &[How::Finished, How::Failed, How::Cancelled],
         )?),
         3 => None,
         // Tags 0 and 1 answer a report.
-        _ => {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "an end's answer: settle or late",
-            })
-        }
-    };
-    r.end()?;
-    Ok(how)
+        _ => return Err(WireError::malformed("an end's answer: settle or late")),
+    })
 }
 
 /// The settle `how` with what the execute returned: a finish carries its
@@ -146,11 +129,9 @@ fn ending<T, E>(how: How, executed: Result<T, E>) -> Result<Ending<T, E>, WireEr
         (How::Failed, Err(error)) => Ok(Ending::Failed(error)),
         (How::Cancelled, Err(error)) => Ok(Ending::Cancelled(error)),
         (How::Finished, Err(_)) | (How::Failed | How::Cancelled, Ok(_)) => {
-            Err(WireError::Malformed {
-                at: 0,
-                expected:
-                    "a settle as the execute ended: finished on a result, else failed or cancelled",
-            })
+            Err(WireError::malformed(
+                "a settle as the execute ended: finished on a result, else failed or cancelled",
+            ))
         }
     }
 }
@@ -256,11 +237,10 @@ pub fn enter<C, T>(call: Option<C>, tool: Option<(T, Replay)>) -> Enter<C, T> {
                 | Go::Abandoned,
                 _,
                 _,
-            ) => Err(WireError::Malformed {
-                at: 0,
-                expected: "an enter's answer: run a found call of an offered tool, \
+            ) => Err(WireError::malformed(
+                "an enter's answer: run a found call of an offered tool, \
                            unavailable without the tool, missing without the call",
-            }),
+            )),
         },
     )
 }
@@ -291,11 +271,10 @@ pub fn recover<C, T>(call: Option<C>, stored: Replay, tool: Option<(T, Replay)>)
                 | Go::Abandoned,
                 _,
                 _,
-            ) => Err(WireError::Malformed {
-                at: 0,
-                expected: "a recovery's answer: rerun a found call of an offered tool, \
+            ) => Err(WireError::malformed(
+                "a recovery's answer: rerun a found call of an offered tool, \
                            interrupted for a found call, missing without the call",
-            }),
+            )),
         },
     )
 }
@@ -326,10 +305,9 @@ pub fn stop<C>(call: Option<C>, cause: AbortCause, intent: Intent) -> Stop<C> {
                 | Go::Aborted
                 | Go::Abandoned,
                 _,
-            ) => Err(WireError::Malformed {
-                at: 0,
-                expected: "an abort's answer: a settle for a found call, missing without it",
-            }),
+            ) => Err(WireError::malformed(
+                "an abort's answer: a settle for a found call, missing without it",
+            )),
         },
     )
 }

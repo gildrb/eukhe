@@ -27,7 +27,7 @@
 //! [`key`] is the idempotency key every send of one effect carries: two
 //! effects never share one (`once_key_distinct`).
 
-use crate::wire::{Reader, WireError, Writer};
+use crate::wire::{read_reply, reject_error, Reader, WireError, Writer};
 use crate::{call, expect_core, Entry, Stepper};
 
 /// How the run of an effect comes back after a restart.
@@ -145,7 +145,7 @@ impl Effect {
     #[must_use]
     pub fn open() -> Effect {
         let (stepper, reply) = expect_core(Entry::Once, Stepper::open(Entry::Once, ""));
-        let life = expect_core(Entry::Once, read_life(&reply));
+        let life = expect_core(Entry::Once, read_reply(&reply, get_life));
         Effect { stepper, life }
     }
 
@@ -168,9 +168,12 @@ impl Effect {
             Record::Unknown => 3,
             Record::Unstarted => 4,
         };
-        let request = expect_core(Entry::Once, Writer::new().tag(0).tag(tag).finish());
-        let reply = expect_core(Entry::Once, self.stepper.step(&request));
-        self.life = expect_core(Entry::Once, read_life(&reply));
+        self.life = self.stepper.decide(
+            |w| {
+                w.tag(0).tag(tag);
+            },
+            get_life,
+        );
         self.life
     }
 
@@ -185,27 +188,34 @@ impl Effect {
     /// record the verdict names (through [`Effect::record`], and durably)
     /// before it acts on it.
     pub fn restart(&mut self, mode: Mode, policy: Policy, seen: Seen) -> Verdict {
-        let mut request = Writer::new();
-        request.tag(1).tag(match mode {
-            Mode::Resume => 0,
-            Mode::Stop => 1,
-        });
-        match policy {
-            Policy::Never => request.tag(0),
-            Policy::Safe => request.tag(1),
-            Policy::Keyed { dedup, cap } => request.tag(2).nat(u64::from(cap)).tag(match dedup {
-                Dedup::Undeclared => 0,
-                Dedup::Lasting => 1,
-            }),
-        };
-        request.tag(match seen {
-            Seen::Dark => 0,
-            Seen::Landed => 1,
-            Seen::Clean => 2,
-        });
-        let request = expect_core(Entry::Once, request.finish());
-        let reply = expect_core(Entry::Once, self.stepper.step(&request));
-        expect_core(Entry::Once, read_verdict(&reply))
+        self.stepper.decide(
+            |w| {
+                w.tag(1).tag(match mode {
+                    Mode::Resume => 0,
+                    Mode::Stop => 1,
+                });
+                match policy {
+                    Policy::Never => {
+                        w.tag(0);
+                    }
+                    Policy::Safe => {
+                        w.tag(1);
+                    }
+                    Policy::Keyed { dedup, cap } => {
+                        w.tag(2).nat(u64::from(cap)).tag(match dedup {
+                            Dedup::Undeclared => 0,
+                            Dedup::Lasting => 1,
+                        });
+                    }
+                }
+                w.tag(match seen {
+                    Seen::Dark => 0,
+                    Seen::Landed => 1,
+                    Seen::Clean => 2,
+                });
+            },
+            get_verdict,
+        )
     }
 }
 
@@ -235,13 +245,12 @@ fn key_call(scope: &str, id: &str) -> Result<String, crate::Error> {
     let request = Writer::new().str(scope).str(id).finish()?;
     let reply = call(Entry::Once, &request)?;
     // The reply is the key as text (not a wire value), or the error form.
-    Reader::reply(&reply)?;
+    reject_error(&reply)?;
     Ok(reply)
 }
 
-fn read_life(reply: &str) -> Result<Life, WireError> {
-    let mut r = Reader::reply(reply)?;
-    let life = match r.tag_of(6, "a life")? {
+fn get_life(r: &mut Reader<'_>) -> Result<Life, WireError> {
+    Ok(match r.tag_of(6, "a life")? {
         0 => Life::Absent,
         1 => Life::Pending,
         2 => Life::Running { again: r.nat()? },
@@ -249,14 +258,11 @@ fn read_life(reply: &str) -> Result<Life, WireError> {
         4 => Life::Lost,
         // `tag_of` answers a tag below 6: this is 5.
         _ => Life::Void,
-    };
-    r.end()?;
-    Ok(life)
+    })
 }
 
-fn read_verdict(reply: &str) -> Result<Verdict, WireError> {
-    let mut r = Reader::reply(reply)?;
-    let verdict = r.choice(
+fn get_verdict(r: &mut Reader<'_>) -> Result<Verdict, WireError> {
+    r.choice(
         "a verdict",
         &[
             Verdict::Skip,
@@ -266,9 +272,7 @@ fn read_verdict(reply: &str) -> Result<Verdict, WireError> {
             Verdict::Abandon,
             Verdict::Settled,
         ],
-    )?;
-    r.end()?;
-    Ok(verdict)
+    )
 }
 
 #[cfg(test)]

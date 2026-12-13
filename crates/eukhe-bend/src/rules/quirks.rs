@@ -5,7 +5,7 @@
 //! caller gives. [`Book::open`] compiles one in the core's stepper, which
 //! keeps it, so a lookup ships only the query.
 
-use crate::wire::{Reader, Writer};
+use crate::wire::{read_reply, Reader, WireError};
 use crate::{Entry, Error, Stepper};
 
 /// The layer of a rule (`If.Lay`, its wire tag). A higher layer wins.
@@ -73,30 +73,20 @@ impl Book {
     /// [`Error`] only from an inconsistent build (see [`crate::expect_core`]),
     /// or a number past the wire's largest Nat.
     pub fn open(known: &[u64], rules: &[Rule]) -> Result<(Option<Book>, Vec<Verdict>), Error> {
-        let mut request = Writer::new();
-        request.count(known.len());
-        for directive in known {
-            request.nat(*directive);
-        }
-        request.count(rules.len() * 4);
-        for rule in rules {
-            request
-                .nat(rule.layer.tag())
-                .nat(rule.target)
-                .nat(rule.directive)
-                .nat(rule.value);
-        }
-        let (stepper, reply) = Stepper::open(Entry::Quirks, &request.finish()?)?;
-        let mut reply = Reader::reply(&reply)?;
-        let compiles = reply.bool()?;
-        let verdicts = reply.list(|reply| {
-            Ok(match reply.tag_of(3, "a verdict")? {
-                0 => Verdict::Fine,
-                1 => Verdict::UnknownDirective,
-                _ => Verdict::ClashesWith(reply.count()?),
-            })
-        })?;
-        reply.end()?;
+        let opened = Stepper::open_with(Entry::Quirks, |w| {
+            w.list(known, |w, directive| {
+                w.nat(*directive);
+            });
+            w.count(rules.len() * 4);
+            for rule in rules {
+                w.nat(rule.layer.tag())
+                    .nat(rule.target)
+                    .nat(rule.directive)
+                    .nat(rule.value);
+            }
+        });
+        let (stepper, reply) = opened?;
+        let (compiles, verdicts) = read_reply(&reply, get_open)?;
         Ok((compiles.then_some(Book { stepper }), verdicts))
     }
 
@@ -108,19 +98,30 @@ impl Book {
     /// [`Error`] only from an inconsistent build (see [`crate::expect_core`]),
     /// or a number past the wire's largest Nat.
     pub fn lookup(&mut self, query: Query, directive: u64) -> Result<Option<u64>, Error> {
-        let mut request = Writer::new();
-        request
-            .count(4)
-            .nat(query.family)
-            .nat(query.model)
-            .nat(query.host)
-            .nat(directive);
-        let reply = self.stepper.step(&request.finish()?)?;
-        let mut reply = Reader::reply(&reply)?;
-        let value = reply.optional(Reader::nat)?;
-        reply.end()?;
-        Ok(value)
+        self.stepper.try_decide(
+            |w| {
+                w.count(4)
+                    .nat(query.family)
+                    .nat(query.model)
+                    .nat(query.host)
+                    .nat(directive);
+            },
+            |reply| reply.optional(Reader::nat),
+        )
     }
+}
+
+/// The open's reply: whether the rulebook compiles, and each rule's verdict.
+fn get_open(reply: &mut Reader<'_>) -> Result<(bool, Vec<Verdict>), WireError> {
+    let compiles = reply.bool()?;
+    let verdicts = reply.list(|reply| {
+        Ok(match reply.tag_of(3, "a verdict")? {
+            0 => Verdict::Fine,
+            1 => Verdict::UnknownDirective,
+            _ => Verdict::ClashesWith(reply.count()?),
+        })
+    })?;
+    Ok((compiles, verdicts))
 }
 
 #[cfg(test)]

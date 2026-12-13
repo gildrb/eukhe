@@ -119,8 +119,7 @@ fn val(w: &mut Writer, v: Val) {
 }
 
 fn decls(w: &mut Writer, decls: &[Decl]) {
-    w.count(decls.len());
-    for d in decls {
+    w.list(decls, |w, d| {
         w.nat(d.id)
             .tag(match d.ty {
                 Ty::Nat => 0,
@@ -130,23 +129,21 @@ fn decls(w: &mut Writer, decls: &[Decl]) {
             .bool(d.persist)
             .bool(d.replicate);
         val(w, d.init);
-    }
+    });
 }
 
 fn binds(w: &mut Writer, binds: &[Bind]) {
-    w.count(binds.len());
-    for b in binds {
+    w.list(binds, |w, b| {
         w.nat(b.id);
         val(w, b.val);
-    }
+    });
 }
 
 fn family(w: &mut Writer, family: &[Agent<'_>]) {
-    w.count(family.len());
-    for a in family {
+    w.list(family, |w, a| {
         binds(w, a.profile);
         binds(w, a.sets);
-    }
+    });
 }
 
 fn layer(w: &mut Writer, layer: Layer) {
@@ -172,8 +169,7 @@ fn read_bind(r: &mut Reader<'_>) -> Result<Bind, WireError> {
 }
 
 fn read_binds(r: &mut Reader<'_>) -> Result<Vec<Bind>, WireError> {
-    let count = r.count()?;
-    (0..count).map(|_| read_bind(r)).collect()
+    r.list(read_bind)
 }
 
 /// The first declaration of `decls` a registry drops (`Cv.refusal`): a
@@ -204,17 +200,13 @@ pub fn values(table: &[Decl], cfg: &[Bind], chain: &[Agent<'_>]) -> Vec<Resolved
     binds(&mut w, cfg);
     family(&mut w, chain);
     Entry::CvarLayers.evaluate(&mut w, |r| {
-        let count = r.count()?;
-        (0..count)
-            .map(|_| {
-                let value = r.optional(read_val)?.ok_or(WireError::Malformed {
-                    at: 0,
-                    expected: "the value of a declared cvar",
-                })?;
-                let layered = r.optional(read_val)?.is_some();
-                Ok(Resolved { value, layered })
-            })
-            .collect()
+        r.list(|r| {
+            let value = r
+                .optional(read_val)?
+                .ok_or(WireError::malformed("the value of a declared cvar"))?;
+            let layered = r.optional(read_val)?.is_some();
+            Ok(Resolved { value, layered })
+        })
     })
 }
 

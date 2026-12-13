@@ -51,10 +51,9 @@ pub fn choose(now_ms: u64, cap_ms: u64, waits: u64, marks: &[Mark]) -> Result<Ch
         }
     }
     let mut request = Writer::new();
-    request.count(nats.len());
-    for nat in nats {
-        request.nat(nat.min(NAT_MAX));
-    }
+    request.list(&nats, |w, nat| {
+        w.nat((*nat).min(NAT_MAX));
+    });
     Entry::Account.query(&mut request, |reader| {
         Ok(match reader.tag_of(4, "an account choice")? {
             0 => Choice::Use(reader.nat()?),

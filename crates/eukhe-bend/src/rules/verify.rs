@@ -116,10 +116,9 @@ impl Slot {
 /// The slots as the verify entry spells them; the strength entry reads
 /// them the same way.
 pub(crate) fn write_slots(request: &mut Writer, slots: &[Slot]) {
-    request.count(slots.len());
-    for slot in slots {
-        slot.write(request);
-    }
+    request.list(slots, |w, slot| {
+        slot.write(w);
+    });
 }
 
 /// Who acts (`V.Actor`).

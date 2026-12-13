@@ -22,19 +22,15 @@ pub enum Outcome {
 #[must_use]
 pub fn outcome(done: &[bool]) -> Outcome {
     let mut request = Writer::new();
-    request.count(done.len());
-    for item in done {
-        request.bool(*item);
-    }
+    request.list(done, |w, item| {
+        w.bool(*item);
+    });
     Entry::WorkList.evaluate(&mut request, |reader| {
         // tag_of refuses a tag past 1: 0 finished, 1 stopped.
         if reader.tag_of(2, "a work list hand-back")? == 0 {
             return Ok(Outcome::Finished);
         }
-        let count = reader.count()?;
-        let left = (0..count)
-            .map(|_| position(reader, done.len()))
-            .collect::<Result<Vec<_>, _>>()?;
+        let left = reader.list(|reader| position(reader, done.len()))?;
         Ok(Outcome::Stopped { left })
     })
 }
@@ -45,10 +41,7 @@ fn position(reader: &mut Reader<'_>, items: usize) -> Result<usize, WireError> {
     usize::try_from(at)
         .ok()
         .filter(|at| *at < items)
-        .ok_or(WireError::Malformed {
-            at: 0,
-            expected: "the position of an item",
-        })
+        .ok_or(WireError::malformed("the position of an item"))
 }
 
 #[cfg(test)]

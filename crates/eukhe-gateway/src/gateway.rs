@@ -265,12 +265,8 @@ impl<L: DaemonLauncher> Gateway<L> {
                         // The failure that ends the run is its report.
                         self.held = None;
                         if let Some(peer) = &self.floor {
-                            self.reply(
-                                peer,
-                                "Error: the daemon stopped. The next message starts it."
-                                    .to_string(),
-                            )
-                            .await;
+                            self.fail(peer, "the daemon stopped. The next message starts it.")
+                                .await;
                         }
                     }
                     Some(retry)
@@ -364,7 +360,7 @@ impl<L: DaemonLauncher> Gateway<L> {
         if let Err(error) = self.reattach().await {
             let error = format!("{error:#}");
             tracing::warn!(%error, "re-attach after reconnect failed");
-            self.lose_session(format!("Error: lost the session: {error}"))
+            self.lose_session(format!("lost the session: {error}"))
                 .await;
         }
     }
@@ -388,7 +384,7 @@ impl<L: DaemonLauncher> Gateway<L> {
         self.running = false;
         self.stop_typing().await;
         if let Some(peer) = self.leave_floor() {
-            self.reply(&peer, reason).await;
+            self.fail(&peer, reason).await;
         }
     }
 
@@ -419,7 +415,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             Err(error) => {
                 let error = format!("{error:#}");
                 tracing::warn!(%error, "message failed");
-                self.reply(peer, format!("Error: {error}")).await;
+                self.fail(peer, error).await;
             }
         }
         None
@@ -1111,7 +1107,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                 if bound == Some(&active_session_id) {
                     tracing::info!(%reason, "the bound session closed");
                     self.lose_session(format!(
-                        "Error: the session closed ({reason}). The next message opens a session."
+                        "the session closed ({reason}). The next message opens a session."
                     ))
                     .await;
                 }
@@ -1204,7 +1200,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                     tracing::error!(error = %format!("{error:#}"), "reply send failed");
                 }
             }
-            Some(Answer::Failed(reason)) => self.reply(peer, format!("Error: {reason}")).await,
+            Some(Answer::Failed(reason)) => self.fail(peer, reason).await,
             Some(Answer::Stopped) => {
                 if self.stop_pending.as_ref() == Some(peer) {
                     self.stop_pending = None;
@@ -1249,6 +1245,12 @@ impl<L: DaemonLauncher> Gateway<L> {
             self.signal.send(peer, &chunk).await?;
         }
         Ok(())
+    }
+
+    /// Tell `peer` that something failed: the one error line the phone
+    /// hears.
+    async fn fail(&self, peer: &Peer, error: impl std::fmt::Display) {
+        self.reply(peer, format!("Error: {error}")).await;
     }
 
     /// Send plain text (no styles) to `peer`.

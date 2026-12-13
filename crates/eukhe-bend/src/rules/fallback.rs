@@ -59,10 +59,9 @@ pub fn choose(
     nats.extend_from_slice(defaults);
     nats.extend_from_slice(tried);
     let mut request = Writer::new();
-    request.count(nats.len());
-    for nat in nats {
-        request.nat(nat.min(NAT_MAX));
-    }
+    request.list(&nats, |w, nat| {
+        w.nat((*nat).min(NAT_MAX));
+    });
     Entry::Fallback.query(&mut request, |reader| {
         Ok(match reader.tag_of(4, "a fallback choice")? {
             0 => Choice::Keep,
@@ -116,10 +115,9 @@ fn offered(
     {
         Ok(model)
     } else {
-        Err(WireError::Malformed {
-            at: 0,
-            expected: "one of the candidates or the defaults",
-        })
+        Err(WireError::malformed(
+            "one of the candidates or the defaults",
+        ))
     }
 }
 

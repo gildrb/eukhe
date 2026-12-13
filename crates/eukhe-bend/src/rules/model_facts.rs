@@ -89,10 +89,7 @@ pub fn effort(map: [MapEntry; 6], level: Level) -> Effort {
         2 => Ok(Effort::Low),
         3 => Ok(Effort::Medium),
         4 => Ok(Effort::High),
-        _ => Err(WireError::Malformed {
-            at: 0,
-            expected: "a Bedrock effort",
-        }),
+        _ => Err(WireError::malformed("a Bedrock effort")),
     })
 }
 
@@ -165,10 +162,7 @@ pub fn reasoning(shape: Option<Shape>, entry: MapEntry, level: Level) -> Reasoni
     Entry::ModelFacts.evaluate(&mut request, |reader| match reader.nat()? {
         1 => Ok(ReasoningFields::Thinking),
         2 => gpt_effort(reader.nat()?).map(ReasoningFields::Nested),
-        _ => Err(WireError::Malformed {
-            at: 0,
-            expected: "Bedrock reasoning fields",
-        }),
+        _ => Err(WireError::malformed("Bedrock reasoning fields")),
     })
 }
 
@@ -180,10 +174,7 @@ fn gpt_effort(code: u64) -> Result<GptEffort, WireError> {
         4 => Ok(GptEffort::High),
         5 => Ok(GptEffort::Xhigh),
         6 => Ok(GptEffort::Max),
-        _ => Err(WireError::Malformed {
-            at: 0,
-            expected: "a GPT effort",
-        }),
+        _ => Err(WireError::malformed("a GPT effort")),
     }
 }
 
@@ -216,10 +207,7 @@ pub fn tier_row(rows: &[TierRow]) -> Option<usize> {
     request.nat(0).nat(0);
     Entry::ModelFacts.evaluate(&mut request, |reader| {
         reader.optional(|reader| {
-            usize::try_from(reader.nat()?).map_err(|_| WireError::Malformed {
-                at: 0,
-                expected: "a row index",
-            })
+            usize::try_from(reader.nat()?).map_err(|_| WireError::malformed("a row index"))
         })
     })
 }

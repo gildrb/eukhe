@@ -11,7 +11,7 @@
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::{expect_core, Entry};
 
 /// A string's text crosses the wire when it has at most this many chars; a
 /// longer string spells no boolean and no integer (its other readings
@@ -133,21 +133,24 @@ where
     A: ExactSizeIterator<Item = (&'a str, &'a str)>,
     R: ExactSizeIterator<Item = (&'a str, &'a str)>,
 {
-    let request = request(schema, dialect, &args)?;
-    Ok(expect_core(Entry::ArgRepair, decide(&request, args)))
+    let mut writer = Writer::new();
+    request(&mut writer, schema, dialect, &args);
+    Ok(expect_core(
+        Entry::ArgRepair,
+        Entry::ArgRepair.query(&mut writer, |reader| decide(reader, args)),
+    ))
 }
 
 fn request<'a, P, A, R>(
+    writer: &mut Writer,
     schema: Schema<P>,
     dialect: Dialect<A, R>,
     args: &[Arg],
-) -> Result<String, WireError>
-where
+) where
     P: ExactSizeIterator<Item = Prop<'a>>,
     A: ExactSizeIterator<Item = (&'a str, &'a str)>,
     R: ExactSizeIterator<Item = (&'a str, &'a str)>,
 {
-    let mut writer = Writer::new();
     writer.count(schema.props.len());
     for prop in schema.props {
         writer.str(prop.name);
@@ -155,15 +158,13 @@ where
         writer.optional(prop.items, Writer::str);
     }
     writer.bool(schema.closed);
-    put_pairs(&mut writer, dialect.aliases);
-    put_pairs(&mut writer, dialect.refused);
-    writer.count(args.len());
-    for arg in args {
-        writer.str(&arg.key);
-        writer.optional(arg.plain.as_deref(), Writer::str);
-        put_value(&mut writer, &arg.value, &arg.reading);
-    }
-    writer.finish()
+    put_pairs(writer, dialect.aliases);
+    put_pairs(writer, dialect.refused);
+    writer.list(args, |w, arg| {
+        w.str(&arg.key);
+        w.optional(arg.plain.as_deref(), Writer::str);
+        put_value(w, &arg.value, &arg.reading);
+    });
 }
 
 fn put_pairs<'a>(writer: &mut Writer, pairs: impl ExactSizeIterator<Item = (&'a str, &'a str)>) {
@@ -214,23 +215,17 @@ enum To {
     Array,
 }
 
-fn malformed(expected: &'static str) -> WireError {
-    WireError::Malformed { at: 0, expected }
-}
-
-fn decide(request: &str, args: Vec<Arg>) -> Result<Verdict, Error> {
-    let reply = call(Entry::ArgRepair, request)?;
-    let mut reader = Reader::reply(&reply)?;
+fn decide(reader: &mut Reader<'_>, args: Vec<Arg>) -> Result<Verdict, WireError> {
     let verdict = if reader.tag_of(2, "an argument repair verdict")? == 0 {
         if reader.count()? != args.len() {
-            return Err(malformed("one out per sent argument").into());
+            return Err(WireError::malformed("one out per sent argument"));
         }
         let mut arguments = JsonObject::new();
         let mut coerced = Vec::new();
         for Arg { value, reading, .. } in args {
             let key = reader.str()?.to_owned();
             let value = if reader.maybe()? {
-                let to = materialize(read_to(&mut reader)?, &value, reading.container)?;
+                let to = materialize(read_to(reader)?, &value, reading.container)?;
                 coerced.push((key.clone(), value, to.clone()));
                 to
             } else {
@@ -249,7 +244,7 @@ fn decide(request: &str, args: Vec<Arg>) -> Result<Verdict, Error> {
                 let at = coerced
                     .iter()
                     .position(|(key, _, _)| key == name)
-                    .ok_or_else(|| malformed("the name of a value read"))?;
+                    .ok_or_else(|| WireError::malformed("the name of a value read"))?;
                 let (key, from, to) = coerced.swap_remove(at);
                 Record::Coercion { key, from, to }
             })
@@ -274,7 +269,6 @@ fn decide(request: &str, args: Vec<Arg>) -> Result<Verdict, Error> {
             },
         })
     };
-    reader.end()?;
     Ok(verdict)
 }
 
@@ -286,9 +280,9 @@ fn read_to(reader: &mut Reader<'_>) -> Result<To, WireError> {
                 let number: JsonValue = reader
                     .str()?
                     .parse()
-                    .map_err(|_| malformed("the JSON text of a number"))?;
+                    .map_err(|_| WireError::malformed("the JSON text of a number"))?;
                 if !number.is_number() {
-                    return Err(malformed("the JSON text of a number"));
+                    return Err(WireError::malformed("the JSON text of a number"));
                 }
                 To::Value(number)
             }
@@ -312,7 +306,7 @@ fn materialize(to: To, sent: &JsonValue, container: Container) -> Result<JsonVal
         (
             To::Object | To::Array,
             Container::Plain | Container::Brace(_) | Container::Bracket(_),
-        ) => Err(malformed("a container the sent string reads as")),
+        ) => Err(WireError::malformed("a container the sent string reads as")),
     }
 }
 

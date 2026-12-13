@@ -11,7 +11,7 @@
 //! `laws/optchat.bend`). The chat keeps the texts and tells the planner
 //! only their sizes.
 
-use crate::wire::{Reader, WireError, Writer, NAT_MAX};
+use crate::wire::{read_reply, saturate, Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Stepper};
 
 /// A tree node: `(l, i)` covers the `2^l` messages from `i·2^l` on.
@@ -87,48 +87,52 @@ impl Planner {
         view: impl ExactSizeIterator<Item = Node>,
         last: LastBatch,
     ) -> (Self, Option<Batch>) {
-        let mut request = Writer::new();
-        request
-            .nat(saturate(sizes.placeholder))
-            .nat(saturate(sizes.ceiling))
-            .nat(saturate(sizes.floor))
-            .nat(saturate(sizes.compaction_ceiling))
-            .nat(saturate(sizes.compaction_floor))
-            .nat(saturate(sizes.jobs))
-            .nat(total)
-            .count(built.len());
-        for (node, size) in built {
-            put_node(&mut request, node);
-            request.nat(saturate(size));
-        }
-        request.count(view.len());
-        for node in view {
-            put_node(&mut request, node);
-        }
-        request
-            .bool(last != LastBatch::Settled)
-            .bool(last == LastBatch::Missed);
-        let request = expect_core(Entry::Optchat, request.finish());
-        let (stepper, reply) = expect_core(Entry::Optchat, Stepper::open(Entry::Optchat, &request));
-        let batch = expect_core(Entry::Optchat, read_batch(&reply));
+        let opened = Stepper::open_with(Entry::Optchat, |w| {
+            w.nat(saturate(sizes.placeholder))
+                .nat(saturate(sizes.ceiling))
+                .nat(saturate(sizes.floor))
+                .nat(saturate(sizes.compaction_ceiling))
+                .nat(saturate(sizes.compaction_floor))
+                .nat(saturate(sizes.jobs))
+                .nat(total)
+                .count(built.len());
+            for (node, size) in built {
+                put_node(w, node);
+                w.nat(saturate(size));
+            }
+            w.count(view.len());
+            for node in view {
+                put_node(w, node);
+            }
+            w.bool(last != LastBatch::Settled)
+                .bool(last == LastBatch::Missed);
+        });
+        let (stepper, reply) = expect_core(Entry::Optchat, opened);
+        let batch = expect_core(Entry::Optchat, read_reply(&reply, get_batch));
         (Planner { stepper }, batch)
     }
 
     /// Message `T` arrives: the batch it ran, if one ran (log it even when
     /// it merged nothing).
     pub fn message(&mut self) -> Option<Batch> {
-        let reply = self.step(Writer::new().tag(0));
-        expect_core(Entry::Optchat, read_batch(&reply))
+        self.stepper.decide(
+            |w| {
+                w.tag(0);
+            },
+            get_batch,
+        )
     }
 
     /// Node `node` was built, `size` bytes.
     pub fn built(&mut self, node: Node, size: usize) {
-        let mut request = Writer::new();
-        request.tag(1);
-        put_node(&mut request, node);
-        request.nat(saturate(size));
-        let reply = self.step(&mut request);
-        expect_core(Entry::Optchat, read_done(&reply));
+        self.stepper.decide(
+            |w| {
+                w.tag(1);
+                put_node(w, node);
+                w.nat(saturate(size));
+            },
+            get_done,
+        );
     }
 
     /// The node's call started (or failed, waiting to be tried again).
@@ -144,8 +148,12 @@ impl Planner {
     /// A turn starts to wait (H2.1): the calls it stops, which the chat's
     /// owner stops (in no particular order).
     pub fn hold(&mut self) -> Vec<Node> {
-        let reply = self.step(Writer::new().tag(4));
-        expect_core(Entry::Optchat, read_nodes(&reply))
+        self.stepper.decide(
+            |w| {
+                w.tag(4);
+            },
+            get_nodes,
+        )
     }
 
     /// The nodes to start now, within the free job slots, in order (§4
@@ -157,45 +165,46 @@ impl Planner {
             Demand::Background => 5,
             Demand::Turn => 6,
         };
-        let reply = self.step(Writer::new().tag(tag).nat(due.min(NAT_MAX)));
-        expect_core(Entry::Optchat, read_nodes(&reply))
+        self.stepper.decide(
+            |w| {
+                w.tag(tag).nat(due.min(NAT_MAX));
+            },
+            get_nodes,
+        )
     }
 
     /// A compaction's view of `node` (§4): the compaction view's lines up
     /// to it, stopping at the first unbuilt line.
     pub fn context(&mut self, node: Node) -> Vec<Node> {
-        let mut request = Writer::new();
-        request.tag(7);
-        put_node(&mut request, node);
-        let reply = self.step(&mut request);
-        expect_core(Entry::Optchat, read_nodes(&reply))
+        self.stepper.decide(
+            |w| {
+                w.tag(7);
+                put_node(w, node);
+            },
+            get_nodes,
+        )
     }
 
     /// How many nodes are being built (or failed, waiting to be tried
     /// again).
     pub fn busy_count(&mut self) -> usize {
-        let reply = self.step(Writer::new().tag(8));
-        expect_core(Entry::Optchat, read_count(&reply))
+        self.stepper.decide(
+            |w| {
+                w.tag(8);
+            },
+            get_count,
+        )
     }
 
     fn node_event(&mut self, tag: u32, node: Node) {
-        let mut request = Writer::new();
-        request.tag(tag);
-        put_node(&mut request, node);
-        let reply = self.step(&mut request);
-        expect_core(Entry::Optchat, read_done(&reply));
+        self.stepper.decide(
+            |w| {
+                w.tag(tag);
+                put_node(w, node);
+            },
+            get_done,
+        );
     }
-
-    fn step(&mut self, request: &mut Writer) -> String {
-        let request = expect_core(Entry::Optchat, request.finish());
-        expect_core(Entry::Optchat, self.stepper.step(&request))
-    }
-}
-
-/// A size on the wire: a text past [`NAT_MAX`] bytes (100 TB) cannot be
-/// in memory, so the bound never changes a decision.
-fn saturate(n: usize) -> u64 {
-    u64::try_from(n).map_or(NAT_MAX, |n| n.min(NAT_MAX))
 }
 
 fn put_node(request: &mut Writer, node: Node) {
@@ -209,47 +218,32 @@ fn get_node(reader: &mut Reader<'_>) -> Result<Node, WireError> {
 }
 
 fn get_nodes(reader: &mut Reader<'_>) -> Result<Vec<Node>, WireError> {
-    let count = reader.count()?;
-    (0..count).map(|_| get_node(reader)).collect()
+    reader.list(get_node)
 }
 
-fn read_nodes(reply: &str) -> Result<Vec<Node>, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    let nodes = get_nodes(&mut reader)?;
-    reader.end()?;
-    Ok(nodes)
-}
-
-fn read_batch(reply: &str) -> Result<Option<Batch>, WireError> {
-    let mut reader = Reader::reply(reply)?;
+fn get_batch(reader: &mut Reader<'_>) -> Result<Option<Batch>, WireError> {
     // `tag_of` answers a tag below 2: 0 no batch ran, 1 a batch ran.
-    let batch = if reader.tag_of(2, "a batch: none or ran")? == 0 {
+    Ok(if reader.tag_of(2, "a batch: none or ran")? == 0 {
         None
     } else {
-        let merged = get_nodes(&mut reader)?;
-        let view = get_nodes(&mut reader)?;
+        let merged = get_nodes(reader)?;
+        let view = get_nodes(reader)?;
         let shrinking = reader.bool()?;
         Some(Batch {
             merged,
             view,
             shrinking,
         })
-    };
-    reader.end()?;
-    Ok(batch)
+    })
 }
 
-fn read_done(reply: &str) -> Result<(), WireError> {
-    let mut reader = Reader::reply(reply)?;
+fn get_done(reader: &mut Reader<'_>) -> Result<(), WireError> {
     reader.tag_of(1, "an event's answer: done")?;
-    reader.end()
+    Ok(())
 }
 
-fn read_count(reply: &str) -> Result<usize, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    let count = reader.count()?;
-    reader.end()?;
-    Ok(count)
+fn get_count(reader: &mut Reader<'_>) -> Result<usize, WireError> {
+    reader.count()
 }
 
 #[cfg(test)]

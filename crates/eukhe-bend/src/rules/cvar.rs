@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::cvar::{Aliases, Binds, Command, ExpandError};
 
-use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Stepper};
+use crate::wire::{read_reply, Reader, WireError, Writer};
+use crate::{expect_core, Entry, Stepper};
 
 /// The numbers of the alias names, and the commands kept aside.
 #[derive(Debug, Default)]
@@ -46,23 +46,20 @@ impl Opaque {
     /// `commands` as the model's list: a run is `CRun{n}` (tag 2), any
     /// other command `CToggle{i}` (tag 1) with `i` its place in `kept`.
     fn commands(&mut self, w: &mut Writer, commands: &[Command]) {
-        w.count(commands.len());
-        for command in commands {
-            match command {
-                Command::Run { alias } => {
-                    let n = self.number(alias);
-                    w.tag(2).count(n);
-                }
-                Command::Set { .. }
-                | Command::Toggle { .. }
-                | Command::Alias { .. }
-                | Command::Bind { .. }
-                | Command::Action { .. } => {
-                    w.tag(1).count(self.kept.len());
-                    self.kept.push(command.clone());
-                }
+        w.list(commands, |w, command| match command {
+            Command::Run { alias } => {
+                let n = self.number(alias);
+                w.tag(2).count(n);
             }
-        }
+            Command::Set { .. }
+            | Command::Toggle { .. }
+            | Command::Alias { .. }
+            | Command::Bind { .. }
+            | Command::Action { .. } => {
+                w.tag(1).count(self.kept.len());
+                self.kept.push(command.clone());
+            }
+        });
     }
 
     fn aliases(&mut self, w: &mut Writer, aliases: &Aliases) {
@@ -79,29 +76,27 @@ impl Opaque {
             .ok()
             .and_then(|n| self.names.get(n))
             .cloned()
-            .ok_or(WireError::Malformed {
-                at: 0,
-                expected: "the number of an alias",
-            })
+            .ok_or(WireError::malformed("the number of an alias"))
     }
 
     /// The expansion the reply holds (the model's `Exp`).
-    fn expansion(&self, reply: &str) -> Result<Result<Vec<Command>, ExpandError>, WireError> {
-        let mut r = Reader::reply(reply)?;
+    fn expansion(
+        &self,
+        r: &mut Reader<'_>,
+    ) -> Result<Result<Vec<Command>, ExpandError>, WireError> {
         let tag = r.tag_of(3, "an expansion")?;
-        let out = if tag == 0 {
+        Ok(if tag == 0 {
             Ok(r.list(|r| {
                 if r.tag_of(4, "a command")? != 1 {
-                    return Err(WireError::Malformed {
-                        at: 0,
-                        expected: "a command kept aside (an expansion runs no alias)",
-                    });
+                    return Err(WireError::malformed(
+                        "a command kept aside (an expansion runs no alias)",
+                    ));
                 }
                 let i = r.count()?;
-                self.kept.get(i).cloned().ok_or(WireError::Malformed {
-                    at: 0,
-                    expected: "the place of a command kept aside",
-                })
+                self.kept
+                    .get(i)
+                    .cloned()
+                    .ok_or(WireError::malformed("the place of a command kept aside"))
             })?)
         } else if tag == 1 {
             Err(ExpandError::Cycle {
@@ -111,9 +106,7 @@ impl Opaque {
             Err(ExpandError::Unknown {
                 alias: self.name(r.nat()?)?,
             })
-        };
-        r.end()?;
-        Ok(out)
+        })
     }
 }
 
@@ -130,9 +123,10 @@ pub fn expand(commands: &[Command], aliases: &Aliases) -> Result<Vec<Command>, E
     let mut w = Writer::new();
     opaque.aliases(&mut w, aliases);
     opaque.commands(&mut w, commands);
-    let request = expect_core(Entry::Cvar, w.finish());
-    let reply = expect_core(Entry::Cvar, call(Entry::Cvar, &request));
-    expect_core(Entry::Cvar, opaque.expansion(&reply))
+    expect_core(
+        Entry::Cvar,
+        Entry::Cvar.query(&mut w, |r| opaque.expansion(r)),
+    )
 }
 
 /// The presses of a bind table: the binds and the aliases live in the
@@ -151,19 +145,18 @@ impl Presses {
     pub fn new(binds: &Binds, aliases: &Aliases) -> Self {
         let mut opaque = Opaque::of(aliases);
         let mut keys: HashMap<String, usize> = HashMap::new();
-        let mut w = Writer::new();
-        let count = binds.iter().count();
-        w.count(count);
-        for (key, body) in binds.iter() {
-            let next = keys.len();
-            let n = *keys.entry(key.to_owned()).or_insert(next);
-            w.count(n);
-            opaque.commands(&mut w, body);
-        }
-        opaque.aliases(&mut w, aliases);
-        let request = expect_core(Entry::Cvar, w.finish());
-        let (table, reply) = expect_core(Entry::Cvar, Stepper::open(Entry::Cvar, &request));
-        expect_core(Entry::Cvar, Reader::reply(&reply).and_then(Reader::end));
+        let opened = Stepper::open_with(Entry::Cvar, |w| {
+            w.count(binds.iter().count());
+            for (key, body) in binds.iter() {
+                let next = keys.len();
+                let n = *keys.entry(key.to_owned()).or_insert(next);
+                w.count(n);
+                opaque.commands(w, body);
+            }
+            opaque.aliases(w, aliases);
+        });
+        let (table, reply) = expect_core(Entry::Cvar, opened);
+        expect_core(Entry::Cvar, read_reply(&reply, |_| Ok(())));
         Presses {
             opaque: Arc::new(opaque),
             keys: Arc::new(keys),
@@ -183,11 +176,16 @@ impl Presses {
         let mut w = Writer::new();
         w.count(n);
         let event = expect_core(Entry::Cvar, w.finish());
+        // The table's lock covers the step alone: the decode reads the
+        // presser's own copy of the commands.
         let reply = {
             let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
             expect_core(Entry::Cvar, table.step(&event))
         };
-        expect_core(Entry::Cvar, self.opaque.expansion(&reply))
+        expect_core(
+            Entry::Cvar,
+            read_reply(&reply, |r| self.opaque.expansion(r)),
+        )
     }
 }
 

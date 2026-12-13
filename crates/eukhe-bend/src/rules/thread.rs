@@ -6,7 +6,7 @@
 //! leading ones that start before end = through - verbatim (0 when verbatim
 //! passes through); a line that straddles end stays whole.
 
-use crate::wire::{Writer, NAT_MAX};
+use crate::wire::{saturate, Writer};
 use crate::Entry;
 
 /// How many leading view lines a request keeps: `through` is the messages
@@ -18,18 +18,12 @@ pub fn history_lines(through: u64, verbatim: u64, starts: &[u64]) -> usize {
     let mut request = Writer::new();
     request
         .count(starts.len() + 2)
-        .nat(saturated(through))
-        .nat(saturated(verbatim));
+        .nat(saturate(through))
+        .nat(saturate(verbatim));
     for &start in starts {
-        request.nat(saturated(start));
+        request.nat(saturate(start));
     }
     Entry::Thread.evaluate(&mut request, crate::wire::read_count)
-}
-
-/// A message id as the wire carries it: an id past [`NAT_MAX`] is as far
-/// past every end the wire carries as `NAT_MAX` itself.
-fn saturated(id: u64) -> u64 {
-    id.min(NAT_MAX)
 }
 
 #[cfg(test)]

@@ -70,10 +70,7 @@ impl std::error::Error for GlobError {}
 
 fn read_char(reader: &mut Reader<'_>) -> Result<char, WireError> {
     let code = reader.u32()?;
-    char::from_u32(code).ok_or(WireError::Malformed {
-        at: 0,
-        expected: "a char code",
-    })
+    char::from_u32(code).ok_or(WireError::malformed("a char code"))
 }
 
 /// Whether globset accepts `pattern`, else its error.
@@ -157,14 +154,12 @@ fn lists_query<P: AsRef<str>, T: AsRef<str>>(
     for pattern in patterns {
         writer.str(pattern.as_ref());
     }
-    writer.count(texts.len());
-    for text in texts {
-        writer.str(text.as_ref());
-    }
-    writer.count(sizes.len());
-    for size in sizes {
-        writer.count(*size);
-    }
+    writer.list(texts, |w, text| {
+        w.str(text.as_ref());
+    });
+    writer.list(sizes, |w, size| {
+        w.count(*size);
+    });
     Entry::Glob.query(&mut writer, read_answers)
 }
 
@@ -217,8 +212,7 @@ pub fn ignored(rules: &[IgnoreRule], entries: &[IgnoreEntry<'_>]) -> Result<Vec<
             IgnoreRule::Everything { prefix } => writer.str(prefix),
         };
     }
-    writer.count(rules.len());
-    for rule in rules {
+    writer.list(rules, |w, rule| {
         let code = match rule {
             IgnoreRule::Glob {
                 anchored,
@@ -228,17 +222,16 @@ pub fn ignored(rules: &[IgnoreRule], entries: &[IgnoreEntry<'_>]) -> Result<Vec<
             } => u64::from(*anchored) + 2 * u64::from(*negated) + 4 * u64::from(*dir_only),
             IgnoreRule::Everything { .. } => 8,
         };
-        writer.nat(code);
-    }
-    writer.count(entries.len());
-    for entry in entries {
+        w.nat(code);
+    });
+    writer.list(entries, |w, entry| {
         let path = entry.path.strip_suffix('/').unwrap_or(entry.path);
         if entry.is_dir {
-            writer.str(&format!("{path}/"));
+            w.str(&format!("{path}/"));
         } else {
-            writer.str(path);
+            w.str(path);
         }
-    }
+    });
     Entry::Glob.query(&mut writer, read_answers)
 }
 

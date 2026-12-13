@@ -142,18 +142,13 @@ fn maybe_digits(reader: &mut Reader<'_>) -> Result<Option<u64>, WireError> {
 }
 
 fn strings(reader: &mut Reader<'_>) -> Result<Vec<String>, WireError> {
-    let count = reader.count()?;
-    (0..count)
-        .map(|_| reader.str().map(str::to_string))
-        .collect()
+    reader.list(crate::wire::read_string)
 }
 
 /// Digits the core checked to fit a `u64`.
 fn digits(text: &str) -> Result<u64, WireError> {
-    text.parse().map_err(|_| WireError::Malformed {
-        at: 0,
-        expected: "the digits of a u64",
-    })
+    text.parse()
+        .map_err(|_| WireError::malformed("the digits of a u64"))
 }
 
 #[cfg(test)]

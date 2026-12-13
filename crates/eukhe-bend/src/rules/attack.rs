@@ -47,10 +47,9 @@ pub struct Run {
 }
 
 fn write_outcomes(request: &mut Writer, outcomes: &[Outcome]) {
-    request.count(outcomes.len());
-    for outcome in outcomes {
-        request.tag(outcome.tag());
-    }
+    request.list(outcomes, |w, outcome| {
+        w.tag(outcome.tag());
+    });
 }
 
 /// How an attack that showed `run` ended.

@@ -387,11 +387,10 @@ pub fn moves_aside(reading: Reading) -> bool {
 }
 
 fn put_slots(request: &mut Writer, slots: &[Slot]) {
-    request.count(slots.len());
-    for slot in slots {
-        request.nat(slot.key);
-        put_fact(request, &slot.fact);
-    }
+    request.list(slots, |w, slot| {
+        w.nat(slot.key);
+        put_fact(w, &slot.fact);
+    });
 }
 
 fn get_keeps(reader: &mut Reader<'_>) -> Result<Vec<bool>, WireError> {
@@ -407,10 +406,9 @@ pub fn take_all(slots: &[Slot], claims: &[Option<u64>], due: u64, now: u64) -> V
     let mut request = Writer::new();
     request.tag(0);
     put_slots(&mut request, slots);
-    request.count(claims.len());
-    for key in claims {
-        request.optional(*key, Writer::nat);
-    }
+    request.list(claims, |w, key| {
+        w.optional(*key, Writer::nat);
+    });
     request.nat(time(due)).nat(time(now));
     Entry::CronFile.evaluate(&mut request, |reader| {
         let n = reader.count()?;
@@ -425,22 +423,19 @@ pub fn recover_all(slots: &[Slot], claims: &[Hold]) -> Swept {
     let mut request = Writer::new();
     request.tag(1);
     put_slots(&mut request, slots);
-    request.count(claims.len());
-    for claim in claims {
-        match claim {
-            Hold::Held { key, who } => {
-                request.tag(0);
-                request.optional(*key, Writer::nat);
-                match who {
-                    Who::Mine { running } => request.tag(0).bool(*running),
-                    Who::Theirs { dead } => request.tag(1).bool(*dead),
-                };
-            }
-            Hold::Unheld => {
-                request.tag(1);
-            }
+    request.list(claims, |w, claim| match claim {
+        Hold::Held { key, who } => {
+            w.tag(0);
+            w.optional(*key, Writer::nat);
+            match who {
+                Who::Mine { running } => w.tag(0).bool(*running),
+                Who::Theirs { dead } => w.tag(1).bool(*dead),
+            };
         }
-    }
+        Hold::Unheld => {
+            w.tag(1);
+        }
+    });
     Entry::CronFile.evaluate(&mut request, |reader| {
         let keep = get_keeps(reader)?;
         let n = reader.count()?;
@@ -469,19 +464,16 @@ pub fn finish_all(slots: &[Slot], claims: &[Pin], ran: bool, failed: bool, now: 
     let mut request = Writer::new();
     request.tag(2);
     put_slots(&mut request, slots);
-    request.count(claims.len());
-    for claim in claims {
-        match claim {
-            Pin::Pinned { key, hit } => {
-                request.tag(0);
-                request.optional(*key, Writer::nat);
-                request.bool(*hit);
-            }
-            Pin::Unpinned => {
-                request.tag(1);
-            }
+    request.list(claims, |w, claim| match claim {
+        Pin::Pinned { key, hit } => {
+            w.tag(0);
+            w.optional(*key, Writer::nat);
+            w.bool(*hit);
         }
-    }
+        Pin::Unpinned => {
+            w.tag(1);
+        }
+    });
     request.bool(ran).bool(failed).nat(time(now));
     Entry::CronFile.evaluate(&mut request, |reader| {
         let keep = get_keeps(reader)?;

@@ -6,7 +6,7 @@
 
 use eukhe_types::undo::DiffScope;
 
-use crate::wire::{WireError, Writer};
+use crate::wire::{Reader, Writer};
 use crate::{Entry, Error};
 
 /// What happens to the snapshots (`U.Ev`).
@@ -118,10 +118,7 @@ pub fn step(state: &Snapshots, event: Event) -> Result<(Snapshots, Act), Error> 
             },
             _ => Act::NoSnapshot,
         };
-        let count = reader.count()?;
-        let live = (0..count)
-            .map(|_| reader.nat())
-            .collect::<Result<Vec<u64>, WireError>>()?;
+        let live = reader.list(Reader::nat)?;
         let base = match reader.nat()? {
             0 => None,
             code => Some(code - 1),

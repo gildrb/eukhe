@@ -65,10 +65,7 @@ pub fn gave_up(prior: Prior) -> GaveUp {
         match reader.tag_of(4, "what follows a give-up")? {
             2 => Ok(GaveUp::Relaunch),
             3 => Ok(GaveUp::Retire),
-            _continue_or_end => Err(WireError::Malformed {
-                at: 0,
-                expected: "a give-up answer",
-            }),
+            _continue_or_end => Err(WireError::malformed("a give-up answer")),
         }
     })
 }

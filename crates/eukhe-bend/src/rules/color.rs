@@ -13,10 +13,7 @@ use crate::Entry;
 #[must_use]
 pub fn to256(rgb: [u8; 3]) -> u8 {
     ask(0, rgb, |r| {
-        u8::try_from(r.u32()?).map_err(|_| WireError::Malformed {
-            at: 0,
-            expected: "an xterm-256 index",
-        })
+        u8::try_from(r.u32()?).map_err(|_| WireError::malformed("an xterm-256 index"))
     })
 }
 
@@ -33,10 +30,7 @@ pub fn light(rgb: [u8; 3]) -> bool {
 static PALETTE: LazyLock<[[u8; 3]; 256]> = LazyLock::new(|| {
     Entry::Color.evaluate(Writer::new().tag(2), |r| {
         if r.count()? != 256 {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "the 256 colors of the palette",
-            });
+            return Err(WireError::malformed("the 256 colors of the palette"));
         }
         let mut colors = [[0; 3]; 256];
         for color in &mut colors {
@@ -57,10 +51,7 @@ pub fn ansi256(index: u8) -> [u8; 3] {
 pub(crate) fn get_rgb(r: &mut Reader<'_>) -> Result<[u8; 3], WireError> {
     let mut channel = || {
         let c = r.u32()?;
-        u8::try_from(c).map_err(|_| WireError::Malformed {
-            at: 0,
-            expected: "a channel of at most 255",
-        })
+        u8::try_from(c).map_err(|_| WireError::malformed("a channel of at most 255"))
     };
     Ok([channel()?, channel()?, channel()?])
 }
@@ -79,10 +70,7 @@ fn ask<T>(
         .u32(blue.into());
     Entry::Color.evaluate(&mut w, |r| {
         if r.count()? != 1 {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "an answer per color",
-            });
+            return Err(WireError::malformed("an answer per color"));
         }
         item(r)
     })

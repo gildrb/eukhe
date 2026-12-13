@@ -153,6 +153,17 @@ pub fn decide<T>(
     expect_core(entry, entry.try_decide(write, read))
 }
 
+/// One encoded request sent to the core and its reply decoded whole: the
+/// one pipeline every [`Entry`] and [`Stepper`] call runs. A typed reply is
+/// valid only if its decoder consumed the whole frame.
+fn round_trip<T>(
+    request: &mut wire::Writer,
+    send: impl FnOnce(&str) -> Result<String, CallError>,
+    read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
+) -> Result<T, Error> {
+    Ok(wire::read_reply(&send(&request.finish()?)?, read)?)
+}
+
 impl Entry {
     fn try_decide<T>(
         self,
@@ -170,11 +181,7 @@ impl Entry {
         request: &mut wire::Writer,
         read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
     ) -> Result<T, Error> {
-        let reply = call(self, &request.finish()?)?;
-        let mut reader = wire::Reader::reply(&reply)?;
-        let value = read(&mut reader)?;
-        reader.end()?;
-        Ok(value)
+        round_trip(request, |input| call(self, input), read)
     }
 
     /// For inputs whose bounds the caller has already established.
@@ -188,9 +195,12 @@ impl Entry {
 }
 
 /// A state of an entry's stepper, kept in the Bend heap. Each input replaces
-/// it with the state the entry's `step` answers; dropping it frees it.
+/// it with the state the entry's `step` answers; dropping it frees it. The
+/// state belongs to the entry it was opened for, which every call of it
+/// names for the error and the entry's name.
 #[derive(Debug)]
 pub struct Stepper {
+    entry: Entry,
     handle: u64,
 }
 
@@ -205,7 +215,7 @@ impl Stepper {
     /// [`CallError::OutOfMemory`] when the shim's state table cannot grow.
     pub fn open(entry: Entry, input: &str) -> Result<(Stepper, String), CallError> {
         let (handle, reply) = ffi::open(entry.id(), input)?;
-        Ok((Stepper { handle }, reply))
+        Ok((Stepper { entry, handle }, reply))
     }
 
     /// Feeds `input` to the state; answers the reply of the entry's `step`.
@@ -216,6 +226,42 @@ impl Stepper {
     /// still moved on); [`CallError::StaleHandle`] if the shim lost the state.
     pub fn step(&mut self, input: &str) -> Result<String, CallError> {
         ffi::step(self.handle, input)
+    }
+
+    /// Opens a state of `entry` from the request `write` writes; answers it
+    /// and the reply of the entry's `open`, for the caller to decode.
+    pub(crate) fn open_with(
+        entry: Entry,
+        write: impl FnOnce(&mut wire::Writer),
+    ) -> Result<(Stepper, String), Error> {
+        let mut writer = wire::Writer::new();
+        write(&mut writer);
+        Ok(Stepper::open(entry, &writer.finish()?)?)
+    }
+
+    /// The reply of the state's `step` to the request `write` writes, read
+    /// whole by `read`; the one way a rule feeds its state.
+    ///
+    /// # Panics
+    ///
+    /// As [`decide`].
+    pub(crate) fn decide<T>(
+        &mut self,
+        write: impl FnOnce(&mut wire::Writer),
+        read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
+    ) -> T {
+        expect_core(self.entry, self.try_decide(write, read))
+    }
+
+    /// [`decide`](Stepper::decide) for a rule that answers the failure.
+    pub(crate) fn try_decide<T>(
+        &mut self,
+        write: impl FnOnce(&mut wire::Writer),
+        read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
+    ) -> Result<T, Error> {
+        let mut writer = wire::Writer::new();
+        write(&mut writer);
+        round_trip(&mut writer, |input| self.step(input), read)
     }
 }
 

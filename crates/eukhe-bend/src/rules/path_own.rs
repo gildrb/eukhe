@@ -121,10 +121,8 @@ pub fn class(own: &[Rule<'_>], resolved: &RealPath, judged: PathClass, access: A
             )?),
             // `tag_of` answers a tag below 2: this is 1.
             _ => Class::Own(
-                usize::try_from(reader.nat()?).map_err(|_| WireError::Malformed {
-                    at: 0,
-                    expected: "an own rule's index",
-                })?,
+                usize::try_from(reader.nat()?)
+                    .map_err(|_| WireError::malformed("an own rule's index"))?,
             ),
         })
     })

@@ -65,16 +65,13 @@ pub enum Receipt {
 #[must_use]
 pub fn lift(calls: &[StoredCall<'_>]) -> Vec<Lift> {
     let mut request = Writer::new();
-    request.count(calls.len());
-    for stored in calls {
-        request
-            .str(stored.family)
+    request.list(calls, |w, stored| {
+        w.str(stored.family)
             .str(stored.rev)
-            .count(stored.keys.len());
-        for key in &stored.keys {
-            request.str(key);
-        }
-    }
+            .list(&stored.keys, |w, key| {
+                w.str(key);
+            });
+    });
     Entry::CallLift.evaluate(&mut request, |reply| {
         reply.one_per(calls.len(), "one lift per call", get_lift)
     })
@@ -90,10 +87,8 @@ fn get_lift(reply: &mut Reader<'_>) -> Result<Lift, WireError> {
             let args = reply.list(|reply| {
                 Ok(match reply.tag_of(2, "an argument")? {
                     0 => Arg::Kept {
-                        index: usize::try_from(reply.nat()?).map_err(|_| WireError::Malformed {
-                            at: 0,
-                            expected: "an argument index",
-                        })?,
+                        index: usize::try_from(reply.nat()?)
+                            .map_err(|_| WireError::malformed("an argument index"))?,
                         key: reply.str()?.to_string(),
                     },
                     _ => Arg::Added {

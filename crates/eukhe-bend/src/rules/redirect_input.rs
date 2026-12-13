@@ -67,10 +67,7 @@ pub fn verify(code: &str, state: Option<&str>, expected: &str) -> Result<(String
         Entry::RedirectInput.evaluate(writer.str(expected), read_answer)?;
     let state = expect_core(
         Entry::RedirectInput,
-        state.ok_or(WireError::Malformed {
-            at: 0,
-            expected: "a verified state",
-        }),
+        state.ok_or(WireError::malformed("a verified state")),
     );
     Ok((code, state))
 }

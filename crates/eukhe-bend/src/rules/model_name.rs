@@ -45,10 +45,9 @@ pub fn holds(sets: &[&[NameRule]], groups: &[&[String]]) -> Vec<bool> {
             put_rule(&mut request, rule);
         }
     }
-    request.count(groups.len());
-    for group in groups {
-        put_strs(&mut request, group);
-    }
+    request.list(groups, |w, group| {
+        put_strs(w, group);
+    });
     Entry::ModelName.evaluate(&mut request, |reader| {
         (0..reader.count()?).map(|_| reader.bool()).collect()
     })
@@ -88,10 +87,9 @@ fn put_rule(request: &mut Writer, rule: &NameRule) {
 }
 
 fn put_strs(request: &mut Writer, texts: &[String]) {
-    request.count(texts.len());
-    for text in texts {
-        request.str(wire_text(text));
-    }
+    request.list(texts, |w, text| {
+        w.str(wire_text(text));
+    });
 }
 
 /// Each text with every maximal run of separators (a Unicode `White_Space`
