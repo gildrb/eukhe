@@ -14,6 +14,7 @@ use indexmap::{IndexMap, IndexSet};
 use crate::session::Tx;
 use crate::types::{AnyTaskRecord, ConversationId, ConversationOwner, TaskId, TaskState};
 
+use super::life::OwnedWork;
 use super::state::State;
 
 /// The immutable ownership fields of a task.
@@ -56,9 +57,8 @@ pub(super) enum Node {
 
 /// One step of a walk up: an owner task with its node, a conversation, or an
 /// owner edge that is not loaded yet.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Step {
-    Task { id: TaskId, node: TaskNode },
+enum Step<'a> {
+    Task(Reached<'a>),
     Conversation(ConversationId),
     Unknown,
 }
@@ -143,16 +143,15 @@ pub(super) struct Walk<'a> {
     pub(super) enter: Option<&'a dyn Fn(TaskId) -> bool>,
 }
 
-/// A task a walk down reached: its node, and its record while live.
+/// A task reached in either direction: its node, and its record while live.
 pub(super) struct Reached<'a> {
-    pub(super) id: TaskId,
     pub(super) node: TaskNode,
     pub(super) live: Option<&'a AnyTaskRecord>,
 }
 
 /// Walk up from a start: owner tasks and conversations, ending at an
 /// ownerless root or an edge not loaded yet.
-pub(super) struct Above<'a> {
+struct Above<'a> {
     state: &'a State,
     overlay: Option<&'a Overlay>,
     at: Option<Node>,
@@ -161,10 +160,10 @@ pub(super) struct Above<'a> {
     unknown_next: bool,
 }
 
-impl Iterator for Above<'_> {
-    type Item = Step;
+impl<'a> Iterator for Above<'a> {
+    type Item = Step<'a>;
 
-    fn next(&mut self) -> Option<Step> {
+    fn next(&mut self) -> Option<Self::Item> {
         if self.unknown_next {
             self.unknown_next = false;
             self.at = None;
@@ -172,12 +171,12 @@ impl Iterator for Above<'_> {
         }
         match self.at? {
             Node::Task(id) => {
-                let Some(node) = self.state.node(id, self.overlay) else {
+                let Some(task) = self.state.reached(id, self.overlay) else {
                     self.at = None;
                     return Some(Step::Unknown);
                 };
-                self.at = Some(node.parent());
-                Some(Step::Task { id, node })
+                self.at = Some(task.node.parent());
+                Some(Step::Task(task))
             }
             Node::Conversation(conversation) => {
                 match self.state.edge(conversation, self.overlay) {
@@ -232,27 +231,15 @@ impl<'a> Iterator for WalkDown<'a> {
                 }
                 Node::Task(id) => id,
             };
-            let record = self
-                .walk
-                .overlay
-                .and_then(|overlay| overlay.tasks.get(&id))
-                .or_else(|| self.state.live.get(&id));
-            let Some(node) = record
-                .map(TaskNode::of)
-                .or_else(|| self.state.settled.get(&id).copied())
-            else {
+            let Some(task) = self.state.reached(id, self.walk.overlay) else {
                 continue;
             };
-            let enters = (self.walk.background == Background::Cross || !node.background)
+            let enters = (self.walk.background == Background::Cross || !task.node.background)
                 && self.walk.enter.is_none_or(|enter| enter(id));
             if enters {
                 self.pending.push(*child);
             }
-            return Some(Reached {
-                id,
-                node,
-                live: record.filter(|record| is_live(record)),
-            });
+            return Some(task);
         }
     }
 }
@@ -268,23 +255,34 @@ impl State {
             .map_or(Edge::Unloaded, |owner| Edge::Loaded(*owner))
     }
 
-    pub(super) fn node(&self, id: TaskId, overlay: Option<&Overlay>) -> Option<TaskNode> {
+    /// A staged record supersedes the live mirror, even when it ends the task.
+    pub(super) fn candidate<'a>(
+        &'a self,
+        id: TaskId,
+        overlay: Option<&'a Overlay>,
+    ) -> Option<&'a AnyTaskRecord> {
         overlay
             .and_then(|overlay| overlay.tasks.get(&id))
             .or_else(|| self.live.get(&id))
+    }
+
+    fn reached<'a>(&'a self, id: TaskId, overlay: Option<&'a Overlay>) -> Option<Reached<'a>> {
+        let record = self.candidate(id, overlay);
+        let node = record
             .map(TaskNode::of)
-            .or_else(|| self.settled.get(&id).copied())
+            .or_else(|| self.settled.get(&id).copied())?;
+        Some(Reached {
+            node,
+            live: record.filter(|record| is_live(record)),
+        })
     }
 
     /// The ownership fields of a known task, live or settled.
     pub(super) fn known_node(&self, id: TaskId) -> Option<TaskNode> {
-        self.live
-            .get(&id)
-            .map(TaskNode::of)
-            .or_else(|| self.settled.get(&id).copied())
+        self.reached(id, None).map(|task| task.node)
     }
 
-    pub(super) fn above<'a>(&'a self, start: Node, overlay: Option<&'a Overlay>) -> Above<'a> {
+    fn above<'a>(&'a self, start: Node, overlay: Option<&'a Overlay>) -> Above<'a> {
         Above {
             state: self,
             overlay,
@@ -364,12 +362,27 @@ impl State {
         }
     }
 
+    /// Only live records inside the walk's boundary. A cascade needs the raw
+    /// walk instead: the core sees background and settled rows too.
+    pub(super) fn live_below<'a>(
+        &'a self,
+        start: Node,
+        walk: Walk<'a>,
+    ) -> impl Iterator<Item = &'a AnyTaskRecord> {
+        self.walk_down(start, walk)
+            .filter(move |task| walk.background == Background::Cross || !task.node.background)
+            .filter_map(|task| task.live)
+    }
+
     /// Whether `owner` has live ordinary owned work (spec §5.5), as the walk
     /// sees it: a live non-background task below it that a walk down reaches
     /// without entering a background task. Owner chains must be loaded.
-    pub(super) fn has_owned_live(&self, owner: TaskId, walk: Walk<'_>) -> bool {
-        self.walk_down(Node::Task(owner), walk)
-            .any(|reached| reached.live.is_some() && !reached.node.background)
+    pub(super) fn owned_work(&self, owner: TaskId, walk: Walk<'_>) -> OwnedWork {
+        if self.live_below(Node::Task(owner), walk).next().is_some() {
+            OwnedWork::Live
+        } else {
+            OwnedWork::Gone
+        }
     }
 
     /// The nearest live task above ended ordinary work `node`, in the
@@ -380,25 +393,17 @@ impl State {
         node: TaskNode,
         overlay: Option<&'a Overlay>,
     ) -> Option<&'a AnyTaskRecord> {
-        let mut current = node;
-        while !current.background {
-            let owner = match current.owner {
-                Some(owner) => owner,
-                None => match self.edge(current.conversation_id, overlay) {
-                    Edge::Loaded(Some(owner)) => owner,
-                    Edge::Loaded(None) | Edge::Unloaded => return None,
-                },
-            };
-            let record = overlay
-                .and_then(|overlay| overlay.tasks.get(&owner))
-                .or_else(|| self.live.get(&owner));
-            if let Some(record) = record.filter(|record| is_live(record)) {
-                return Some(record);
+        if node.background {
+            return None;
+        }
+        for step in self.above(node.parent(), overlay) {
+            if let Step::Task(task) = step {
+                // A live background task holds its own work, but nothing
+                // below it holds its owner.
+                if task.live.is_some() || task.node.background {
+                    return task.live;
+                }
             }
-            current = match record {
-                Some(record) => TaskNode::of(record),
-                None => *self.settled.get(&owner)?,
-            };
         }
         None
     }
@@ -421,8 +426,8 @@ impl State {
                         return Some(true);
                     }
                 }
-                Step::Task { node, .. } => {
-                    if node.background && background == Background::Boundary {
+                Step::Task(task) => {
+                    if task.node.background && background == Background::Boundary {
                         return Some(false);
                     }
                 }
@@ -443,11 +448,14 @@ impl State {
             match step {
                 Step::Unknown => return false,
                 Step::Conversation(_) => {}
-                Step::Task { id, node } => {
-                    if self.live.get(&id).is_some_and(cancellation_intent) {
+                Step::Task(task) => {
+                    if task
+                        .live
+                        .is_some_and(|record| self.intent.contains(&record.id))
+                    {
                         return true;
                     }
-                    if node.background {
+                    if task.node.background {
                         return false;
                     }
                 }
@@ -472,8 +480,9 @@ impl State {
             return false;
         }
         let busy = |start: ConversationId| {
-            self.walk_down(Node::Conversation(start), Walk::default())
-                .any(|reached| reached.live.is_some() && !reached.node.background)
+            self.live_below(Node::Conversation(start), Walk::default())
+                .next()
+                .is_some()
         };
         match conversation_id {
             Some(id) => !busy(id),

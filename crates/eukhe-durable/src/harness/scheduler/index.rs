@@ -2,9 +2,10 @@
 //! record updates them, chain loads install known nodes, and a sweep drops
 //! the nodes no live work hangs below any more.
 
-use crate::types::{AnyTaskRecord, ConversationId, TaskId, TaskState, TaskStatus};
+use crate::types::{AnyTaskRecord, ConversationId, TaskId, TaskStatus};
 
 use super::ownership::{cancellation_intent, parent_of, Node, TaskNode};
+use super::reservation::wait_members;
 use super::state::State;
 
 impl State {
@@ -30,21 +31,13 @@ impl State {
             // anything is forgotten: the walk up to the task it held passes
             // the ended tasks between them. Its chain is loaded, as every
             // commit that ends a task loads the chains of `unloaded` first.
-            let above = self.nearest_live_above(node, None).map(|above| {
-                (
-                    above.id,
-                    above.state.status() == TaskStatus::Completing,
-                    above.abort_requested,
-                )
-            });
-            match above {
-                Some((above, true, _)) => {
-                    self.finalize_checks.insert(above);
+            if let Some(above) = self.nearest_live_above(node, None) {
+                let owner = above.id;
+                if above.state.status() == TaskStatus::Completing {
+                    self.finalize_checks.insert(owner);
+                } else if above.abort_requested {
+                    self.runnable.insert(owner);
                 }
-                Some((above, false, true)) => {
-                    self.runnable.insert(above);
-                }
-                Some((_, false, false)) | None => {}
             }
             if let Some(waiters) = self.waiters.get(&id) {
                 self.runnable.extend(waiters.iter().copied());
@@ -73,20 +66,15 @@ impl State {
         } else {
             self.runnable.insert(id);
         }
-        if let TaskState::Waiting { on, .. } = &record.state {
-            for member in on {
-                self.waiters.entry(*member).or_default().insert(id);
-            }
+        for member in wait_members(record) {
+            self.waiters.entry(*member).or_default().insert(id);
         }
         previous
     }
 
     /// Drop a replaced waiting record from `waiters`.
     fn unwait(&mut self, previous: &AnyTaskRecord) {
-        let TaskState::Waiting { on, .. } = &previous.state else {
-            return;
-        };
-        for member in on {
+        for member in wait_members(previous) {
             if let Some(waiters) = self.waiters.get_mut(member) {
                 waiters.shift_remove(&previous.id);
                 if waiters.is_empty() {
@@ -118,32 +106,26 @@ impl State {
                     }
                     Some(Some(owner)) => Node::Task(*owner),
                 },
-                Node::Task(id) => match self.known_node(id) {
-                    None => return,
-                    Some(known) => known.parent(),
-                },
+                Node::Task(id) => {
+                    let Some(known) = self.known_node(id) else {
+                        return;
+                    };
+                    known.parent()
+                }
             };
-            let listed = self
-                .below
-                .get(&parent)
-                .is_some_and(|children| children.contains(&node));
-            if listed == needed {
-                return;
-            }
             if needed {
-                let first = !self.below.contains_key(&parent);
-                self.below.entry(parent).or_default().insert(node);
-                if !first {
+                let children = self.below.entry(parent).or_default();
+                if !children.insert(node) || children.len() > 1 {
                     return;
                 }
             } else {
-                if let Some(children) = self.below.get_mut(&parent) {
-                    children.shift_remove(&node);
-                    if !children.is_empty() {
-                        return;
-                    }
-                    self.below.remove(&parent);
+                let Some(children) = self.below.get_mut(&parent) else {
+                    return;
+                };
+                if !children.shift_remove(&node) || !children.is_empty() {
+                    return;
                 }
+                self.below.remove(&parent);
                 self.drop_if_unneeded(parent);
             }
             node = parent;

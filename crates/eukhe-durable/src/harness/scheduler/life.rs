@@ -52,12 +52,6 @@ enum Given<'a> {
     Outcome(&'a TaskOutcome),
 }
 
-/// Where a handle of the reply points.
-enum Source<'a> {
-    State(&'a TaskState),
-    Outcome(&'a TaskOutcome),
-}
-
 fn policy(policy: JoinPolicy) -> life::Policy {
     match policy {
         JoinPolicy::FailFast => life::Policy::FailFast,
@@ -100,27 +94,35 @@ fn unknown(handle: u64) -> SessionError {
     ))
 }
 
-fn source<'a>(handle: u64, current: &'a TaskState, given: &Given<'a>) -> SessionResult<Source<'a>> {
+/// Only a state can supply a checkpoint or a wait. A scheduler-decided
+/// outcome is a payload in its own right, handled by `held`.
+fn source<'a>(
+    handle: u64,
+    current: &'a TaskState,
+    given: &Given<'a>,
+) -> SessionResult<&'a TaskState> {
     match (handle, given) {
-        (CURRENT, _) => Ok(Source::State(current)),
-        (GIVEN, Given::Next(next)) => Ok(Source::State(next)),
-        (GIVEN, Given::Outcome(outcome)) => Ok(Source::Outcome(outcome)),
+        (CURRENT, _) => Ok(current),
+        (GIVEN, Given::Next(next)) => Ok(next),
         (_, Given::Nothing | Given::Next(_) | Given::Outcome(_)) => Err(unknown(handle)),
     }
 }
 
 fn checkpoint(handle: u64, current: &TaskState, given: &Given<'_>) -> SessionResult<JsonValue> {
-    match source(handle, current, given)? {
-        Source::State(state) => state.checkpoint().cloned().ok_or_else(|| unknown(handle)),
-        Source::Outcome(_) => Err(unknown(handle)),
-    }
+    source(handle, current, given)?
+        .checkpoint()
+        .cloned()
+        .ok_or_else(|| unknown(handle))
 }
 
 fn held(handle: u64, current: &TaskState, given: &Given<'_>) -> SessionResult<TaskOutcome> {
-    match source(handle, current, given)? {
-        Source::State(state) => state.outcome().cloned().ok_or_else(|| unknown(handle)),
-        Source::Outcome(outcome) => Ok(outcome.clone()),
+    if let (GIVEN, Given::Outcome(outcome)) = (handle, given) {
+        return Ok((*outcome).clone());
     }
+    source(handle, current, given)?
+        .outcome()
+        .cloned()
+        .ok_or_else(|| unknown(handle))
 }
 
 /// The record state the core's answer names, its payloads picked by handle.
@@ -135,23 +137,19 @@ fn realize(state: life::State, current: &TaskState, given: &Given<'_>) -> Sessio
         life::State::Waiting {
             checkpoint: c,
             policy: p,
-        } => match source(c, current, given)? {
-            Source::State(TaskState::Waiting { checkpoint, on, .. }) => TaskState::Waiting {
+        } => {
+            let TaskState::Waiting { checkpoint, on, .. } = source(c, current, given)? else {
+                return Err(unknown(c));
+            };
+            TaskState::Waiting {
                 checkpoint: checkpoint.clone(),
                 on: on.clone(),
                 policy: match p {
                     life::Policy::FailFast => JoinPolicy::FailFast,
                     life::Policy::AllSettled => JoinPolicy::AllSettled,
                 },
-            },
-            Source::State(
-                TaskState::Pending { .. }
-                | TaskState::Running { .. }
-                | TaskState::Completing { .. }
-                | TaskState::Terminal { .. },
-            )
-            | Source::Outcome(_) => return Err(unknown(c)),
-        },
+            }
+        }
         life::State::Completing { outcome: o } => TaskState::Completing {
             outcome: held(o.payload, current, given)?,
         },
@@ -178,10 +176,9 @@ fn step(record: &AnyTaskRecord, event: Event, given: &Given<'_>) -> SessionResul
     }
 }
 
-fn owned_live(owned: OwnedWork) -> bool {
-    match owned {
-        OwnedWork::Live => true,
-        OwnedWork::Gone => false,
+impl OwnedWork {
+    fn is_live(self) -> bool {
+        self == Self::Live
     }
 }
 
@@ -238,7 +235,7 @@ pub(super) fn commit(
         record,
         Event::Commit {
             next: committed,
-            owned_live: owned_live(owned),
+            owned_live: owned.is_live(),
         },
         &Given::Next(next),
     )
@@ -259,7 +256,7 @@ pub(super) fn settle(
         record,
         Event::Settle {
             outcome: outcome(decided, GIVEN),
-            owned_live: owned_live(owned),
+            owned_live: owned.is_live(),
         },
         &Given::Outcome(decided),
     )
@@ -275,7 +272,7 @@ pub(super) fn finalize(record: &AnyTaskRecord, owned: OwnedWork) -> SessionResul
     step(
         record,
         Event::Finalize {
-            owned_live: owned_live(owned),
+            owned_live: owned.is_live(),
         },
         &Given::Nothing,
     )

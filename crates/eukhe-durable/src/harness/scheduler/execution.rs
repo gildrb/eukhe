@@ -14,13 +14,13 @@ use futures::future::{BoxFuture, Shared};
 use crate::harness::types::{Agent, RegistrySnapshot};
 use crate::session::{SessionError, SessionResult, TransactionScope, Tx};
 use crate::tasks::{AnyTask, NextTaskState, RunningTask, TaskRuntimeBackend};
-use crate::types::{AnyTaskRecord, JoinPolicy, TaskId, TaskOutcomeError, TaskState, TaskStatus};
+use crate::types::{AnyTaskRecord, JoinPolicy, TaskId, TaskOutcomeError, TaskStatus};
 
 use super::invocation::{Invocation, InvocationMode};
 use super::life::{self, OwnedWork};
 use super::mirror::{checkpoint_of, with_state, Queued};
 use super::ownership::{is_live, parent_of, Node, Overlay, Walk};
-use super::reservation::{can_reserve, Reservation};
+use super::reservation::{can_reserve, wait_members, Reservation};
 use super::runtime::InvocationRuntime;
 use super::state::State;
 use super::{Inner, SchedulerOutcome};
@@ -235,14 +235,7 @@ impl Inner {
     ) -> SessionResult<Decision> {
         // 3. abort mark: end; a fresh abort invocation starts once the task's
         // ordinary owned work is gone.
-        if current.abort_requested {
-            return Ok(Decision::End);
-        }
-        // An owner's cancellation intent ends it too, before its cascade marks
-        // it; reservation then holds it back.
-        if !current.background && self.lock().below_cancelled(parent_of(current)) {
-            self.lock().cascade_pending = true;
-            self.schedule_reconcile();
+        if current.abort_requested || self.defer_for_cascade(current) {
             return Ok(Decision::End);
         }
         let Some(previous) = previous else {
@@ -270,42 +263,36 @@ impl Inner {
             state.snapshot = snapshot;
             state.task.clone()
         };
-        let replaced = next
-            .as_ref()
-            .is_none_or(|next| !AnyTask::ptr_eq(next, &task));
-        if replaced {
-            if let Some(next) = &next {
-                if can_reserve(next, current) {
-                    tx.set_task(with_state(current, life::requeue(current)?))?;
-                    return Ok(Decision::End);
-                }
-            }
-            let fresh = {
-                let mut state = phase.lock();
-                let fresh = match &state.reported {
-                    None => true,
-                    Some(reported) => !same_task(reported.task.as_ref(), next.as_ref()),
-                };
-                if fresh {
-                    state.reported = Some(ReportedTask { task: next.clone() });
-                }
-                fresh
-            };
-            if fresh {
-                let cause = if next.is_none() {
-                    "missing_task"
-                } else {
-                    "incompatible_task"
-                };
-                self.report(SessionError::other(DefinitionKept {
-                    message: format!(
-                        "Task {} keeps running under its old {} definition",
-                        current.id, current.kind
-                    ),
-                    cause,
-                }));
-            }
+        if same_task(Some(&task), next.as_ref()) {
+            return Ok(Decision::Continue);
         }
+        if next.as_ref().is_some_and(|next| can_reserve(next, current)) {
+            tx.set_task(with_state(current, life::requeue(current)?))?;
+            return Ok(Decision::End);
+        }
+        let cause = if next.is_none() {
+            "missing_task"
+        } else {
+            "incompatible_task"
+        };
+        {
+            let mut state = phase.lock();
+            if state
+                .reported
+                .as_ref()
+                .is_some_and(|reported| same_task(reported.task.as_ref(), next.as_ref()))
+            {
+                return Ok(Decision::Continue);
+            }
+            state.reported = Some(ReportedTask { task: next });
+        }
+        self.report(SessionError::other(DefinitionKept {
+            message: format!(
+                "Task {} keeps running under its old {} definition",
+                current.id, current.kind
+            ),
+            cause,
+        }));
         Ok(Decision::Continue)
     }
 
@@ -317,13 +304,7 @@ impl Inner {
             task,
             snapshot,
         } = reservation;
-        let current = {
-            let state = self.lock();
-            if state.closing {
-                return;
-            }
-            state.live.get(&invocation.task_id).cloned()
-        };
+        let current = self.lock().running(invocation.task_id);
         // The reservation committed `running`; nothing else changes the state
         // before the abort handler commits.
         let Some(current) = current.and_then(RunningTask::from_record) else {
@@ -373,26 +354,19 @@ impl Inner {
             .session
             .commit_with(
                 move |tx| async move {
-                    let (current, closing) = {
-                        let state = inner.lock();
-                        let current = state
-                            .live
-                            .get(&ending.task_id)
-                            .filter(|found| found.state.status() == TaskStatus::Running)
-                            .cloned();
-                        (current, state.closing)
+                    let current = inner.lock().running(ending.task_id);
+                    let Some(current) = current else {
+                        inner.end(&ending);
+                        return Ok(None);
                     };
-                    let decision = match &current {
-                        Some(current) if !closing => decide(&tx, current)?,
-                        Some(_) | None => Decision::End,
-                    };
+                    let decision = decide(&tx, &current)?;
                     let fault = match decision {
-                        Decision::Continue => return Ok(current),
+                        Decision::Continue => return Ok(Some(current)),
                         Decision::End => None,
                         Decision::Fault(error) => Some(error),
                     };
                     inner.end(&ending);
-                    if let (Some(error), Some(current)) = (fault, current) {
+                    if let Some(error) = fault {
                         let error = TaskOutcomeError {
                             message: error.to_string(),
                             detail: None,
@@ -459,38 +433,33 @@ impl Inner {
         current: &AnyTaskRecord,
         next: NextTaskState,
     ) -> SessionResult<()> {
-        let next = next.into_state();
-        if let TaskState::Waiting { on, policy, .. } = &next {
-            self.validate_wait(tx, invocation, current, on, *policy)
-                .await?;
-        }
         // Owned work matters only to an outcome; finding it walks the tree.
         let owned = match &next {
-            TaskState::Terminal { .. } => {
+            NextTaskState::Running { .. } => OwnedWork::Gone,
+            NextTaskState::Waiting { on, policy, .. } => {
+                self.validate_wait(tx, invocation, current, on, *policy)
+                    .await?;
+                OwnedWork::Gone
+            }
+            NextTaskState::Terminal { .. } => {
                 let overlay = Overlay::of(tx);
                 self.load_scopes(Queued::Skip).await?;
                 for record in overlay.tasks.values() {
                     self.load_chain(parent_of(record), Some(&overlay)).await?;
                 }
-                let holds = self.lock().has_owned_live(
+                self.lock().owned_work(
                     current.id,
                     Walk {
                         overlay: Some(&overlay),
                         ..Walk::default()
                     },
-                );
-                if holds {
-                    OwnedWork::Live
-                } else {
-                    OwnedWork::Gone
-                }
+                )
             }
-            TaskState::Pending { .. }
-            | TaskState::Running { .. }
-            | TaskState::Waiting { .. }
-            | TaskState::Completing { .. } => OwnedWork::Gone,
         };
-        tx.set_task(with_state(current, life::commit(current, &next, owned)?))
+        tx.set_task(with_state(
+            current,
+            life::commit(current, &next.into_state(), owned)?,
+        ))
     }
 
     /// A wait names existing tasks, and `failFast` only tasks the waiter
@@ -521,10 +490,8 @@ impl Inner {
         for id in on {
             let staged = {
                 let state = self.lock();
-                overlay
-                    .tasks
-                    .get(id)
-                    .or_else(|| state.live.get(id))
+                state
+                    .candidate(*id, Some(&overlay))
                     .map(|member| (member.owner, is_live(member)))
             };
             let member = match staged {
@@ -575,6 +542,14 @@ impl Inner {
 }
 
 impl State {
+    /// A phase or abort handler can start only for a running task before close.
+    fn running(&self, id: TaskId) -> Option<AnyTaskRecord> {
+        self.live
+            .get(&id)
+            .filter(|record| !self.closing && record.state.status() == TaskStatus::Running)
+            .cloned()
+    }
+
     /// The path from a member of `on` back to `task` in the wait-for graph,
     /// if the wait would close a cycle (spec §5.1). An edge X -> Y means X
     /// cannot settle before Y: Y is in the `on` of waiting X that is not
@@ -613,21 +588,17 @@ impl State {
                 steps.reverse();
                 return Some(steps);
             }
-            let Some(record) = overlay
-                .tasks
-                .get(&id)
-                .or_else(|| self.live.get(&id))
+            let Some(record) = self
+                .candidate(id, Some(overlay))
                 .filter(|record| is_live(record))
             else {
                 continue;
             };
             // An abort-marked task waits only for its owned work, as abort
             // runs bottom-up (`waiting_on`).
-            if let TaskState::Waiting { on, .. } = &record.state {
-                if !record.abort_requested {
-                    for member in on {
-                        reach(&mut from, &mut pending, *member, Some(id));
-                    }
+            if !record.abort_requested {
+                for member in wait_members(record) {
+                    reach(&mut from, &mut pending, *member, Some(id));
                 }
             }
             if !walked.insert(id) {
@@ -643,10 +614,7 @@ impl State {
                     enter: Some(&enter),
                     ..Walk::default()
                 };
-                for reached in self.walk_down(Node::Task(id), walk) {
-                    if reached.live.is_none() || reached.node.background {
-                        continue;
-                    }
+                for reached in self.live_below(Node::Task(id), walk) {
                     found.push(reached.id);
                     reach(&mut from, &mut pending, reached.id, Some(id));
                 }

@@ -16,9 +16,7 @@ use crate::types::{
 
 use super::invocation::InvocationMode;
 use super::life;
-use super::ownership::{
-    cancellation_intent, failed_outcome, owner_task, parent_of, Edge, Node, Overlay, TaskNode,
-};
+use super::ownership::{failed_outcome, owner_task, parent_of, Edge, Node, Overlay, TaskNode};
 use super::state::State;
 use super::{Inner, SCAN_PAGE_SIZE};
 
@@ -39,12 +37,7 @@ pub(super) enum Queued {
 
 /// Replace a live record's state; memos disappear once an outcome is decided.
 pub(super) fn with_state(record: &AnyTaskRecord, state: TaskState) -> AnyTaskRecord {
-    let memos = match state {
-        TaskState::Pending { .. } | TaskState::Running { .. } | TaskState::Waiting { .. } => {
-            record.memos.clone()
-        }
-        TaskState::Completing { .. } | TaskState::Terminal { .. } => None,
-    };
+    let memos = state.checkpoint().and(record.memos.as_ref()).cloned();
     AnyTaskRecord {
         id: record.id,
         conversation_id: record.conversation_id,
@@ -404,7 +397,7 @@ impl State {
         match &record.state {
             TaskState::Completing { .. } => {
                 if previous_status != Some(TaskStatus::Completing) {
-                    if cancellation_intent(record) {
+                    if self.intent.contains(&record.id) {
                         self.cascade_pending = true;
                     }
                     observed.reconcile = true;

@@ -53,17 +53,16 @@ impl InvocationRuntime {
     /// Resolved at most once per phase handler, at first use, with the
     /// invocation's context; fixed for the phase. The resolution runs eagerly,
     /// so a caller that stops waiting leaves it to the next caller.
-    fn agent_resolution(&self) -> SessionResult<AgentResolution> {
-        self.invocation.check()?;
+    fn agent_resolution(&self) -> AgentResolution {
         let resolve = Arc::clone(&self.inner.agent);
         let conversation_id = self.invocation.conversation_id;
         let context = self.invocation.context.clone();
-        Ok(self.phase.agent(move |snapshot| {
+        self.phase.agent(move |snapshot| {
             let handle = tokio::spawn(resolve(conversation_id, snapshot.clone(), context));
             async move { joined(handle).await.map(Arc::new) }
                 .boxed()
                 .shared()
-        }))
+        })
     }
 
     /// Run a committed-state read unless the invocation has ended. `read`
@@ -148,17 +147,16 @@ impl TaskRuntimeBackend for InvocationRuntime {
     }
 
     fn agent(&self, cx: &Context) -> BoxFuture<'static, SessionResult<Arc<Agent>>> {
-        let resolution = match self.agent_resolution() {
-            Ok(resolution) => resolution,
-            Err(error) => return futures::future::ready(Err(error)).boxed(),
-        };
-        let cx = cx.clone();
-        async move {
-            await_with_context(resolution, &cx)
-                .await
-                .map_err(SessionError::Aborted)?
-        }
-        .boxed()
+        self.read(|| {
+            let resolution = self.agent_resolution();
+            let cx = cx.clone();
+            async move {
+                await_with_context(resolution, &cx)
+                    .await
+                    .map_err(SessionError::Aborted)?
+            }
+            .boxed()
+        })
     }
 
     fn settings(&self) -> Settings {
@@ -191,16 +189,15 @@ impl TaskRuntimeBackend for InvocationRuntime {
     }
 
     fn hook_handlers(&self) -> BoxFuture<'static, SessionResult<Vec<HookHandlers>>> {
-        let resolution = match self.agent_resolution() {
-            Ok(resolution) => resolution,
-            Err(error) => return futures::future::ready(Err(error)).boxed(),
-        };
-        let phase = Arc::clone(&self.phase);
-        async move {
-            let agent = resolution.await?;
-            Ok(agent_hooks(&agent, phase.task().name()))
-        }
-        .boxed()
+        self.read(|| {
+            let resolution = self.agent_resolution();
+            let phase = Arc::clone(&self.phase);
+            async move {
+                let agent = resolution.await?;
+                Ok(agent_hooks(&agent, phase.task().name()))
+            }
+            .boxed()
+        })
     }
 
     fn commit(
@@ -467,31 +464,30 @@ impl DocumentObserver for InvocationRuntime {
         resolved: ResolvedAddress,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<Option<DocumentWatch>>> {
-        if let Err(error) = self.invocation.check() {
-            return futures::future::ready(Err(error)).boxed();
-        }
-        let watching = self.inner.session.watch_doc_at(&definition, resolved, cx);
-        let invocation = Arc::clone(&self.invocation);
-        async move {
-            let Some(watch) = watching.await? else {
-                return Ok(None);
-            };
-            if invocation.ended() {
-                drop(watch.stop());
-                return Err(invocation.ended_error());
-            }
-            let key = invocation.add_watch(watch.clone());
-            let closed = watch.closed();
-            let weak = Arc::downgrade(&invocation);
-            tokio::spawn(async move {
-                closed.await;
-                if let Some(invocation) = weak.upgrade() {
-                    invocation.remove_watch(key);
+        self.read(|| {
+            let watching = self.inner.session.watch_doc_at(&definition, resolved, cx);
+            let invocation = Arc::clone(&self.invocation);
+            async move {
+                let Some(watch) = watching.await? else {
+                    return Ok(None);
+                };
+                if invocation.ended() {
+                    drop(watch.stop());
+                    return Err(invocation.ended_error());
                 }
-            });
-            Ok(Some(watch))
-        }
-        .boxed()
+                let key = invocation.add_watch(watch.clone());
+                let closed = watch.closed();
+                let weak = Arc::downgrade(&invocation);
+                tokio::spawn(async move {
+                    closed.await;
+                    if let Some(invocation) = weak.upgrade() {
+                        invocation.remove_watch(key);
+                    }
+                });
+                Ok(Some(watch))
+            }
+            .boxed()
+        })
     }
 }
 

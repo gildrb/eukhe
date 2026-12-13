@@ -16,22 +16,16 @@ use crate::types::{AnyTaskRecord, TaskId, TaskState, TaskStatus};
 
 use super::invocation::{Invocation, InvocationMode};
 use super::life;
-use super::mirror::{with_state, Queued};
+use super::mirror::{checkpoint_of, with_state, Queued};
 use super::ownership::{parent_of, Node, Walk};
 use super::state::{FailedMigration, State};
 use super::{Inner, SchedulerOutcome, TaskScheduler};
 
-/// A definition that can take the task, with the record it runs, or why no
-/// definition can.
-pub(super) enum Resolution {
-    Ready {
-        task: AnyTask,
-        /// The record, migrated when the definition is newer; boxed, as a
-        /// record is far larger than a blocked reason.
-        record: Box<AnyTaskRecord>,
-        migrated: bool,
-    },
-    Blocked(TaskBlockedReason),
+/// A definition that can take the task. Only a migration replaces the
+/// stored record before reservation.
+pub(super) struct Resolution {
+    task: AnyTask,
+    migrated: Option<AnyTaskRecord>,
 }
 
 /// A definition that can take a record, or why none can; deciding it runs no
@@ -100,13 +94,10 @@ fn inspect_task(
     record: &AnyTaskRecord,
     snapshot: &RegistrySnapshot,
 ) -> TaskInspectionState {
-    if state.invocations.contains_key(&record.id) {
-        return TaskInspectionState::Running;
+    if let Some(busy) = state.busy(record) {
+        return busy;
     }
-    if record.state.status() == TaskStatus::Completing {
-        return TaskInspectionState::Completing;
-    }
-    let on = state.waiting_on(record);
+    let on: Vec<_> = state.waiting_on(record).collect();
     if !on.is_empty() {
         return TaskInspectionState::Waiting { on };
     }
@@ -125,28 +116,37 @@ fn inspect_task(
 }
 
 impl State {
+    /// An invocation takes precedence even if its task already holds an outcome.
+    fn busy(&self, record: &AnyTaskRecord) -> Option<TaskInspectionState> {
+        if self.invocations.contains_key(&record.id) {
+            return Some(TaskInspectionState::Running);
+        }
+        (record.state.status() == TaskStatus::Completing).then_some(TaskInspectionState::Completing)
+    }
+
     /// Live tasks a task waits for before its next invocation: its live
     /// ordinary owned work when abort-marked, since abort runs bottom-up,
     /// otherwise the live part of the `on` of a wait.
-    pub(super) fn waiting_on(&self, record: &AnyTaskRecord) -> Vec<TaskId> {
-        if record.abort_requested {
-            return self
-                .walk_down(Node::Task(record.id), Walk::default())
-                .filter(|reached| reached.live.is_some() && !reached.node.background)
-                .map(|reached| reached.id)
-                .collect();
-        }
-        match &record.state {
-            TaskState::Waiting { on, .. } => on
-                .iter()
-                .copied()
-                .filter(|id| self.live.contains_key(id))
-                .collect(),
-            TaskState::Pending { .. }
-            | TaskState::Running { .. }
-            | TaskState::Completing { .. }
-            | TaskState::Terminal { .. } => Vec::new(),
-        }
+    fn waiting_on<'a>(&'a self, record: &'a AnyTaskRecord) -> impl Iterator<Item = TaskId> + 'a {
+        let (owned, on): (_, &[TaskId]) = if record.abort_requested {
+            (
+                Some(self.live_below(Node::Task(record.id), Walk::default())),
+                &[],
+            )
+        } else {
+            (None, wait_members(record))
+        };
+        let children = owned.into_iter().flatten().map(|task| task.id);
+        children.chain(on.iter().copied().filter(|id| self.live.contains_key(id)))
+    }
+}
+
+/// The explicit edges of a wait, including tasks that have already ended.
+pub(super) fn wait_members(record: &AnyTaskRecord) -> &[TaskId] {
+    if let TaskState::Waiting { on, .. } = &record.state {
+        on
+    } else {
+        &[]
     }
 }
 
@@ -185,7 +185,7 @@ fn fit(state: &State, record: &AnyTaskRecord, task: Option<&AnyTask>) -> Fit {
 }
 
 /// `Task {kind} version {version} has no migration from {stored}`.
-pub(super) fn missing_migration(record: &AnyTaskRecord, task: &AnyTask) -> SessionError {
+fn missing_migration(record: &AnyTaskRecord, task: &AnyTask) -> SessionError {
     SessionError::error(format!(
         "Task {} version {} has no migration from {}",
         record.kind,
@@ -202,6 +202,17 @@ pub(super) fn can_reserve(task: &AnyTask, record: &AnyTaskRecord) -> bool {
 }
 
 impl Inner {
+    /// Work below an owner with cancellation intent waits for its cascade
+    /// mark instead of running a phase, even before the cascade has run.
+    pub(super) fn defer_for_cascade(&self, record: &AnyTaskRecord) -> bool {
+        if record.background || !self.lock().below_cancelled(parent_of(record)) {
+            return false;
+        }
+        self.lock().cascade_pending = true;
+        self.schedule_reconcile();
+        true
+    }
+
     pub(super) fn kick(&self) {
         {
             let mut state = self.lock();
@@ -227,10 +238,11 @@ impl Inner {
         F: Future<Output = SessionResult<Vec<Reservation>>> + Send,
     {
         let result: SessionResult<()> = async {
-            for reservation in first.await? {
-                self.start(reservation);
-            }
+            let mut reservations = first.await?;
             loop {
+                for reservation in reservations {
+                    self.start(reservation);
+                }
                 {
                     let mut state = self.lock();
                     if !(state.dirty && state.enabled && !state.closing) {
@@ -238,9 +250,7 @@ impl Inner {
                     }
                     state.dirty = false;
                 }
-                for reservation in self.reserve().await? {
-                    self.start(reservation);
-                }
+                reservations = self.reserve().await?;
             }
         }
         .await;
@@ -282,10 +292,12 @@ impl Inner {
                     }
                     if !state.abandoned.is_empty() {
                         for id in &state.abandoned {
-                            if let Some(record) = state.live.get(id) {
-                                if let Some(marked) = life::marked(record, Mark::Restart) {
-                                    tx.set_task(marked)?;
-                                }
+                            if let Some(marked) = state
+                                .live
+                                .get(id)
+                                .and_then(|record| life::marked(record, Mark::Restart))
+                            {
+                                tx.set_task(marked)?;
                             }
                         }
                         *staged_abandoned
@@ -306,29 +318,11 @@ impl Inner {
                         // (`waiting_on`), found up to the first: it returns
                         // once what it waits for ends, its record changes, or
                         // the work below it ends.
-                        let ready = match state.live.get(&id) {
-                            Some(record)
-                                if record.state.status() != TaskStatus::Completing
-                                    && !state.invocations.contains_key(&id) =>
-                            {
-                                let waits = if record.abort_requested {
-                                    state.has_owned_live(id, Walk::default())
-                                } else {
-                                    match &record.state {
-                                        TaskState::Waiting { on, .. } => {
-                                            on.iter().any(|on| state.live.contains_key(on))
-                                        }
-                                        TaskState::Pending { .. }
-                                        | TaskState::Running { .. }
-                                        | TaskState::Completing { .. }
-                                        | TaskState::Terminal { .. } => false,
-                                    }
-                                };
-                                (!waits).then(|| record.clone())
-                            }
-                            Some(_) | None => None,
-                        };
-                        let Some(record) = ready else {
+                        let ready = state.live.get(&id).filter(|record| {
+                            state.busy(record).is_none()
+                                && state.waiting_on(record).next().is_none()
+                        });
+                        let Some(record) = ready.cloned() else {
                             state.runnable.shift_remove(&id);
                             continue;
                         };
@@ -339,21 +333,14 @@ impl Inner {
                     } else {
                         InvocationMode::Run
                     };
-                    // Work below an owner with cancellation intent waits for its cascade mark
-                    // instead of running a phase; schedule the cascade, which may not have run yet.
-                    if mode == InvocationMode::Run
-                        && !record.background
-                        && inner.lock().below_cancelled(parent_of(&record))
-                    {
-                        inner.lock().cascade_pending = true;
-                        inner.schedule_reconcile();
+                    if mode == InvocationMode::Run && inner.defer_for_cascade(&record) {
                         continue;
                     }
                     let snapshot = snapshot
                         .get_or_insert_with(|| inner.registry.snapshot())
                         .clone();
                     match inner.resolve(&record, &snapshot) {
-                        Resolution::Blocked(reason) => {
+                        Err(reason) => {
                             // An abandoned task waits for its definition, so its abort handler can
                             // clean up.
                             if mode == InvocationMode::Abort && record.abort_reason.is_none() {
@@ -363,14 +350,11 @@ impl Inner {
                                     .await?;
                             }
                         }
-                        Resolution::Ready {
-                            task,
-                            record: resolved,
-                            migrated,
-                        } => {
-                            let running = life::reserve(&resolved)?;
-                            if migrated || running.status() != record.state.status() {
-                                tx.set_task(with_state(&resolved, running))?;
+                        Ok(Resolution { task, migrated }) => {
+                            let resolved = migrated.as_ref().unwrap_or(&record);
+                            let running = life::reserve(resolved)?;
+                            if migrated.is_some() || running.status() != record.state.status() {
+                                tx.set_task(with_state(resolved, running))?;
                             }
                             // Registered on the line, so marks and later
                             // reservations see it and close joins it; `end`
@@ -436,62 +420,49 @@ impl Inner {
         &self,
         record: &AnyTaskRecord,
         snapshot: &RegistrySnapshot,
-    ) -> Resolution {
+    ) -> Result<Resolution, TaskBlockedReason> {
         let fitted = {
             let state = self.lock();
             fit(&state, record, snapshot.task(&record.kind))
         };
         let task = match fitted {
-            Fit::Blocked { reason, .. } => return Resolution::Blocked(reason),
+            Fit::Blocked { reason, .. } => return Err(reason),
             Fit::Task {
                 task,
                 migrates: false,
             } => {
-                return Resolution::Ready {
+                return Ok(Resolution {
                     task,
-                    record: Box::new(record.clone()),
-                    migrated: false,
-                }
+                    migrated: None,
+                });
             }
             Fit::Task {
                 task,
                 migrates: true,
             } => task,
         };
-        let checkpoint = record.state.checkpoint().cloned().unwrap_or_default();
+        let checkpoint = checkpoint_of(record);
         let migrated = task
             .definition()
             .migrate(&record.input, &checkpoint, record.version)
             .unwrap_or_else(|| Err(missing_migration(record, &task)));
         match migrated {
             Ok(Migrated { input, checkpoint }) => {
-                let state = match &record.state {
-                    TaskState::Pending { .. } => TaskState::Pending {
-                        checkpoint: copy_json(&checkpoint),
-                    },
-                    TaskState::Running { .. } => TaskState::Running {
-                        checkpoint: copy_json(&checkpoint),
-                    },
-                    TaskState::Waiting { on, policy, .. } => TaskState::Waiting {
-                        checkpoint: copy_json(&checkpoint),
-                        on: on.clone(),
-                        policy: *policy,
-                    },
-                    TaskState::Completing { .. } | TaskState::Terminal { .. } => {
-                        record.state.clone()
-                    }
-                };
-                let migrated = AnyTaskRecord {
-                    version: task.version(),
-                    input: copy_json(&input),
-                    state,
-                    ..record.clone()
-                };
-                Resolution::Ready {
-                    task,
-                    record: Box::new(migrated),
-                    migrated: true,
+                let mut migrated = record.clone();
+                migrated.version = task.version();
+                migrated.input = copy_json(&input);
+                match &mut migrated.state {
+                    TaskState::Pending { checkpoint: stored }
+                    | TaskState::Running { checkpoint: stored }
+                    | TaskState::Waiting {
+                        checkpoint: stored, ..
+                    } => *stored = copy_json(&checkpoint),
+                    TaskState::Completing { .. } | TaskState::Terminal { .. } => {}
                 }
+                Ok(Resolution {
+                    task,
+                    migrated: Some(migrated),
+                })
             }
             Err(error) => {
                 self.lock().failed_migrations.insert(
@@ -502,7 +473,7 @@ impl Inner {
                     },
                 );
                 self.report(error);
-                Resolution::Blocked(TaskBlockedReason::MigrationFailed)
+                Err(TaskBlockedReason::MigrationFailed)
             }
         }
     }

@@ -19,7 +19,6 @@ use super::invocation::InvocationMode;
 use super::life::{self, OwnedWork};
 use super::mirror::{with_state, Queued};
 use super::ownership::{failed_outcome, is_live, Background, Node, Overlay, Scope, TaskNode, Walk};
-use super::reservation::Resolution;
 use super::{Inner, SchedulerOutcome, TaskScheduler};
 
 /// What `abortTask()` found: the task was marked (or orphaned), or it was
@@ -111,9 +110,9 @@ impl TaskScheduler {
                 }
                 if invocation.is_none() && !matches!(current.state, TaskState::Completing { .. }) {
                     inner.load_scopes(Queued::Skip).await?;
-                    if !inner.lock().has_owned_live(id, Walk::default()) {
+                    if inner.lock().owned_work(id, Walk::default()) == OwnedWork::Gone {
                         let snapshot = inner.registry.snapshot();
-                        if let Resolution::Blocked(reason) = inner.resolve(&current, &snapshot) {
+                        if let Err(reason) = inner.resolve(&current, &snapshot) {
                             let reason = reason.as_str().to_owned();
                             inner
                                 .terminate(&tx, &current, SchedulerOutcome::Orphaned { reason })
@@ -197,13 +196,7 @@ impl TaskScheduler {
                         background,
                         ..Walk::default()
                     };
-                    for found in state.walk_down(Node::Conversation(conversation_id), walk) {
-                        let Some(live) = found.live else {
-                            continue;
-                        };
-                        if found.node.background && background == Background::Boundary {
-                            continue;
-                        }
+                    for live in state.live_below(Node::Conversation(conversation_id), walk) {
                         reached.push(live.id);
                         if let Some(marked) = life::marked(live, by) {
                             tx.set_task(marked)?;
@@ -401,7 +394,7 @@ impl Inner {
                 }
                 let held = {
                     let state = self.lock();
-                    let record = overlay.tasks.get(&id).or_else(|| state.live.get(&id));
+                    let record = state.candidate(id, Some(&overlay));
                     // Only a held outcome finalizes; skip the walk for the rest.
                     let holding =
                         record.filter(|record| record.state.status() == TaskStatus::Completing);
@@ -411,14 +404,7 @@ impl Inner {
                         enter: Some(&enter),
                         ..Walk::default()
                     };
-                    holding.map(|record| {
-                        let owned = if state.has_owned_live(id, walk) {
-                            OwnedWork::Live
-                        } else {
-                            OwnedWork::Gone
-                        };
-                        (record.clone(), owned)
-                    })
+                    holding.map(|record| (record.clone(), state.owned_work(id, walk)))
                 };
                 let Some((record, owned)) = held else {
                     continue;
@@ -463,18 +449,13 @@ impl Inner {
     ) -> SessionResult<()> {
         self.load_scopes(Queued::Skip).await?;
         let overlay = Overlay::of(tx);
-        let holds = self.lock().has_owned_live(
+        let owned = self.lock().owned_work(
             record.id,
             Walk {
                 overlay: Some(&overlay),
                 ..Walk::default()
             },
         );
-        let owned = if holds {
-            OwnedWork::Live
-        } else {
-            OwnedWork::Gone
-        };
         let state = life::settle(record, &outcome.outcome(), owned)?;
         let terminal = state.status() == TaskStatus::Terminal;
         tx.set_task(with_state(record, state))?;
