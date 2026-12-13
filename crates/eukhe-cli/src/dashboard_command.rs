@@ -109,24 +109,8 @@ pub fn run_dashboard_command(args: &[String]) -> i32 {
             return 1;
         }
     };
-    if let Err(error) = tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_max_level(tracing::Level::INFO)
-        .with_target(false)
-        .try_init()
-    {
-        eprintln!("Error: could not start the dashboard log: {error}");
+    let Some(runtime) = crate::public_command::foreground_runtime("dashboard") else {
         return 1;
-    }
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("Error: could not start the dashboard runtime: {error}");
-            return 1;
-        }
     };
     let launcher =
         match crate::interactive_mode::own_launcher(&config.socket_path, &config.new_session_cwd) {
@@ -169,15 +153,8 @@ pub fn run_dashboard_command(args: &[String]) -> i32 {
             signal = tokio::signal::ctrl_c() => signal.context("wait for Ctrl+C"),
         }
     });
-    match served {
-        // Ctrl+C is how a foreground server is meant to stop: a clean exit
-        // 0 on SIGINT.
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            1
-        }
-    }
+    // Ctrl+C is a clean exit for a foreground server.
+    crate::public_command::finish(served)
 }
 
 /// The dashboard configuration: the session dir the CLI uses, the daemon

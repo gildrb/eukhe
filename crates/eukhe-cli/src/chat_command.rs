@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use crate::config::APP_NAME;
+use crate::public_command::{finish, parse_subcommand, run_parsed, ArgumentError, CommandOptions};
 
 /// The parsed `chat` invocation.
 #[derive(Debug, PartialEq, Eq)]
@@ -18,120 +18,40 @@ enum ChatCommand {
     ImportSessions { paths: Vec<String> },
 }
 
-/// Why the `chat` arguments do not parse.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-enum ChatUsageError {
-    /// No subcommand.
-    #[error("Missing chat command.")]
-    Missing,
-    #[error(
-        "Unknown chat command: {subcommand}{}",
-        .suggestion.as_ref().map_or_else(String::new, |s| format!(" (did you mean \"{s}\"?)"))
-    )]
-    Unknown {
-        subcommand: String,
-        suggestion: Option<String>,
-    },
-    #[error("--out requires a file path")]
-    OutWithoutPath,
-    #[error("unknown option {0:?}")]
-    UnknownOption(String),
-    #[error("Usage: {app} chat view", app = APP_NAME)]
-    ViewUsage,
-    #[error("Usage: {app} chat status [--json]", app = APP_NAME)]
-    StatusUsage,
-    #[error("Usage: {app} chat browse [--out <path>]", app = APP_NAME)]
-    BrowseUsage,
-    #[error("Usage: {app} chat import sessions <path>...", app = APP_NAME)]
-    ImportUsage,
-}
-
 /// Parse the subcommand and its flags.
-fn parse_chat_command(args: &[String]) -> Result<ChatCommand, ChatUsageError> {
-    let children: Vec<&str> = crate::command_registry::get_child_command_specs(&["chat"])
-        .into_iter()
-        .map(|spec| spec.path[spec.path.len() - 1])
-        .collect();
-    let Some(subcommand) = args.first() else {
-        return Err(ChatUsageError::Missing);
-    };
-    if !children.contains(&subcommand.as_str()) {
-        return Err(ChatUsageError::Unknown {
-            subcommand: subcommand.clone(),
-            suggestion: eukhe_bend::rules::slash::suggestion(subcommand, &children)
-                .map(str::to_owned),
-        });
-    }
-    let mut json = false;
-    let mut out: Option<String> = None;
-    let mut operands: Vec<String> = Vec::new();
-    let mut rest = args[1..].iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--out" => {
-                let Some(value) = rest.next() else {
-                    return Err(ChatUsageError::OutWithoutPath);
-                };
-                out = Some(value.clone());
-            }
-            other if other.starts_with('-') => {
-                return Err(ChatUsageError::UnknownOption(other.to_owned()))
-            }
-            other => operands.push(other.to_string()),
+fn parse_chat_command(args: &[String]) -> Result<ChatCommand, ArgumentError> {
+    let (
+        spec,
+        CommandOptions {
+            json,
+            out,
+            mut operands,
+        },
+    ) = parse_subcommand("chat", args)?;
+    match (spec.path[1], operands.as_slice()) {
+        ("view", []) if !json && out.is_none() => Ok(ChatCommand::View),
+        ("status", []) if out.is_none() => Ok(ChatCommand::Status { json }),
+        ("browse", []) if !json => Ok(ChatCommand::Browse { out }),
+        ("import", [kind, _, ..]) if kind == "sessions" && !json && out.is_none() => {
+            operands.remove(0);
+            Ok(ChatCommand::ImportSessions { paths: operands })
         }
-    }
-    match subcommand.as_str() {
-        "view" if operands.is_empty() && !json && out.is_none() => Ok(ChatCommand::View),
-        "view" => Err(ChatUsageError::ViewUsage),
-        "status" if operands.is_empty() && out.is_none() => Ok(ChatCommand::Status { json }),
-        "status" => Err(ChatUsageError::StatusUsage),
-        "browse" if operands.is_empty() && !json => Ok(ChatCommand::Browse { out }),
-        "browse" => Err(ChatUsageError::BrowseUsage),
-        "import" => {
-            if json || out.is_some() {
-                return Err(ChatUsageError::ImportUsage);
-            }
-            let mut operands = operands.into_iter();
-            match operands.next().as_deref() {
-                Some("sessions") => {
-                    let paths: Vec<String> = operands.collect();
-                    if paths.is_empty() {
-                        return Err(ChatUsageError::ImportUsage);
-                    }
-                    Ok(ChatCommand::ImportSessions { paths })
-                }
-                _ => Err(ChatUsageError::ImportUsage),
-            }
-        }
-        _ => Err(ChatUsageError::Missing),
+        _ => Err(ArgumentError::Usage(spec.usage)),
     }
 }
 
 /// Run the `chat` command; returns the process exit code.
 pub fn run_chat_command(args: &[String]) -> i32 {
-    let command = match parse_chat_command(args) {
-        Ok(command) => command,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            eprintln!("Run \"{} help chat\" for usage.", crate::config::APP_NAME);
-            return 2;
-        }
-    };
-    let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    else {
-        eprintln!("Error: could not start the chat runtime.");
-        return 1;
-    };
-    match runtime.block_on(run(command)) {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            1
-        }
-    }
+    run_parsed("chat", parse_chat_command(args), |command| {
+        let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        else {
+            eprintln!("Error: could not start the chat runtime.");
+            return 1;
+        };
+        finish(runtime.block_on(run(command)))
+    })
 }
 
 async fn run(command: ChatCommand) -> anyhow::Result<()> {
@@ -155,10 +75,7 @@ async fn run(command: ChatCommand) -> anyhow::Result<()> {
                     "unsummarized": view.unsummarized,
                     "owner": view.live,
                 });
-                println!(
-                    "{}",
-                    crate::json_out::json_document(&document).map_err(anyhow::Error::msg)?
-                );
+                crate::json_out::print_json_document(&document).map_err(anyhow::Error::msg)?;
             } else {
                 println!("Chat:          {}", dir.display());
                 println!("Messages:      {}", view.messages);

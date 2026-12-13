@@ -5,9 +5,7 @@
 // the narrowing sits at OS/protocol boundaries where the values are
 // bounded (pid syscalls, epoch/elapsed milliseconds, calendar math,
 // guarded parses), and checked conversions would add panic paths where
-// silent wrap was deliberate (the one genuinely-suspect family, args.rs's
-// parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
-// dossier for the conductor).
+// silent wrap was deliberate.
 #![allow(
     clippy::large_futures,
     clippy::too_many_lines,
@@ -207,7 +205,7 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
         return Ok(crate::config_command::run());
     }
 
-    let parsed = args::parse_args(&args);
+    let mut parsed = args::parse_args(&args);
     // Help is recognized before any other validation: a `--help` anywhere
     // prints help and exits 0, even next to invalid options. `--version`
     // comes next; only then do the parse diagnostics fail the run.
@@ -219,18 +217,16 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
         println!("{}", crate::config::version());
         return Ok(0);
     }
-    if !parsed.diagnostics.is_empty() {
-        for diagnostic in &parsed.diagnostics {
-            let label = if diagnostic.is_error {
-                "Error"
-            } else {
-                "Warning"
-            };
-            eprintln!("{label}: {}", diagnostic.message);
-        }
-        if parsed.diagnostics.iter().any(|d| d.is_error) {
-            return Ok(2);
-        }
+    for diagnostic in &parsed.diagnostics {
+        let label = if diagnostic.is_error {
+            "Error"
+        } else {
+            "Warning"
+        };
+        eprintln!("{label}: {}", diagnostic.message);
+    }
+    if parsed.diagnostics.iter().any(|d| d.is_error) {
+        return Ok(2);
     }
 
     let app_mode = mode::AppMode::resolve(&parsed, std::io::stdin().is_terminal());
@@ -278,7 +274,7 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
         return run_worker_mode();
     }
 
-    if let Some(fork) = &parsed.fork {
+    if parsed.fork.is_some() {
         let mut conflicting_flags: Vec<&str> = Vec::new();
         if parsed.continue_ {
             conflicting_flags.push("--continue");
@@ -292,25 +288,21 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
         if !conflicting_flags.is_empty() {
             return Err(CliError::ForkConflict(conflicting_flags));
         }
-        let _ = fork;
     }
 
     // cwd: chdir before anything cwd-bound runs.
-    let cwd = match &parsed.cwd {
-        Some(cwd) => {
-            let cwd = crate::config::expand_tilde_path(cwd);
-            let from = std::env::current_dir().map_err(CliError::CurrentDir)?;
-            if let Err(source) = std::env::set_current_dir(&cwd) {
-                return Err(CliError::Chdir {
-                    from,
-                    to: cwd,
-                    source,
-                });
-            }
-            std::env::current_dir().map_err(CliError::CurrentDir)?
+    if let Some(cwd) = &parsed.cwd {
+        let cwd = crate::config::expand_tilde_path(cwd);
+        let from = std::env::current_dir().map_err(CliError::CurrentDir)?;
+        if let Err(source) = std::env::set_current_dir(&cwd) {
+            return Err(CliError::Chdir {
+                from,
+                to: cwd,
+                source,
+            });
         }
-        None => std::env::current_dir().map_err(CliError::CurrentDir)?,
-    };
+    }
+    let cwd = std::env::current_dir().map_err(CliError::CurrentDir)?;
 
     if crate::config::is_truthy_env_flag(
         std::env::var(crate::config::ENV_STARTUP_BENCHMARK)
@@ -334,7 +326,6 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     let session_dir = (session_dir.source != eukhe_core::settings::SessionDirSource::Default)
         .then_some(session_dir.path);
 
-    let mut cli_messages = parsed.messages.clone();
     // TS main's startup branches read piped stdin for every mode but the
     // stdio-protocol ones (rpc/acp/daemon keep stdin for the transport),
     // with the idle window so an open, silent pipe cannot hang the boot.
@@ -368,41 +359,30 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
         }
     };
     let initial_message = initial_message::build_initial_message(
-        &mut cli_messages,
+        &mut parsed.messages,
         file_text.as_deref(),
         stdin_content.as_deref(),
     )
     .initial_message;
-    let config = match mode::runtime_config_from_args(
-        &parsed,
-        cwd,
-        agent_dir,
-        session_dir.clone(),
-        app_mode,
-    ) {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            return Ok(2);
-        }
-    };
+    let config =
+        mode::runtime_config_from_args(&parsed, cwd, agent_dir, session_dir.clone(), app_mode)?;
     let options = mode::RunOptions {
         app_mode,
         config,
         session: mode::SessionOptions {
             continue_recent: parsed.continue_,
             resume_bare: parsed.resume_bare,
-            resume: parsed.resume.clone(),
-            fork: parsed.fork.clone(),
+            resume: parsed.resume,
+            fork: parsed.fork,
             no_session: parsed.no_session,
             session_dir,
             cwd_from_flag: parsed.cwd.is_some(),
         },
-        messages: cli_messages,
+        messages: parsed.messages,
         initial_message,
         initial_images,
-        file_args: parsed.file_args.clone(),
-        daemon_socket: parsed.daemon_socket.clone(),
+        file_args: parsed.file_args,
+        daemon_socket: parsed.daemon_socket,
         list_models: parsed.list_models,
         verbose: parsed.verbose,
         offline: parsed.offline,

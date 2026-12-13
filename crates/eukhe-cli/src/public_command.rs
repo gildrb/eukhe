@@ -6,8 +6,9 @@ use std::collections::HashSet;
 use crate::args::{parse_args, INTERNAL_RUNTIME_COMMAND_MARKER};
 
 use crate::command_registry::{
-    command_aliases, find_command_suggestion, format_command_help, format_top_level_help,
-    get_child_command_specs, get_command_spec, public_command_names, REMOVED_COMMAND_NAMES,
+    child_names, command_aliases, find_command_suggestion, format_command_help,
+    format_top_level_help, get_command_spec, public_command_names, CommandSpec,
+    REMOVED_COMMAND_NAMES,
 };
 use crate::config::APP_NAME;
 use crate::global_flags::{extract_help_command_path, rotate_global_flags_before_command};
@@ -38,6 +39,148 @@ fn continue_with(args: Vec<String>) -> PublicCommandResult {
         handled: false,
         args,
         ..HANDLED
+    }
+}
+
+/// Usage diagnostics shared by commands with registry-backed subcommands.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ArgumentError {
+    #[error("Missing {0} command.")]
+    Missing(&'static str),
+    #[error("Unknown {parent} command: {word}{}", .suggestion.map_or_else(String::new, |s| format!(" (did you mean \"{s}\"?)")))]
+    Unknown {
+        parent: &'static str,
+        word: String,
+        suggestion: Option<&'static str>,
+    },
+    #[error("--out requires a file path")]
+    OutWithoutPath,
+    #[error("unknown option: {0}")]
+    UnknownOption(String),
+    #[error("unknown option {0:?}")]
+    UnknownChatOption(String),
+    #[error("Usage: {APP_NAME} {0}")]
+    Usage(&'static str),
+}
+
+impl ArgumentError {
+    pub(crate) fn unknown(parent: &'static str, word: &str) -> Self {
+        Self::Unknown {
+            parent,
+            word: word.to_owned(),
+            suggestion: find_command_suggestion(word, &child_names(&[parent])),
+        }
+    }
+}
+
+/// Only chat and factory consume a path after --out. Its value is literal,
+/// even if it looks like another flag. The last occurrence wins.
+#[derive(Default)]
+pub(crate) struct CommandOptions {
+    pub json: bool,
+    pub out: Option<String>,
+    pub operands: Vec<String>,
+}
+
+impl CommandOptions {
+    pub(crate) fn parse(parent: &str, args: &[String]) -> Result<Self, ArgumentError> {
+        let mut options = Self::default();
+        let mut rest = args.iter();
+        while let Some(arg) = rest.next() {
+            match arg.as_str() {
+                "--json" => options.json = true,
+                "--out" if matches!(parent, "factory" | "chat") => {
+                    options.out = Some(rest.next().ok_or(ArgumentError::OutWithoutPath)?.clone());
+                }
+                flag if flag.starts_with('-') => {
+                    return Err(if parent == "chat" {
+                        ArgumentError::UnknownChatOption(arg.clone())
+                    } else {
+                        ArgumentError::UnknownOption(arg.clone())
+                    });
+                }
+                _ => options.operands.push(arg.clone()),
+            }
+        }
+        Ok(options)
+    }
+}
+
+/// Validate the name before looking at flags. The same spec supplies the
+/// usage line if the operands don't fit the selected command.
+pub(crate) fn parse_subcommand(
+    parent: &'static str,
+    args: &[String],
+) -> Result<(&'static CommandSpec, CommandOptions), ArgumentError> {
+    let (word, args) = args.split_first().ok_or(ArgumentError::Missing(parent))?;
+    let spec =
+        get_command_spec(&[parent, word]).ok_or_else(|| ArgumentError::unknown(parent, word))?;
+    Ok((spec, CommandOptions::parse(parent, args)?))
+}
+
+pub(crate) fn usage_failure(command: &str, error: impl std::fmt::Display) -> i32 {
+    eprintln!("Error: {error}");
+    eprintln!("Run \"{APP_NAME} help {command}\" for usage.");
+    2
+}
+
+/// Run a parsed command or report its argument error with the command's help path.
+pub(crate) fn run_parsed<T, E: std::fmt::Display>(
+    name: &str,
+    parsed: Result<T, E>,
+    run: impl FnOnce(T) -> i32,
+) -> i32 {
+    match parsed {
+        Ok(command) => run(command),
+        Err(error) => usage_failure(name, error),
+    }
+}
+
+/// A command that prints its own output and reports operational errors with context.
+pub(crate) fn finish(result: Result<(), impl std::fmt::Display>) -> i32 {
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("Error: {error:#}");
+            1
+        }
+    }
+}
+
+/// Both foreground services send the log to stderr before starting their runtime.
+pub(crate) fn foreground_runtime(name: &str) -> Option<tokio::runtime::Runtime> {
+    if let Err(error) = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(tracing::Level::INFO)
+        .with_target(false)
+        .try_init()
+    {
+        eprintln!("Error: could not start the {name} log: {error}");
+        return None;
+    }
+    match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => Some(runtime),
+        Err(error) => {
+            eprintln!("Error: could not start the {name} runtime: {error}");
+            None
+        }
+    }
+}
+
+/// The current-thread runtime for kernel and tiny-model downloads.
+pub(crate) fn async_runtime() -> Option<tokio::runtime::Runtime> {
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => Some(runtime),
+        Err(error) => {
+            eprintln!("Error: cannot start the async runtime: {error}");
+            None
+        }
     }
 }
 
@@ -133,11 +276,7 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
         // A bare `help` shows the top-level help; a path resolves to that
         // command's help, or fails as a usage error naming the unknown
         // segment.
-        if let Some(help_path) = extract_help_command_path(&args, 1) {
-            return print_requested_help(&help_path);
-        }
-        println!("{}", format_top_level_help());
-        return HANDLED;
+        return print_requested_help(&extract_help_command_path(&args, 1).unwrap_or_default());
     }
 
     let Some(command) = args.first() else {
@@ -278,10 +417,7 @@ fn print_requested_help(path: &[String]) -> PublicCommandResult {
         return HANDLED;
     }
     let parent = &path_ref[..path_ref.len() - 1];
-    let candidates: Vec<&str> = get_child_command_specs(parent)
-        .into_iter()
-        .map(|spec| spec.path[spec.path.len() - 1])
-        .collect();
+    let candidates = child_names(parent);
     let suggestion = eukhe_bend::rules::slash::suggestion(&path[path.len() - 1], &candidates);
     let message = format!("Unknown command: {}", path.join(" "));
     let hint = suggestion.map(|suggestion| {
@@ -356,10 +492,7 @@ fn run_nested_command(parent: &str, args: &[String]) -> PublicCommandResult {
             Some("Use \"eukhe package remove\".".to_string()),
         );
     }
-    let children: Vec<&str> = get_child_command_specs(&[parent])
-        .into_iter()
-        .map(|spec| spec.path[spec.path.len() - 1])
-        .collect();
+    let children = child_names(&[parent]);
     let Some(subcommand) = subcommand.filter(|name| children.contains(name)) else {
         return nested_usage(parent, subcommand, &children);
     };

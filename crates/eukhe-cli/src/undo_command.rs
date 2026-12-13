@@ -11,7 +11,7 @@ use eukhe_types::daemon::DaemonCommand;
 use eukhe_types::undo::{diff_text, undo_text, DiffScope, TurnDiffReply, UndoReply};
 use serde_json::{Map, Value};
 
-use crate::config::APP_NAME;
+use crate::public_command::{finish, run_parsed};
 
 /// The command the user typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,24 +77,9 @@ pub(crate) fn run_undo_command(which: Which, args: &[String]) -> i32 {
         Which::Undo => "undo",
         Which::Diff => "diff",
     };
-    let command = match parse(which, args) {
-        Ok(command) => command,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            eprintln!("Run \"{APP_NAME} help {name}\" for usage.");
-            return 2;
-        }
-    };
-    match run(&command) {
-        Ok(text) => {
-            print!("{text}");
-            0
-        }
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            1
-        }
-    }
+    run_parsed(name, parse(which, args), |command| {
+        finish(run(&command).map(|text| print!("{text}")))
+    })
 }
 
 fn run(command: &UndoCommand) -> Result<String> {

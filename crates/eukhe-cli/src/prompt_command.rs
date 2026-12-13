@@ -67,11 +67,7 @@ pub fn run_prompt_command(args: &[String]) -> i32 {
             }
             return 0;
         }
-        Err(error) => {
-            eprintln!("Error: {error}");
-            eprintln!("Run \"eukhe help prompt\" for usage.");
-            return 2;
-        }
+        Err(error) => return crate::public_command::usage_failure("prompt", error),
     };
     let cwd = parsed
         .cwd
@@ -195,17 +191,11 @@ fn print_json(breakdown: &eukhe_core::prompts::SystemPromptBreakdown) -> i32 {
             })
         })
         .collect::<Vec<_>>();
-    match crate::json_out::print_json_document(&serde_json::json!({
+    crate::json_out::print_result(&serde_json::json!({
         "segments": segments,
         "cachedPrefixLen": breakdown.cached_prefix_len,
         "prompt": breakdown.assembled,
-    })) {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            1
-        }
-    }
+    }))
 }
 
 #[cfg(test)]

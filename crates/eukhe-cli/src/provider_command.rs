@@ -15,6 +15,7 @@ use eukhe_core::auth::AuthStorage;
 use eukhe_tui::provider_auth::ProviderAuthOutcome;
 
 use crate::list_models::{format_token_count, pad_end};
+use crate::public_command::{parse_subcommand, run_parsed, ArgumentError};
 
 /// How a subcommand prints its result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,128 +54,70 @@ enum ProviderCommand {
     },
 }
 
-/// Why the `provider` arguments do not parse.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-enum ProviderUsageError {
-    /// No subcommand.
-    #[error("Missing provider command.")]
-    Missing,
-    #[error(
-        "Unknown provider command: {subcommand}{}",
-        .suggestion.as_ref().map_or_else(String::new, |s| format!(" (did you mean \"{s}\"?)"))
-    )]
-    Unknown {
-        subcommand: String,
-        suggestion: Option<String>,
-    },
-    #[error("unknown option: {0}")]
-    UnknownOption(String),
-    #[error("Usage: eukhe provider caps [<provider>] [--json]")]
-    CapsUsage,
-    #[error("Usage: eukhe provider models <provider> [--json]")]
-    ModelsUsage,
-    #[error("Usage: eukhe provider accounts [--json]")]
-    AccountsUsage,
-    #[error("Usage: eukhe provider logout <provider> [n|identity]")]
-    LogoutUsage,
-}
-
 /// A provider id no chat model of the collection names.
 #[derive(Debug, thiserror::Error)]
 #[error("Couldn't find provider {0} in the catalog. The providers with chat models:\n    eukhe provider caps")]
 struct UnknownProvider(String);
 
 /// Parse the subcommand and its flags.
-fn parse_provider_command(args: &[String]) -> Result<ProviderCommand, ProviderUsageError> {
-    let children: Vec<&str> = crate::command_registry::get_child_command_specs(&["provider"])
-        .into_iter()
-        .map(|spec| spec.path[spec.path.len() - 1])
-        .collect();
-    let Some(subcommand) = args.first() else {
-        return Err(ProviderUsageError::Missing);
+fn parse_provider_command(args: &[String]) -> Result<ProviderCommand, ArgumentError> {
+    let (spec, options) = parse_subcommand("provider", args)?;
+    let output = if options.json {
+        Output::Json
+    } else {
+        Output::Table
     };
-    if !children.contains(&subcommand.as_str()) {
-        return Err(ProviderUsageError::Unknown {
-            subcommand: subcommand.clone(),
-            suggestion: eukhe_bend::rules::slash::suggestion(subcommand, &children)
-                .map(str::to_owned),
-        });
-    }
-    let mut output = Output::Table;
-    let mut operands: Vec<String> = Vec::new();
-    for arg in &args[1..] {
-        match arg.as_str() {
-            "--json" => output = Output::Json,
-            other if other.starts_with('-') => {
-                return Err(ProviderUsageError::UnknownOption(other.to_owned()));
-            }
-            other => operands.push(other.to_string()),
-        }
-    }
-    match subcommand.as_str() {
-        "caps" => {
-            if operands.len() > 1 {
-                return Err(ProviderUsageError::CapsUsage);
-            }
-            Ok(ProviderCommand::Caps {
-                selection: operands.pop().map_or(Selection::Every, Selection::Named),
-                output,
-            })
-        }
-        "models" => {
-            if operands.len() != 1 {
-                return Err(ProviderUsageError::ModelsUsage);
-            }
-            Ok(ProviderCommand::Models {
-                provider: operands.remove(0),
-                output,
-            })
-        }
-        "accounts" => {
-            if !operands.is_empty() {
-                return Err(ProviderUsageError::AccountsUsage);
-            }
-            Ok(ProviderCommand::Accounts { output })
-        }
-        // An identity may span several words (`a@x.com [org-1]`).
-        "logout" => match (output, operands.split_first()) {
-            (Output::Table, Some((provider, account))) => Ok(ProviderCommand::Logout {
-                provider: provider.clone(),
-                account: (!account.is_empty()).then(|| account.join(" ")),
-            }),
-            (Output::Table, None) | (Output::Json, _) => Err(ProviderUsageError::LogoutUsage),
-        },
-        _ => Err(ProviderUsageError::Missing),
+    let mut operands = options.operands;
+    match (spec.path[1], operands.len()) {
+        ("caps", 0 | 1) => Ok(ProviderCommand::Caps {
+            selection: operands.pop().map_or(Selection::Every, Selection::Named),
+            output,
+        }),
+        ("models", 1) => Ok(ProviderCommand::Models {
+            provider: operands.remove(0),
+            output,
+        }),
+        ("accounts", 0) => Ok(ProviderCommand::Accounts { output }),
+        // An identity may span several words ('a@x.com [org-1]').
+        ("logout", 1..) if !options.json => Ok(ProviderCommand::Logout {
+            provider: operands.remove(0),
+            account: (!operands.is_empty()).then(|| operands.join(" ")),
+        }),
+        _ => Err(ArgumentError::Usage(spec.usage)),
     }
 }
 
 /// Run the `provider` command; returns the process exit code.
 pub fn run_provider_command(args: &[String]) -> i32 {
-    let command = match parse_provider_command(args) {
-        Ok(command) => command,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            eprintln!(
-                "Run \"{} help provider\" for usage.",
-                crate::config::APP_NAME
-            );
-            return 2;
-        }
-    };
-    match command {
-        ProviderCommand::Caps { selection, output } => run_caps(&load_models(), &selection, output),
-        ProviderCommand::Models { provider, output } => {
-            run_models(&load_models(), &provider, output)
-        }
-        ProviderCommand::Accounts { output } => run_accounts(output),
-        ProviderCommand::Logout { provider, account } => run_logout(&provider, account.as_deref()),
-    }
+    run_parsed(
+        "provider",
+        parse_provider_command(args),
+        |command| match command {
+            ProviderCommand::Caps { selection, output } => {
+                let models = load_models(&crate::config::get_agent_dir());
+                print_rows(
+                    output,
+                    capability_rows(&models, &selection),
+                    render_capabilities,
+                )
+            }
+            ProviderCommand::Models { provider, output } => run_models(
+                &load_models(&crate::config::get_agent_dir()),
+                &provider,
+                output,
+            ),
+            ProviderCommand::Accounts { output } => run_accounts(output),
+            ProviderCommand::Logout { provider, account } => {
+                run_logout(&provider, account.as_deref())
+            }
+        },
+    )
 }
 
-/// The model collection of `caps` and `models`: models.json's problems
+/// The model collection of provider commands and model refresh: models.json's problems
 /// printed, its requests spending from the daemon's budget account.
-fn load_models() -> Models {
-    let loaded = eukhe_core::durable::create_models(&crate::config::get_agent_dir());
+pub(crate) fn load_models(agent_dir: &std::path::Path) -> Models {
+    let loaded = eukhe_core::durable::create_models(agent_dir);
     if !loaded.diagnostics.is_empty() {
         eprintln!(
             "Warning: errors loading models.json:\n{}",
@@ -183,12 +126,23 @@ fn load_models() -> Models {
     }
     let models = loaded.models;
     // No task: any request it sends passes the daemon's budget account.
-    let agent_dir = crate::config::get_agent_dir();
     eukhe_core::durable::budget::wrap_models_with_budget(
         &models,
-        &eukhe_core::durable::budget::BudgetGate::daemon(&agent_dir),
+        &eukhe_core::durable::budget::BudgetGate::daemon(agent_dir),
     );
     models
+}
+
+/// Run a provider query, with its runtime alive until the report has printed.
+pub(crate) fn with_runtime(run: impl FnOnce(&tokio::runtime::Runtime) -> i32) -> i32 {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        eprintln!("Error: could not start the provider runtime.");
+        return 1;
+    };
+    run(&runtime)
 }
 
 /// `provider accounts`: each provider's stored accounts by place and
@@ -205,7 +159,9 @@ fn run_accounts(output: Output) -> i32 {
     }
     let stored = crate::provider_accounts::stored_accounts(&auth);
     match output {
-        Output::Json => print_json(&crate::provider_accounts::listing_json(&stored)),
+        Output::Json => {
+            crate::json_out::print_result(&crate::provider_accounts::listing_json(&stored))
+        }
         Output::Table => {
             let listing = crate::provider_accounts::listing(
                 &stored,
@@ -268,9 +224,13 @@ fn capability_rows(
     }
 }
 
-/// `provider caps [<provider>]`: the rulebook's capability table.
-fn run_caps(models: &Models, selection: &Selection, output: Output) -> i32 {
-    let rows = match capability_rows(models, selection) {
+/// Provider capabilities and model listings both print the rows or the query error.
+fn print_rows<T: serde::Serialize, E: std::fmt::Display>(
+    output: Output,
+    rows: Result<Vec<T>, E>,
+    table: fn(&[T]) -> String,
+) -> i32 {
+    let rows = match rows {
         Ok(rows) => rows,
         Err(error) => {
             eprintln!("Error: {error}");
@@ -278,9 +238,9 @@ fn run_caps(models: &Models, selection: &Selection, output: Output) -> i32 {
         }
     };
     match output {
-        Output::Json => print_json(&rows),
+        Output::Json => crate::json_out::print_result(&rows),
         Output::Table => {
-            println!("{}", render_capabilities(&rows));
+            println!("{}", table(&rows));
             0
         }
     }
@@ -330,28 +290,11 @@ fn run_models(models: &Models, provider: &str, output: Output) -> i32 {
         eprintln!("Error: Provider {provider} does not offer model listing (list_models).");
         return 1;
     };
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
-        eprintln!("Error: could not start the provider runtime.");
-        return 1;
-    };
-    let listed =
-        match runtime.block_on(models.list_models(&model, ModelsCapabilityOptions::default())) {
-            Ok(listed) => listed,
-            Err(error) => {
-                eprintln!("Error: {error}");
-                return 1;
-            }
-        };
-    match output {
-        Output::Json => print_json(&listed),
-        Output::Table => {
-            println!("{}", render_listing(&listed));
-            0
-        }
-    }
+    with_runtime(|runtime| {
+        let listed =
+            runtime.block_on(models.list_models(&model, ModelsCapabilityOptions::default()));
+        print_rows(output, listed, render_listing)
+    })
 }
 
 /// The listing table: `id  name  context  max-out`, `-` for a value the
@@ -394,18 +337,6 @@ fn render_listing(listed: &[ListedModel]) -> String {
         )
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// Print `value` as the JSON contract's document (pretty on a terminal,
-/// compact when piped); returns the exit code.
-fn print_json<T: serde::Serialize>(value: &T) -> i32 {
-    match crate::json_out::print_json_document(value) {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            1
-        }
-    }
 }
 
 #[cfg(test)]
@@ -482,9 +413,13 @@ mod tests {
                     provider: "anthropic".to_string(),
                     account: Some("a@x.com [org-1]".to_string()),
                 }),
-                Err(ProviderUsageError::AccountsUsage),
-                Err(ProviderUsageError::LogoutUsage),
-                Err(ProviderUsageError::LogoutUsage),
+                Err(ArgumentError::Usage("provider accounts [--json]")),
+                Err(ArgumentError::Usage(
+                    "provider logout <provider> [n|identity]"
+                )),
+                Err(ArgumentError::Usage(
+                    "provider logout <provider> [n|identity]"
+                )),
             ]
         );
     }
@@ -493,7 +428,7 @@ mod tests {
     fn rejects_missing_and_unknown_arguments() {
         assert_eq!(
             parse_provider_command(&arg(&[])),
-            Err(ProviderUsageError::Missing)
+            Err(ArgumentError::Missing("provider"))
         );
         assert_eq!(
             parse_provider_command(&arg(&["model"])).map_err(|error| error.to_string()),
@@ -509,7 +444,7 @@ mod tests {
         );
         assert_eq!(
             parse_provider_command(&arg(&["caps", "--yaml"])),
-            Err(ProviderUsageError::UnknownOption("--yaml".to_string()))
+            Err(ArgumentError::UnknownOption("--yaml".to_string()))
         );
     }
 

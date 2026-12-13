@@ -87,7 +87,7 @@ enum LoginUsageError {
 pub fn run_login_command(args: &[String]) -> i32 {
     let command = match parse_login_command(args) {
         Ok(command) => command,
-        Err(error) => return usage_failure(&error),
+        Err(error) => return crate::public_command::usage_failure("login", error),
     };
     let agent_dir = crate::config::get_agent_dir();
     let rows = ProviderAuth::new(std::env::current_dir().unwrap_or_default(), &agent_dir)
@@ -104,7 +104,7 @@ pub fn run_login_command(args: &[String]) -> i32 {
                 AuthType::Oauth => run_subscription(&row, &agent_dir, method, browser),
                 AuthType::ApiKey => store_api_key(&row, &agent_dir),
             }),
-            Err(error) => usage_failure(&error),
+            Err(error) => crate::public_command::usage_failure("login", error),
         },
     }
 }
@@ -181,13 +181,6 @@ fn chosen_row(
         }
         (LoginMethod::DeviceCode, true) | (LoginMethod::Default, _) => Ok(row),
     }
-}
-
-/// A usage failure: the error, the help hint, exit 2.
-fn usage_failure(error: &LoginUsageError) -> i32 {
-    eprintln!("Error: {error}");
-    eprintln!("Run \"{} help login\" for usage.", crate::config::APP_NAME);
-    2
 }
 
 /// The login's one line: the status on stdout (exit 0), or the error on

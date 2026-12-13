@@ -62,40 +62,17 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
         return 1;
     }
     if caller == Caller::Terminal && eukhe_gateway::service_installed() {
-        return match eukhe_gateway::restart_service() {
-            Ok(()) => {
-                println!(
-                    "The gateway runs in the background as {}.",
-                    config.signal.account
-                );
-                println!("Send a message to \"Note to Self\" in Signal.");
-                println!("Log: journalctl --user -u eukhe-gateway -f");
-                0
-            }
-            Err(error) => {
-                eprintln!("Error: {error:#}");
-                1
-            }
-        };
+        return crate::public_command::finish(eukhe_gateway::restart_service().map(|()| {
+            println!(
+                "The gateway runs in the background as {}.",
+                config.signal.account
+            );
+            println!("Send a message to \"Note to Self\" in Signal.");
+            println!("Log: journalctl --user -u eukhe-gateway -f");
+        }));
     }
-    if let Err(error) = tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_max_level(tracing::Level::INFO)
-        .with_target(false)
-        .try_init()
-    {
-        eprintln!("Error: could not start the gateway log: {error}");
+    let Some(runtime) = crate::public_command::foreground_runtime("gateway") else {
         return 1;
-    }
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("Error: could not start the gateway runtime: {error}");
-            return 1;
-        }
     };
     let launcher =
         match crate::interactive_mode::own_launcher(&config.socket_path, &config.new_session_cwd) {

@@ -14,6 +14,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
+use crate::public_command::{parse_subcommand, run_parsed, ArgumentError, CommandOptions};
+
 /// One machine as the kernel lists it (`cli_dispatch`'s `list` op).
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 struct MachineListing {
@@ -54,32 +56,6 @@ enum FactoryCommand {
     },
 }
 
-/// Why the `factory` arguments do not parse; printed with the help hint.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-enum FactoryUsageError {
-    /// No subcommand.
-    #[error("Missing factory command.")]
-    Missing,
-    #[error(
-        "Unknown factory command: {subcommand}{}",
-        .suggestion.as_ref().map_or_else(String::new, |s| format!(" (did you mean \"{s}\"?)"))
-    )]
-    Unknown {
-        subcommand: String,
-        suggestion: Option<String>,
-    },
-    #[error("--out requires a file path")]
-    OutWithoutPath,
-    #[error("unknown option: {0}")]
-    UnknownOption(String),
-    #[error("Usage: eukhe factory list [--json]")]
-    ListUsage,
-    #[error("Usage: eukhe factory import <path> [--json]")]
-    ImportUsage,
-    #[error("Usage: eukhe factory export <name> --out <path> [--json]")]
-    ExportUsage,
-}
-
 /// Why one kernel dispatch did not produce a result.
 #[derive(Debug, thiserror::Error)]
 enum FactoryDispatchError {
@@ -104,88 +80,57 @@ enum FactoryDispatchError {
 }
 
 /// Parse the subcommand and its flags.
-fn parse_factory_command(args: &[String]) -> Result<FactoryCommand, FactoryUsageError> {
-    let children: Vec<&str> = crate::command_registry::get_child_command_specs(&["factory"])
-        .into_iter()
-        .map(|spec| spec.path[spec.path.len() - 1])
-        .collect();
-    let Some(subcommand) = args.first() else {
-        return Err(FactoryUsageError::Missing);
-    };
-    if !children.contains(&subcommand.as_str()) {
-        return Err(FactoryUsageError::Unknown {
-            subcommand: subcommand.clone(),
-            suggestion: eukhe_bend::rules::slash::suggestion(subcommand, &children)
-                .map(str::to_owned),
-        });
-    }
-    let mut json = false;
-    let mut operands: Vec<String> = Vec::new();
-    let mut out: Option<String> = None;
-    let mut rest = args[1..].iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--out" => {
-                let Some(value) = rest.next() else {
-                    return Err(FactoryUsageError::OutWithoutPath);
-                };
-                out = Some(value.clone());
-            }
-            other if other.starts_with('-') => {
-                return Err(FactoryUsageError::UnknownOption(other.to_owned()));
-            }
-            other => operands.push(other.to_string()),
-        }
-    }
-    match subcommand.as_str() {
-        "list" => {
-            if !operands.is_empty() {
-                return Err(FactoryUsageError::ListUsage);
-            }
-            Ok(FactoryCommand::List { json })
-        }
-        "import" => {
-            if operands.len() != 1 {
-                return Err(FactoryUsageError::ImportUsage);
-            }
-            Ok(FactoryCommand::Import {
-                path: operands.remove(0),
-                json,
-            })
-        }
-        "export" => {
-            if operands.len() != 1 {
-                return Err(FactoryUsageError::ExportUsage);
-            }
-            let Some(out) = out else {
-                return Err(FactoryUsageError::ExportUsage);
-            };
-            Ok(FactoryCommand::Export {
-                name: operands.remove(0),
-                out,
-                json,
-            })
-        }
-        _ => Err(FactoryUsageError::Missing),
+fn parse_factory_command(args: &[String]) -> Result<FactoryCommand, ArgumentError> {
+    let (
+        spec,
+        CommandOptions {
+            json,
+            out,
+            mut operands,
+        },
+    ) = parse_subcommand("factory", args)?;
+    match (spec.path[1], operands.len(), out) {
+        ("list", 0, _) => Ok(FactoryCommand::List { json }),
+        ("import", 1, _) => Ok(FactoryCommand::Import {
+            path: operands.remove(0),
+            json,
+        }),
+        ("export", 1, Some(out)) => Ok(FactoryCommand::Export {
+            name: operands.remove(0),
+            out,
+            json,
+        }),
+        _ => Err(ArgumentError::Usage(spec.usage)),
     }
 }
 
 /// Run the `factory` command; returns the process exit code.
 pub fn run_factory_command(args: &[String]) -> i32 {
-    let command = match parse_factory_command(args) {
-        Ok(command) => command,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            eprintln!("Run \"eukhe help factory\" for usage.");
-            return 2;
+    run_parsed("factory", parse_factory_command(args), |command| {
+        let (payload, json, operation) = match command {
+            FactoryCommand::List { json } => (list_payload(), json, Operation::List),
+            FactoryCommand::Import { path, json } => {
+                let source = crate::config::expand_tilde_path(&path);
+                if !source.is_file() {
+                    eprintln!("Error: machine file not found: {}", source.display());
+                    return 1;
+                }
+                (import_payload(&source), json, Operation::Import)
+            }
+            FactoryCommand::Export { name, out, json } => (
+                export_payload(&name, &crate::config::expand_tilde_path(&out)),
+                json,
+                Operation::Export,
+            ),
+        };
+        match resolve_kernel_python().and_then(|python| dispatch_via_kernel(&python, &payload)) {
+            Ok(result) => print_dispatch_result(&result, json, operation),
+            Err(error) => {
+                eprintln!("Error: {error}");
+                1
+            }
         }
-    };
-    match command {
-        FactoryCommand::List { json } => run_list(json),
-        FactoryCommand::Import { path, json } => run_import(&path, json),
-        FactoryCommand::Export { name, out, json } => run_export(&name, &out, json),
-    }
+    })
 }
 
 /// The `list` payload: the op alone -- the kernel resolves every library
@@ -211,33 +156,8 @@ fn export_payload(name: &str, out: &std::path::Path) -> Value {
     })
 }
 
-/// `factory list`: library contents with descriptions.
-fn run_list(json: bool) -> i32 {
-    let payload = list_payload();
-    match resolve_kernel_python().and_then(|python| dispatch_via_kernel(&python, &payload)) {
-        Ok(result) => render_list(&result, json),
-        Err(error) => {
-            eprintln!("Error: {error}");
-            1
-        }
-    }
-}
-
-/// Render one `list` dispatch result: errors verbatim, warnings as
-/// warnings, machines as rows (or the whole payload for `--json`).
-fn render_list(result: &Value, json: bool) -> i32 {
-    if let Some(code) = print_dispatch_errors(result) {
-        return code;
-    }
-    if json {
-        return match crate::json_out::print_json_document(result) {
-            Ok(()) => 0,
-            Err(error) => {
-                eprintln!("Error: {error}");
-                1
-            }
-        };
-    }
+/// A successful text listing: warnings first, then the machines as rows.
+fn render_list(result: &Value) -> i32 {
     let machines: Vec<MachineListing> = match result.get("machines") {
         Some(value) => match <Vec<MachineListing> as serde::Deserialize>::deserialize(value) {
             Ok(machines) => machines,
@@ -251,12 +171,9 @@ fn render_list(result: &Value, json: bool) -> i32 {
     for warning in result
         .get("warnings")
         .and_then(Value::as_array)
-        .map_or_default(|warnings| {
-            warnings
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-        })
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
     {
         eprintln!("Warning: {warning}");
     }
@@ -275,22 +192,12 @@ fn render_list(result: &Value, json: bool) -> i32 {
     0
 }
 
-fn pad_end(text: &str, width: usize) -> String {
-    let length = text.chars().count();
-    if length >= width {
-        return text.to_string();
-    }
-    let mut padded = String::from(text);
-    padded.extend(std::iter::repeat_n(' ', width - length));
-    padded
-}
-
 /// Format one listing row (exposed for the unit tests).
 #[must_use]
 fn listing_row(machine: &MachineListing, name_width: usize) -> String {
     format!(
         "{}  {}  {}",
-        pad_end(&machine.name, name_width),
+        crate::list_models::pad_end(&machine.name, name_width),
         machine.source.as_str(),
         machine.description
     )
@@ -352,35 +259,6 @@ fn dispatch_via_kernel(
         .map_err(FactoryDispatchError::Unreadable)
 }
 
-/// `factory import <path>`: validate through the kernel gate and persist.
-fn run_import(path: &str, json: bool) -> i32 {
-    let source = crate::config::expand_tilde_path(path);
-    if !source.is_file() {
-        eprintln!("Error: machine file not found: {}", source.display());
-        return 1;
-    }
-    let payload = import_payload(&source);
-    match resolve_kernel_python().and_then(|python| dispatch_via_kernel(&python, &payload)) {
-        Ok(result) => print_dispatch_result(&result, json, Transfer::Imported),
-        Err(error) => {
-            eprintln!("Error: {error}");
-            1
-        }
-    }
-}
-
-/// `factory export <name> --out <path>`: serialize a machine to MACHINE.md.
-fn run_export(name: &str, out: &str, json: bool) -> i32 {
-    let payload = export_payload(name, &crate::config::expand_tilde_path(out));
-    match resolve_kernel_python().and_then(|python| dispatch_via_kernel(&python, &payload)) {
-        Ok(result) => print_dispatch_result(&result, json, Transfer::Exported),
-        Err(error) => {
-            eprintln!("Error: {error}");
-            1
-        }
-    }
-}
-
 /// The failed dispatch's error sentences (the validator's exact text,
 /// unwrapped from the JSON envelope -- printing the `Value` would show the
 /// JSON quoting around every sentence).
@@ -391,39 +269,25 @@ fn dispatch_error_sentences(result: &Value) -> Vec<&str> {
         .map_or_default(|errors| errors.iter().filter_map(Value::as_str).collect())
 }
 
-/// Print a failed dispatch's errors verbatim (the validator's exact
-/// sentences); `Some(exit code)` when the result is not an ok-payload.
-fn print_dispatch_errors(result: &Value) -> Option<i32> {
-    if result.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-        return None;
-    }
-    for error in dispatch_error_sentences(result) {
-        eprintln!("Error: {error}");
-    }
-    Some(1)
-}
-
 /// The subcommand a dispatch result answers.
 #[derive(Debug, Clone, Copy)]
-enum Transfer {
-    Imported,
-    Exported,
+enum Operation {
+    List,
+    Import,
+    Export,
 }
 
 /// Print one dispatch result: errors verbatim (the validator's exact
 /// sentences), or the ok-payload as text or JSON.
-fn print_dispatch_result(result: &Value, json: bool, transfer: Transfer) -> i32 {
-    if let Some(code) = print_dispatch_errors(result) {
-        return code;
+fn print_dispatch_result(result: &Value, json: bool, operation: Operation) -> i32 {
+    if result.get("ok").and_then(Value::as_bool) != Some(true) {
+        for error in dispatch_error_sentences(result) {
+            eprintln!("Error: {error}");
+        }
+        return 1;
     }
     if json {
-        return match crate::json_out::print_json_document(result) {
-            Ok(()) => 0,
-            Err(error) => {
-                eprintln!("Error: {error}");
-                1
-            }
-        };
+        return crate::json_out::print_result(result);
     }
     let name = result
         .get("name")
@@ -434,12 +298,13 @@ fn print_dispatch_result(result: &Value, json: bool, transfer: Transfer) -> i32 
         .and_then(Value::as_str)
         .unwrap_or_default();
     let source = result.get("source").and_then(Value::as_str);
-    match (transfer, source) {
-        (Transfer::Exported, Some(source)) => {
+    match (operation, source) {
+        (Operation::List, _) => return render_list(result),
+        (Operation::Export, Some(source)) => {
             println!("Exported {name} to {path} (from {source}).");
         }
-        (Transfer::Exported, None) => println!("Exported {name} to {path}."),
-        (Transfer::Imported, _) => println!("Imported {name} into {path}."),
+        (Operation::Export, None) => println!("Exported {name} to {path}."),
+        (Operation::Import, _) => println!("Imported {name} into {path}."),
     }
     0
 }
@@ -489,7 +354,7 @@ mod tests {
     fn rejects_missing_and_unknown_subcommands() {
         assert_eq!(
             parse_factory_command(&arg(&[])),
-            Err(FactoryUsageError::Missing)
+            Err(ArgumentError::Missing("factory"))
         );
         let unknown = parse_factory_command(&arg(&["run"]));
         assert!(unknown.is_err());
@@ -520,11 +385,8 @@ mod tests {
         )
         .expect("fixture");
         // Errors go to stderr inside print_dispatch_result; the exit code is the pin.
-        assert_eq!(
-            print_dispatch_result(&failure, false, Transfer::Imported),
-            1
-        );
-        assert_eq!(render_list(&failure, false), 1);
+        assert_eq!(print_dispatch_result(&failure, false, Operation::Import), 1);
+        assert_eq!(print_dispatch_result(&failure, false, Operation::List), 1);
         // The sentence prints verbatim: unwrapped from the JSON envelope,
         // never with JSON quoting.
         assert_eq!(
@@ -584,14 +446,14 @@ mod tests {
         )
         .expect("fixture");
         // The rows print to stdout; the exit code pins the ok-path.
-        assert_eq!(render_list(&result, false), 0);
-        assert_eq!(render_list(&result, true), 0);
+        assert_eq!(print_dispatch_result(&result, false, Operation::List), 0);
+        assert_eq!(print_dispatch_result(&result, true, Operation::List), 0);
     }
 
     #[test]
     fn render_list_exits_cleanly_with_no_machines() {
         let result: Value = serde_json::from_str(r#"{"ok": true, "machines": [], "warnings": []}"#)
             .expect("fixture");
-        assert_eq!(render_list(&result, false), 0);
+        assert_eq!(print_dispatch_result(&result, false, Operation::List), 0);
     }
 }

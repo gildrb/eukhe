@@ -10,8 +10,6 @@ use eukhe_ai::quota::{
 use eukhe_core::auth::{AuthCredential, AuthStorage};
 use serde_json::json;
 
-use crate::config::APP_NAME;
-
 /// How the answer prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Output {
@@ -39,38 +37,34 @@ pub fn run_usage_command(args: &[String]) -> i32 {
         [] => Output::Text,
         [flag] if flag == "--json" => Output::Json,
         [other, ..] => {
-            eprintln!("Error: unexpected argument: {other}");
-            eprintln!("Run \"{APP_NAME} help usage\" for usage.");
-            return 2;
+            return crate::public_command::usage_failure(
+                "usage",
+                format_args!("unexpected argument: {other}"),
+            );
         }
     };
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
-        eprintln!("Error: could not start the provider runtime.");
-        return 1;
-    };
-    let mut auth = AuthStorage::create(crate::config::get_agent_dir());
-    let mut answers = Vec::new();
-    for provider in auth.list() {
-        if provider.starts_with("mcp:") {
-            continue;
+    crate::provider_command::with_runtime(|runtime| {
+        let mut auth = AuthStorage::create(crate::config::get_agent_dir());
+        let mut answers = Vec::new();
+        for provider in auth.list() {
+            if provider.starts_with("mcp:") {
+                continue;
+            }
+            let answer = answer(&mut auth, runtime, &provider);
+            answers.push((provider, answer));
         }
-        let answer = answer(&mut auth, &runtime, &provider);
-        answers.push((provider, answer));
-    }
-    let failed = answers
-        .iter()
-        .any(|(_, answer)| matches!(answer, Answer::Failed(_) | Answer::NoToken(_)));
-    println!(
-        "{}",
-        match output {
-            Output::Text => render_text(&answers, crate::util_time::now_ms(), &local_clock),
-            Output::Json => render_json(&answers),
-        }
-    );
-    i32::from(failed)
+        let failed = answers
+            .iter()
+            .any(|(_, answer)| matches!(answer, Answer::Failed(_) | Answer::NoToken(_)));
+        println!(
+            "{}",
+            match output {
+                Output::Text => render_text(&answers, crate::util_time::now_ms(), &local_clock),
+                Output::Json => render_json(&answers),
+            }
+        );
+        i32::from(failed)
+    })
 }
 
 /// Read one provider's plan quota with its stored login.

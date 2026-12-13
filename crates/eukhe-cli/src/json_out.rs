@@ -12,7 +12,7 @@ pub(crate) fn json_document<T: serde::Serialize>(value: &T) -> Result<String, St
     if std::io::stdout().is_terminal() {
         serde_json::to_string_pretty(value).map_err(|error| error.to_string())
     } else {
-        serde_json::to_string(value).map_err(|error| error.to_string())
+        json_line(value)
     }
 }
 
@@ -26,6 +26,11 @@ pub(crate) fn print_json_document<T: serde::Serialize>(value: &T) -> Result<(), 
     Ok(())
 }
 
+/// A JSON document that is the command's final output.
+pub(crate) fn print_result<T: serde::Serialize>(value: &T) -> i32 {
+    crate::public_command::finish(print_json_document(value))
+}
+
 /// Print one compact JSON object as one stdout line: the jsonl contract.
 /// Every line parses alone, a TTY gets the same lines as a pipe, and
 /// serialization never passes silently.
@@ -34,10 +39,7 @@ pub(crate) fn print_json_document<T: serde::Serialize>(value: &T) -> Result<(), 
 ///
 /// The value does not serialize (a contract bug, reported to the caller).
 pub(crate) fn print_json_line<T: serde::Serialize>(value: &T) -> Result<(), String> {
-    println!(
-        "{}",
-        serde_json::to_string(value).map_err(|error| error.to_string())?
-    );
+    println!("{}", json_line(value)?);
     Ok(())
 }
 

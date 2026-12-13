@@ -127,10 +127,7 @@ fn run_mcp_command(args: &[String], cwd: &Path, agent_dir: &Path) -> Result<Stri
             ))
         }
         _ => {
-            let children: Vec<&str> = crate::command_registry::get_child_command_specs(&["mcp"])
-                .into_iter()
-                .map(|spec| spec.path[spec.path.len() - 1])
-                .collect();
+            let children = crate::command_registry::child_names(&["mcp"]);
             if action.is_empty() {
                 return Err(crate::public_command::usage_error(format!(
                     "Missing mcp command. Run \"{} help mcp\" for usage. Commands: {}",

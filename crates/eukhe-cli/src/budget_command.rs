@@ -20,7 +20,7 @@ use eukhe_types::budget_input::{self, BudgetTextError};
 use eukhe_types::daemon::{BudgetAudit, DaemonCommand};
 use serde_json::{json, Map, Value};
 
-use crate::config::APP_NAME;
+use crate::public_command::{finish, run_parsed, ArgumentError};
 
 /// What the command does to the account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,16 +54,8 @@ struct BudgetCommand {
 /// Why the `budget` arguments do not parse.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum BudgetUsageError {
-    #[error("Missing budget command.")]
-    Missing,
-    #[error(
-        "Unknown budget command: {subcommand}{}",
-        .suggestion.as_ref().map_or_else(String::new, |s| format!(" (did you mean \"{s}\"?)"))
-    )]
-    Unknown {
-        subcommand: String,
-        suggestion: Option<String>,
-    },
+    #[error(transparent)]
+    Command(#[from] ArgumentError),
     #[error("unknown option: {0}")]
     UnknownOption(String),
     #[error("unexpected argument: {0}")]
@@ -80,39 +72,27 @@ enum BudgetUsageError {
     Amount(#[from] BudgetTextError),
 }
 
-/// The dimension an amount option names.
-fn amount_option(option: &str) -> Option<BudgetDimension> {
+/// The shared dimension name after -- or the run's --budget- prefix.
+pub(crate) fn amount_dimension(option: &str) -> Option<BudgetDimension> {
     match option {
-        "--cost" => Some(BudgetDimension::Cost),
-        "--tokens" => Some(BudgetDimension::Tokens),
-        "--time" => Some(BudgetDimension::Time),
-        "--tool-calls" | "--calls" => Some(BudgetDimension::ToolCalls),
-        "--requests" => Some(BudgetDimension::Requests),
+        "cost" => Some(BudgetDimension::Cost),
+        "tokens" => Some(BudgetDimension::Tokens),
+        "time" => Some(BudgetDimension::Time),
+        "tool-calls" | "calls" => Some(BudgetDimension::ToolCalls),
+        "requests" => Some(BudgetDimension::Requests),
         _ => None,
     }
 }
 
 /// Parse the subcommand and its options.
 fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageError> {
-    let children: Vec<&str> = crate::command_registry::get_child_command_specs(&["budget"])
-        .into_iter()
-        .map(|spec| spec.path[spec.path.len() - 1])
-        .collect();
-    let Some(subcommand) = args.first() else {
-        return Err(BudgetUsageError::Missing);
-    };
+    let subcommand = args.first().ok_or(ArgumentError::Missing("budget"))?;
     let verb = match subcommand.as_str() {
         "show" => Verb::Show,
         "set" => Verb::Set,
         "add" => Verb::Add,
         "audit" => Verb::Audit,
-        other => {
-            return Err(BudgetUsageError::Unknown {
-                subcommand: other.to_owned(),
-                suggestion: eukhe_bend::rules::slash::suggestion(other, &children)
-                    .map(str::to_owned),
-            })
-        }
+        other => return Err(ArgumentError::unknown("budget", other).into()),
     };
     let mut account: Option<String> = None;
     let mut daemon_socket: Option<String> = None;
@@ -120,27 +100,28 @@ fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageErr
     let mut output = Output::Text;
     let mut rest = args[1..].iter();
     while let Some(arg) = rest.next() {
-        let (option, inline) = match arg.split_once('=') {
-            Some((option, value)) if option.starts_with("--") => (option, Some(value.to_owned())),
-            _ => (arg.as_str(), None),
-        };
+        let (option, inline) = arg
+            .split_once('=')
+            .filter(|(option, _)| option.starts_with("--"))
+            .map_or((arg.as_str(), None), |(option, value)| {
+                (option, Some(value))
+            });
         let mut value = || {
             inline
-                .clone()
-                .or_else(|| rest.next().cloned())
+                .or_else(|| rest.next().map(String::as_str))
                 .ok_or_else(|| BudgetUsageError::MissingValue(option.to_owned()))
         };
         match option {
             "--json" => output = Output::Json,
             "--account" => {
-                if account.replace(value()?).is_some() {
+                if account.replace(value()?.to_owned()).is_some() {
                     return Err(BudgetUsageError::Repeated(option.to_owned()));
                 }
             }
-            "--daemon-socket" => daemon_socket = Some(value()?),
-            _ => match amount_option(option) {
+            "--daemon-socket" => daemon_socket = Some(value()?.to_owned()),
+            _ => match option.strip_prefix("--").and_then(amount_dimension) {
                 Some(dimension) => {
-                    let amount = budget_input::parse_amount(dimension, option, &value()?)?;
+                    let amount = budget_input::parse_amount(dimension, option, value()?)?;
                     if amounts.get(dimension).is_some() {
                         return Err(BudgetUsageError::Repeated(option.to_owned()));
                     }
@@ -210,38 +191,15 @@ pub fn run_budget_command(args: &[String]) -> i32 {
         [word] if word == "off" => Some(false),
         _ => None,
     };
+    let print = |line: String| println!("{line}");
     if let Some(on) = toggle {
-        return match set_limits(on, &crate::config::get_agent_dir()) {
-            Ok(line) => {
-                println!("{line}");
-                0
-            }
-            Err(error) => {
-                eprintln!("Error: {error:#}");
-                1
-            }
-        };
+        return finish(set_limits(on, &crate::config::get_agent_dir()).map(print));
     }
-    let command = match parse_budget_command(args) {
-        Ok(command) => command,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            eprintln!("Run \"{APP_NAME} help budget\" for usage.");
-            return 2;
-        }
-    };
-    let answer = through_daemon(&command)
-        .unwrap_or_else(|| on_ledger(&command, &crate::config::get_agent_dir()));
-    match answer {
-        Ok(answer) => {
-            println!("{}", render(&command, &answer));
-            0
-        }
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            1
-        }
-    }
+    run_parsed("budget", parse_budget_command(args), |command| {
+        let answer = through_daemon(&command)
+            .unwrap_or_else(|| on_ledger(&command, &crate::config::get_agent_dir()));
+        finish(answer.map(|answer| print(render(&command, &answer))))
+    })
 }
 
 /// Write `budget.limits` (`on` or `off`) to the global config under

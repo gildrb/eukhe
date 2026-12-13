@@ -34,11 +34,10 @@ pub fn run_tiny_models_command(args: &[String]) -> i32 {
             );
             1
         }
-        _ => {
-            eprintln!("Error: Usage: {APP_NAME} tiny-models [list | download <id|all>]");
-            eprintln!("Run \"eukhe help tiny-models\" for usage.");
-            2
-        }
+        _ => crate::public_command::usage_failure(
+            "tiny-models",
+            format_args!("Usage: {APP_NAME} tiny-models [list | download <id|all>]"),
+        ),
     }
 }
 
@@ -102,15 +101,8 @@ fn megabytes(bytes: u64) -> String {
 
 /// Downloads `models` in order; stops at the first failure.
 fn download_models(home: &TinyHome, models: Vec<&'static CatalogModel>) -> i32 {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("Error: cannot start the async runtime: {error}");
-            return 1;
-        }
+    let Some(runtime) = crate::public_command::async_runtime() else {
+        return 1;
     };
     let terminal = std::io::stderr().is_terminal();
     for model in models {

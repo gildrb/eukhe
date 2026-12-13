@@ -39,10 +39,25 @@ pub const GLOBAL_VALUE_FLAGS: [&str; 31] = [
     "--budget-requests",
 ];
 
-/// Value flags that also appear in `GLOBAL_VALUE_FLAGS`.
-const FREEFORM_VALUE_FLAGS: [&str; 2] = ["--goal", "--autonomous-gate"];
-/// Prompt value flags whose text may look like a long option.
-const PROMPT_VALUE_FLAGS: [&str; 2] = ["--system-prompt", "--append-system-prompt"];
+/// A required option value may be free-form text, a prompt with YAML
+/// frontmatter, or an ordinary word. A bare separator is never a value.
+pub(crate) fn accepts_value(flag: &str, value: &str) -> bool {
+    value != "--"
+        && match flag {
+            "--system-prompt" | "--append-system-prompt" => true,
+            "--goal" | "--autonomous-gate" | "--accept-cmd" | "--accept-judge"
+            | "--accept-evidence" => !value.starts_with("--"),
+            _ => !value.starts_with('-'),
+        }
+}
+
+pub(crate) fn is_selector(word: &str) -> bool {
+    !word.starts_with(['-', '@'])
+}
+
+pub(crate) fn is_print_message(word: &str) -> bool {
+    is_selector(word) || word.starts_with("---")
+}
 
 /// Flags that mark a one-shot prompt run; their positional is a message.
 pub const PROMPT_RUN_FLAGS: [&str; 6] = [
@@ -77,84 +92,36 @@ fn consumes_following_token(args: &[String], index: usize) -> bool {
     let Some(next) = args.get(index + 1) else {
         return false;
     };
-    if next == "--" {
-        return false;
-    }
     let arg = args[index].as_str();
     if GLOBAL_VALUE_FLAGS.contains(&arg) {
-        if PROMPT_VALUE_FLAGS.contains(&arg) {
-            return true;
-        }
-        return if FREEFORM_VALUE_FLAGS.contains(&arg) {
-            !next.starts_with("--")
-        } else {
-            !next.starts_with('-')
-        };
+        return accepts_value(arg, next);
     }
     if arg == "--resume" || arg == "-r" {
-        return !next.starts_with('-') && !next.starts_with('@');
+        return is_selector(next);
     }
     if arg == "--print" || arg == "-p" {
-        return !next.starts_with('@') && (!next.starts_with('-') || next.starts_with("---"));
+        return is_print_message(next);
     }
     arg.starts_with("--")
         && !arg.contains('=')
         && !GLOBAL_BOOLEAN_FLAGS.contains(&arg)
-        && !next.starts_with('-')
-        && !next.starts_with('@')
+        && is_selector(next)
 }
 
-/// The first positional argument, skipping global flags the way parseArgs does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FirstPositionalArgument {
-    pub index: usize,
-    pub value: String,
-    /// True when the token only became positional because of a `--` terminator.
-    pub after_separator: bool,
-}
-
-/// Find the first positional argument, mirroring `findFirstPositionalArgument`.
-pub fn find_first_positional_argument(args: &[String]) -> Option<FirstPositionalArgument> {
+/// Only an unescaped first positional can name a command. An option's
+/// value is never a candidate, even if it spells a command name.
+fn command_position(args: &[String]) -> Option<usize> {
     let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
+    while let Some(arg) = args.get(index) {
         if arg == "--" {
-            return args.get(index + 1).map(|value| FirstPositionalArgument {
-                index: index + 1,
-                value: value.clone(),
-                after_separator: true,
-            });
+            return None;
         }
-        if arg.starts_with('-') {
-            if consumes_following_token(args, index) {
-                index += 1;
-            }
-            index += 1;
-            continue;
+        if !arg.starts_with('-') {
+            return Some(index);
         }
-        return Some(FirstPositionalArgument {
-            index,
-            value: arg.to_string(),
-            after_separator: false,
-        });
+        index += 1 + usize::from(consumes_following_token(args, index));
     }
     None
-}
-
-/// True when the first positional names a command instead of a message.
-pub fn is_command_positional(
-    positional: Option<&FirstPositionalArgument>,
-    public_commands: &HashSet<&str>,
-    removed_commands: &HashSet<&str>,
-) -> bool {
-    match positional {
-        None => false,
-        Some(p) if p.after_separator => false,
-        Some(p) => {
-            let value = p.value.as_str();
-            public_commands.contains(value) || removed_commands.contains(value)
-        }
-    }
 }
 
 /// Move leading global flags behind the subcommand they were written in front
@@ -166,36 +133,23 @@ pub fn rotate_global_flags_before_command(
     public_commands: &HashSet<&str>,
     removed_commands: &HashSet<&str>,
 ) -> Vec<String> {
-    let positional = find_first_positional_argument(args);
-    let Some(positional) = positional else {
-        return args.to_vec();
+    let mut rotated = args.to_vec();
+    let Some(index) = command_position(args) else {
+        return rotated;
     };
-    if positional.index == 0
-        || !is_command_positional(Some(&positional), public_commands, removed_commands)
+    let command = args[index].as_str();
+    if index == 0
+        || !(public_commands.contains(command) || removed_commands.contains(command))
+        || args[..index].iter().any(|arg| {
+            PROMPT_RUN_FLAGS.contains(&arg.as_str()) || arg == "--version" || arg == "-v"
+        })
     {
-        return args.to_vec();
+        return rotated;
     }
-    if args[..positional.index]
-        .iter()
-        .any(|arg| PROMPT_RUN_FLAGS.contains(&arg.as_str()) || arg == "--version" || arg == "-v")
-    {
-        return args.to_vec();
-    }
-    let moved = &args[..positional.index];
-    let rest = &args[positional.index + 1..];
-    let separator_index = rest.iter().position(|arg| arg == "--");
-    let mut rotated = vec![positional.value];
-    match separator_index {
-        None => {
-            rotated.extend(rest.iter().cloned());
-            rotated.extend(moved.iter().cloned());
-        }
-        Some(sep) => {
-            rotated.extend(rest[..sep].iter().cloned());
-            rotated.extend(moved.iter().cloned());
-            rotated.extend(rest[sep..].iter().cloned());
-        }
-    }
+    let end = (index + 1..args.len())
+        .find(|&at| args[at] == "--")
+        .unwrap_or(args.len());
+    rotated[..end].rotate_left(index);
     rotated
 }
 
@@ -214,10 +168,7 @@ pub fn extract_help_command_path(args: &[String], from: usize) -> Option<Vec<Str
             return if path.is_empty() { None } else { Some(path) };
         }
         if arg.starts_with('-') {
-            if consumes_following_token(args, index) {
-                index += 1;
-            }
-            index += 1;
+            index += 1 + usize::from(consumes_following_token(args, index));
             continue;
         }
         path.push(arg.to_string());

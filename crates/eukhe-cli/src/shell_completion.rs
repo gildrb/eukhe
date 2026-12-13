@@ -94,7 +94,6 @@ fn spec_place(spec: &'static CommandSpec) -> Place {
         path: spec.path.join(" "),
         summary: spec.summary,
         words: get_child_command_specs(spec.path)
-            .into_iter()
             .map(|child| Word {
                 name: child.path[child.path.len() - 1],
                 to: child.path.join(" "),

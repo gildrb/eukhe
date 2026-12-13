@@ -1,6 +1,7 @@
 //! Command specs and help formatting, ported from `cli/command-registry.ts`.
 
 use crate::config::APP_NAME;
+use crate::list_models::pad_end;
 
 /// A registered public command.
 #[derive(Debug, Clone)]
@@ -978,22 +979,21 @@ const TOP_LEVEL_OPTION_GROUPS: &[OptionGroup] = &[
 
 /// Look up a command spec by its exact path.
 pub fn get_command_spec(path: &[&str]) -> Option<&'static CommandSpec> {
-    COMMAND_SPECS.iter().find(|spec| {
-        spec.path.len() == path.len() && spec.path.iter().zip(path).all(|(a, b)| a == b)
-    })
+    COMMAND_SPECS.iter().find(|spec| spec.path == path)
 }
 
-/// The direct child command specs of a path.
-pub fn get_child_command_specs(path: &[&str]) -> Vec<&'static CommandSpec> {
+/// Direct children, in registry order.
+pub(crate) fn get_child_command_specs<'a>(
+    path: &'a [&str],
+) -> impl Iterator<Item = &'static CommandSpec> + 'a {
     COMMAND_SPECS
         .iter()
-        .filter(|spec| {
-            spec.path.len() == path.len() + 1
-                && path
-                    .iter()
-                    .enumerate()
-                    .all(|(index, segment)| spec.path[index] == *segment)
-        })
+        .filter(move |spec| spec.path.len() == path.len() + 1 && spec.path.starts_with(path))
+}
+
+pub(crate) fn child_names(path: &[&str]) -> Vec<&'static str> {
+    get_child_command_specs(path)
+        .map(|spec| spec.path[path.len()])
         .collect()
 }
 
@@ -1003,21 +1003,9 @@ pub fn find_command_suggestion<'a>(input: &str, candidates: &[&'a str]) -> Optio
     eukhe_bend::rules::slash::suggestion(input, candidates)
 }
 
-fn pad_end(value: &str, width: usize) -> String {
-    let len = value.chars().count();
-    if len >= width {
-        value.to_string()
-    } else {
-        format!("{value}{}", " ".repeat(width - len))
-    }
-}
-
 /// The full `--help` output, mirroring `formatTopLevelHelp`.
 pub fn format_top_level_help() -> String {
-    let commands: Vec<&CommandSpec> = COMMAND_SPECS
-        .iter()
-        .filter(|spec| spec.path.len() == 1)
-        .collect();
+    let commands: Vec<_> = get_child_command_specs(&[]).collect();
     let command_width = commands
         .iter()
         .map(|spec| spec.path[0].len())
@@ -1074,7 +1062,7 @@ pub fn format_top_level_help() -> String {
 /// Per-command help output, mirroring `formatCommandHelp`.
 pub fn format_command_help(path: &[&str]) -> Option<String> {
     let spec = get_command_spec(path)?;
-    let children = get_child_command_specs(path);
+    let children: Vec<_> = get_child_command_specs(path).collect();
     let mut sections = vec![
         format!("Usage:\n  {APP_NAME} {}", spec.usage),
         String::new(),

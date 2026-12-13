@@ -9,16 +9,7 @@ use eukhe_core::resources::SystemPromptInput;
 use eukhe_types::ai::ModelThinkingLevel;
 use eukhe_types::budget::{BudgetDimension, LimitValue, RunLimits};
 
-/// Value flags whose free-form text may legitimately start with a dash.
-const FREEFORM_VALUE_FLAGS: [&str; 5] = [
-    "--goal",
-    "--autonomous-gate",
-    "--accept-cmd",
-    "--accept-judge",
-    "--accept-evidence",
-];
-/// Prompt value flags whose text may look like a long option (YAML frontmatter).
-const PROMPT_VALUE_FLAGS: [&str; 2] = ["--system-prompt", "--append-system-prompt"];
+use crate::global_flags::{accepts_value, is_print_message, is_selector};
 
 /// Marker argv token that re-enables internal runtime-only flags
 /// (`--export`, `--list-models`) after the public command rewrite.
@@ -35,15 +26,10 @@ pub enum Mode {
 }
 
 impl Mode {
+    const ALL: [Self; 5] = [Self::Text, Self::Json, Self::Rpc, Self::Acp, Self::Daemon];
+
     pub fn parse(value: &str) -> Option<Mode> {
-        match value {
-            "text" => Some(Mode::Text),
-            "json" => Some(Mode::Json),
-            "rpc" => Some(Mode::Rpc),
-            "acp" => Some(Mode::Acp),
-            "daemon" => Some(Mode::Daemon),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|mode| mode.as_str() == value)
     }
 
     pub fn as_str(self) -> &'static str {
@@ -197,35 +183,46 @@ impl Args {
     pub fn has_resume(&self) -> bool {
         self.resume_bare || self.resume.is_some()
     }
-}
 
-fn parse_positive_u32(value: &str, flag: &str, diagnostics: &mut Vec<Diagnostic>) -> Option<u32> {
-    // Number() accepts arbitrary precision, so parse as i128 to cover the
-    // full accepted range before the integer/positivity/range checks. The
-    // u32::MAX bound is the point of the function: a value past it is a
-    // user error, never a silent truncation into the flag's u32 field.
-    match value.trim().parse::<i128>() {
-        Ok(parsed) if parsed > 0 && parsed <= i128::from(u32::MAX) => u32::try_from(parsed).ok(),
-        _ => {
-            diagnostics.push(Diagnostic::error(format!(
-                "{flag} must be a positive integer between 1 and u32::MAX (4294967295)"
-            )));
-            None
+    fn set_resume(&mut self, selector: &str) {
+        if selector.is_empty() {
+            self.resume_bare = true;
+        } else {
+            self.resume = Some(selector.to_owned());
         }
     }
 }
 
-fn parse_positive_u64(value: &str, flag: &str, diagnostics: &mut Vec<Diagnostic>) -> Option<u64> {
-    // Number() accepts arbitrary precision, so parse as i128 to cover the
-    // full accepted range before the integer/positivity check.
-    match value.trim().parse::<i128>() {
-        Ok(parsed) if parsed > 0 && parsed <= i128::from(u64::MAX) => u64::try_from(parsed).ok(),
-        _ => {
-            diagnostics.push(Diagnostic::error(format!(
-                "{flag} must be a positive integer between 1 and u64::MAX (18446744073709551615)"
-            )));
-            None
-        }
+/// Parse into the target width: overflow and zero are both usage errors.
+fn parse_positive<T: std::str::FromStr + Ord + From<u8>>(
+    value: &str,
+    flag: &str,
+    maximum: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<T> {
+    let number = value.trim().parse::<T>().ok().filter(|n| *n > T::from(0));
+    if number.is_none() {
+        diagnostics.push(Diagnostic::error(format!(
+            "{flag} must be a positive integer between 1 and {maximum}"
+        )));
+    }
+    number
+}
+
+const MAX_U64: &str = "u64::MAX (18446744073709551615)";
+
+/// Keep the original text, including leading and trailing whitespace.
+fn append_nonempty(
+    values: &mut Vec<String>,
+    value: &str,
+    flag: &str,
+    required: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if value.trim().is_empty() {
+        diagnostics.push(Diagnostic::error(format!("{flag} requires {required}")));
+    } else {
+        values.push(value.to_owned());
     }
 }
 
@@ -330,38 +327,37 @@ pub fn parse_args(args: &[String]) -> Args {
     let mut result = Args::default();
     let internal_runtime_command =
         args.first().map(String::as_str) == Some(INTERNAL_RUNTIME_COMMAND_MARKER);
-    let first_arg_index = usize::from(internal_runtime_command);
-
-    let mut end_of_options = false;
+    let mut tokens = args[usize::from(internal_runtime_command)..]
+        .iter()
+        .peekable();
     let mut goal_removed = false;
-    let mut i = first_arg_index;
-    while i < args.len() {
-        let arg = args[i].as_str();
-
-        if end_of_options {
-            result.messages.push(arg.to_string());
-            i += 1;
-            continue;
-        }
+    while let Some(word) = tokens.next() {
+        let arg = word.as_str();
         if arg == "--" {
-            end_of_options = true;
-            i += 1;
-            continue;
+            result.messages.extend(tokens.cloned());
+            break;
         }
 
         macro_rules! require_value {
-            ($flag:expr) => {
-                match take_required_value(args, i, $flag, &mut result.diagnostics) {
-                    Some(value) => {
-                        i += 1;
-                        value
-                    }
-                    None => {
-                        i += 1;
-                        continue;
-                    }
-                }
-            };
+            ($flag:expr) => {{
+                let Some(next) = tokens.next_if(|next| accepts_value($flag, next)) else {
+                    result
+                        .diagnostics
+                        .push(Diagnostic::error(format!("{arg} requires a value")));
+                    continue;
+                };
+                next.as_str()
+            }};
+        }
+
+        if let Some(dimension) = arg
+            .strip_prefix("--budget-")
+            .and_then(crate::budget_command::amount_dimension)
+        {
+            let value = require_value!(arg);
+            let limit = parse_budget_limit(value, arg, dimension, &mut result.diagnostics);
+            result.budget = result.budget.with(dimension, limit);
+            continue;
         }
 
         match arg {
@@ -369,37 +365,32 @@ pub fn parse_args(args: &[String]) -> Args {
             "--version" | "-v" => result.version = true,
             "--mode" => {
                 let mode = require_value!(arg);
-                if let Some(mode) = Mode::parse(&mode) {
+                if let Some(mode) = Mode::parse(mode) {
                     result.mode = Some(mode);
                 } else {
                     result.diagnostics.push(Diagnostic::error(format!(
-                        "Invalid --mode \"{mode}\". Valid values: text, json, rpc, acp, daemon"
+                        "Invalid --mode \"{mode}\". Valid values: {}",
+                        Mode::ALL.map(Mode::as_str).join(", ")
                     )));
                 }
             }
             "--daemon-socket" => {
-                result.daemon_socket = Some(require_value!(arg));
+                result.daemon_socket = Some(require_value!(arg).to_owned());
             }
             "--continue" | "-c" => result.continue_ = true,
-            "--resume" | "-r" => match args.get(i + 1) {
-                Some(next)
-                    if !next.starts_with('-') && !next.starts_with('@') && !next.is_empty() =>
-                {
-                    result.resume = Some(next.clone());
-                    i += 1;
-                }
-                Some(next) if next.is_empty() => {
-                    result.resume_bare = true;
-                    i += 1;
-                }
-                _ => result.resume_bare = true,
-            },
-            "--provider" => result.provider = Some(require_value!(arg)),
-            "--model" => result.model = Some(require_value!(arg)),
-            "--api-key" => result.api_key = Some(require_value!(arg)),
-            "--cwd" => result.cwd = Some(require_value!(arg)),
+            "--resume" | "-r" => {
+                let selector = tokens
+                    .next_if(|next| is_selector(next))
+                    .map_or("", String::as_str);
+                result.set_resume(selector);
+            }
+            "--provider" => result.provider = Some(require_value!(arg).to_owned()),
+            "--model" => result.model = Some(require_value!(arg).to_owned()),
+            "--api-key" => result.api_key = Some(require_value!(arg).to_owned()),
+            "--cwd" => result.cwd = Some(require_value!(arg).to_owned()),
             "--system-prompt" => {
-                result.system_prompt = Some(SystemPromptInput::Text(require_value!(arg)));
+                result.system_prompt =
+                    Some(SystemPromptInput::Text(require_value!(arg).to_owned()));
             }
             "--system-prompt-file" => {
                 result.system_prompt = Some(SystemPromptInput::File {
@@ -410,7 +401,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 let value = require_value!(arg);
                 result
                     .append_system_prompt
-                    .push(SystemPromptInput::Text(value));
+                    .push(SystemPromptInput::Text(value.to_owned()));
             }
             "--append-system-prompt-file" => {
                 let value = require_value!(arg);
@@ -419,8 +410,8 @@ pub fn parse_args(args: &[String]) -> Args {
                 });
             }
             "--no-session" => result.no_session = true,
-            "--fork" => result.fork = Some(require_value!(arg)),
-            "--session-dir" => result.session_dir = Some(require_value!(arg)),
+            "--fork" => result.fork = Some(require_value!(arg).to_owned()),
+            "--session-dir" => result.session_dir = Some(require_value!(arg).to_owned()),
             "--models" => {
                 let value = require_value!(arg);
                 result.models = Some(
@@ -433,7 +424,7 @@ pub fn parse_args(args: &[String]) -> Args {
             }
             "--thinking" => {
                 let level = require_value!(arg);
-                if let Some(level) = ModelThinkingLevel::parse(&level) {
+                if let Some(level) = ModelThinkingLevel::parse(level) {
                     result.thinking = Some(level);
                 } else {
                     result.diagnostics.push(Diagnostic::error(format!(
@@ -448,12 +439,8 @@ pub fn parse_args(args: &[String]) -> Args {
             }
             "--print" | "-p" => {
                 result.print = true;
-                if let Some(next) = args.get(i + 1) {
-                    if !next.starts_with('@') && (!next.starts_with('-') || next.starts_with("---"))
-                    {
-                        result.messages.push(next.clone());
-                        i += 1;
-                    }
+                if let Some(next) = tokens.next_if(|next| is_print_message(next)) {
+                    result.messages.push(next.clone());
                 }
             }
             "--export" => {
@@ -461,14 +448,9 @@ pub fn parse_args(args: &[String]) -> Args {
                     result.diagnostics.push(Diagnostic::error(
                         "--export was removed. Use \"eukhe session export <file> [output]\".",
                     ));
-                    if let Some(next) = args.get(i + 1) {
-                        if !next.starts_with('-') {
-                            i += 1;
-                        }
-                    }
-                } else if let Some(next) = args.get(i + 1) {
+                    tokens.next_if(|next| !next.starts_with('-'));
+                } else if let Some(next) = tokens.next() {
                     result.export = Some(next.clone());
-                    i += 1;
                 } else {
                     result
                         .diagnostics
@@ -477,15 +459,15 @@ pub fn parse_args(args: &[String]) -> Args {
             }
             "--skill" => {
                 let value = require_value!(arg);
-                result.skills.push(value);
+                result.skills.push(value.to_owned());
             }
             "--prompt-template" => {
                 let value = require_value!(arg);
-                result.prompt_templates.push(value);
+                result.prompt_templates.push(value.to_owned());
             }
             "--theme" => {
                 let value = require_value!(arg);
-                result.themes.push(value);
+                result.themes.push(value.to_owned());
             }
             "--no-skills" => result.no_skills = true,
             "-ns" => {
@@ -512,7 +494,7 @@ pub fn parse_args(args: &[String]) -> Args {
             "--auto" | "--autonomous" => result.autonomous = true,
             "--autonomous-gate" => {
                 result.autonomous = true;
-                result.accept_cmds.push(require_value!(arg));
+                result.accept_cmds.push(require_value!(arg).to_owned());
                 result.diagnostics.push(Diagnostic::warning(
                     "--autonomous-gate is deprecated. Use --accept-cmd.",
                 ));
@@ -521,7 +503,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 result.autonomous = true;
                 let value = require_value!(arg);
                 result.autonomous_returns =
-                    parse_positive_u32(&value, arg, &mut result.diagnostics);
+                    parse_positive(value, arg, "u32::MAX (4294967295)", &mut result.diagnostics);
                 result.diagnostics.push(Diagnostic::warning(format!(
                     "{arg} is deprecated. Use --accept-returns."
                 )));
@@ -530,7 +512,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 result.autonomous = true;
                 let value = require_value!(arg);
                 result.accept_cmd_timeout_ms =
-                    parse_positive_u64(&value, arg, &mut result.diagnostics);
+                    parse_positive(value, arg, MAX_U64, &mut result.diagnostics);
                 result.diagnostics.push(Diagnostic::warning(
                     "--autonomous-gate-timeout-ms is deprecated: it sets the time limit of each --accept-cmd check.",
                 ));
@@ -543,7 +525,7 @@ pub fn parse_args(args: &[String]) -> Args {
                     _ => (BudgetDimension::Time, "--budget-time (90s, 10m, 2h)"),
                 };
                 let value = require_value!(arg);
-                if let Some(limit) = parse_positive_u64(&value, arg, &mut result.diagnostics) {
+                if let Some(limit) = parse_positive(value, arg, MAX_U64, &mut result.diagnostics) {
                     result.budget = result.budget.with(dimension, Some(LimitValue::At(limit)));
                 }
                 result.diagnostics.push(Diagnostic::warning(format!(
@@ -552,7 +534,7 @@ pub fn parse_args(args: &[String]) -> Args {
             }
             "--wait-limit-ms" => {
                 let value = require_value!(arg);
-                result.wait_limit_ms = parse_positive_u64(&value, arg, &mut result.diagnostics);
+                result.wait_limit_ms = parse_positive(value, arg, MAX_U64, &mut result.diagnostics);
             }
             // The removed goal: `--goal TEXT` is `--auto` with TEXT as the
             // task, and `--goal-token-budget N` is the run's token limit
@@ -561,90 +543,53 @@ pub fn parse_args(args: &[String]) -> Args {
                 result.autonomous = true;
                 goal_removed = true;
                 let value = require_value!(arg);
-                if value.trim().is_empty() {
-                    result
-                        .diagnostics
-                        .push(Diagnostic::error("--goal requires a non-empty task"));
-                } else {
-                    result.messages.push(value);
-                }
+                append_nonempty(
+                    &mut result.messages,
+                    value,
+                    arg,
+                    "a non-empty task",
+                    &mut result.diagnostics,
+                );
             }
             "--goal-token-budget" => {
                 result.autonomous = true;
                 goal_removed = true;
                 let value = require_value!(arg);
-                if let Some(limit) = parse_positive_u64(&value, arg, &mut result.diagnostics) {
+                if let Some(limit) = parse_positive(value, arg, MAX_U64, &mut result.diagnostics) {
                     result.budget = result
                         .budget
                         .with(BudgetDimension::Tokens, Some(LimitValue::At(limit)));
                 }
             }
-            "--budget-cost" => {
-                let value = require_value!(arg);
-                result.budget.cost_micros =
-                    parse_budget_limit(&value, arg, BudgetDimension::Cost, &mut result.diagnostics);
-            }
-            "--budget-tokens" => {
-                let value = require_value!(arg);
-                result.budget.tokens = parse_budget_limit(
-                    &value,
-                    arg,
-                    BudgetDimension::Tokens,
-                    &mut result.diagnostics,
-                );
-            }
-            "--budget-time" => {
-                let value = require_value!(arg);
-                result.budget.time_ms =
-                    parse_budget_limit(&value, arg, BudgetDimension::Time, &mut result.diagnostics);
-            }
-            "--budget-tool-calls" | "--budget-calls" => {
-                let value = require_value!(arg);
-                result.budget.tool_calls = parse_budget_limit(
-                    &value,
-                    arg,
-                    BudgetDimension::ToolCalls,
-                    &mut result.diagnostics,
-                );
-            }
-            "--budget-requests" => {
-                let value = require_value!(arg);
-                result.budget.requests = parse_budget_limit(
-                    &value,
-                    arg,
-                    BudgetDimension::Requests,
-                    &mut result.diagnostics,
-                );
-            }
             "--accept-cmd" => {
                 let value = require_value!(arg);
-                if value.trim().is_empty() {
-                    result
-                        .diagnostics
-                        .push(Diagnostic::error("--accept-cmd requires a command"));
-                } else {
-                    result.accept_cmds.push(value);
-                }
+                append_nonempty(
+                    &mut result.accept_cmds,
+                    value,
+                    arg,
+                    "a command",
+                    &mut result.diagnostics,
+                );
             }
             "--accept-judge" => {
                 let value = require_value!(arg);
-                if value.trim().is_empty() {
-                    result
-                        .diagnostics
-                        .push(Diagnostic::error("--accept-judge requires a condition"));
-                } else {
-                    result.accept_judges.push(value);
-                }
+                append_nonempty(
+                    &mut result.accept_judges,
+                    value,
+                    arg,
+                    "a condition",
+                    &mut result.diagnostics,
+                );
             }
             "--accept-evidence" => {
                 let value = require_value!(arg);
-                if value.trim().is_empty() {
-                    result
-                        .diagnostics
-                        .push(Diagnostic::error("--accept-evidence requires a command"));
-                } else {
-                    result.accept_evidence.push(value);
-                }
+                append_nonempty(
+                    &mut result.accept_evidence,
+                    value,
+                    arg,
+                    "a command",
+                    &mut result.diagnostics,
+                );
             }
             "--accept-returns" => {
                 let value = require_value!(arg);
@@ -657,13 +602,13 @@ pub fn parse_args(args: &[String]) -> Args {
             }
             "--accept-protect" => {
                 let value = require_value!(arg);
-                if value.trim().is_empty() {
-                    result
-                        .diagnostics
-                        .push(Diagnostic::error("--accept-protect requires a path"));
-                } else {
-                    result.accept_protect.push(value);
-                }
+                append_nonempty(
+                    &mut result.accept_protect,
+                    value,
+                    arg,
+                    "a path",
+                    &mut result.diagnostics,
+                );
             }
             "--accept-strength" => {
                 let value = require_value!(arg);
@@ -675,21 +620,13 @@ pub fn parse_args(args: &[String]) -> Args {
                 }
             }
             "--list-models" => {
-                let has_search = args
-                    .get(i + 1)
-                    .is_some_and(|next| !next.starts_with('-') && !next.starts_with('@'));
-                if !internal_runtime_command {
+                let search = tokens.next_if(|next| is_selector(next));
+                if internal_runtime_command {
+                    result.list_models = Some(search.cloned());
+                } else {
                     result.diagnostics.push(Diagnostic::error(
                         "--list-models was removed. Use \"eukhe model list [search]\".",
                     ));
-                    if has_search {
-                        i += 1;
-                    }
-                } else if has_search {
-                    result.list_models = Some(Some(args[i + 1].clone()));
-                    i += 1;
-                } else {
-                    result.list_models = Some(None);
                 }
             }
             "--verbose" => result.verbose = true,
@@ -698,12 +635,7 @@ pub fn parse_args(args: &[String]) -> Args {
             "--accept-no-intent" => result.accept_no_intent = true,
             "--rex" => result.rex = true,
             _ if arg.starts_with("--resume=") => {
-                let value = &arg["--resume=".len()..];
-                if value.is_empty() {
-                    result.resume_bare = true;
-                } else {
-                    result.resume = Some(value.to_string());
-                }
+                result.set_resume(&arg["--resume=".len()..]);
             }
             _ if arg.starts_with("--export=") => {
                 result.diagnostics.push(Diagnostic::error(
@@ -723,7 +655,6 @@ pub fn parse_args(args: &[String]) -> Args {
             }
             _ => result.messages.push(arg.to_string()),
         }
-        i += 1;
     }
 
     if goal_removed {
@@ -761,30 +692,6 @@ pub fn parse_args(args: &[String]) -> Args {
     }
 
     result
-}
-
-/// `hasRequiredOptionValue` from args.ts: the value flag either consumes the
-/// next token or records a "requires a value" error.
-fn take_required_value(
-    args: &[String],
-    index: usize,
-    flag: &str,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Option<String> {
-    let Some(next) = args.get(index + 1) else {
-        diagnostics.push(Diagnostic::error(format!("{flag} requires a value")));
-        return None;
-    };
-    let value_may_start_with_dash = FREEFORM_VALUE_FLAGS.contains(&flag);
-    let value_is_arbitrary_prompt_text = PROMPT_VALUE_FLAGS.contains(&flag);
-    if next == "--"
-        || (!value_is_arbitrary_prompt_text
-            && next.starts_with(if value_may_start_with_dash { "--" } else { "-" }))
-    {
-        diagnostics.push(Diagnostic::error(format!("{flag} requires a value")));
-        return None;
-    }
-    Some(next.clone())
 }
 
 #[cfg(test)]
