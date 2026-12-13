@@ -94,6 +94,10 @@ pub(crate) fn build_summarization_request_for_text(
         custom_instructions,
         previous_summary,
     ));
+    user_request(prompt_text)
+}
+
+fn user_request(prompt_text: String) -> Vec<AgentMessage> {
     vec![AgentMessage::User(UserMessage {
         content: UserContent::Blocks(vec![UserContentBlock::Text(TextContent {
             text: prompt_text.into(),
@@ -116,16 +120,7 @@ pub fn build_turn_prefix_request(messages: &[AgentMessage]) -> Vec<AgentMessage>
     let prompt_text = format!(
         "<conversation>\n{conversation_text}\n</conversation>\n\n{TURN_PREFIX_SUMMARIZATION_PROMPT}"
     );
-    vec![AgentMessage::User(UserMessage {
-        content: UserContent::Blocks(vec![UserContentBlock::Text(TextContent {
-            text: prompt_text.into(),
-            text_signature: None,
-            rest: serde_json::Map::default(),
-            cache_breakpoint: None,
-        })]),
-        timestamp: 0,
-        rest: serde_json::Map::default(),
-    })]
+    user_request(prompt_text)
 }
 
 /// The history summary's completion budget (TS `generateSummary`:

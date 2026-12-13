@@ -60,14 +60,13 @@ impl AutoRefineState {
     /// One settled non-error assistant turn appended (the old
     /// `_assistantTurnsSinceAutoRefine` increment).
     pub(crate) fn note_settled_turn(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut inner = lock(self);
         inner.settled_turns_since_review = inner.settled_turns_since_review.saturating_add(1);
     }
 
     /// A successful compaction armed the trigger.
     pub(crate) fn arm(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        inner.pending = true;
+        lock(self).pending = true;
     }
 }
 
@@ -75,12 +74,13 @@ fn lock(state: &AutoRefineState) -> std::sync::MutexGuard<'_, Inner> {
     state.inner.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether the session may run auto-refinement (the old
-/// `_autoRefineAllowedForSession`): a top-level session with a local
-/// harness state directory.
-fn allowed(deps: &HostDeps) -> bool {
-    deps.role.is_root()
-        && crate::refinement::get_local_harness_state_dir(deps.storage_dir.as_deref()).is_some()
+/// Only a top-level session with a local harness state directory runs
+/// auto-refinement (the old `_autoRefineAllowedForSession`).
+fn review_dir(deps: &HostDeps, gates: &AutoRefineGates) -> Option<std::path::PathBuf> {
+    if !deps.role.is_root() || !gates.enabled || !gates.compact {
+        return None;
+    }
+    crate::refinement::get_local_harness_state_dir(deps.storage_dir.as_deref())
 }
 
 fn gates(deps: &HostDeps) -> AutoRefineGates {
@@ -108,42 +108,39 @@ pub(crate) async fn consume(
 ) -> anyhow::Result<Consumed> {
     let deps = &runtime.deps;
     let gates = gates(deps);
-    let settled_turns = {
+    let (settled_turns, local_dir) = {
         let mut inner = lock(&runtime.autorefine);
         if !inner.pending {
             return Ok(Consumed::Settled);
         }
-        if !allowed(deps) || !gates.enabled || !gates.compact {
+        let Some(local_dir) = review_dir(deps, &gates) else {
             inner.pending = false;
             return Ok(Consumed::Settled);
-        }
+        };
         if inner
             .last_review_at
             .is_some_and(|last| now_millis().saturating_sub(last) < gates.cooldown_ms)
+            || inner.in_flight
         {
-            // The cooldown holds the trigger for a later boundary.
-            return Ok(Consumed::Settled);
-        }
-        if inner.in_flight {
+            // A cooldown or a round in progress holds the trigger.
             return Ok(Consumed::Settled);
         }
         inner.in_flight = true;
-        inner.settled_turns_since_review
+        (inner.settled_turns_since_review, local_dir)
     };
     // A round starts under the session's closing gate: a close that begins
     // meanwhile waits for its requests instead of abandoning them, and a
     // closing session starts none.
-    let Some(outcome) = deps
+    let outcome = deps
         .closing
-        .admit(|| run_round(deps, conversation, settled_turns, cx))
-        .await
-    else {
-        lock(&runtime.autorefine).in_flight = false;
-        return Ok(Consumed::Settled);
-    };
+        .admit(|| run_round(deps, conversation, &local_dir, settled_turns, cx))
+        .await;
     let mut inner = lock(&runtime.autorefine);
     inner.in_flight = false;
-    if let Ok(Verdict::Busy) = outcome {
+    let Some(outcome) = outcome else {
+        return Ok(Consumed::Settled);
+    };
+    if let Ok(Consumed::Busy) = outcome {
         // No attempt went out: the trigger stays armed, the cooldown
         // unstamped.
         return Ok(Consumed::Busy);
@@ -156,34 +153,18 @@ pub(crate) async fn consume(
         inner.pending = false;
     }
     drop(inner);
-    outcome.map(|_| Consumed::Settled)
+    outcome
 }
 
-/// What a review came to.
-enum Verdict {
-    /// The conversation was busy when the request was to go out; none went.
-    Busy,
-    Declined,
-    Approved(crate::refinement::executor::AutoRefineReview),
-}
-
-/// One review round: the review, then the approving review's refinement
-/// run with its rows committed.
-async fn run_round(
+/// An approving review runs the refinement and commits its rows.
+async fn commit_refinement(
     deps: &HostDeps,
     conversation: &Conversation,
-    settled_turns: u32,
+    review: &crate::refinement::executor::AutoRefineReview,
     cx: &Context,
-) -> anyhow::Result<Verdict> {
-    let review = match review(deps, conversation, settled_turns, cx).await? {
-        Verdict::Approved(review) => review,
-        verdict @ (Verdict::Busy | Verdict::Declined) => return Ok(verdict),
-    };
+) -> anyhow::Result<()> {
     let request = super::super::rlm::refine::RefineRequest {
-        instructions: Some(auto_refine_instructions(
-            AUTO_REFINE_COMPACT_REASON,
-            &review,
-        )),
+        instructions: Some(auto_refine_instructions(AUTO_REFINE_COMPACT_REASON, review)),
         global: false,
         rollback_id: None,
     };
@@ -203,13 +184,7 @@ async fn run_round(
         )
         .await
         .map_err(|error| anyhow::anyhow!("{error}"))?;
-    Ok(Verdict::Approved(review))
-}
-
-/// Whether a run of `conversation` is live: the idle the review's task
-/// waits for has not come (the same test, so a busy review always waits).
-fn busy(conversation: &Conversation, cx: &Context) -> bool {
-    conversation.wait_for_idle(cx).now_or_never().is_none()
+    Ok(())
 }
 
 /// The compact-trigger review: an LLM call over the conversation, the
@@ -220,19 +195,17 @@ fn busy(conversation: &Conversation, cx: &Context) -> bool {
 /// the prefix the session's requests cached, and the prefix the review
 /// writes is the one the next turn reads; after a compaction the prefix is
 /// written once, not once for the review and again for the turn. While a
-/// run is live the review sends nothing ([`Verdict::Busy`]): its request
+/// run is live the review sends nothing ([`Consumed::Busy`]): its request
 /// would race the run's and write the same prefix again.
-async fn review(
+async fn run_round(
     deps: &HostDeps,
     conversation: &Conversation,
+    local_dir: &std::path::Path,
     settled_turns: u32,
     cx: &Context,
-) -> anyhow::Result<Verdict> {
-    let local_dir = crate::refinement::get_local_harness_state_dir(deps.storage_dir.as_deref());
+) -> anyhow::Result<Consumed> {
     let global_dir = crate::refinement::get_global_harness_state_dir(&deps.agent_dir);
-    let local_state = local_dir.map_or_else(crate::refinement::empty_harness_state, |dir| {
-        load_harness_state(&dir, HarnessScope::Local)
-    });
+    let local_state = load_harness_state(local_dir, HarnessScope::Local);
     let global_state = load_harness_state(&global_dir, HarnessScope::Global);
     let merged = merge_harness_states(&global_state, Some(&local_state));
     let global_history = load_global_refinement_history(&global_dir);
@@ -245,15 +218,16 @@ async fn review(
         options,
     }) = conversation.continuation(cx).await?
     else {
-        return Ok(Verdict::Declined);
+        return Ok(Consumed::Settled);
     };
     let mut messages = match deps.optchat.get().and_then(Weak::upgrade) {
         Some(chat) => chat.side_request(conversation.id(), messages, cx).await?,
         None => messages,
     };
     mark_prefix_end(&mut messages);
-    if busy(conversation, cx) {
-        return Ok(Verdict::Busy);
+    // The same idle test as the review's task: a busy review always waits.
+    if conversation.wait_for_idle(cx).now_or_never().is_none() {
+        return Ok(Consumed::Busy);
     }
     let models = deps.models.clone();
     let call: ReviewFn = Box::new(move |prompt| {
@@ -288,11 +262,10 @@ async fn review(
         call,
     )
     .await?;
-    Ok(if review.should_refine {
-        Verdict::Approved(review)
-    } else {
-        Verdict::Declined
-    })
+    if review.should_refine {
+        commit_refinement(deps, conversation, &review, cx).await?;
+    }
+    Ok(Consumed::Settled)
 }
 
 /// Mark the end of the continued conversation (the last text block of its

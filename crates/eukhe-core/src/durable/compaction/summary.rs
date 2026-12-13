@@ -26,8 +26,7 @@ use eukhe_durable::harness::types::{
 };
 use eukhe_durable::harness::Conversation;
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::EntryRecord;
-use eukhe_tokens::Tokenizer;
+use eukhe_tokens::{TokenBudgetCheck, Tokenizer};
 use eukhe_types::pi_ai::{
     AssistantMessageEvent, CacheRetention, Context as PiContext, Message, StopReason,
 };
@@ -49,10 +48,6 @@ use super::summary_request::{
 use super::utils::{
     compute_file_lists, extract_file_ops_from_message, format_file_operations,
     serialize_conversation, FileOperations, SUMMARIZATION_SYSTEM_PROMPT,
-};
-use crate::durable::messages::{
-    convert_to_llm, create_compaction_outcome_message, CompactionOutcomeKind,
-    CompactionOutcomeReason,
 };
 
 use super::CompactionRuntime;
@@ -91,22 +86,14 @@ async fn decide(
     };
     // The compaction head (a previous summary) leads the summarized
     // entries; everything after it is this compaction's history.
-    let head_entry = request
-        .entries
-        .first()
-        .filter(|entry| entry.kind == COMPACTION_ENTRY.kind());
-    let head_summary = head_entry
-        .map(head::previous_summary)
-        .transpose()?
-        .unwrap_or_default();
-    let previous = head_summary.summary;
-    let history_records: Vec<&EntryRecord> = if head_entry.is_some() {
-        request.entries.iter().skip(1).collect()
-    } else {
-        request.entries.iter().collect()
+    let (head_summary, history_records) = match request.entries.as_slice() {
+        [head, history @ ..] if head.kind == COMPACTION_ENTRY.kind() => {
+            (head::previous_summary(head)?, history)
+        }
+        entries => (head::PreviousSummary::default(), entries),
     };
-    let history_models = head::flattened_models(&history_records);
-    let history = head::agent_messages(&history_models)
+    let previous = head_summary.summary;
+    let history = head::agent_messages(head::flattened_models(history_records.iter()))
         .map_err(|error| SessionError::error(format!("{error:#}")))?;
     if history.is_empty() && previous.is_none() {
         // Nothing new and nothing to update (too short to compact):
@@ -124,23 +111,20 @@ async fn decide(
         extract_file_ops_from_message(message, &mut file_ops);
     }
     let (read_files, modified_files) = compute_file_lists(&file_ops);
-    let file_block = format_file_operations(&read_files, &modified_files);
 
     // The model: the conversation's agent model, routed through
     // `auxiliaryModel` when that is set and usable (TS #2411). A set
     // selector that is not used shows the session why.
     let agent = conversation.agent(cx).await?;
-    let model_ref = agent.model.clone();
-    let session_model = model_ref.as_ref().and_then(|reference| {
+    let Some(model) = agent.model.as_ref().and_then(|reference| {
         deps.models
             .get_model(&reference.provider, &reference.model_id)
-    });
-    let (Some(_), Some(model)) = (model_ref, session_model) else {
+    }) else {
         // No model resolves: the built-in summarizer path fails the same
         // way (fail_no_model), so decline and let it answer.
         return Ok(None);
     };
-    let reserve = compaction_reserve_tokens(deps);
+    let reserve = deps.settings.manager().get_compaction_reserve_tokens();
     let routed = route_auxiliary(
         deps,
         &model,
@@ -171,17 +155,13 @@ async fn decide(
         ..SimpleStreamOptions::default()
     }
     .into();
-    if let Some(api_key) = routed.api_key {
-        options.options.stream.request.api_key = Some(api_key);
-    }
-    if let Some(headers) = routed.headers {
-        options.options.stream.request.headers = Some(
-            headers
-                .into_iter()
-                .map(|(name, value)| (name, Some(value)))
-                .collect(),
-        );
-    }
+    options.options.stream.request.api_key = routed.api_key;
+    options.options.stream.request.headers = routed.headers.map(|headers| {
+        headers
+            .into_iter()
+            .map(|(name, value)| (name, Some(value)))
+            .collect()
+    });
     // `abort_compaction` (a task abort) cancels the in-flight summarizer,
     // like pi-durable's own summarize phase.
     let signal = cx.abort_signal();
@@ -196,37 +176,33 @@ async fn decide(
     // what was sent and plans that window again, until the budget falls
     // below the floor.
     let tokenizer = model_tokenizer(&model);
-    let llm_history = convert_to_llm(&history);
-    drop(history);
+    // The head supplies model messages only (user, assistant, tool result),
+    // so the history is already in the form convert_to_llm would return.
     let budget = summary_input_budget_tokens(model.context_window, max_tokens);
     let floor = min_summary_input_tokens(model.context_window);
-    let whole = serialize_conversation(&llm_history);
-    let mut pending: VecDeque<SummaryWindow> =
-        if tokenizer.check_token_budget(&[&whole], budget).fits {
-            VecDeque::from([SummaryWindow {
-                messages: llm_history,
-                budget,
-                text: Some(whole),
-            }])
-        } else {
-            drop(whole);
-            SummaryWindow::plan(llm_history, &tokenizer, budget).collect()
-        };
-    let sink = deps.summary_delta.clone();
+    let whole = serialize_conversation(&history);
+    let fit = tokenizer.check_token_budget(&[&whole], budget);
+    let mut pending: VecDeque<SummaryWindow> = if fit.fits {
+        VecDeque::from([SummaryWindow {
+            messages: history,
+            budget,
+            checked: Some((whole, fit)),
+        }])
+    } else {
+        drop(whole);
+        SummaryWindow::plan(history, &tokenizer, budget).collect()
+    };
     let mut carried = previous;
     while let Some(window) = pending.pop_front() {
-        let text = window
-            .text
-            .unwrap_or_else(|| serialize_conversation(&window.messages));
         // A budget probe, not a raw count: a window whose bytes already fit
         // needs neither the exact count nor the clamp; one past the budget
         // hands back the exact count the proportional clamp divides by.
-        let fit = tokenizer.check_token_budget(&[&text], window.budget);
-        let sent = if fit.fits {
-            text
-        } else {
-            clamp_conversation_to_budget(text, window.budget, fit.tokens)
-        };
+        let (text, fit) = window.checked.unwrap_or_else(|| {
+            let text = serialize_conversation(&window.messages);
+            let fit = tokenizer.check_token_budget(&[&text], window.budget);
+            (text, fit)
+        });
+        let sent = clamp_conversation_to_budget(text, window.budget, fit.tokens);
         let request_messages = build_summarization_request_for_text(
             &sent,
             request.instructions.as_deref(),
@@ -255,20 +231,20 @@ async fn decide(
         // Stream the summarizer, forwarding every text delta to the live
         // summary sink. Only the last window's text is the summary a
         // client accumulating deltas must hold.
-        let forward_sink = if pending.is_empty() {
-            sink.clone()
-        } else {
-            None
-        };
+        let forward_sink = deps
+            .summary_delta
+            .as_ref()
+            .filter(|_| pending.is_empty())
+            .cloned();
         let stream = deps.models.stream_simple(&model, context, options.clone());
         let events = stream.events();
         let drain = tokio::spawn(async move {
             let mut events = events;
             while let Some(event) = events.next().await {
-                if let AssistantMessageEvent::TextDelta { delta, .. } = &event {
-                    if let Some(sink) = forward_sink.as_ref() {
-                        sink(delta);
-                    }
+                if let (Some(sink), AssistantMessageEvent::TextDelta { delta, .. }) =
+                    (&forward_sink, &event)
+                {
+                    sink(delta);
                 }
             }
         });
@@ -306,8 +282,9 @@ async fn decide(
     // The parts the live stream never carried (the file-operations block
     // never flows through the summarizer) flush through the sink so a
     // client accumulating deltas holds the committed text.
-    if !file_block.is_empty() {
-        if let Some(sink) = sink_for(deps) {
+    if let Some(sink) = &deps.summary_delta {
+        let file_block = format_file_operations(&read_files, &modified_files);
+        if !file_block.is_empty() {
             sink(&file_block);
         }
     }
@@ -328,7 +305,7 @@ async fn decide(
 struct SummaryWindow {
     messages: Vec<AgentMessage>,
     budget: u64,
-    text: Option<String>,
+    checked: Option<(String, TokenBudgetCheck)>,
 }
 
 impl SummaryWindow {
@@ -343,7 +320,7 @@ impl SummaryWindow {
             .map(move |messages| Self {
                 messages,
                 budget,
-                text: None,
+                checked: None,
             })
     }
 }
@@ -356,30 +333,16 @@ async fn kept_tail_anchor(
     request: &CompactionRequest,
     cx: &Context,
 ) -> SessionResult<Option<String>> {
-    let view = harness_read_context(conversation, cx).await?;
-    let kept: Vec<&EntryRecord> = view
+    let view = conversation
+        .context(cx, eukhe_durable::harness::types::ContextOptions::default())
+        .await?;
+    let start = view
         .entries
         .iter()
-        .skip_while(|entry| entry.id != request.first_kept)
-        .map(AsRef::as_ref)
-        .collect();
-    Ok(head::recent_state_anchor(&head::flattened_models(&kept)))
-}
-
-/// The conversation's committed context view (read outside the task's own
-/// commit, like any host read).
-async fn harness_read_context(
-    conversation: &Conversation,
-    cx: &Context,
-) -> SessionResult<eukhe_durable::harness::types::ContextView> {
-    conversation
-        .context(cx, eukhe_durable::harness::types::ContextOptions::default())
-        .await
-}
-
-/// The session's compaction reserve tokens (`compaction.reserveTokens`).
-fn compaction_reserve_tokens(deps: &super::HostDeps) -> u64 {
-    deps.settings.manager().get_compaction_reserve_tokens()
+        .position(|entry| entry.id == request.first_kept)
+        .unwrap_or(view.entries.len());
+    let kept = view.entries[start..].iter().map(AsRef::as_ref);
+    Ok(head::recent_state_anchor(head::flattened_models(kept)))
 }
 
 /// Route the summarizer through `auxiliaryModel` when it is set, usable,
@@ -419,20 +382,4 @@ fn route_auxiliary(
             ))
         },
     )
-}
-
-/// The session's summary delta sink (a fresh clone for a 'static call).
-fn sink_for(deps: &super::HostDeps) -> Option<crate::durable::SummaryDeltaSink> {
-    deps.summary_delta.clone()
-}
-
-/// The custom message row of an unsuccessful compaction: kept for the
-/// observer's rows.
-#[must_use]
-pub(crate) fn outcome_message(
-    content: &str,
-    reason: CompactionOutcomeReason,
-    outcome: CompactionOutcomeKind,
-) -> eukhe_types::session::CustomMessage {
-    create_compaction_outcome_message(content, reason, outcome)
 }

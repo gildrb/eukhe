@@ -2,7 +2,9 @@
 //! conversation serialization. Port of core/compaction/utils.ts.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
+use eukhe_types::ai::{UserContent, UserContentBlock};
 use eukhe_types::session::AgentMessage;
 
 use crate::durable::documents::EDIT_TOOL_NAME;
@@ -23,6 +25,7 @@ const FILE_LIST_MAX_ENTRIES: usize = 200;
 /// character cap the appended block grows without bound.
 const FILE_LIST_MAX_COMBINED_CHARS: usize = 6_000;
 
+#[cfg(test)]
 /// Combined characters the two lists occupy (TS `fileListChars`: each
 /// path plus its newline in the block).
 fn file_list_chars(read_files: &[String], modified_files: &[String]) -> usize {
@@ -67,52 +70,49 @@ pub fn extract_file_ops_from_message(message: &AgentMessage, file_ops: &mut File
 /// read-only list is empty.
 #[must_use]
 pub fn compute_file_lists(file_ops: &FileOperations) -> (Vec<String>, Vec<String>) {
-    let mut modified: BTreeSet<String> = file_ops.edited.clone();
-    modified.extend(file_ops.written.iter().cloned());
-    let read_only: Vec<String> = file_ops
-        .read
-        .iter()
-        .filter(|path| !modified.contains(*path))
+    // Keep a prefix in priority order. Counting the first path that
+    // doesn't fit closes the budget for both lists: a shorter read-only
+    // path must not displace a modified one.
+    let mut used = 0;
+    let mut fits = |path: &&String| {
+        used += path.chars().count() + 1;
+        used <= FILE_LIST_MAX_COMBINED_CHARS
+    };
+    let modified_files = file_ops
+        .edited
+        .union(&file_ops.written)
         .take(FILE_LIST_MAX_ENTRIES)
+        .take_while(&mut fits)
         .cloned()
         .collect();
-    let modified_files: Vec<String> = modified.into_iter().take(FILE_LIST_MAX_ENTRIES).collect();
-    let mut read_files = read_only;
-    while !read_files.is_empty()
-        && file_list_chars(&read_files, &modified_files) > FILE_LIST_MAX_COMBINED_CHARS
-    {
-        read_files.pop();
-    }
-    let mut modified_files = modified_files;
-    while !modified_files.is_empty()
-        && read_files.is_empty()
-        && file_list_chars(&read_files, &modified_files) > FILE_LIST_MAX_COMBINED_CHARS
-    {
-        modified_files.pop();
-    }
+    let read_files = file_ops
+        .read
+        .iter()
+        .filter(|path| !file_ops.edited.contains(*path) && !file_ops.written.contains(*path))
+        .take(FILE_LIST_MAX_ENTRIES)
+        .take_while(fits)
+        .cloned()
+        .collect();
     (read_files, modified_files)
 }
 
 /// Format file lists as XML tags (empty when no files).
 #[must_use]
 pub fn format_file_operations(read_files: &[String], modified_files: &[String]) -> String {
-    let mut sections = Vec::new();
-    if !read_files.is_empty() {
-        sections.push(format!(
-            "<read-files>\n{}\n</read-files>",
-            read_files.join("\n")
-        ));
+    let mut result = String::new();
+    for (tag, files) in [
+        ("read-files", read_files),
+        ("modified-files", modified_files),
+    ] {
+        if !files.is_empty() {
+            let _ = write!(result, "\n\n<{tag}>\n");
+            for path in files {
+                let _ = writeln!(result, "{path}");
+            }
+            let _ = write!(result, "</{tag}>");
+        }
     }
-    if !modified_files.is_empty() {
-        sections.push(format!(
-            "<modified-files>\n{}\n</modified-files>",
-            modified_files.join("\n")
-        ));
-    }
-    if sections.is_empty() {
-        return String::new();
-    }
-    format!("\n\n{}", sections.join("\n\n"))
+    result
 }
 
 /// Remove `<read-files>`/`<modified-files>` blocks from a stored summary
@@ -182,17 +182,26 @@ fn truncate_for_summary(text: &str, max_chars: usize) -> String {
     format!("{head}\n\n[... {elided} characters truncated; first {head_chars} and last {TOOL_RESULT_TAIL_CHARS} kept ...]\n\n{tail}")
 }
 
-fn user_text(content: &eukhe_types::ai::UserContent) -> String {
-    match content {
-        eukhe_types::ai::UserContent::Text(text) => text.clone(),
-        eukhe_types::ai::UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block {
-                eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.to_string()),
-                _ => None,
-            })
-            .collect::<String>(),
-    }
+fn block_text(blocks: &[UserContentBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            UserContentBlock::Text(text) => Some(text.text.as_ref()),
+            UserContentBlock::Image(_) | UserContentBlock::Raw(_) => None,
+        })
+        .collect()
+}
+
+fn message_line(label: &str, content: &UserContent) -> Option<String> {
+    let blocks;
+    let text = match content {
+        UserContent::Text(text) => text,
+        UserContent::Blocks(content) => {
+            blocks = block_text(content);
+            &blocks
+        }
+    };
+    (!text.is_empty()).then(|| format!("[{label}]: {text}"))
 }
 
 /// Serialize conversation messages to text so the model summarizes rather
@@ -209,24 +218,19 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
     // so repeated calls of the same tool pair unambiguously in the
     // summarizer input. The short index stands in for the raw provider
     // tool call id, which can exceed 450 characters on some providers.
-    let mut tool_call_indices: std::collections::HashMap<String, usize> =
+    let mut tool_call_indices: std::collections::HashMap<&str, usize> =
         std::collections::HashMap::new();
     let mut tool_call_index: usize = 0;
     for message in messages {
         match message {
-            AgentMessage::User(user) => {
-                let content = user_text(&user.content);
-                if !content.is_empty() {
-                    parts.push(format!("[User]: {content}"));
-                }
-            }
+            AgentMessage::User(user) => parts.extend(message_line("User", &user.content)),
             AgentMessage::Assistant(assistant) => {
-                let mut text_parts: Vec<String> = Vec::new();
+                let mut text_parts: Vec<&str> = Vec::new();
                 let mut tool_calls: Vec<String> = Vec::new();
                 for block in &assistant.content {
                     match block {
                         eukhe_types::ai::AssistantContentBlock::Text(text) => {
-                            text_parts.push(text.text.to_string());
+                            text_parts.push(&text.text);
                         }
                         // Replayed thinking is often not in the live
                         // context, so it could make the request larger
@@ -245,7 +249,7 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
                                 .collect::<Vec<_>>()
                                 .join(", ");
                             tool_call_index += 1;
-                            tool_call_indices.insert(call.id.clone(), tool_call_index);
+                            tool_call_indices.insert(&call.id, tool_call_index);
                             tool_calls.push(format!("#{tool_call_index} {}({args})", call.name));
                         }
                     }
@@ -258,16 +262,7 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
                 }
             }
             AgentMessage::ToolResult(result) => {
-                let content: String = result
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        eukhe_types::ai::UserContentBlock::Text(text) => {
-                            Some(text.text.to_string())
-                        }
-                        _ => None,
-                    })
-                    .collect::<String>();
+                let content = block_text(&result.content);
                 if !content.is_empty() {
                     // Label the tool name, error status, and the index of
                     // the paired call so the summarizer can match each
@@ -277,7 +272,7 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
                     // part of the input (callers may pass partial message
                     // lists) fall back to the name-only label.
                     let index_suffix = tool_call_indices
-                        .get(&result.tool_call_id)
+                        .get(result.tool_call_id.as_str())
                         .map_or_default(|index| format!(" #{index}"));
                     let label = if result.is_error {
                         format!("[Tool result ({}, error){index_suffix}]", result.tool_name)
@@ -290,12 +285,7 @@ pub fn serialize_conversation(messages: &[AgentMessage]) -> String {
                     ));
                 }
             }
-            AgentMessage::Custom(custom) => {
-                let content = user_text(&custom.content);
-                if !content.is_empty() {
-                    parts.push(format!("[Custom]: {content}"));
-                }
-            }
+            AgentMessage::Custom(custom) => parts.extend(message_line("Custom", &custom.content)),
             AgentMessage::BashExecution(bash) => {
                 parts.push(format!("[Bash execution]: {}", bash.command));
             }
@@ -555,13 +545,18 @@ mod tests {
         // entries contribute 37 chars each, so the cap keeps 162
         // (162*37 = 5994; 163*37 = 6031).
         let modified_all: Vec<String> = (0..250).map(|i| format!("mod-{i:032}")).collect();
-        let file_ops = FileOperations {
+        let mut file_ops = FileOperations {
             edited: modified_all.iter().cloned().collect(),
             ..Default::default()
         };
         let (read_files, modified_files) = compute_file_lists(&file_ops);
         assert_eq!(read_files.len(), 0);
         assert_eq!(modified_files, modified_all[..162].to_vec());
+
+        // A shorter read-only path cannot backfill the six characters
+        // left when a modified path had to be dropped.
+        file_ops.read.insert("a.rs".to_string());
+        assert_eq!(compute_file_lists(&file_ops), (read_files, modified_files));
 
         // Under the cap nothing drops.
         let file_ops = FileOperations {

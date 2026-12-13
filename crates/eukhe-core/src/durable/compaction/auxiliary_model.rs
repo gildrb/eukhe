@@ -74,20 +74,21 @@ impl AuxiliarySelector {
 }
 
 /// Why a set, different selector was not used.
+/// Discriminants are the fallback reason numbers in `bend/aux_fallback.bend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FallbackReason {
     /// `allowedModels` does not admit it (the daemon's guardrail).
-    NotAllowed,
+    NotAllowed = 0,
     /// The list of available models could not be read.
-    ModelListFailed,
+    ModelListFailed = 1,
     /// No authenticated catalog model has this selector.
-    NotFound,
+    NotFound = 2,
     /// The model's API key or headers did not resolve.
-    NoKey,
+    NoKey = 3,
     /// The session's model collection does not serve it.
-    NotInSession,
+    NotInSession = 4,
     /// Its known context window is smaller than the request.
-    WindowTooSmall,
+    WindowTooSmall = 5,
 }
 
 /// A model the selector found, with its context window (`0`: unknown).
@@ -125,16 +126,20 @@ pub(crate) enum Gate<'a> {
     Lookup(&'a str),
 }
 
-/// A fallback reason's number in `bend/aux_fallback.bend`.
-fn reason_nat(reason: FallbackReason) -> u64 {
-    match reason {
-        FallbackReason::NotAllowed => 0,
-        FallbackReason::ModelListFailed => 1,
-        FallbackReason::NotFound => 2,
-        FallbackReason::NoKey => 3,
-        FallbackReason::NotInSession => 4,
-        FallbackReason::WindowTooSmall => 5,
-    }
+/// Both routing stages use one complete reply, with the same wire and
+/// compiled-core failure contract.
+fn auxiliary_reply<T>(
+    mut request: Writer,
+    decode: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
+) -> T {
+    let result = (|| -> Result<T, eukhe_bend::Error> {
+        let reply = eukhe_bend::call(Entry::AuxFallback, &request.finish()?)?;
+        let mut reader = Reader::reply(&reply)?;
+        let decoded = decode(&mut reader)?;
+        reader.end()?;
+        Ok(decoded)
+    })();
+    expect_core(Entry::AuxFallback, result)
 }
 
 /// The fallback key of a reply (`p`, `s`, `r`); the purpose and the
@@ -157,35 +162,32 @@ fn read_reason(reader: &mut Reader<'_>) -> Result<FallbackReason, WireError> {
     }
 }
 
-/// The selector, then `allowedModels` (`allowed`: whether it admits the
-/// selector; read only for another model): `bend/aux_fallback.bend`
-/// `gate`, run by the compiled core.
+/// Check `allowedModels` only for another model, while encoding the
+/// selector for the compiled core's `bend/aux_fallback.bend` `gate`.
 ///
 /// # Panics
 ///
 /// When the compiled core fails or answers out of shape: an inconsistent
 /// build ([`eukhe_bend::expect_core`]).
-pub(crate) fn gate(selector: &AuxiliarySelector, allowed: bool) -> Gate<'_> {
-    let decided = (|| -> Result<Gate<'_>, eukhe_bend::Error> {
-        let mut request = Writer::new();
-        request.tag(0).nat(0);
-        let name = match selector {
-            AuxiliarySelector::Unset => {
-                request.tag(0);
-                None
-            }
-            AuxiliarySelector::SessionModel => {
-                request.tag(1);
-                None
-            }
-            AuxiliarySelector::Other(name) => {
-                request.tag(2).nat(0);
-                Some(name.as_str())
-            }
-        };
-        request.bool(allowed);
-        let reply = eukhe_bend::call(Entry::AuxFallback, &request.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
+fn gate<'a>(selector: &'a AuxiliarySelector, allowlist: Option<&[String]>) -> Gate<'a> {
+    let mut request = Writer::new();
+    request.tag(0).nat(0);
+    let name = match selector {
+        AuxiliarySelector::Unset => {
+            request.tag(0).bool(true);
+            None
+        }
+        AuxiliarySelector::SessionModel => {
+            request.tag(1).bool(true);
+            None
+        }
+        AuxiliarySelector::Other(name) => {
+            let allowed = allowlist.is_none_or(|list| crate::models::model_allowed(name, list));
+            request.tag(2).nat(0).bool(allowed);
+            Some(name.as_str())
+        }
+    };
+    auxiliary_reply(request, |reader| {
         let out_of_shape = || WireError::Malformed {
             at: 0,
             expected: "a gate of the selector",
@@ -193,20 +195,18 @@ pub(crate) fn gate(selector: &AuxiliarySelector, allowed: bool) -> Gate<'_> {
         let decided = match (reader.tag_of(2, "a gate")?, name) {
             (0, name) => match (reader.tag_of(3, "a route")?, name) {
                 (0, None) => Gate::Session,
-                (2, Some(name)) => Gate::Fallback(name, read_reason(&mut reader)?),
-                (_route, _) => return Err(out_of_shape().into()),
+                (2, Some(name)) => Gate::Fallback(name, read_reason(reader)?),
+                (_route, _) => return Err(out_of_shape()),
             },
             (1, Some(name)) => {
                 reader.nat()?;
                 reader.nat()?;
                 Gate::Lookup(name)
             }
-            (_gate, _) => return Err(out_of_shape().into()),
+            (_gate, _) => return Err(out_of_shape()),
         };
-        reader.end()?;
         Ok(decided)
-    })();
-    expect_core(Entry::AuxFallback, decided)
+    })
 }
 
 /// The route of an admitted selector once its lookups ran: `found` is the
@@ -224,31 +224,23 @@ pub(crate) fn settle<T>(
     found: Result<Found<T>, FallbackReason>,
     required_context_tokens: Option<u64>,
 ) -> Result<T, FallbackReason> {
-    let decided = (|| -> Result<Result<T, FallbackReason>, eukhe_bend::Error> {
-        let mut request = Writer::new();
-        request.tag(1).tag(1).nat(0).nat(0);
-        match &found {
-            Err(reason) => request.tag(0).nat(reason_nat(*reason)),
-            Ok(found) => request.tag(1).nat(found.context_window.min(NAT_MAX)),
-        };
-        request.nat(required_context_tokens.unwrap_or(0).min(NAT_MAX));
-        let reply = eukhe_bend::call(Entry::AuxFallback, &request.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let settled = match (reader.tag_of(3, "a route")?, found) {
-            (1, Ok(found)) => Ok(found.model),
-            (2, _) => Err(read_reason(&mut reader)?),
-            (_route, _) => {
-                return Err(WireError::Malformed {
-                    at: 0,
-                    expected: "the route of a looked-up selector",
-                }
-                .into())
-            }
-        };
-        reader.end()?;
-        Ok(settled)
-    })();
-    expect_core(Entry::AuxFallback, decided)
+    let mut request = Writer::new();
+    request.tag(1).tag(1).nat(0).nat(0);
+    match &found {
+        Err(reason) => request.tag(0).nat(*reason as u64),
+        Ok(found) => request.tag(1).nat(found.context_window.min(NAT_MAX)),
+    };
+    request.nat(required_context_tokens.unwrap_or(0).min(NAT_MAX));
+    auxiliary_reply(request, |reader| {
+        match (reader.tag_of(3, "a route")?, found) {
+            (1, Ok(found)) => Ok(Ok(found.model)),
+            (2, _) => Ok(Err(read_reason(reader)?)),
+            (_route, _) => Err(WireError::Malformed {
+                at: 0,
+                expected: "the route of a looked-up selector",
+            }),
+        }
+    })
 }
 
 /// Decide where a summarizer pass runs, with the checks in their order:
@@ -266,13 +258,7 @@ pub fn decide_auxiliary_route<T>(
     required_context_tokens: impl FnOnce(&T) -> Option<u64>,
     find: impl FnOnce(&str) -> Result<Found<T>, FallbackReason>,
 ) -> AuxiliaryRoute<T> {
-    let allowed = match selector {
-        AuxiliarySelector::Other(name) => {
-            allowlist.is_none_or(|allowlist| crate::models::model_allowed(name, allowlist))
-        }
-        AuxiliarySelector::Unset | AuxiliarySelector::SessionModel => true,
-    };
-    let (name, reason) = match gate(selector, allowed) {
+    let (name, reason) = match gate(selector, allowlist) {
         Gate::Session => return AuxiliaryRoute::Session,
         Gate::Fallback(name, reason) => (name, reason),
         Gate::Lookup(name) => {
@@ -319,15 +305,14 @@ impl AuxiliaryNotices {
         session_model: &str,
         source: RoleSource,
     ) -> Option<String> {
-        let (selector, reason) = match route {
-            AuxiliaryRoute::Session | AuxiliaryRoute::Routed(_) => return None,
-            AuxiliaryRoute::Fallback { selector, reason } => (selector, *reason),
+        let AuxiliaryRoute::Fallback { selector, reason } = route else {
+            return None;
         };
         let fresh = self
             .shown
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert((purpose.to_owned(), selector.clone(), reason));
+            .insert((purpose.to_owned(), selector.clone(), *reason));
         if !fresh {
             return None;
         }

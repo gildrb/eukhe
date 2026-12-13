@@ -41,8 +41,8 @@ use eukhe_durable::harness::{
 };
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{
-    CommitChange, CommitPublication, ConversationId, EntryId, EntryRecord, LatestFork, TaskOutcome,
-    TaskRecord, TaskState,
+    CommitChange, CommitPublication, ConversationId, EntryDraft, EntryId, EntryRecord, LatestFork,
+    TaskOutcome, TaskRecord, TaskState,
 };
 use eukhe_types::pi_ai::{Message, StopReason};
 use eukhe_types::session::CustomMessage;
@@ -52,7 +52,9 @@ use serde_json::Value;
 
 use super::super::{custom_entry_draft, OpenedSession, SessionHost};
 use super::{CompactionRuntime, HostDeps};
-use crate::durable::messages::{CompactionOutcomeKind, CompactionOutcomeReason};
+use crate::durable::messages::{
+    create_compaction_outcome_message, CompactionOutcomeKind, CompactionOutcomeReason,
+};
 
 /// The reported failure of a run whose one overflow compaction did not make
 /// the retried request fit (TS `_checkCompaction` text).
@@ -103,9 +105,6 @@ struct Settled {
     conversation_id: ConversationId,
     /// The task's durable id (its idempotency key).
     task_id: String,
-    /// `None` for a manual compaction: its outcome reports on the event
-    /// only, so only the kernel notice follows its summary.
-    reason: Option<CompactionOutcomeReason>,
     outcome: SettledOutcome,
 }
 
@@ -113,7 +112,13 @@ struct Settled {
 #[derive(Debug, PartialEq)]
 enum SettledOutcome {
     /// A summary was placed (entry or submission): the follow-ups run.
-    Summarized,
+    Summarized(CompactionReason),
+    /// Only automatic compactions leave an unsuccessful outcome row.
+    Report(CompactionOutcomeReason, Problem),
+}
+
+#[derive(Debug, PartialEq)]
+enum Problem {
     /// Completed without a summary.
     Skipped,
     /// Failed with `message`.
@@ -267,6 +272,20 @@ fn overflow_ends_run(entry: &EntryRecord, publication: &CommitPublication) -> bo
         })
 }
 
+/// Both kinds of disclosure read the current conversation. A closed
+/// session fails the observer; a conversation removed since the event is skipped.
+async fn current_conversation(
+    deps: &HostDeps,
+    conversation_id: ConversationId,
+    cx: &Context,
+) -> anyhow::Result<Option<Conversation>> {
+    let harness = deps
+        .harness
+        .get()
+        .ok_or_else(|| anyhow::anyhow!("the session is closed"))?;
+    Ok(harness.conversation(conversation_id, cx).await?)
+}
+
 /// The reported outcome of a run that ended on a context overflow: the
 /// failed-recovery row when the run already compacted for an overflow
 /// (pi-durable retries once), else the skip row when compaction is enabled
@@ -284,31 +303,21 @@ async fn report_overflow(
     {
         return Ok(());
     }
-    let harness = deps
-        .harness
-        .get()
-        .ok_or_else(|| anyhow::anyhow!("the session is closed"))?;
-    let cx = BACKGROUND_CONTEXT.clone();
-    let Some(conversation) = harness.conversation(conversation_id, &cx).await? else {
+    let cx = &BACKGROUND_CONTEXT;
+    let Some(conversation) = current_conversation(deps, conversation_id, cx).await? else {
         return Ok(());
     };
-    let recovered_once = run_compacted_for_overflow(&conversation, entry_id, &cx).await?;
+    let recovered_once = run_compacted_for_overflow(&conversation, entry_id, cx).await?;
     let (text, kind) = if recovered_once {
-        (
-            OVERFLOW_RECOVERY_FAILED.to_owned(),
-            CompactionOutcomeKind::Failed,
-        )
+        (OVERFLOW_RECOVERY_FAILED, CompactionOutcomeKind::Failed)
     } else {
-        (
-            OVERFLOW_TURN_TOO_LARGE.to_owned(),
-            CompactionOutcomeKind::Skipped,
-        )
+        (OVERFLOW_TURN_TOO_LARGE, CompactionOutcomeKind::Skipped)
     };
-    let mut row = super::summary::outcome_message(&text, CompactionOutcomeReason::Overflow, kind);
+    let mut row = create_compaction_outcome_message(text, CompactionOutcomeReason::Overflow, kind);
     if let Some(details) = row.details.as_mut().and_then(Value::as_object_mut) {
         details.insert("reported".to_owned(), Value::Bool(true));
     }
-    outcome_row(&conversation, &format!("overflow:{entry_id}"), row, &cx).await
+    outcome_row(&conversation, format!("overflow:{entry_id}"), row, cx).await
 }
 
 /// Whether an overflow compaction sits between the run's prompt (the
@@ -330,15 +339,16 @@ async fn run_compacted_for_overflow(
             if crate::durable::entries::is_input_entry(&entry) {
                 return Ok(false);
             }
-            if let Some(compaction) = COMPACTION_ENTRY.narrow(entry)? {
-                if compaction.data().reason == CompactionReason::Overflow {
-                    return Ok(true);
-                }
+            if COMPACTION_ENTRY
+                .narrow(entry)?
+                .is_some_and(|compaction| compaction.data().reason == CompactionReason::Overflow)
+            {
+                return Ok(true);
             }
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(false),
+        cursor = page.next;
+        if cursor.is_none() {
+            return Ok(false);
         }
     }
 }
@@ -359,66 +369,51 @@ fn settle_of(record: &TaskRecord) -> Result<Option<Settled>, JsonError> {
         return Ok(None);
     };
     let input: CompactionInput = from_json(&record.input)?;
-    let reason = match input.reason {
-        CompactionReason::Threshold => Some(CompactionOutcomeReason::Threshold),
-        CompactionReason::Overflow => Some(CompactionOutcomeReason::Overflow),
-        // Manual compactions report on the event only.
-        CompactionReason::Manual => None,
+    let settled = |outcome| Settled {
+        conversation_id: record.conversation_id,
+        task_id: record.id.to_string(),
+        outcome,
     };
-    let outcome = match outcome {
+    let problem = match outcome {
         TaskOutcome::Completed { result } => {
             let result: CompactionResult = from_json(result)?;
             if result.entry_id.is_some() || result.submission_id.is_some() {
-                SettledOutcome::Summarized
-            } else {
-                SettledOutcome::Skipped
+                return Ok(Some(settled(SettledOutcome::Summarized(input.reason))));
             }
+            Problem::Skipped
         }
         // A faulted task (an uncaught throw, e.g. a hook error) is a
         // failed compaction to the user.
         TaskOutcome::Failed { error, .. } | TaskOutcome::Faulted { error } => {
-            SettledOutcome::Failed(error.message.clone())
+            Problem::Failed(error.message.clone())
         }
-        TaskOutcome::Aborted { .. } => SettledOutcome::Aborted,
+        TaskOutcome::Aborted { .. } => Problem::Aborted,
         // An orphaned compaction (its definition unavailable) never
         // settles through this observer.
         TaskOutcome::Orphaned { .. } => return Ok(None),
     };
-    if reason.is_none() && !matches!(outcome, SettledOutcome::Summarized) {
-        return Ok(None);
-    }
-    Ok(Some(Settled {
-        conversation_id: record.conversation_id,
-        task_id: record.id.to_string(),
-        reason,
-        outcome,
-    }))
+    let reason = match input.reason {
+        CompactionReason::Threshold => CompactionOutcomeReason::Threshold,
+        CompactionReason::Overflow => CompactionOutcomeReason::Overflow,
+        // Manual compactions report on the event only.
+        CompactionReason::Manual => return Ok(None),
+    };
+    Ok(Some(settled(SettledOutcome::Report(reason, problem))))
 }
 
 /// Service one settled compaction: the outcome row, the kernel notice,
 /// and the auto-refine arming.
 async fn handle(runtime: &Arc<CompactionRuntime>, event: Settled) -> anyhow::Result<()> {
     let deps = &runtime.deps;
-    let harness = deps
-        .harness
-        .get()
-        .ok_or_else(|| anyhow::anyhow!("the session is closed"))?;
-    let cx = BACKGROUND_CONTEXT.clone();
-    let Some(conversation) = harness.conversation(event.conversation_id, &cx).await? else {
-        return Ok(());
-    };
-    let Some(reason) = event.reason else {
-        // A manual compaction: the kernel survived it too (the old
-        // `compact()` ends with `_syncKernelStateAfterCompaction` on every
-        // trigger), so its persistence notice lands.
-        notice_surviving_kernel(deps, &conversation, &cx).await;
+    let cx = &BACKGROUND_CONTEXT;
+    let Some(conversation) = current_conversation(deps, event.conversation_id, cx).await? else {
         return Ok(());
     };
     match event.outcome {
-        SettledOutcome::Summarized => {
-            // The kernel survived the compaction: its persistence notice
-            // (TS `_syncKernelStateAfterCompaction`) lands first.
-            notice_surviving_kernel(deps, &conversation, &cx).await;
+        SettledOutcome::Summarized(reason) => {
+            // Every trigger, including manual compaction, first reports a
+            // surviving kernel (TS `_syncKernelStateAfterCompaction`).
+            notice_surviving_kernel(deps, &conversation, cx).await;
             // The compact-trigger review arms (TS
             // `_scheduleAutoRefineAfterCompaction`); the spawned task
             // consumes it once the conversation is idle, and again at its
@@ -426,16 +421,12 @@ async fn handle(runtime: &Arc<CompactionRuntime>, event: Settled) -> anyhow::Res
             // session once its runs settle (print mode) reaches that idle
             // right before its exit, which would abandon the review's
             // request after its prompt was paid for: it arms none.
-            if deps.host == SessionHost::Resident {
+            if reason != CompactionReason::Manual && deps.host == SessionHost::Resident {
                 runtime.autorefine.arm();
                 let arming = Arc::clone(runtime);
-                let idle_conversation = conversation.clone();
-                let idle_cx = cx.clone();
                 tokio::spawn(async move {
-                    while idle_conversation.wait_for_idle(&idle_cx).await.is_ok() {
-                        match super::autorefine::consume(&arming, &idle_conversation, &idle_cx)
-                            .await
-                        {
+                    while conversation.wait_for_idle(cx).await.is_ok() {
+                        match super::autorefine::consume(&arming, &conversation, cx).await {
                             Ok(super::autorefine::Consumed::Busy) => {}
                             Ok(super::autorefine::Consumed::Settled) => break,
                             Err(error) => {
@@ -446,62 +437,45 @@ async fn handle(runtime: &Arc<CompactionRuntime>, event: Settled) -> anyhow::Res
                     }
                 });
             }
+            Ok(())
         }
-        SettledOutcome::Skipped => {
-            let message = skip_message(&conversation, &cx).await;
-            outcome_row(
-                &conversation,
-                &event.task_id,
-                super::summary::outcome_message(
-                    &format!("Auto-compaction skipped: {message}"),
+        SettledOutcome::Report(reason, problem) => {
+            let row = match problem {
+                Problem::Skipped => create_compaction_outcome_message(
+                    &format!(
+                        "Auto-compaction skipped: {}",
+                        skip_message(&conversation, cx).await
+                    ),
                     reason,
                     CompactionOutcomeKind::Skipped,
                 ),
-                &cx,
-            )
-            .await?;
-        }
-        SettledOutcome::Failed(message) => {
-            outcome_row(
-                &conversation,
-                &event.task_id,
-                super::summary::outcome_message(
+                Problem::Failed(message) => create_compaction_outcome_message(
                     &format!("Auto-compaction failed: {message}"),
                     reason,
                     CompactionOutcomeKind::Failed,
                 ),
-                &cx,
-            )
-            .await?;
-        }
-        SettledOutcome::Aborted => {
-            outcome_row(
-                &conversation,
-                &event.task_id,
-                super::summary::outcome_message(
+                Problem::Aborted => create_compaction_outcome_message(
                     "Compaction cancelled",
                     reason,
                     CompactionOutcomeKind::Cancelled,
                 ),
-                &cx,
-            )
-            .await?;
+            };
+            outcome_row(&conversation, event.task_id, row, cx).await
         }
     }
-    Ok(())
 }
 
 /// The skip message of a compaction that completed without a summary: the
 /// already-compacted head, or nothing to summarize.
-async fn skip_message(conversation: &Conversation, cx: &Context) -> String {
+async fn skip_message(conversation: &Conversation, cx: &Context) -> &'static str {
     match conversation
         .context(cx, eukhe_durable::harness::types::ContextOptions::default())
         .await
     {
         Ok(view) if matches!(view.entries.last(), Some(entry) if entry.kind == COMPACTION_ENTRY.kind()) => {
-            "Already compacted".to_owned()
+            "Already compacted"
         }
-        _ => "Session is too short to compact -- try again once it grows".to_owned(),
+        _ => "Session is too short to compact -- try again once it grows",
     }
 }
 
@@ -510,18 +484,11 @@ async fn skip_message(conversation: &Conversation, cx: &Context) -> String {
 /// commit, so a crash between observe and append cannot double-write.
 async fn outcome_row(
     conversation: &Conversation,
-    task_id: &str,
+    task_id: String,
     row: CustomMessage,
     cx: &Context,
 ) -> anyhow::Result<()> {
-    let task_id = task_id.to_owned();
-    let draft_entry = custom_entry_draft(
-        row.custom_type.clone(),
-        pi_user_content(&row.content)?,
-        row.display,
-        row.details.clone(),
-        row.timestamp,
-    )?;
+    let draft_entry = row_draft(row)?;
     let conversation_id = conversation.id();
     conversation
         .commit(
@@ -537,7 +504,7 @@ async fn outcome_row(
                     // Already recorded: this settle is a replay.
                     return Ok(());
                 }
-                recorded.insert(task_id.clone(), true);
+                recorded.insert(task_id, true);
                 draft.set(
                     "recorded",
                     eukhe_chord::json::to_json(&recorded)
@@ -566,17 +533,7 @@ async fn notice_surviving_kernel(deps: &HostDeps, conversation: &Conversation, c
     else {
         return;
     };
-    let row = super::ipython_state::notice_message(content);
-    let Some(content) = pi_user_content(&row.content).ok() else {
-        return;
-    };
-    let Ok(draft) = custom_entry_draft(
-        row.custom_type,
-        content,
-        row.display,
-        row.details.clone(),
-        row.timestamp,
-    ) else {
+    let Ok(draft) = row_draft(super::ipython_state::notice_message(content)) else {
         return;
     };
     if let Err(error) = conversation
@@ -593,12 +550,16 @@ async fn notice_surviving_kernel(deps: &HostDeps, conversation: &Conversation, c
     }
 }
 
-/// The pi wire shape of an `eukhe_types::ai` user content (the two crates
-/// share the camelCase wire form).
-fn pi_user_content(
-    content: &eukhe_types::ai::UserContent,
-) -> anyhow::Result<eukhe_types::pi_ai::UserContent> {
-    Ok(serde_json::from_value(serde_json::to_value(content)?)?)
+/// Outcome and kernel notices share the camelCase user content wire shape.
+fn row_draft(row: CustomMessage) -> anyhow::Result<EntryDraft> {
+    let content = serde_json::from_value(serde_json::to_value(row.content)?)?;
+    Ok(custom_entry_draft(
+        row.custom_type,
+        content,
+        row.display,
+        row.details,
+        row.timestamp,
+    )?)
 }
 
 #[cfg(test)]
@@ -642,8 +603,7 @@ mod tests {
         let summarized = Settled {
             conversation_id: ConversationId::from_number(1),
             task_id: "7".to_owned(),
-            reason: Some(CompactionOutcomeReason::Threshold),
-            outcome: SettledOutcome::Summarized,
+            outcome: SettledOutcome::Summarized(CompactionReason::Threshold),
         };
         assert_eq!(
             settle_of(&completed(&threshold, &json!({ "entryId": 12 }))).unwrap(),
@@ -652,8 +612,7 @@ mod tests {
         let skipped = Settled {
             conversation_id: ConversationId::from_number(1),
             task_id: "7".to_owned(),
-            reason: Some(CompactionOutcomeReason::Threshold),
-            outcome: SettledOutcome::Skipped,
+            outcome: SettledOutcome::Report(CompactionOutcomeReason::Threshold, Problem::Skipped),
         };
         assert_eq!(
             settle_of(&completed(&threshold, &json!({}))).unwrap(),

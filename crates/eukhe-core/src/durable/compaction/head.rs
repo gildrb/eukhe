@@ -6,7 +6,7 @@ use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::json::JsonError;
 use eukhe_durable::entries::{CompactionSummary, COMPACTION_ENTRY};
 use eukhe_durable::types::EntryRecord;
-use eukhe_types::pi_ai::Message;
+use eukhe_types::pi_ai::{ContentBlockText, Message, UserContent};
 use eukhe_types::session::AgentMessage;
 
 use super::utils::format_file_operations;
@@ -96,12 +96,12 @@ const RECENT_STATE_ANCHOR_MAX_CHARS: usize = 2_000;
 /// text blocks join to non-empty trimmed text wins; a longer text keeps
 /// its tail. Assistants without text (tool-call or thinking-only) skip.
 #[must_use]
-pub fn recent_state_anchor(messages: &[&Message]) -> Option<String> {
-    for message in messages.iter().rev() {
-        let Message::Assistant(assistant) = message else {
-            continue;
-        };
-        let text = assistant.content.content_text("\n").trim().to_owned();
+pub fn recent_state_anchor<'a>(
+    messages: impl DoubleEndedIterator<Item = &'a Message>,
+) -> Option<String> {
+    for assistant in messages.rev().filter_map(Message::as_assistant) {
+        let content = assistant.content.content_text("\n");
+        let text = content.trim();
         if text.is_empty() {
             continue;
         }
@@ -111,7 +111,7 @@ pub fn recent_state_anchor(messages: &[&Message]) -> Option<String> {
                 .skip(chars - RECENT_STATE_ANCHOR_MAX_CHARS)
                 .collect()
         } else {
-            text
+            text.to_owned()
         });
     }
     None
@@ -121,38 +121,29 @@ pub fn recent_state_anchor(messages: &[&Message]) -> Option<String> {
 /// entry carries).
 #[must_use]
 pub fn user_text(messages: &[Message]) -> Option<&str> {
-    messages.first().and_then(|message| match message {
-        Message::User(user) => match &user.content {
-            eukhe_types::pi_ai::UserContent::Text(text) => Some(text.as_str()),
-            eukhe_types::pi_ai::UserContent::Blocks(blocks) => {
-                blocks.iter().find_map(|block| match block {
-                    eukhe_types::pi_ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                    eukhe_types::pi_ai::UserContentBlock::Image(_) => None,
-                })
-            }
-        },
-        _ => None,
-    })
+    let [Message::User(user), ..] = messages else {
+        return None;
+    };
+    match &user.content {
+        UserContent::Text(text) => Some(text),
+        UserContent::Blocks(blocks) => blocks.iter().find_map(ContentBlockText::text_block),
+    }
 }
 
 /// The messages of `entries` in order, flattened (each entry's model
 /// context in entry order).
-#[must_use]
 pub fn flattened_models<'a>(
-    entries: &'a [&'a eukhe_durable::types::EntryRecord],
-) -> Vec<&'a Message> {
-    entries
-        .iter()
-        .filter_map(|entry| entry.model.as_deref())
-        .flatten()
-        .collect()
+    entries: impl DoubleEndedIterator<Item = &'a EntryRecord>,
+) -> impl DoubleEndedIterator<Item = &'a Message> {
+    entries.filter_map(|entry| entry.model.as_deref()).flatten()
 }
 
 /// The session wire shape of `messages` (the summarizer's serializer
 /// input): the same JSON round-trip the refinement planner uses.
-pub fn agent_messages(messages: &[&Message]) -> anyhow::Result<Vec<AgentMessage>> {
+pub fn agent_messages<'a>(
+    messages: impl Iterator<Item = &'a Message>,
+) -> anyhow::Result<Vec<AgentMessage>> {
     messages
-        .iter()
         .filter(|message| !matches!(message, Message::System(_)))
         .map(|message| Ok(serde_json::from_value(serde_json::to_value(message)?)?))
         .collect()

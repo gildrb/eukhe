@@ -9,6 +9,7 @@ use eukhe_ai::providers::faux::{
     faux_assistant_message, faux_provider, faux_text, FauxAssistantMessageOptions,
     FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
 };
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::entries::{CompactionData, CompactionSummary, COMPACTION_ENTRY};
 use eukhe_durable::harness::types::CompactionReason;
@@ -140,33 +141,17 @@ async fn newest_summary_text(session: &EukheSession) -> Option<String> {
             .entries(ConversationEntryQuery::default(), 64, cursor, cx())
             .await
             .unwrap();
-        for entry in &page.items {
-            if entry.kind == "pi.compaction" {
-                return entry.model.as_deref().and_then(|messages| {
-                    messages.first().and_then(|message| match message {
-                        eukhe_types::pi_ai::Message::User(user) => match &user.content {
-                            UserContent::Text(text) => Some(text.clone()),
-                            UserContent::Blocks(blocks) => Some(
-                                blocks
-                                    .iter()
-                                    .filter_map(|block| match block {
-                                        eukhe_types::pi_ai::UserContentBlock::Text(text) => {
-                                            Some(text.text.as_ref())
-                                        }
-                                        eukhe_types::pi_ai::UserContentBlock::Image(_) => None,
-                                    })
-                                    .collect::<String>(),
-                            ),
-                        },
-                        _ => None,
-                    })
-                });
-            }
+        if let Some(entry) = page
+            .items
+            .iter()
+            .find(|entry| entry.kind == "pi.compaction")
+        {
+            let [Message::User(user), ..] = entry.model.as_deref()? else {
+                return None;
+            };
+            return Some(user.content.content_text("").into_owned());
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return None,
-        }
+        cursor = Some(page.next?);
     }
 }
 
@@ -242,32 +227,11 @@ async fn an_unused_auxiliary_model_shows_a_notice_once() {
         session.root().compact(None, cx()).await.unwrap();
         session.root().wait_for_idle(cx()).await.unwrap();
     }
-    let mut notices: Vec<crate::durable::entries::CustomEntryData> = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = session
-            .root()
-            .entries(ConversationEntryQuery::default(), 64, cursor, cx())
-            .await
-            .unwrap();
-        notices.extend(
-            page.items
-                .into_iter()
-                .filter_map(|entry| {
-                    crate::durable::entries::CUSTOM_ENTRY
-                        .narrow(entry)
-                        .expect("custom data")
-                })
-                .map(|entry| entry.data().clone())
-                .filter(|data| {
-                    data.custom_type == super::auxiliary_model::AUXILIARY_MODEL_NOTICE_CUSTOM_TYPE
-                }),
-        );
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => break,
-        }
-    }
+    let notices = custom_rows(
+        &session,
+        super::auxiliary_model::AUXILIARY_MODEL_NOTICE_CUSTOM_TYPE,
+    )
+    .await;
     assert_eq!(
         notices,
         vec![crate::durable::entries::CustomEntryData {
@@ -704,8 +668,11 @@ fn counting_provider(log: &Arc<Mutex<Vec<Counted>>>, reply: &str) -> FauxRespons
     })
 }
 
-/// The text of every `compaction_outcome` row of `session`, oldest first.
-async fn compaction_outcome_rows(session: &EukheSession) -> Vec<String> {
+/// The custom rows of `kind`, oldest first.
+async fn custom_rows(
+    session: &EukheSession,
+    kind: &str,
+) -> Vec<crate::durable::entries::CustomEntryData> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {
@@ -722,14 +689,8 @@ async fn compaction_outcome_rows(session: &EukheSession) -> Vec<String> {
                         .narrow(entry)
                         .expect("custom data")
                 })
-                .map(|entry| entry.data().clone())
-                .filter(|data| {
-                    data.custom_type == crate::durable::messages::COMPACTION_OUTCOME_CUSTOM_TYPE
-                })
-                .filter_map(|data| match data.content {
-                    Some(UserContent::Text(text)) => Some(text),
-                    Some(UserContent::Blocks(_)) | None => None,
-                }),
+                .filter(|entry| entry.data().custom_type == kind)
+                .map(|entry| entry.data().clone()),
         );
         match page.next {
             Some(next) => cursor = Some(next),
@@ -738,6 +699,21 @@ async fn compaction_outcome_rows(session: &EukheSession) -> Vec<String> {
     }
     rows.reverse();
     rows
+}
+
+/// The text of every `compaction_outcome` row of `session`, oldest first.
+async fn compaction_outcome_rows(session: &EukheSession) -> Vec<String> {
+    custom_rows(
+        session,
+        crate::durable::messages::COMPACTION_OUTCOME_CUSTOM_TYPE,
+    )
+    .await
+    .into_iter()
+    .filter_map(|data| match data.content {
+        Some(UserContent::Text(text)) => Some(text),
+        Some(UserContent::Blocks(_)) | None => None,
+    })
+    .collect()
 }
 
 /// An oversized prompt the provider counts past its window while the local
