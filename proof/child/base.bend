@@ -729,3 +729,18 @@ def lo.left_ok(r: FCh.Req, ok: {LawsBase.wire_opens_err(lo.fin(r, False{})) == F
       ok
     case FCh.AskAbort{p, d}:
       ok
+
+def unknown_token_tag(n: Nat, rest: String) -> {Wr.Bad{} == FCh.get_maybe_nat.tag(FCh.tag.of(2n+n), rest) : Wr.Dec<Maybe<&2, Nat>>}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+a:
+      match a:
+        case 0n:
+          {==}
+        case 1n+b:
+          match b:
+            case 0n:
+              {==}
+            case 1n+c:
+              {==}
