@@ -574,6 +574,33 @@ impl McpManager {
         manager: &Arc<std::sync::Mutex<Self>>,
         handlers: &mut HostRequestHandlers,
     ) {
+        fn required_server<'a>(data: &'a Value, request: &str) -> anyhow::Result<&'a str> {
+            data.get("server")
+                .and_then(Value::as_str)
+                .filter(|server| !server.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("{request} requires a server"))
+        }
+
+        fn optional_string<'a>(
+            value: Option<&'a Value>,
+            error: &'static str,
+        ) -> anyhow::Result<Option<&'a str>> {
+            value
+                .map(|value| value.as_str().ok_or_else(|| anyhow::anyhow!("{error}")))
+                .transpose()
+        }
+
+        // The views read the auth store through a blocking snapshot; keep that
+        // off the async runtime and report a failed read the same way for all three.
+        async fn inventory<T: Send + 'static>(
+            manager: Arc<std::sync::Mutex<McpManager>>,
+            read: impl FnOnce(&McpManager) -> T + Send + 'static,
+        ) -> anyhow::Result<T> {
+            tokio::task::spawn_blocking(move || read(&manager.lock().unwrap()))
+                .await
+                .map_err(|error| anyhow::anyhow!("MCP inventory read failed: {error}"))
+        }
+
         /// The TS `boundedLimit`: the default when absent, a positive
         /// integer check, then a clamp to the maximum.
         fn bounded_limit(
@@ -584,7 +611,7 @@ impl McpManager {
             let Some(value) = value else {
                 return Ok(default_limit);
             };
-            let number = value
+            value
                 .as_u64()
                 .or_else(|| {
                     value
@@ -592,15 +619,9 @@ impl McpManager {
                         .filter(|number| number.fract() == 0.0)
                         .map(|number| number as u64)
                 })
-                .ok_or_else(|| {
-                    anyhow::anyhow!("mcp host request limit must be a positive integer")
-                })?;
-            if number < 1 {
-                return Err(anyhow::anyhow!(
-                    "mcp host request limit must be a positive integer"
-                ));
-            }
-            Ok(number.min(max_limit as u64) as usize)
+                .filter(|number| *number > 0)
+                .map(|number| number.min(max_limit as u64) as usize)
+                .ok_or_else(|| anyhow::anyhow!("mcp host request limit must be a positive integer"))
         }
 
         let (auth, acp_servers, acp_servers_for_config, integrations) = {
@@ -609,7 +630,7 @@ impl McpManager {
                 Arc::clone(&manager.auth_storage),
                 Arc::clone(&manager.acp_servers),
                 Arc::clone(&manager.acp_servers),
-                manager.integrations.clone(),
+                Arc::new(manager.integrations.clone()),
             )
         };
         handlers.register(
@@ -618,14 +639,7 @@ impl McpManager {
                 let auth = Arc::clone(&auth);
                 let acp_servers = Arc::clone(&acp_servers);
                 Box::pin(async move {
-                    let server = payload
-                        .data
-                        .get("server")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if server.is_empty() {
-                        return Err(anyhow::anyhow!("mcp.refresh requires a server"));
-                    }
+                    let server = required_server(&payload.data, "mcp.refresh")?;
                     if acp_servers.lock().unwrap().contains_key(server) {
                         return Err(anyhow::anyhow!(
                             "ACP MCP server {server} does not use host OAuth"
@@ -652,17 +666,10 @@ impl McpManager {
         handlers.register(
             "mcp.config",
             host_handler(move |payload| {
-                let integrations = integrations.clone();
+                let integrations = Arc::clone(&integrations);
                 let acp_servers = Arc::clone(&acp_servers_for_config);
                 Box::pin(async move {
-                    let server = payload
-                        .data
-                        .get("server")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if server.is_empty() {
-                        return Err(anyhow::anyhow!("mcp.config requires a server"));
-                    }
+                    let server = required_server(&payload.data, "mcp.config")?;
                     let acp = acp_servers
                         .lock()
                         .unwrap()
@@ -710,14 +717,7 @@ impl McpManager {
             "mcp.begin_login",
             host_handler(move |payload| {
                 Box::pin(async move {
-                    let server = payload
-                        .data
-                        .get("server")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if server.is_empty() {
-                        return Err(anyhow::anyhow!("mcp.begin_login requires a server"));
-                    }
+                    let server = required_server(&payload.data, "mcp.begin_login")?;
                     Err(anyhow::anyhow!(
                         "MCP server {server} is not signed in; the final answer names /mcp login {server}"
                     ))
@@ -734,62 +734,37 @@ impl McpManager {
             host_handler(move |payload| {
                 let manager = std::sync::Arc::clone(&manager_for_plugins);
                 Box::pin(async move {
-                    let status = payload.data.get("connectionStatus");
-                    let status = match status {
-                        None => None,
-                        Some(Value::String(status)) => Some(
-                            <crate::mcp::catalog_status_views::McpConnectionStatus as serde::Deserialize>::deserialize(
-                                serde::de::value::StrDeserializer::<serde::de::value::Error>::new(status),
+                    let status = optional_string(
+                        payload.data.get("connectionStatus"),
+                        "mcp.list_plugins connectionStatus must be a string",
+                    )?
+                    .map(|status| {
+                        catalog_status_views::McpConnectionStatus::deserialize(
+                            serde::de::value::StrDeserializer::<serde::de::value::Error>::new(
+                                status,
+                            ),
+                        )
+                        .map_err(|_| {
+                            anyhow::anyhow!(
+                                "mcp.list_plugins received an unknown connectionStatus: {status}"
                             )
-                            .map_err(|_| {
-                                anyhow::anyhow!(
-                                    "mcp.list_plugins received an unknown connectionStatus: {status}"
-                                )
-                            })?,
-                        ),
-                        Some(_) => {
-                            return Err(anyhow::anyhow!(
-                                "mcp.list_plugins connectionStatus must be a string"
-                            ));
-                        }
-                    };
-                    let limit = bounded_limit(payload.data.get("limit"), 50, 200)?;
-                    let cursor = match payload.data.get("cursor") {
-                        None => 0,
-                        Some(Value::String(cursor)) => {
-                            // The host reply renders the whole chain: the
-                            // cursor's own text goes alone.
-                            crate::mcp::catalog_plugin_views::decode_plugin_cursor(Some(cursor))
-                                .map_err(|error| anyhow::anyhow!("{error}"))?
-                        }
-                        Some(_) => {
-                            return Err(anyhow::anyhow!(
-                                "mcp.list_plugins received an invalid cursor"
-                            ));
-                        }
-                    };
-                    // The views read the auth store through a blocking
-                    // snapshot; keep that off the async runtime.
-                    let views = tokio::task::spawn_blocking(move || {
-                        let manager = manager.lock().unwrap();
-                        manager.service_catalog_views()
+                        })
                     })
-                    .await
-                    .map_err(|error| anyhow::anyhow!("MCP inventory read failed: {error}"))?;
-                    let views = match status {
-                        Some(status) => {
-                            crate::mcp::catalog_plugin_views::filter_plugin_views_by_status(
-                                views, status,
-                            )
-                        }
-                        None => views,
-                    };
+                    .transpose()?;
+                    let limit = bounded_limit(payload.data.get("limit"), 50, 200)?;
+                    let cursor = optional_string(
+                        payload.data.get("cursor"),
+                        "mcp.list_plugins received an invalid cursor",
+                    )?;
+                    // The host reply renders the whole chain: the cursor's own text goes alone.
+                    let cursor = catalog_plugin_views::decode_plugin_cursor(cursor)
+                        .map_err(|error| anyhow::anyhow!("{error}"))?;
+                    let mut views = inventory(manager, McpManager::service_catalog_views).await?;
+                    if let Some(status) = status {
+                        views = catalog_plugin_views::filter_plugin_views_by_status(views, status);
+                    }
                     let (plugins, next_cursor) =
-                        crate::mcp::catalog_plugin_views::page_plugin_views(&views, cursor, limit);
-                    let next_cursor = match next_cursor {
-                        Some(next) => json!(next),
-                        None => Value::Null,
-                    };
+                        catalog_plugin_views::page_plugin_views(&views, cursor, limit);
                     Ok(json!({ "plugins": plugins, "nextCursor": next_cursor }))
                 })
             }),
@@ -804,23 +779,15 @@ impl McpManager {
                         .data
                         .get("query")
                         .and_then(Value::as_str)
-                        .map_or_default(str::trim)
-                        .to_string();
+                        .map_or_default(str::trim);
                     if query.is_empty() {
                         return Err(anyhow::anyhow!(
                             "mcp.search_plugins requires a non-empty query"
                         ));
                     }
                     let limit = bounded_limit(payload.data.get("limit"), 10, 50)?;
-                    let views = tokio::task::spawn_blocking(move || {
-                        let manager = manager.lock().unwrap();
-                        manager.service_catalog_views()
-                    })
-                    .await
-                    .map_err(|error| anyhow::anyhow!("MCP inventory read failed: {error}"))?;
-                    let plugins = crate::mcp::catalog_plugin_views::search_plugin_views(
-                        &views, &query, limit,
-                    );
+                    let views = inventory(manager, McpManager::service_catalog_views).await?;
+                    let plugins = catalog_plugin_views::search_plugin_views(&views, query, limit);
                     Ok(json!({ "plugins": plugins, "nextCursor": Value::Null }))
                 })
             }),
@@ -830,13 +797,11 @@ impl McpManager {
             host_handler(move |_payload| {
                 let manager = std::sync::Arc::clone(&manager);
                 Box::pin(async move {
-                    let connections = tokio::task::spawn_blocking(move || {
-                        let manager = manager.lock().unwrap();
+                    let connections = inventory(manager, |manager| {
                         let acp_servers = manager.get_acp_servers();
                         manager.service_catalog_connection_views(&acp_servers)
                     })
-                    .await
-                    .map_err(|error| anyhow::anyhow!("MCP inventory read failed: {error}"))?;
+                    .await?;
                     Ok(json!({ "connections": connections }))
                 })
             }),

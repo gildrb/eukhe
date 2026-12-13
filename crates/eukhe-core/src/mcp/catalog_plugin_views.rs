@@ -80,60 +80,35 @@ pub struct BuildViewsInputs<'a> {
     pub records: &'a HashMap<String, McpConnectionRecord>,
 }
 
-fn not_connected_catalog_view(service: &McpServiceDescriptor) -> McpPluginView {
-    let http = service.transport.endpoint();
-    let setup_hint: Option<String> = match service.setup.status {
-        SetupStatus::RequiresSetup => Some(service.setup.reason.clone().unwrap_or_else(|| {
+fn disconnected_status(service: &McpServiceDescriptor) -> (McpConnectionStatus, Option<String>) {
+    use McpConnectionStatus::{NotConnected, SetupRequired};
+
+    // Services without authentication can need manual setup, but their
+    // connection status stays NotConnected even then.
+    let manual = if service.auth_strategy == AuthStrategy::None {
+        NotConnected
+    } else {
+        SetupRequired
+    };
+    match service.setup.status {
+        SetupStatus::RequiresSetup => (manual, Some(service.setup.reason.clone().unwrap_or_else(|| {
             "This service requires manual setup before it can be connected.".to_string()
-        })),
-        SetupStatus::Ready if http.is_none() => Some(
+        }))),
+        SetupStatus::Ready if service.transport.endpoint().is_none() => (manual, Some(
             "This service uses a stdio adapter or a tenant URL template. Add it manually with `eukhe mcp add`."
                 .to_string(),
-        ),
-        SetupStatus::Ready if service.auth_strategy == AuthStrategy::ApiKey => Some(
+        )),
+        SetupStatus::Ready if service.auth_strategy == AuthStrategy::ApiKey => (SetupRequired, Some(
             "This service requires an API key. Add it manually with `eukhe mcp add`.".to_string(),
-        ),
-        SetupStatus::Ready if service.auth_strategy == AuthStrategy::None => Some(
+        )),
+        SetupStatus::Ready if service.auth_strategy == AuthStrategy::None => (NotConnected, Some(
             "No login required. Add it manually with `eukhe mcp add` to use it.".to_string(),
-        ),
-        SetupStatus::Ready if !service.metadata_reviewed => Some(
+        )),
+        SetupStatus::Ready if !service.metadata_reviewed => (NotConnected, Some(
             "OAuth support has not been verified. Connect checks capabilities and asks for approval before login."
                 .to_string(),
-        ),
-        SetupStatus::Ready => None,
-    };
-    McpPluginView {
-        service_id: service.service_id.clone(),
-        label: service.label.clone(),
-        connection_status: match (&service.setup.status, &http, service.auth_strategy) {
-            (SetupStatus::RequiresSetup, _, _) | (_, None, _)
-                if service.auth_strategy != AuthStrategy::None =>
-            {
-                McpConnectionStatus::SetupRequired
-            }
-            (_, _, AuthStrategy::ApiKey) => McpConnectionStatus::SetupRequired,
-            _ => McpConnectionStatus::NotConnected,
-        },
-        connectable: fresh_mcp_login_allowed(service),
-        add_account_allowed: Some(fresh_mcp_login_allowed(service)),
-        login_pending: None,
-        uses_oauth: matches!(
-            service.auth_strategy,
-            AuthStrategy::Oauth | AuthStrategy::Unknown
-        ),
-        source: ViewSource::Catalog,
-        connection_ids: Vec::new(),
-        // A pasteable token service opens the inline paste panel from this row.
-        paste_token: is_pasteable_token_service(service).then_some(true),
-        aliases: (!service.aliases.is_empty()).then(|| service.aliases.clone()),
-        description: service.description.clone(),
-        category: service.category.clone(),
-        publisher: service.publisher.clone(),
-        docs_url: service.docs_url.clone(),
-        setup_hint,
-        unverified: (!service.metadata_reviewed).then_some(true),
-        verified_at: None,
-        tool_count: None,
+        )),
+        SetupStatus::Ready => (NotConnected, None),
     }
 }
 
@@ -142,90 +117,67 @@ fn base_catalog_service_view(
     credentials: &SnapshotCredentials,
     records: &HashMap<String, McpConnectionRecord>,
 ) -> McpPluginView {
-    if !matches!(service.transport, DescriptorTransport::Http { .. }) {
-        return not_connected_catalog_view(service);
-    }
-    let accounts = account_states_for(service, credentials, records);
-    if accounts.is_empty() {
-        let mut view = not_connected_catalog_view(service);
-        if service.pinned_from_record {
-            view.setup_hint = Some(PINNED_FROM_RECORD_HINT.to_string());
-        }
-        return view;
-    }
-    let any_connected = accounts
-        .iter()
-        .any(|account| account.status == McpConnectionStatus::Connected);
-    let any_pending = accounts
-        .iter()
-        .any(|account| account.status == McpConnectionStatus::Pending);
-    let aggregate = if any_connected {
-        McpConnectionStatus::Connected
-    } else if any_pending {
-        McpConnectionStatus::Pending
-    } else if accounts
-        .iter()
-        .any(|account| account.status == McpConnectionStatus::Error)
-    {
-        McpConnectionStatus::Error
+    let http = matches!(service.transport, DescriptorTransport::Http { .. });
+    let accounts = if http {
+        account_states_for(service, credentials, records)
     } else {
-        McpConnectionStatus::NotConnected
+        Vec::new()
     };
+    let pending_login = accounts.iter().find(|account| account.login_pending);
     let newest_connected = accounts
         .iter()
         .filter(|account| account.status == McpConnectionStatus::Connected)
         .max_by_key(|account| account.verified_at.unwrap_or(0));
-    let error_hint = accounts
-        .iter()
-        .find(|account| account.login_pending)
-        .and_then(|account| account.setup_hint.clone())
-        .or_else(|| {
-            accounts
-                .iter()
-                .find(|account| account.status == McpConnectionStatus::Error)
-                .and_then(|account| account.setup_hint.clone())
-        })
-        .or_else(|| {
-            accounts
-                .iter()
-                .find(|account| account.status == McpConnectionStatus::NotConnected)
-                .and_then(|account| account.setup_hint.clone())
-        });
-    let setup_hint = if service.pinned_from_record {
-        Some(PINNED_FROM_RECORD_HINT.to_string())
+    let add_account_allowed = pending_login.is_none() && fresh_mcp_login_allowed(service);
+    let (connection_status, connectable, setup_hint) = if accounts.is_empty() {
+        let (status, hint) = disconnected_status(service);
+        (status, add_account_allowed, hint)
     } else {
-        error_hint
+        let first = |status| accounts.iter().find(|account| account.status == status);
+        let error = first(McpConnectionStatus::Error);
+        let status = if newest_connected.is_some() {
+            McpConnectionStatus::Connected
+        } else if first(McpConnectionStatus::Pending).is_some() {
+            McpConnectionStatus::Pending
+        } else if error.is_some() {
+            McpConnectionStatus::Error
+        } else {
+            McpConnectionStatus::NotConnected
+        };
+        let hint = pending_login
+            .and_then(|account| account.setup_hint.clone())
+            .or_else(|| error.and_then(|account| account.setup_hint.clone()))
+            .or_else(|| {
+                first(McpConnectionStatus::NotConnected)
+                    .and_then(|account| account.setup_hint.clone())
+            });
+        let connectable = pending_login.is_none()
+            && matches!(
+                status,
+                McpConnectionStatus::Error | McpConnectionStatus::NotConnected
+            )
+            && mcp_login_eligibility(
+                &service.service_id,
+                Some(service),
+                None,
+                None,
+                records.get(&service.service_id),
+                credentials.get(&super::catalog_views::mcp_credential_key(
+                    &service.service_id,
+                )),
+                false,
+                false,
+            )
+            .allowed;
+        (status, connectable, hint)
     };
-    let credential_key = super::catalog_views::mcp_credential_key(&service.service_id);
-    let connectable = !accounts.iter().any(|account| account.login_pending)
-        && matches!(
-            aggregate,
-            McpConnectionStatus::Error | McpConnectionStatus::NotConnected
-        )
-        && mcp_login_eligibility(
-            &service.service_id,
-            Some(service),
-            None,
-            None,
-            records.get(&service.service_id),
-            credentials.get(&credential_key),
-            false,
-            false,
-        )
-        .allowed;
     McpPluginView {
         service_id: service.service_id.clone(),
         label: service.label.clone(),
-        connection_status: aggregate,
+        connection_status,
         connectable,
-        add_account_allowed: Some(
-            fresh_mcp_login_allowed(service)
-                && !accounts.iter().any(|account| account.login_pending),
-        ),
-        login_pending: accounts
-            .iter()
-            .any(|account| account.login_pending)
-            .then_some(true),
+        add_account_allowed: Some(add_account_allowed),
+        login_pending: pending_login.map(|_| true),
         uses_oauth: matches!(
             service.auth_strategy,
             AuthStrategy::Oauth | AuthStrategy::Unknown
@@ -241,37 +193,38 @@ fn base_catalog_service_view(
         category: service.category.clone(),
         publisher: service.publisher.clone(),
         docs_url: service.docs_url.clone(),
-        setup_hint,
+        setup_hint: if http && service.pinned_from_record {
+            Some(PINNED_FROM_RECORD_HINT.to_string())
+        } else {
+            setup_hint
+        },
         unverified: (!service.metadata_reviewed).then_some(true),
         verified_at: newest_connected.and_then(|account| account.verified_at),
         tool_count: newest_connected.and_then(|account| account.tool_count),
     }
 }
 
-fn catalog_service_view(
+/// Both views override the status on a reserved name. Only a conflict
+/// replaces the account hint in the inventory; cards also explain Disabled.
+struct CatalogBlock {
+    status: McpConnectionStatus,
+    conflict_hint: Option<String>,
+}
+
+fn catalog_block(
     service: &McpServiceDescriptor,
-    credentials: &SnapshotCredentials,
-    records: &HashMap<String, McpConnectionRecord>,
-    reserved_config: Option<&McpServerConfig>,
-) -> McpPluginView {
-    let mut view = base_catalog_service_view(service, credentials, records);
-    let ownership = reserved_mcp_ownership(Some(service), reserved_config);
-    match ownership {
-        ReservedOwnership::Canonical => view,
-        ReservedOwnership::Disabled => {
-            view.connection_status = McpConnectionStatus::Disabled;
-            view.connectable = false;
-            view.add_account_allowed = Some(false);
-            view.setup_hint = Some("Disabled in settings.".to_string());
-            view
-        }
-        ReservedOwnership::Conflict(hint) => {
-            view.connection_status = McpConnectionStatus::Error;
-            view.connectable = false;
-            view.add_account_allowed = Some(false);
-            view.setup_hint = Some(hint);
-            view
-        }
+    config: Option<&McpServerConfig>,
+) -> Option<CatalogBlock> {
+    match reserved_mcp_ownership(Some(service), config) {
+        ReservedOwnership::Canonical => None,
+        ReservedOwnership::Disabled => Some(CatalogBlock {
+            status: McpConnectionStatus::Disabled,
+            conflict_hint: None,
+        }),
+        ReservedOwnership::Conflict(hint) => Some(CatalogBlock {
+            status: McpConnectionStatus::Error,
+            conflict_hint: Some(hint),
+        }),
     }
 }
 
@@ -281,47 +234,32 @@ fn user_server_view(
     credentials: &SnapshotCredentials,
     records: &HashMap<String, McpConnectionRecord>,
 ) -> McpPluginView {
-    let disabled = matches!(
-        config,
-        McpServerConfig::Http {
-            enabled: Some(false),
-            ..
-        } | McpServerConfig::Stdio {
-            enabled: Some(false),
-            ..
-        }
-    );
-    if let McpServerConfig::Stdio { .. } = config {
-        return McpPluginView {
-            service_id: name.to_string(),
-            label: name.to_string(),
-            connection_status: if disabled {
-                McpConnectionStatus::Disabled
-            } else {
-                McpConnectionStatus::Connected
-            },
-            connectable: false,
-            add_account_allowed: None,
-            login_pending: None,
-            uses_oauth: false,
-            source: ViewSource::User,
-            connection_ids: if disabled {
-                Vec::new()
-            } else {
-                vec![name.to_string()]
-            },
-            paste_token: None,
-            aliases: None,
-            description: None,
-            category: None,
-            publisher: None,
-            docs_url: None,
-            setup_hint: disabled.then(|| "Disabled in settings.".to_string()),
-            unverified: None,
-            verified_at: None,
-            tool_count: None,
-        };
-    }
+    let enabled = config.is_enabled();
+    let mut view = McpPluginView {
+        service_id: name.to_string(),
+        label: name.to_string(),
+        connection_status: if enabled {
+            McpConnectionStatus::Connected
+        } else {
+            McpConnectionStatus::Disabled
+        },
+        connectable: false,
+        add_account_allowed: None,
+        login_pending: None,
+        uses_oauth: false,
+        source: ViewSource::User,
+        connection_ids: Vec::new(),
+        paste_token: None,
+        aliases: None,
+        description: None,
+        category: None,
+        publisher: None,
+        docs_url: None,
+        setup_hint: None,
+        unverified: None,
+        verified_at: None,
+        tool_count: None,
+    };
     let McpServerConfig::Http {
         url,
         bearer_token_env_var,
@@ -329,7 +267,12 @@ fn user_server_view(
         ..
     } = config
     else {
-        unreachable!("stdio handled above");
+        if enabled {
+            view.connection_ids.push(name.to_string());
+        } else {
+            view.setup_hint = Some("Disabled in settings.".to_string());
+        }
+        return view;
     };
     let uses_oauth = *oauth == Some(true);
     let state = http_connection_status(
@@ -345,7 +288,11 @@ fn user_server_view(
         records,
     );
     let credential_key = super::catalog_views::mcp_credential_key(name);
-    let connectable = !state.login_pending
+    let needs_connection = matches!(
+        state.status,
+        McpConnectionStatus::NotConnected | McpConnectionStatus::Error
+    );
+    view.connectable = !state.login_pending
         && mcp_login_eligibility(
             name,
             None,
@@ -357,48 +304,42 @@ fn user_server_view(
             false,
         )
         .allowed
-        && matches!(
-            state.status,
-            McpConnectionStatus::NotConnected | McpConnectionStatus::Error
-        );
-    McpPluginView {
-        service_id: name.to_string(),
-        label: name.to_string(),
-        connection_status: if disabled {
-            McpConnectionStatus::Disabled
-        } else {
-            state.status
-        },
-        connectable,
-        add_account_allowed: (!state.login_pending
-            && !disabled
-            && uses_oauth
-            && bearer_token_env_var.is_none()
-            && super::catalog_views::concrete_oauth_endpoint(url))
-        .then_some(true),
-        login_pending: state.login_pending.then_some(true),
-        uses_oauth,
-        source: ViewSource::User,
-        connection_ids: if records.contains_key(name) {
-            vec![name.to_string()]
-        } else if disabled
-            || state.status == McpConnectionStatus::Error
-            || state.status == McpConnectionStatus::NotConnected
-        {
-            Vec::new()
-        } else {
-            vec![name.to_string()]
-        },
-        paste_token: None,
-        aliases: None,
-        description: None,
-        category: None,
-        publisher: None,
-        docs_url: None,
-        setup_hint: state.setup_hint,
-        unverified: None,
-        verified_at: None,
-        tool_count: None,
+        && needs_connection;
+    if enabled {
+        view.connection_status = state.status;
+    }
+    view.add_account_allowed = (!state.login_pending
+        && enabled
+        && uses_oauth
+        && bearer_token_env_var.is_none()
+        && super::catalog_views::concrete_oauth_endpoint(url))
+    .then_some(true);
+    view.login_pending = state.login_pending.then_some(true);
+    view.uses_oauth = uses_oauth;
+    if records.contains_key(name) || (enabled && !needs_connection) {
+        view.connection_ids.push(name.to_string());
+    }
+    view.setup_hint = state.setup_hint;
+    view
+}
+
+impl BuildViewsInputs<'_> {
+    fn user_views(&self) -> impl Iterator<Item = (&str, &McpServerConfig, McpPluginView)> {
+        let reserved: std::collections::HashSet<&str> = self
+            .services
+            .iter()
+            .filter(|service| service.legacy_builtin)
+            .map(|service| service.service_id.as_str())
+            .collect();
+        self.user_servers
+            .into_iter()
+            .flatten()
+            // Dead shadows: a user entry cannot override a built-in service.
+            .filter(move |(name, _)| !reserved.contains(name.as_str()))
+            .map(|(name, config)| {
+                let view = user_server_view(name, config, self.credentials, self.records);
+                (name.as_str(), config, view)
+            })
     }
 }
 
@@ -407,36 +348,32 @@ fn user_server_view(
 /// owns its id unless the service is a legacy builtin — dead shadows are
 /// dropped), sorted connected-first then label, then id.
 pub fn build_plugin_views(inputs: &BuildViewsInputs<'_>) -> Vec<McpPluginView> {
-    let reserved: std::collections::HashSet<&str> = inputs
-        .services
-        .iter()
-        .filter(|service| service.legacy_builtin)
-        .map(|service| service.service_id.as_str())
+    let user_views: HashMap<_, _> = inputs
+        .user_views()
+        .map(|(name, _, view)| (name, view))
         .collect();
-    let mut user_views: HashMap<String, McpPluginView> = HashMap::new();
-    for (name, config) in inputs.user_servers.iter().flat_map(|m| m.iter()) {
-        // Dead shadows: a user entry cannot override a built-in service.
-        if reserved.contains(name.as_str()) {
-            continue;
-        }
-        user_views.insert(
-            name.clone(),
-            user_server_view(name, config, inputs.credentials, inputs.records),
-        );
-    }
     let mut views: Vec<McpPluginView> = Vec::new();
     for service in inputs.services {
         // A user-declared server owns the id for non-built-in services; no
         // duplicate card.
-        if !service.legacy_builtin && user_views.contains_key(&service.service_id) {
+        if !service.legacy_builtin && user_views.contains_key(service.service_id.as_str()) {
             continue;
         }
-        views.push(catalog_service_view(
-            service,
-            inputs.credentials,
-            inputs.records,
-            inputs.user_servers.and_then(|m| m.get(&service.service_id)),
-        ));
+        let mut view = base_catalog_service_view(service, inputs.credentials, inputs.records);
+        let config = inputs
+            .user_servers
+            .and_then(|servers| servers.get(&service.service_id));
+        if let Some(block) = catalog_block(service, config) {
+            view.connection_status = block.status;
+            view.connectable = false;
+            view.add_account_allowed = Some(false);
+            view.setup_hint = Some(
+                block
+                    .conflict_hint
+                    .unwrap_or_else(|| "Disabled in settings.".to_string()),
+            );
+        }
+        views.push(view);
     }
     views.extend(user_views.into_values());
     let rank = |view: &McpPluginView| -> i32 {
@@ -478,15 +415,6 @@ pub struct McpConnectionView {
     pub setup_hint: Option<String>,
 }
 
-/// The conflict hint of a reserved-ownership ruling (canonical and disabled
-/// carry none).
-fn ownership_setup_hint(ownership: &ReservedOwnership) -> Option<String> {
-    match ownership {
-        ReservedOwnership::Conflict(hint) => Some(hint.clone()),
-        _ => None,
-    }
-}
-
 /// An ACP session server for [`build_connection_views`]: name + transport.
 pub struct AcpServerRow {
     pub name: String,
@@ -516,41 +444,26 @@ pub fn build_connection_views(
     inputs: &BuildViewsInputs<'_>,
     acp_servers: &[AcpServerRow],
 ) -> Vec<McpConnectionView> {
-    let user_servers = inputs.user_servers;
     let mut views: Vec<McpConnectionView> = Vec::new();
-    let reserved: std::collections::HashSet<&str> = inputs
-        .services
-        .iter()
-        .filter(|service| service.legacy_builtin)
-        .map(|service| service.service_id.as_str())
-        .collect();
     let mut connected: std::collections::HashSet<String> = std::collections::HashSet::new();
     for service in inputs.services {
-        let ownership = reserved_mcp_ownership(
-            Some(service),
-            user_servers.and_then(|servers| servers.get(&service.service_id)),
-        );
-        let plugin = catalog_service_view(
-            service,
-            inputs.credentials,
-            inputs.records,
-            user_servers.and_then(|servers| servers.get(&service.service_id)),
-        );
+        let config = inputs
+            .user_servers
+            .and_then(|servers| servers.get(&service.service_id));
+        let block = catalog_block(service, config);
+        let plugin = base_catalog_service_view(service, inputs.credentials, inputs.records);
         if plugin.connection_ids.is_empty() {
-            if !matches!(ownership, ReservedOwnership::Canonical) {
+            if let Some(block) = block {
                 views.push(McpConnectionView {
                     connection_id: service.service_id.clone(),
                     service_id: Some(service.service_id.clone()),
                     label: service.label.clone(),
-                    status: match ownership {
-                        ReservedOwnership::Disabled => McpConnectionStatus::Disabled,
-                        _ => McpConnectionStatus::Error,
-                    },
+                    status: block.status,
                     uses_oauth: plugin.uses_oauth,
                     transport: "http".to_string(),
                     login_pending: None,
                     source: ViewSource::Catalog,
-                    setup_hint: ownership_setup_hint(&ownership),
+                    setup_hint: block.conflict_hint,
                 });
             }
             continue;
@@ -566,46 +479,32 @@ pub fn build_connection_views(
                 format!("{} ({})", service.label, account.connection_id)
             };
             views.push(McpConnectionView {
-                connection_id: account.connection_id.clone(),
+                connection_id: account.connection_id,
                 service_id: Some(service.service_id.clone()),
                 label,
-                status: match ownership {
-                    ReservedOwnership::Disabled => McpConnectionStatus::Disabled,
-                    ReservedOwnership::Conflict(_) => McpConnectionStatus::Error,
-                    ReservedOwnership::Canonical => {
-                        if account.status == McpConnectionStatus::SetupRequired {
-                            McpConnectionStatus::NotConnected
-                        } else {
-                            account.status
-                        }
-                    }
-                },
+                // SetupRequired belongs only to discovery cards, never account states.
+                status: block.as_ref().map_or(account.status, |block| block.status),
                 login_pending: account.login_pending.then_some(true),
                 uses_oauth: plugin.uses_oauth,
                 transport: "http".to_string(),
                 source: ViewSource::Catalog,
-                setup_hint: ownership_setup_hint(&ownership).or_else(|| account.setup_hint.clone()),
+                setup_hint: block
+                    .as_ref()
+                    .and_then(|block| block.conflict_hint.clone())
+                    .or(account.setup_hint),
             });
         }
     }
-    for (name, config) in user_servers.iter().flat_map(|servers| servers.iter()) {
-        if reserved.contains(name.as_str()) {
-            continue;
-        }
-        let plugin = user_server_view(name, config, inputs.credentials, inputs.records);
+    for (name, config, plugin) in inputs.user_views() {
         if plugin.connection_ids.is_empty() {
             continue;
         }
-        connected.insert(name.clone());
+        connected.insert(name.to_string());
         views.push(McpConnectionView {
-            connection_id: name.clone(),
+            connection_id: plugin.service_id,
             service_id: None,
-            label: name.clone(),
-            status: if plugin.connection_status == McpConnectionStatus::SetupRequired {
-                McpConnectionStatus::NotConnected
-            } else {
-                plugin.connection_status
-            },
+            label: plugin.label,
+            status: plugin.connection_status,
             uses_oauth: plugin.uses_oauth,
             transport: config.server_type().to_string(),
             login_pending: plugin.login_pending,
@@ -688,9 +587,7 @@ pub struct InvalidPluginCursor {
 /// Decode one page cursor (TS `decodePluginCursor`): digits only, `None`
 /// for the first page.
 pub fn decode_plugin_cursor(cursor: Option<&str>) -> Result<usize, InvalidPluginCursor> {
-    let Some(cursor) = cursor else {
-        return Ok(0);
-    };
+    let cursor = cursor.unwrap_or_default();
     if cursor.is_empty() {
         return Ok(0);
     }

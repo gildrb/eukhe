@@ -117,56 +117,18 @@ pub(crate) fn http_connection_status(
             credentials.get(&credential_key),
             options.endpoint,
         ) {
-            Ok(()) => match record.as_ref().map(|record| record.status) {
-                Some(RecordStatus::Connected) => {
-                    return HttpStatusResult {
-                        status: McpConnectionStatus::Connected,
-                        login_pending: false,
-                        setup_hint: None,
-                        record,
-                    }
-                }
-                Some(RecordStatus::Pending) => {
-                    return HttpStatusResult {
-                        status: McpConnectionStatus::Pending,
-                        login_pending: false,
-                        setup_hint: record.as_ref().and_then(|r| r.last_error.clone()),
-                        record,
-                    }
-                }
-                Some(RecordStatus::Error) => {
-                    return HttpStatusResult {
-                        status: McpConnectionStatus::Error,
-                        login_pending: false,
-                        setup_hint: record.as_ref().and_then(|r| r.last_error.clone()),
-                        record,
-                    }
-                }
-                None => {
-                    return HttpStatusResult {
-                        status: McpConnectionStatus::Pending,
-                        login_pending: false,
-                        setup_hint: Some(
-                            "Credentials stored; connection verification pending.".to_string(),
-                        ),
-                        record,
-                    }
-                }
-            },
+            Ok(()) => {
+                return record_driven(
+                    record,
+                    "Credentials stored; connection verification pending.",
+                );
+            }
             Err(
                 super::catalog_views::OAuthGrantUsabilityReason::Unbound
                 | super::catalog_views::OAuthGrantUsabilityReason::CrossEndpoint,
             ) => {
                 // Endpoint binding: a token must prove where it belongs.
-                return HttpStatusResult {
-                    status: McpConnectionStatus::Error,
-                    login_pending: false,
-                    setup_hint: Some(
-                        "Stored credentials are not bound to this endpoint. Reconnect required."
-                            .to_string(),
-                    ),
-                    record,
-                };
+                return binding_error(record);
             }
             Err(super::catalog_views::OAuthGrantUsabilityReason::ExpiredNoRefresh) => {
                 return HttpStatusResult {
@@ -182,10 +144,11 @@ pub(crate) fn http_connection_status(
             Err(_) => {
                 // No usable grant (missing, wrong-type, or empty access): a
                 // record without one is a stale connection, not a fresh one.
-                let pending_stale = record.as_ref().is_some_and(|record| {
-                    record.status == RecordStatus::Pending && record.attempt_id.is_none()
-                });
-                if pending_stale {
+                // An active attempt already returned Login in progress above.
+                if record
+                    .as_ref()
+                    .is_some_and(|record| record.status == RecordStatus::Pending)
+                {
                     return HttpStatusResult {
                         status: McpConnectionStatus::NotConnected,
                         login_pending: false,
@@ -196,22 +159,7 @@ pub(crate) fn http_connection_status(
                         record,
                     };
                 }
-                if record.is_some() {
-                    return HttpStatusResult {
-                        status: McpConnectionStatus::Error,
-                        login_pending: false,
-                        setup_hint: Some(
-                            "Stored credentials are missing. Reconnect required.".to_string(),
-                        ),
-                        record,
-                    };
-                }
-                return HttpStatusResult {
-                    status: McpConnectionStatus::NotConnected,
-                    login_pending: false,
-                    setup_hint: None,
-                    record,
-                };
+                return missing_credentials(record);
             }
         }
     }
@@ -236,7 +184,7 @@ pub(crate) fn http_connection_status(
                 record,
             };
         }
-        return record_driven(record);
+        return record_driven(record, BEARER_PENDING);
     }
     if options.static_token {
         // A pasted static token: the ONE shared usability rule (type,
@@ -252,36 +200,11 @@ pub(crate) fn http_connection_status(
                 super::catalog_views::McpStaticTokenUsabilityReason::Unbound
                 | super::catalog_views::McpStaticTokenUsabilityReason::CrossEndpoint,
             ) => {
-                return HttpStatusResult {
-                    status: McpConnectionStatus::Error,
-                    login_pending: false,
-                    setup_hint: Some(
-                        "Stored credentials are not bound to this endpoint. Reconnect required."
-                            .to_string(),
-                    ),
-                    record,
-                };
+                return binding_error(record);
             }
-            Err(_) => {
-                if record.is_some() {
-                    return HttpStatusResult {
-                        status: McpConnectionStatus::Error,
-                        login_pending: false,
-                        setup_hint: Some(
-                            "Stored credentials are missing. Reconnect required.".to_string(),
-                        ),
-                        record,
-                    };
-                }
-                return HttpStatusResult {
-                    status: McpConnectionStatus::NotConnected,
-                    login_pending: false,
-                    setup_hint: None,
-                    record,
-                };
-            }
+            Err(_) => return missing_credentials(record),
         }
-        return record_driven(record);
+        return record_driven(record, BEARER_PENDING);
     }
     if options.declared_no_auth {
         return HttpStatusResult {
@@ -299,7 +222,37 @@ pub(crate) fn http_connection_status(
     }
 }
 
-fn record_driven(record: Option<McpConnectionRecord>) -> HttpStatusResult {
+fn binding_error(record: Option<McpConnectionRecord>) -> HttpStatusResult {
+    HttpStatusResult {
+        status: McpConnectionStatus::Error,
+        login_pending: false,
+        setup_hint: Some(
+            "Stored credentials are not bound to this endpoint. Reconnect required.".to_string(),
+        ),
+        record,
+    }
+}
+
+fn missing_credentials(record: Option<McpConnectionRecord>) -> HttpStatusResult {
+    if record.is_some() {
+        return HttpStatusResult {
+            status: McpConnectionStatus::Error,
+            login_pending: false,
+            setup_hint: Some("Stored credentials are missing. Reconnect required.".to_string()),
+            record,
+        };
+    }
+    HttpStatusResult {
+        status: McpConnectionStatus::NotConnected,
+        login_pending: false,
+        setup_hint: None,
+        record,
+    }
+}
+
+const BEARER_PENDING: &str = "Bearer token present; connection verification pending.";
+
+fn record_driven(record: Option<McpConnectionRecord>, pending_hint: &str) -> HttpStatusResult {
     match record.as_ref().map(|record| record.status) {
         Some(RecordStatus::Connected) => HttpStatusResult {
             status: McpConnectionStatus::Connected,
@@ -322,7 +275,7 @@ fn record_driven(record: Option<McpConnectionRecord>) -> HttpStatusResult {
         None => HttpStatusResult {
             status: McpConnectionStatus::Pending,
             login_pending: false,
-            setup_hint: Some("Bearer token present; connection verification pending.".to_string()),
+            setup_hint: Some(pending_hint.to_string()),
             record,
         },
     }
