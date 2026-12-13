@@ -146,7 +146,7 @@ const AUTOWRAP_OFF: &str = "\x1b[?7l";
 const EXCERPT_CHARS: usize = 40;
 
 /// One encoded row as the terminal holds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Row {
     text: String,
     /// Written right after the row above under autowrap: the terminal
@@ -246,11 +246,11 @@ pub(crate) enum Painting<F> {
 }
 
 /// One answer of the compiled paint decision.
-enum PaintStep {
+enum PaintStep<F> {
     /// Build this redraw and run its check.
     Run(Attempt),
-    /// The decision, its frames as the numbers of their attempts.
-    Paint(Painting<u32>),
+    /// The decision with its checked frame.
+    Paint(Painting<F>),
 }
 
 /// Pick what reaches the terminal: the model's paint (`resync` of
@@ -268,27 +268,34 @@ pub(crate) fn paint_decision<F>(
     mut attempt: impl FnMut(Attempt) -> (F, Check),
 ) -> Painting<F> {
     let mut frames = vec![frame];
-    let mut passed = vec![first == Check::Pass];
-    let mut built: u32 = 1;
+    let mut checks = [first; 3];
     let mut attempts = [Attempt::Full, Attempt::Fresh].into_iter();
     loop {
         let next = attempts.next();
+        let built = frames.len();
         let step = eukhe_bend::decide(
             Entry::Screen,
             |writer| {
-                writer.tag(3).count(passed.len());
-                for ok in &passed {
-                    writer.bool(*ok);
+                writer.tag(3).count(built);
+                for check in &checks[..built] {
+                    writer.bool(*check == Check::Pass);
                 }
             },
             |reader| {
-                Ok(match reader.tag_of(4, "a paint step")? {
+                let step = reader.tag_of(4, "a paint step")?;
+                // Every final answer names exactly one already-built frame.
+                let mut take_frame = || {
+                    reader
+                        .tag_of(built as u32, "a frame built")
+                        .map(|index| frames.swap_remove(index as usize))
+                };
+                Ok(match step {
                     0 => PaintStep::Run(next.ok_or(WireError::Malformed {
                         at: 0,
                         expected: "a paint after the third check",
                     })?),
                     1 => {
-                        let frame = reader.tag_of(built, "a frame built")?;
+                        let frame = take_frame()?;
                         let redraw = if reader.bool()? {
                             Redraw::Full
                         } else {
@@ -297,11 +304,11 @@ pub(crate) fn paint_decision<F>(
                         PaintStep::Paint(Painting::Shown { frame, redraw })
                     }
                     2 => PaintStep::Paint(Painting::Fresh {
-                        frame: reader.tag_of(built, "a frame built")?,
+                        frame: take_frame()?,
                     }),
                     // `tag_of` answered at most 3.
                     3..=u32::MAX => PaintStep::Paint(Painting::Kept {
-                        frame: reader.tag_of(built, "a frame built")?,
+                        frame: take_frame()?,
                     }),
                 })
             },
@@ -310,26 +317,9 @@ pub(crate) fn paint_decision<F>(
             PaintStep::Run(next) => {
                 let (redrawn, check) = attempt(next);
                 frames.push(redrawn);
-                passed.push(check == Check::Pass);
-                built += 1;
+                checks[built] = check;
             }
-            // The reader took only frames already built.
-            PaintStep::Paint(Painting::Shown { frame, redraw }) => {
-                return Painting::Shown {
-                    frame: frames.swap_remove(frame as usize),
-                    redraw,
-                };
-            }
-            PaintStep::Paint(Painting::Fresh { frame }) => {
-                return Painting::Fresh {
-                    frame: frames.swap_remove(frame as usize),
-                };
-            }
-            PaintStep::Paint(Painting::Kept { frame }) => {
-                return Painting::Kept {
-                    frame: frames.swap_remove(frame as usize),
-                };
-            }
+            PaintStep::Paint(painting) => return painting,
         }
     }
 }
@@ -427,24 +417,21 @@ impl InlineTerminal {
     /// the live area, at the new width, from where the reflow put its
     /// top. Rows come fitted to the width from the composer.
     pub fn set_width(&mut self, width: u16) {
-        let width = usize::from(width.max(1));
-        if width != self.width {
-            self.resize(width, self.height);
-        }
+        self.resize(usize::from(width.max(1)), self.height);
     }
 
     /// The terminal height changed (no-op when it did not).
     pub fn set_height(&mut self, height: u16) {
-        let height = usize::from(height.max(1));
-        if height != self.height {
-            self.resize(self.width, height);
-        }
+        self.resize(self.width, usize::from(height.max(1)));
     }
 
     /// Resize the shadow screen the way the terminal does and find the
     /// live area in it again: its first row and the last cell of its
     /// last row move with their cells.
     fn resize(&mut self, width: usize, height: usize) {
+        if (width, height) == (self.width, self.height) {
+            return;
+        }
         let last = self.top + self.live.len().saturating_sub(1);
         let last_col = self
             .shadow
@@ -467,18 +454,11 @@ impl InlineTerminal {
         if width != self.width || marks[0].row < dropped {
             // The rows on screen are no longer the rows tracked: track
             // how many rows the area takes now and redraw it whole.
-            let rows = if self.live.is_empty() {
-                0
-            } else {
-                bottom.saturating_sub(top) + 1
-            };
-            self.live = vec![
-                Row {
-                    text: String::new(),
-                    joins_above: false,
-                };
-                rows
-            ];
+            if !self.live.is_empty() {
+                self.live.clear();
+                self.live
+                    .resize_with(bottom.saturating_sub(top) + 1, Row::default);
+            }
             self.layout = Layout::Reflowed;
         }
         self.top = top;
@@ -517,14 +497,6 @@ impl InlineTerminal {
                 .map(|row| LiveCursor { row, col: c.col })
         });
         let encoded = encode_rows(live);
-        if frame.history.is_empty()
-            && self.pending_history.is_empty()
-            && self.layout == Layout::Written
-            && encoded == self.live
-            && cursor == self.shown_cursor
-        {
-            return Ok(Painted::Unchanged);
-        }
         let history_lines: Cow<'_, [Line]> = if self.pending_history.is_empty() {
             Cow::Borrowed(frame.history)
         } else {
@@ -532,13 +504,23 @@ impl InlineTerminal {
             lines.extend_from_slice(frame.history);
             Cow::Owned(lines)
         };
+        if history_lines.is_empty()
+            && self.layout == Layout::Written
+            && encoded == self.live
+            && cursor == self.shown_cursor
+        {
+            return Ok(Painted::Unchanged);
+        }
+        // Keep the requested cursor for unchanged-frame detection. Only
+        // an on-screen caret is placed and checked.
+        let caret = cursor.filter(|c| c.row < encoded.len());
         let history = encode_rows(&history_lines);
         let old_live = std::mem::take(&mut self.live);
         let old_cursor_row = self.cursor_row;
         let first = match self.layout {
             Layout::Written => {
-                let bytes = self.frame_bytes(Redraw::Diff, &old_live, &history, encoded, cursor);
-                self.check(bytes, &old_live, &history, cursor)
+                let bytes = self.frame_bytes(Redraw::Diff, &old_live, &history, encoded, caret);
+                self.check(bytes, &old_live, &history, caret)
             }
             Layout::Reflowed => {
                 self.live = encoded;
@@ -552,28 +534,27 @@ impl InlineTerminal {
         let first_check = first.check();
         let mut full_failure = String::new();
         let mut fresh_failure = String::new();
+        let redraw = |term: &mut Self| {
+            // Start from the cursor row the shadow screen has, not the
+            // one tracked: the redraw must not depend on what failed.
+            term.cursor_row = term.shadow.cursor().row.saturating_sub(term.top);
+            let encoded = std::mem::take(&mut term.live);
+            let bytes = term.frame_bytes(Redraw::Full, &[], &history, encoded, caret);
+            term.check(bytes, &[], &history, caret)
+        };
         let painting = paint_decision(first, first_check, |attempt| match attempt {
             Attempt::Full => {
-                let encoded = std::mem::take(&mut self.live);
-                // Start from the cursor row the shadow screen has, not the
-                // one tracked: the redraw must not depend on what failed.
-                self.cursor_row = self.shadow.cursor().row.saturating_sub(self.top);
-                let bytes = self.frame_bytes(Redraw::Full, &[], &history, encoded, cursor);
-                let full = self.check(bytes, &[], &history, cursor);
-                if let Some(failure) = &full.failure {
-                    full_failure.clone_from(failure);
-                }
+                let mut full = redraw(self);
                 let check = full.check();
+                full_failure = full.failure.take().unwrap_or_default();
                 (full, check)
             }
             Attempt::Fresh => {
-                let encoded = std::mem::take(&mut self.live);
                 let shadow = std::mem::replace(&mut self.shadow, Vt::new(self.width, self.height));
                 let top = std::mem::replace(&mut self.top, 0);
-                self.cursor_row = 0;
-                let bytes = self.frame_bytes(Redraw::Full, &[], &history, encoded, cursor);
-                let mut fresh = self.check(bytes, &[], &history, cursor);
-                match &fresh.failure {
+                let mut fresh = redraw(self);
+                let check = fresh.check();
+                match fresh.failure.take() {
                     None => {
                         // On the terminal: the screen's rows scroll into
                         // scrollback (nothing is lost) and the cursor goes
@@ -586,27 +567,24 @@ impl InlineTerminal {
                         );
                     }
                     Some(failure) => {
-                        fresh_failure.clone_from(failure);
+                        fresh_failure = failure;
                         self.shadow = shadow;
                         self.top = top;
                     }
                 }
-                let check = fresh.check();
                 (fresh, check)
             }
         });
-        match painting {
-            Painting::Shown { frame, redraw } => {
-                self.show(out, frame, history.len(), cursor)?;
-                Ok(match redraw {
-                    Redraw::Diff => Painted::Drawn,
-                    Redraw::Full => Painted::Redrawn,
-                })
-            }
-            Painting::Fresh { frame } => {
-                self.show(out, frame, history.len(), cursor)?;
-                Ok(Painted::Resynced)
-            }
+        let (frame, painted) = match painting {
+            Painting::Shown {
+                frame,
+                redraw: Redraw::Diff,
+            } => (frame, Painted::Drawn),
+            Painting::Shown {
+                frame,
+                redraw: Redraw::Full,
+            } => (frame, Painted::Redrawn),
+            Painting::Fresh { frame } => (frame, Painted::Resynced),
             Painting::Kept { frame } => {
                 self.live = old_live;
                 self.cursor_row = old_cursor_row;
@@ -625,9 +603,11 @@ impl InlineTerminal {
                     ));
                 }
                 keep_rejection(&rejection);
-                Ok(Painted::Rejected(rejection))
+                return Ok(Painted::Rejected(rejection));
             }
-        }
+        };
+        self.show(out, frame, history.len(), cursor)?;
+        Ok(painted)
     }
 
     /// Write a frame whose check passed and track the screen it leaves.
@@ -705,91 +685,80 @@ impl InlineTerminal {
     ) -> Candidate {
         let mut screen = self.shadow.clone();
         screen.feed(&bytes);
-        let top = self.top + history.len();
-        let failure = 'check: {
-            for at in 0..self.top {
-                if !screen.shares_row(at, &self.shadow, at)
-                    && screen.row_at(at) != self.shadow.row_at(at)
-                {
-                    break 'check Some(format!(
-                        "row {} above the live area shows {:?}, expected {:?}",
-                        self.top - at,
-                        excerpt(screen.row_at(at)),
-                        excerpt(self.shadow.row_at(at))
-                    ));
-                }
-            }
-            if !history.is_empty() {
-                let mut from = history.len().saturating_sub(self.height);
-                while from > 0 && history[from].joins_above {
-                    from -= 1;
-                }
-                let reference = fresh_screen(self.width, &history[from..]);
-                for at in from..history.len() {
-                    let (got, want) = (screen.row_at(self.top + at), reference.row_at(at - from));
-                    if got != want {
-                        break 'check Some(format!(
-                            "history row {at} shows {:?}, expected {:?}",
-                            excerpt(got),
-                            excerpt(want)
-                        ));
-                    }
-                }
-            }
-            let mut start = 0;
-            while start < self.live.len() {
-                let end = block_end(&self.live, start);
-                let rewritten = old.get(start..end) != Some(&self.live[start..end])
-                    || (start..end)
-                        .any(|at| !screen.shares_row(top + at, &self.shadow, self.top + at));
-                if rewritten {
-                    let reference = fresh_screen(self.width, &self.live[start..end]);
-                    for at in start..end {
-                        let (got, want) = (screen.row_at(top + at), reference.row_at(at - start));
-                        if got != want {
-                            break 'check Some(format!(
-                                "live row {at} shows {:?}, expected {:?}",
-                                excerpt(got),
-                                excerpt(want)
-                            ));
-                        }
-                    }
-                }
-                start = end;
-            }
-            let below = top + self.live.len();
-            for at in below..screen.rows_len() {
-                let got = screen.row_at(at);
-                if got.is_some_and(|row| *row != VtRow::default()) {
-                    break 'check Some(format!(
-                        "row {} below the live area shows {:?}",
-                        at - below,
-                        excerpt(got)
-                    ));
-                }
-            }
-            let got = screen.cursor();
-            let row = top + self.cursor_row;
-            let placed = match cursor {
-                Some(c) if c.row < self.live.len() => Some(c.col.min(self.width - 1)),
-                Some(_) | None => None,
-            };
-            let col_differs = placed.is_some_and(|col| col != got.col);
-            if got.row != row || col_differs {
-                break 'check Some(format!(
-                    "the cursor is on row {} col {}, expected row {row}{}",
-                    got.row,
-                    got.col,
-                    placed.map_or_default(|col| format!(" col {col}"))
-                ));
-            }
-            None
-        };
+        let failure = self.check_screen(&screen, old, history, cursor).err();
         Candidate {
             bytes,
             screen,
             failure,
         }
+    }
+
+    fn check_screen(
+        &self,
+        screen: &Vt,
+        old: &[Row],
+        history: &[Row],
+        cursor: Option<LiveCursor>,
+    ) -> Result<(), String> {
+        let top = self.top + history.len();
+        for at in 0..self.top {
+            if !screen.shares_row(at, &self.shadow, at)
+                && screen.row_at(at) != self.shadow.row_at(at)
+            {
+                return Err(format!(
+                    "row {} above the live area shows {:?}, expected {:?}",
+                    self.top - at,
+                    excerpt(screen.row_at(at)),
+                    excerpt(self.shadow.row_at(at))
+                ));
+            }
+        }
+        if !history.is_empty() {
+            let mut from = history.len().saturating_sub(self.height);
+            while from > 0 && history[from].joins_above {
+                from -= 1;
+            }
+            check_fresh(
+                self.width,
+                screen,
+                self.top,
+                "history",
+                from,
+                &history[from..],
+            )?;
+        }
+        for (start, block) in blocks(&self.live) {
+            let mut range = start..start + block.len();
+            let rewritten = old.get(range.clone()) != Some(block)
+                || range.any(|at| !screen.shares_row(top + at, &self.shadow, self.top + at));
+            if rewritten {
+                check_fresh(self.width, screen, top, "live", start, block)?;
+            }
+        }
+        let below = top + self.live.len();
+        for at in below..screen.rows_len() {
+            let got = screen.row_at(at);
+            if got.is_some_and(|row| *row != VtRow::default()) {
+                return Err(format!(
+                    "row {} below the live area shows {:?}",
+                    at - below,
+                    excerpt(got)
+                ));
+            }
+        }
+        let got = screen.cursor();
+        let row = top + self.cursor_row;
+        let placed = cursor.map(|c| c.col.min(self.width - 1));
+        let col_differs = placed.is_some_and(|col| col != got.col);
+        if got.row != row || col_differs {
+            return Err(format!(
+                "the cursor is on row {} col {}, expected row {row}{}",
+                got.row,
+                got.col,
+                placed.map_or_default(|col| format!(" col {col}"))
+            ));
+        }
+        Ok(())
     }
 
     /// Record where the live area ends relative to the cursor for
@@ -817,13 +786,7 @@ impl InlineTerminal {
         self.move_to(&mut buf, 0);
         buf.push_str("\x1b[J");
         self.shadow.feed(&buf);
-        self.live.clear();
-        self.shown_cursor = None;
-        self.cursor_row = 0;
-        self.layout = Layout::Written;
-        self.publish_rows_below_cursor();
-        out.write_all(buf.as_bytes())?;
-        out.flush()
+        self.finish_live(out, &buf)
     }
 
     /// Leave the live area on screen as final output, put the cursor on
@@ -856,6 +819,10 @@ impl InlineTerminal {
         self.shadow.feed(&buf);
         self.shadow.forget_scrollback();
         self.top = self.shadow.cursor().row;
+        self.finish_live(out, &buf)
+    }
+
+    fn finish_live(&mut self, out: &mut impl Write, buf: &str) -> io::Result<()> {
         self.live.clear();
         self.shown_cursor = None;
         self.cursor_row = 0;
@@ -872,13 +839,10 @@ impl InlineTerminal {
         // Rows on screen from the live area's top: the old live area, or
         // the cursor line a new one starts on.
         let mut on_screen = old.len().max(1);
-        let mut start = 0;
-        while start < encoded.len() {
-            let end = block_end(&encoded, start);
-            if end > old.len() || encoded[start..end] != old[start..end] {
-                self.write_block(buf, &encoded[start..end], start, &mut on_screen);
+        for (start, block) in blocks(&encoded) {
+            if old.get(start..start + block.len()) != Some(block) {
+                self.write_block(buf, block, start, &mut on_screen);
             }
-            start = end;
         }
         if encoded.len() < old.len() {
             if encoded.is_empty() {
@@ -909,16 +873,10 @@ impl InlineTerminal {
             self.reach(buf, row, on_screen);
             buf.push_str(ERASE_LINE);
         }
-        if let [row] = block {
-            buf.push_str(&row.text);
-            return;
+        if block.len() > 1 {
+            self.move_to(buf, start);
         }
-        self.move_to(buf, start);
-        buf.push_str(AUTOWRAP_ON);
-        for row in block {
-            buf.push_str(&row.text);
-        }
-        buf.push_str(AUTOWRAP_OFF);
+        push_block(buf, block);
         self.cursor_row = start + block.len() - 1;
     }
 
@@ -950,17 +908,14 @@ impl InlineTerminal {
 
     fn place_cursor(&mut self, buf: &mut String, cursor: Option<LiveCursor>) {
         use std::fmt::Write as _;
-        match cursor {
-            Some(c) if c.row < self.live.len() => {
-                self.move_to(buf, c.row);
-                if c.col > 0 {
-                    let _ = write!(buf, "\x1b[{}C", c.col);
-                }
-                if self.cursor_visible {
-                    buf.push_str("\x1b[?25h");
-                }
+        if let Some(c) = cursor {
+            self.move_to(buf, c.row);
+            if c.col > 0 {
+                let _ = write!(buf, "\x1b[{}C", c.col);
             }
-            Some(_) | None => {}
+            if self.cursor_visible {
+                buf.push_str("\x1b[?25h");
+            }
         }
     }
 }
@@ -972,15 +927,13 @@ fn encode_rows(rows: &[Line]) -> Vec<Row> {
     let mut in_block = false;
     rows.iter()
         .map(|row| {
-            let wrap = crate::soft_wrap::row_wrap(row);
-            let joins_above = match wrap {
-                crate::soft_wrap::RowWrap::Continuation => in_block,
-                crate::soft_wrap::RowWrap::Single | crate::soft_wrap::RowWrap::Head => false,
+            use crate::soft_wrap::RowWrap;
+            let (joins_above, continues) = match crate::soft_wrap::row_wrap(row) {
+                RowWrap::Single => (false, false),
+                RowWrap::Head => (false, true),
+                RowWrap::Continuation => (in_block, true),
             };
-            in_block = match wrap {
-                crate::soft_wrap::RowWrap::Single => false,
-                crate::soft_wrap::RowWrap::Head | crate::soft_wrap::RowWrap::Continuation => true,
-            };
+            in_block = continues;
             Row {
                 text: encode_row(crate::soft_wrap::content(row)),
                 joins_above,
@@ -989,25 +942,38 @@ fn encode_rows(rows: &[Line]) -> Vec<Row> {
         .collect()
 }
 
+/// One plain row or a whole soft-wrapped line, with its first row index.
+fn blocks(rows: &[Row]) -> impl Iterator<Item = (usize, &[Row])> {
+    let mut start = 0;
+    rows.chunk_by(|_, next| next.joins_above).map(move |block| {
+        let first = start;
+        start += block.len();
+        (first, block)
+    })
+}
+
+fn push_block(buf: &mut String, block: &[Row]) {
+    if let [row] = block {
+        buf.push_str(&row.text);
+    } else {
+        buf.push_str(AUTOWRAP_ON);
+        for row in block {
+            buf.push_str(&row.text);
+        }
+        buf.push_str(AUTOWRAP_OFF);
+    }
+}
+
 /// Write `rows` from the cursor line down onto blank lines (below an
 /// erase, or scrolled in): each plain row on a new line, each block's
 /// pieces back to back under autowrap.
 fn push_fresh_rows(buf: &mut String, rows: &[Row]) {
-    for (i, row) in rows.iter().enumerate() {
-        let next_joins = rows.get(i + 1).is_some_and(|next| next.joins_above);
-        if !row.joins_above {
-            if i > 0 {
-                buf.push_str("\r\n");
-            }
-            buf.push_str(ERASE_LINE);
-            if next_joins {
-                buf.push_str(AUTOWRAP_ON);
-            }
+    for (start, block) in blocks(rows) {
+        if start > 0 {
+            buf.push_str("\r\n");
         }
-        buf.push_str(&row.text);
-        if row.joins_above && !next_joins {
-            buf.push_str(AUTOWRAP_OFF);
-        }
+        buf.push_str(ERASE_LINE);
+        push_block(buf, block);
     }
 }
 
@@ -1088,25 +1054,31 @@ fn link_left_open(text: &str) -> bool {
     })
 }
 
-/// The end of the block that starts at row `start`: the row after its
-/// last soft-wrap continuation.
-fn block_end(rows: &[Row], start: usize) -> usize {
-    start
-        + 1
-        + rows[start + 1..]
-            .iter()
-            .take_while(|row| row.joins_above)
-            .count()
-}
-
-/// `rows` written fresh on a blank screen `width` cells wide: what each
-/// row reads as on its own.
-fn fresh_screen(width: usize, rows: &[Row]) -> Vt {
-    let mut screen = Vt::new(width, rows.len());
+/// Compare a range starting on a block boundary with a fresh write.
+fn check_fresh(
+    width: usize,
+    screen: &Vt,
+    top: usize,
+    area: &str,
+    start: usize,
+    rows: &[Row],
+) -> Result<(), String> {
+    let mut reference = Vt::new(width, rows.len());
     let mut buf = String::from(PAINT_BEGIN);
     push_fresh_rows(&mut buf, rows);
-    screen.feed(&buf);
-    screen
+    reference.feed(&buf);
+    for offset in 0..rows.len() {
+        let at = start + offset;
+        let (got, want) = (screen.row_at(top + at), reference.row_at(offset));
+        if got != want {
+            return Err(format!(
+                "{area} row {at} shows {:?}, expected {:?}",
+                excerpt(got),
+                excerpt(want)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The start of a row's text, for a rejection message.

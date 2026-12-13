@@ -45,6 +45,56 @@ const MIN_RENDER_INTERVAL: Duration = Duration::from_millis(16);
 /// parked work.
 const QUIET_TICK_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Both the opening echo and the attached surface coalesce dirty frames
+/// until the next permitted paint. An immediate draw also satisfies any
+/// outstanding wake; the loop re-arms work that remains.
+#[derive(Default)]
+struct FrameClock {
+    allowed_at: Option<Instant>,
+    deadline: Option<Instant>,
+}
+
+impl FrameClock {
+    fn ready(&mut self, now: Instant) -> bool {
+        self.deadline = self.allowed_at.filter(|at| *at > now);
+        self.deadline.is_none()
+    }
+
+    fn painted(&mut self, at: Instant) {
+        self.allowed_at = Some(at + MIN_RENDER_INTERVAL);
+        self.deadline = None;
+    }
+}
+
+fn scroll_view(view: &mut AgentView, request: crate::view::ScrollRequest) {
+    view.selection_wheel();
+    view.scroll_viewport(request);
+}
+
+fn drain_events(
+    events: &mut mpsc::UnboundedReceiver<DaemonClientEvent>,
+    session: &mut SessionUi,
+    view: &mut AgentView,
+) {
+    while let Ok(event) = events.try_recv() {
+        session.apply_client_event(event, view);
+    }
+}
+
+/// The daemon writes command frames before their answers. Both a normal
+/// batch and a reader death must finish recovery decisions before folding
+/// the answers that were waiting on those frames.
+async fn apply_deferred_prompts(
+    notes: &mut Vec<crate::session_ui::PromptSubmitNote>,
+    session: &mut SessionUi,
+    view: &mut AgentView,
+) -> Result<()> {
+    for note in notes.drain(..) {
+        session.apply_prompt_outcome(note, view).await?;
+    }
+    Ok(())
+}
+
 /// An absent source must not wake the surface. In particular a pending
 /// timer must not restart merely because a different input won the select.
 async fn when_armed<F: Future>(source: Option<F>) -> F::Output {
@@ -163,15 +213,16 @@ fn surface_request_error(
     view: &mut AgentView,
     outcome: Result<()>,
 ) -> Result<()> {
-    if let Err(error) = &outcome {
-        if eukhe_client::daemon_client::is_daemon_rejection(error)
-            || eukhe_client::daemon_client::is_daemon_unreachable(error)
+    outcome.or_else(|error| {
+        if eukhe_client::daemon_client::is_daemon_rejection(&error)
+            || eukhe_client::daemon_client::is_daemon_unreachable(&error)
         {
             session.error_row(&format!("{error:#}"), view);
-            return Ok(());
+            Ok(())
+        } else {
+            Err(error)
         }
-    }
-    outcome
+    })
 }
 
 /// The startup open's daemon connection: the client and its event stream.
@@ -364,9 +415,6 @@ async fn run_interactive_surface(
     // change folded in by the loop below.
     let mut git_rx = crate::git_placement::watch(options.cwd.clone());
     let (ui_tx, mut ui_rx) = mpsc::unbounded_channel::<UiInput>();
-    // Headless verification runs capture the OSC 52 clipboard channel
-    // instead of writing it to the plain pipes.
-    let headless = matches!(ui, UiMode::Headless(_));
     // A panic anywhere between the mount below and the deliberate
     // teardown must still hand the terminal back whole: the unwind guard
     // fires the one exit restore while the frame is dying (a set_hook
@@ -374,6 +422,10 @@ async fn run_interactive_surface(
     // would live on with a half-restored surface).
     let _surface_restore = crate::exit_restore::SurfaceRestore::armed();
     let mut renderer = Renderer::setup(ui, ui_tx, exit_guard.clone(), &surface_mounted)?;
+    // Headless verification runs capture the OSC 52 clipboard channel
+    // instead of writing it to the plain pipes.
+    let headless = !renderer.is_terminal();
+    let frame_gated = renderer.frame_gated();
     // The startup chrome paints before the session loads only for a NEW
     // chat (TS `ui.start()` renders the banner once before the session
     // loads): the startup chrome carries the zero dock a fresh session
@@ -486,13 +538,13 @@ async fn run_interactive_surface(
     // exactly. A NEW session owns no stash, so its launches keep the
     // echo path (headless new-session plans included: no stash exists to
     // protect).
-    let mut echoing = new_session;
     let mut ui_input_closed = false;
-    let mut last_render_at: Option<Instant> = None;
-    let mut render_deadline: Option<Instant> = None;
+    let mut opening_clock = FrameClock::default();
     let mut opening_dirty = false;
     let open_outcome = loop {
-        tokio::select! {
+        // Echo frames measure from the input; forced draws (a startup
+        // line or a fired deadline) measure from the end of the draw.
+        let echo_at = tokio::select! {
             // The open completing is the phase's exit; the failure arms
             // below run against the same error exactly as before.
             open_result = &mut open_task => {
@@ -501,28 +553,26 @@ async fn run_interactive_surface(
                 )));
             }
             start_line = when_armed(start_lines.as_mut().map(mpsc::UnboundedReceiver::recv)) => {
-                match start_line {
+                let Some(told) = start_line else {
                     // The start ended: nothing more comes.
-                    None => start_lines = None,
-                    Some(told) => {
-                        view.push_entry(crate::chat::ChatEntry::Status {
-                            text: told.clone(),
-                            kind: crate::chat::StatusKind::Info,
-                        });
-                        told_lines.push(told);
-                        // A start that waits for an older daemon's work
-                        // may wait long: its line paints now, on a held
-                        // surface too.
-                        if !headless {
-                            renderer.draw(&mut view)?;
-                            last_render_at = Some(Instant::now());
-                            opening_dirty = false;
-                            render_deadline = None;
-                        }
-                    }
+                    start_lines = None;
+                    continue;
+                };
+                view.push_entry(crate::chat::ChatEntry::Status {
+                    text: told.clone(),
+                    kind: crate::chat::StatusKind::Info,
+                });
+                told_lines.push(told);
+                // A start that waits for an older daemon's work
+                // may wait long: its line paints now, on a held
+                // surface too.
+                if headless {
+                    continue;
                 }
+                None
             }
             maybe_input = ui_rx.recv(), if !ui_input_closed => {
+                let echoing = new_session && pending.is_empty();
                 match maybe_input {
                     None => {
                         // The reader side is gone: park the arm instead of
@@ -582,7 +632,6 @@ async fn run_interactive_surface(
                                     view.editor.handle_input(&id);
                                     opening_dirty = true;
                                 } else {
-                                    echoing = false;
                                     pending.push_back(UiInput::Key(key));
                                 }
                             }
@@ -591,55 +640,43 @@ async fn run_interactive_surface(
                         let _ = view.editor.handle_paste(&text);
                         opening_dirty = true;
                     }
-                        // Order-insensitive like a resize: the window moves
-                        // now and the echo path stays open.
+                    // Order-insensitive like a resize: the window moves
+                    // now and the echo path stays open.
                     Some(UiInput::Scroll(request)) => {
-                            view.selection_wheel();
-                            view.scroll_viewport(request);
-                            opening_dirty = true;
-                        }
+                        scroll_view(&mut view, request);
+                        opening_dirty = true;
+                    }
                     Some(UiInput::Resize) => {
-                            // Geometry is order-insensitive, so the resize
-                            // always applies now: the same update the run
-                            // loop's resize arm performs, so the editor lays
-                            // its window out against the new row count and
-                            // the echo frames below paint at the new
-                            // geometry instead of the stale one.
-                            resize_view(&mut view);
-                            opening_dirty = true;
-                        }
-                    Some(other) => {
-                            echoing = false;
-                            pending.push_back(other);
-                        }
+                        // Geometry is order-insensitive, so the resize
+                        // always applies now: the same update the run
+                        // loop's resize arm performs, so the editor lays
+                        // its window out against the new row count and
+                        // the echo frames below paint at the new
+                        // geometry instead of the stale one.
+                        resize_view(&mut view);
+                        opening_dirty = true;
+                    }
+                    Some(other) => pending.push_back(other),
                 }
                 // The echo frame coalesces on the run loop's own
                 // MIN_RENDER_INTERVAL: a typing burst paints as one
                 // frame, a lone key paints immediately.
-                if opening_paints && opening_dirty {
-                    let now = Instant::now();
-                    if last_render_at
-                        .is_none_or(|at| now.duration_since(at) >= MIN_RENDER_INTERVAL)
-                    {
-                        renderer.draw(&mut view)?;
-                        last_render_at = Some(now);
-                        opening_dirty = false;
-                        render_deadline = None;
-                    } else {
-                        render_deadline =
-                            last_render_at.map(|at| at + MIN_RENDER_INTERVAL);
-                    }
+                if !opening_paints || !opening_dirty {
+                    continue;
                 }
+                let now = Instant::now();
+                if !opening_clock.ready(now) {
+                    continue;
+                }
+                Some(now)
             }
             // The coalesced echo frame's deadline (armed only while a
             // dirty frame waits out the render interval).
-            () = wake_at(render_deadline), if render_deadline.is_some() => {
-                render_deadline = None;
-                renderer.draw(&mut view)?;
-                last_render_at = Some(Instant::now());
-                opening_dirty = false;
-            }
-        }
+            () = wake_at(opening_clock.deadline) => None,
+        };
+        renderer.draw(&mut view)?;
+        opening_clock.painted(echo_at.unwrap_or_else(Instant::now));
+        opening_dirty = false;
     };
     let (mut events, mut session) = match open_outcome {
         Ok(opened) => opened,
@@ -764,11 +801,9 @@ async fn run_interactive_surface(
     let mut last_factory_refresh = Instant::now();
     // The frame scheduler (TS `requestRender` + `scheduleRender`): state
     // changes coalesce, and the loop paints at most one frame per
-    // MIN_RENDER_INTERVAL_MS. `last_render_at` is `None` before the first
-    // frame, `render_deadline` is armed while a dirty frame waits out the
-    // interval.
-    let mut last_render_at: Option<Instant> = None;
-    let mut render_deadline: Option<Instant> = None;
+    // MIN_RENDER_INTERVAL_MS. The first frame after attach starts its
+    // own interval, independent of the opening placeholder.
+    let mut clock = FrameClock::default();
     let mut quiet_tick_deadline: Option<Instant> = None;
     let mut anim_started: Option<Instant> = None;
     // The spinner phase painted by the last frame (`usize::MAX` before the
@@ -825,12 +860,10 @@ async fn run_interactive_surface(
         // head of the queue until the turn finishes (or its deadline),
         // holding everything queued behind it.
         while let Some(input) = pending.pop_front() {
-            if !matches!(
+            session.dirty |= !matches!(
                 input,
                 UiInput::Wait { .. } | UiInput::SubmitAndSettle { .. }
-            ) {
-                session.dirty = true;
-            }
+            );
             if matches!(
                 input,
                 UiInput::Key(_) | UiInput::Paste(_) | UiInput::Submit(_)
@@ -971,10 +1004,7 @@ async fn run_interactive_surface(
                     }
                 }
                 UiInput::HeadlessDone => headless_done = true,
-                UiInput::Scroll(request) => {
-                    view.selection_wheel();
-                    view.scroll_viewport(request);
-                }
+                UiInput::Scroll(request) => scroll_view(&mut view, request),
                 UiInput::Mouse(mouse) => {
                     if let Some(text) = view.selection_mouse(mouse.kind, mouse.column, mouse.row) {
                         session.copy_selection(&text, &mut view);
@@ -1018,9 +1048,8 @@ async fn run_interactive_surface(
                     // inline paint: the 16ms gate below now measures its
                     // interval from this frame, and a paint satisfied
                     // any armed deadline.
-                    last_render_at = Some(Instant::now());
+                    clock.painted(Instant::now());
                     last_pulse_phase = view.pulse_frame;
-                    render_deadline = None;
                 }
                 session.dirty = false;
             }
@@ -1120,9 +1149,11 @@ async fn run_interactive_surface(
         // pass paints its final frame and the loop condition runs within
         // the same iteration, strictly sooner than the tick ever did.
         if (!running || session.exit_requested)
-            && render_deadline.is_none_or(|deadline| deadline > Instant::now())
+            && clock
+                .deadline
+                .is_none_or(|deadline| deadline > Instant::now())
         {
-            render_deadline = Some(Instant::now());
+            clock.deadline = Some(Instant::now());
         }
         // The frame-wake inventory: every pending-work state whose
         // observation needs a loop iteration arms the frame deadline
@@ -1139,11 +1170,11 @@ async fn run_interactive_surface(
         // A frame the off-screen check rejected was not written (the
         // writer logged it): a toast shows it, with the next frame.
         session.dirty |= crate::app::show_rejection(&mut view) || view.is_pacing();
-        if session.dirty && render_deadline.is_none() {
-            render_deadline = Some(Instant::now());
+        if session.dirty && clock.deadline.is_none() {
+            clock.deadline = Some(Instant::now());
         }
-        render_deadline = [
-            render_deadline,
+        clock.deadline = [
+            clock.deadline,
             barrier.map(|(deadline, _)| deadline),
             session.ctrl_c_hint_expiry(),
             view.toasts.next_expiry(),
@@ -1198,9 +1229,7 @@ async fn run_interactive_surface(
                     // transcript pass instead of one full re-layout per
                     // frame (a replay-scale ingest renders once per
                     // batch, not once per row).
-                    while let Ok(event) = events.try_recv() {
-                        session.apply_client_event(event, &mut view);
-                    }
+                    drain_events(&mut events, &mut session, &mut view);
                     // A succeeded compaction rebuilt the durable
                     // transcript: replace the view's chat with it, and
                     // refresh the tray usage the same way a settled
@@ -1255,23 +1284,19 @@ async fn run_interactive_surface(
                     // re-attach driver (TS `connection_status:
                     // "reconnecting"`): the warning row rides the chat
                     // while the driver retries the attach.
-                    if session_reconnect.is_none() {
-                        if let Some(lost) = session.transport_lost.take() {
-                            // A supervisor loss retained while the direct
-                            // link lived: the supervisor client is dead,
-                            // so the session-plane retry loop could never
-                            // restore it -- the full reconnect driver
-                            // replaces the client and reattaches.
-                            if supervisor_lost && reconnect.is_none() {
+                    if let Some(lost) = session.transport_lost.take_if(|_| session_reconnect.is_none()) {
+                        // A supervisor loss retained while the direct
+                        // link lived: the supervisor client is dead,
+                        // so the session-plane retry loop could never
+                        // restore it -- the full reconnect driver
+                        // replaces the client and reattaches.
+                        // TS #2458: an active full reconnect driver
+                        // already owns the dead link. Never race it
+                        // with a session-plane retry.
+                        if reconnect.is_none() {
+                            if supervisor_lost {
                                 reconnect = Some(lost_connection(&mut session, &mut view));
                                 supervisor_lost = false;
-                            } else if reconnect.is_some() {
-                                // TS #2458: a full reconnect driver (the
-                                // announced shutdown's recovery or the
-                                // hiccup loop) owns the run -- the
-                                // dead direct link joins it instead of
-                                // racing a session-plane retry through a
-                                // supervisor it cannot reach.
                             } else {
                                 session.note_as(
                                     "Daemon connection lost; reconnecting...",
@@ -1280,8 +1305,8 @@ async fn run_interactive_surface(
                                 );
                                 session_reconnect = Some(SessionReconnect::start(&lost));
                             }
-                            session.dirty = true;
                         }
+                        session.dirty = true;
                     }
                 } else {
                     events_closed = true;
@@ -1302,9 +1327,7 @@ async fn run_interactive_surface(
                         // the window expires into the honest exit note.
                     reconnect.get_or_insert_with(|| lost_connection(&mut session, &mut view));
                 }
-                for note in deferred_prompt_notes.drain(..) {
-                    session.apply_prompt_outcome(note, &mut view).await?;
-                }
+                apply_deferred_prompts(&mut deferred_prompt_notes, &mut session, &mut view).await?;
             }
                 // One-shot: after the loss is handled (or suppressed), park
                 // the arm -- the watch stays closed for the rest of the run
@@ -1319,9 +1342,7 @@ async fn run_interactive_surface(
                     // sets the closing notice -- before deciding, so the
                     // shutdown recovery owns the run and the loss driver
                     // never takes over from it.
-                    while let Ok(event) = events.try_recv() {
-                        session.apply_client_event(event, &mut view);
-                    }
+                    drain_events(&mut events, &mut session, &mut view);
                     if !arm_shutdown_recovery(
                         &mut session,
                         &mut view,
@@ -1361,9 +1382,7 @@ async fn run_interactive_surface(
                     // nothing left to wake the events arm, and the
                     // recovery swaps the channel, so a note left parked
                     // held its submit in flight for the rest of the run.
-                    for note in deferred_prompt_notes.drain(..) {
-                        session.apply_prompt_outcome(note, &mut view).await?;
-                    }
+                    apply_deferred_prompts(&mut deferred_prompt_notes, &mut session, &mut view).await?;
                 }
             }
                 // The headless driver drops its sender after HeadlessDone.
@@ -1629,7 +1648,7 @@ async fn run_interactive_surface(
                 session.spawn_factory_refresh();
                 session.spawn_workflow_refresh();
             }
-            () = wake_at(render_deadline) => {
+            () = wake_at(clock.deadline) => {
                 // The coalesced frame's deadline arrived: the render gate
                 // below paints the accumulated state now.
             }
@@ -1670,8 +1689,8 @@ async fn run_interactive_surface(
             // would only wake on the 50ms tick, adding up to a full tick
             // of spinner latency to every phase change.
             let next_phase = next_spinner_deadline(started, now);
-            if render_deadline.is_none_or(|deadline| deadline > next_phase) {
-                render_deadline = Some(next_phase);
+            if clock.deadline.is_none_or(|deadline| deadline > next_phase) {
+                clock.deadline = Some(next_phase);
             }
         } else {
             anim_started = None;
@@ -1715,28 +1734,26 @@ async fn run_interactive_surface(
             // Headless capture renders every change unless its plan asked
             // for the gate ([`HeadlessStep::FrameGate`]): the per-change
             // frame sequence is what most verifiers assert on.
-            let interval_elapsed = !renderer.frame_gated()
-                || last_render_at.is_none_or(|at| at.elapsed() >= MIN_RENDER_INTERVAL);
-            if interval_elapsed {
+            if !frame_gated || clock.ready(Instant::now()) {
                 // The paint bookkeeping matches the terminal's: a
                 // paint satisfied the armed deadline, and the
                 // pre-select inventory re-arms every wake still
                 // pending, so the harness runs the terminal's wake
                 // path.
                 renderer.paint(&mut session, &mut view)?;
-                last_render_at = Some(Instant::now());
+                clock.painted(Instant::now());
                 last_pulse_phase = view.pulse_frame;
-                render_deadline = None;
-            } else {
-                render_deadline = Some(last_render_at.unwrap() + MIN_RENDER_INTERVAL);
             }
-        } else if render_deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+        } else if clock
+            .deadline
+            .is_some_and(|deadline| deadline <= Instant::now())
+        {
             // A fired deadline with nothing dirty to paint must not
             // re-fire on every iteration (the sleep is in the past, so
             // the arm would return immediately): drop it. A future arm
             // (the spinner's next phase boundary) stays: the select needs
             // that wakeup even when nothing else is dirty.
-            render_deadline = None;
+            clock.deadline = None;
         }
         running &= !session.exit_requested;
     }
@@ -1752,14 +1769,20 @@ async fn run_interactive_surface(
     // box's slow switch into a mid-teardown process kill ("shutdown
     // stalled; forced exit.", the live report), so the deadline covers
     // only the leaves that end this process.
+    // Agents-back, `/resume`, and `/resume <selector>` hand the terminal to
+    // the next surface in-process: the live area clears for it. Every
+    // other exit leaves the live area as the final output.
     let handing_off = session.open_agents_view || session.pending_selection.is_some();
-    let status_reports = status.leave(if handing_off {
-        crate::terminal_status::Leave::Handoff
+    let (surface_exit, leave) = if handing_off {
+        (SurfaceExit::Handoff, crate::terminal_status::Leave::Handoff)
     } else {
-        crate::terminal_status::Leave::Process {
-            last_run: session.last_run_end(),
-        }
-    })?;
+        let last_run = session.last_run_end();
+        (
+            SurfaceExit::Process,
+            crate::terminal_status::Leave::Process { last_run },
+        )
+    };
+    let status_reports = status.leave(leave)?;
     if !headless && !handing_off {
         exit_guard.arm_for_exit();
     }
@@ -1797,14 +1820,6 @@ async fn run_interactive_surface(
     } else {
         session.detach_for_exit().await;
     }
-    // Agents-back, `/resume`, and `/resume <selector>` hand the terminal to
-    // the next surface in-process: the live area clears for it. Every
-    // other exit leaves the live area as the final output.
-    let surface_exit = if handing_off {
-        SurfaceExit::Handoff
-    } else {
-        SurfaceExit::Process
-    };
     let outcome = InteractiveOutcome {
         active_session_id: session.active_session_id.clone(),
         session_id: session.session_id.clone(),

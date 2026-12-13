@@ -42,10 +42,14 @@ impl StatusLink {
         let (reporter, out) =
             std::mem::take(&mut self.reporter).step(state, family, session.terminal_progress());
         self.reporter = reporter;
+        self.emit(&out)
+    }
+
+    fn emit(&mut self, out: &str) -> std::io::Result<()> {
         if out.is_empty() {
             Ok(())
         } else {
-            self.sink.write_sequence(&out)
+            self.sink.write_sequence(out)
         }
     }
 
@@ -59,9 +63,7 @@ impl StatusLink {
     /// report this run wrote.
     pub(super) fn leave(mut self, leave: Leave<'_>) -> std::io::Result<Vec<String>> {
         let out = std::mem::take(&mut self.reporter).leave(leave);
-        if !out.is_empty() {
-            self.sink.write_sequence(&out)?;
-        }
+        self.emit(&out)?;
         Ok(self.sink.captured())
     }
 }

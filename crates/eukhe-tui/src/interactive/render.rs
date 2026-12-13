@@ -121,16 +121,42 @@ pub(super) enum Renderer {
 /// raw mode off); `resume` takes it back after SIGCONT with every mode
 /// re-applied and a new live area below the shell's output.
 struct TerminalHandoff<'a> {
-    renderer: &'a mut Renderer,
+    term: &'a mut crate::inline_term::InlineTerminal,
+    shown: &'a mut Option<ScreenMode>,
+}
+
+/// A tty stopped at the shell prompt (a pending Ctrl+S) must flow before
+/// the first frame and on resume. Linux lifts the stop when `cfmakeraw`
+/// clears IXON, xnu does not, so the explicit lift follows the raw write
+/// (verified by the flow e2e's launch and suspend routes).
+fn enable_raw_input() -> Result<()> {
+    terminal::enable_raw_mode()?;
+    eukhe_types::platform::terminal::restart_output();
+    Ok(())
 }
 
 impl crate::suspend::SuspendTerminal for TerminalHandoff<'_> {
     fn stop(&mut self) -> Result<()> {
-        self.renderer.suspend()
+        // The raw-mode bracket takes the enhanced-key modes with it
+        // (TS `stop` on suspend: paste markers off, kitty flags popped).
+        let mut out = std::io::stdout();
+        let _ = crate::enhanced_keys::disable(&mut out);
+        if !crate::screen_mode::leave_alt_screen(&mut out) {
+            self.term.release(&mut out)?;
+        }
+        *self.shown = None;
+        crate::exit_restore::terminal_release_tail(&mut out);
+        Ok(())
     }
 
     fn resume(&mut self) -> Result<()> {
-        self.renderer.resume()
+        enable_raw_input()?;
+        // Re-apply the resolved key modes; querying kitty here would
+        // monopolize the event-reader lock for the probe's 2s budget.
+        crate::enhanced_keys::enable(&mut std::io::stdout())?;
+        let (width, height) = terminal::size()?;
+        *self.term = crate::inline_term::InlineTerminal::new(width, height);
+        Ok(())
     }
 }
 
@@ -153,29 +179,33 @@ pub(super) async fn hand_terminal_to_requests(
     renderer: &mut Renderer,
 ) {
     use crate::suspend::{SuspendSignals, SuspendTerminal};
-    if session.take_suspend_request() && renderer.is_terminal() {
-        if let Err(error) = crate::suspend::suspend_cycle(
-            &mut crate::suspend::ProcessSignals,
-            &mut TerminalHandoff {
-                renderer: &mut *renderer,
-            },
-        ) {
+    let suspend = session.take_suspend_request();
+    let Renderer::Terminal {
+        term,
+        shown,
+        ui_tx,
+        exit_guard,
+    } = renderer
+    else {
+        let _ = session.take_external_editor_request();
+        return;
+    };
+    let mut handoff = TerminalHandoff { term, shown };
+    if suspend {
+        if let Err(error) =
+            crate::suspend::suspend_cycle(&mut crate::suspend::ProcessSignals, &mut handoff)
+        {
             session.error_row(&format!("{error:#}"), view);
             // Try to take the terminal back so the run stays usable;
             // if that also fails, the next draw surfaces the broken
             // frame.
-            let _ = renderer.resume();
+            let _ = handoff.resume();
         }
     }
     let Some(command) = session.take_external_editor_request() else {
         return;
     };
-    let (ui_tx, exit_guard) = match &*renderer {
-        Renderer::Terminal {
-            ui_tx, exit_guard, ..
-        } => (ui_tx.clone(), exit_guard.clone()),
-        Renderer::Headless { .. } => return,
-    };
+    let (ui_tx, exit_guard) = (ui_tx.clone(), exit_guard.clone());
     crate::input::stop_reader();
     // The suspend path's SIGINT shield: the handoff restores cooked mode
     // (ISIG), and a cooked-mode editor wrapper (`code --wait`, `subl -w`)
@@ -184,12 +214,7 @@ pub(super) async fn hand_terminal_to_requests(
     // (never SIG_IGN) keeps the child's own Ctrl+C: handled signals reset
     // to the default across exec.
     let mut signals = crate::suspend::ProcessSignals;
-    let stopped = signals.ignore_sigint().and_then(|()| {
-        TerminalHandoff {
-            renderer: &mut *renderer,
-        }
-        .stop()
-    });
+    let stopped = signals.ignore_sigint().and_then(|()| handoff.stop());
     let outcome = match stopped {
         Ok(()) => crate::external_editor::edit(&command, &view.editor.get_expanded_text()).await,
         Err(error) => Err(error),
@@ -199,11 +224,7 @@ pub(super) async fn hand_terminal_to_requests(
     let _ = signals.restore_sigint();
     // TS resumes in a `finally`: the surface returns even when the editor
     // run failed.
-    let resumed = TerminalHandoff {
-        renderer: &mut *renderer,
-    }
-    .resume();
-    if let Err(error) = resumed {
+    if let Err(error) = handoff.resume() {
         session.error_row(&format!("{error:#}"), view);
     }
     spawn_session_reader(ui_tx, exit_guard);
@@ -254,13 +275,7 @@ impl Renderer {
     ) -> Result<Renderer> {
         match ui {
             UiMode::Terminal => {
-                // A tty stopped at the shell prompt (a pending Ctrl+S)
-                // must flow before the first frame: Linux lifts the stop
-                // when the raw write's `cfmakeraw` clears IXON, xnu does
-                // not, so the explicit lift follows the raw write
-                // (verified by the flow e2e's launch route).
-                terminal::enable_raw_mode()?;
-                eukhe_types::platform::terminal::restart_output();
+                enable_raw_input()?;
                 // The terminal state changed: every later setup step is
                 // fallible and an error from any of them still owns the
                 // release. The flag arms here, not at the end of setup.
@@ -344,54 +359,6 @@ impl Renderer {
                 })
             }
         }
-    }
-
-    /// Hand the terminal back to the process (the live area left as
-    /// output, or the alternate screen left with wheel reporting off;
-    /// keys off, raw mode off, cursor visible) so an interactive client
-    /// command or a stopped job can use it. Headless verification runs
-    /// keep their plain pipes. The shared exit tail ends the hand-back --
-    /// the same whole-terminal contract every exit guarantees.
-    fn suspend(&mut self) -> Result<()> {
-        if let Renderer::Terminal { term, shown, .. } = self {
-            // The raw-mode bracket takes the enhanced-key modes with
-            // it (TS `stop` on suspend: paste markers off, kitty
-            // flags popped); `resume` re-enables both.
-            let mut out = std::io::stdout();
-            let _ = crate::enhanced_keys::disable(&mut out);
-            if !crate::screen_mode::leave_alt_screen(&mut out) {
-                term.release(&mut out)?;
-            }
-            *shown = None;
-            crate::exit_restore::terminal_release_tail(&mut out);
-        }
-        Ok(())
-    }
-
-    /// Take the terminal back after a suspended client command. The next
-    /// frame starts a new live area below whatever the command printed,
-    /// or (fullscreen) re-enters the alternate screen and repaints it.
-    pub(super) fn resume(&mut self) -> Result<()> {
-        if let Renderer::Terminal { term, .. } = self {
-            // A stop armed at the shell while the process sat
-            // suspended must never hold the resume's repaint: Linux
-            // lifts it when the raw re-arm's `cfmakeraw` clears IXON,
-            // xnu does not, so the explicit lift follows the re-arm
-            // (verified by the flow e2e's suspend route).
-            terminal::enable_raw_mode()?;
-            eukhe_types::platform::terminal::restart_output();
-            // The raw-mode bracket re-arms the enhanced-key modes (TS
-            // `start` on SIGCONT re-runs the paste enable and the kitty
-            // query; the port resolves the kitty capability once per
-            // process, so a resume re-applies the resolved state --
-            // crossterm's support check monopolizes the event-reader
-            // lock for its 2s budget and must not run on the resume
-            // path).
-            crate::enhanced_keys::enable(&mut std::io::stdout())?;
-            let (width, height) = terminal::size()?;
-            *term = crate::inline_term::InlineTerminal::new(width, height);
-        }
-        Ok(())
     }
 
     /// Whether this run owns a real terminal (the force-quit guard arms on

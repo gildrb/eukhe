@@ -59,13 +59,23 @@ impl VtRow {
         self.cells.len()
     }
 
-    /// Cut the row at `col`, blanking a wide glyph whose right half is
-    /// cut off.
-    fn truncate(&mut self, col: usize) {
+    /// A write starting on the second half of a glyph erases its first
+    /// half too. This also applies when cutting off the rest of the row.
+    fn blank_left_half(&mut self, col: usize) {
         if col > 0 && self.cells.get(col) == Some(&Cell::Spacer) {
             self.cells[col - 1] = BLANK;
         }
-        self.cells.truncate(col);
+    }
+
+    /// Cells touched by a write or erase, clipped to the stored row.
+    /// Neither edge may leave half of the previous glyph behind.
+    fn overwrite(&mut self, start: usize, end: usize) -> &mut [Cell] {
+        self.blank_left_half(start);
+        if self.cells.get(end) == Some(&Cell::Spacer) {
+            self.cells[end] = BLANK;
+        }
+        let len = self.cells.len();
+        &mut self.cells[start.min(len)..end.min(len)]
     }
 }
 
@@ -146,19 +156,17 @@ impl Vt {
     /// erase puts the one blank row object in place, so an erased row
     /// would read as untouched.
     pub(crate) fn shares_row(&self, row: usize, other: &Vt, other_row: usize) -> bool {
-        match (self.shared_row(row), other.shared_row(other_row)) {
-            (Some(mine), Some(theirs)) => {
+        self.shared_row(row)
+            .zip(other.shared_row(other_row))
+            .is_some_and(|(mine, theirs)| {
                 Arc::ptr_eq(mine, theirs) && !Arc::ptr_eq(mine, &self.blank)
-            }
-            (Some(_) | None, _) => false,
-        }
+            })
     }
 
     fn shared_row(&self, row: usize) -> Option<&Arc<VtRow>> {
-        match row.checked_sub(self.scrollback.len()) {
-            Some(grid_row) => self.grid.get(grid_row),
-            None => self.scrollback.get(row),
-        }
+        self.scrollback
+            .get(row)
+            .or_else(|| self.grid.get(row - self.scrollback.len()))
     }
 
     /// The cursor's row, for writing.
@@ -183,7 +191,6 @@ impl Vt {
                     1
                 }
                 '\n' | '\x0b' | '\x0c' => {
-                    self.pending_wrap = false;
                     self.line_feed();
                     1
                 }
@@ -247,12 +254,10 @@ impl Vt {
                 bytes.len()
             }
             b'D' => {
-                self.pending_wrap = false;
                 self.line_feed();
                 2
             }
             b'E' => {
-                self.pending_wrap = false;
                 self.line_feed();
                 self.col = 0;
                 2
@@ -305,7 +310,8 @@ impl Vt {
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(0)
         };
-        let n = param(0).max(1);
+        let first = param(0);
+        let n = first.max(1);
         let last_row = self.height - 1;
         let last_col = self.width - 1;
         match last {
@@ -324,23 +330,17 @@ impl Vt {
             'G' | '`' => self.col = (n - 1).min(last_col),
             'd' => self.row = (n - 1).min(last_row),
             'H' | 'f' => {
-                self.row = (param(0).max(1) - 1).min(last_row);
+                self.row = (n - 1).min(last_row);
                 self.col = (param(1).max(1) - 1).min(last_col);
             }
-            'K' => self.erase_line(param(0)),
-            'J' => match param(0) {
+            'K' => self.erase_line(first),
+            'J' => match first {
                 0 => {
                     self.erase_line(0);
-                    let blank = &self.blank;
-                    for row in &mut self.grid[self.row + 1..] {
-                        *row = Arc::clone(blank);
-                    }
+                    self.grid[self.row + 1..].fill(Arc::clone(&self.blank));
                 }
                 1 => {
-                    let blank = &self.blank;
-                    for row in &mut self.grid[..self.row] {
-                        *row = Arc::clone(blank);
-                    }
+                    self.grid[..self.row].fill(Arc::clone(&self.blank));
                     self.erase_line(1);
                 }
                 2 => self.grid.fill(Arc::clone(&self.blank)),
@@ -349,17 +349,9 @@ impl Vt {
             },
             'X' => {
                 let col = self.col;
-                let cells = &mut self.line().cells;
-                let end = col.saturating_add(n).min(cells.len());
-                if col > 0 && cells.get(col) == Some(&Cell::Spacer) {
-                    cells[col - 1] = BLANK;
-                }
-                if cells.get(end) == Some(&Cell::Spacer) {
-                    cells[end] = BLANK;
-                }
-                for cell in cells.iter_mut().take(end).skip(col) {
-                    *cell = BLANK;
-                }
+                self.line()
+                    .overwrite(col, col.saturating_add(n))
+                    .fill(BLANK);
             }
             _ => {}
         }
@@ -372,23 +364,18 @@ impl Vt {
         match mode {
             0 => {
                 let row = self.line();
-                row.truncate(col);
+                row.blank_left_half(col);
+                row.cells.truncate(col);
                 row.wrapped = false;
             }
-            1 => {
-                let row = self.line();
-                let end = (col + 1).min(row.cells.len());
-                if row.cells.get(end) == Some(&Cell::Spacer) {
-                    row.cells[end] = BLANK;
-                }
-                row.cells[..end].fill(BLANK);
-            }
+            1 => self.line().overwrite(0, col + 1).fill(BLANK),
             2 => self.grid[self.row] = Arc::clone(&self.blank),
             _ => {}
         }
     }
 
     fn line_feed(&mut self) {
+        self.pending_wrap = false;
         if self.row + 1 >= self.height {
             let top = self.grid.remove(0);
             self.scrollback.push(top);
@@ -444,33 +431,30 @@ impl Vt {
         } else {
             self.col.checked_sub(1)
         };
-        let Some(at) = previous else {
+        let Some(mut at) = previous else {
             return;
         };
         let cells = &mut self.line().cells;
-        let at = match cells.get(at) {
-            Some(Cell::Spacer) if at > 0 => at - 1,
-            Some(Cell::Char(_) | Cell::Cluster(_)) => at,
-            Some(Cell::Spacer) | None => return,
+        if at > 0 && cells.get(at) == Some(&Cell::Spacer) {
+            at -= 1;
+        }
+        let Some(cell) = cells.get_mut(at) else {
+            return;
         };
-        let joined = match &cells[at] {
+        let joined = match cell {
             Cell::Char(c) => format!("{c}{glyph}"),
             Cell::Cluster(s) => format!("{s}{glyph}"),
             Cell::Spacer => return,
         };
-        cells[at] = Cell::Cluster(joined.into_boxed_str());
+        *cell = Cell::Cluster(joined.into_boxed_str());
     }
 
     /// Write one glyph `width` cells wide at the cursor.
     fn put(&mut self, cell: Cell, width: usize) {
         let width = width.min(self.width);
-        if self.pending_wrap {
-            self.pending_wrap = false;
-            self.line().wrapped = true;
-            self.line_feed();
-            self.col = 0;
-        }
-        if self.col + width > self.width {
+        // Changing autowrap clears a pending wrap, so a pending wrap
+        // and a wide glyph crossing the margin use the same line feed.
+        if self.pending_wrap || self.col + width > self.width {
             if self.autowrap {
                 self.line().wrapped = true;
                 self.line_feed();
@@ -480,24 +464,16 @@ impl Vt {
             }
         }
         let col = self.col;
-        let cells = &mut self.line().cells;
-        if cells.len() < col + width {
-            cells.resize(col + width, BLANK);
+        let end = col + width;
+        let row = self.line();
+        if row.cells.len() < end {
+            row.cells.resize(end, BLANK);
         }
-        if col > 0 && cells[col] == Cell::Spacer {
-            cells[col - 1] = BLANK;
-        }
-        if cells.get(col + width) == Some(&Cell::Spacer) {
-            cells[col + width] = BLANK;
-        }
-        cells[col] = cell;
-        cells[col + 1..col + width].fill(Cell::Spacer);
-        if col + width < self.width {
-            self.col = col + width;
-        } else {
-            self.col = self.width - 1;
-            self.pending_wrap = self.autowrap;
-        }
+        let written = row.overwrite(col, end);
+        written[0] = cell;
+        written[1..].fill(Cell::Spacer);
+        self.col = end.min(self.width - 1);
+        self.pending_wrap = end == self.width && self.autowrap;
     }
 
     /// Resize to `width` x `height`; see [`Vt::resize_marked`].
