@@ -59,72 +59,22 @@ pub struct HttpCause {
     pub message: Option<String>,
 }
 
-const fn kind_tag(kind: StreamFailureKind) -> u32 {
-    match kind {
-        StreamFailureKind::Refusal => 0,
-        StreamFailureKind::Safety => 1,
-        StreamFailureKind::PaymentRequired => 2,
-        StreamFailureKind::Overloaded => 3,
-        StreamFailureKind::RateLimit => 4,
-        StreamFailureKind::ServerError => 5,
-        StreamFailureKind::Auth => 6,
-        StreamFailureKind::Permission => 7,
-        StreamFailureKind::InvalidRequest => 8,
-        StreamFailureKind::MalformedResponse => 9,
-        StreamFailureKind::StreamDrop => 10,
-        StreamFailureKind::StreamStalled => 11,
-        StreamFailureKind::StreamRepeating => 12,
-        StreamFailureKind::Unknown => 13,
-    }
+/// Both Bend entries use the declaration order of `StreamFailureKind`.
+pub(super) const fn kind_tag(kind: StreamFailureKind) -> u32 {
+    kind as u32
 }
-
-const KINDS: [StreamFailureKind; 14] = [
-    StreamFailureKind::Refusal,
-    StreamFailureKind::Safety,
-    StreamFailureKind::PaymentRequired,
-    StreamFailureKind::Overloaded,
-    StreamFailureKind::RateLimit,
-    StreamFailureKind::ServerError,
-    StreamFailureKind::Auth,
-    StreamFailureKind::Permission,
-    StreamFailureKind::InvalidRequest,
-    StreamFailureKind::MalformedResponse,
-    StreamFailureKind::StreamDrop,
-    StreamFailureKind::StreamStalled,
-    StreamFailureKind::StreamRepeating,
-    StreamFailureKind::Unknown,
-];
 
 fn read_kind(reader: &mut Reader<'_>) -> Result<StreamFailureKind, WireError> {
     let tag = reader.tag_of(14, "a stream failure kind")?;
-    Ok(
-        KINDS[usize::try_from(tag).map_err(|_| WireError::Malformed {
-            at: 0,
-            expected: "a stream failure kind",
-        })?],
-    )
+    Ok(StreamFailureKind::ALL[tag as usize])
 }
 
 fn put_text(writer: &mut Writer, text: Option<&str>) {
-    match text {
-        Some(text) => {
-            writer.some().str(wire_text(text));
-        }
-        None => {
-            writer.none();
-        }
-    }
+    writer.optional(text.map(wire_text), Writer::str);
 }
 
-fn put_status(writer: &mut Writer, status: Option<u16>) {
-    match status {
-        Some(status) => {
-            writer.some().nat(u64::from(status));
-        }
-        None => {
-            writer.none();
-        }
-    }
+pub(super) fn put_status(writer: &mut Writer, status: Option<u16>) {
+    writer.optional(status.map(u64::from), Writer::nat);
 }
 
 /// The cause of a failure of the provider error type (when there is none,
@@ -282,7 +232,7 @@ mod tests {
     }
 
     /// The text a user reads for each cause (`laws/stream_failure.bend`
-    /// `sp_text`): the Rust tag tables must name the cause the core names.
+    /// `sp_text`): the Rust tag must name the cause the core names.
     const fn cause_text(kind: StreamFailureKind) -> &'static str {
         match kind {
             StreamFailureKind::Refusal => "Model refused to respond",
@@ -303,30 +253,21 @@ mod tests {
     }
 
     /// Every cause and block reaches the core under its own tag, and every
-    /// tag the core answers reads back as the cause it was sent for: a
-    /// swapped row of `kind_tag`, `KINDS` or `dropped`'s table fails here.
+    /// tag reads back as the cause it was sent for.
     #[test]
     fn the_tag_tables_name_what_the_core_names() {
-        let sent: Vec<(StreamFailureKind, String)> = KINDS
-            .iter()
-            .map(|&kind| {
-                (
-                    KINDS[kind_tag(kind) as usize],
-                    message(&Qualified {
-                        kind,
-                        provider_error_type: None,
-                        status: None,
-                        detail: None,
-                        request_id: None,
-                    }),
-                )
-            })
-            .collect();
-        let expected: Vec<(StreamFailureKind, String)> = KINDS
-            .iter()
-            .map(|&kind| (kind, cause_text(kind).to_owned()))
-            .collect();
-        assert_eq!(sent, expected);
+        for &kind in StreamFailureKind::ALL {
+            let wire = Writer::new().tag(kind_tag(kind)).finish().unwrap();
+            assert_eq!(read_kind(&mut Reader::new(&wire)), Ok(kind));
+            let text = message(&Qualified {
+                kind,
+                provider_error_type: None,
+                status: None,
+                detail: None,
+                request_id: None,
+            });
+            assert_eq!(text, cause_text(kind));
+        }
         let drop = |detail: &str| {
             format!("Provider dropped the response stream (stream_drop): the stream ended {detail}")
         };

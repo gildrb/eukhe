@@ -14,44 +14,7 @@ use crate::{expect_core, Entry, Error, Stepper};
 
 /// The kind a stream failure recorded, in the order of `Cause` in
 /// `bend/retry.bend` (its wire tag).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cause {
-    Refusal,
-    Safety,
-    PaymentRequired,
-    Overloaded,
-    RateLimit,
-    ServerError,
-    Auth,
-    Permission,
-    InvalidRequest,
-    MalformedResponse,
-    StreamDrop,
-    StreamStalled,
-    StreamRepeating,
-    Unknown,
-}
-
-impl Cause {
-    const fn tag(self) -> u64 {
-        match self {
-            Cause::Refusal => 0,
-            Cause::Safety => 1,
-            Cause::PaymentRequired => 2,
-            Cause::Overloaded => 3,
-            Cause::RateLimit => 4,
-            Cause::ServerError => 5,
-            Cause::Auth => 6,
-            Cause::Permission => 7,
-            Cause::InvalidRequest => 8,
-            Cause::MalformedResponse => 9,
-            Cause::StreamDrop => 10,
-            Cause::StreamStalled => 11,
-            Cause::StreamRepeating => 12,
-            Cause::Unknown => 13,
-        }
-    }
-}
+pub use eukhe_types::pi_ai::StreamFailureKind as Cause;
 
 /// What the classifier reads of a failed request (`R.Facts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,8 +34,8 @@ pub struct Facts {
 pub fn retryable(facts: Facts) -> Result<bool, Error> {
     let mut request = Writer::new();
     request.tag(0).bool(facts.parked).bool(facts.limit);
-    request.optional(facts.status.map(u64::from), Writer::nat);
-    request.optional(facts.kind.map(Cause::tag), Writer::nat);
+    super::stream_failure::put_status(&mut request, facts.status);
+    request.optional(facts.kind.map(super::stream_failure::kind_tag), Writer::tag);
     request.bool(facts.transient_text);
     Entry::Retry.query(&mut request, crate::wire::read_bool)
 }

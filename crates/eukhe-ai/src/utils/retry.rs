@@ -11,7 +11,7 @@
 //! makes the same decisions; `laws/retry.bend` states their laws.
 
 use eukhe_bend::rules::err_text::{self, Rule};
-use eukhe_bend::rules::retry::{self as rules, Cause, Facts, Wait, WaitInput};
+use eukhe_bend::rules::retry::{self as rules, Facts, Wait, WaitInput};
 use eukhe_bend::wire::NAT_MAX;
 use eukhe_bend::{expect_core, Entry};
 use eukhe_types::pi_ai::{AssistantMessage, DiagnosticKind, StopReason, StreamFailureKind};
@@ -200,26 +200,6 @@ pub fn is_stream_cut(message: &AssistantMessage) -> bool {
     cut_kind && (drop || facts.transient_text)
 }
 
-/// A recorded failure kind as the compiled core reads it.
-const fn cause(kind: StreamFailureKind) -> Cause {
-    match kind {
-        StreamFailureKind::Refusal => Cause::Refusal,
-        StreamFailureKind::Safety => Cause::Safety,
-        StreamFailureKind::PaymentRequired => Cause::PaymentRequired,
-        StreamFailureKind::Overloaded => Cause::Overloaded,
-        StreamFailureKind::RateLimit => Cause::RateLimit,
-        StreamFailureKind::ServerError => Cause::ServerError,
-        StreamFailureKind::Auth => Cause::Auth,
-        StreamFailureKind::Permission => Cause::Permission,
-        StreamFailureKind::InvalidRequest => Cause::InvalidRequest,
-        StreamFailureKind::MalformedResponse => Cause::MalformedResponse,
-        StreamFailureKind::StreamDrop => Cause::StreamDrop,
-        StreamFailureKind::StreamStalled => Cause::StreamStalled,
-        StreamFailureKind::StreamRepeating => Cause::StreamRepeating,
-        StreamFailureKind::Unknown => Cause::Unknown,
-    }
-}
-
 /// What the classifier reads of a failed message.
 // Independent facts the classifier reads one by one, not a state machine.
 #[allow(clippy::struct_excessive_bools)]
@@ -291,7 +271,7 @@ impl FailureFacts {
             parked: self.parked,
             limit: self.limit,
             status: self.status,
-            kind: self.kind.map(cause),
+            kind: self.kind,
             transient_text: self.transient_text,
         };
         expect_core(Entry::Retry, rules::retryable(facts))
