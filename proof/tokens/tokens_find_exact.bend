@@ -6,620 +6,627 @@ import Base
 import ../../bend/tokens.bend as Tk
 import ../../laws/tokens.bend as Tokens
 
-def tfe.eq(k: Tk.Tone, t: Tk.Tone) -> {Tk.Tone.eq(k, t) == Nat.is_eq(Tokens.idx_spec(k), Tokens.idx_spec(t)) : Bool}:
+def tfe.equalities(k: Tk.Tone, t: Tk.Tone) -> {Tk.Tone.eq(k, t) == Nat.is_eq(Tokens.idx_spec(k), Tokens.idx_spec(t)) : Bool} & {Tk.Tone.eq(k, t) == Tokens.tone_same(k, t) : Bool}:
   match k:
     case Tk.Bg{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Sidebar{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Raised{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Surface{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Hover{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Primary{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Secondary{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Tertiary{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Hairline{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Scrim{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Danger{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Selection{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.Scrollbar{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.ShadowNear{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.ShadowFar{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.ShadowDrawer{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
     case Tk.ShadowLatest{}:
       match t:
         case Tk.Bg{}:
-          {==}
+          ({==}, {==})
         case Tk.Sidebar{}:
-          {==}
+          ({==}, {==})
         case Tk.Raised{}:
-          {==}
+          ({==}, {==})
         case Tk.Surface{}:
-          {==}
+          ({==}, {==})
         case Tk.Hover{}:
-          {==}
+          ({==}, {==})
         case Tk.Primary{}:
-          {==}
+          ({==}, {==})
         case Tk.Secondary{}:
-          {==}
+          ({==}, {==})
         case Tk.Tertiary{}:
-          {==}
+          ({==}, {==})
         case Tk.Hairline{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrim{}:
-          {==}
+          ({==}, {==})
         case Tk.Danger{}:
-          {==}
+          ({==}, {==})
         case Tk.Selection{}:
-          {==}
+          ({==}, {==})
         case Tk.Scrollbar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowNear{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowFar{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowDrawer{}:
-          {==}
+          ({==}, {==})
         case Tk.ShadowLatest{}:
-          {==}
+          ({==}, {==})
+
+def tfe.fst(-A: Type, -B: Type, p: (A & B)) -> A:
+  (a, b) = p
+  a
+
+def tfe.eq(k: Tk.Tone, t: Tk.Tone) -> {Tk.Tone.eq(k, t) == Nat.is_eq(Tokens.idx_spec(k), Tokens.idx_spec(t)) : Bool}:
+  tfe.fst({Tk.Tone.eq(k, t) == Nat.is_eq(Tokens.idx_spec(k), Tokens.idx_spec(t)) : Bool}, {Tk.Tone.eq(k, t) == Tokens.tone_same(k, t) : Bool}, tfe.equalities(k, t))
 
 def tfe.at(b: Bool, -c: Tk.Col, -later: Maybe<&2, Tk.Col>) -> {Maybe.or(&2, Tk.Col, Tk.hit(b, c), later) == Tokens.find_spec.at(b, c, later) : Maybe<&2, Tk.Col>}:
   match b:
