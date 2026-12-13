@@ -35,18 +35,7 @@ fn scopes(data: &Value) -> anyhow::Result<Vec<Vec<String>>> {
         .map(|agent| {
             agent
                 .get("scope")
-                .and_then(Value::as_array)
-                .filter(|paths| !paths.is_empty())
-                .and_then(|paths| {
-                    paths
-                        .iter()
-                        .map(|path| {
-                            path.as_str()
-                                .filter(|path| !path.trim().is_empty())
-                                .map(str::to_owned)
-                        })
-                        .collect::<Option<Vec<_>>>()
-                })
+                .and_then(|scope| tree::scope(scope, |path| path))
                 .ok_or_else(|| anyhow::anyhow!(NEEDS_FILES))
         })
         .collect()

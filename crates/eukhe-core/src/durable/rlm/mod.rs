@@ -28,6 +28,7 @@ pub mod state_restore_notice;
 mod tool;
 mod wait;
 
+pub(super) use host::optional;
 pub(crate) use kernels::session_env;
 pub(crate) use tool::{aborted, call_aborted, with_diagnostics};
 
@@ -104,14 +105,30 @@ impl CustomNotice {
     }
 
     pub(crate) fn draft(&self) -> Result<EntryDraft, JsonError> {
+        self.clone().into_draft()
+    }
+
+    fn into_draft(self) -> Result<EntryDraft, JsonError> {
         custom_entry_draft(
-            self.custom_type.clone(),
-            UserContent::Text(self.text.clone()),
+            self.custom_type,
+            UserContent::Text(self.text),
             self.display,
-            self.details.clone(),
+            self.details,
             self.timestamp,
         )
     }
+}
+
+/// A boot or refinement publishes all its rows in order in the caller's commit.
+async fn append_drafts(
+    tx: eukhe_durable::session::Tx,
+    conversation_id: ConversationId,
+    drafts: Vec<EntryDraft>,
+) -> eukhe_durable::session::SessionResult<()> {
+    for draft in drafts {
+        tx.append_entry(conversation_id, draft).await?;
+    }
+    Ok(())
 }
 
 #[expect(
@@ -137,6 +154,19 @@ pub(crate) struct RlmRuntime {
 }
 
 impl RlmRuntime {
+    async fn conversation(
+        &self,
+        id: ConversationId,
+        cx: &Context,
+    ) -> anyhow::Result<eukhe_durable::harness::Conversation> {
+        self.deps
+            .harness
+            .require()?
+            .conversation(id, cx)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("conversation {id} does not exist"))
+    }
+
     /// The conversation a host request targets (the requesting cell's
     /// call, else the root) and its resolved agent.
     pub(crate) async fn target(

@@ -10,7 +10,7 @@ use super::batch::{crown, place, plan, wave, Batch, BatchRefusal, LeafPlace, Out
 use super::batch_doc::Batches;
 use super::globals::{
     admit, agent_options, resume_key, spawn_kwargs, start_group, Access, Admission, AgentOptions,
-    GroupSite, GroupStart, Resumed, Spawn, WorkflowOptionError, Writing,
+    GroupSite, GroupStart, Spawn, WorkflowOptionError, Writing,
 };
 use super::meta::WorkflowMeta;
 use super::run_doc::{AgentRow, RunRecord};
@@ -56,20 +56,20 @@ fn row(ordinal: u32, prompt: &str) -> AgentRow {
 fn the_budget_refuses_the_agent_past_max_agents() {
     let mut record = run(2, None);
     assert_eq!(
-        admit(&mut record, Resumed::Fresh, 1, row(1, "a")),
+        admit(&mut record, None, row(1, "a")),
         Admission::Run(row(1, "a"))
     );
     assert_eq!(
-        admit(&mut record, Resumed::Fresh, 2, row(2, "b")),
+        admit(&mut record, None, row(2, "b")),
         Admission::Run(row(2, "b"))
     );
     assert_eq!(
-        admit(&mut record, Resumed::Fresh, 3, row(3, "c")),
+        admit(&mut record, None, row(3, "c")),
         Admission::Exhausted(2)
     );
     // A rerun of an admitted call reattaches to its row.
     assert_eq!(
-        admit(&mut record, Resumed::Fresh, 2, row(2, "b")),
+        admit(&mut record, None, row(2, "b")),
         Admission::Run(row(2, "b"))
     );
 }
@@ -94,11 +94,11 @@ fn a_resume_takes_finished_agents_from_the_earlier_run_without_counting_them() {
         ..row(1, "a")
     };
     assert_eq!(
-        admit(&mut record, Resumed::From(&earlier), 1, row(1, "a")),
+        admit(&mut record, Some(&earlier), row(1, "a")),
         Admission::Cached(cached)
     );
     assert_eq!(
-        admit(&mut record, Resumed::From(&earlier), 2, row(2, "b")),
+        admit(&mut record, Some(&earlier), row(2, "b")),
         Admission::Run(row(2, "b"))
     );
     assert_eq!(record.spawned(), 1);
@@ -446,7 +446,7 @@ fn group(ordinals: std::ops::RangeInclusive<u32>) -> Vec<(AgentRow, Vec<String>)
 fn site<'a>(key: u32, facts: &'a Facts, batches: &'a Batches) -> GroupSite<'a> {
     GroupSite {
         key,
-        cache: Resumed::Fresh,
+        cache: None,
         facts,
         batches,
         writing: Writing::Running,
@@ -601,7 +601,7 @@ fn a_resumed_group_reuses_the_writers_that_finished() {
     let none = Batches::default();
     let facts = root_facts(14);
     let resumed = GroupSite {
-        cache: Resumed::From(&earlier),
+        cache: Some(&earlier),
         ..site(1, &facts, &none)
     };
     let (record, start) = start_group(&run(10, Some("0")), &resumed, group(1..=4));

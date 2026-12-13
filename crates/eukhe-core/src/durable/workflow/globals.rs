@@ -26,10 +26,13 @@ use sha2::{Digest, Sha256};
 
 use super::batch::{crown as batch_crown, place, Batch, BatchRefusal, Outcome, Wave, NEEDS_FILES};
 use super::batch_doc::{tx_batches, tx_end, tx_put_batch, tx_remove_batch, Batches};
-use super::run_doc::{tx_put_run, tx_run, tx_runs, AgentRow, RunRecord};
+use super::run_doc::{
+    answer_text, no_record, required_run, tx_put_run, tx_run, tx_runs, AgentRow, RunRecord,
+};
 use super::schema::{extract_json, validate, SchemaMismatch};
 use super::tree::{self, Facts, Written};
 use crate::durable::deps::{HostCall, HostRequestRegistry};
+use crate::durable::rlm::{aborted, optional};
 
 /// What the globals need from the session.
 pub(super) struct WorkflowServices {
@@ -78,65 +81,43 @@ pub(super) fn globals(services: &Arc<WorkflowServices>) -> Vec<CodemodeGlobal> {
                 async move { agent(&services, args, api, cx).await }.boxed()
             }),
         },
-        CodemodeGlobal {
-            name: "wf.phase".to_owned(),
-            spread: false,
-            execute: Arc::new(|args, api, cx| {
-                async move {
-                    let title = string_field(args.as_ref(), "title")?;
-                    update_run(&api, &cx, move |run| {
-                        run.push_log(format!("phase: {title}"));
-                        run.active_phase = Some(title);
-                    })
-                    .await?;
-                    Ok(None)
-                }
-                .boxed()
-            }),
-        },
-        CodemodeGlobal {
-            name: "wf.log".to_owned(),
-            spread: false,
-            execute: Arc::new(|args, api, cx| {
-                async move {
-                    let message = string_field(args.as_ref(), "message")?;
-                    update_run(&api, &cx, move |run| run.push_log(message)).await?;
-                    Ok(None)
-                }
-                .boxed()
-            }),
-        },
-        CodemodeGlobal {
-            name: "wf.problem".to_owned(),
-            spread: false,
-            execute: Arc::new(|args, api, cx| {
-                async move {
-                    let message = string_field(args.as_ref(), "message")?;
-                    update_run(&api, &cx, move |run| run.push_problem(message)).await?;
-                    Ok(None)
-                }
-                .boxed()
-            }),
-        },
+        record_global("wf.phase", "title", |run, title| {
+            run.push_log(format!("phase: {title}"));
+            run.active_phase = Some(title);
+        }),
+        record_global("wf.log", "message", RunRecord::push_log),
+        record_global("wf.problem", "message", RunRecord::push_problem),
     ]
 }
 
-fn to_serde(value: Option<&JsonValue>) -> SessionResult<Value> {
-    match value {
-        None => Ok(Value::Null),
-        Some(value) => {
-            serde_json::to_value(value).map_err(|error| SessionError::error(error.to_string()))
-        }
+fn record_global(
+    name: &str,
+    field: &'static str,
+    change: fn(&mut RunRecord, String),
+) -> CodemodeGlobal {
+    CodemodeGlobal {
+        name: name.to_owned(),
+        spread: false,
+        execute: Arc::new(move |args, api, cx| {
+            async move {
+                let text = string_field(&to_serde(args.as_ref())?, "wf", field)?;
+                update_run(&api, &cx, move |run| change(run, text)).await?;
+                Ok(None)
+            }
+            .boxed()
+        }),
     }
 }
 
-fn string_field(args: Option<&JsonValue>, key: &str) -> SessionResult<String> {
-    match to_serde(args)?.get(key) {
-        Some(Value::String(text)) => Ok(text.clone()),
-        Some(_) | None => Err(SessionError::type_error(format!(
-            "wf: {key} must be a string"
-        ))),
-    }
+fn to_serde(value: Option<&JsonValue>) -> SessionResult<Value> {
+    serde_json::to_value(value).map_err(|error| SessionError::error(error.to_string()))
+}
+
+fn string_field(args: &Value, global: &str, key: &str) -> SessionResult<String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| SessionError::type_error(format!("{global}: {key} must be a string")))
 }
 
 /// Change the run record of the calling `workflow` call.
@@ -149,11 +130,7 @@ async fn update_run(
     let conversation_id = api.conversation_id();
     api.commit(
         move |tx| async move {
-            let mut run = tx_run(&tx, conversation_id, &run_id)
-                .await?
-                .ok_or_else(|| {
-                    SessionError::error(format!("workflow run {run_id} has no record"))
-                })?;
+            let mut run = required_run(&tx, conversation_id, &run_id).await?;
             change(&mut run);
             tx_put_run(&tx, conversation_id, &run_id, &mut run).await
         },
@@ -213,29 +190,22 @@ pub(super) fn agent_options(options: &Value) -> Result<AgentOptions, WorkflowOpt
     if let Some(key) = object.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(WorkflowOptionError::UnknownOption { key: key.clone() });
     }
-    let text = |key: &'static str| match object.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(text.trim().to_owned())),
-        Some(_) => Err(WorkflowOptionError::NotNonEmptyString { key }),
+    let text = |key: &'static str| {
+        optional(object.get(key), super::non_blank, || {
+            WorkflowOptionError::NotNonEmptyString { key }
+        })
     };
-    let schema = match object.get("schema") {
-        None | Some(Value::Null) => None,
-        Some(schema @ Value::Object(_)) => Some(schema.clone()),
-        Some(_) => return Err(WorkflowOptionError::SchemaNotObject),
-    };
-    let access = match object.get("scope") {
-        None | Some(Value::Null) => Access::ReadOnly,
-        Some(Value::Array(paths)) if !paths.is_empty() => Access::Writes(
-            paths
-                .iter()
-                .map(|path| match path {
-                    Value::String(path) if !path.trim().is_empty() => Ok(path.trim().to_owned()),
-                    _ => Err(WorkflowOptionError::NoScope),
-                })
-                .collect::<Result<_, _>>()?,
-        ),
-        Some(_) => return Err(WorkflowOptionError::NoScope),
-    };
+    let schema = optional(object.get("schema"), Value::as_object, || {
+        WorkflowOptionError::SchemaNotObject
+    })?
+    .cloned()
+    .map(Value::Object);
+    let access = optional(
+        object.get("scope"),
+        |scope| tree::scope(scope, str::trim),
+        || WorkflowOptionError::NoScope,
+    )?
+    .map_or(Access::ReadOnly, Access::Writes);
     Ok(AgentOptions {
         label: text("label")?,
         phase: text("phase")?,
@@ -269,15 +239,6 @@ pub(super) enum Admission {
     Cached(AgentRow),
     /// The run spawned `max_agents` agents already.
     Exhausted(u32),
-}
-
-/// The run an `agent()` call may take finished answers from.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Resumed<'a> {
-    /// The run resumes none.
-    Fresh,
-    /// The run resumes this earlier run.
-    From(&'a RunRecord),
 }
 
 /// What the admission rule decided for one `agent()` call
@@ -374,14 +335,14 @@ pub(super) fn decide(facts: &AdmitFacts) -> Decision {
 /// `wf.agent` global commits.
 pub(super) fn admit(
     run: &mut RunRecord,
-    resumed: Resumed<'_>,
-    ordinal: u32,
+    resumed: Option<&RunRecord>,
     fresh: AgentRow,
 ) -> Admission {
-    let earlier: Vec<&AgentRow> = match resumed {
-        Resumed::Fresh => Vec::new(),
-        Resumed::From(earlier) => earlier.agents.values().collect(),
-    };
+    let ordinal = fresh.ordinal;
+    let earlier: Vec<_> = resumed
+        .into_iter()
+        .flat_map(|run| run.agents.values())
+        .collect();
     let facts = {
         let mut keys: Vec<&str> = vec![fresh.key.as_str()];
         let rows = earlier
@@ -459,14 +420,7 @@ fn call_of(args: &Value, global: &str) -> SessionResult<Call> {
                 SessionError::type_error(format!("{global}: {key} must be a whole number"))
             })
     };
-    let prompt = match args.get("prompt") {
-        Some(Value::String(text)) => text.clone(),
-        Some(_) | None => {
-            return Err(SessionError::type_error(format!(
-                "{global}: prompt must be a string"
-            )))
-        }
-    };
+    let prompt = string_field(args, global, "prompt")?;
     let raw_options = args.get("options").cloned().unwrap_or_else(|| json!({}));
     // The script sees the option error as a TypeError message.
     let options =
@@ -506,10 +460,6 @@ fn exhausted(max_agents: u32) -> String {
     format!("WorkflowBudgetExhausted: this run may spawn at most {max_agents} agents")
 }
 
-fn no_record(run_id: &str) -> SessionError {
-    SessionError::error(format!("workflow run {run_id} has no record"))
-}
-
 /// What the start of a writing group decided.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum GroupStart {
@@ -541,7 +491,7 @@ pub(super) struct GroupSite<'a> {
     /// The key of the batch the group's next wave forms: the ordinal of
     /// the request's first agent.
     pub(super) key: u32,
-    pub(super) cache: Resumed<'a>,
+    pub(super) cache: Option<&'a RunRecord>,
     pub(super) facts: &'a Facts,
     pub(super) batches: &'a Batches,
     pub(super) writing: Writing,
@@ -585,7 +535,7 @@ pub(super) fn start_group(
     let mut agents = Vec::new();
     for (row, scope) in writers {
         let ordinal = row.ordinal;
-        match admit(&mut trial, site.cache, ordinal, row) {
+        match admit(&mut trial, site.cache, row) {
             Admission::Exhausted(max_agents) => return refused(exhausted(max_agents)),
             Admission::Run(_) => agents.push((ordinal, scope)),
             Admission::Cached(_) | Admission::Ended(_) => {}
@@ -643,17 +593,15 @@ async fn batch(
     cx: Context,
 ) -> SessionResult<Option<JsonValue>> {
     let args = to_serde(args.as_ref())?;
-    let calls = match args.get("agents") {
-        Some(Value::Array(agents)) if !agents.is_empty() => agents
-            .iter()
-            .map(|agent| call_of(agent, "wf.batch"))
-            .collect::<SessionResult<Vec<_>>>()?,
-        Some(_) | None => {
-            return Err(SessionError::type_error(
-                "wf.batch: agents must be a non-empty list",
-            ))
-        }
-    };
+    let agents = args
+        .get("agents")
+        .and_then(Value::as_array)
+        .filter(|agents| !agents.is_empty())
+        .ok_or_else(|| SessionError::type_error("wf.batch: agents must be a non-empty list"))?;
+    let calls = agents
+        .iter()
+        .map(|agent| call_of(agent, "wf.batch"))
+        .collect::<SessionResult<Vec<_>>>()?;
     let key = calls[0].ordinal;
     let ordinals: Vec<u32> = calls.iter().map(|call| call.ordinal).collect();
     let writing = match args.get("writing").and_then(Value::as_u64) {
@@ -668,11 +616,12 @@ async fn batch(
     let run_id = api.task_id().to_string();
     let conversation_id = api.conversation_id();
     let mut writers = Vec::with_capacity(calls.len());
-    for call in &calls {
-        match &call.options.access {
-            Access::Writes(scope) => writers.push((fresh_row(&run_id, call), scope.clone())),
-            Access::ReadOnly => return Err(SessionError::type_error(NEEDS_FILES)),
-        }
+    for call in calls {
+        let row = fresh_row(&run_id, &call);
+        let Access::Writes(scope) = call.options.access else {
+            return Err(SessionError::type_error(NEEDS_FILES));
+        };
+        writers.push((row, scope));
     }
     let facts = host_call(services, &api, "rlm.tree_facts", json!({}))
         .await
@@ -694,14 +643,10 @@ async fn batch(
                     let nodes = Some(tree::nodes(batch.leaves.len()));
                     return Ok(Ok((nodes, waiting(run, &ordinals))));
                 }
-                let cache = match run
+                let cache = run
                     .resume_from
                     .as_ref()
-                    .and_then(|from| runs.runs.get(from))
-                {
-                    Some(earlier) => Resumed::From(earlier),
-                    None => Resumed::Fresh,
-                };
+                    .and_then(|from| runs.runs.get(from));
                 let site = GroupSite {
                     key,
                     cache,
@@ -744,9 +689,7 @@ async fn batch(
             api.commit(
                 move |tx| async move {
                     tx_remove_batch(&tx, conversation_id, &lent).await?;
-                    let run = tx_run(&tx, conversation_id, &run_id)
-                        .await?
-                        .ok_or_else(|| no_record(&run_id))?;
+                    let run = required_run(&tx, conversation_id, &run_id).await?;
                     let mut run = released(&run, &ordinals);
                     run.agents.retain(|_, row| row.batch != Some(key));
                     tx_put_run(&tx, conversation_id, &run_id, &mut run).await
@@ -792,18 +735,12 @@ async fn agent(
         let run_id = run_id.clone();
         api.commit(
             move |tx| async move {
-                let mut run = tx_run(&tx, conversation_id, &run_id)
-                    .await?
-                    .ok_or_else(|| no_record(&run_id))?;
+                let mut run = required_run(&tx, conversation_id, &run_id).await?;
                 let resumed = match &run.resume_from {
                     Some(from) => tx_run(&tx, conversation_id, from).await?,
                     None => None,
                 };
-                let cache = match &resumed {
-                    Some(earlier) => Resumed::From(earlier),
-                    None => Resumed::Fresh,
-                };
-                let admission = admit(&mut run, cache, ordinal, fresh);
+                let admission = admit(&mut run, resumed.as_ref(), fresh);
                 tx_put_run(&tx, conversation_id, &run_id, &mut run).await?;
                 let key = run.agents.get(&ordinal).and_then(|row| row.batch);
                 let batch = match key {
@@ -812,8 +749,7 @@ async fn agent(
                         let batch = tx_batches(&tx, conversation_id)
                             .await?
                             .batches
-                            .get(&key)
-                            .cloned();
+                            .swap_remove(&key);
                         batch.map(|batch| (key, batch))
                     }
                     None => None,
@@ -826,17 +762,8 @@ async fn agent(
     };
     let row = match admission {
         Admission::Exhausted(max_agents) => return Err(SessionError::error(exhausted(max_agents))),
-        Admission::Cached(row) => return Ok(Some(answer_value(row.result, Source::Cached)?)),
-        Admission::Ended(row) => {
-            let source = match row.status {
-                WorkflowAgentStatus::Cached => Source::Cached,
-                WorkflowAgentStatus::Queued
-                | WorkflowAgentStatus::Running
-                | WorkflowAgentStatus::Done
-                | WorkflowAgentStatus::Failed
-                | WorkflowAgentStatus::Cancelled => Source::Ran,
-            };
-            return Ok(Some(answer_value(row.result, source)?));
+        Admission::Cached(row) | Admission::Ended(row) => {
+            return answer_value(row.result.as_ref(), row.status);
         }
         Admission::Run(row) => row,
     };
@@ -864,25 +791,17 @@ async fn agent(
         }
     };
     let result = run_agent(services, &api, &cx, &row, &call, &spawn).await?;
-    Ok(Some(answer_value(result, Source::Ran)?))
+    answer_value(result.as_ref(), row.status)
 }
 
-/// Whether an agent's answer came from an earlier run's cache.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Source {
-    /// The agent ran in this run.
-    Ran,
-    /// An earlier run's answer served the agent.
-    Cached,
-}
-
-fn answer_value(result: Option<Value>, source: Source) -> SessionResult<JsonValue> {
-    let cached = match source {
-        Source::Ran => false,
-        Source::Cached => true,
-    };
-    let value = json!({ "result": result.unwrap_or(Value::Null), "cached": cached });
-    serde_json::from_value(value).map_err(|error| SessionError::error(error.to_string()))
+fn answer_value(
+    result: Option<&Value>,
+    status: WorkflowAgentStatus,
+) -> SessionResult<Option<JsonValue>> {
+    let value = json!({ "result": result, "cached": status == WorkflowAgentStatus::Cached });
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|error| SessionError::error(error.to_string()))
 }
 
 /// The task line that tells an agent what it may change.
@@ -908,7 +827,7 @@ async fn run_agent(
     call: &Call,
     spawn: &Spawn,
 ) -> SessionResult<Option<Value>> {
-    let Some(name) = row.child_name.clone() else {
+    let Some(name) = row.child_name.as_deref() else {
         return Ok(row.result.clone());
     };
     let options = &call.options;
@@ -925,7 +844,7 @@ async fn run_agent(
     };
     let ordinal = row.ordinal;
     let host = Host { services, api, cx };
-    let (first, wrote) = answer_of(host, &name, &full_prompt, options, spawn, ordinal).await?;
+    let (first, wrote) = answer_of(host, name, &full_prompt, options, spawn, ordinal).await?;
     let (outcome, written) = match first {
         Ok(answer) => match &options.schema {
             None => (Ok(Value::String(answer)), wrote),
@@ -948,48 +867,33 @@ async fn run_agent(
         },
         Err(error) => (Err(error), wrote),
     };
-    let (status, result, note) = match outcome {
+    let mut problem = None;
+    let (status, result, note, batch_outcome) = match outcome {
         Ok(value) => {
-            let note = match &value {
-                Value::String(text) => note_of(text),
-                other => note_of(&other.to_string()),
-            };
+            let note = note_of(&answer_text(&value));
             let result = match spawn {
                 Spawn::Help => value,
                 Spawn::Leaf { .. } => json!({ "result": value, "conflicts": written.conflicts }),
             };
-            (WorkflowAgentStatus::Done, Some(result), note)
+            (
+                WorkflowAgentStatus::Done,
+                Some(result),
+                note,
+                Outcome::Finished,
+            )
         }
         // The row's note is where the failure becomes text; the run's
         // problems carry it to the report.
-        Err(error) => (
-            WorkflowAgentStatus::Failed,
-            None,
-            note_of(&error.to_string()),
-        ),
-    };
-    let problem = match status {
-        WorkflowAgentStatus::Failed => {
-            Some(format!("agent {ordinal} ({}) failed: {note}", row.label))
+        Err(error) => {
+            let note = note_of(&error.to_string());
+            problem = Some(format!("agent {ordinal} ({}) failed: {note}", row.label));
+            (WorkflowAgentStatus::Failed, None, note, Outcome::Failed)
         }
-        WorkflowAgentStatus::Queued
-        | WorkflowAgentStatus::Running
-        | WorkflowAgentStatus::Done
-        | WorkflowAgentStatus::Cancelled
-        | WorkflowAgentStatus::Cached => None,
     };
     let end = match spawn {
         Spawn::Help => None,
         Spawn::Leaf { batch, units, .. } => {
-            let outcome = match status {
-                WorkflowAgentStatus::Done => Outcome::Finished,
-                WorkflowAgentStatus::Queued
-                | WorkflowAgentStatus::Running
-                | WorkflowAgentStatus::Failed
-                | WorkflowAgentStatus::Cancelled
-                | WorkflowAgentStatus::Cached => Outcome::Failed,
-            };
-            Some((batch.clone(), outcome, written.patch_over(*units)))
+            Some((batch.clone(), batch_outcome, written.patch_over(*units)))
         }
     };
     let stored = result.clone();
@@ -998,9 +902,7 @@ async fn run_agent(
     let settled = api
         .commit(
             move |tx| async move {
-                let mut run = tx_run(&tx, conversation_id, &run_id)
-                    .await?
-                    .ok_or_else(|| no_record(&run_id))?;
+                let mut run = required_run(&tx, conversation_id, &run_id).await?;
                 if let Some(agent) = run.agents.get_mut(&ordinal) {
                     agent.status = status;
                     agent.result = stored;
@@ -1061,16 +963,14 @@ async fn answer_of(
 ) -> SessionResult<(Result<String, AgentFailure>, Written)> {
     let (interrupted, wrote) =
         match settle_child(host, name, prompt, options, spawn, ordinal).await? {
-            (ChildEnd::Answered(answer), wrote) => return Ok((Ok(answer), wrote)),
-            (ChildEnd::Failed(error), wrote) => return Ok((Err(error), wrote)),
+            (ChildEnd::Settled(answer), wrote) => return Ok((answer, wrote)),
             (ChildEnd::Interrupted(error), wrote) => (error, wrote),
         };
     let restart = format!("{name}i");
     record_child(host.api, host.cx, ordinal, restart.clone()).await?;
     let (end, again) = settle_child(host, &restart, prompt, options, spawn, ordinal).await?;
     let answer = match end {
-        ChildEnd::Answered(answer) => Ok(answer),
-        ChildEnd::Failed(error) => Err(error),
+        ChildEnd::Settled(answer) => answer,
         ChildEnd::Interrupted(again) => Err(AgentFailure::InterruptedTwice {
             first: Box::new(interrupted),
             again: Box::new(again),
@@ -1126,12 +1026,11 @@ enum AgentFailure {
 
 /// How a child ended.
 enum ChildEnd {
-    Answered(String),
+    Settled(Result<String, AgentFailure>),
     /// The child never got its task, or it stopped mid-run for a reason
     /// outside its own work (its parent's worker crashed, or its own
     /// worker died): running it again can succeed.
     Interrupted(AgentFailure),
-    Failed(AgentFailure),
 }
 
 async fn host_call(
@@ -1152,12 +1051,6 @@ async fn host_call(
     .await
 }
 
-fn aborted(cx: &Context) -> Option<SessionError> {
-    cx.abort_signal()
-        .and_then(|signal| signal.reason())
-        .map(SessionError::Aborted)
-}
-
 /// Spawn (or find, after a restart) the silent child `name` and wait for
 /// its end: how it ended and what it wrote.
 async fn settle_child(
@@ -1170,7 +1063,7 @@ async fn settle_child(
 ) -> SessionResult<(ChildEnd, Written)> {
     Ok(
         match settled_state(host, name, prompt, options, spawn, ordinal).await? {
-            Err(failure) => (ChildEnd::Failed(failure), Written::default()),
+            Err(failure) => (ChildEnd::Settled(Err(failure)), Written::default()),
             Ok(state) => (end_of(name, &state)?, tree::written(&state)),
         },
     )
@@ -1206,28 +1099,20 @@ async fn settled_state(
 ) -> SessionResult<Result<Value, AgentFailure>> {
     let Host { services, api, cx } = host;
     let answer = || host_call(services, api, "rlm.answer", json!({ "target": name }));
+    let answer_after = |request, data| async move {
+        host_call(services, api, request, data).await?;
+        answer().await
+    };
     let found = match answer().await {
-        Ok(found) => found,
-        Err(error) if !format!("{error:#}").starts_with(NO_SUCH_CHILD) => {
-            return Ok(Err(AgentFailure::Host(error)));
-        }
-        Err(_) => {
+        Err(error) if format!("{error:#}").starts_with(NO_SUCH_CHILD) => {
             let kwargs = spawn_kwargs(name, options, spawn);
-            let spawned = host_call(
-                services,
-                api,
-                "rlm.run",
-                json!({ "prompt": prompt, "kwargs": kwargs }),
-            )
-            .await;
-            if let Err(error) = spawned {
-                return Ok(Err(AgentFailure::Host(error)));
-            }
-            match answer().await {
-                Ok(found) => found,
-                Err(error) => return Ok(Err(AgentFailure::Host(error))),
-            }
+            answer_after("rlm.run", json!({ "prompt": prompt, "kwargs": kwargs })).await
         }
+        found => found,
+    };
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => return Ok(Err(AgentFailure::Host(error))),
     };
     let session_id = found
         .get("sessionId")
@@ -1251,17 +1136,12 @@ async fn settled_state(
             return Err(error);
         }
         let started = tokio::time::Instant::now();
-        if let Err(error) = host_call(
-            services,
-            api,
+        state = match answer_after(
             "rlm.collect",
             json!({ "targets": [name], "timeout_ms": COLLECT_WAIT_MS }),
         )
         .await
         {
-            return Ok(Err(AgentFailure::Host(error)));
-        }
-        state = match answer().await {
             Ok(state) => state,
             Err(error) => return Ok(Err(AgentFailure::Host(error))),
         };
@@ -1279,14 +1159,10 @@ async fn settled_state(
 /// How the child `name` of the settled `state` ended.
 fn end_of(name: &str, state: &Value) -> SessionResult<ChildEnd> {
     let Some(status) = state.get("status").and_then(Value::as_str) else {
-        return Ok(ChildEnd::Failed(AgentFailure::NoStatus {
+        return Ok(ChildEnd::Settled(Err(AgentFailure::NoStatus {
             name: name.to_owned(),
-        }));
+        })));
     };
-    let answer = state
-        .get("answer")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
     let error = |other: &str| match state.get("error").and_then(Value::as_str) {
         Some(error) => AgentFailure::Reported {
             error: error.to_owned(),
@@ -1295,33 +1171,28 @@ fn end_of(name: &str, state: &Value) -> SessionResult<ChildEnd> {
             status: other.to_owned(),
         },
     };
-    let failure = match state.get("failure") {
-        None | Some(Value::Null) => None,
-        Some(failure) => Some(
-            serde_json::from_value::<ChildFailure>(failure.clone())
-                .map_err(|error| SessionError::error(format!("rlm.answer failure: {error}")))?,
-        ),
-    };
-    Ok(match (status, answer, failure) {
-        ("done", Some(answer), _) => ChildEnd::Answered(answer),
-        ("done", None, _) => ChildEnd::Failed(AgentFailure::NoAnswer),
-        (
-            other,
-            _,
-            Some(
-                ChildFailure::Interrupted | ChildFailure::WorkerExited | ChildFailure::Undelivered,
-            ),
-        ) => ChildEnd::Interrupted(error(other)),
-        (
-            other,
-            _,
-            None
-            | Some(
-                ChildFailure::Provider { .. }
-                | ChildFailure::Aborted
-                | ChildFailure::Stalled
-                | ChildFailure::Unreachable,
-            ),
-        ) => ChildEnd::Failed(error(other)),
+    let failure = serde_json::from_value::<Option<ChildFailure>>(
+        state.get("failure").cloned().unwrap_or(Value::Null),
+    )
+    .map_err(|error| SessionError::error(format!("rlm.answer failure: {error}")))?;
+    if status == "done" {
+        let answer = state
+            .get("answer")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or(AgentFailure::NoAnswer);
+        return Ok(ChildEnd::Settled(answer));
+    }
+    Ok(match failure {
+        Some(
+            ChildFailure::Interrupted | ChildFailure::WorkerExited | ChildFailure::Undelivered,
+        ) => ChildEnd::Interrupted(error(status)),
+        None
+        | Some(
+            ChildFailure::Provider { .. }
+            | ChildFailure::Aborted
+            | ChildFailure::Stalled
+            | ChildFailure::Unreachable,
+        ) => ChildEnd::Settled(Err(error(status))),
     })
 }

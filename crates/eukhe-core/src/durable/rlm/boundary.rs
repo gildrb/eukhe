@@ -20,7 +20,7 @@ use eukhe_durable::entries::COMPACTION_ENTRY;
 use eukhe_durable::harness::agent::resolve_settings;
 use eukhe_durable::harness::compaction::{context_tokens, select_cut};
 use eukhe_durable::harness::types::{CompactionReason, ContextView, ToolExecutionApiExt};
-use eukhe_durable::harness::{Conversation, LiveState, LIVE_DOC};
+use eukhe_durable::harness::{LiveState, LIVE_DOC};
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{ConversationId, DocumentReaderExt, LatestFork};
 use eukhe_tokens::Tokenizer;
@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::super::{HostCall, HostCallHandler};
+use super::host::optional;
 use super::{background, RlmRuntime};
 
 const SESSION_ENDED: &str = "the session ended before the request could be served";
@@ -112,30 +113,15 @@ fn handler(weak: &Weak<RlmRuntime>, handle: Handle) -> HostCallHandler {
     })
 }
 
-/// An optional string field with the exact TS validation message on a
-/// non-string value; `None` for absent/null.
-fn string_field(data: &Value, key: &str, error: &'static str) -> anyhow::Result<Option<String>> {
-    match data.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => Ok(Some(value.clone())),
-        Some(_) => anyhow::bail!("{error}"),
-    }
+fn instructions(data: &Value, request: &str) -> anyhow::Result<Option<String>> {
+    optional(data.get("instructions"), Value::as_str, || {
+        anyhow::anyhow!("{request} instructions must be a string when provided")
+    })
+    .map(|text| text.map(str::to_owned))
 }
 
 fn no_active_turn(reason: &'static str) -> Value {
     json!({ "scheduled": false, "reason": reason })
-}
-
-async fn conversation(
-    runtime: &RlmRuntime,
-    id: ConversationId,
-    cx: &Context,
-) -> anyhow::Result<Conversation> {
-    let harness = runtime.deps.harness.require()?;
-    harness
-        .conversation(id, cx)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("conversation {id} does not exist"))
 }
 
 async fn live(runtime: &RlmRuntime, id: ConversationId, cx: &Context) -> anyhow::Result<LiveState> {
@@ -187,7 +173,8 @@ fn compact_status(
         let (tokens, window_value, percent) = match &model {
             Some(model) => {
                 let window = model.context_window;
-                let view = conversation(&runtime, id, &cx)
+                let view = runtime
+                    .conversation(id, &cx)
                     .await?
                     .context(
                         &cx,
@@ -231,17 +218,13 @@ fn compact_run(
     call: HostCall,
 ) -> BoxFuture<'static, anyhow::Result<Value>> {
     async move {
-        let instructions = string_field(
-            &call.data,
-            "instructions",
-            "compact.run instructions must be a string when provided",
-        )?;
+        let instructions = instructions(&call.data, "compact.run")?;
         let cx = background();
         let (id, agent) = runtime.target(call.call.as_ref(), &cx).await?;
         if live(&runtime, id, &cx).await?.run.is_none() {
             return Ok(no_active_turn(NO_TURN_COMPACT));
         }
-        let conversation = conversation(&runtime, id, &cx).await?;
+        let conversation = runtime.conversation(id, &cx).await?;
         let view = conversation.context(&cx, eukhe_durable::harness::types::ContextOptions::default()).await?;
         // TS `prepareCompaction`: only schedule a compaction that has
         // history to summarize.
@@ -307,16 +290,10 @@ fn refine_run(
     call: HostCall,
 ) -> BoxFuture<'static, anyhow::Result<Value>> {
     async move {
-        let instructions = string_field(
-            &call.data,
-            "instructions",
-            "refine.run instructions must be a string when provided",
-        )?;
-        let global = match call.data.get("global") {
-            None | Some(Value::Null) => None,
-            Some(Value::Bool(value)) => Some(*value),
-            Some(_) => anyhow::bail!("refine.run global must be a boolean when provided"),
-        };
+        let instructions = instructions(&call.data, "refine.run")?;
+        let global = optional(call.data.get("global"), Value::as_bool, || {
+            anyhow::anyhow!("refine.run global must be a boolean when provided")
+        })?;
         let cx = background();
         let (id, _) = runtime.target(call.call.as_ref(), &cx).await?;
         if live(&runtime, id, &cx).await?.run.is_none() {
@@ -324,27 +301,21 @@ fn refine_run(
         }
         let schedule = move |tx: eukhe_durable::session::Tx| async move {
             let draft = tx.doc(&BOUNDARY_DOC, id).await?;
-            let current: Option<PendingRefine> = match draft.get("refine")? {
-                Some(item) => Some(from_json(&item.to_value()?)?),
-                None => None,
+            let current: PendingRefine = match draft.get("refine")? {
+                Some(item) => from_json(&item.to_value()?)?,
+                None => PendingRefine { instructions: None, global: false },
             };
             // An absent field keeps the pending request's value.
-            let merged = match current {
-                Some(current) => PendingRefine {
-                    instructions: instructions.or(current.instructions),
-                    global: global.unwrap_or(current.global),
-                },
-                None => PendingRefine {
-                    instructions,
-                    global: global.unwrap_or(false),
-                },
+            let merged = PendingRefine {
+                instructions: instructions.or(current.instructions),
+                global: global.unwrap_or(current.global),
             };
             draft.set("refine", to_json(&merged)?)?;
             Ok(())
         };
         match &call.call {
             Some(api) => api.commit(schedule, &cx).await?,
-            None => conversation(&runtime, id, &cx).await?.commit(schedule, &cx).await?,
+            None => runtime.conversation(id, &cx).await?.commit(schedule, &cx).await?,
         }
         Ok(json!({
             "scheduled": true,

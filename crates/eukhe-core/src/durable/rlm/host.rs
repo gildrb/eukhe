@@ -2,6 +2,7 @@
 //! session-internal heartbeats (`rlm_heartbeat.*`), the kernel's generic MCP
 //! bridge (`mcp.*`), and `model.info`.
 
+use std::future::Future;
 use std::sync::{Arc, Weak};
 
 use futures::FutureExt;
@@ -12,6 +13,41 @@ use super::{background, RlmRuntime};
 use crate::cron::rlm_heartbeat::{handle_rlm_heartbeat_host_request, SessionBinding};
 use crate::cron::store::AgentCronJobStore;
 use crate::kernel::shared::{HostRequestHandlers, HostRequestPayload};
+
+/// A session request keeps its owner alive only while being served. Upgrade
+/// on the first poll, not when the registry hands out the future.
+pub(super) fn serve<T, F>(
+    owner: &Arc<T>,
+    answer: impl Fn(Arc<T>, HostCall) -> F + Copy + Send + Sync + 'static,
+) -> HostCallHandler
+where
+    T: Send + Sync + 'static,
+    F: Future<Output = anyhow::Result<Value>> + Send + 'static,
+{
+    let weak = Arc::downgrade(owner);
+    Arc::new(move |call| {
+        let weak = Weak::clone(&weak);
+        async move {
+            let owner = weak.upgrade().ok_or_else(|| {
+                anyhow::anyhow!("the session ended before the request could be served")
+            })?;
+            answer(owner, call).await
+        }
+        .boxed()
+    })
+}
+
+/// Optional kernel fields treat null as omitted, but reject other malformed values.
+pub(in crate::durable) fn optional<'a, T, E>(
+    value: Option<&'a Value>,
+    parse: impl FnOnce(&'a Value) -> Option<T>,
+    error: impl FnOnce() -> E,
+) -> Result<Option<T>, E> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => parse(value).map(Some).ok_or_else(error),
+    }
+}
 
 /// The heartbeat request types.
 const RLM_HEARTBEAT_REQUESTS: [&str; 4] = [
@@ -49,52 +85,40 @@ fn register_payload_handlers(deps: &HostDeps, handlers: &HostRequestHandlers) {
 /// identity when wired (the daemon worker), else the private
 /// `<agent_dir>/cron-jobs.json` store bound to this session.
 fn register_heartbeats(deps: &HostDeps) {
-    let (store, active_session_id, binding, mutation_hook) = match &deps.cron {
-        Some(wiring) => {
-            let (active, binding) = match &wiring.binding {
-                Some(binding) => (
-                    binding.active_session_id.clone(),
-                    SessionBinding {
-                        session_id: binding.session_id.clone(),
-                        session_file: binding.session_file.clone(),
-                        cwd: binding.cwd.clone(),
-                    },
-                ),
-                None => (deps.session_id.clone(), fallback_binding(deps)),
-            };
-            (
-                Arc::clone(&wiring.store),
-                active,
-                binding,
-                wiring.mutation_hook.clone(),
-            )
-        }
+    let (store, mutation_hook) = match &deps.cron {
+        Some(wiring) => (Arc::clone(&wiring.store), wiring.mutation_hook.clone()),
         None => (
             Arc::new(AgentCronJobStore::new(
                 deps.agent_dir.join("cron-jobs.json"),
             )),
-            deps.session_id.clone(),
-            fallback_binding(deps),
             None,
         ),
     };
+    let (active_session_id, binding) = match deps
+        .cron
+        .as_ref()
+        .and_then(|wiring| wiring.binding.as_ref())
+    {
+        Some(binding) => (
+            binding.active_session_id.clone(),
+            SessionBinding {
+                session_id: binding.session_id.clone(),
+                session_file: binding.session_file.clone(),
+                cwd: binding.cwd.clone(),
+            },
+        ),
+        None => (deps.session_id.clone(), fallback_binding(deps)),
+    };
+    let binding = Arc::new(binding);
     for request_type in RLM_HEARTBEAT_REQUESTS {
         let store = Arc::clone(&store);
         let active_session_id = active_session_id.clone();
-        let binding = SessionBinding {
-            session_id: binding.session_id.clone(),
-            session_file: binding.session_file.clone(),
-            cwd: binding.cwd.clone(),
-        };
+        let binding = Arc::clone(&binding);
         let mutation_hook = mutation_hook.clone();
         let handler: HostCallHandler = Arc::new(move |call: HostCall| {
             let store = Arc::clone(&store);
             let active_session_id = active_session_id.clone();
-            let binding = SessionBinding {
-                session_id: binding.session_id.clone(),
-                session_file: binding.session_file.clone(),
-                cwd: binding.cwd.clone(),
-            };
+            let binding = Arc::clone(&binding);
             let mutation_hook = mutation_hook.clone();
             async move {
                 let outcome = handle_rlm_heartbeat_host_request(
@@ -135,18 +159,9 @@ fn fallback_binding(deps: &HostDeps) -> SessionBinding {
 /// `provider`, input modalities, and its catalog `inputLimits`, `null`
 /// when it has none); nulls and no inputs when it has none.
 fn register_model_info(runtime: &Arc<RlmRuntime>) {
-    let weak: Weak<RlmRuntime> = Arc::downgrade(runtime);
-    let handler: HostCallHandler = Arc::new(move |call: HostCall| {
-        let weak = Weak::clone(&weak);
-        async move {
-            let runtime = weak.upgrade().ok_or_else(|| {
-                anyhow::anyhow!("the session ended before the request could be served")
-            })?;
-            let cx = background();
-            let (_, agent) = runtime.target(call.call.as_ref(), &cx).await?;
-            Ok(model_info(&runtime, agent.model.as_ref()))
-        }
-        .boxed()
+    let handler = serve(runtime, |runtime, call| async move {
+        let (_, agent) = runtime.target(call.call.as_ref(), &background()).await?;
+        Ok(model_info(&runtime, agent.model.as_ref()))
     });
     runtime.deps.host_requests.register("model.info", handler);
 }
@@ -155,10 +170,7 @@ fn model_info(
     runtime: &RlmRuntime,
     model: Option<&eukhe_durable::harness::types::ModelRef>,
 ) -> Value {
-    let Some(model) = model else {
-        return json!({ "id": Value::Null, "provider": Value::Null, "input": [], "inputLimits": Value::Null });
-    };
-    let catalog = runtime.model(model);
+    let catalog = model.and_then(|model| runtime.model(model));
     let input: Vec<&'static str> = catalog.as_ref().map_or_default(|catalog| {
         catalog
             .input
@@ -167,8 +179,8 @@ fn model_info(
             .collect()
     });
     json!({
-        "id": model.model_id,
-        "provider": model.provider,
+        "id": model.map(|model| &model.model_id),
+        "provider": model.map(|model| &model.provider),
         "input": input,
         "inputLimits": catalog.and_then(|catalog| catalog.input_limits),
     })

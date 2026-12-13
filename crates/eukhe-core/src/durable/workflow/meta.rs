@@ -132,9 +132,11 @@ fn meta_of(value: &Value) -> Result<WorkflowMeta, WorkflowMetaError> {
     let Value::Object(object) = value else {
         return Err(WorkflowMetaError::NotObject);
     };
-    let text = |key: &'static str| match object.get(key) {
-        Some(Value::String(text)) if !text.trim().is_empty() => Ok(text.trim().to_owned()),
-        Some(_) | None => Err(WorkflowMetaError::NotNonEmptyString { key }),
+    let text = |key: &'static str| {
+        object
+            .get(key)
+            .and_then(super::non_blank)
+            .ok_or(WorkflowMetaError::NotNonEmptyString { key })
     };
     let name = text("name")?;
     let description = text("description")?;
@@ -145,10 +147,11 @@ fn meta_of(value: &Value) -> Result<WorkflowMeta, WorkflowMetaError> {
         .iter()
         .map(|item| match item {
             Value::String(title) => Ok(title.clone()),
-            Value::Object(phase) => match phase.get("title") {
-                Some(Value::String(title)) => Ok(title.clone()),
-                Some(_) | None => Err(WorkflowMetaError::PhaseWithoutTitle),
-            },
+            Value::Object(phase) => phase
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or(WorkflowMetaError::PhaseWithoutTitle),
             Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) => {
                 Err(WorkflowMetaError::PhaseNotTitleOrString)
             }
@@ -251,51 +254,49 @@ impl Parser<'_> {
     fn object(&mut self) -> Result<Value, WorkflowMetaError> {
         self.eat('{');
         let mut object = Map::new();
-        loop {
-            self.trivia();
-            if self.eat('}') {
-                return Ok(Value::Object(object));
-            }
-            let key = match self.peek() {
-                Some(quote @ ('"' | '\'')) => self.string(quote)?,
-                Some(c) if c.is_alphabetic() || c == '_' || c == '$' => self.word(),
-                Some(_) | None => return Err(self.error(LiteralProblem::ExpectedKey)),
+        self.sequence('}', LiteralProblem::ExpectedCommaOrBrace, |parser| {
+            let key = match parser.peek() {
+                Some(quote @ ('"' | '\'')) => parser.string(quote)?,
+                Some(c) if c.is_alphabetic() || c == '_' || c == '$' => parser.word(),
+                Some(_) | None => return Err(parser.error(LiteralProblem::ExpectedKey)),
             };
-            self.trivia();
-            if !self.eat(':') {
-                return Err(self.error(LiteralProblem::ExpectedColon));
+            parser.trivia();
+            if !parser.eat(':') {
+                return Err(parser.error(LiteralProblem::ExpectedColon));
             }
-            let value = self.value()?;
-            object.insert(key, value);
-            self.trivia();
-            if self.eat(',') {
-                continue;
-            }
-            if self.eat('}') {
-                return Ok(Value::Object(object));
-            }
-            return Err(self.error(LiteralProblem::ExpectedCommaOrBrace));
-        }
+            object.insert(key, parser.value()?);
+            Ok(())
+        })?;
+        Ok(Value::Object(object))
     }
 
     fn array(&mut self) -> Result<Value, WorkflowMetaError> {
         self.eat('[');
         let mut items = Vec::new();
-        loop {
+        self.sequence(']', LiteralProblem::ExpectedCommaOrBracket, |parser| {
+            items.push(parser.value()?);
+            Ok(())
+        })?;
+        Ok(Value::Array(items))
+    }
+
+    /// Comma-separated members with an optional trailing comma.
+    fn sequence(
+        &mut self,
+        close: char,
+        missing_separator: LiteralProblem,
+        mut member: impl FnMut(&mut Self) -> Result<(), WorkflowMetaError>,
+    ) -> Result<(), WorkflowMetaError> {
+        self.trivia();
+        while !self.eat(close) {
+            member(self)?;
             self.trivia();
-            if self.eat(']') {
-                return Ok(Value::Array(items));
+            if !self.eat(',') && self.peek() != Some(close) {
+                return Err(self.error(missing_separator));
             }
-            items.push(self.value()?);
             self.trivia();
-            if self.eat(',') {
-                continue;
-            }
-            if self.eat(']') {
-                return Ok(Value::Array(items));
-            }
-            return Err(self.error(LiteralProblem::ExpectedCommaOrBracket));
         }
+        Ok(())
     }
 
     fn string(&mut self, quote: char) -> Result<String, WorkflowMetaError> {

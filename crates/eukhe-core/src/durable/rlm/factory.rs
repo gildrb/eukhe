@@ -312,7 +312,7 @@ impl FactoryHost {
 /// modalities, thinking-level map, featured flag, request headers, or compat
 /// overrides), so full resolution stays with the catalog and the spawn path
 /// (the #3184 `provider_adapter::agent_model_to_ai_model` field mapping).
-fn session_model_to_ai_model(model: &eukhe_types::pi_ai::Model) -> AiModel {
+pub(super) fn session_model_to_ai_model(model: &eukhe_types::pi_ai::Model) -> AiModel {
     AiModel {
         id: model.id.clone(),
         name: model.name.clone(),
@@ -427,15 +427,16 @@ impl FactoryActivityAction {
     }
 
     fn parse(action: &str) -> Option<Self> {
-        match action {
-            "graph" => Some(Self::Graph),
-            "status" => Some(Self::Status),
-            "watch" => Some(Self::Watch),
-            "run" => Some(Self::Run),
-            "stop" => Some(Self::Stop),
-            "resume" => Some(Self::Resume),
-            _ => None,
-        }
+        [
+            Self::Graph,
+            Self::Status,
+            Self::Watch,
+            Self::Run,
+            Self::Stop,
+            Self::Resume,
+        ]
+        .into_iter()
+        .find(|candidate| candidate.as_str() == action)
     }
 }
 
@@ -487,12 +488,10 @@ impl FactoryActivityRequest {
                 }
             }
         }
-        if let Some(timeout_ms) = timeout_ms {
-            if timeout_ms > FACTIVITY_WATCH_TIMEOUT_MS_CAP {
-                return Err(anyhow!(
-                    "factory activity timeoutMs must be at most {FACTIVITY_WATCH_TIMEOUT_MS_CAP}"
-                ));
-            }
+        if timeout_ms.is_some_and(|timeout| timeout > FACTIVITY_WATCH_TIMEOUT_MS_CAP) {
+            return Err(anyhow!(
+                "factory activity timeoutMs must be at most {FACTIVITY_WATCH_TIMEOUT_MS_CAP}"
+            ));
         }
         Ok(Self {
             action,

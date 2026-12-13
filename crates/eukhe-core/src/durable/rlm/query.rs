@@ -35,10 +35,9 @@ use eukhe_types::pi_ai::{
     UserContentBlock, UserMessage,
 };
 use futures::future::join_all;
-use futures::FutureExt;
 use serde_json::{json, Value};
 
-use super::history::serve;
+use super::host::{optional, serve};
 use super::{background, now_millis, RlmRuntime};
 use crate::kernel::rlm_runtime::normalize_requested_rlm_subagent_thinking_level;
 use crate::models::roles::role_model;
@@ -112,62 +111,45 @@ impl QueryCall {
 
 pub(super) fn register(runtime: &Arc<RlmRuntime>) {
     runtime.deps.host_requests.register(
-        "rlm.query_batch",
-        serve(runtime, |runtime, call| {
-            async move {
-                let api = call.call.clone().ok_or_else(|| {
-                    anyhow!("rlm.query runs inside an python cell: this request has no running cell to count its usage on")
-                })?;
-                query_batch(runtime, api, &call.data).await
-            }
-            .boxed()
+        REQUEST,
+        serve(runtime, |runtime, call| async move {
+            let api = call.call.ok_or_else(|| {
+                anyhow!("rlm.query runs inside an python cell: this request has no running cell to count its usage on")
+            })?;
+            query_batch(runtime, api, &call.data).await
         }),
     );
 }
 
-fn optional_text(
-    call: &serde_json::Map<String, Value>,
-    key: &str,
-    index: usize,
-) -> anyhow::Result<Option<String>> {
-    match call.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text.clone())),
-        Some(_) => bail!("{REQUEST} call {index}: {key} must be a string"),
-    }
-}
-
 fn positive(value: Option<&Value>, what: &str) -> anyhow::Result<Option<u64>> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => match value.as_u64() {
-            Some(number) if number >= 1 => Ok(Some(number)),
-            Some(_) | None => bail!("{what} must be a positive integer"),
-        },
-    }
+    optional(
+        value,
+        |value| value.as_u64().filter(|n| *n > 0),
+        || anyhow!("{what} must be a positive integer"),
+    )
 }
 
 /// The calls of a batch payload `{calls, contexts, concurrency?}`.
 fn read_calls(data: &Value) -> anyhow::Result<Vec<QueryCall>> {
-    let contexts: Vec<Arc<str>> = match data.get("contexts") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(contexts)) => contexts
-            .iter()
-            .map(|context| {
-                context
-                    .as_str()
-                    .map(Arc::from)
-                    .ok_or_else(|| anyhow!("{REQUEST} contexts must be strings"))
-            })
-            .collect::<anyhow::Result<_>>()?,
-        Some(_) => bail!("{REQUEST} contexts must be a list of strings"),
-    };
-    let Some(calls) = data.get("calls").and_then(Value::as_array) else {
+    let contexts: Vec<Arc<str>> = optional(data.get("contexts"), Value::as_array, || {
+        anyhow!("{REQUEST} contexts must be a list of strings")
+    })?
+    .into_iter()
+    .flatten()
+    .map(|context| {
+        context
+            .as_str()
+            .map(Arc::from)
+            .ok_or_else(|| anyhow!("{REQUEST} contexts must be strings"))
+    })
+    .collect::<anyhow::Result<_>>()?;
+    let Some(calls) = data
+        .get("calls")
+        .and_then(Value::as_array)
+        .filter(|calls| !calls.is_empty())
+    else {
         bail!("{REQUEST} calls must be a non-empty list");
     };
-    if calls.is_empty() {
-        bail!("{REQUEST} calls must be a non-empty list");
-    }
     calls
         .iter()
         .enumerate()
@@ -186,27 +168,27 @@ fn read_calls(data: &Value) -> anyhow::Result<Vec<QueryCall>> {
                     unknown.join(", ")
                 );
             }
-            let Some(prompt) = optional_text(call, "prompt", index)? else {
-                bail!("{REQUEST} call {index}: prompt must be a string");
+            let text = |key: &str| {
+                optional(call.get(key), Value::as_str, || {
+                    anyhow!("{REQUEST} call {index}: {key} must be a string")
+                })
             };
-            let context = match call.get("context") {
-                None | Some(Value::Null) => None,
-                Some(at) => Some(
-                    at.as_u64()
-                        .and_then(|at| contexts.get(usize::try_from(at).ok()?))
-                        .cloned()
-                        .ok_or_else(|| {
-                            anyhow!("{REQUEST} call {index}: context must index contexts")
-                        })?,
-                ),
-            };
-            let thinking = optional_text(call, "thinking", index)?;
+            let prompt = call
+                .get("prompt")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("{REQUEST} call {index}: prompt must be a string"))?
+                .to_owned();
+            let context = optional(
+                call.get("context"),
+                |at| contexts.get(usize::try_from(at.as_u64()?).ok()?).cloned(),
+                || anyhow!("{REQUEST} call {index}: context must index contexts"),
+            )?;
             let thinking =
-                normalize_requested_rlm_subagent_thinking_level(thinking.as_deref(), "rlm.query")?;
+                normalize_requested_rlm_subagent_thinking_level(text("thinking")?, "rlm.query")?;
             Ok(QueryCall {
                 prompt,
                 context,
-                model: optional_text(call, "model", index)?,
+                model: text("model")?.map(str::to_owned),
                 thinking: thinking.and_then(ThinkingLevel::parse),
                 thinking_off: thinking == Some("off"),
                 max_bytes: positive(
@@ -394,19 +376,14 @@ fn answer(reply: &AssistantMessage, max_bytes: Option<u64>) -> Value {
         }
     };
     let mut text: String = reply.content.content_text("").into_owned();
-    let cut = match max_bytes {
-        Some(max_bytes) => match rlm_query::cut(max_bytes, &text) {
-            Cut::Fits => false,
-            Cut::At(at) => {
-                text.truncate(at);
-                true
-            }
-        },
-        None => false,
-    };
+    let mut truncated = !complete;
+    if let Some(Cut::At(at)) = max_bytes.map(|limit| rlm_query::cut(limit, &text)) {
+        text.truncate(at);
+        truncated = true;
+    }
     json!({
         "text": text,
-        "truncated": cut || !complete,
+        "truncated": truncated,
         "model": format!("{}/{}", reply.provider, reply.model),
     })
 }

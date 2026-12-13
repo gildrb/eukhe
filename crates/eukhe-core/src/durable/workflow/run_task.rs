@@ -23,18 +23,18 @@ use eukhe_durable::codemode::{run_codemode_task, CodemodeToolOptions};
 use eukhe_durable::harness::types::{
     ConversationHandle, InputSubmissionDraft, Submission, WhenBusy,
 };
-use eukhe_durable::session::{SessionError, SessionResult};
+use eukhe_durable::session::{SessionError, SessionResult, TaskDefinitionRef, Tx};
 use eukhe_durable::tasks::{
     define_task, AnyTask, NextTaskState, RunningTask, Task, TaskDefinition, TaskRuntime,
 };
-use eukhe_durable::types::{TaskId, TaskOptions, TaskOutcome, TaskOwnership};
+use eukhe_durable::types::{ConversationId, TaskId, TaskOptions, TaskOutcome, TaskOwnership};
 use eukhe_types::input_origin::{InputOrigin, Report};
 use eukhe_types::job::{CellStatus, JobId};
 use eukhe_types::pi_ai::UserContent;
 use eukhe_types::workflow::WorkflowRunState;
 use serde::{Deserialize, Serialize};
 
-use super::run_doc::{tx_put_run, tx_run, RunRecord};
+use super::run_doc::{required_run, tx_put_run, RunRecord};
 use super::{cancel_agents, return_batches};
 use crate::durable::children::{report_step, Fate, ReportStep};
 use crate::durable::deps::{HarnessCell, HostRequestRegistry, SessionClosing};
@@ -194,8 +194,49 @@ fn run_of(task: &Running) -> u64 {
     }
 }
 
-fn no_record(run_id: &str) -> SessionError {
-    SessionError::error(format!("workflow run {run_id} has no record"))
+/// Both the original run and a replacement reporter outlive their caller.
+pub(super) async fn create_background_task(
+    tx: &Tx,
+    definition: Arc<dyn TaskDefinitionRef>,
+    conversation_id: ConversationId,
+    input: &RunTaskInput,
+) -> SessionResult<TaskId> {
+    tx.create_task(
+        definition,
+        to_json(input)?,
+        TaskOptions {
+            ownership: TaskOwnership::Conversation,
+            conversation_id: Some(conversation_id),
+            background: Some(true),
+            abandon_on_restart: None,
+        },
+    )
+    .await
+}
+
+/// Stop live agents before returning their nodes. A successful script only returns nodes.
+async fn release_agents(
+    services: &RunServices,
+    conversation_id: ConversationId,
+    run_id: &str,
+    state: &WorkflowRunState,
+    cx: &Context,
+) -> SessionResult<()> {
+    let harness = services.harness.require()?;
+    if *state != WorkflowRunState::Done {
+        cancel_agents(&harness, conversation_id, run_id, cx)
+            .await
+            .map_err(|error| SessionError::error(format!("{error:#}")))?;
+    }
+    return_batches(
+        &services.host_requests,
+        &harness,
+        conversation_id,
+        run_id,
+        cx,
+    )
+    .await
+    .map_err(|error| SessionError::error(format!("{error:#}")))
 }
 
 /// `run`: run the script to its end, then commit the run's end and move
@@ -208,79 +249,45 @@ async fn run(
     runtime: Runtime,
     cx: Context,
 ) -> SessionResult<()> {
-    let code = match (&task.input, &task.checkpoint) {
-        (RunTaskInput::Run { code }, RunCheckpoint::Run) => code.clone(),
-        (RunTaskInput::Report { .. }, RunCheckpoint::Run | RunCheckpoint::Report { .. })
-        | (RunTaskInput::Run { .. }, RunCheckpoint::Report { .. }) => {
-            return Err(SessionError::error("workflow run phase without its script"));
-        }
+    let (RunTaskInput::Run { code }, RunCheckpoint::Run) = (&task.input, &task.checkpoint) else {
+        return Err(SessionError::error("workflow run phase without its script"));
     };
     let (conversation_id, run_id) = (task.conversation_id, task.id.to_string());
     let outcome = run_codemode_task(
         Arc::clone(&services.options),
         Arc::clone(runtime.backend()),
         cx.clone(),
-        &code,
+        code,
     )
     .await;
     if let Some(reason) = runtime.signal().reason() {
         return Err(SessionError::Aborted(reason));
     }
-    let (state, output) = match outcome {
-        Err(error) => {
-            let message = error.to_string();
-            (
-                WorkflowRunState::Failed {
-                    error: message.clone(),
-                },
-                message,
-            )
-        }
-        Ok(result) => {
-            let text = result
+    let (failed, output) = match outcome {
+        Err(error) => (true, error.to_string()),
+        Ok(result) => (
+            result.is_error == Some(true),
+            result
                 .output
                 .as_deref()
                 .unwrap_or_default()
                 .content_text("\n")
-                .into_owned();
-            match result.is_error {
-                Some(true) => (
-                    WorkflowRunState::Failed {
-                        error: text.clone(),
-                    },
-                    text,
-                ),
-                Some(false) | None => (WorkflowRunState::Done, text),
-            }
-        }
+                .into_owned(),
+        ),
     };
-    let harness = services.harness.require()?;
-    if state != WorkflowRunState::Done {
-        cancel_agents(&harness, conversation_id, &run_id, &cx)
-            .await
-            .map_err(|error| SessionError::error(format!("{error:#}")))?;
-    }
-    return_batches(
-        &services.host_requests,
-        &harness,
-        conversation_id,
-        &run_id,
-        &cx,
-    )
-    .await
-    .map_err(|error| SessionError::error(format!("{error:#}")))?;
+    let state = if failed {
+        WorkflowRunState::Failed {
+            error: output.clone(),
+        }
+    } else {
+        WorkflowRunState::Done
+    };
+    release_agents(&services, conversation_id, &run_id, &state, &cx).await?;
     runtime
         .commit(
             move |tx, _current| async move {
-                let mut record = tx_run(&tx, conversation_id, &run_id)
-                    .await?
-                    .ok_or_else(|| no_record(&run_id))?;
-                if !record.state.is_terminal() {
-                    record.state = state;
-                }
-                if record.state != WorkflowRunState::Done {
-                    record.cancel_live_agents();
-                }
+                let mut record = required_run(&tx, conversation_id, &run_id).await?;
+                record.finish(state);
                 tx_put_run(&tx, conversation_id, &run_id, &mut record).await?;
                 Ok(Some(NextTaskState::Running {
                     checkpoint: RunCheckpoint::Report {
@@ -357,14 +364,12 @@ async fn report(
     runtime: Runtime,
     cx: Context,
 ) -> SessionResult<()> {
-    let (report, withdrawn) = match &task.checkpoint {
-        RunCheckpoint::Report { report, withdrawn } => (report.clone(), *withdrawn),
-        RunCheckpoint::Run => {
-            return Err(SessionError::error(
-                "workflow report phase without its checkpoint",
-            ));
-        }
+    let RunCheckpoint::Report { report, withdrawn } = &task.checkpoint else {
+        return Err(SessionError::error(
+            "workflow report phase without its checkpoint",
+        ));
     };
+    let withdrawn = *withdrawn;
     let (conversation_id, run_id) = (task.conversation_id, run_of(&task).to_string());
     let signal = runtime.signal();
     let mut fate: Option<Fate<Arc<dyn Submission>>> = None;
@@ -379,14 +384,12 @@ async fn report(
                     }
                 }
                 let submission =
-                    submit_report(&services, &runtime, &task, &report, ordinal, &cx).await?;
+                    submit_report(&services, &runtime, &task, report, ordinal, &cx).await?;
                 let run_id = run_id.clone();
                 runtime
                     .commit(
                         move |tx, _current| async move {
-                            let mut record = tx_run(&tx, conversation_id, &run_id)
-                                .await?
-                                .ok_or_else(|| no_record(&run_id))?;
+                            let mut record = required_run(&tx, conversation_id, &run_id).await?;
                             record.settled = true;
                             tx_put_run(&tx, conversation_id, &run_id, &mut record).await?;
                             Ok(None)
@@ -407,17 +410,17 @@ async fn report(
             ReportStep::Done => break None,
         });
     };
+    let again = again.map(|withdrawn| RunCheckpoint::Report {
+        report: report.clone(),
+        withdrawn,
+    });
     runtime
         .commit(
             move |tx, _current| async move {
-                if let Some(withdrawn) = again {
-                    return Ok(Some(NextTaskState::Running {
-                        checkpoint: RunCheckpoint::Report { report, withdrawn },
-                    }));
+                if let Some(checkpoint) = again {
+                    return Ok(Some(NextTaskState::Running { checkpoint }));
                 }
-                let record = tx_run(&tx, conversation_id, &run_id)
-                    .await?
-                    .ok_or_else(|| no_record(&run_id))?;
+                let record = required_run(&tx, conversation_id, &run_id).await?;
                 Ok(Some(NextTaskState::Terminal {
                     outcome: TaskOutcome::Completed {
                         result: record.state,
@@ -442,24 +445,19 @@ async fn abort(
 ) -> SessionResult<()> {
     let (conversation_id, run) = (task.conversation_id, run_of(&task));
     let run_id = run.to_string();
-    let carried = match &task.checkpoint {
+    let carried = match task.checkpoint {
         RunCheckpoint::Run => {
-            let harness = services.harness.require()?;
-            cancel_agents(&harness, conversation_id, &run_id, &cx)
-                .await
-                .map_err(|error| SessionError::error(format!("{error:#}")))?;
-            return_batches(
-                &services.host_requests,
-                &harness,
+            release_agents(
+                &services,
                 conversation_id,
                 &run_id,
+                &WorkflowRunState::Cancelled,
                 &cx,
             )
-            .await
-            .map_err(|error| SessionError::error(format!("{error:#}")))?;
+            .await?;
             None
         }
-        RunCheckpoint::Report { report, withdrawn } => Some((report.clone(), *withdrawn)),
+        RunCheckpoint::Report { report, withdrawn } => Some((report, withdrawn)),
     };
     let definition = runtime
         .registry()
@@ -469,15 +467,8 @@ async fn abort(
     runtime
         .commit(
             move |tx, _current| async move {
-                let mut record = tx_run(&tx, conversation_id, &run_id)
-                    .await?
-                    .ok_or_else(|| no_record(&run_id))?;
-                if !record.state.is_terminal() {
-                    record.state = WorkflowRunState::Cancelled;
-                }
-                if record.state != WorkflowRunState::Done {
-                    record.cancel_live_agents();
-                }
+                let mut record = required_run(&tx, conversation_id, &run_id).await?;
+                record.finish(WorkflowRunState::Cancelled);
                 let (report, withdrawn) = carried.unwrap_or_else(|| {
                     let finished = record.finished_answers();
                     let output = if finished.is_empty() {
@@ -494,18 +485,8 @@ async fn abort(
                         withdrawn,
                     },
                 };
-                let reporter: TaskId = tx
-                    .create_task(
-                        definition,
-                        to_json(&input)?,
-                        TaskOptions {
-                            ownership: TaskOwnership::Conversation,
-                            conversation_id: Some(conversation_id),
-                            background: Some(true),
-                            abandon_on_restart: None,
-                        },
-                    )
-                    .await?;
+                let reporter =
+                    create_background_task(&tx, definition, conversation_id, &input).await?;
                 // The new task settles the run once it admits the report.
                 record.reporter = Some(reporter.get());
                 record.settled = false;

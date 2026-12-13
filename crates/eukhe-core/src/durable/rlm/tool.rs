@@ -132,6 +132,14 @@ fn error_result(message: String) -> ToolExecutionResult {
     }
 }
 
+/// A failed boot and a failed execution both defer to the call's abort.
+fn kernel_failure(cx: &Context, error: &anyhow::Error) -> SessionResult<ToolExecutionResult> {
+    match aborted(cx) {
+        Some(abort) => Err(abort),
+        None => Ok(error_result(format!("{error:#}"))),
+    }
+}
+
 /// Resolves when the call aborts; never for a call without an abort signal.
 pub(crate) async fn call_aborted(cx: &Context) {
     match cx.abort_signal() {
@@ -203,12 +211,7 @@ async fn execute(
     let boot_started = tokio::time::Instant::now();
     let manager = match ensure_kernel(&kernel, &api, signal, cx).await {
         Ok(manager) => manager,
-        Err(error) => {
-            return match aborted(cx) {
-                Some(abort) => Err(abort),
-                None => Ok(error_result(format!("{error:#}"))),
-            }
-        }
+        Err(error) => return kernel_failure(cx, &error),
     };
     deliver_boot_notices(&kernel, &api, cx).await?;
     deadline += boot_started.elapsed();
@@ -231,7 +234,6 @@ async fn execute(
         let api = Arc::clone(&api);
         let cell_output = Arc::clone(&cell_output);
         let failure = Arc::clone(&output_failure);
-        let job = job.clone();
         let detached_job = Arc::clone(&detached_job);
         Arc::new(move |chunk: &str, _stream: StreamName| {
             // Read under the lock the cell detaches under: every byte
@@ -239,16 +241,12 @@ async fn execute(
             let detached = {
                 let mut output = cell_output.lock().unwrap_or_else(PoisonError::into_inner);
                 output.push(chunk);
-                job.is_detached().then(|| detached_job.get().cloned())
+                detached_job.get()
             };
             // A detached cell's call has settled; its output goes to the job.
-            match detached {
-                Some(Some(detached)) => {
-                    detached.record(JobEvent::Output(chunk.len() as u64));
-                    return;
-                }
-                Some(None) => return,
-                None => {}
+            if let Some(detached) = detached {
+                detached.record(JobEvent::Output(chunk.len() as u64));
+                return;
             }
             if let Err(error) = api.output(ToolOutputChunk::Text(chunk), None) {
                 failure
@@ -313,18 +311,12 @@ async fn execute(
             // The job's start is durable before its detach is reported; a
             // cell whose start cannot be recorded is stopped (the abort
             // interrupts it, then kills its kernel after the grace).
-            let record = match runtime
+            let record = runtime
                 .deps
                 .jobs
                 .record_start(job.id().clone(), JobKind::Cell, label)
                 .await
-            {
-                Ok(record) => record,
-                Err(error) => {
-                    job_signal.abort();
-                    return Err(error);
-                }
-            };
+                .inspect_err(|_| job_signal.abort())?;
             // Under the output lock: a chunk counts in the job's start or,
             // once the cell detached, on the job.
             let (cell_job, partial, bounded) = {
@@ -364,12 +356,7 @@ async fn execute(
     };
     let result = match executed {
         Ok(Ok(result)) => result,
-        Ok(Err(error)) => {
-            return match aborted(cx) {
-                Some(abort) => Err(abort),
-                None => Ok(error_result(format!("{error:#}"))),
-            }
-        }
+        Ok(Err(error)) => return kernel_failure(cx, &error),
         Err(error) => {
             return Err(SessionError::error(format!(
                 "the cell's task failed: {error}"
@@ -381,10 +368,7 @@ async fn execute(
         .unwrap_or_else(PoisonError::into_inner)
         .take()
     {
-        if let Some(abort) = aborted(cx) {
-            return Err(abort);
-        }
-        return Err(error);
+        return Err(aborted(cx).unwrap_or(error));
     }
     let (text, diagnostics) = settled_projection(
         &result,
@@ -672,16 +656,11 @@ async fn deliver_boot_notices(
     }
     let conversation_id = api.conversation_id();
     let drafts = notices
-        .iter()
-        .map(super::CustomNotice::draft)
+        .into_iter()
+        .map(super::CustomNotice::into_draft)
         .collect::<Result<Vec<_>, _>>()?;
     api.commit(
-        move |tx| async move {
-            for draft in drafts {
-                tx.append_entry(conversation_id, draft).await?;
-            }
-            Ok(())
-        },
+        move |tx| super::append_drafts(tx, conversation_id, drafts),
         cx,
     )
     .await
@@ -698,15 +677,6 @@ fn image_block(attachment: &KernelAttachment) -> Option<UserContentBlock> {
         })
 }
 
-fn status_name(status: ExecuteStatus) -> &'static str {
-    match status {
-        ExecuteStatus::Ok => "ok",
-        ExecuteStatus::Error => "error",
-        ExecuteStatus::Aborted => "aborted",
-        ExecuteStatus::Killed => "killed",
-    }
-}
-
 /// The `python` tool result: the bounded text plus image attachments, and
 /// the TUI card details (status, timing, bash summary, error name, sent
 /// messages; never a copy of the text). The busy-kernel restart choice
@@ -717,7 +687,7 @@ pub(crate) fn tool_result(result: &ExecuteResult, text: String) -> ToolExecution
     content.extend(result.attachments.iter().flatten().filter_map(image_block));
     let mut details = json!({
         "version": PYTHON_VERSION,
-        "status": status_name(result.status),
+        "status": result.status.as_str(),
         "kernelRestarted": false,
     });
     details["durationMs"] = json!(result.duration_ms);
@@ -747,10 +717,7 @@ pub(crate) fn tool_result(result: &ExecuteResult, text: String) -> ToolExecution
     }
     ToolExecutionResult {
         output: Some(content),
-        is_error: Some(matches!(
-            result.status,
-            ExecuteStatus::Error | ExecuteStatus::Aborted | ExecuteStatus::Killed
-        )),
+        is_error: Some(result.status != ExecuteStatus::Ok),
         details: Some(JsonValue::from(details)),
         ..ToolExecutionResult::default()
     }

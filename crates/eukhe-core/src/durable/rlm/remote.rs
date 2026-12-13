@@ -18,11 +18,11 @@ use std::sync::{Arc, Weak};
 
 use eukhe_durable::harness::types::{ToolExecutionResult, ToolRegistration};
 use eukhe_types::pi_ai::{TextContent, ToolSchema, UserContentBlock};
-use futures::FutureExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::super::{HostCall, HostDeps};
+use super::super::HostDeps;
+use super::host::serve;
 use super::RlmRuntime;
 use crate::durable::tool_surface::kernel_manager;
 
@@ -46,27 +46,19 @@ struct Announcement {
 /// Register `remote.register`: each announced function joins the tool
 /// surface (replacing a same-named one).
 pub(super) fn register(runtime: &Arc<RlmRuntime>) {
-    let weak: Weak<HostDeps> = Arc::downgrade(&runtime.deps);
     runtime.deps.host_requests.register(
         "remote.register",
-        Arc::new(move |call: HostCall| {
-            let weak = Weak::clone(&weak);
-            async move {
-                let deps = weak.upgrade().ok_or_else(|| {
-                    anyhow::anyhow!("the session ended before the request could be served")
-                })?;
-                let announcement: Announcement = serde_json::from_value(call.data)
-                    .map_err(|error| anyhow::anyhow!("remote.register: {error}"))?;
-                anyhow::ensure!(
-                    announcement.parameters.get("type").and_then(Value::as_str) == Some("object"),
-                    "remote.register: parameters must be an object schema"
-                );
-                let tool = remote_tool(Arc::downgrade(&deps), announcement);
-                let name = tool.name.clone();
-                deps.tool_surface.join(Arc::new(tool));
-                Ok(json!({ "tool": name }))
-            }
-            .boxed()
+        serve(&runtime.deps, |deps, call| async move {
+            let announcement: Announcement = serde_json::from_value(call.data)
+                .map_err(|error| anyhow::anyhow!("remote.register: {error}"))?;
+            anyhow::ensure!(
+                announcement.parameters.get("type").and_then(Value::as_str) == Some("object"),
+                "remote.register: parameters must be an object schema"
+            );
+            let tool = remote_tool(Arc::downgrade(&deps), announcement);
+            let name = tool.name.clone();
+            deps.tool_surface.join(Arc::new(tool));
+            Ok(json!({ "tool": name }))
         }),
     );
 }
@@ -98,55 +90,30 @@ fn remote_tool(deps: Weak<HostDeps>, announcement: Announcement) -> ToolRegistra
             let called = called.clone();
             async move {
                 let details = json!({ "version": REMOTE_VERSION, "name": called });
-                let Some(deps) = deps.upgrade() else {
-                    return Ok(result(
-                        format!("{called} failed: the session is closed"),
-                        details,
-                        Outcome::Failed,
-                    ));
+                let response: anyhow::Result<Value> = async {
+                    let deps = deps
+                        .upgrade()
+                        .ok_or_else(|| anyhow::anyhow!("the session is closed"))?;
+                    let budget_ms =
+                        u64::try_from(deps.blocking_budget().as_millis()).unwrap_or(u64::MAX);
+                    let manager = kernel_manager(&deps, &*api, &cx).await?;
+                    Ok(manager
+                        .remote_call(&module, &function, &args, budget_ms)
+                        .await?)
+                }
+                .await;
+                let (text, is_error) = match response {
+                    Ok(Value::String(text)) => (text, None),
+                    Ok(value) => (value.to_string(), None),
+                    Err(error) => (format!("{called} failed: {error}"), Some(true)),
                 };
-                let budget_ms =
-                    u64::try_from(deps.blocking_budget().as_millis()).unwrap_or(u64::MAX);
-                let failed = |error: &dyn std::fmt::Display, details| {
-                    result(
-                        format!("{called} failed: {error}"),
-                        details,
-                        Outcome::Failed,
-                    )
-                };
-                Ok(match kernel_manager(&deps, &*api, &cx).await {
-                    Err(error) => failed(&error, details),
-                    Ok(manager) => {
-                        match manager
-                            .remote_call(&module, &function, &args, budget_ms)
-                            .await
-                        {
-                            Ok(Value::String(text)) => result(text, details, Outcome::Done),
-                            Ok(value) => result(value.to_string(), details, Outcome::Done),
-                            Err(error) => failed(&error, details),
-                        }
-                    }
+                Ok(ToolExecutionResult {
+                    output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
+                    is_error,
+                    details: Some(details.into()),
+                    ..ToolExecutionResult::default()
                 })
             }
         },
     )
-}
-
-/// How a `@remote` call ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Outcome {
-    Done,
-    Failed,
-}
-
-fn result(text: String, details: Value, outcome: Outcome) -> ToolExecutionResult {
-    ToolExecutionResult {
-        output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
-        is_error: match outcome {
-            Outcome::Done => None,
-            Outcome::Failed => Some(true),
-        },
-        details: Some(details.into()),
-        ..ToolExecutionResult::default()
-    }
 }

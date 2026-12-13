@@ -65,6 +65,13 @@ pub(crate) struct AgentRow {
 }
 
 impl AgentRow {
+    fn reusable(&self) -> bool {
+        matches!(
+            self.status,
+            WorkflowAgentStatus::Done | WorkflowAgentStatus::Cached
+        )
+    }
+
     /// The session names of every child the agent spawned: its own, then
     /// its retries.
     pub(crate) fn child_names(&self) -> impl Iterator<Item = &str> {
@@ -137,6 +144,16 @@ fn is_zero(count: &u32) -> bool {
 }
 
 impl RunRecord {
+    /// Keep a terminal state already committed by a concurrent cancellation.
+    pub(super) fn finish(&mut self, state: WorkflowRunState) {
+        if !self.state.is_terminal() {
+            self.state = state;
+        }
+        if self.state != WorkflowRunState::Done {
+            self.cancel_live_agents();
+        }
+    }
+
     /// A new running record.
     pub(crate) fn start(
         meta: WorkflowMeta,
@@ -173,10 +190,8 @@ impl RunRecord {
     ///
     /// `run_id` is not a task id.
     pub(crate) fn report_task(&self, run_id: &str) -> SessionResult<TaskId> {
-        match self.reporter {
-            Some(reporter) => Ok(TaskId::from_number(reporter)),
-            None => run_task_id(run_id),
-        }
+        self.reporter
+            .map_or_else(|| run_task_id(run_id), |id| Ok(TaskId::from_number(id)))
     }
 
     /// Mark every agent that did not end cancelled.
@@ -207,23 +222,10 @@ impl RunRecord {
     /// each in ordinal order: what a cancelled run still gives back.
     pub(crate) fn finished_answers(&self) -> String {
         let mut lines = Vec::new();
-        for agent in self.agents.values() {
-            let answer = match (&agent.status, &agent.result) {
-                (WorkflowAgentStatus::Done | WorkflowAgentStatus::Cached, Some(result)) => result,
-                (WorkflowAgentStatus::Done | WorkflowAgentStatus::Cached, None)
-                | (
-                    WorkflowAgentStatus::Queued
-                    | WorkflowAgentStatus::Running
-                    | WorkflowAgentStatus::Failed
-                    | WorkflowAgentStatus::Cancelled,
-                    _,
-                ) => continue,
-            };
-            let text = match answer {
-                serde_json::Value::String(text) => text.clone(),
-                other => other.to_string(),
-            };
-            lines.push(format!("{}: {text}", agent.label));
+        for agent in self.agents.values().filter(|agent| agent.reusable()) {
+            if let Some(answer) = &agent.result {
+                lines.push(format!("{}: {}", agent.label, answer_text(answer)));
+            }
         }
         lines.join("\n")
     }
@@ -277,13 +279,7 @@ impl RunRecord {
     pub(crate) fn reusable(&self) -> usize {
         self.agents
             .values()
-            .filter(|agent| match agent.status {
-                WorkflowAgentStatus::Done | WorkflowAgentStatus::Cached => true,
-                WorkflowAgentStatus::Queued
-                | WorkflowAgentStatus::Running
-                | WorkflowAgentStatus::Failed
-                | WorkflowAgentStatus::Cancelled => false,
-            })
+            .filter(|agent| agent.reusable())
             .count()
     }
 
@@ -296,6 +292,7 @@ impl RunRecord {
                 .iter()
                 .position(|phase| phase.as_str() == title)
         });
+        let terminal = self.state.is_terminal();
         let phases = self
             .meta
             .phases
@@ -303,28 +300,25 @@ impl RunRecord {
             .enumerate()
             .map(|(index, title)| WorkflowPhase {
                 title: title.clone(),
-                state: match (active_index, self.state.is_terminal()) {
-                    (_, true) => {
-                        if active_index.is_some_and(|active| index > active) {
-                            WorkflowPhaseState::Pending
-                        } else {
-                            WorkflowPhaseState::Done
-                        }
-                    }
-                    (Some(active), false) if index < active => WorkflowPhaseState::Done,
-                    (Some(active), false) if index == active => WorkflowPhaseState::Active,
-                    (Some(_) | None, false) => WorkflowPhaseState::Pending,
+                state: match active_index {
+                    Some(active) if index < active => WorkflowPhaseState::Done,
+                    Some(active) if index > active => WorkflowPhaseState::Pending,
+                    Some(_) | None if terminal => WorkflowPhaseState::Done,
+                    Some(_) => WorkflowPhaseState::Active,
+                    None => WorkflowPhaseState::Pending,
                 },
             })
             .collect();
-        let count = |status: &[WorkflowAgentStatus]| {
-            let matched = self
-                .agents
-                .values()
-                .filter(|agent| status.contains(&agent.status))
-                .count();
-            u32::try_from(matched).unwrap_or(u32::MAX)
-        };
+        let failed = self
+            .agents
+            .values()
+            .filter(|agent| {
+                matches!(
+                    agent.status,
+                    WorkflowAgentStatus::Failed | WorkflowAgentStatus::Cancelled
+                )
+            })
+            .count();
         WorkflowRunSnapshot {
             run_id: run_id.to_owned(),
             session_id: session_id.to_owned(),
@@ -346,12 +340,20 @@ impl RunRecord {
                 })
                 .collect(),
             spawned: self.spawned(),
-            done: count(&[WorkflowAgentStatus::Done, WorkflowAgentStatus::Cached]),
-            failed: count(&[WorkflowAgentStatus::Failed, WorkflowAgentStatus::Cancelled]),
+            done: u32::try_from(self.reusable()).unwrap_or(u32::MAX),
+            failed: u32::try_from(failed).unwrap_or(u32::MAX),
             max_agents: self.max_agents,
             concurrency: self.concurrency,
             logs: self.logs.clone(),
         }
+    }
+}
+
+/// Plain text answers are shown without JSON quotes.
+pub(super) fn answer_text(value: &serde_json::Value) -> std::borrow::Cow<'_, str> {
+    match value {
+        serde_json::Value::String(text) => std::borrow::Cow::Borrowed(text),
+        other => std::borrow::Cow::Owned(other.to_string()),
     }
 }
 
@@ -409,6 +411,21 @@ pub(crate) async fn tx_run(
         None => Ok(None),
         Some(item) => Ok(Some(from_json(&item.to_value()?)?)),
     }
+}
+
+pub(super) fn no_record(run_id: &str) -> SessionError {
+    SessionError::error(format!("workflow run {run_id} has no record"))
+}
+
+/// A task or global always belongs to an existing run, unlike its optional resume source.
+pub(super) async fn required_run(
+    tx: &Tx,
+    conversation_id: ConversationId,
+    run_id: &str,
+) -> SessionResult<RunRecord> {
+    tx_run(tx, conversation_id, run_id)
+        .await?
+        .ok_or_else(|| no_record(run_id))
 }
 
 /// Every run of `conversation_id` inside a commit.

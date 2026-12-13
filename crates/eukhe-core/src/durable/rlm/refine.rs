@@ -30,7 +30,6 @@ use serde::Deserialize;
 use super::super::entries::{CustomStateData, CUSTOM_STATE_ENTRY};
 use super::super::HostDeps;
 use super::boundary::{boundary_state, PendingRefine, BOUNDARY_DOC};
-use super::CustomNotice;
 use super::RlmRuntime;
 use crate::durable::messages::REFINEMENT_AUDIT_CUSTOM_TYPE;
 use crate::refinement::executor::{
@@ -46,8 +45,7 @@ use crate::refinement::{
 
 mod rows;
 pub use rows::{
-    auto_refine_instructions, create_refinement_notice_message, create_refinement_outcome_message,
-    AutoRefineGates, RefinementSource, AUTO_REFINE_COMPACT_REASON,
+    auto_refine_instructions, AutoRefineGates, RefinementSource, AUTO_REFINE_COMPACT_REASON,
 };
 
 /// A user-requested refinement (`/refine [--global] [instructions]`,
@@ -77,12 +75,7 @@ pub async fn refine_now(
     let conversation_id = conversation.id();
     conversation
         .commit(
-            move |tx| async move {
-                for draft in drafts {
-                    tx.append_entry(conversation_id, draft).await?;
-                }
-                Ok(())
-            },
+            move |tx| super::append_drafts(tx, conversation_id, drafts),
             cx,
         )
         .await?;
@@ -141,10 +134,7 @@ async fn run_pending(
     let refined = refine(&runtime.deps, &conversation, request, cx).await;
     if cx.aborted() {
         // The run is being aborted: the request stays for the next boundary.
-        return match cx.abort_signal().and_then(|signal| signal.reason()) {
-            Some(reason) => Err(SessionError::Aborted(reason)),
-            None => Ok(()),
-        };
+        return super::aborted(cx).map_or(Ok(()), Err);
     }
     let drafts = match &refined {
         Ok(result) => outcome_drafts(result, RefinementSource::SelfRefine)?,
@@ -156,10 +146,7 @@ async fn run_pending(
                 tx.doc(&BOUNDARY_DOC, conversation_id)
                     .await?
                     .delete("refine")?;
-                for draft in drafts {
-                    tx.append_entry(conversation_id, draft).await?;
-                }
-                Ok(())
+                super::append_drafts(tx, conversation_id, drafts).await
             },
             cx,
         )
@@ -186,35 +173,12 @@ pub(crate) fn outcome_drafts(
     })?;
     let mut drafts = vec![
         audit,
-        notice(create_refinement_outcome_message(result)).draft()?,
+        rows::create_refinement_outcome_message(result).into_draft()?,
     ];
     if result.applied_edits.iter().any(|edit| edit.applied) {
-        let message = create_refinement_notice_message(result, source);
-        drafts.push(notice(message).draft()?);
+        drafts.push(rows::create_refinement_notice_message(result, source).into_draft()?);
     }
     Ok(drafts)
-}
-
-fn notice(message: eukhe_types::session::CustomMessage) -> CustomNotice {
-    let text = match message.content {
-        eukhe_types::ai::UserContent::Text(text) => text,
-        eukhe_types::ai::UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block {
-                eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                eukhe_types::ai::UserContentBlock::Image(_)
-                | eukhe_types::ai::UserContentBlock::Raw(_) => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-    };
-    CustomNotice {
-        custom_type: message.custom_type,
-        text,
-        display: message.display,
-        details: message.details,
-        timestamp: message.timestamp,
-    }
 }
 
 /// Plan, re-read, apply, and persist one refinement of the session's
@@ -391,30 +355,9 @@ pub(crate) fn transcript(
 /// The planner's model description: it reads the context window and output
 /// budget; the request itself goes through the session's [`Models`].
 pub(crate) fn legacy_model(model: &eukhe_types::pi_ai::Model) -> eukhe_types::ai::Model {
-    let cost = eukhe_types::ai::ModelCost {
-        input: model.cost.input.into(),
-        output: model.cost.output.into(),
-        cache_read: model.cost.cache_read.into(),
-        cache_write: model.cost.cache_write.into(),
-    };
     eukhe_types::ai::Model {
-        id: model.id.clone(),
-        name: model.name.clone(),
-        api: model.api.clone(),
-        provider: model.provider.as_str().to_owned(),
-        base_url: model.base_url.clone(),
-        reasoning: model.reasoning,
-        thinking_level_map: None,
         input: model.input.clone(),
-        cost,
-        context_window: model.context_window,
-        max_tokens: model.max_tokens,
-        // pi-ai models carry no explicit flag (pi-ai applies no output
-        // ceiling); this description never sizes a request.
-        max_tokens_explicit: false,
-        featured: None,
-        headers: None,
-        compat: None,
+        ..super::factory::session_model_to_ai_model(model)
     }
 }
 
@@ -445,12 +388,12 @@ pub(crate) fn refiner(
             )?;
             let text: Vec<eukhe_types::ai::AssistantContentBlock> = reply
                 .content
-                .iter()
+                .into_iter()
                 .filter_map(|block| match block {
                     AssistantContentBlock::Text(text) => {
                         Some(eukhe_types::ai::AssistantContentBlock::Text(
                             eukhe_types::ai::TextContent {
-                                text: text.text.clone(),
+                                text: text.text,
                                 text_signature: None,
                                 rest: serde_json::Map::default(),
                                 cache_breakpoint: None,
@@ -462,7 +405,7 @@ pub(crate) fn refiner(
                 .collect();
             Ok(eukhe_types::ai::AssistantMessage {
                 content: text,
-                api: model.api.clone(),
+                api: model.api,
                 provider: model_ref.provider,
                 model: Arc::from(model_ref.model_id.as_str()),
                 response_model: None,

@@ -10,6 +10,20 @@ use serde_json::{json, Map, Value};
 
 use super::batch::{Batch, LeafPlace, Limit, Room};
 
+/// A writing scope has at least one path and no blank paths. Script calls
+/// trim them; kernel callers retain the original spelling in the task line.
+pub(super) fn scope(value: &Value, spelling: impl Fn(&str) -> &str) -> Option<Vec<String>> {
+    value
+        .as_array()
+        .filter(|paths| !paths.is_empty())?
+        .iter()
+        .map(|path| {
+            let path = path.as_str().filter(|path| !path.trim().is_empty())?;
+            Some(spelling(path).to_owned())
+        })
+        .collect()
+}
+
 /// The session's write scope and the room a new batch gets in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Facts {
@@ -46,29 +60,21 @@ pub(crate) fn facts(reply: &Value) -> Result<Facts, FactsError> {
         .to_owned();
     let depth = number("depth").ok_or(FactsError("depth must be a whole number"))?;
     let allowance = number("remaining").ok_or(FactsError("remaining must be a whole number"))?;
-    let limit = match reply.get("free") {
-        None | Some(Value::Null) => None,
-        Some(free) => {
-            let (key, amount) = free
-                .get("budget")
-                .and_then(Value::as_object)
-                .and_then(|budget| budget.iter().next())
-                .and_then(|(key, amount)| Some((key.clone(), amount.as_u64()?)))
-                .ok_or(FactsError("free must name one budget amount"))?;
+    let limit = crate::durable::rlm::optional(
+        reply.get("free"),
+        |free| {
+            let (key, amount) = free.get("budget")?.as_object()?.iter().next()?;
+            let amount = amount.as_u64()?;
             Some(Limit {
-                key,
+                key: key.clone(),
                 amount: amount - amount / 10,
             })
-        }
-    };
-    let deadline = match reply.get("deadlineMs") {
-        None | Some(Value::Null) => None,
-        Some(deadline) => Some(
-            deadline
-                .as_u64()
-                .ok_or(FactsError("deadlineMs must be a whole number"))?,
-        ),
-    };
+        },
+        || FactsError("free must name one budget amount"),
+    )?;
+    let deadline = crate::durable::rlm::optional(reply.get("deadlineMs"), Value::as_u64, || {
+        FactsError("deadlineMs must be a whole number")
+    })?;
     Ok(Facts {
         write_scope,
         room: Room {

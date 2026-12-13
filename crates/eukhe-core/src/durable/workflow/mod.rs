@@ -44,7 +44,7 @@ use eukhe_durable::harness::types::{
 };
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{ConversationId, TaskOptions, TaskOwnership};
+use eukhe_durable::types::ConversationId;
 use eukhe_types::daemon::agent_tree::TreePlace;
 use eukhe_types::pi_ai::{JsonValue as PiJsonValue, TextContent, UserContentBlock};
 use eukhe_types::workflow::{WorkflowRunState, WorkflowSize};
@@ -203,14 +203,18 @@ fn workflow_tool(shared: Arc<Shared>) -> Arc<ToolRegistration> {
     define_tool(tool)
 }
 
-fn optional_text(args: &PiJsonValue, key: &str) -> SessionResult<Option<String>> {
-    match args.get(key) {
-        None | Some(PiJsonValue::Null) => Ok(None),
-        Some(PiJsonValue::String(text)) => Ok(Some(text.clone())),
-        Some(_) => Err(SessionError::type_error(format!(
-            "workflow {key} must be a string"
-        ))),
-    }
+fn optional_text<'a>(args: &'a PiJsonValue, key: &str) -> SessionResult<Option<&'a str>> {
+    super::rlm::optional(args.get(key), PiJsonValue::as_str, || {
+        SessionError::type_error(format!("workflow {key} must be a string"))
+    })
+}
+
+fn non_blank(value: &PiJsonValue) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
 }
 
 #[expect(
@@ -265,7 +269,7 @@ async fn execute(
     }
     let script = optional_text(args, "script")?
         .ok_or_else(|| SessionError::type_error("workflow expects a script string"))?;
-    let request = optional_text(args, "args")?.unwrap_or_default();
+    let request = optional_text(args, "args")?.unwrap_or_default().to_owned();
     let size = match optional_text(args, "size")? {
         None => shared.settings.manager().get_workflow_size(),
         Some(name) => WorkflowSize::parse(name.trim()).ok_or_else(|| {
@@ -275,11 +279,12 @@ async fn execute(
         })?,
     };
     let resume = optional_text(args, "resume")?
-        .map(|run| run.trim().to_owned())
-        .filter(|run| !run.is_empty());
+        .map(str::trim)
+        .filter(|run| !run.is_empty())
+        .map(str::to_owned);
     // The script sees the meta error as a TypeError message.
     let parsed =
-        parse_script(&script).map_err(|error| SessionError::type_error(error.to_string()))?;
+        parse_script(script).map_err(|error| SessionError::type_error(error.to_string()))?;
     let limits = effective_limits(
         size,
         shared.settings.manager().get_subagent_max_concurrency(),
@@ -306,18 +311,9 @@ async fn execute(
                 let input = RunTaskInput::Run {
                     code: source(&record, writers, &request, &parsed.body),
                 };
-                let run = tx
-                    .create_task(
-                        definition,
-                        to_json(&input)?,
-                        TaskOptions {
-                            ownership: TaskOwnership::Conversation,
-                            conversation_id: Some(conversation_id),
-                            background: Some(true),
-                            abandon_on_restart: None,
-                        },
-                    )
-                    .await?;
+                let run =
+                    run_task::create_background_task(&tx, definition, conversation_id, &input)
+                        .await?;
                 let run_id = run.to_string();
                 tx_put_run(&tx, conversation_id, &run_id, &mut record).await?;
                 Ok((run_id, record))

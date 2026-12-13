@@ -32,6 +32,7 @@ use eukhe_durable::types::ConversationId;
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
+use super::host::optional;
 use super::RlmRuntime;
 use crate::durable::jobs::Job;
 use crate::durable::JobSettledSink;
@@ -200,7 +201,7 @@ pub(crate) async fn wait(
     let length = Duration::from_secs(wait_any::timeout_secs(ask.timeout_secs));
     let deadline = tokio::time::Instant::now() + length;
     let mut pulse = deps.jobs.pulse();
-    let mut local: Vec<bool> = ask.local.clone();
+    let mut local = ask.local;
     let mut aborted = false;
     let abort = futures::FutureExt::fuse(abort);
     futures::pin_mut!(abort);
@@ -380,43 +381,39 @@ pub(crate) fn served_text(ended: &Ended, holder: &Job) -> String {
 ///
 /// [`WaitError::Malformed`] for any other shape.
 pub(crate) fn ask_of(data: &Value) -> Result<Ask, WaitError> {
-    let named = match data.get("targets") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(items)) => Some(
-            items
-                .iter()
-                .map(|item| {
-                    item.as_str()
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned)
-                        .ok_or(WaitError::Malformed(
-                            "targets must be non-empty job id strings",
-                        ))
-                })
-                .collect::<Result<Vec<String>, WaitError>>()?,
-        ),
-        Some(_) => return Err(WaitError::Malformed("targets must be null or a list")),
-    };
-    let local = match data.get("local") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(items)) => items
+    let named = optional(data.get("targets"), Value::as_array, || {
+        WaitError::Malformed("targets must be null or a list")
+    })?
+    .map(|items| {
+        items
             .iter()
-            .map(|item| match item.as_str() {
-                Some("ready") => Ok(true),
-                Some("running") => Ok(false),
-                Some(_) | None => Err(WaitError::Malformed(
-                    "local must list \"ready\" or \"running\"",
-                )),
+            .map(|item| {
+                item.as_str()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                    .ok_or(WaitError::Malformed(
+                        "targets must be non-empty job id strings",
+                    ))
             })
-            .collect::<Result<Vec<bool>, WaitError>>()?,
-        Some(_) => return Err(WaitError::Malformed("local must be a list")),
-    };
-    let timeout_secs = match data.get("timeout_s") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(value.as_u64().ok_or(WaitError::Malformed(
-            "timeout_s must be a non-negative integer",
-        ))?),
-    };
+            .collect::<Result<Vec<String>, WaitError>>()
+    })
+    .transpose()?;
+    let local = optional(data.get("local"), Value::as_array, || {
+        WaitError::Malformed("local must be a list")
+    })?
+    .into_iter()
+    .flatten()
+    .map(|item| match item.as_str() {
+        Some("ready") => Ok(true),
+        Some("running") => Ok(false),
+        Some(_) | None => Err(WaitError::Malformed(
+            "local must list \"ready\" or \"running\"",
+        )),
+    })
+    .collect::<Result<Vec<bool>, WaitError>>()?;
+    let timeout_secs = optional(data.get("timeout_s"), Value::as_u64, || {
+        WaitError::Malformed("timeout_s must be a non-negative integer")
+    })?;
     Ok(Ask {
         named,
         local,
@@ -448,35 +445,36 @@ pub(crate) fn served(code: &str) -> Option<Ask> {
         .or_else(|| call.strip_prefix("jobs.wait"))?
         .trim_start();
     let args = call.strip_prefix('(')?.strip_suffix(')')?;
-    let mut ask = Ask {
-        named: None,
-        local: Vec::new(),
-        timeout_secs: None,
-    };
-    let mut positional = false;
+    let mut selection = None;
+    let mut timeout_secs = None;
     for arg in split_top(args)? {
         let arg = arg.trim();
         if arg.is_empty() {
             continue;
         }
         if let Some(value) = arg.strip_prefix("timeout_s") {
-            let value = value.trim_start().strip_prefix('=')?.trim();
-            ask.timeout_secs = Some(seconds(value)?);
-        } else if let Some(value) = arg.strip_prefix("targets") {
-            if positional {
-                return None;
-            }
-            positional = true;
-            ask.named = targets(value.trim_start().strip_prefix('=')?.trim())?.named();
-        } else {
-            if positional || ask.timeout_secs.is_some() {
-                return None;
-            }
-            positional = true;
-            ask.named = targets(arg)?.named();
+            timeout_secs = Some(seconds(keyword_value(value)?)?);
+            continue;
         }
+        if selection.is_some() {
+            return None;
+        }
+        let value = match arg.strip_prefix("targets") {
+            Some(value) => keyword_value(value)?,
+            None if timeout_secs.is_none() => arg,
+            None => return None,
+        };
+        selection = Some(targets(value)?);
     }
-    Some(ask)
+    Some(Ask {
+        named: selection.and_then(Selection::named),
+        local: Vec::new(),
+        timeout_secs,
+    })
+}
+
+fn keyword_value(after_name: &str) -> Option<&str> {
+    Some(after_name.trim_start().strip_prefix('=')?.trim())
 }
 
 /// `args` split at its top-level commas; `None` when a bracket or quote

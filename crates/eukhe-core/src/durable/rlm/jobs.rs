@@ -16,15 +16,14 @@
 //! session's detached cells and `bash` tool scripts; the kernel runtime
 //! adds its own `bash()` handles and the subagents.
 
-use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_bend::rules::job_notice::{self, Notice};
 use eukhe_types::job::CellStatus;
-use futures::FutureExt;
 use serde_json::{json, Value};
 
-use super::super::{HostCall, HostCallHandler, JobSettledSink};
+use super::super::{HostCall, JobSettledSink};
+use super::host::{optional, serve};
 use super::wait::{self, ask_of, ended_json, job_json};
 use super::RlmRuntime;
 use crate::durable::jobs::{self, Job, JobEvent, JobResult};
@@ -78,29 +77,11 @@ impl CellJobs {
 /// Register `jobs.list`, `jobs.wait`, `jobs.wait_event` and `jobs.cancel`
 /// (the runtime's `jobs` API).
 pub(super) fn register(runtime: &Arc<RlmRuntime>) {
-    let registry = runtime.deps.host_requests.clone();
-    registry.register("jobs.list", handler(runtime, list));
-    registry.register("jobs.wait", handler(runtime, wait));
-    registry.register("jobs.wait_event", handler(runtime, wait_event));
-    registry.register("jobs.cancel", handler(runtime, cancel));
-}
-
-fn handler<F, Fut>(runtime: &Arc<RlmRuntime>, serve: F) -> HostCallHandler
-where
-    F: Fn(Arc<RlmRuntime>, HostCall) -> Fut + Send + Sync + Copy + 'static,
-    Fut: Future<Output = anyhow::Result<Value>> + Send + 'static,
-{
-    let weak: Weak<RlmRuntime> = Arc::downgrade(runtime);
-    Arc::new(move |call: HostCall| {
-        let weak = Weak::clone(&weak);
-        async move {
-            let runtime = weak.upgrade().ok_or_else(|| {
-                anyhow::anyhow!("the session ended before the request could be served")
-            })?;
-            serve(runtime, call).await
-        }
-        .boxed()
-    })
+    let registry = &runtime.deps.host_requests;
+    registry.register("jobs.list", serve(runtime, list));
+    registry.register("jobs.wait", serve(runtime, wait));
+    registry.register("jobs.wait_event", serve(runtime, wait_event));
+    registry.register("jobs.cancel", serve(runtime, cancel));
 }
 
 fn find_job(runtime: &RlmRuntime, data: &Value) -> anyhow::Result<Job> {
@@ -157,15 +138,11 @@ async fn wait_event(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<
         .get("wait_id")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("jobs.wait_event: wait_id must be a string"))?;
-    let local = match call.data.get("local") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(
-            value
-                .as_u64()
-                .and_then(|index| usize::try_from(index).ok())
-                .ok_or_else(|| anyhow::anyhow!("jobs.wait_event: local must be an index"))?,
-        ),
-    };
+    let local = optional(
+        call.data.get("local"),
+        |value| value.as_u64().and_then(|index| usize::try_from(index).ok()),
+        || anyhow::anyhow!("jobs.wait_event: local must be an index"),
+    )?;
     let cancel = call
         .data
         .get("cancel")

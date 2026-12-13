@@ -122,11 +122,5 @@ async fn deliver(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value>
         .closing
         .admit(|| conversation.submit(draft, &cx))
         .await;
-    match admitted {
-        Some(submitted) => {
-            submitted?;
-            Ok(json!({ "admitted": true }))
-        }
-        None => Ok(json!({ "admitted": false })),
-    }
+    Ok(json!({ "admitted": admitted.transpose()?.is_some() }))
 }

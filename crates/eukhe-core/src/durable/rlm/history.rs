@@ -13,7 +13,7 @@
 //!
 //! Every answer is a value for the cell; nothing enters the transcript.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail};
 use eukhe_durable::entries::{
@@ -22,15 +22,14 @@ use eukhe_durable::entries::{
 use eukhe_durable::harness::ConversationEntryQuery;
 use eukhe_durable::types::{EntryData, EntryId, EntryRecord, ScanOrder};
 use eukhe_types::pi_ai::{AssistantContentBlock, Message, UserContent, UserContentBlock};
-use futures::future::BoxFuture;
-use futures::FutureExt;
 use serde_json::{json, Map, Value};
 
 use super::super::entries::{
     BashEntryData, CustomEntryData, BASH_ENTRY, BRANCH_SUMMARY_ENTRY, COMPACTION_SUMMARY_ENTRY,
     CUSTOM_ENTRY, CUSTOM_STATE_ENTRY,
 };
-use super::super::{HostCall, HostCallHandler};
+use super::super::HostCall;
+use super::host::{optional, serve};
 use super::{background, RlmRuntime};
 use crate::memory::Memory;
 
@@ -45,52 +44,28 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) {
     let requests = &runtime.deps.host_requests;
     requests.register(
         "history.entries",
-        serve(runtime, |runtime, call| {
-            async move { entries(&runtime, &call).await }.boxed()
+        serve(runtime, |runtime, call| async move {
+            entries(&runtime, &call).await
         }),
     );
     requests.register(
         "history.entry",
-        serve(runtime, |runtime, call| {
-            async move { entry(&runtime, &call).await }.boxed()
+        serve(runtime, |runtime, call| async move {
+            entry(&runtime, &call).await
         }),
     );
     requests.register(
         "chat.view",
-        serve(runtime, |runtime, _call| {
-            async move { view(chat_memory(&runtime)?).await }.boxed()
+        serve(runtime, |runtime, _call| async move {
+            view(chat_memory(&runtime)?).await
         }),
     );
     requests.register(
         "chat.zoom",
-        serve(runtime, |runtime, call| {
-            async move { zoom(chat_memory(&runtime)?, &call.data).await }.boxed()
+        serve(runtime, |runtime, call| async move {
+            zoom(chat_memory(&runtime)?, &call.data).await
         }),
     );
-}
-
-/// A handler served by `answer` while the session lives (held weakly: the
-/// registry lives in the deps the runtime holds).
-pub(super) fn serve<F>(runtime: &Arc<RlmRuntime>, answer: F) -> HostCallHandler
-where
-    F: Fn(Arc<RlmRuntime>, HostCall) -> BoxFuture<'static, anyhow::Result<Value>>
-        + Send
-        + Sync
-        + 'static,
-{
-    let weak: Weak<RlmRuntime> = Arc::downgrade(runtime);
-    let answer = Arc::new(answer);
-    Arc::new(move |call: HostCall| {
-        let weak = Weak::clone(&weak);
-        let answer = Arc::clone(&answer);
-        async move {
-            let runtime = weak
-                .upgrade()
-                .ok_or_else(|| anyhow!("the session ended before the request could be served"))?;
-            answer(runtime, call).await
-        }
-        .boxed()
-    })
 }
 
 fn chat_memory(runtime: &RlmRuntime) -> anyhow::Result<&Memory> {
@@ -102,13 +77,9 @@ fn chat_memory(runtime: &RlmRuntime) -> anyhow::Result<&Memory> {
 }
 
 fn whole_number(data: &Value, name: &str, request: &str) -> anyhow::Result<Option<u64>> {
-    match data.get(name) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value
-            .as_u64()
-            .map(Some)
-            .ok_or_else(|| anyhow!("{request} {name} must be a non-negative integer")),
-    }
+    optional(data.get(name), Value::as_u64, || {
+        anyhow!("{request} {name} must be a non-negative integer")
+    })
 }
 
 /// The calling cell's conversation in the open Harness.
@@ -121,13 +92,7 @@ async fn conversation(
     }
     let cx = background();
     let (id, _) = runtime.target(call.call.as_ref(), &cx).await?;
-    runtime
-        .deps
-        .harness
-        .require()?
-        .conversation(id, &cx)
-        .await?
-        .ok_or_else(|| anyhow!("conversation {id} does not exist"))
+    runtime.conversation(id, &cx).await
 }
 
 /// `history.entries {after?, limit, kind?}`: up to `limit` entries after
@@ -140,11 +105,9 @@ async fn entries(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value>
     if !(1..=MAX_PAGE).contains(&limit) {
         bail!("{REQUEST} limit must be an integer from 1 to {MAX_PAGE}");
     }
-    let kind = match call.data.get("kind") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(kind)) => Some(kind.as_str()),
-        Some(_) => bail!("{REQUEST} kind must be a string"),
-    };
+    let kind = optional(call.data.get("kind"), Value::as_str, || {
+        anyhow!("{REQUEST} kind must be a string")
+    })?;
     let conversation = conversation(runtime, call).await?;
     let page = conversation
         .entries(
@@ -158,10 +121,10 @@ async fn entries(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value>
             &background(),
         )
         .await?;
-    let next = match page.next {
-        Some(_) => page.items.last().map(|entry| entry.id.get()),
-        None => None,
-    };
+    let next = page
+        .next
+        .and_then(|_| page.items.last())
+        .map(|entry| entry.id.get());
     let mut projected = Vec::new();
     for entry in &page.items {
         if kind.is_none_or(|kind| kind == kind_name(&entry.kind)) {

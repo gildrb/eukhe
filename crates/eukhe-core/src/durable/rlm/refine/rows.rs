@@ -2,11 +2,9 @@
 //! `refinement_notice` message builders (core/messages.ts), who triggered a
 //! run, and the resolved `autoRefine` settings block.
 
-use eukhe_types::ai::UserContent;
-use eukhe_types::session::CustomMessage;
-use serde_json::json;
+use serde_json::{json, Value};
 
-use crate::autonomous::now_millis;
+use super::super::CustomNotice;
 use crate::durable::messages::{REFINEMENT_NOTICE_CUSTOM_TYPE, REFINEMENT_OUTCOME_CUSTOM_TYPE};
 use crate::refinement::executor::AutoRefineReview;
 use crate::refinement::{format_refinement_notice_body, HarnessScope, RefinementResult};
@@ -96,56 +94,51 @@ impl RefinementSource {
     }
 }
 
-/// TUI-rendered outcome message (`refinement_outcome`).
-#[must_use]
-pub fn create_refinement_outcome_message(result: &RefinementResult) -> CustomMessage {
+fn details(result: &RefinementResult, source: Option<RefinementSource>) -> Value {
     let mut details = json!({
         "refinementId": result.id,
         "summary": result.summary,
         "scope": result.scope.unwrap_or(HarnessScope::Local),
         "edits": result.applied_edits,
     });
-    if let (Some(rollback), Some(map)) = (result.rollback_of.clone(), details.as_object_mut()) {
-        map.insert("rollbackOf".to_string(), json!(rollback));
+    if let Some(source) = source {
+        details["source"] = json!(source.as_str());
     }
-    CustomMessage {
-        custom_type: REFINEMENT_OUTCOME_CUSTOM_TYPE.to_string(),
-        content: UserContent::Text(format!("Refinement complete: {}", result.summary)),
-        display: true,
-        details: Some(details),
-        timestamp: now_millis(),
-        rest: serde_json::Map::default(),
+    if let Some(rollback) = &result.rollback_of {
+        details["rollbackOf"] = json!(rollback);
     }
+    details
+}
+
+/// TUI-rendered outcome message (`refinement_outcome`).
+#[must_use]
+pub(super) fn create_refinement_outcome_message(result: &RefinementResult) -> CustomNotice {
+    let details = details(result, None);
+    CustomNotice::new(
+        REFINEMENT_OUTCOME_CUSTOM_TYPE,
+        format!("Refinement complete: {}", result.summary),
+        true,
+        Some(details),
+    )
 }
 
 /// Model-facing notice (`refinement_notice`, display=false).
 #[must_use]
-pub fn create_refinement_notice_message(
+pub(super) fn create_refinement_notice_message(
     result: &RefinementResult,
     source: RefinementSource,
-) -> CustomMessage {
-    let mut details = json!({
-        "refinementId": result.id,
-        "summary": result.summary,
-        "scope": result.scope.unwrap_or(HarnessScope::Local),
-        "edits": result.applied_edits,
-        "source": source.as_str(),
-    });
-    if let (Some(rollback), Some(map)) = (result.rollback_of.clone(), details.as_object_mut()) {
-        map.insert("rollbackOf".to_string(), json!(rollback));
-    }
-    CustomMessage {
-        custom_type: REFINEMENT_NOTICE_CUSTOM_TYPE.to_string(),
-        content: UserContent::Text(format!(
+) -> CustomNotice {
+    let details = details(result, Some(source));
+    CustomNotice::new(
+        REFINEMENT_NOTICE_CUSTOM_TYPE,
+        format!(
             "[{}-refinement]\n\n{}",
             source.as_str(),
             format_refinement_notice_body(result)
-        )),
-        display: false,
-        details: Some(details),
-        timestamp: now_millis(),
-        rest: serde_json::Map::default(),
-    }
+        ),
+        false,
+        Some(details),
+    )
 }
 
 #[cfg(test)]
@@ -166,18 +159,12 @@ mod tests {
         };
         let outcome = create_refinement_outcome_message(&result);
         assert_eq!(outcome.custom_type, "refinement_outcome");
-        assert_eq!(
-            outcome.content,
-            UserContent::Text("Refinement complete: add memory".to_string())
-        );
+        assert_eq!(outcome.text, "Refinement complete: add memory");
         assert!(outcome.display);
         let notice = create_refinement_notice_message(&result, RefinementSource::User);
         assert_eq!(notice.custom_type, "refinement_notice");
         assert!(!notice.display);
-        assert_eq!(
-            notice.content,
-            UserContent::Text("[user-refinement]\n\nadd memory".to_string())
-        );
+        assert_eq!(notice.text, "[user-refinement]\n\nadd memory");
     }
 
     #[test]
