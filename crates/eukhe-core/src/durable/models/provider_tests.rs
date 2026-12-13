@@ -13,9 +13,10 @@ use eukhe_ai::providers::faux::{
     FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
 };
 use eukhe_types::pi_ai::{
-    Context as PiContext, ImageContent, JsonObject, Modality, ProviderId, StopReason, TextContent,
-    Usage, UserMessage,
+    Context as PiContext, DoneReason, ImageContent, JsonObject, Modality, ProviderId, StopReason,
+    TextContent, Usage, UserMessage,
 };
+use futures::StreamExt;
 
 /// A session-shaped `HostDeps` over temp dirs (no Harness attached:
 /// the stream wrapper alone is under test).
@@ -1598,6 +1599,49 @@ async fn a_successful_call_resumes_a_parked_session() {
     .await;
     assert_eq!(message.stop_reason, StopReason::Stop);
     assert_eq!(fixture.runtime.quota_park(), None);
+}
+
+/// The faux provider turns `pending` into its own missing-stop error.
+/// A raw provider terminal can carry `pending` itself: it must never
+/// reach the caller as a successful answer.
+#[tokio::test]
+async fn a_raw_pending_terminal_surfaces_as_a_failure() {
+    let fixture = fixture(/*text_only*/ false);
+    let dispatch: OriginalDispatch = Arc::new(|_, _| {
+        let stream = create_assistant_message_event_stream();
+        let mut pending = faux_assistant_message("", FauxAssistantMessageOptions::default());
+        pending.stop_reason = StopReason::Pending;
+        stream.push(AssistantMessageEvent::Error {
+            reason: ErrorReason::Error,
+            error: pending,
+        });
+        stream.end(None);
+        stream
+    });
+    let events = dispatch_request(
+        Arc::clone(&fixture.runtime.inner),
+        fixture.faux_a.get_model(),
+        TranscriptContext::from_normalized_messages(Vec::new()),
+        dispatch,
+        CarriedOptions::default(),
+        /*simple*/ true,
+    )
+    .events()
+    .collect::<Vec<_>>()
+    .await;
+    assert!(
+        matches!(
+            events.as_slice(),
+            [AssistantMessageEvent::Error {
+                reason: ErrorReason::Error,
+                error: AssistantMessage {
+                    stop_reason: StopReason::Pending,
+                    ..
+                },
+            }]
+        ),
+        "{events:?}"
+    );
 }
 
 /// The serving stream's prompt progress reaches the runtime's wire

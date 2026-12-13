@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use eukhe_ai::api::builtin::load_stream_api;
 use eukhe_ai::api::lazy::lazy_stream;
-use eukhe_ai::api::{StreamFn, StreamSimpleFn};
+use eukhe_ai::api::{ProviderStreams, StreamFn, StreamSimpleFn};
 use eukhe_ai::auth::{
     ApiKeyAuth, ApiKeyCredential, ApiKeyResolveInput, AuthResult, LoginOptions, ModelAuth,
     OAuthAuth, OAuthCredential, ProviderAuth, ProviderAuthInteraction,
@@ -19,6 +19,7 @@ use eukhe_types::pi_ai::{AnyModel, Model, ProviderHeaders};
 use futures::future::BoxFuture;
 
 use super::stores::{blocking, thrown};
+use super::ProviderStream;
 use crate::models::custom::{
     ModelBuildError, ModelsConfig, ModelsJsonError, ModelsJsonLoad, ProviderConfig, ProviderError,
     RequestDedupConfig,
@@ -61,27 +62,16 @@ fn with_map_addressed_reasoning(mut provider: Provider) -> Provider {
     }
     let get_models = Arc::clone(&provider.get_models);
     provider.get_models = Arc::new(move || {
-        get_models().map(|models| {
+        get_models().map(|mut models| {
             // Share the list untouched unless some chat model needs the flag.
-            if !models.iter().any(|model| match model {
-                AnyModel::Chat(model) => needs_flag(model),
-                AnyModel::Image(_) | AnyModel::Classifier(_) => false,
-            }) {
-                return models;
+            if chat_models(&models).any(needs_flag) {
+                for entry in Arc::make_mut(&mut models) {
+                    if let AnyModel::Chat(model) = entry {
+                        model.reasoning |= needs_flag(model);
+                    }
+                }
             }
             models
-                .iter()
-                .map(|model| match model {
-                    AnyModel::Chat(chat) if needs_flag(chat) => {
-                        let mut chat = chat.clone();
-                        chat.reasoning = true;
-                        AnyModel::Chat(chat)
-                    }
-                    AnyModel::Chat(_) | AnyModel::Image(_) | AnyModel::Classifier(_) => {
-                        model.clone()
-                    }
-                })
-                .collect()
         })
     });
     provider
@@ -101,20 +91,21 @@ fn compose_layers(builtins: Vec<Provider>, models_json: &Path) -> (Vec<Provider>
     });
     let mut configs = config.providers;
     let mut providers = Vec::with_capacity(builtins.len() + configs.len());
-    for base in builtins {
-        match configs.remove(&base.id) {
-            Some(provider_config) => {
-                let id = base.id.clone();
-                match compose_provider(&id, Some(base.clone()), provider_config) {
-                    Ok(provider) => providers.push(provider),
-                    Err(source) => {
-                        diagnostics.push(ModelsJsonError::Provider { id, source });
-                        providers.push(base);
-                    }
-                }
-            }
-            None => providers.push(base),
+    let mut compose = |id: &str, base, config| match compose_provider(id, base, config) {
+        Ok(provider) => Some(provider),
+        Err(source) => {
+            diagnostics.push(ModelsJsonError::Provider {
+                id: id.to_owned(),
+                source,
+            });
+            None
         }
+    };
+    for base in builtins {
+        let layered = configs
+            .remove(&base.id)
+            .and_then(|config| compose(&base.id, Some(base.clone()), config));
+        providers.push(layered.unwrap_or(base));
     }
     // Overrides for a provider that does not exist change nothing.
     for (id, provider_config) in configs {
@@ -123,10 +114,7 @@ fn compose_layers(builtins: Vec<Provider>, models_json: &Path) -> (Vec<Provider>
             .as_ref()
             .is_some_and(|m| !m.is_empty())
         {
-            match compose_provider(&id, None, provider_config) {
-                Ok(provider) => providers.push(provider),
-                Err(source) => diagnostics.push(ModelsJsonError::Provider { id, source }),
-            }
+            providers.extend(compose(&id, None, provider_config));
         }
     }
     let diagnostics = diagnostics.iter().map(ToString::to_string).collect();
@@ -142,6 +130,14 @@ fn rewrite(config: &ProviderConfig, model: &Model) -> Result<Model, ModelBuildEr
     }
 }
 
+/// The live base catalog, empty for a provider defined only in models.json.
+fn base_catalog(base: Option<&Provider>) -> Result<Arc<[AnyModel]>, Thrown> {
+    match base {
+        Some(provider) => (provider.get_models)(),
+        None => Ok(Arc::default()),
+    }
+}
+
 /// The models of a composed provider: the built-in chat models rewritten,
 /// then the custom models upserted by id, then the built-in non-chat models.
 /// Recomputed per call so a dynamic base stays live.
@@ -151,12 +147,8 @@ fn composed_models(
     custom: Arc<[Model]>,
 ) -> GetModelsFn {
     Arc::new(move || {
-        let base_models = match &base {
-            Some(base) => Some((base.get_models)()?),
-            None => None,
-        };
-        let base_models = base_models.as_deref().unwrap_or_default();
-        let mut chat = chat_models(base_models)
+        let base_models = base_catalog(base.as_deref())?;
+        let mut chat = chat_models(&base_models)
             .map(|model| rewrite(&config, model).map_err(|error| thrown(error.to_string())))
             .collect::<Result<Vec<_>, _>>()?;
         for model in custom.iter() {
@@ -181,10 +173,7 @@ fn compose_provider(
 ) -> Result<Provider, ProviderError> {
     let base = base.map(Arc::new);
     let config = Arc::new(config);
-    let base_models = match &base {
-        Some(base) => (base.get_models)().map_err(ProviderError::BaseModels)?,
-        None => Arc::from([]),
-    };
+    let base_models = base_catalog(base.as_deref()).map_err(ProviderError::BaseModels)?;
     let defaults = chat_models(&base_models)
         .next()
         .map(|model| (model.api.as_str(), model.base_url.as_str()));
@@ -254,30 +243,32 @@ fn compose_provider(
 /// base implements streams through the base, any other through its api's
 /// built-in implementation.
 pub(super) fn layered_streams(base: Option<Arc<Provider>>) -> (StreamFn, StreamSimpleFn) {
-    let simple_base = base.clone();
-    let stream: StreamFn = Arc::new(move |model, context, options| {
+    (
+        layered_stream(base.clone(), |provider| &provider.stream, |api| &api.stream),
+        layered_stream(
+            base,
+            |provider| &provider.stream_simple,
+            |api| &api.stream_simple,
+        ),
+    )
+}
+
+fn layered_stream<Options: Send + 'static>(
+    base: Option<Arc<Provider>>,
+    provider_stream: fn(&Provider) -> &ProviderStream<Options>,
+    api_stream: fn(&ProviderStreams) -> &ProviderStream<Options>,
+) -> ProviderStream<Options> {
+    Arc::new(move |model, context, options| {
         if let Some(base) = base.as_ref().filter(|base| base_serves(base, model)) {
-            return (base.stream)(model, context, options);
+            return provider_stream(base)(model, context, options);
         }
         let api_model = model.clone();
         let context = context.clone();
         lazy_stream(model, async move {
             let api = load_stream_api(api_model.api.as_str())?;
-            Ok((api.stream)(&api_model, &context, options))
+            Ok(api_stream(&api)(&api_model, &context, options))
         })
-    });
-    let stream_simple: StreamSimpleFn = Arc::new(move |model, context, options| {
-        if let Some(base) = simple_base.as_ref().filter(|base| base_serves(base, model)) {
-            return (base.stream_simple)(model, context, options);
-        }
-        let api_model = model.clone();
-        let context = context.clone();
-        lazy_stream(model, async move {
-            let api = load_stream_api(api_model.api.as_str())?;
-            Ok((api.stream_simple)(&api_model, &context, options))
-        })
-    });
-    (stream, stream_simple)
+    })
 }
 
 /// Whether the built-in provider implements `model`'s api (TS

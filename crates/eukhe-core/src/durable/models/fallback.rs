@@ -47,12 +47,7 @@ pub fn configured_models(settings: &SettingsManager, available: &[Model]) -> Vec
         .collect();
     configured_references(settings, &registry)
         .iter()
-        .filter_map(|reference| {
-            available
-                .iter()
-                .find(|model| model_reference(model) == *reference)
-                .cloned()
-        })
+        .filter_map(|reference| super::model_by_reference(available, reference).cloned())
         .collect()
 }
 
@@ -122,12 +117,7 @@ const fn does_work(role: ModelRole) -> bool {
 #[must_use]
 pub fn signed_in_defaults(available: &[Model]) -> Vec<Model> {
     provider_defaults()
-        .filter_map(|(provider, id)| {
-            available
-                .iter()
-                .find(|model| model.provider.as_str() == provider && model.id.as_ref() == id)
-                .cloned()
-        })
+        .filter_map(|(provider, id)| super::model_by_id(available, provider, id).cloned())
         .collect()
 }
 
@@ -139,32 +129,29 @@ pub fn signed_in_defaults(available: &[Model]) -> Vec<Model> {
 /// in `candidates` then `defaults`.
 #[must_use]
 pub fn step(why: Why, candidates: &[Model], defaults: &[Model], tried: &[Model]) -> Step {
-    let offered: Vec<&Model> = candidates.iter().chain(defaults).collect();
-    let ids: Vec<String> = offered
+    // A reference always denotes its first position across all three lists.
+    let mut positions = std::collections::HashMap::new();
+    let ids: Vec<u64> = candidates
         .iter()
-        .copied()
+        .chain(defaults)
         .chain(tried)
-        .map(model_reference)
+        .enumerate()
+        .map(|(at, model)| {
+            *positions
+                .entry(model_reference(model))
+                .or_insert_with(|| u64::try_from(at).unwrap_or(u64::MAX))
+        })
         .collect();
-    let id = |model: &Model| {
-        let reference = model_reference(model);
-        let at = ids
-            .iter()
-            .position(|known| *known == reference)
-            .unwrap_or(0);
-        u64::try_from(at).unwrap_or(u64::MAX)
-    };
-    let candidate_ids: Vec<u64> = candidates.iter().map(id).collect();
-    let default_ids: Vec<u64> = defaults.iter().map(id).collect();
-    let tried_ids: Vec<u64> = tried.iter().map(id).collect();
+    let (candidate_ids, rest) = ids.split_at(candidates.len());
+    let (default_ids, tried_ids) = rest.split_at(defaults.len());
     match expect_core(
         Entry::Fallback,
-        rules::choose(why, &candidate_ids, &default_ids, &tried_ids),
+        rules::choose(why, candidate_ids, default_ids, tried_ids),
     ) {
         Choice::Keep => Step::Keep,
         Choice::Switch(at) => usize::try_from(at)
             .ok()
-            .filter(|at| *at < offered.len())
+            .filter(|at| *at < candidates.len() + defaults.len())
             .map_or(Step::End(why), Step::Switch),
         Choice::Hold { until_ms } => Step::Hold { until_ms },
         Choice::End(cause) => Step::End(cause),

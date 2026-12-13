@@ -39,7 +39,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, StopReason, Usage};
+use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, StopReason};
 use serde_json::{json, Map, Value};
 
 use crate::agent_log::{AgentLog, AgentLogLevel};
@@ -107,38 +107,6 @@ impl RequestTimingWiring {
 // Per-request clock
 // ---------------------------------------------------------------------------
 
-/// Final usage carried by the summary (TS `{input, output, cacheRead,
-/// cacheWrite}`).
-#[derive(Debug, Clone, Copy)]
-struct TimingUsage {
-    input: u64,
-    output: u64,
-    cache_read: u64,
-    cache_write: u64,
-}
-
-impl From<&Usage> for TimingUsage {
-    fn from(usage: &Usage) -> Self {
-        TimingUsage {
-            input: usage.input,
-            output: usage.output,
-            cache_read: usage.cache_read,
-            cache_write: usage.cache_write,
-        }
-    }
-}
-
-impl TimingUsage {
-    fn fields(&self) -> Value {
-        json!({
-            "input": self.input,
-            "output": self.output,
-            "cacheRead": self.cache_read,
-            "cacheWrite": self.cache_write,
-        })
-    }
-}
-
 /// The summary outcome (TS `emitSummary(outcome: "done" | "aborted" |
 /// "failed")`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,9 +142,6 @@ pub(crate) struct RequestTiming {
     request_sent_at: Option<Instant>,
     first_byte_at: Option<Instant>,
     first_token_at: Option<Instant>,
-    stop_reason: Option<String>,
-    error_message: Option<String>,
-    usage: Option<TimingUsage>,
     summary_emitted: bool,
 }
 
@@ -192,9 +157,6 @@ pub(crate) fn start(wiring: Arc<RequestTimingWiring>, model: &str) -> RequestTim
         request_sent_at: None,
         first_byte_at: None,
         first_token_at: None,
-        stop_reason: None,
-        error_message: None,
-        usage: None,
         summary_emitted: false,
     }
 }
@@ -243,16 +205,13 @@ impl RequestTiming {
         // sent) the delta spans from the clock's creation, not just the
         // wire wait (TS `phaseFrom`, whose fallback label is kept
         // byte-identical to the old lines).
-        let (from, phase_from) = match self.request_sent_at {
-            Some(sent) => (sent, None),
-            None => (self.started_at, Some("prompt-built")),
-        };
+        let from = self.request_sent_at.unwrap_or(self.started_at);
         let phase_ms = round_ms(elapsed_ms(from, now));
         let mut fields = Map::new();
         fields.insert("phase".to_string(), json!("first-byte"));
         fields.insert("phaseMs".to_string(), json!(phase_ms));
-        if let Some(phase_from) = phase_from {
-            fields.insert("phaseFrom".to_string(), json!(phase_from));
+        if self.request_sent_at.is_none() {
+            fields.insert("phaseFrom".to_string(), json!("prompt-built"));
         }
         self.emit("request timing", fields);
     }
@@ -280,10 +239,7 @@ impl RequestTiming {
     /// summary with the final message's usage, stop reason, and error
     /// message. Safe to call once; later calls are ignored.
     pub(crate) fn done(&mut self, message: &AssistantMessage) {
-        self.stop_reason = Some(message.stop_reason.as_str().to_string());
-        self.error_message.clone_from(&message.error_message);
-        self.usage = Some(TimingUsage::from(&message.usage));
-        self.emit_summary(Outcome::Done);
+        self.emit_summary(Outcome::Done, message);
     }
 
     /// Terminal failure before or without a done (the stream's error
@@ -291,18 +247,16 @@ impl RequestTiming {
     /// summary. An aborted stop reason reports as aborted, exactly like
     /// the TS error-event arm.
     pub(crate) fn failed(&mut self, error: &AssistantMessage) {
-        self.stop_reason = Some(error.stop_reason.as_str().to_string());
-        self.error_message.clone_from(&error.error_message);
-        self.usage = Some(TimingUsage::from(&error.usage));
-        self.emit_summary(if error.stop_reason == StopReason::Aborted {
+        let outcome = if error.stop_reason == StopReason::Aborted {
             Outcome::Aborted
         } else {
             Outcome::Failed
-        });
+        };
+        self.emit_summary(outcome, error);
     }
 
     /// Emit the summary with every known phase delta (TS `emitSummary`).
-    fn emit_summary(&mut self, outcome: Outcome) {
+    fn emit_summary(&mut self, outcome: Outcome, message: &AssistantMessage) {
         if self.summary_emitted {
             return;
         }
@@ -344,15 +298,23 @@ impl RequestTiming {
             "totalMs".to_string(),
             json!(round_ms(elapsed_ms(self.started_at, done_at))),
         );
-        if let Some(stop_reason) = &self.stop_reason {
-            fields.insert("stopReason".to_string(), json!(stop_reason));
-        }
-        if let Some(error_message) = &self.error_message {
+        fields.insert(
+            "stopReason".to_string(),
+            json!(message.stop_reason.as_str()),
+        );
+        if let Some(error_message) = &message.error_message {
             fields.insert("errorMessage".to_string(), json!(error_message));
         }
-        if let Some(usage) = self.usage {
-            fields.insert("usage".to_string(), usage.fields());
-        }
+        let usage = &message.usage;
+        fields.insert(
+            "usage".to_string(),
+            json!({
+                "input": usage.input,
+                "output": usage.output,
+                "cacheRead": usage.cache_read,
+                "cacheWrite": usage.cache_write,
+            }),
+        );
         self.wiring.info("request timing summary", fields);
     }
 
@@ -392,7 +354,7 @@ fn round_ms(delta_ms: f64) -> f64 {
 mod tests {
     use super::*;
     use eukhe_types::pi_ai::{
-        Api, AssistantContentBlock, KnownApi, ProviderId, ThinkingContent, UsageCost,
+        Api, AssistantContentBlock, KnownApi, ProviderId, ThinkingContent, Usage, UsageCost,
     };
 
     /// Tests that touch the `EUKHE_REQUEST_TIMING` env serialize on this

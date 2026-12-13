@@ -37,6 +37,8 @@
 //! daemon's faux-script sessions share one collection across workers and
 //! stay unwrapped: faux-script sessions get no failover.
 
+mod request;
+
 use crate::cron::JobSource;
 use eukhe_ai::api::lazy::lazy_stream;
 use eukhe_ai::api::{StreamFn, StreamSimpleFn};
@@ -53,9 +55,7 @@ use eukhe_ai::utils::diagnostics::Thrown;
 use eukhe_ai::utils::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEventStream,
 };
-use eukhe_ai::utils::retry::{
-    is_retryable_assistant_error, server_retry_after_ms, QUOTA_PARK_DIAGNOSTIC,
-};
+use eukhe_ai::utils::retry::{is_retryable_assistant_error, QUOTA_PARK_DIAGNOSTIC};
 use eukhe_ai::utils::stream_idle::StreamClock;
 use eukhe_chord::context::AbortSignal;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -68,18 +68,17 @@ use eukhe_durable::types::{ConversationId, TypedEntryDraft};
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::{
     AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent, DiagnosticKind,
-    DoneReason, ErrorReason, Message, Modality, Model, PromptProgress, ProviderId, StopReason,
+    ErrorReason, Message, Modality, Model, PromptProgress, ProviderId, StopReason,
     TranscriptContext, Usage, UserContent, UserContentBlock,
 };
 use futures::future::BoxFuture;
-use futures::{FutureExt, StreamExt};
+use futures::FutureExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::broadcast;
 
 use eukhe_bend::rules::fallback::Why;
-use eukhe_bend::rules::retry::{Switch, Tried};
 
 use super::accounts::{AccountBook, AccountFailure, AccountStep};
 use super::backups;
@@ -94,7 +93,7 @@ use super::park::{
     PROVIDER_QUOTA_RESUME_ENTRY, QUOTA_RESUME_CRON_LABEL, QUOTA_RESUME_MARKER_TEXT,
 };
 use super::timing::{self, RequestTiming};
-use super::MODEL_BACKUP_SWITCH_CUSTOM_TYPE;
+use super::{ProviderStream, MODEL_BACKUP_SWITCH_CUSTOM_TYPE};
 use crate::cron::rlm_heartbeat::{RlmHeartbeatMutation, SessionBinding};
 use crate::cron::store::{AgentCronJobStore, CreateAgentCronJobInput};
 use crate::cron::JobStatus;
@@ -373,58 +372,18 @@ impl ProviderRuntime {
                     provider.id.clone(),
                     (Arc::clone(&original_stream), Arc::clone(&original_simple)),
                 );
-            let weak = Arc::downgrade(&runtime.inner);
-            provider.stream = Arc::new(move |model, context, options| {
-                let Some(inner) = weak.upgrade() else {
-                    return original_stream(model, context, options);
-                };
-                let carried = CarriedOptions::of(&options.stream.request);
-                let dispatch: OriginalDispatch = {
-                    let original = Arc::clone(&original_stream);
-                    let settings = Arc::clone(&inner.deps.settings);
-                    let privacy = inner.privacy.clone();
-                    let options = options;
-                    Arc::new(move |model, context| {
-                        send_private(&settings, &privacy, model, context, |context| {
-                            original(model, context, options.clone())
-                        })
-                    })
-                };
-                dispatch_request(
-                    inner,
-                    model.clone(),
-                    context.clone(),
-                    dispatch,
-                    carried,
-                    false,
-                )
-            });
-            let weak = Arc::downgrade(&runtime.inner);
-            provider.stream_simple = Arc::new(move |model, context, options| {
-                let Some(inner) = weak.upgrade() else {
-                    return original_simple(model, context, options);
-                };
-                let carried = CarriedOptions::of(&options.stream.request);
-                let dispatch: OriginalDispatch = {
-                    let original = Arc::clone(&original_simple);
-                    let settings = Arc::clone(&inner.deps.settings);
-                    let privacy = inner.privacy.clone();
-                    let options = options;
-                    Arc::new(move |model, context| {
-                        send_private(&settings, &privacy, model, context, |context| {
-                            original(model, context, options.clone())
-                        })
-                    })
-                };
-                dispatch_request(
-                    inner,
-                    model.clone(),
-                    context.clone(),
-                    dispatch,
-                    carried,
-                    true,
-                )
-            });
+            provider.stream = wrapped_stream(
+                &runtime.inner,
+                original_stream,
+                |options| &options.stream.request,
+                /*simple*/ false,
+            );
+            provider.stream_simple = wrapped_stream(
+                &runtime.inner,
+                original_simple,
+                |options| &options.stream.request,
+                /*simple*/ true,
+            );
             if let Some(oauth) = provider.auth.oauth.take() {
                 provider.auth.oauth = Some(Arc::new(LoginWatch {
                     oauth,
@@ -652,11 +611,7 @@ pub(super) const LOGIN_EXPIRED_DIAGNOSTIC: &str = "login_expired";
 /// is the failure ([`login_failed_message`]).
 fn login_failed_stream(model: &Model, error: &str) -> AssistantMessageEventStream {
     let out = create_assistant_message_event_stream();
-    out.push(AssistantMessageEvent::Error {
-        reason: ErrorReason::Error,
-        error: login_failed_message(model, error),
-    });
-    out.end(None);
+    finish_error(&out, ErrorReason::Error, login_failed_message(model, error));
     out
 }
 
@@ -676,6 +631,39 @@ fn poisoned<T>(error: std::sync::PoisonError<T>) -> T {
     error.into_inner()
 }
 
+/// Bind the primary's own options. Both stream APIs dispatch privately
+/// while the session lives and return to the original stream afterwards.
+fn wrapped_stream<Options: Clone + Send + Sync + 'static>(
+    inner: &Arc<Inner>,
+    original: ProviderStream<Options>,
+    request: fn(&Options) -> &ProviderRequestOptions,
+    simple: bool,
+) -> ProviderStream<Options> {
+    let weak = Arc::downgrade(inner);
+    Arc::new(move |model, context, options| {
+        let Some(inner) = weak.upgrade() else {
+            return original(model, context, options);
+        };
+        let carried = CarriedOptions::of(request(&options));
+        let original = Arc::clone(&original);
+        let settings = Arc::clone(&inner.deps.settings);
+        let privacy = inner.privacy.clone();
+        let dispatch: OriginalDispatch = Arc::new(move |model, context| {
+            send_private(&settings, &privacy, model, context, |context| {
+                original(model, context, options.clone())
+            })
+        });
+        dispatch_request(
+            inner,
+            model.clone(),
+            context.clone(),
+            dispatch,
+            carried,
+            simple,
+        )
+    })
+}
+
 /// Drive one provider request through the eukhe behaviors: image routing,
 /// request timing, the failover chain, and the quota park at its give-up.
 /// Events of the serving attempt stream out live; the terminal event is the
@@ -691,424 +679,9 @@ fn dispatch_request(
     let out = create_assistant_message_event_stream();
     let output = out.clone();
     tokio::spawn(async move {
-        run_request(inner, model, context, original, carried, simple, output).await;
+        request::run_request(inner, model, context, original, carried, simple, output).await;
     });
     out
-}
-
-/// The wrapped request's driver.
-async fn run_request(
-    inner: Arc<Inner>,
-    model: Model,
-    context: TranscriptContext,
-    original: OriginalDispatch,
-    carried: CarriedOptions,
-    simple: bool,
-    out: AssistantMessageEventStream,
-) {
-    let settings = inner.deps.settings.manager();
-    // Sticky `model.backups` serving: a session a dead end moved to a
-    // backup keeps asking for the model it failed on; the backup answers
-    // for it until `/model` resets the choice.
-    let session_model = model.clone();
-    let model = sticky_backup(&inner, model);
-    // Image-model routing: images on a text-only session model route to
-    // the image role's model (`imageModel`, else `modelRoles.all`) or fail
-    // with the actionable refusal.
-    let mut serving = match image_route::resolve(
-        context_has_images(&context),
-        &model,
-        || {
-            crate::models::roles::role_model(
-                settings.cvars(),
-                eukhe_types::model_roles::ModelRole::Image,
-            )
-        },
-        &inner.models,
-    ) {
-        ImageRoute::None => model,
-        ImageRoute::Route(routed) => routed,
-        ImageRoute::Refuse(text) => {
-            let message = refuted_message(&model, &text);
-            out.push(AssistantMessageEvent::Error {
-                reason: ErrorReason::Error,
-                error: message,
-            });
-            out.end(None);
-            return;
-        }
-    };
-    let mut timing_clock = timing::RequestTimingWiring::enabled(request_timing_flag(&settings))
-        .then(|| timing::start(Arc::clone(&inner.timing), &model_reference(&serving)));
-    if let Some(clock) = timing_clock.as_mut() {
-        clock.request_sent();
-    }
-    let primary = serving.clone();
-    let mut failover = failover_policy(&settings);
-    // A request to a provider that drops every repeat of its key may go
-    // out again after a crash (spec O7): every send of it must reach that
-    // provider, so it never fails over to another.
-    if inner
-        .models
-        .get_provider(primary.provider.as_str())
-        .is_some_and(|provider| provider.dedups_requests)
-    {
-        failover.enabled = false;
-    }
-    let mut primary_dispatch = Arc::clone(&original);
-    let mut dispatch = original;
-    // The request's chain (the primary, then its failover candidates),
-    // built at its first retryable failure, and its failed attempts,
-    // oldest first (H3): the walk never sends the request back at once
-    // to a provider it left.
-    let mut chain: Vec<Model> = Vec::new();
-    let mut tried: Vec<Tried> = Vec::new();
-    let mut switches = 0u32;
-    // A request that left its primary and gives up surfaces the primary's
-    // own latest failure (its quota block is the one that parks), with one
-    // line naming each backup tried and that backup's latest error.
-    let mut primary_failure: Option<AssistantMessage> = None;
-    let mut backup_failures: Vec<(String, String)> = Vec::new();
-    // The configured models the request moved to after its own model could
-    // not go on, in order (`laws/fallback.bend`); after the first move the
-    // sibling walk is over. `left_for`: why the request left its own model.
-    let mut moved: Vec<Model> = Vec::new();
-    let mut left_for: Option<Why> = None;
-    // The waits for an account's reset the request may still take: the
-    // run's retries.
-    let mut account_waits = if settings.get_retry_enabled() {
-        settings.get_retry_max_retries()
-    } else {
-        0
-    };
-    // A provider whose every account login this run found unusable is not
-    // tried again: the request starts on the model the run went on with,
-    // as one whose login just failed would move there ([`DeadLogin`]). A
-    // provider with an account left goes on with it (`laws/account.bend`).
-    let dead = provider_dead_login(&inner, &primary.provider).filter(|dead| {
-        failover.enabled
-            && (!context_has_images(&context) || dead.moved_to.input.contains(&Modality::Image))
-    });
-    if let Some(dead) = dead {
-        let _recorded = take_login_failure(&inner.logins, &primary.provider);
-        primary_failure = Some(login_failed_message(&primary, &dead.error));
-        left_for = Some(Why::Login);
-        dispatch = original_dispatch(&inner, &dead.moved_to, carried.clone(), simple);
-        serving = dead.moved_to.clone();
-        moved.push(dead.moved_to);
-    }
-    loop {
-        // Each attempt opens with its own `start`, which drops the failed
-        // attempt's partial downstream (the event protocol). A provider
-        // whose login refresh just failed gets no send on the stale login.
-        let mut events = match take_login_failure(&inner.logins, &serving.provider) {
-            Some(error) => login_failed_stream(&serving, &error),
-            None => dispatch(&serving, &context),
-        }
-        .events();
-        let mut terminal: Option<AssistantMessage> = None;
-        while let Some(event) = events.next().await {
-            if let Some(clock) = timing_clock.as_mut() {
-                clock.event(&event);
-            }
-            match &event {
-                AssistantMessageEvent::Done { message, .. } => {
-                    terminal = Some(message.clone());
-                }
-                AssistantMessageEvent::Error { error, .. } => {
-                    terminal = Some(error.clone());
-                }
-                AssistantMessageEvent::PromptProgress { progress, .. } => {
-                    let _ = inner
-                        .events
-                        .send(ProviderWireEvent::PromptProgress(*progress));
-                    out.push(event);
-                }
-                AssistantMessageEvent::Start { .. }
-                | AssistantMessageEvent::TextStart { .. }
-                | AssistantMessageEvent::TextDelta { .. }
-                | AssistantMessageEvent::TextEnd { .. }
-                | AssistantMessageEvent::ThinkingStart { .. }
-                | AssistantMessageEvent::ThinkingDelta { .. }
-                | AssistantMessageEvent::ThinkingEnd { .. }
-                | AssistantMessageEvent::ToolCallStart { .. }
-                | AssistantMessageEvent::ToolCallDelta { .. }
-                | AssistantMessageEvent::ToolCallEnd { .. } => out.push(event),
-            }
-        }
-        let Some(message) = terminal else {
-            // A stream that ends without a terminal event keeps the
-            // provider's own contract breach: surface nothing further.
-            out.end(None);
-            return;
-        };
-        // An error and a `pending` terminal both end the request as a
-        // failure (`finish_failure`): a backup's records one as tried.
-        let failed = matches!(message.stop_reason, StopReason::Error | StopReason::Pending);
-        if failed {
-            if model_reference(&serving) == model_reference(&primary) {
-                primary_failure = Some(message.clone());
-            } else {
-                let reference = model_reference(&serving);
-                let error = final_error_of(&message);
-                match backup_failures
-                    .iter_mut()
-                    .find(|(tried, _)| *tried == reference)
-                {
-                    Some((_, latest)) => *latest = error,
-                    None => backup_failures.push((reference, error)),
-                }
-            }
-        }
-        // Accounts first: a usage or rate limit, or a login that cannot
-        // refresh, moves the request to another account of the same
-        // provider and the same model before any other model
-        // (`laws/account.bend`); with every account out, the model
-        // fallback takes the request for why they are out.
-        let mut accounts_out: Option<Why> = None;
-        if failed {
-            match account_turn(
-                &inner,
-                &settings,
-                &serving.provider,
-                &message,
-                account_waits,
-            ) {
-                AccountTurn::Go {
-                    delay_ms,
-                    switch,
-                    cause,
-                } => {
-                    if delay_ms > 0 {
-                        account_waits = account_waits.saturating_sub(1);
-                    }
-                    switches += 1;
-                    let _ = inner.events.send(ProviderWireEvent::AutoRetryStart {
-                        attempt: switches,
-                        max_attempts: failover.max_switches,
-                        delay_ms,
-                        error_message: switch.as_ref().map_or(cause, AccountSwitch::text),
-                        backup_model: model_reference(&serving),
-                    });
-                    if let Some(switch) = switch {
-                        record_switch(&inner, switch);
-                    }
-                    if waited_out(&carried, delay_ms).await {
-                        out.push(AssistantMessageEvent::Error {
-                            reason: ErrorReason::Aborted,
-                            error: AssistantMessage {
-                                stop_reason: StopReason::Aborted,
-                                ..message
-                            },
-                        });
-                        out.end(None);
-                        return;
-                    }
-                    // The account's credential resolves anew; the primary's
-                    // own options carried the account before.
-                    dispatch = original_dispatch(&inner, &serving, carried.clone(), simple);
-                    if model_reference(&serving) == model_reference(&primary) {
-                        primary_dispatch = Arc::clone(&dispatch);
-                    }
-                    continue;
-                }
-                AccountTurn::Out(why) => accounts_out = Some(why),
-                AccountTurn::Stays => {}
-            }
-        }
-        let retryable =
-            message.stop_reason == StopReason::Error && is_retryable_assistant_error(&message);
-        let next = if retryable && failover.enabled && moved.is_empty() && accounts_out.is_none() {
-            if chain.is_empty() {
-                chain = failover_chain(&inner, &primary, &settings, &carried).await;
-            }
-            let at = chain
-                .iter()
-                .position(|model| model.provider == serving.provider)
-                .unwrap_or(0);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a server wait is a whole, positive number of ms"
-            )]
-            let server_wait_ms =
-                server_retry_after_ms(&message).map(|ms| ms.max(0.0).ceil() as u64);
-            tried.push(Tried { at, server_wait_ms });
-            next_switch(chain.len(), &tried, &failover)
-        } else {
-            None
-        };
-        let Some(Switch { to, delay_ms }) = next else {
-            // A switched request reports recovered only for a real answer.
-            if switches > 0 && !failed && message.stop_reason != StopReason::Aborted {
-                let _ = inner.events.send(ProviderWireEvent::AutoRetryEnd {
-                    success: true,
-                    attempt: switches,
-                    final_error: None,
-                    restored_model: Some(model_reference(&primary)),
-                });
-            }
-            if failed {
-                // The model cannot go on: the request moves to another model
-                // the user configured or another signed-in provider's
-                // default, unless its provider keeps every send (failover
-                // off). A wait or an end surfaces the failure; an end with
-                // a fix surfaces its report in place of the failure's text;
-                // the park of a usage limit is `finish_failure`'s.
-                let mut report = None;
-                if failover.enabled {
-                    let (failing, failure) = match (&primary_failure, moved.is_empty()) {
-                        (Some(primary_failure), true) => (&primary, primary_failure),
-                        (Some(_) | None, _) => (&serving, &message),
-                    };
-                    let request = MoveRequest {
-                        primary: &primary,
-                        session: &session_model,
-                        moved: &moved,
-                        images: context_has_images(&context),
-                        accounts_out,
-                    };
-                    match model_move(&inner, &settings, &carried, &request, failing, failure).await
-                    {
-                        Move::To {
-                            model,
-                            reason,
-                            why,
-                            sticky,
-                        } => {
-                            // A login found unusable stays so for the run.
-                            if why == Why::Login {
-                                mark_dead_login(
-                                    &inner,
-                                    &failing.provider,
-                                    &DeadLogin {
-                                        error: final_error_of(failure),
-                                        moved_to: (*model).clone(),
-                                    },
-                                );
-                            }
-                            if sticky {
-                                inner
-                                    .backup_serving
-                                    .lock()
-                                    .unwrap_or_else(poisoned)
-                                    .insert(model_reference(&session_model), (*model).clone());
-                            }
-                            switches += 1;
-                            let _ = inner.events.send(ProviderWireEvent::AutoRetryStart {
-                                attempt: switches,
-                                max_attempts: failover.max_switches,
-                                delay_ms: 0,
-                                error_message: reason,
-                                backup_model: model_reference(&model),
-                            });
-                            dispatch = original_dispatch(&inner, &model, carried.clone(), simple);
-                            serving = (*model).clone();
-                            if moved.is_empty() {
-                                left_for = Some(why);
-                            }
-                            moved.push(*model);
-                            continue;
-                        }
-                        Move::Stays => {}
-                        Move::Ends(text) => report = Some(text),
-                    }
-                }
-                // A failure after a backup failed surfaces the primary's
-                // latest failure, as the primary's, with the backups named;
-                // a failure that never left the primary surfaces as it is.
-                let (mut message, backups) = match primary_failure {
-                    Some(primary_failure) if !backup_failures.is_empty() => {
-                        (primary_failure, failover_note(&backup_failures))
-                    }
-                    Some(_) | None => (message, None),
-                };
-                // A request that left its own model and found no other to
-                // answer ends on the reason it left, reported with its fix.
-                let report = report.or_else(|| {
-                    left_for.filter(|_| backups.is_some()).and_then(|why| {
-                        fallback::end_report(why, &primary, &final_error_of(&message))
-                    })
-                });
-                if let Some(report) = report {
-                    message.error_message = Some(report);
-                }
-                finish_failure(inner, out, timing_clock, message, backups, &settings).await;
-                return;
-            }
-            if message.stop_reason == StopReason::Aborted {
-                // An aborted request surfaces as the stream's own abort
-                // terminal; the failover chain never retries it.
-                out.push(AssistantMessageEvent::Error {
-                    reason: ErrorReason::Aborted,
-                    error: message,
-                });
-                out.end(None);
-                return;
-            }
-            if let Some(clock) = timing_clock.as_mut() {
-                clock.done(&message);
-            }
-            // The model the request asked for answered (or its sibling for
-            // it): its failures in a row are over. A request that left a
-            // dead login: the run goes on with the model that answered.
-            if moved.is_empty() {
-                inner
-                    .failures
-                    .lock()
-                    .unwrap_or_else(poisoned)
-                    .remove(&model_reference(&primary));
-            } else if left_for == Some(Why::Login) {
-                for (_, dead) in inner
-                    .dead_logins
-                    .lock()
-                    .unwrap_or_else(poisoned)
-                    .iter_mut()
-                    .filter(|((provider, _), _)| *provider == primary.provider.as_str())
-                {
-                    dead.moved_to = serving.clone();
-                }
-            }
-            resume_if_parked(&inner).await;
-            out.push(AssistantMessageEvent::Done {
-                reason: done_reason_of(&message),
-                message,
-            });
-            out.end(None);
-            return;
-        };
-        let candidate = chain[to].clone();
-        switches += 1;
-        let _ = inner.events.send(ProviderWireEvent::AutoRetryStart {
-            attempt: switches,
-            max_attempts: failover.max_switches,
-            delay_ms,
-            error_message: final_error_of(&message),
-            backup_model: model_reference(&candidate),
-        });
-        // A return to a provider the request left waits its backoff; an
-        // abort during the wait ends the request.
-        if waited_out(&carried, delay_ms).await {
-            out.push(AssistantMessageEvent::Error {
-                reason: ErrorReason::Aborted,
-                error: AssistantMessage {
-                    stop_reason: StopReason::Aborted,
-                    ..message
-                },
-            });
-            out.end(None);
-            return;
-        }
-        // The primary keeps the caller's own request options; a sibling
-        // dispatches through its provider's original stream function
-        // (never its wrapper).
-        dispatch = if to == 0 {
-            Arc::clone(&primary_dispatch)
-        } else {
-            original_dispatch(&inner, &candidate, carried.clone(), simple)
-        };
-        serving = candidate;
-    }
 }
 
 /// The original stream function of `model`'s provider with that provider's
@@ -1237,33 +810,14 @@ async fn finish_failure(
     if let Some(backups) = backups {
         message.error_message = Some(format!("{} {backups}", final_error_of(&message)));
     }
-    out.push(AssistantMessageEvent::Error {
-        reason: error_reason_of(&message),
-        error: message,
-    });
+    finish_error(&out, ErrorReason::Error, message);
+}
+
+fn finish_error(out: &AssistantMessageEventStream, reason: ErrorReason, error: AssistantMessage) {
+    out.push(AssistantMessageEvent::Error { reason, error });
     out.end(None);
 }
 
-/// The `done` reason of a successful terminal message.
-fn done_reason_of(message: &AssistantMessage) -> DoneReason {
-    match message.stop_reason {
-        StopReason::Stop | StopReason::Pending | StopReason::Error | StopReason::Aborted => {
-            DoneReason::Stop
-        }
-        StopReason::Length => DoneReason::Length,
-        StopReason::ToolUse => DoneReason::ToolUse,
-        StopReason::Deferred => DoneReason::Deferred,
-    }
-}
-
-/// The `error` reason of a failed terminal message.
-fn error_reason_of(message: &AssistantMessage) -> ErrorReason {
-    if message.stop_reason == StopReason::Aborted {
-        ErrorReason::Aborted
-    } else {
-        ErrorReason::Error
-    }
-}
 /// The user-visible error text of a failed turn (TS `errorMessage ||
 /// "Unknown error"`).
 fn final_error_of(message: &AssistantMessage) -> String {
@@ -1290,9 +844,13 @@ fn failover_note(backups: &[(String, String)]) -> Option<String> {
     Some(format!("({})", tried.join("; ")))
 }
 
-/// The `requestTiming` settings flag of the session.
-fn request_timing_flag(settings: &SettingsManager) -> bool {
-    settings.get_request_timing()
+/// Both account waits and the model fallback use the run's retry limit.
+fn retry_limit(settings: &SettingsManager) -> u64 {
+    if settings.get_retry_enabled() {
+        settings.get_retry_max_retries()
+    } else {
+        0
+    }
 }
 
 /// The failover policy from the settings (`retry.failover`): the old
@@ -1464,10 +1022,7 @@ fn account_turn(
             .position(|account| account.identity == identity)
             .map_or_else(|| identity.to_owned(), |at| accounts[at].label(at + 1))
     };
-    let from = inner
-        .accounts
-        .current(provider, &accounts)
-        .map_or_default(|account| account.identity);
+    let from = inner.accounts.current_identity(provider, &accounts);
     let now = now_millis();
     let error = final_error_of(message);
     let cause = match failure {
@@ -1650,10 +1205,11 @@ async fn backup_move(
     let entries: Vec<backups::Entry> = {
         let parked = inner.parked_models.lock().unwrap_or_else(poisoned);
         std::iter::once(failing)
-            .chain(references.iter().filter_map(|reference| {
-                all.iter()
-                    .find(|model| model_reference(model) == reference.as_str())
-            }))
+            .chain(
+                references
+                    .iter()
+                    .filter_map(|reference| super::model_by_reference(&all, reference)),
+            )
             .map(|model| backups::Entry {
                 tried: model_reference(model) == model_reference(request.primary)
                     || request
@@ -1733,10 +1289,7 @@ async fn model_move(
     let defaults: Vec<Model> = fallback::signed_in_defaults(&available)
         .into_iter()
         .filter(|model| serves(model))
-        .filter(|model| match why {
-            Why::Login => model.provider != failing.provider,
-            Why::Failed { .. } | Why::Quota { .. } | Why::Unset => true,
-        })
+        .filter(|model| why != Why::Login || model.provider != failing.provider)
         .collect();
     let tried: Vec<Model> = std::iter::once(request.primary.clone())
         .chain(request.moved.iter().cloned())
@@ -1810,12 +1363,10 @@ fn failure_why(
         *count = count.saturating_add(1);
         *count
     };
-    let retries = if settings.get_retry_enabled() {
-        settings.get_retry_max_retries()
-    } else {
-        0
-    };
-    Some(Why::Failed { failures, retries })
+    Some(Why::Failed {
+        failures,
+        retries: retry_limit(settings),
+    })
 }
 
 /// Record that requests to `from` went to `to` because of `reason`: one
@@ -1881,11 +1432,12 @@ async fn read_park_doc(
     Ok(from_json(&draft.value()?).ok())
 }
 
-/// Write the park document in one commit alongside an optional entry row.
+/// Write the park document and its transition row in one commit.
 async fn write_park(
     inner: &Inner,
     state: Option<&ParkDocState>,
-    row: Option<(&'static str, serde_json::Value)>,
+    custom_type: &'static str,
+    data: serde_json::Value,
 ) -> SessionResult<()> {
     let Some(root) = inner.deps.harness.root() else {
         return Ok(());
@@ -1896,21 +1448,19 @@ async fn write_park(
         move |tx| async move {
             let draft = tx.doc(&PARK_DOC, conversation).await?;
             write_park_doc(&draft, &state.unwrap_or_default())?;
-            if let Some((custom_type, data)) = row {
-                tx.append_entry(
-                    conversation,
-                    CUSTOM_STATE_ENTRY.draft(&TypedEntryDraft {
-                        model: None,
-                        data: CustomStateData {
-                            custom_type: custom_type.to_owned(),
-                            data: Some(data),
-                        },
-                        head: None,
-                        edits: None,
-                    })?,
-                )
-                .await?;
-            }
+            tx.append_entry(
+                conversation,
+                CUSTOM_STATE_ENTRY.draft(&TypedEntryDraft {
+                    model: None,
+                    data: CustomStateData {
+                        custom_type: custom_type.to_owned(),
+                        data: Some(data),
+                    },
+                    head: None,
+                    edits: None,
+                })?,
+            )
+            .await?;
             Ok(())
         },
         &BACKGROUND_CONTEXT,
@@ -1983,10 +1533,8 @@ async fn park_for_quota_reset(
             if let Err(write_error) = write_park(
                 inner,
                 Some(&state),
-                Some((
-                    PROVIDER_QUOTA_PARK_ENTRY,
-                    park_entry_data(park.resume_at_ms, park.park_count, Some(&rebuilt), None),
-                )),
+                PROVIDER_QUOTA_PARK_ENTRY,
+                park_entry_data(park.resume_at_ms, park.park_count, Some(&rebuilt), None),
             )
             .await
             {
@@ -2013,20 +1561,22 @@ async fn park_for_quota_reset(
                 resume_after_ms,
                 end,
             } => (resume_after_ms, end),
-            ProviderParkDecision::None { reason } => match reason {
-                NoParkReason::Disabled | NoParkReason::ParkBudget | NoParkReason::Deadline => {
-                    // The episode ends here: a stale park's wake already fired,
-                    // so nothing else would resume it.
-                    if let Some(park) = existing.filter(|park| park.resume_at_ms <= now) {
-                        if let Some(job_id) = &park.job_id {
-                            cancel_wake_job(inner, job_id);
-                        }
-                        clear_park(inner, "wake-error").await;
+            ProviderParkDecision::None {
+                reason: NoParkReason::Disabled | NoParkReason::ParkBudget | NoParkReason::Deadline,
+            } => {
+                // The episode ends here: a stale park's wake already fired,
+                // so nothing else would resume it.
+                if let Some(park) = existing {
+                    if let Some(job_id) = &park.job_id {
+                        cancel_wake_job(inner, job_id);
                     }
-                    return None;
+                    clear_park(inner, "wake-error").await;
                 }
-                NoParkReason::NoReset => return None,
-            },
+                return None;
+            }
+            ProviderParkDecision::None {
+                reason: NoParkReason::NoReset,
+            } => return None,
         };
     let resume_at_ms = now.saturating_add(resume_after_ms);
     // The old park cancels the existing wake before arming the replacement.
@@ -2049,15 +1599,13 @@ async fn park_for_quota_reset(
     if let Err(write_error) = write_park(
         inner,
         Some(&state),
-        Some((
-            PROVIDER_QUOTA_PARK_ENTRY,
-            park_entry_data(
-                resume_at_ms,
-                park_count,
-                Some(&job_id),
-                Some(message.provider.as_str()),
-            ),
-        )),
+        PROVIDER_QUOTA_PARK_ENTRY,
+        park_entry_data(
+            resume_at_ms,
+            park_count,
+            Some(&job_id),
+            Some(message.provider.as_str()),
+        ),
     )
     .await
     {
@@ -2106,12 +1654,13 @@ async fn resume_if_parked(inner: &Arc<Inner>) {
         .job_id
         .as_deref()
         .is_some_and(|job_id| wake_job_fired(inner, job_id));
-    clear_park(inner, if woken { "wake" } else { "early" }).await;
     if woken {
-        return;
+        clear_park(inner, "wake").await;
+    } else {
+        clear_park(inner, "early").await;
+        // Early resume: the marker continues the interrupted task now.
+        submit_resume_marker(inner).await;
     }
-    // Early resume: the marker continues the interrupted task now.
-    submit_resume_marker(inner).await;
 }
 
 /// Queue the resume marker on the root conversation: the interrupted task
@@ -2146,7 +1695,8 @@ async fn clear_park(inner: &Arc<Inner>, outcome: &str) {
     if let Err(write_error) = write_park(
         inner,
         None,
-        Some((PROVIDER_QUOTA_RESUME_ENTRY, resume_entry_data(outcome))),
+        PROVIDER_QUOTA_RESUME_ENTRY,
+        resume_entry_data(outcome),
     )
     .await
     {
@@ -2161,16 +1711,33 @@ async fn clear_park(inner: &Arc<Inner>, outcome: &str) {
 /// `<agent_dir>/cron-jobs.json` store bound to this session (the heartbeat
 /// fallback). `None` when no store can serve the session.
 async fn create_wake_job(inner: &Inner, resume_at_ms: u64) -> Option<String> {
-    let (store, binding) = cron_wiring(inner);
+    let store = cron_store(inner);
+    let binding = inner
+        .deps
+        .cron
+        .as_ref()
+        .and_then(|cron| cron.binding.as_ref());
+    let binding = match binding {
+        Some(binding) => SessionBinding {
+            session_id: binding.session_id.clone(),
+            session_file: binding.session_file.clone(),
+            cwd: binding.cwd.clone(),
+        },
+        None => SessionBinding {
+            session_id: inner.deps.session_id.clone(),
+            session_file: fallback_session_file(inner),
+            cwd: inner.deps.cwd.display().to_string(),
+        },
+    };
     let schedule_text = format!(
         "at {}",
         crate::session::manager::format_iso(i64::try_from(resume_at_ms).unwrap_or(i64::MAX))
     );
     let job = store
         .create(&CreateAgentCronJobInput {
-            session_id: binding.session_id.clone(),
-            session_file: binding.session_file.clone(),
-            cwd: binding.cwd.clone(),
+            session_id: binding.session_id,
+            session_file: binding.session_file,
+            cwd: binding.cwd,
             source: Some(JobSource::QuotaResume),
             label: Some(QUOTA_RESUME_CRON_LABEL.to_owned()),
             prompt: QUOTA_RESUME_MARKER_TEXT.to_owned(),
@@ -2198,8 +1765,7 @@ async fn create_wake_job(inner: &Inner, resume_at_ms: u64) -> Option<String> {
 
 /// Whether the park's wake job is still scheduled (Active).
 fn wake_job_active(inner: &Inner, job_id: &str) -> bool {
-    let (store, _) = cron_wiring(inner);
-    store
+    cron_store(inner)
         .list()
         .iter()
         .any(|job| job.id == job_id && job.status == JobStatus::Active)
@@ -2207,8 +1773,7 @@ fn wake_job_active(inner: &Inner, job_id: &str) -> bool {
 
 /// Whether the park's wake job has fired its resume marker.
 fn wake_job_fired(inner: &Inner, job_id: &str) -> bool {
-    let (store, _) = cron_wiring(inner);
-    store
+    cron_store(inner)
         .list()
         .iter()
         .any(|job| job.id == job_id && job.run_count > 0)
@@ -2216,7 +1781,7 @@ fn wake_job_fired(inner: &Inner, job_id: &str) -> bool {
 
 /// Cancel a pending wake job (a completed — fired — job stays).
 fn cancel_wake_job(inner: &Inner, job_id: &str) {
-    let (store, _) = cron_wiring(inner);
+    let store = cron_store(inner);
     if store
         .list()
         .iter()
@@ -2228,39 +1793,13 @@ fn cancel_wake_job(inner: &Inner, job_id: &str) {
     }
 }
 
-/// The scheduled-jobs store and the session identity wake jobs bind to.
-fn cron_wiring(inner: &Inner) -> (Arc<AgentCronJobStore>, SessionBinding) {
+/// The scheduled-jobs store used by this session's quota wakes.
+fn cron_store(inner: &Inner) -> Arc<AgentCronJobStore> {
     match &inner.deps.cron {
-        Some(wiring) => {
-            let binding = wiring.binding.as_ref();
-            (
-                Arc::clone(&wiring.store),
-                SessionBinding {
-                    session_id: binding.map_or_else(
-                        || inner.deps.session_id.clone(),
-                        |binding| binding.session_id.clone(),
-                    ),
-                    session_file: binding.map_or_else(
-                        || fallback_session_file(inner),
-                        |binding| binding.session_file.clone(),
-                    ),
-                    cwd: binding.map_or_else(
-                        || inner.deps.cwd.display().to_string(),
-                        |binding| binding.cwd.clone(),
-                    ),
-                },
-            )
-        }
-        None => (
-            Arc::new(AgentCronJobStore::new(
-                inner.deps.agent_dir.join("cron-jobs.json"),
-            )),
-            SessionBinding {
-                session_id: inner.deps.session_id.clone(),
-                session_file: fallback_session_file(inner),
-                cwd: inner.deps.cwd.display().to_string(),
-            },
-        ),
+        Some(wiring) => Arc::clone(&wiring.store),
+        None => Arc::new(AgentCronJobStore::new(
+            inner.deps.agent_dir.join("cron-jobs.json"),
+        )),
     }
 }
 

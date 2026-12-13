@@ -96,10 +96,11 @@ use eukhe_ai::models::{
 };
 use eukhe_ai::providers::all::builtin_providers;
 use eukhe_ai::utils::abort::operation_signal;
+use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::types::ModelRef;
 use eukhe_types::model_roles::ModelRole;
-use eukhe_types::pi_ai::{Model, ModelThinkingLevel};
+use eukhe_types::pi_ai::{Model, ModelThinkingLevel, TranscriptContext};
 use serde_json::Value;
 
 use super::deps::ModelRequest;
@@ -110,6 +111,10 @@ use crate::models::{
     InitialModelOptions, ModelAllowlistRefusal,
 };
 use crate::settings::SettingsManager;
+
+/// Both provider stream APIs have the same dispatch shape; only the options differ.
+type ProviderStream<Options> =
+    Arc<dyn Fn(&Model, &TranscriptContext, Options) -> AssistantMessageEventStream + Send + Sync>;
 
 /// The custom type of the row that tells why a session did not open on the
 /// saved default model (display-only: the user sees it, the model does
@@ -141,28 +146,20 @@ pub fn resolve_model_backup_references(
     for selector in settings.get_model_backups() {
         let (provider, id) = selector.split_once('/').unwrap_or(("", &selector));
         let id = crate::models::resolver::model_id_alias(provider, id).unwrap_or(id);
-        let named = all
+        let why = if model_by_id(all, provider, id).is_none() {
+            format!("no model \"{selector}\" in the catalog")
+        } else if primary == Some((provider, id)) {
+            format!("\"{selector}\" is the session model")
+        } else if references
             .iter()
-            .find(|model| model.provider.as_str() == provider && model.id.as_ref() == id);
-        let dropped = if named.is_none() {
-            Some(format!("no model \"{selector}\" in the catalog"))
-        } else if primary.is_some_and(|primary| primary == (provider, id)) {
-            Some(format!("\"{selector}\" is the session model"))
-        } else if references.iter().any(|known: &String| {
-            known
-                .split_once('/')
-                .is_some_and(|(known_provider, known_id)| {
-                    (known_provider, known_id) == (provider, id)
-                })
-        }) {
-            Some(format!("\"{selector}\" repeats an earlier entry"))
+            .any(|known: &String| known.split_once('/') == Some((provider, id)))
+        {
+            format!("\"{selector}\" repeats an earlier entry")
         } else {
-            None
+            references.push(format!("{provider}/{id}"));
+            continue;
         };
-        match dropped {
-            Some(why) => diagnostics.push(format!("model.backups: {why}; entry dropped")),
-            None => references.push(format!("{provider}/{id}")),
-        }
+        diagnostics.push(format!("model.backups: {why}; entry dropped"));
     }
     (references, diagnostics)
 }
@@ -452,25 +449,20 @@ pub async fn resolve_session_model(
             &all_legacy,
         );
         let Some(resolved) = result.model else {
-            let selector = match &requested.provider {
-                Some(provider) => format!("{provider}/{}", requested.pattern),
-                None => requested.pattern.clone(),
-            };
             return Err(ModelsError::Requested(result.error.unwrap_or_else(|| {
+                let selector = match &requested.provider {
+                    Some(provider) => format!("{provider}/{}", requested.pattern),
+                    None => requested.pattern.clone(),
+                };
                 format!(
                     "Model \"{selector}\" not found. Use \"eukhe model list\" to see available models."
                 )
             })));
         };
-        let thinking = result.thinking_level;
-        (catalog_model(&all, &resolved)?, thinking, None)
+        (resolved, result.thinking_level, None)
     } else {
         let patterns = settings.get_enabled_models().unwrap_or_default();
-        let scoped = if patterns.is_empty() {
-            Vec::new()
-        } else {
-            resolve_model_scope_from_models(&patterns, &available_legacy)
-        };
+        let scoped = resolve_model_scope_from_models(&patterns, &available_legacy);
         let chat = role_model(settings.cvars(), ModelRole::Chat);
         let setting = match chat.source {
             RoleSource::Own => Some(SavedSetting::DefaultModel),
@@ -508,10 +500,9 @@ pub async fn resolve_session_model(
                 DefaultResolution::Next(miss) => (next, miss.and_then(substitution)),
                 DefaultResolution::Nothing => return Ok(None),
                 DefaultResolution::Refused(miss) => {
-                    return match substitution(miss) {
-                        Some(substitution) => Err(ModelsError::DefaultUnusable(substitution)),
-                        None => Ok(None),
-                    }
+                    return substitution(miss).map_or(Ok(None), |substitution| {
+                        Err(ModelsError::DefaultUnusable(substitution))
+                    });
                 }
             };
         let Some(picked) = picked else {
@@ -521,10 +512,16 @@ pub async fn resolve_session_model(
             .iter()
             .find(|scoped| scoped.model.provider == picked.provider && scoped.model.id == picked.id)
             .and_then(|scoped| scoped.thinking_level);
-        (catalog_model(&all, &picked)?, thinking, substituted)
+        (picked, thinking, substituted)
     };
 
-    enforce_allowlist(settings, &format!("{}/{}", model.provider, model.id))?;
+    let model = model_by_id(&all, &model.provider, &model.id).ok_or_else(|| {
+        ModelsError::ModelNotFound {
+            provider: model.provider,
+            model_id: model.id.to_string(),
+        }
+    })?;
+    enforce_allowlist(settings, &failover::model_reference(model))?;
     let thinking = match (thinking, pattern_thinking) {
         (ThinkingRequest::Explicit(level), _)
         | (ThinkingRequest::Carried(_) | ThinkingRequest::Default, Some(level))
@@ -532,7 +529,7 @@ pub async fn resolve_session_model(
         (ThinkingRequest::Default, None) => super::default_thinking_level(settings),
     };
     Ok(Some(ResolvedModel {
-        thinking: clamp_thinking_level(&model, thinking),
+        thinking: clamp_thinking_level(model, thinking),
         model: ModelRef {
             provider: model.provider.as_str().to_owned(),
             model_id: model.id.to_string(),
@@ -621,16 +618,19 @@ fn legacy_models(models: &[Model]) -> Result<Vec<eukhe_types::ai::Model>, Models
         .collect()
 }
 
-fn catalog_model(all: &[Model], model: &eukhe_types::ai::Model) -> Result<Model, ModelsError> {
+fn model_by_id<'a>(all: &'a [Model], provider: &str, id: &str) -> Option<&'a Model> {
     all.iter()
-        .find(|entry| {
-            entry.provider.as_str() == model.provider && entry.id.as_ref() == model.id.as_ref()
-        })
-        .cloned()
-        .ok_or_else(|| ModelsError::ModelNotFound {
-            provider: model.provider.clone(),
-            model_id: model.id.to_string(),
-        })
+        .find(|model| model.provider.as_str() == provider && model.id.as_ref() == id)
+}
+
+/// Match the complete wire reference, even if a provider or id contains a slash.
+fn model_by_reference<'a>(all: &'a [Model], reference: &str) -> Option<&'a Model> {
+    all.iter().find(|model| {
+        reference
+            .strip_prefix(model.provider.as_str())
+            .and_then(|tail| tail.strip_prefix('/'))
+            == Some(model.id.as_ref())
+    })
 }
 
 /// The daemon's `allowedModels` gate (`eukhe-daemon` `model_allowlist`):

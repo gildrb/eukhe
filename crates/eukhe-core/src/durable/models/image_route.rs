@@ -49,29 +49,6 @@ fn format_image_model_required_message(session_model_id: &str) -> String {
     )
 }
 
-/// TS `formatImageModelUnusableMessage`: the image role's model could not
-/// be resolved to an available, image-capable model. Names the setting it
-/// came from (`imageModel`, or `modelRoles.all`).
-fn format_image_model_unusable_message(source: ImageSetting, reference: &str) -> String {
-    match source {
-        ImageSetting::ImageModel => format!(
-            "imageModel \"{reference}\" could not be resolved to an available, image-capable, authenticated model.\n\nFix the imageModel setting (settings.json) or authenticate the provider, then resend the message."
-        ),
-        ImageSetting::AllRoles => format!(
-            "modelRoles.all \"{reference}\" could not be resolved to an available, image-capable, authenticated model.\n\nSet imageModel to an image-capable model (\"provider/model-id\" or a bare id), change modelRoles.all, or authenticate the provider, then resend the message."
-        ),
-    }
-}
-
-/// The setting the image role's model came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ImageSetting {
-    /// `imageModel`.
-    ImageModel,
-    /// `modelRoles.all`.
-    AllRoles,
-}
-
 /// Exact reference match against the catalog (over pi-ai models): canonical
 /// `provider/id`, the `provider/id` split, or an unambiguous bare id,
 /// case-insensitively; an ambiguous or unmatched reference resolves to
@@ -85,44 +62,31 @@ fn find_exact_model_reference_match<'a>(
         return None;
     }
     let normalized = trimmed.to_lowercase();
-    let canonical: Vec<&Model> = catalog
+    // An ambiguous match at a higher priority must not fall through to
+    // a less specific selector. Only the first two hits matter.
+    let mut canonical = catalog
         .iter()
-        .filter(|model| format!("{}/{}", model.provider, model.id).to_lowercase() == normalized)
-        .collect();
-    if canonical.len() == 1 {
-        return Some(canonical[0]);
+        .filter(|model| super::failover::model_reference(model).to_lowercase() == normalized);
+    if let Some(model) = canonical.next() {
+        return canonical.next().is_none().then_some(model);
     }
-    if canonical.len() > 1 {
-        return None;
-    }
-    if let Some(slash) = trimmed.find('/') {
-        let provider = trimmed[..slash].trim();
-        let model_id = trimmed[slash + 1..].trim();
-        if !provider.is_empty() && !model_id.is_empty() {
-            let provider_matches: Vec<&Model> = catalog
-                .iter()
-                .filter(|model| {
-                    model.provider.as_str().to_lowercase() == provider.to_lowercase()
-                        && model.id.to_lowercase() == model_id.to_lowercase()
-                })
-                .collect();
-            if provider_matches.len() == 1 {
-                return Some(provider_matches[0]);
-            }
-            if provider_matches.len() > 1 {
-                return None;
+    if let Some((provider, id)) = trimmed.split_once('/') {
+        let provider = provider.trim().to_lowercase();
+        let id = id.trim().to_lowercase();
+        if !provider.is_empty() && !id.is_empty() {
+            let mut qualified = catalog.iter().filter(|model| {
+                model.provider.as_str().to_lowercase() == provider && model.id.to_lowercase() == id
+            });
+            if let Some(model) = qualified.next() {
+                return qualified.next().is_none().then_some(model);
             }
         }
     }
-    let id_matches: Vec<&Model> = catalog
+    let mut bare = catalog
         .iter()
-        .filter(|model| model.id.to_lowercase() == normalized)
-        .collect();
-    if id_matches.len() == 1 {
-        Some(id_matches[0])
-    } else {
-        None
-    }
+        .filter(|model| model.id.to_lowercase() == normalized);
+    let model = bare.next()?;
+    bare.next().is_none().then_some(model)
 }
 
 /// Resolve the routing decision for one dispatched request: the image
@@ -143,25 +107,24 @@ pub(crate) fn resolve(
         return ImageRoute::None;
     }
     let image_model = image_model();
-    let setting = match image_model.source {
-        RoleSource::Own => ImageSetting::ImageModel,
-        RoleSource::All => ImageSetting::AllRoles,
+    // TS `formatImageModelUnusableMessage` names the setting the role came from.
+    let (setting, fix) = match image_model.source {
+        RoleSource::Own => ("imageModel", "Fix the imageModel setting (settings.json) or authenticate the provider, then resend the message."),
+        RoleSource::All => ("modelRoles.all", "Set imageModel to an image-capable model (\"provider/model-id\" or a bare id), change modelRoles.all, or authenticate the provider, then resend the message."),
         RoleSource::Default => {
-            return ImageRoute::Refuse(format_image_model_required_message(&format!(
-                "{}/{}",
-                model.provider, model.id
-            )))
+            return ImageRoute::Refuse(format_image_model_required_message(
+                &super::failover::model_reference(model),
+            ))
         }
     };
     let reference = image_model.selector.as_deref().unwrap_or_default();
     let catalog = models.get_models(None);
-    let Some(routed) = find_exact_model_reference_match(reference, &catalog) else {
-        return ImageRoute::Refuse(format_image_model_unusable_message(setting, reference));
-    };
-    if !takes_image_input(routed) {
-        return ImageRoute::Refuse(format_image_model_unusable_message(setting, reference));
+    match find_exact_model_reference_match(reference, &catalog).filter(|model| takes_image_input(model)) {
+        Some(routed) => ImageRoute::Route(routed.clone()),
+        None => ImageRoute::Refuse(format!(
+            "{setting} \"{reference}\" could not be resolved to an available, image-capable, authenticated model.\n\n{fix}"
+        )),
     }
-    ImageRoute::Route(routed.clone())
 }
 
 #[cfg(test)]
