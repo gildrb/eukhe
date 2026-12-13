@@ -65,10 +65,7 @@ const SESSION_SCAN_READ_BUF_BYTES: usize = 64 * 1024;
 /// count after it, so the fold keeps an O(1) running counter instead of
 /// re-counting the capped string for every message.
 pub(super) fn append_capped_search_text(current: &mut String, text: &str, used: usize) -> usize {
-    if text.is_empty() {
-        return used;
-    }
-    if used >= SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
+    if text.is_empty() || used >= SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
         return used;
     }
     let mut count = used;
@@ -145,15 +142,16 @@ impl SessionInfoScanCache {
         if let Some(state) = self.states.remove(path) {
             self.retained_usage_entries -= state.accounted_usage_entries;
         }
+        self.remove_ordinal(path);
+    }
+
+    fn remove_ordinal(&mut self, path: &Path) {
         if let Some(ordinal) = self.ordinal_by_path.remove(path) {
             self.order.remove(&ordinal);
         }
     }
 
     fn mark_recent(&mut self, path: &Path) {
-        if let Some(ordinal) = self.ordinal_by_path.remove(path) {
-            self.order.remove(&ordinal);
-        }
         // Rollover is unreachable in practice, but rebuilding the tiny
         // (at most 4096 entries) recency index preserves exact LRU order.
         if self.next_ordinal == u64::MAX {
@@ -177,6 +175,7 @@ impl SessionInfoScanCache {
     /// (filePath, previous)`) — LRU recency without re-accounting.
     pub(super) fn touch(&mut self, path: &Path) {
         if self.states.contains_key(path) {
+            self.remove_ordinal(path);
             self.mark_recent(path);
         }
     }
@@ -280,19 +279,7 @@ impl SessionScanState {
     pub(super) fn clone_for_resume(&self) -> Self {
         Self {
             generation: self.generation,
-            acc: SessionScanAccumulator {
-                header: self.acc.header.clone(),
-                name: self.acc.name.clone(),
-                state: self.acc.state.clone(),
-                model: self.acc.model.clone(),
-                thinking_level: self.acc.thinking_level.clone(),
-                message_count: self.acc.message_count,
-                first_message: self.acc.first_message.clone(),
-                all_messages_text: self.acc.all_messages_text.clone(),
-                search_text_chars: self.acc.search_text_chars,
-                last_activity_ms: self.acc.last_activity_ms,
-                usage_scan: self.acc.usage_scan.clone(),
-            },
+            acc: self.acc.clone(),
             offset: self.offset,
             tail: self.tail,
             info: None,
@@ -300,12 +287,11 @@ impl SessionScanState {
         }
     }
 
-    /// TS `seedRosterLedger`-side identity: the resume requires the same
-    /// file (dev/ino) with a grown-or-equal length (the grown-or-equal
-    /// length check itself lives at the call sites; this predicate is the
-    /// same-file part only).
-    fn same_file_identity(&self, generation: &SessionInfoGeneration) -> bool {
-        self.generation.dev == generation.dev && self.generation.ino == generation.ino
+    /// Only growth of the same inode can resume a changed generation.
+    fn grew_to(&self, generation: &SessionInfoGeneration) -> bool {
+        self.generation.dev == generation.dev
+            && self.generation.ino == generation.ino
+            && self.generation.len < generation.len
     }
 
     /// TS `advanceScanTail`: the consumed prefix's trailing window. A line at
@@ -316,20 +302,10 @@ impl SessionScanState {
     /// paid a `line.len()+17` allocation for every row it folded.
     pub(super) fn advance_tail(&mut self, line: &[u8]) {
         let keep = SESSION_SCAN_RESUME_TAIL_BYTES - 1;
-        if line.len() >= keep {
-            // The window is the line's last `keep` bytes plus the newline.
-            self.tail[..keep].copy_from_slice(&line[line.len() - keep..]);
-            self.tail[keep] = b'\n';
-        } else {
-            // The short line rolls: the old window shifts left by the
-            // line's own length plus its newline, the line lands in front
-            // of the final newline byte.
-            let shift = line.len() + 1;
-            self.tail.copy_within(shift.., 0);
-            let at = SESSION_SCAN_RESUME_TAIL_BYTES - shift;
-            self.tail[at..keep].copy_from_slice(line);
-            self.tail[keep] = b'\n';
-        }
+        let suffix = &line[line.len().saturating_sub(keep)..];
+        self.tail.copy_within(suffix.len() + 1.., 0);
+        self.tail[keep - suffix.len()..keep].copy_from_slice(suffix);
+        self.tail[keep] = b'\n';
     }
 
     /// TS `scannedPrefixIntact`: the bytes just before the cursor match the
@@ -348,15 +324,11 @@ impl SessionScanState {
         let window = SESSION_SCAN_RESUME_TAIL_BYTES as u64;
         let start = self.offset.saturating_sub(window);
         let len = (self.offset - start) as usize;
-        let mut read_back = vec![0u8; len];
+        let mut read_back = [0u8; SESSION_SCAN_RESUME_TAIL_BYTES];
         let mut cursor = file;
-        if cursor.seek(SeekFrom::Start(start)).is_err() {
-            return false;
-        }
-        if cursor.read_exact(&mut read_back).is_err() {
-            return false;
-        }
-        read_back.as_slice() == &self.tail[self.tail.len() - len..]
+        cursor.seek(SeekFrom::Start(start)).is_ok()
+            && cursor.read_exact(&mut read_back[..len]).is_ok()
+            && read_back[..len] == self.tail[self.tail.len() - len..]
     }
 }
 
@@ -468,15 +440,14 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
                 cache.touch(path);
                 return info;
             }
-            Some(cached)
-                if cached.same_file_identity(&generation)
-                    && generation.len > cached.generation.len =>
-            {
-                if cached.prefix_intact(file) {
-                    Some(cached.clone_for_resume())
+            Some(cached) if cached.grew_to(&generation) => {
+                // A failed in-memory prefix check forces a cold read,
+                // not a second attempt against the persisted sidecar.
+                Some(if cached.prefix_intact(file) {
+                    cached.clone_for_resume()
                 } else {
-                    Some(SessionScanState::fresh(generation))
-                }
+                    SessionScanState::fresh(generation)
+                })
             }
             // No in-process state serves (absent or invalidated): the
             // persisted sidecar below decides, outside the lock (its
@@ -484,29 +455,17 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
             _ => None,
         }
     };
-    let mut state = match state {
-        Some(state) => state,
-        None => {
-            // A previous lease holder's certified fold state, loaded from
-            // the sidecar. It passes the same validation ladder a cached
-            // state passes, minus the derived-info shortcut (a loaded
-            // state carries none): an equal generation folds zero bytes
-            // and rebuilds the row, a grown same-inode file with an
-            // intact prefix folds its appended entries, and anything
-            // else is the cold scan the sidecar-less path always ran.
-            match info_sidecar::load(path) {
-                Some(cached) if cached.generation == generation => cached,
-                Some(cached)
-                    if cached.same_file_identity(&generation)
-                        && generation.len > cached.generation.len
-                        && cached.prefix_intact(file) =>
-                {
-                    cached
-                }
-                _ => SessionScanState::fresh(generation),
-            }
-        }
-    };
+    // A previous lease holder's state has no derived row. Equal
+    // generations rebuild it, grown files verify their prefix before
+    // resuming, and anything else starts a cold scan.
+    let mut state = state.unwrap_or_else(|| {
+        info_sidecar::load(path)
+            .filter(|cached| {
+                cached.generation == generation
+                    || (cached.grew_to(&generation) && cached.prefix_intact(file))
+            })
+            .unwrap_or_else(|| SessionScanState::fresh(generation))
+    });
     // Position the shared cursor at the resume point. A fresh state rewinds
     // to byte 0: `prefix_intact` leaves the cursor at the old consumed end
     // (its tail-window read), and a fresh scan started there would miss the
@@ -777,28 +736,20 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
                         acc.last_activity_ms =
                             Some(acc.last_activity_ms.unwrap_or(0).max(timestamp));
                     }
-                }
-                if (role == Some(MessageRole::User) && acc.first_message.is_empty())
-                    || (matches!(role, Some(MessageRole::User | MessageRole::Assistant))
-                        && acc.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS)
-                {
-                    // The text reads the `content` span the typed parse
-                    // borrowed; re-parsing the whole entry (a second full
-                    // `Value` walk plus every string it materializes) paid
-                    // for one field the fold never otherwise touches.
-                    let text = message_content_text(message.content);
-                    if role == Some(MessageRole::User)
-                        && acc.first_message.is_empty()
-                        && !text.is_empty()
-                    {
-                        acc.first_message.clone_from(&text);
-                    }
-                    if matches!(role, Some(MessageRole::User | MessageRole::Assistant)) {
+                    let first_user =
+                        role == Some(MessageRole::User) && acc.first_message.is_empty();
+                    if first_user || acc.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
+                        // Parse only the borrowed content span, and only
+                        // while the first message or corpus needs text.
+                        let text = message_content_text(message.content);
                         acc.search_text_chars = append_capped_search_text(
                             &mut acc.all_messages_text,
                             &text,
                             acc.search_text_chars,
                         );
+                        if first_user {
+                            acc.first_message = text;
+                        }
                     }
                 }
             }

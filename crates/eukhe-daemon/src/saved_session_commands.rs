@@ -43,13 +43,31 @@ use eukhe_types::daemon::DaemonCommand;
 
 use crate::lease::canonical_session_path;
 use crate::protocol::{response_failure, response_line, response_success};
-use crate::session_store::read_session_info;
+use crate::session_store::{is_durable_storage, read_session_info};
 use crate::supervisor::Supervisor;
 use crate::worker::durable_host::meta::SESSION_META_DOC;
 use crate::worker::{CommandResult, Worker};
 
-/// The durable storage's commit log; a directory without it is no session.
-const MAIN_FILE: &str = "main.jsonl";
+/// Locally answered supervisor commands emit one line and keep the client
+/// connected. A routed command keeps the worker's own outcome instead.
+struct CatalogReply<'a> {
+    command_id: &'a str,
+    type_name: &'a str,
+}
+
+impl CatalogReply<'_> {
+    fn failure(&self, message: &str) -> (Vec<Value>, bool) {
+        let response = response_failure(Some(self.command_id), self.type_name, message, None);
+        (vec![response_line(&response)], false)
+    }
+
+    fn success(&self, data: Option<Value>) -> (Vec<Value>, bool) {
+        let response = response_success(Some(self.command_id), self.type_name, data);
+        (vec![response_line(&response)], false)
+    }
+}
+
+const ACTIVE_DELETE_ERROR: &str = "Cannot delete the currently active session";
 
 /// The session-name-unavailability refusal (TS
 /// `formatAgentSessionNameUnavailable`).
@@ -92,14 +110,14 @@ pub(crate) fn reservation_key(scope: &NameScope) -> String {
         scope.parent_session_path.as_deref(),
         scope.parent_session_id.as_deref(),
     ) {
-        (0, _, _) | (_, None, None) => ("root".to_string(), String::new()),
+        (0, _, _) | (_, None, None) => ("root", String::new()),
         (_, Some(path), _) => (
-            "path".to_string(),
+            "path",
             canonical_session_path(Path::new(path))
                 .to_string_lossy()
                 .to_string(),
         ),
-        (_, None, Some(id)) => ("id".to_string(), id.to_string()),
+        (_, None, Some(id)) => ("id", id.to_string()),
     };
     json!([scope.depth, parent_type, parent_value, scope.name]).to_string()
 }
@@ -139,25 +157,22 @@ fn name_scope_from_summary(summary: &Value, name: String) -> NameScope {
     }
 }
 
-/// One family-catalog row (TS `AgentFamilyCatalogEntry`): the fields the
-/// name-availability assertion reads.
-struct FamilyRow {
-    id: String,
-    name: Option<String>,
-    depth: u32,
-    parent_session_path: Option<String>,
-}
+impl NameScope {
+    fn unavailable(&self) -> NameUnavailable {
+        NameUnavailable {
+            name: self.name.clone(),
+            depth: self.depth,
+        }
+    }
 
-/// TS `sameAgentSessionNameParent`: depth-0 rows share one scope; deeper
-/// rows must share the parent path.
-fn same_name_parent(left: &FamilyRow, right: &NameScope) -> bool {
-    if left.depth == 0 && right.depth == 0 {
-        return true;
+    /// TS `sameAgentSessionNameParent`: depth-0 rows share one scope;
+    /// deeper rows must share the parent path. Ignore the target itself.
+    fn conflicts(&self, id: &str, name: Option<&str>, depth: u32, parent: Option<&str>) -> bool {
+        id != self.id
+            && name == Some(self.name.as_str())
+            && depth == self.depth
+            && (depth == 0 || (parent.is_some() && parent == self.parent_session_path.as_deref()))
     }
-    if left.depth != right.depth {
-        return false;
-    }
-    left.parent_session_path.is_some() && left.parent_session_path == right.parent_session_path
 }
 
 /// The catalog facts of one saved session.
@@ -177,9 +192,13 @@ pub(crate) struct SavedRole {
     pub(crate) parent_session_path: Option<String>,
 }
 
-/// Whether `dir` holds a durable storage.
-fn is_storage(dir: &Path) -> bool {
-    dir.join(MAIN_FILE).is_file()
+/// Only a legacy path that still names a regular file can supply a
+/// header or be imported. A durable directory's twin is for delete only.
+fn legacy_file(location: SessionLocation) -> Option<PathBuf> {
+    match location {
+        SessionLocation::Legacy(file) if file.is_file() => Some(file),
+        SessionLocation::Legacy(_) | SessionLocation::Durable(_) => None,
+    }
 }
 
 /// The saved session at `path` (a storage directory or a legacy file):
@@ -188,41 +207,44 @@ fn is_storage(dir: &Path) -> bool {
 pub(crate) async fn read_saved_session(path: &Path, cx: &Context) -> Option<SavedSessionInfo> {
     let location = SessionLocation::from_path(path.to_path_buf());
     let storage_dir = location.storage_dir();
-    let legacy = match &location {
-        SessionLocation::Legacy(file) if file.is_file() => {
-            let file = file.clone();
-            tokio::task::spawn_blocking(move || read_session_info(&file))
-                .await
-                .ok()
-                .flatten()
-        }
-        SessionLocation::Legacy(_) | SessionLocation::Durable(_) => None,
+    let legacy = if let Some(file) = legacy_file(location) {
+        tokio::task::spawn_blocking(move || read_session_info(&file))
+            .await
+            .ok()
+            .flatten()
+            .map(|info| SavedSessionInfo {
+                id: info.id,
+                name: info.name,
+                role: Some(SavedRole {
+                    rlm_depth: info.rlm_depth,
+                    parent_session_path: info.parent_session_path,
+                }),
+            })
+    } else {
+        None
     };
-    let role = legacy.as_ref().map(|info| SavedRole {
-        rlm_depth: info.rlm_depth,
-        parent_session_path: info.parent_session_path.clone(),
-    });
-    if is_storage(&storage_dir) {
-        let durable = SessionLocation::Durable(storage_dir.clone());
-        let name = match read_session_document(&durable, &SESSION_META_DOC, (), cx).await {
-            Ok(meta) => meta.and_then(|meta| meta.name),
-            Err(error) => {
-                eprintln!(
-                    "eukhe-daemon: reading the session name of {} failed: {error}",
-                    storage_dir.display()
-                );
-                None
-            }
-        };
-        let id = storage_dir
-            .file_name()
-            .map_or_default(|name| name.to_string_lossy().into_owned());
-        return Some(SavedSessionInfo { id, name, role });
+    if !is_durable_storage(&storage_dir) {
+        return legacy;
     }
-    legacy.map(|info| SavedSessionInfo {
-        id: info.id,
-        name: info.name,
-        role,
+    let durable = SessionLocation::Durable(storage_dir);
+    let name = match read_session_document(&durable, &SESSION_META_DOC, (), cx).await {
+        Ok(meta) => meta.and_then(|meta| meta.name),
+        Err(error) => {
+            eprintln!(
+                "eukhe-daemon: reading the session name of {} failed: {error}",
+                durable.path().display()
+            );
+            None
+        }
+    };
+    let id = durable
+        .path()
+        .file_name()
+        .map_or_default(|name| name.to_string_lossy().into_owned());
+    Some(SavedSessionInfo {
+        id,
+        name,
+        role: legacy.and_then(|info| info.role),
     })
 }
 
@@ -267,6 +289,16 @@ fn is_saved_session_path(path: &Path, agent_dir: &Path) -> bool {
     .any(|root| resolved != root && resolved.starts_with(&root))
 }
 
+fn saved_location(path: &Path, agent_dir: &Path) -> anyhow::Result<SessionLocation> {
+    if !is_saved_session_path(path, agent_dir) {
+        anyhow::bail!(
+            "Session path is outside the sessions directory: {}",
+            path.display()
+        );
+    }
+    Ok(SessionLocation::from_path(path.to_path_buf()))
+}
+
 /// Record `name` as the saved session's name (TS catalog `rename`), under
 /// the session lease: a legacy file not imported yet is imported first,
 /// then the `eukhe.daemon.session` document takes the name in one commit.
@@ -281,24 +313,13 @@ pub(crate) async fn rename_saved_session_storage(
     agent_dir: &Path,
     cx: &Context,
 ) -> anyhow::Result<()> {
-    if !is_saved_session_path(path, agent_dir) {
-        anyhow::bail!(
-            "Session path is outside the sessions directory: {}",
-            path.display()
-        );
-    }
-    let location = SessionLocation::from_path(path.to_path_buf());
+    let location = saved_location(path, agent_dir)?;
     let storage_dir = location.storage_dir();
     let _lease = acquire_offline_lease(&storage_dir, agent_dir).await?;
-    if !is_storage(&storage_dir) {
-        match &location {
-            SessionLocation::Legacy(file) if file.is_file() => {
-                import_legacy_session(file, &storage_dir, cx).await?;
-            }
-            SessionLocation::Legacy(_) | SessionLocation::Durable(_) => {
-                anyhow::bail!("Session not found: {}", path.display());
-            }
-        }
+    if !is_durable_storage(&storage_dir) {
+        let file = legacy_file(location)
+            .ok_or_else(|| anyhow::anyhow!("Session not found: {}", path.display()))?;
+        import_legacy_session(&file, &storage_dir, cx).await?;
     }
     let directory = storage_dir.to_str().ok_or_else(|| {
         anyhow::anyhow!(
@@ -360,24 +381,27 @@ pub(crate) async fn delete_saved_session_storage(
     agent_dir: &Path,
     after_removed: &(dyn Fn(&Path) + Sync),
 ) -> Value {
-    if !is_saved_session_path(path, agent_dir) {
-        return json!({
-            "ok": false,
-            "error": format!(
-                "Session path is outside the sessions directory: {}",
-                path.display()
-            ),
-        });
+    match remove_saved_session(path, agent_dir, after_removed).await {
+        Ok(method) => json!({ "ok": true, "method": method }),
+        Err(error) => json!({ "ok": false, "error": error.to_string() }),
     }
-    let location = SessionLocation::from_path(path.to_path_buf());
+}
+
+fn deletion_succeeded(result: &Value) -> bool {
+    result.get("ok").and_then(Value::as_bool) == Some(true)
+}
+
+async fn remove_saved_session(
+    path: &Path,
+    agent_dir: &Path,
+    after_removed: &(dyn Fn(&Path) + Sync),
+) -> anyhow::Result<&'static str> {
+    let location = saved_location(path, agent_dir)?;
     let storage_dir = location.storage_dir();
     let kernel_snapshots =
         eukhe_core::kernel::state_snapshot::session_snapshots_dir(agent_dir, &storage_dir);
-    let lease = match acquire_offline_lease(&storage_dir, agent_dir).await {
-        Ok(lease) => lease,
-        Err(error) => return json!({ "ok": false, "error": error.to_string() }),
-    };
-    let (legacy, storage_present) = match &location {
+    let lease = acquire_offline_lease(&storage_dir, agent_dir).await?;
+    let (legacy, storage_present) = match location {
         SessionLocation::Durable(dir) => {
             let twin = dir.file_name().map(|name| {
                 let mut name = name.to_os_string();
@@ -386,7 +410,7 @@ pub(crate) async fn delete_saved_session_storage(
             });
             (twin, dir.exists())
         }
-        SessionLocation::Legacy(file) => (Some(file.clone()), is_storage(&storage_dir)),
+        SessionLocation::Legacy(file) => (Some(file), is_durable_storage(&storage_dir)),
     };
     let mut sidecars = Vec::new();
     let mut targets = Vec::new();
@@ -402,24 +426,26 @@ pub(crate) async fn delete_saved_session_storage(
     }
     let removed = tokio::task::spawn_blocking(move || remove_all(&sidecars, &targets)).await;
     drop(lease);
-    match removed {
-        Ok(Ok(method)) => {
-            after_removed(path);
-            remove_session_artifacts(path);
-            if let Some(dir) = kernel_snapshots {
-                match std::fs::remove_dir_all(&dir) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => tracing::warn!(
-                        %error,
-                        dir = %dir.display(),
-                        "the deleted session's kernel snapshots stay"
-                    ),
-                    Ok(()) | Err(_) => {}
-                }
-            }
-            json!({ "ok": true, "method": method })
+    let method = removed??;
+    after_removed(path);
+    remove_session_artifacts(path);
+    if let Some(dir) = kernel_snapshots {
+        if let Err(error) = ignore_missing(std::fs::remove_dir_all(&dir)) {
+            tracing::warn!(
+                %error,
+                dir = %dir.display(),
+                "the deleted session's kernel snapshots stay"
+            );
         }
-        Ok(Err(error)) => json!({ "ok": false, "error": error.to_string() }),
-        Err(error) => json!({ "ok": false, "error": error.to_string() }),
+    }
+    Ok(method)
+}
+
+/// A disposable sidecar or directory may already have been swept.
+fn ignore_missing(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
     }
 }
 
@@ -437,16 +463,12 @@ fn remove_all(
         return Err(SavedSessionRemoveError::Missing);
     }
     for sidecar in sidecars {
-        match std::fs::remove_file(sidecar) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => {
-                return Err(SavedSessionRemoveError::Remove {
-                    path: sidecar.clone(),
-                    source,
-                })
+        ignore_missing(std::fs::remove_file(sidecar)).map_err(|source| {
+            SavedSessionRemoveError::Remove {
+                path: sidecar.clone(),
+                source,
             }
-        }
+        })?;
     }
     let mut method = "trash";
     for target in targets {
@@ -466,12 +488,8 @@ fn remove_all(
             let tombstone = target.with_file_name(tombstone);
             // A staging sweep (eukhe-core `sweep_stale_staging_dirs`) may take
             // the tombstone first: rename keeps the storage's old mtimes.
-            std::fs::rename(target, &tombstone).and_then(|()| {
-                match std::fs::remove_dir_all(&tombstone) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                    removed => removed,
-                }
-            })
+            std::fs::rename(target, &tombstone)
+                .and_then(|()| ignore_missing(std::fs::remove_dir_all(&tombstone)))
         } else {
             std::fs::remove_file(target)
         };
@@ -548,17 +566,12 @@ pub(crate) fn capture_saved_session_delete(
     // directory) is never a session, and opening one for reading BLOCKS
     // indefinitely on Linux (a FIFO waits for a writer) - the capture
     // reads nothing there.
-    let regular = std::fs::metadata(Path::new(session_path)).is_ok_and(|meta| meta.is_file());
+    let path = Path::new(session_path);
+    let regular = path.is_file().then_some(path);
     // The pre-unlink canonical key: captured while the file exists, so a
     // symlink delete keys the edge at its target.
-    let canonical_path = canonical_session_path(Path::new(session_path))
-        .to_string_lossy()
-        .to_string();
-    let deleted_info = if regular {
-        read_session_info(Path::new(session_path))
-    } else {
-        None
-    };
+    let canonical_path = canonical_session_path(path).to_string_lossy().into_owned();
+    let deleted_info = regular.and_then(read_session_info);
     let known_child = known_runtime_kind == Some("subagent")
         || deleted_info
             .as_ref()
@@ -570,11 +583,7 @@ pub(crate) fn capture_saved_session_delete(
     }
     // Captured while the file is still alive (the trash/unlink lands
     // before the tombstone phase).
-    let usage = if regular {
-        crate::session_usage::read_own_usage_summary(Path::new(session_path))
-    } else {
-        None
-    };
+    let usage = regular.and_then(crate::session_usage::read_own_usage_summary);
     SavedDeleteCapture::Child {
         usage,
         canonical_path,
@@ -620,80 +629,45 @@ pub(crate) fn tombstone_saved_session_delete_captured(
 }
 
 impl Supervisor {
-    /// The family-catalog rows (TS `familyCatalogEntries`): the roster
-    /// rows plus the saved depth-0 sessions the roster does not know. A
-    /// durable-only session (no recorded role) counts as depth 0, the role
-    /// every session without a parent header opens with.
-    async fn family_rows(&self, extra_sessions_dir: Option<&Path>) -> Vec<FamilyRow> {
-        let mut rows = Vec::new();
-        {
+    /// TS `assertAgentSessionNameAvailable`: check the roster and the
+    /// saved depth-0 sessions. Finish the catalog scan even after a hit:
+    /// metadata reads can update caches and report errors.
+    async fn family_name_conflicts(&self, scope: &NameScope) -> bool {
+        let sessions_dir = self.sessions_dir_path();
+        let mut conflict = {
             let roster = self
                 .roster
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for entry in roster.entries() {
+            roster.entries().iter().any(|entry| {
                 let summary = &entry.summary;
-                rows.push(FamilyRow {
-                    id: summary
+                scope.conflicts(
+                    summary
                         .get("sessionId")
                         .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    name: summary
-                        .get("sessionName")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    depth: summary.get("rlmDepth").and_then(Value::as_u64).unwrap_or(0) as u32,
-                    parent_session_path: summary
-                        .get("parentSessionPath")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                });
-            }
-        }
-        if let Some(dir) = extra_sessions_dir {
-            // TS scans the catalog for depth-0 rows only: a parented file
-            // without a recorded depth reads as -1 and stays out.
-            for listing in list_sessions(dir, &BACKGROUND_CONTEXT).await {
+                        .unwrap_or_default(),
+                    summary.get("sessionName").and_then(Value::as_str),
+                    summary.get("rlmDepth").and_then(Value::as_u64).unwrap_or(0) as u32,
+                    summary.get("parentSessionPath").and_then(Value::as_str),
+                )
+            })
+        };
+        if let Some(dir) = sessions_dir {
+            for listing in list_sessions(&dir, &BACKGROUND_CONTEXT).await {
                 let Some(info) =
                     read_saved_session(listing.location.path(), &BACKGROUND_CONTEXT).await
                 else {
                     continue;
                 };
-                if info
+                // A durable-only session counts as depth 0. A parented
+                // file without a recorded depth stays out.
+                let root = info
                     .role
-                    .as_ref()
-                    .is_some_and(|role| role.rlm_depth != 0 || role.parent_session_path.is_some())
-                {
-                    continue;
-                }
-                rows.push(FamilyRow {
-                    id: info.id,
-                    name: info.name,
-                    depth: 0,
-                    parent_session_path: None,
-                });
+                    .is_none_or(|role| role.rlm_depth == 0 && role.parent_session_path.is_none());
+                conflict |= root && scope.conflicts(&info.id, info.name.as_deref(), 0, None);
             }
         }
-        rows
-    }
-
-    /// TS `assertAgentSessionNameAvailable`: a same-name, same-depth,
-    /// same-parent row that is not the renamed session itself conflicts.
-    async fn assert_family_name_available(&self, scope: &NameScope) -> Result<(), NameUnavailable> {
-        let rows = self.family_rows(self.sessions_dir_path().as_deref()).await;
-        for row in rows {
-            if row.id == scope.id || row.name.as_deref() != Some(scope.name.as_str()) {
-                continue;
-            }
-            if row.depth == scope.depth && same_name_parent(&row, scope) {
-                return Err(NameUnavailable {
-                    name: scope.name.clone(),
-                    depth: scope.depth,
-                });
-            }
-        }
-        Ok(())
+        conflict
     }
 
     /// The supervisor's sessions dir (the catalog's scan root).
@@ -725,24 +699,22 @@ impl Supervisor {
         if let Some(scope) = roster_row {
             return Ok(scope);
         }
-        match read_saved_session(Path::new(session_path), &BACKGROUND_CONTEXT).await {
-            Some(info) => {
-                let role = info.role.unwrap_or(SavedRole {
-                    rlm_depth: 0,
-                    parent_session_path: None,
-                });
-                Ok(NameScope {
-                    id: info.id,
-                    name,
-                    depth: role.rlm_depth,
-                    parent_session_id: None,
-                    parent_session_path: role.parent_session_path,
-                })
-            }
-            None => Err(SessionNotFound {
+        let info = read_saved_session(Path::new(session_path), &BACKGROUND_CONTEXT)
+            .await
+            .ok_or_else(|| SessionNotFound {
                 path: session_path.to_owned(),
-            }),
-        }
+            })?;
+        let role = info.role.unwrap_or(SavedRole {
+            rlm_depth: 0,
+            parent_session_path: None,
+        });
+        Ok(NameScope {
+            id: info.id,
+            name,
+            depth: role.rlm_depth,
+            parent_session_id: None,
+            parent_session_path: role.parent_session_path,
+        })
     }
 
     /// `rename_saved_session` (TS supervisor arm): the reservation ladder,
@@ -755,6 +727,10 @@ impl Supervisor {
         command_id: &str,
         type_name: &str,
     ) -> (Vec<Value>, bool) {
+        let reply = CatalogReply {
+            command_id,
+            type_name,
+        };
         let DaemonCommand::RenameSavedSession {
             active_session_id,
             session_path,
@@ -762,101 +738,56 @@ impl Supervisor {
             ..
         } = command
         else {
-            return (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    "invalid command",
-                    None,
-                ))],
-                false,
-            );
+            return reply.failure("invalid command");
         };
         let scope = match self
             .saved_session_name_scope(session_path, name.trim().to_string())
             .await
         {
             Ok(scope) => scope,
-            Err(error) => {
-                return (
-                    vec![response_line(&response_failure(
-                        Some(command_id),
-                        type_name,
-                        &error.to_string(),
-                        None,
-                    ))],
-                    false,
-                )
-            }
+            Err(error) => return reply.failure(&error.to_string()),
         };
         // The reservation ladder wraps the whole arm — the offline catalog
         // rename and the live forward alike (TS `withSessionNameReservation`
         // holds the key across both).
-        match self
-            .with_session_name_reservation(&scope, async {
-                if active_session_id.is_none() {
-                    // The offline catalog rename (TS `catalog.rename`):
-                    // the name document (under the session lease), the
-                    // ledger rename, and the roster row rewrite.
-                    if let Err(error) = rename_saved_session_storage(
-                        Path::new(session_path),
-                        &scope.name,
+        self.with_session_name_reservation(&scope, async {
+            if active_session_id.is_none() {
+                // The offline catalog rename (TS `catalog.rename`):
+                // the name document (under the session lease), the
+                // ledger rename, and the roster row rewrite.
+                if let Err(error) = rename_saved_session_storage(
+                    Path::new(session_path),
+                    &scope.name,
+                    &self.options.agent_dir,
+                    &BACKGROUND_CONTEXT,
+                )
+                .await
+                {
+                    return reply.failure(&error.to_string());
+                }
+                if let Some(sessions_dir) = self.sessions_dir_path() {
+                    ledger_rename_by_child_path(
                         &self.options.agent_dir,
-                        &BACKGROUND_CONTEXT,
-                    )
-                    .await
-                    {
-                        return (
-                            vec![response_line(&response_failure(
-                                Some(command_id),
-                                type_name,
-                                &error.to_string(),
-                                None,
-                            ))],
-                            false,
-                        );
-                    }
-                    if let Some(sessions_dir) = self.sessions_dir_path() {
-                        ledger_rename_by_child_path(
-                            &self.options.agent_dir,
-                            &sessions_dir,
-                            session_path,
-                            &scope.name,
-                        );
-                    }
-                    self.rewrite_roster_session_name(session_path, &scope.name);
-                    // The renamed session file can carry passive scheduled
-                    // rows: the catalog snapshot's rows key off the session
-                    // file (TS #2487 invalidates the shared snapshot on the
-                    // saved-session rename).
-                    self.invalidate_passive_catalog();
-                    return (
-                        vec![response_line(&response_success(
-                            Some(command_id),
-                            type_name,
-                            None,
-                        ))],
-                        false,
+                        &sessions_dir,
+                        session_path,
+                        &scope.name,
                     );
                 }
-                // The live form forwards to the owning worker (TS rewrites
-                // the selector onto the resolved summary's ids).
-                self.route_client_command(command, client_id, attached, command_id, type_name, None)
-                    .await
-            })
-            .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    &error.to_string(),
-                    None,
-                ))],
-                false,
-            ),
-        }
+                self.rewrite_roster_session_name(session_path, &scope.name);
+                // The renamed session file can carry passive scheduled
+                // rows: the catalog snapshot's rows key off the session
+                // file (TS #2487 invalidates the shared snapshot on the
+                // saved-session rename).
+                self.invalidate_passive_catalog();
+                return reply.success(None);
+            }
+            // The live form forwards to the owning worker (TS rewrites
+            // the selector onto the resolved summary's ids).
+            self.route_client_command(command, client_id, attached, command_id, type_name, None)
+                .await
+        })
+        .await
+        .unwrap_or_else(|error| reply.failure(&error.to_string()))
     }
 
     /// The rename reservation ladder (TS `withSessionNameReservation` +
@@ -882,14 +813,12 @@ impl Supervisor {
             pending.insert(key.clone())
         };
         if !reserved {
-            return Err(NameUnavailable {
-                name: scope.name.clone(),
-                depth: scope.depth,
-            });
+            return Err(scope.unavailable());
         }
-        let output = match self.assert_family_name_available(scope).await {
-            Ok(()) => Ok(action.await),
-            Err(error) => Err(error),
+        let output = if self.family_name_conflicts(scope).await {
+            Err(scope.unavailable())
+        } else {
+            Ok(action.await)
         };
         self.pending_session_names
             .lock()
@@ -935,15 +864,15 @@ impl Supervisor {
             let Some(entry) = roster.by_session_file(&canonical).cloned() else {
                 return;
             };
-            let mut summary = entry.summary.clone();
+            let mut summary = entry.summary;
             summary["sessionName"] = json!(name);
-            let worker_id = entry.worker_id.clone();
-            let status_label = entry.status_label;
-            Some(roster.write_summary(summary, worker_id.as_deref(), status_label.as_deref()))
+            roster.write_summary(
+                summary,
+                entry.worker_id.as_deref(),
+                entry.status_label.as_deref(),
+            )
         };
-        if let Some(entry) = changed {
-            self.push_roster_update(vec![entry], Vec::new());
-        }
+        self.push_roster_update(vec![changed], Vec::new());
     }
 
     /// `delete_saved_session` selector-less (TS supervisor arm): refuse the
@@ -956,16 +885,12 @@ impl Supervisor {
         command_id: &str,
         type_name: &str,
     ) -> (Vec<Value>, bool) {
+        let reply = CatalogReply {
+            command_id,
+            type_name,
+        };
         let DaemonCommand::DeleteSavedSession { session_path, .. } = command else {
-            return (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    "invalid command",
-                    None,
-                ))],
-                false,
-            );
+            return reply.failure("invalid command");
         };
         let canonical = canonical_session_path(Path::new(session_path))
             .to_string_lossy()
@@ -977,23 +902,11 @@ impl Supervisor {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             roster.by_session_file(&canonical).cloned()
         };
-        if let Some(entry) = roster_entry.as_ref() {
-            let active = entry
-                .summary
-                .get("activeSessionId")
-                .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty());
-            if active {
-                return (
-                    vec![response_line(&response_failure(
-                        Some(command_id),
-                        type_name,
-                        "Cannot delete the currently active session",
-                        None,
-                    ))],
-                    false,
-                );
-            }
+        if roster_entry
+            .as_ref()
+            .is_some_and(|entry| has_active_session(&entry.summary))
+        {
+            return reply.failure(ACTIVE_DELETE_ERROR);
         }
         // A worker still hosting the file owns the delete (TS forwards to
         // a connected owner or refuses while it is unreachable). A
@@ -1005,15 +918,7 @@ impl Supervisor {
                 descriptor.owner_client_id.clone()
             };
             if owner_id.is_some_and(|owner| owner != client_id) {
-                return (
-                    vec![response_line(&response_failure(
-                        Some(command_id),
-                        type_name,
-                        &format!("Unknown active session: {session_path}"),
-                        None,
-                    ))],
-                    false,
-                );
+                return reply.failure(&format!("Unknown active session: {session_path}"));
             }
             if self.is_live_connected_worker(&owner).await {
                 let mut response = self
@@ -1022,26 +927,13 @@ impl Supervisor {
                 response.id = Some(command_id.to_string());
                 // The owning worker deleted the file: its binding dies with
                 // it (no successor worker can ever take the file over).
-                if response
-                    .data
-                    .as_ref()
-                    .and_then(|data| data.get("ok"))
-                    .and_then(Value::as_bool)
-                    == Some(true)
-                {
+                if response.data.as_ref().is_some_and(deletion_succeeded) {
                     self.session_bindings.forget_file(&canonical);
                 }
                 return (vec![response_line(&response)], false);
             }
-            return (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    "Session worker is recovering; retry the delete once it is reachable",
-                    None,
-                ))],
-                false,
-            );
+            return reply
+                .failure("Session worker is recovering; retry the delete once it is reachable");
         }
         let sessions_dir = self.sessions_dir_path();
         // Phase 1 while the file is alive (the usage read needs it); the
@@ -1057,8 +949,7 @@ impl Supervisor {
         let result =
             delete_saved_session_storage(Path::new(session_path), &self.options.agent_dir, &|_| {})
                 .await;
-        let removed = result.get("ok").and_then(Value::as_bool) == Some(true);
-        if removed {
+        if deletion_succeeded(&result) {
             // The deleted session file can carry passive scheduled rows: the
             // catalog snapshot must rescan instead of serving them (TS #2487
             // invalidates the shared snapshot on the saved-session delete).
@@ -1094,14 +985,7 @@ impl Supervisor {
             };
             self.push_roster_update(changed, removed_ids);
         }
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                Some(result),
-            ))],
-            false,
-        )
+        reply.success(Some(result))
     }
 
     /// `list_agent_peers` (TS supervisor arm): the requester authenticates
@@ -1116,34 +1000,22 @@ impl Supervisor {
         command_id: &str,
         type_name: &str,
     ) -> (Vec<Value>, bool) {
+        let reply = CatalogReply {
+            command_id,
+            type_name,
+        };
         let DaemonCommand::ListAgentPeers {
             worker_token,
             scope,
             ..
         } = command
         else {
-            return (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    "invalid command",
-                    None,
-                ))],
-                false,
-            );
+            return reply.failure("invalid command");
         };
         let Some(requester) = self.registry.find_by_token(worker_token).await else {
-            return (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    "Worker authentication failed",
-                    None,
-                ))],
-                false,
-            );
+            return reply.failure("Worker authentication failed");
         };
-        if *scope == Some(eukhe_types::daemon::AgentPeerScope::Roster) {
+        let peers = if *scope == Some(eukhe_types::daemon::AgentPeerScope::Roster) {
             let mut peers: Vec<Value> = {
                 let roster = self
                     .roster
@@ -1159,19 +1031,17 @@ impl Supervisor {
                 peer["agentId"] = row["id"].clone();
                 peer
             }));
-            return (
-                vec![response_line(&response_success(
-                    Some(command_id),
-                    type_name,
-                    Some(json!({ "peers": peers })),
-                ))],
-                false,
-            );
-        }
+            peers
+        } else {
+            self.live_peers(&requester.worker_id).await
+        };
+        reply.success(Some(json!({ "peers": peers })))
+    }
+
+    async fn live_peers(&self, requester_id: &str) -> Vec<Value> {
         let mut peers = Vec::new();
         for resident in self.registry.list().await {
-            if resident.worker_id == requester.worker_id
-                || !self.is_live_connected_worker(&resident).await
+            if resident.worker_id == requester_id || !self.is_live_connected_worker(&resident).await
             {
                 continue;
             }
@@ -1182,28 +1052,26 @@ impl Supervisor {
             if root_active_session_id.is_empty() {
                 continue;
             }
-            let summary = {
+            let peer = {
                 let roster = self
                     .roster
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 roster
                     .by_active_session_id(&root_active_session_id)
-                    .map(|entry| entry.summary.clone())
+                    .map(|entry| agent_peer_summary(&entry.summary))
             };
-            if let Some(summary) = summary {
-                peers.push(agent_peer_summary(&summary));
-            }
+            peers.extend(peer);
         }
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                Some(json!({ "peers": peers })),
-            ))],
-            false,
-        )
+        peers
     }
+}
+
+fn has_active_session(summary: &Value) -> bool {
+    summary
+        .get("activeSessionId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty())
 }
 
 /// One roster entry on the peer shape, for the family mesh: the
@@ -1213,11 +1081,7 @@ impl Supervisor {
 fn roster_peer_summary(entry: &eukhe_types::daemon::agent_roster::AgentRosterEntry) -> Value {
     let summary = &entry.summary;
     let mut peer = agent_peer_summary(summary);
-    let live = summary
-        .get("activeSessionId")
-        .and_then(Value::as_str)
-        .is_some_and(|id| !id.is_empty());
-    if !live {
+    if !has_active_session(summary) {
         // A seeded row has no live id: it is reached by its durable id.
         if let Some(object) = peer.as_object_mut() {
             object.remove("activeSessionId");
@@ -1279,11 +1143,10 @@ fn agent_peer_summary(summary: &Value) -> Value {
     if let Some(depth) = summary.get("rlmDepth").and_then(Value::as_u64) {
         peer["rlmDepth"] = json!(depth);
     }
-    if let Some(kind) = summary.get("rosterStatus").and_then(Value::as_str) {
-        peer["status"] = json!(kind);
-    } else {
-        peer["status"] = json!("idle");
-    }
+    peer["status"] = json!(summary
+        .get("rosterStatus")
+        .and_then(Value::as_str)
+        .unwrap_or("idle"));
     if let Some(child_id) = summary.get("rlmChildId").and_then(Value::as_str) {
         peer["rlmChildId"] = json!(child_id);
     }
@@ -1351,9 +1214,7 @@ impl Worker {
             .unwrap_or_default();
         let path = Path::new(session_path);
         if is_own_session(self.session.get().as_deref(), path) {
-            return Err(anyhow::Error::msg(
-                "Cannot delete the currently active session",
-            ));
+            return Err(anyhow::Error::msg(ACTIVE_DELETE_ERROR));
         }
         let sessions_dir = crate::paths::sessions_dir(&self.config.agent_dir)
             .unwrap_or_else(|_| self.config.agent_dir.join("sessions"));
@@ -1370,7 +1231,7 @@ impl Worker {
             self.cancel_deleted_session_jobs(deleted);
         })
         .await;
-        if result.get("ok").and_then(Value::as_bool) == Some(true) {
+        if deletion_succeeded(&result) {
             let _captured = tombstone_saved_session_delete_captured(
                 &self.config.agent_dir,
                 &sessions_dir,
@@ -1386,6 +1247,8 @@ impl Worker {
 mod durable_saved_session_tests {
     use super::*;
     use crate::durable_test_support::{cx, Fixture, SESSION_ID};
+
+    const MAIN_FILE: &str = "main.jsonl";
 
     /// A closed durable session of the fixture.
     async fn saved_session(fixture: &Fixture) -> PathBuf {
@@ -1482,7 +1345,7 @@ mod durable_saved_session_tests {
             .await
             .expect("rename");
         let storage = fixture.storage_dir(SESSION_ID);
-        assert!(is_storage(&storage));
+        assert!(is_durable_storage(&storage));
         let info = read_saved_session(&legacy, cx()).await.expect("saved");
         assert_eq!(info.name.as_deref(), Some("imported"));
         assert_eq!(

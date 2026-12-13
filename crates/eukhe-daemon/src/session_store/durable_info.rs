@@ -26,7 +26,7 @@ use super::info::{
     SESSION_LIST_SEARCH_TEXT_MAX_CHARS, SESSION_SCAN_MAX_CACHED_STATES,
 };
 use crate::session_usage::SessionUsageSummary;
-use crate::worker::durable_host::meta::{Lineage, SESSION_META_DOC};
+use crate::worker::durable_host::meta::{Lineage, SessionMeta, SESSION_META_DOC};
 
 /// The durable storage's commit log; a directory without it is no session.
 const MAIN_FILE: &str = "main.jsonl";
@@ -100,22 +100,27 @@ pub(crate) fn read_durable_session_info_blocking(dir: &Path) -> Option<SessionIn
         .flatten()
 }
 
+/// Absence means the document defaults; a read failure rejects the row.
+async fn storage_metadata(location: &SessionLocation, cx: &Context) -> Option<SessionMeta> {
+    match read_session_document(location, &SESSION_META_DOC, (), cx).await {
+        Ok(meta) => Some(meta.unwrap_or_default()),
+        Err(error) => {
+            eprintln!(
+                "eukhe-daemon: reading the session metadata of {} failed: {error}",
+                location.path().display()
+            );
+            None
+        }
+    }
+}
+
 /// The RLM lineage the durable storage in `dir` recorded
 /// (`eukhe.daemon.session`): the parent link (as [`storage_session_path`]
 /// names it), the depth and the worker flag. `None` when the storage
 /// records no parent (a root) or cannot be read.
 pub(crate) async fn read_durable_lineage(dir: &Path, cx: &Context) -> Option<Lineage> {
     let location = SessionLocation::Durable(dir.to_path_buf());
-    let meta = match read_session_document(&location, &SESSION_META_DOC, (), cx).await {
-        Ok(meta) => meta?,
-        Err(error) => {
-            eprintln!(
-                "eukhe-daemon: reading the session metadata of {} failed: {error}",
-                dir.display()
-            );
-            return None;
-        }
-    };
+    let meta = storage_metadata(&location, cx).await?;
     Some(Lineage {
         parent_session_path: storage_session_path(meta.parent_session_path.as_deref()?),
         rlm_depth: meta.rlm_depth.unwrap_or(0),
@@ -201,16 +206,7 @@ pub(crate) async fn read_durable_session_info(dir: &Path, cx: &Context) -> Optio
             return None;
         }
     };
-    let meta = match read_session_document(&location, &SESSION_META_DOC, (), cx).await {
-        Ok(meta) => meta.unwrap_or_default(),
-        Err(error) => {
-            eprintln!(
-                "eukhe-daemon: reading the session metadata of {} failed: {error}",
-                dir.display()
-            );
-            return None;
-        }
-    };
+    let meta = storage_metadata(&location, cx).await?;
     let mut fold = TranscriptFold::default();
     for entry in &transcript.entries {
         let kind = entry.kind.as_str();
@@ -326,17 +322,18 @@ impl TranscriptFold {
                     .map_or(timestamp, |last| last.max(timestamp)),
             );
         }
-        let text = serde_json::to_value(message)
-            .map_or_default(|value| crate::types::content_to_text(&value["content"]));
-        if matches!(message, Message::User(_)) && self.first_message.is_empty() {
-            self.first_message.clone_from(&text);
-        }
-        if self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
+        let first_user = matches!(message, Message::User(_)) && self.first_message.is_empty();
+        if first_user || self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
+            let text = serde_json::to_value(message)
+                .map_or_default(|value| crate::types::content_to_text(&value["content"]));
             self.search_text_chars = append_capped_search_text(
                 &mut self.all_messages_text,
                 &text,
                 self.search_text_chars,
             );
+            if first_user {
+                self.first_message = text;
+            }
         }
     }
 

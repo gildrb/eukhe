@@ -52,17 +52,12 @@ pub(crate) fn parse_session_header_line(line: &str) -> Option<SessionHeader> {
 /// instead of appended.
 #[must_use]
 pub fn session_header_line(header: &SessionHeader) -> Value {
-    let value = serde_json::to_value(header).unwrap_or(Value::Null);
-    let Some(object) = value.as_object() else {
-        return serde_json::json!({ "type": "session" });
-    };
+    let header = serde_json::to_value(header);
     let mut ordered = Map::new();
     ordered.insert("type".to_string(), Value::String("session".to_string()));
-    ordered.extend(
-        object
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone())),
-    );
+    if let Ok(Value::Object(fields)) = header {
+        ordered.extend(fields);
+    }
     Value::Object(ordered)
 }
 
@@ -98,9 +93,6 @@ pub(crate) fn read_first_line_bounded_from(
             .iter()
             .position(|&byte| byte == b'\n')
         {
-            if filled + at > max_bytes {
-                return None;
-            }
             return Some(strip_line_return(&buf[..filled + at]));
         }
         filled += read;
@@ -142,6 +134,18 @@ pub fn is_valid_session_file(path: &Path) -> bool {
 }
 
 impl SessionFile {
+    pub(super) fn from_header(path: &Path, header: SessionHeader) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            header,
+            entries: Vec::new(),
+            by_id: HashMap::new(),
+            leaf_id: None,
+            window: None,
+            anthropic_warning_shown: false,
+        }
+    }
+
     /// Load an existing session file. Errors when the header is missing/invalid.
     ///
     /// # Errors
@@ -154,19 +158,15 @@ impl SessionFile {
         // grown session never holds the raw file bytes alongside the parsed
         // entries (the whole-body String read was a transient copy the
         // allocator kept resident long after `open` returned).
-        let file = fs::File::open(path)
-            .with_context(|| format!("read session file {}", path.display()))?;
-        let mut lines = std::io::BufReader::new(file).lines();
         let read_context = || format!("read session file {}", path.display());
-        let mut first = None;
-        for line in lines.by_ref() {
-            let line = line.with_context(read_context)?;
-            if !line.trim().is_empty() {
-                first = Some(line);
-                break;
-            }
-        }
-        let first = first.ok_or_else(|| anyhow!("empty session file {}", path.display()))?;
+        let file = fs::File::open(path).with_context(read_context)?;
+        let mut lines = std::io::BufReader::new(file)
+            .lines()
+            .filter(|line| !matches!(line, Ok(text) if text.trim().is_empty()));
+        let first = lines
+            .next()
+            .ok_or_else(|| anyhow!("empty session file {}", path.display()))?
+            .with_context(read_context)?;
         let header_value: Value = serde_json::from_str(first.trim())
             .with_context(|| format!("invalid session header in {}", path.display()))?;
         if header_value.get("type").and_then(Value::as_str) != Some("session") {
@@ -174,23 +174,11 @@ impl SessionFile {
         }
         let header: SessionHeader = serde_json::from_value(header_value)
             .with_context(|| format!("invalid session header in {}", path.display()))?;
-        let mut file = SessionFile {
-            path: path.to_path_buf(),
-            header,
-            entries: Vec::new(),
-            by_id: HashMap::new(),
-            leaf_id: None,
-            window: None,
-            anthropic_warning_shown: false,
-        };
+        let mut file = Self::from_header(path, header);
         for line in lines {
             let line = line.with_context(read_context)?;
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
             // Malformed lines are skipped, matching the TS loader.
-            if let Ok(entry) = serde_json::from_str::<SessionEntry>(trimmed) {
+            if let Ok(entry) = serde_json::from_str::<SessionEntry>(line.trim()) {
                 file.push_index(entry);
             }
         }
@@ -227,16 +215,8 @@ impl SessionFile {
         // The window's walk already hydrated the once-per-session-lifecycle
         // warning gate from the whole active branch (the row may sit in the
         // discarded prefix, far outside this store's retained rows).
-        let anthropic_warning_shown = window.anthropic_warning_shown();
-        let mut file = Self {
-            path: path.to_owned(),
-            header,
-            entries: Vec::new(),
-            by_id: HashMap::new(),
-            leaf_id: None,
-            window: None,
-            anthropic_warning_shown,
-        };
+        let mut file = Self::from_header(path, header);
+        file.anthropic_warning_shown = window.anthropic_warning_shown();
         // The raw rows are consumed in place: each line String drops as
         // soon as its parsed entry joins the store, instead of keeping the
         // raw copy resident for the whole build.

@@ -33,15 +33,7 @@ impl SessionFile {
             git: None,
             rest: Map::default(),
         };
-        SessionFile {
-            path: PathBuf::new(),
-            header,
-            entries: Vec::new(),
-            by_id: HashMap::new(),
-            leaf_id: None,
-            window: None,
-            anthropic_warning_shown: false,
-        }
+        Self::from_header(&PathBuf::new(), header)
     }
 
     pub fn append_entry(&mut self, type_: impl Into<EntryType>, fields: Value) -> String {

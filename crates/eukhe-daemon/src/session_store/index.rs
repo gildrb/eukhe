@@ -27,42 +27,45 @@ pub(super) fn fold_child_usage_attributions(entries: &mut [SessionEntry]) {
             assistant_rows.insert(entry.id.as_str(), index);
         }
     }
-    let mut folds: Vec<(usize, Value)> = Vec::new();
-    for entry in entries.iter() {
-        if entry.type_ != EntryType::ChildUsageAttributed {
-            continue;
-        }
-        let Some(row) = entry
-            .fields
-            .get("targetId")
-            .and_then(Value::as_str)
-            .and_then(|id| assistant_rows.get(id))
-        else {
-            continue;
-        };
-        // A malformed aggregate (null, a scalar) must not overwrite the
-        // row's valid usage with nothing — the typed session reader
-        // rejects invalid attribution payloads the same way.
-        let Some(aggregate) = entry
-            .fields
-            .get("aggregateUsage")
-            .filter(|aggregate| aggregate.is_object())
-        else {
-            continue;
-        };
-        folds.push((*row, aggregate.clone()));
-    }
+    let folds: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| attribution(entry, &assistant_rows))
+        .map(|(row, aggregate)| (row, aggregate.clone()))
+        .collect();
     for (row, aggregate) in folds {
-        // TS assigns `target.message.usage = cloneUsage(aggregate)` —
-        // assignment, not merge: a row that never carried a `usage` field
-        // still gets the aggregate inserted (an assistant row without
-        // usage exists in foreign or synthetic files), and a row that
-        // carried one is overwritten. Insert-through, exactly like TS.
-        if let Some(message) = entries[row].fields.get_mut("message") {
-            if let Some(object) = message.as_object_mut() {
-                object.insert("usage".to_string(), aggregate);
-            }
-        }
+        assign_usage(&mut entries[row], aggregate);
+    }
+}
+
+/// Live folds use the index so far, end-of-load folds the complete
+/// assistant index (including forward references).
+fn attribution<'a, K: std::borrow::Borrow<str> + Eq + std::hash::Hash>(
+    entry: &'a SessionEntry,
+    rows: &HashMap<K, usize>,
+) -> Option<(usize, &'a Value)> {
+    if entry.type_ != EntryType::ChildUsageAttributed {
+        return None;
+    }
+    let target = entry.fields.get("targetId").and_then(Value::as_str)?;
+    let row = *rows.get(target)?;
+    // A malformed aggregate (null, a scalar) must not overwrite the
+    // row's valid usage with nothing.
+    let aggregate = entry
+        .fields
+        .get("aggregateUsage")
+        .filter(|value| value.is_object())?;
+    Some((row, aggregate))
+}
+
+/// TS `target.message.usage = cloneUsage(aggregate)` assigns, not
+/// merges, even if a foreign row never carried a usage field.
+fn assign_usage(entry: &mut SessionEntry, aggregate: Value) {
+    if let Some(message) = entry
+        .fields
+        .get_mut("message")
+        .and_then(Value::as_object_mut)
+    {
+        message.insert("usage".to_string(), aggregate);
     }
 }
 
@@ -73,42 +76,11 @@ impl SessionFile {
     /// end-of-load fold re-applies idempotently (the fold SETS the
     /// aggregate) and also catches forward references in foreign files.
     pub(super) fn push_index(&mut self, entry: SessionEntry) {
-        if entry.type_ == EntryType::ChildUsageAttributed {
-            self.fold_live_attribution(&entry);
+        if let Some((row, aggregate)) = attribution(&entry, &self.by_id) {
+            assign_usage(&mut self.entries[row], aggregate.clone());
         }
         self.by_id.insert(entry.id.clone(), self.entries.len());
         self.leaf_id = Some(entry.id.clone());
         self.entries.push(entry);
-    }
-
-    /// Fold one attribution entry's aggregate into its already-indexed
-    /// target assistant row, when the row has joined the index.
-    fn fold_live_attribution(&mut self, entry: &SessionEntry) {
-        let Some(row) = entry
-            .fields
-            .get("targetId")
-            .and_then(Value::as_str)
-            .and_then(|id| self.by_id.get(id).copied())
-        else {
-            return;
-        };
-        // A malformed aggregate (null, a scalar) must not overwrite the
-        // row's valid usage with nothing — the typed session reader
-        // rejects invalid attribution payloads the same way.
-        let Some(aggregate) = entry
-            .fields
-            .get("aggregateUsage")
-            .filter(|aggregate| aggregate.is_object())
-        else {
-            return;
-        };
-        // TS assigns `target.message.usage = cloneUsage(aggregate)`:
-        // insert the aggregate even when the row never carried a `usage`
-        // field (the same insert-through as the end-of-load fold).
-        if let Some(message) = self.entries[row].fields.get_mut("message") {
-            if let Some(object) = message.as_object_mut() {
-                object.insert("usage".to_string(), aggregate.clone());
-            }
-        }
     }
 }

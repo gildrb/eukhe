@@ -68,22 +68,16 @@ impl SessionFile {
     /// same guard `build_session_context` has).
     #[must_use]
     pub fn branch(&self) -> Vec<&SessionEntry> {
-        let mut path = Vec::new();
-        let mut visited = std::collections::HashSet::new();
-        let mut current = self.leaf_id.as_deref().and_then(|id| self.entry(id));
-        while let Some(entry) = current {
-            if !visited.insert(entry.id.as_str()) {
-                break;
-            }
-            if let Some(window) = &self.window {
-                let index = self.by_id[&entry.id];
-                if index < window.loaded_entries && !window.retained_ids.contains(&entry.id) {
-                    break;
-                }
-            }
-            path.push(entry);
-            current = entry.parent_id.as_deref().and_then(|id| self.entry(id));
-        }
+        let mut path = self
+            .ancestor_positions(|_| None)
+            .take_while(|&position| {
+                self.window.as_ref().is_none_or(|window| {
+                    position >= window.loaded_entries
+                        || window.retained_ids.contains(&self.entries[position].id)
+                })
+            })
+            .map(|position| &self.entries[position])
+            .collect::<Vec<_>>();
         path.reverse();
         path
     }
@@ -115,34 +109,31 @@ impl SessionFile {
     /// (the compaction-kept region of `get_session_stats`) restrict the
     /// chain by file position.
     pub(crate) fn branch_bridged_positions(&self) -> Vec<usize> {
-        let mut positions: Vec<usize> = Vec::new();
-        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
-        let mut current = self
-            .leaf_id
-            .as_deref()
-            .and_then(|id| self.by_id.get(id).copied());
-        while let Some(position) = current {
-            if !seen.insert(position) {
-                break;
-            }
-            positions.push(position);
-            let entry = &self.entries[position];
-            current = match entry
-                .parent_id
-                .as_deref()
-                .and_then(|id| self.by_id.get(id))
-                .copied()
-            {
-                Some(parent) => Some(parent),
-                // A minted-but-never-persisted parent: bridge to the file
-                // predecessor. The first entry has none, so the walk ends
-                // there, exactly like a plain root.
-                None if entry.parent_id.is_some() => (position > 0).then(|| position - 1),
-                None => None,
-            };
-        }
+        // A minted-but-never-persisted parent: bridge to the file
+        // predecessor. The first entry has none, just like a plain root.
+        let mut positions = self
+            .ancestor_positions(|position| position.checked_sub(1))
+            .collect::<Vec<_>>();
         positions.reverse();
         positions
+    }
+
+    /// Parents resolve by id. Only an explicit but missing parent can
+    /// invoke the accounting bridge; a root always ends the walk.
+    fn ancestor_positions<'a>(
+        &'a self,
+        missing_parent: impl Fn(usize) -> Option<usize> + 'a,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let mut seen = std::collections::HashSet::new();
+        let leaf = self.leaf_id().and_then(|id| self.by_id.get(id).copied());
+        std::iter::successors(leaf, move |&position| {
+            let parent = self.entries[position].parent_id.as_ref()?;
+            self.by_id
+                .get(parent)
+                .copied()
+                .or_else(|| missing_parent(position))
+        })
+        .take_while(move |&position| seen.insert(position))
     }
 
     /// The model in effect at the retained-window boundary (the newest
@@ -219,109 +210,51 @@ impl SessionFile {
     /// materialized fold and the scalar scan — derives from this one walk,
     /// so the two can never disagree on the sequence.
     fn walk_message_values<'a>(&'a self, mut visit: impl FnMut(std::borrow::Cow<'a, Value>)) {
-        let entry_message = |entry: &'a SessionEntry| -> Option<std::borrow::Cow<'a, Value>> {
-            match &entry.type_ {
-                EntryType::Message => entry.fields.get("message").map(std::borrow::Cow::Borrowed),
-                EntryType::CustomMessage => {
-                    let mut message = entry.fields.clone();
-                    if let Some(object) = message.as_object_mut() {
-                        object.insert("role".to_string(), Value::String("custom".to_string()));
-                        object.insert(
-                            "timestamp".to_string(),
-                            Value::String(entry.timestamp.clone()),
-                        );
-                    }
-                    Some(std::borrow::Cow::Owned(message))
-                }
-                EntryType::Session
-                | EntryType::Custom
-                | EntryType::ModelChange
-                | EntryType::ThinkingLevelChange
-                | EntryType::ServiceTierChange
-                | EntryType::SessionInfo
-                | EntryType::SessionState
-                | EntryType::Label
-                | EntryType::Compaction
-                | EntryType::BranchSummary
-                | EntryType::ChildUsageAttributed
-                | EntryType::Other(_) => None,
-            }
-        };
         let branch = self.branch();
-        let Some(compaction_position) = branch
+        let mut visible = branch.as_slice();
+        if let Some(position) = branch
             .iter()
             .rposition(|entry| entry.type_ == EntryType::Compaction)
-        else {
-            for entry in &branch {
-                if let Some(message) = entry_message(entry) {
-                    visit(message);
-                }
-            }
-            return;
-        };
-        let compaction = branch[compaction_position];
-        let first_kept_entry_id = compaction
-            .fields
-            .get("firstKeptEntryId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        // Counting pass: the compaction summary message carries the retained
-        // count, so the kept prefix is counted before anything is visited.
-        // The bearing check borrows only — no message is materialized here.
-        let mut keeping = false;
-        let mut retained_count = 0usize;
-        for entry in &branch[..compaction_position] {
-            if !entry_bears_message(entry) {
-                continue;
-            }
-            if !keeping && entry.id == first_kept_entry_id {
-                keeping = true;
-            }
-            if keeping {
-                retained_count += 1;
-            }
+        {
+            let compaction = branch[position];
+            let first_kept = compaction
+                .fields
+                .get("firstKeptEntryId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            // Only a message-bearing row can start the retained prefix.
+            // Count its messages without materializing custom payloads.
+            let start = branch[..position]
+                .iter()
+                .position(|entry| entry.id == first_kept && branch_message(entry).is_some())
+                .unwrap_or(position);
+            let retained_count = branch[start..position]
+                .iter()
+                .filter_map(|entry| branch_message(entry))
+                .count();
+            visit(std::borrow::Cow::Owned(compaction_summary_message(
+                compaction,
+                retained_count,
+            )));
+            // Compaction itself bears no message, so the retained prefix
+            // and the appended tail are one continuous walk.
+            visible = &branch[start..];
         }
-        visit(std::borrow::Cow::Owned(compaction_summary_message(
-            compaction,
-            retained_count,
-        )));
-        let mut keeping = false;
-        for entry in &branch[..compaction_position] {
-            if !entry_bears_message(entry) {
-                continue;
-            }
-            if !keeping && entry.id == first_kept_entry_id {
-                keeping = true;
-            }
-            if keeping {
-                if let Some(message) = entry_message(entry) {
-                    visit(message);
-                }
-            }
-        }
-        for entry in &branch[compaction_position + 1..] {
-            if let Some(message) = entry_message(entry) {
-                visit(message);
-            }
+        for message in visible.iter().filter_map(|entry| branch_message(entry)) {
+            visit(message.wire_value());
         }
     }
 
     #[must_use]
     pub fn message_count(&self) -> usize {
-        match &self.window {
-            Some(window) => {
-                window.message_count
-                    + self.entries[window.loaded_entries..]
-                        .iter()
-                        .filter(|entry| entry.type_ == EntryType::Message)
-                        .count()
-            }
-            None => self
-                .entries
+        let (loaded, count) = self.window.as_ref().map_or((0, 0), |window| {
+            (window.loaded_entries, window.message_count)
+        });
+        count
+            + self.entries[loaded..]
                 .iter()
                 .filter(|entry| entry.type_ == EntryType::Message)
-                .count(),
-        }
+                .count()
     }
 
     pub fn first_message(&self) -> Option<String> {
@@ -359,16 +292,36 @@ impl SessionFile {
     }
 }
 
-/// The `compactionSummary` message a compaction fold starts with (TS
-/// `createCompactionSummaryMessage`).
-/// Whether one entry contributes a message to the windowed fold: `message`
-/// rows need their persisted message; `custom_message` rows always rejoin as
-/// their wire form. The borrowing twin of the `entry_message` Some-ness, so
-/// counting and keeping walks never materialize what they only classify.
-fn entry_bears_message(entry: &SessionEntry) -> bool {
+/// Both counting and visiting use the same borrowed message projection.
+/// Only a visit constructs the wire form of a custom message.
+enum BranchMessage<'a> {
+    Stored(&'a Value),
+    Custom(&'a SessionEntry),
+}
+
+impl<'a> BranchMessage<'a> {
+    fn wire_value(self) -> std::borrow::Cow<'a, Value> {
+        match self {
+            Self::Stored(message) => std::borrow::Cow::Borrowed(message),
+            Self::Custom(entry) => {
+                let mut message = entry.fields.clone();
+                if let Some(object) = message.as_object_mut() {
+                    object.insert("role".to_string(), Value::String("custom".to_string()));
+                    object.insert(
+                        "timestamp".to_string(),
+                        Value::String(entry.timestamp.clone()),
+                    );
+                }
+                std::borrow::Cow::Owned(message)
+            }
+        }
+    }
+}
+
+fn branch_message(entry: &SessionEntry) -> Option<BranchMessage<'_>> {
     match &entry.type_ {
-        EntryType::Message => entry.fields.get("message").is_some(),
-        EntryType::CustomMessage => true,
+        EntryType::Message => entry.fields.get("message").map(BranchMessage::Stored),
+        EntryType::CustomMessage => Some(BranchMessage::Custom(entry)),
         EntryType::Session
         | EntryType::Custom
         | EntryType::ModelChange
@@ -380,9 +333,12 @@ fn entry_bears_message(entry: &SessionEntry) -> bool {
         | EntryType::Compaction
         | EntryType::BranchSummary
         | EntryType::ChildUsageAttributed
-        | EntryType::Other(_) => false,
+        | EntryType::Other(_) => None,
     }
 }
+
+/// The `compactionSummary` message a compaction fold starts with (TS
+/// `createCompactionSummaryMessage`).
 fn compaction_summary_message(entry: &SessionEntry, retained_count: usize) -> Value {
     let timestamp = crate::util::iso_to_unix_ms(&entry.timestamp).unwrap_or(0);
     // TS `createCompactionSummaryMessage` key order: role, summary,
