@@ -9,7 +9,7 @@ use eukhe_types::budget::{BudgetAmounts, BudgetReport, RunLimits};
 use eukhe_types::daemon::{
     BudgetAudit, BudgetAuditReply, BudgetLimitsReply, BudgetReply, DaemonCommand,
 };
-use serde_json::{Map, Value};
+use serde_json::Map;
 
 use super::DaemonClient;
 
@@ -23,15 +23,13 @@ impl DaemonClient {
     /// ([`RequestRejected`](super::RequestRejected)), or its answer has
     /// another shape.
     pub async fn get_budget(&self, active_session_id: &str) -> Result<Option<BudgetReport>> {
-        let data = self
-            .request_ok(DaemonCommand::GetBudget {
+        let reply: BudgetReply = self
+            .request_typed(DaemonCommand::GetBudget {
                 id: None,
                 active_session_id: active_session_id.to_string(),
                 rest: Map::default(),
             })
             .await?;
-        let reply: BudgetReply =
-            serde_json::from_value(data).context("read the get_budget answer")?;
         Ok(reply.budget)
     }
 
@@ -49,8 +47,8 @@ impl DaemonClient {
         active_session_id: &str,
         limits: RunLimits,
     ) -> Result<BudgetReport> {
-        let data = self
-            .request_ok(DaemonCommand::SetBudget {
+        let reply = self
+            .request_typed(DaemonCommand::SetBudget {
                 id: None,
                 active_session_id: active_session_id.to_string(),
                 limits,
@@ -58,7 +56,7 @@ impl DaemonClient {
                 rest: Map::default(),
             })
             .await?;
-        changed_budget("set_budget", data)
+        changed_budget("set_budget", reply)
     }
 
     /// Turn the principal's limits (`budget.limits`) on or off through the
@@ -71,16 +69,14 @@ impl DaemonClient {
     /// ([`RequestRejected`](super::RequestRejected)), or its answer has
     /// another shape.
     pub async fn set_budget_limits(&self, active_session_id: &str, on: bool) -> Result<String> {
-        let data = self
-            .request_ok(DaemonCommand::SetBudgetLimits {
+        let reply: BudgetLimitsReply = self
+            .request_typed(DaemonCommand::SetBudgetLimits {
                 id: None,
                 active_session_id: active_session_id.to_string(),
                 on,
                 rest: Map::default(),
             })
             .await?;
-        let reply: BudgetLimitsReply =
-            serde_json::from_value(data).context("read the set_budget_limits answer")?;
         Ok(reply.text)
     }
 
@@ -98,15 +94,15 @@ impl DaemonClient {
         active_session_id: &str,
         amounts: BudgetAmounts,
     ) -> Result<BudgetReport> {
-        let data = self
-            .request_ok(DaemonCommand::AddBudget {
+        let reply = self
+            .request_typed(DaemonCommand::AddBudget {
                 id: None,
                 active_session_id: active_session_id.to_string(),
                 amounts,
                 rest: Map::default(),
             })
             .await?;
-        changed_budget("add_budget", data)
+        changed_budget("add_budget", reply)
     }
 
     /// Audit the budget ledger of the session `active_session_id`: every
@@ -119,23 +115,19 @@ impl DaemonClient {
     /// budget, or its ledger does not read), or its answer has another
     /// shape.
     pub async fn audit_budget(&self, active_session_id: &str) -> Result<BudgetAudit> {
-        let data = self
-            .request_ok(DaemonCommand::AuditBudget {
+        let reply: BudgetAuditReply = self
+            .request_typed(DaemonCommand::AuditBudget {
                 id: None,
                 active_session_id: active_session_id.to_string(),
                 rest: Map::default(),
             })
             .await?;
-        let reply: BudgetAuditReply =
-            serde_json::from_value(data).context("read the audit_budget answer")?;
         Ok(reply.audit)
     }
 }
 
 /// The budget a `set_budget` or `add_budget` answer carries.
-fn changed_budget(command: &str, data: Value) -> Result<BudgetReport> {
-    let reply: BudgetReply =
-        serde_json::from_value(data).with_context(|| format!("read the {command} answer"))?;
+fn changed_budget(command: &str, reply: BudgetReply) -> Result<BudgetReport> {
     reply
         .budget
         .with_context(|| format!("the daemon answered {command} without a budget"))
@@ -146,7 +138,7 @@ mod tests {
     use std::time::Duration;
 
     use eukhe_types::daemon::SessionEvent;
-    use serde_json::json;
+    use serde_json::{json, Value};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixListener;
     use tokio::sync::mpsc;

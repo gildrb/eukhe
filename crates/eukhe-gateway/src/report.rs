@@ -5,10 +5,10 @@
 //! file writes what the gateway held, the event's answer and the run end,
 //! and reads what to hold and what to send.
 
-use eukhe_bend::wire::{Reader, WireError, Writer};
-use eukhe_bend::{call, expect_core, Entry, Error};
+use eukhe_bend::wire::Writer;
+use eukhe_bend::{decide, Entry};
 
-use crate::answer::Answer;
+use crate::answer::{read_answer, Answer};
 
 /// Whether work a run started still runs when the run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,44 +48,33 @@ fn put(writer: &mut Writer, answer: Option<&Answer>) {
     };
 }
 
-fn read(reader: &mut Reader<'_>) -> Result<Option<Answer>, WireError> {
-    Ok(match reader.tag_of(4, "an answer")? {
-        0 => None,
-        1 => Some(Answer::Text(reader.str()?.to_owned())),
-        2 => Some(Answer::Failed(reader.str()?.to_owned())),
-        3.. => Some(Answer::Stopped),
-    })
-}
-
 /// The step of one event of the bound session: the gateway held `held`,
 /// the event answers `answer` (`crate::answer::answer`) and ends the run
 /// or not. Every text is one the daemon sent (a model's output, what the
 /// run last found left), far below the wire's `STR_MAX`.
 pub(crate) fn step(held: Option<&Answer>, answer: Option<&Answer>, end: &End) -> Step {
-    let mut writer = Writer::new();
-    put(&mut writer, held);
-    put(&mut writer, answer);
-    match end {
-        End::No => {
-            writer.tag(0);
-        }
-        End::Run { work, left } => {
-            writer.tag(1).bool(match work {
-                Work::Running => true,
-                Work::Settled => false,
-            });
-            writer.optional(left.as_deref(), Writer::str);
-        }
-    }
-    let mut read_step = || -> Result<Step, Error> {
-        let reply = call(Entry::GatewayReport, &writer.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let held = read(&mut reader)?;
-        let send = read(&mut reader)?;
-        reader.end()?;
-        Ok(Step { held, send })
-    };
-    expect_core(Entry::GatewayReport, read_step())
+    decide(
+        Entry::GatewayReport,
+        |writer| {
+            put(writer, held);
+            put(writer, answer);
+            match end {
+                End::No => {
+                    writer.tag(0);
+                }
+                End::Run { work, left } => {
+                    writer.tag(1).bool(*work == Work::Running);
+                    writer.optional(left.as_deref(), Writer::str);
+                }
+            }
+        },
+        |reader| {
+            Ok(Step {
+                held: read_answer(reader)?,
+                send: read_answer(reader)?,
+            })
+        },
+    )
 }
 
 #[cfg(test)]

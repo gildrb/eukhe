@@ -7,8 +7,8 @@
 //! and holds the one copy of the command list; this file sends the text
 //! with the session command names and reads the meaning.
 
-use eukhe_bend::wire::{Reader, WireError, Writer};
-use eukhe_bend::{call, expect_core, Entry, Error};
+use eukhe_bend::wire::{Reader, WireError};
+use eukhe_bend::{decide, expect_core, Entry};
 use eukhe_types::slash_commands::SESSION_SLASH_COMMAND_NAMES;
 use eukhe_types::undo::DiffScope;
 
@@ -64,64 +64,62 @@ pub(crate) enum Parsed {
 /// followed by more words goes to the agent. A Signal message body is far
 /// below the wire's `STR_MAX`.
 pub(crate) fn parse(text: &str) -> Parsed {
-    expect_core(Entry::GatewayCommands, parse_call(text))
+    decide(
+        Entry::GatewayCommands,
+        |request| {
+            request.str(text).count(SESSION_SLASH_COMMAND_NAMES.len());
+            for name in SESSION_SLASH_COMMAND_NAMES {
+                request.str(name);
+            }
+        },
+        |reader| {
+            Ok(match reader.tag_of(3, "a message meaning")? {
+                0 => Parsed::Command(match reader.tag_of(15, "a phone command")? {
+                    0 => PhoneCommand::Help,
+                    1 => PhoneCommand::Sessions,
+                    2 => PhoneCommand::Use(reader.str()?.to_owned()),
+                    3 => PhoneCommand::Latest,
+                    4 => PhoneCommand::New,
+                    5 => PhoneCommand::Stop,
+                    6 => PhoneCommand::Status,
+                    7 => PhoneCommand::Memory,
+                    8 => PhoneCommand::Model(maybe_str(reader)?),
+                    9 => PhoneCommand::Reasoning(maybe_str(reader)?),
+                    10 => PhoneCommand::ModelAll(maybe_str(reader)?),
+                    11 => PhoneCommand::Restart,
+                    12 => PhoneCommand::Effects,
+                    13 => PhoneCommand::Undo,
+                    14.. => PhoneCommand::Diff(match reader.tag_of(2, "a diff scope")? {
+                        0 => DiffScope::Turn,
+                        1.. => DiffScope::All,
+                    }),
+                }),
+                1 => {
+                    let mut answer = reader.str()?.to_owned();
+                    if text.trim() == "/" {
+                        answer.push('\n');
+                        answer.push_str(eukhe_types::slash_commands::RULES_HELP);
+                    }
+                    Parsed::Answer(answer)
+                }
+                2.. => Parsed::Prompt,
+            })
+        },
+    )
 }
 
 /// The `/help` text: the core's answer to a lone `/` (laws
 /// `gateway_commands_lone_slash`, `gateway_commands_more_example`), so the command
 /// list has one copy, in the Bend model.
 pub(crate) fn help() -> String {
-    let answer = parse_call("/").and_then(|parsed| match parsed {
+    let answer = match parse("/") {
         Parsed::Answer(text) => Ok(text),
-        Parsed::Command(_) | Parsed::Prompt => Err(Error::from(WireError::Malformed {
+        Parsed::Command(_) | Parsed::Prompt => Err(WireError::Malformed {
             at: 0,
             expected: "the command list",
-        })),
-    });
-    expect_core(Entry::GatewayCommands, answer)
-}
-
-fn parse_call(text: &str) -> Result<Parsed, Error> {
-    let mut request = Writer::new();
-    request.str(text).count(SESSION_SLASH_COMMAND_NAMES.len());
-    for name in SESSION_SLASH_COMMAND_NAMES {
-        request.str(name);
-    }
-    let reply = call(Entry::GatewayCommands, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let parsed = match reader.tag_of(3, "a message meaning")? {
-        0 => Parsed::Command(match reader.tag_of(15, "a phone command")? {
-            0 => PhoneCommand::Help,
-            1 => PhoneCommand::Sessions,
-            2 => PhoneCommand::Use(reader.str()?.to_owned()),
-            3 => PhoneCommand::Latest,
-            4 => PhoneCommand::New,
-            5 => PhoneCommand::Stop,
-            6 => PhoneCommand::Status,
-            7 => PhoneCommand::Memory,
-            8 => PhoneCommand::Model(maybe_str(&mut reader)?),
-            9 => PhoneCommand::Reasoning(maybe_str(&mut reader)?),
-            10 => PhoneCommand::ModelAll(maybe_str(&mut reader)?),
-            11 => PhoneCommand::Restart,
-            12 => PhoneCommand::Effects,
-            13 => PhoneCommand::Undo,
-            14.. => PhoneCommand::Diff(match reader.tag_of(2, "a diff scope")? {
-                0 => DiffScope::Turn,
-                1.. => DiffScope::All,
-            }),
         }),
-        1 => {
-            let mut answer = reader.str()?.to_owned();
-            if text.trim() == "/" {
-                answer.push('\n');
-                answer.push_str(eukhe_types::slash_commands::RULES_HELP);
-            }
-            Parsed::Answer(answer)
-        }
-        2.. => Parsed::Prompt,
     };
-    reader.end()?;
-    Ok(parsed)
+    expect_core(Entry::GatewayCommands, answer)
 }
 
 /// An optional argument of the reply: `/model N`, `/reasoning <level>`,

@@ -174,12 +174,42 @@ enum DaemonProbe {
 }
 
 /// What an idle shutdown request left on the socket.
-enum IdleStop {
+pub(crate) enum IdleStop {
     /// The daemon was idle and is gone.
     Stopped,
     /// The daemon keeps serving: it has work, it did not agree to stop,
     /// or it cannot stop only when idle.
     Busy,
+}
+
+impl IdleStop {
+    /// With no agreement to stop, only a released socket proves the
+    /// daemon stopped. A missed answer is never a reason to take over.
+    pub(crate) async fn after_wait(socket: &Path, wait: Duration) -> Self {
+        if socket_released(socket, wait).await {
+            Self::Stopped
+        } else {
+            Self::Busy
+        }
+    }
+}
+
+impl DaemonClient {
+    /// Both replacement and restart use the same non-forced shutdown.
+    /// Preserve the distinction between an idle request and a drain
+    /// (the wire's `ifIdle` is absent, not false).
+    pub(crate) async fn request_shutdown(
+        &self,
+        if_idle: Option<bool>,
+    ) -> Result<eukhe_types::daemon::DaemonResponse> {
+        self.request(DaemonCommand::Shutdown {
+            id: None,
+            force: None,
+            if_idle,
+            rest: serde_json::Map::default(),
+        })
+        .await
+    }
 }
 
 /// What an interactive start's replacement of an older daemon left.
@@ -379,13 +409,13 @@ impl ProcessLauncher {
         };
         // The version of the older daemon this start replaced, for the line
         // that says so.
-        let mut replaced = None;
-        loop {
+        let replaced = loop {
             match probe_daemon(socket_path).await {
-                DaemonProbe::Absent => {}
+                DaemonProbe::Absent => break None,
                 DaemonProbe::Foreign(reason) => match start {
                     Start::Interactive(takeover) => {
                         takeover.stop_holder(socket_path, &reason).await?;
+                        break None;
                     }
                     Start::Background => return Err(self.incompatible(&reason)),
                 },
@@ -395,60 +425,43 @@ impl ProcessLauncher {
                 } => {
                     let daemon = daemon_client.daemon_build();
                     let verdict = replacement_verdict(client, daemon, caller);
-                    let takeover = match (verdict, &start) {
-                        (Replacement::Replace, Start::Interactive(takeover)) => Some(*takeover),
-                        // A background start is never answered `Replace`
-                        // (`background_never_replaces`): it keeps the daemon.
-                        (Replacement::Replace, Start::Background) | (Replacement::Keep(_), _) => {
-                            None
-                        }
-                    };
-                    let Some(takeover) = takeover else {
-                        let outcome = match (verdict, protocol) {
-                            (
-                                Replacement::Replace
-                                | Replacement::Keep(
-                                    Relation::Same
-                                    | Relation::Older
-                                    | Relation::Newer
-                                    | Relation::Other,
-                                ),
-                                Protocol::Compatible,
-                            ) => Ok(DaemonReady::using(client, daemon)),
-                            (Replacement::Keep(Relation::Newer), Protocol::Incompatible) => {
+                    // A background start never replaces, even if a
+                    // verdict were to contradict `background_never_replaces`.
+                    let (Replacement::Replace, Start::Interactive(takeover)) = (verdict, &start)
+                    else {
+                        let outcome = match protocol {
+                            Protocol::Compatible => Ok(DaemonReady::using(client, daemon)),
+                            Protocol::Incompatible
+                                if verdict == Replacement::Keep(Relation::Newer) =>
+                            {
                                 Err(anyhow!("{}", older_client_notice(client, daemon)))
                             }
-                            (
-                                Replacement::Replace
-                                | Replacement::Keep(
-                                    Relation::Same | Relation::Older | Relation::Other,
-                                ),
-                                Protocol::Incompatible,
-                            ) => Err(self.incompatible("it is not replaced by this start")),
+                            Protocol::Incompatible => {
+                                Err(self.incompatible("it is not replaced by this start"))
+                            }
                         };
                         daemon_client.close();
                         return outcome.map(Launched::found);
                     };
                     match self
-                        .hand_off(client, &daemon_client, protocol, takeover)
+                        .hand_off(client, &daemon_client, protocol, *takeover)
                         .await?
                     {
-                        Handoff::Freed => replaced = Some(daemon.version.to_string()),
+                        Handoff::Freed => break Some((*takeover, daemon.version.to_string())),
                         Handoff::Kept => {
                             return Ok(Launched::found(DaemonReady::using(client, daemon)));
                         }
-                        Handoff::Changed => continue,
+                        Handoff::Changed => {}
                     }
                 }
             }
-            break;
-        }
+        };
         if let Some(check) = &self.spawn_check {
             check(socket_path)?;
         }
         let supervisor = self.spawn()?;
         let launched = self.await_spawned(client, supervisor).await?;
-        if let (Some(version), Start::Interactive(takeover)) = (replaced, start) {
+        if let Some((takeover, version)) = replaced {
             takeover.tell(&format!(
                 "Replaced the background service (eukhe {version}) with eukhe {}; its sessions resume here.",
                 client.version
@@ -478,51 +491,47 @@ impl ProcessLauncher {
     ) -> Result<Handoff> {
         let socket_path = self.socket_path.as_path();
         let daemon = first.daemon_build();
-        let (daemon_id, daemon_version) = (daemon.id.to_string(), daemon.version.to_string());
+        let daemon_version = daemon.version;
         let mut told = false;
         let mut again: Option<Box<DaemonClient>> = None;
         loop {
             let daemon_client = again.as_deref().unwrap_or(first);
             let work = crate::daemon_work::in_flight(daemon_client).await;
-            if work.is_empty() {
+            let was_idle = work.is_empty();
+            if was_idle {
                 if let IdleStop::Stopped = self
                     .stop_daemon_if_idle(socket_path, daemon_client, takeover)
                     .await?
                 {
                     return Ok(Handoff::Freed);
                 }
-                match reprobe(socket_path, &daemon_id).await {
-                    Reprobe::Gone => return Ok(Handoff::Freed),
-                    Reprobe::Changed => return Ok(Handoff::Changed),
-                    Reprobe::Same(reread) => {
-                        if crate::daemon_work::in_flight(&reread).await.is_empty() {
-                            self.drain(socket_path, &reread, takeover).await?;
-                            return Ok(Handoff::Freed);
-                        }
-                        // Work started meanwhile: the next round reads it.
-                        again = Some(reread);
-                        continue;
-                    }
+            } else {
+                if let Protocol::Compatible = protocol {
+                    daemon_client.close();
+                    return Ok(Handoff::Kept);
                 }
-            }
-            if let Protocol::Compatible = protocol {
-                daemon_client.close();
-                return Ok(Handoff::Kept);
-            }
-            if !told {
-                takeover.tell(&format!(
+                if !told {
+                    takeover.tell(&format!(
                     "Waiting for the background service (eukhe {daemon_version}) to finish {} before eukhe {} replaces it.",
                     crate::daemon_work::describe(&work),
                     client.version
                 ));
-                told = true;
+                    told = true;
+                }
+                daemon_client.close();
+                tokio::time::sleep(WORK_POLL_INTERVAL).await;
             }
-            daemon_client.close();
-            tokio::time::sleep(WORK_POLL_INTERVAL).await;
-            match reprobe(socket_path, &daemon_id).await {
+            match reprobe(socket_path, daemon.id).await {
                 Reprobe::Gone => return Ok(Handoff::Freed),
                 Reprobe::Changed => return Ok(Handoff::Changed),
-                Reprobe::Same(reread) => again = Some(reread),
+                Reprobe::Same(reread) => {
+                    if was_idle && crate::daemon_work::in_flight(&reread).await.is_empty() {
+                        self.drain(socket_path, &reread, takeover).await?;
+                        return Ok(Handoff::Freed);
+                    }
+                    // Work may have started meanwhile: the next round reads it.
+                    again = Some(reread);
+                }
             }
         }
     }
@@ -538,14 +547,7 @@ impl ProcessLauncher {
         takeover: &impl SocketTakeover,
     ) -> Result<()> {
         // The daemon may stop before it answers: the socket decides.
-        let _ = client
-            .request(DaemonCommand::Shutdown {
-                id: None,
-                force: None,
-                if_idle: None,
-                rest: serde_json::Map::default(),
-            })
-            .await;
+        let _ = client.request_shutdown(/*if_idle*/ None).await;
         client.close();
         self.await_release(socket_path, takeover, "did not stop after its drain")
             .await
@@ -573,14 +575,13 @@ impl ProcessLauncher {
                         let mut chunk = [0_u8; 4096];
                         loop {
                             match stderr.read(&mut chunk) {
-                                Ok(0) => break,
+                                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                                Ok(0) | Err(_) => break,
                                 Ok(read) => {
                                     kept.extend_from_slice(&chunk[..read]);
                                     let excess = kept.len().saturating_sub(STARTUP_OUTPUT_LIMIT);
                                     kept.drain(..excess);
                                 }
-                                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                                Err(_) => break,
                             }
                         }
                         // The start may have stopped listening: nothing to tell.
@@ -595,16 +596,19 @@ impl ProcessLauncher {
             // Before the probe: a daemon that serves the socket by the time
             // this supervisor is seen gone (a concurrent launcher's) is
             // found by the probe below.
-            let exited = if startup_output.is_some() {
-                supervisor.try_wait().ok().flatten()
-            } else {
-                None
-            };
-            match probe_daemon(socket_path).await {
-                DaemonProbe::Answered {
-                    client: daemon_client,
-                    protocol: Protocol::Compatible,
-                } => {
+            let exited = startup_output.as_mut().and_then(|reader| {
+                supervisor
+                    .try_wait()
+                    .ok()
+                    .flatten()
+                    .map(|status| (status, reader))
+            });
+            if let DaemonProbe::Answered {
+                client: daemon_client,
+                protocol,
+            } = probe_daemon(socket_path).await
+            {
+                if let Protocol::Compatible = protocol {
                     // A concurrent launcher of another build may have won the
                     // socket: it serves, so use it (the notice names it). Only
                     // the supervisor this start spawned is the caller's own.
@@ -623,27 +627,16 @@ impl ProcessLauncher {
                         spawned: ours.then_some(supervisor),
                     });
                 }
-                DaemonProbe::Answered {
-                    client: daemon_client,
-                    protocol: Protocol::Incompatible,
-                } => {
-                    // A concurrent launcher won the socket with a build whose
-                    // protocol matches ours at connect time but failed the
-                    // schema check: re-probe before deciding.
-                    daemon_client.close();
-                }
-                DaemonProbe::Foreign(_) | DaemonProbe::Absent => {}
+                // A concurrent launcher won the socket with a build whose
+                // protocol matches ours at connect time but failed the
+                // schema check: re-probe before deciding.
+                daemon_client.close();
             }
-            if let Some(status) = exited {
+            if let Some((status, reader)) = exited {
                 if !socket_accepts(socket_path).await {
-                    let output = match startup_output.take() {
-                        Some(reader) => {
-                            match tokio::time::timeout(STARTUP_OUTPUT_WAIT, reader).await {
-                                Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).trim().to_owned(),
-                                Ok(Err(_)) | Err(_) => String::new(),
-                            }
-                        }
-                        None => String::new(),
+                    let output = match tokio::time::timeout(STARTUP_OUTPUT_WAIT, reader).await {
+                        Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).trim().to_owned(),
+                        Ok(Err(_)) | Err(_) => String::new(),
                     };
                     return Err(if output.is_empty() {
                         anyhow!(
@@ -742,14 +735,7 @@ impl ProcessLauncher {
             client.close();
             return Ok(IdleStop::Busy);
         }
-        let answer = client
-            .request(DaemonCommand::Shutdown {
-                id: None,
-                force: None,
-                if_idle: Some(true),
-                rest: serde_json::Map::default(),
-            })
-            .await;
+        let answer = client.request_shutdown(/*if_idle*/ Some(true)).await;
         client.close();
         let wait = takeover.shutdown_wait();
         match answer {
@@ -759,13 +745,7 @@ impl ProcessLauncher {
             Ok(_) => return Ok(IdleStop::Busy),
             // No answer: the daemon may stop before it answers, so the
             // socket decides.
-            Err(_) => {
-                return Ok(if socket_released(socket_path, wait).await {
-                    IdleStop::Stopped
-                } else {
-                    IdleStop::Busy
-                });
-            }
+            Err(_) => return Ok(IdleStop::after_wait(socket_path, wait).await),
         }
         self.await_release(
             socket_path,

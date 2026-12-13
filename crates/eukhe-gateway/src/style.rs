@@ -126,7 +126,7 @@ pub(crate) fn render(markdown: &str) -> Vec<StyledText> {
                 .is_some_and(|next| is_delimiter_row(next))
         {
             let end = (index + 2..lines.len())
-                .find(|&row| !lines[row].contains('|') || lines[row].trim().is_empty())
+                .find(|&row| !lines[row].contains('|'))
                 .unwrap_or(lines.len());
             out.push_table(&lines[index..end]);
             index = end;
@@ -218,7 +218,6 @@ impl Rendered {
             .filter(|&(row, _)| row != 1)
             .map(|(_, row)| {
                 table_cells(row)
-                    .into_iter()
                     .map(|cell| {
                         let mut rendered = Rendered::default();
                         inline(cell, &mut rendered);
@@ -272,9 +271,6 @@ impl Rendered {
             position += skipped;
             position_units += skipped;
             let rest = &text[position..end];
-            if rest.is_empty() {
-                break;
-            }
             let mut limit = rest.len();
             let mut units = 0;
             for (offset, character) in rest.char_indices() {
@@ -306,7 +302,7 @@ impl Rendered {
                 }
             };
             let chunk = rest[..chunk_end].trim_end();
-            if !chunk.trim_start().is_empty() {
+            if !chunk.is_empty() {
                 let window_end = position_units + chunk.encode_utf16().count();
                 let styles = self
                     .spans
@@ -336,12 +332,15 @@ impl Rendered {
     }
 }
 
+/// Markdown block markers allow at most three leading spaces.
+fn block_start(line: &str) -> Option<&str> {
+    let content = line.trim_start_matches(' ');
+    (line.len() - content.len() <= 3).then_some(content)
+}
+
 /// An opening code fence: its character and run length.
 fn fence_open(line: &str) -> Option<(u8, usize)> {
-    let content = line.trim_start_matches(' ');
-    if line.len() - content.len() > 3 {
-        return None;
-    }
+    let content = block_start(line)?;
     let fence = *content.as_bytes().first()?;
     if fence != b'`' && fence != b'~' {
         return None;
@@ -352,17 +351,15 @@ fn fence_open(line: &str) -> Option<(u8, usize)> {
 }
 
 fn fence_closes(line: &str, fence: u8, length: usize) -> bool {
-    let content = line.trim_start_matches(' ');
-    let run = run_length(content.as_bytes(), 0, fence);
-    line.len() - content.len() <= 3 && run >= length && content[run..].trim().is_empty()
+    block_start(line).is_some_and(|content| {
+        let run = run_length(content.as_bytes(), 0, fence);
+        run >= length && content[run..].trim().is_empty()
+    })
 }
 
 /// The content of an ATX heading line (`# x`), without the closing hashes.
 fn heading(line: &str) -> Option<&str> {
-    let content = line.trim_start_matches(' ');
-    if line.len() - content.len() > 3 {
-        return None;
-    }
+    let content = block_start(line)?;
     let level = run_length(content.as_bytes(), 0, b'#');
     if !(1..=6).contains(&level) {
         return None;
@@ -373,26 +370,23 @@ fn heading(line: &str) -> Option<&str> {
     }
     let rest = rest.trim();
     let without_closing = rest.trim_end_matches('#');
-    if without_closing.is_empty() {
-        return Some(without_closing);
-    }
-    if without_closing.ends_with([' ', '\t']) {
+    if without_closing.is_empty() || without_closing.ends_with([' ', '\t']) {
         return Some(without_closing.trim_end());
     }
     Some(rest)
 }
 
-fn table_cells(line: &str) -> Vec<&str> {
+fn table_cells(line: &str) -> impl Iterator<Item = &str> {
     let row = line.trim();
     let row = row.strip_prefix('|').unwrap_or(row);
     let row = row.strip_suffix('|').unwrap_or(row);
-    row.split('|').map(str::trim).collect()
+    row.split('|').map(str::trim)
 }
 
 /// A table delimiter row (`|---|:--:|`).
 fn is_delimiter_row(line: &str) -> bool {
     line.contains('|')
-        && table_cells(line).iter().all(|cell| {
+        && table_cells(line).all(|cell| {
             let dashes = cell.trim_start_matches(':').trim_end_matches(':');
             !dashes.is_empty() && dashes.bytes().all(|byte| byte == b'-')
         })
@@ -422,6 +416,18 @@ fn code_close(bytes: &[u8], from: usize, length: usize) -> Option<usize> {
     None
 }
 
+/// Skip an escape or a whole code span while scanning for an inline delimiter.
+fn next_inline(bytes: &[u8], index: usize) -> usize {
+    match bytes[index] {
+        b'\\' => index + 2,
+        b'`' => {
+            let run = run_length(bytes, index, b'`');
+            code_close(bytes, index + run, run).unwrap_or(index) + run
+        }
+        _ => index + 1,
+    }
+}
+
 /// The index of the bracket that closes the one before `from`, skipping
 /// nested pairs, escapes and code spans.
 fn bracket_close(bytes: &[u8], from: usize, open: u8, close: u8) -> Option<usize> {
@@ -429,23 +435,15 @@ fn bracket_close(bytes: &[u8], from: usize, open: u8, close: u8) -> Option<usize
     let mut index = from;
     while index < bytes.len() {
         let byte = bytes[index];
-        if byte == b'\\' {
-            index += 2;
-        } else if byte == b'`' {
-            let run = run_length(bytes, index, b'`');
-            index = code_close(bytes, index + run, run).map_or(index + run, |end| end + run);
-        } else if byte == close {
+        if byte == close {
             if depth == 0 {
                 return Some(index);
             }
             depth -= 1;
-            index += 1;
-        } else {
-            if byte == open {
-                depth += 1;
-            }
-            index += 1;
+        } else if byte == open {
+            depth += 1;
         }
+        index = next_inline(bytes, index);
     }
     None
 }
@@ -456,40 +454,21 @@ fn emphasis_close(text: &str, from: usize, marker: u8, length: usize) -> Option<
     let bytes = text.as_bytes();
     let mut index = from;
     while index < bytes.len() {
-        let byte = bytes[index];
-        if byte == b'\\' {
-            index += 2;
-        } else if byte == b'`' {
-            let run = run_length(bytes, index, b'`');
-            index = code_close(bytes, index + run, run).map_or(index + run, |end| end + run);
-        } else if byte == marker {
-            let run = run_length(bytes, index, marker);
-            // `***` closes both a strong and an emphasis: take its tail.
-            let candidate = if run == length {
-                Some(index)
-            } else if run == 3 {
-                Some(index + 3 - length)
-            } else {
-                None
-            };
-            let closes = candidate.filter(|&at| {
-                at > from
-                    && text[..at]
-                        .chars()
-                        .next_back()
-                        .is_some_and(|before| !before.is_whitespace())
-                    && (marker != b'_'
-                        || !text[at + length..]
-                            .chars()
-                            .next()
-                            .is_some_and(char::is_alphanumeric))
-            });
-            if closes.is_some() {
-                return closes;
+        if bytes[index] != marker {
+            index = next_inline(bytes, index);
+            continue;
+        }
+        let run = run_length(bytes, index, marker);
+        index += run;
+        // `***` closes both a strong and an emphasis: take its tail.
+        if run == length || run == 3 {
+            let at = index - length;
+            if at > from
+                && !text[..at].ends_with(char::is_whitespace)
+                && (marker != b'_' || !text[index..].starts_with(char::is_alphanumeric))
+            {
+                return Some(at);
             }
-            index += run;
-        } else {
-            index += 1;
         }
     }
     None
@@ -543,11 +522,7 @@ fn inline(text: &str, out: &mut Rendered) {
                         .chars()
                         .next()
                         .is_some_and(|after| !after.is_whitespace())
-                        && (marker != b'_'
-                            || !text[..index]
-                                .chars()
-                                .next_back()
-                                .is_some_and(char::is_alphanumeric))
+                        && (marker != b'_' || !text[..index].ends_with(char::is_alphanumeric))
                 };
                 match emphasis
                     .filter(|&(length, _)| opens(length))
@@ -611,11 +586,7 @@ fn link_at(text: &str, index: usize) -> Option<Link<'_>> {
             end: index + length + 2,
         });
     }
-    let open = if bytes[index] == b'!' {
-        index + 1
-    } else {
-        index
-    };
+    let open = index + usize::from(bytes[index] == b'!');
     if bytes.get(open) != Some(&b'[') {
         return None;
     }

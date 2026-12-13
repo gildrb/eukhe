@@ -150,6 +150,20 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
     eukhe_core::durable::open_session(config, cx).await
 }
 
+/// Run a fallible ledger operation off the async executor. A failed
+/// join and a refusal by the ledger retain their own error types.
+async fn ledger<T, E>(
+    operation: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> anyhow::Result<T>
+where
+    T: Send + 'static,
+    E: Into<anyhow::Error> + Send + 'static,
+{
+    tokio::task::spawn_blocking(operation)
+        .await?
+        .map_err(Into::into)
+}
+
 /// Submit `text` to `conversation` of `session` as the user's input, as a
 /// new run of the session (its limits renewed: [`set_budget`], the limits
 /// set for it while the session was idle used up; a `/b` prefix of `text`
@@ -172,10 +186,7 @@ pub async fn prompt(
 ) -> anyhow::Result<()> {
     let gate = session.budget();
     let message = text.to_owned();
-    let text = tokio::task::spawn_blocking(move || {
-        gate.begin_message(RunKind::Sdk, /*joins*/ false, &message)
-    })
-    .await??;
+    let text = ledger(move || gate.begin_message(RunKind::Sdk, /*joins*/ false, &message)).await?;
     let submission = conversation
         .submit(InputSubmissionDraft::new(text), cx)
         .await?;
@@ -354,55 +365,25 @@ pub async fn set_budget(
 ) -> anyhow::Result<BudgetReport> {
     let gate = session.budget();
     let limits = limits.into();
-    let target = match scope {
-        BudgetScope::Standing => Target::Standing,
-        BudgetScope::Run => match main_run(session, cx).await? {
-            MainRun::Live => Target::Run,
-            MainRun::Idle => Target::Next,
-        },
+    // Standing limits never depend on the main conversation. For a run,
+    // choose the ledger operation from the same pi.live snapshot we read.
+    let set = match scope {
+        BudgetScope::Standing => BudgetGate::set_standing,
+        BudgetScope::Run => {
+            let live = session
+                .harness()
+                .snapshot(&LIVE_DOC, session.main().id(), cx)
+                .await?
+                .map(|value| from_json::<LiveState>(&JsonValue::Object(value)))
+                .transpose()?;
+            if live.is_some_and(|state| state.run.is_some()) {
+                BudgetGate::set
+            } else {
+                BudgetGate::set_next
+            }
+        }
     };
-    tokio::task::spawn_blocking(move || -> anyhow::Result<BudgetReport> {
-        Ok(match target {
-            Target::Standing => gate.set_standing(limits)?,
-            Target::Run => gate.set(limits)?,
-            Target::Next => gate.set_next(limits)?,
-        })
-    })
-    .await?
-}
-
-/// Whether a run is live on a session's main conversation.
-#[derive(Clone, Copy)]
-enum MainRun {
-    Live,
-    Idle,
-}
-
-/// The limits [`set_budget`] sets: the standing ones, the running run's, or
-/// the next run's.
-#[derive(Clone, Copy)]
-enum Target {
-    Standing,
-    Run,
-    Next,
-}
-
-/// Whether a run is live on `session`'s main conversation (its `pi.live`
-/// document's run): limits set meanwhile are that run's.
-async fn main_run(session: &EukheSession, cx: &Context) -> anyhow::Result<MainRun> {
-    Ok(
-        match session
-            .harness()
-            .snapshot(&LIVE_DOC, session.main().id(), cx)
-            .await?
-        {
-            Some(value) => match from_json::<LiveState>(&JsonValue::Object(value))?.run {
-                Some(_) => MainRun::Live,
-                None => MainRun::Idle,
-            },
-            None => MainRun::Idle,
-        },
-    )
+    ledger(move || set(&gate, limits)).await
 }
 
 /// Add `amounts` to `session`'s budget; answers the budget's state. A
@@ -419,7 +400,7 @@ pub async fn add_budget(
     amounts: BudgetAmounts,
 ) -> anyhow::Result<BudgetReport> {
     let gate = session.budget();
-    Ok(tokio::task::spawn_blocking(move || gate.add(amounts)).await??)
+    ledger(move || gate.add(amounts)).await
 }
 
 /// The state of `session`'s budget: its limits and what is free, held,
@@ -459,7 +440,7 @@ pub fn watch_plan_notices(session: &EukheSession) -> tokio::sync::broadcast::Rec
 /// ledger does not read.
 pub async fn audit_budget(session: &EukheSession) -> anyhow::Result<BudgetAudit> {
     let gate = session.budget();
-    let audit = tokio::task::spawn_blocking(move || gate.audit()).await??;
+    let audit = ledger(move || gate.audit()).await?;
     Ok(BudgetAudit {
         records: audit.records,
         settled: audit.settled,

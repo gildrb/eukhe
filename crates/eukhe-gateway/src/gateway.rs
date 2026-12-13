@@ -10,14 +10,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use eukhe_client::daemon_build::{relation, Build, Relation};
-use eukhe_client::daemon_client::DaemonClientEvent;
-use eukhe_client::restart::{plan, Target};
+use eukhe_client::daemon_client::{DaemonClient, DaemonClientEvent};
+use eukhe_client::restart::{plan, SharedRestarter, Target};
 use eukhe_tui::client_settings::{all_roles_note, ClientSettings};
 use eukhe_types::ai::{UserContent, UserContentBlock};
 use eukhe_types::daemon::{
     DaemonCommand, MemoryReply, MemorySnapshot, PromptInput, SessionEvent, StreamingBehavior,
     WaitingOn,
 };
+use eukhe_types::effects::{run_report_text, RunReport};
 use eukhe_types::session::AgentMessage;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -85,18 +86,21 @@ enum DaemonState {
     },
 }
 
+impl DaemonState {
+    fn waiting(delay: Duration) -> Self {
+        Self::Waiting {
+            retry_at: tokio::time::Instant::now() + delay,
+            delay,
+        }
+    }
+}
+
 /// What one phone message leaves for the phone.
 enum Done {
     Reply(String),
     /// Nothing to say (a prompt: the agent answers).
     Quiet,
     /// `/restart` starts the target.
-    Restart(Target),
-}
-
-/// Whether the gateway keeps serving after a message.
-enum Flow {
-    Serve,
     Restart(Target),
 }
 
@@ -172,10 +176,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             .await
             .context("start signal-cli")?;
         let route = home_route(config.root_heartbeat.as_deref());
-        let staged = match &restart {
-            RestartSupport::Available(restarter) => Some(restarter.staged()),
-            RestartSupport::Unavailable => None,
-        };
+        let staged = restart.restarter().map(|restarter| restarter.staged());
         let mut gateway = Self {
             config,
             settings,
@@ -197,10 +198,8 @@ impl<L: DaemonLauncher> Gateway<L> {
             staged,
         };
         if let Some(schedule) = gateway.config.root_heartbeat.clone() {
-            let binding = gateway.routed_binding().await?;
-            gateway
-                .link
-                .client
+            let (client, binding) = gateway.routed_binding().await?;
+            client
                 .request_ok(root_heartbeat(&binding.active_session_id, &schedule))
                 .await
                 .with_context(|| {
@@ -213,11 +212,11 @@ impl<L: DaemonLauncher> Gateway<L> {
         Ok(gateway)
     }
 
-    /// The reply line that names where `/latest` sends messages.
-    fn latest_hint(&self) -> &'static str {
+    /// Where `/latest` sends messages.
+    fn home_session(&self) -> &'static str {
         match home_route(self.config.root_heartbeat.as_deref()) {
-            Route::Root => "Send /latest to use the root session.",
-            Route::Follow | Route::Pinned(_) => "Send /latest to use the newest session.",
+            Route::Root => "the root session",
+            Route::Follow | Route::Pinned(_) => "the newest session",
         }
     }
 
@@ -246,18 +245,15 @@ impl<L: DaemonLauncher> Gateway<L> {
                         tracing::info!(
                             "the daemon stopped on request; waiting for a new daemon (the next Signal message starts one)"
                         );
-                        self.daemon = DaemonState::Waiting {
-                            retry_at: tokio::time::Instant::now() + reconnect_delay(None),
-                            delay: reconnect_delay(None),
-                        };
+                        self.daemon = DaemonState::waiting(reconnect_delay(None));
                         self.stop_typing().await;
                         if self.running {
                             self.running = false;
                             // The failure that ends the run is its report.
                             self.held = None;
-                            if let Some(peer) = self.floor.clone() {
+                            if let Some(peer) = &self.floor {
                                 self.reply(
-                                    &peer,
+                                    peer,
                                     "Error: the daemon stopped. The next message starts it."
                                         .to_string(),
                                 )
@@ -279,12 +275,13 @@ impl<L: DaemonLauncher> Gateway<L> {
                         break Ok(GatewayExit::Stopped);
                     }
                 }
-                inbound = self.inbound.recv() => match inbound {
-                    Some(inbound) => match self.handle_inbound(inbound).await {
-                        Flow::Serve => {}
-                        Flow::Restart(target) => break Ok(GatewayExit::Restart(target)),
-                    },
-                    None => break Err(anyhow::anyhow!("the signal-cli supervisor stopped")),
+                inbound = self.inbound.recv() => {
+                    let Some(inbound) = inbound else {
+                        break Err(anyhow::anyhow!("the signal-cli supervisor stopped"));
+                    };
+                    if let Some(target) = self.handle_inbound(inbound).await {
+                        break Ok(GatewayExit::Restart(target));
+                    }
                 },
                 event = self.link.events.recv(), if connected => {
                     if let Some(event) = event {
@@ -306,16 +303,12 @@ impl<L: DaemonLauncher> Gateway<L> {
                                 tracing::info!(version = self.link.client.daemon_build().version, "a daemon of another eukhe build runs; the gateway stops so its service restarts it on that build");
                                 break Ok(GatewayExit::Stopped);
                             }
-                            self.daemon = DaemonState::Up;
-                            self.reattach().await;
+                            self.connected().await;
                         }
                         Err(error) => {
                             let delay = reconnect_delay(retry.map(|(_, delay)| delay));
                             tracing::debug!(error = %format!("{error:#}"), retry_ms = delay.as_millis(), "no daemon yet");
-                            self.daemon = DaemonState::Waiting {
-                                retry_at: tokio::time::Instant::now() + delay,
-                                delay,
-                            };
+                            self.daemon = DaemonState::waiting(delay);
                         }
                     }
                 }
@@ -353,45 +346,49 @@ impl<L: DaemonLauncher> Gateway<L> {
     /// inbound channel.
     #[tracing::instrument(skip_all)]
     async fn recover(&mut self) {
-        match self.link.reconnect().await {
-            Reconnect::ShuttingDown => {}
-            Reconnect::Connected => {
-                self.daemon = DaemonState::Up;
-                self.reattach().await;
-            }
+        if let Reconnect::Connected = self.link.reconnect().await {
+            self.connected().await;
         }
     }
 
     /// Attach the bound session on a new connection.
     #[tracing::instrument(skip_all)]
-    async fn reattach(&mut self) {
+    async fn connected(&mut self) {
+        self.daemon = DaemonState::Up;
         self.running = false;
-        let Some(binding) = self.binding.take() else {
-            return;
-        };
-        match self
-            .link
-            .open(Some(&binding.session.path), binding.create_config.clone())
-            .await
-        {
-            Ok(opened) => {
-                self.running = opened.streaming;
-                self.binding = Some(opened.binding);
-            }
-            Err(error) => {
-                let error = format!("{error:#}");
-                tracing::warn!(%error, "re-attach after reconnect failed");
-                self.stop_typing().await;
-                if let Some(peer) = self.leave_floor() {
-                    self.reply(&peer, format!("Error: lost the session: {error}"))
-                        .await;
-                }
-            }
+        if let Err(error) = self.reattach().await {
+            let error = format!("{error:#}");
+            tracing::warn!(%error, "re-attach after reconnect failed");
+            self.lose_session(format!("Error: lost the session: {error}"))
+                .await;
+        }
+    }
+
+    /// Both reconnects and replacement workers need a fresh attachment.
+    #[tracing::instrument(skip_all)]
+    async fn reattach(&mut self) -> anyhow::Result<()> {
+        if let Some(binding) = self.binding.take() {
+            let opened = self
+                .link
+                .open(Some(&binding.session.path), binding.create_config)
+                .await?;
+            self.running = opened.streaming;
+            self.binding = Some(opened.binding);
+        }
+        Ok(())
+    }
+
+    async fn lose_session(&mut self, reason: String) {
+        self.binding = None;
+        self.running = false;
+        self.stop_typing().await;
+        if let Some(peer) = self.leave_floor() {
+            self.reply(&peer, reason).await;
         }
     }
 
     #[tracing::instrument(skip_all, fields(peer = ?inbound.peer, timestamp = inbound.timestamp))]
-    async fn handle_inbound(&mut self, inbound: Inbound) -> Flow {
+    async fn handle_inbound(&mut self, inbound: Inbound) -> Option<Target> {
         if let Err(error) = self
             .signal
             .read_receipt(&inbound.peer, inbound.timestamp)
@@ -425,7 +422,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             Ok(Done::Restart(target)) => {
                 self.reply(peer, format!("Restarting on eukhe {}", target.version))
                     .await;
-                return Flow::Restart(target);
+                return Some(target);
             }
             Err(error) => {
                 let error = format!("{error:#}");
@@ -433,7 +430,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                 self.reply(peer, format!("Error: {error}")).await;
             }
         }
-        Flow::Serve
+        None
     }
 
     /// Run one phone command; the answer is what the phone hears.
@@ -465,45 +462,35 @@ impl<L: DaemonLauncher> Gateway<L> {
                 Ok(lines.join("\n"))
             }
             PhoneCommand::Use(number) => {
-                if !self.listings.contains_key(peer) {
-                    self.refresh_listing(peer).await?;
-                }
-                let listing = self.listings.get(peer).map_or(&[][..], Vec::as_slice);
-                let saved = number
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|number| number.checked_sub(1))
-                    .and_then(|index| listing.get(index))
-                    .cloned()
-                    .with_context(|| {
-                        format!(
-                            "no session {number}. Send /sessions, then /use N with N from 1 to {}",
-                            listing.len()
-                        )
-                    })?;
+                let listing = match self.listings.get(peer) {
+                    Some(listing) => listing.as_slice(),
+                    None => self.refresh_listing(peer).await?,
+                };
+                let saved = numbered(listing, &number).cloned().with_context(|| {
+                    format!(
+                        "no session {number}. Send /sessions, then /use N with N from 1 to {}",
+                        listing.len()
+                    )
+                })?;
                 self.open(Some(&saved.path), Some(&saved.cwd)).await?;
                 self.route = Route::Pinned(SessionRef::from(&saved));
                 let title = saved.title.as_deref().unwrap_or("(no title)");
                 Ok(format!(
-                    "Using session {number}: {title}\n{}",
-                    self.latest_hint()
+                    "Using session {number}: {title}\nSend /latest to use {}.",
+                    self.home_session()
                 ))
             }
             PhoneCommand::Latest => {
                 self.route = home_route(self.config.root_heartbeat.as_deref());
-                Ok(match self.route {
-                    Route::Root => "Messages go to the root session.",
-                    Route::Follow | Route::Pinned(_) => "Messages go to the newest session.",
-                }
-                .to_string())
+                Ok(format!("Messages go to {}.", self.home_session()))
             }
             PhoneCommand::New => {
-                let binding = self.open(None, None).await?;
-                self.route = Route::Pinned(binding.session);
+                let (_, binding) = self.open(None, None).await?;
+                self.route = Route::Pinned(binding.session.clone());
                 Ok(format!(
-                    "New session in {}.\n{}",
+                    "New session in {}.\nSend /latest to use {}.",
                     self.config.new_session_cwd.display(),
-                    self.latest_hint()
+                    self.home_session()
                 ))
             }
             PhoneCommand::Stop => {
@@ -555,11 +542,11 @@ impl<L: DaemonLauncher> Gateway<L> {
 
     /// Log the staged-update notice, once per process.
     fn log_update_notice(&self) {
-        let notice = match &self.restart {
-            RestartSupport::Available(restarter) => restarter.take_notice(),
-            RestartSupport::Unavailable => None,
-        };
-        if let Some(notice) = notice {
+        if let Some(notice) = self
+            .restart
+            .restarter()
+            .and_then(|restarter| restarter.take_notice())
+        {
             tracing::info!("{notice}");
         }
     }
@@ -572,16 +559,19 @@ impl<L: DaemonLauncher> Gateway<L> {
     /// The daemon cannot list the sessions.
     #[tracing::instrument(skip_all)]
     async fn refresh_listing(&mut self, peer: &Peer) -> anyhow::Result<&[SavedSession]> {
-        let mut sessions = self
-            .link
-            .root_sessions(&self.config.session_dir, &self.config.new_session_cwd)
-            .await?;
+        let mut sessions = self.root_sessions().await?;
         sessions.truncate(LISTED_SESSIONS);
         Ok(self
             .listings
             .entry(peer.clone())
             .insert_entry(sessions)
             .into_mut())
+    }
+
+    async fn root_sessions(&self) -> anyhow::Result<Vec<SavedSession>> {
+        self.link
+            .root_sessions(&self.config.session_dir, &self.config.new_session_cwd)
+            .await
     }
 
     /// The `/status` reply: the bound session's name, folder, and run
@@ -604,16 +594,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                 "Session: none open. The next message opens one.\nMode: {mode}"
             ));
         };
-        let state = self
-            .link
-            .client
-            .request_ok(DaemonCommand::GetState {
-                id: None,
-                active_session_id: binding.active_session_id.clone(),
-                rest: Map::default(),
-            })
-            .await
-            .context("read the session state")?;
+        let state = self.connection_state(&binding.active_session_id).await?;
         let text = |key: &str| {
             state
                 .get(key)
@@ -637,21 +618,13 @@ impl<L: DaemonLauncher> Gateway<L> {
             (false, Some(waiting)) => waiting.to_string(),
             (false, None) => "no".to_string(),
         };
-        let thinking = state
-            .get("thinkingLevel")
-            .and_then(Value::as_str)
-            .unwrap_or("off");
+        let thinking = thinking_level(&state);
         // `get_state` leaves `model` out when the session has none.
         let model = match state.get("model") {
             None => "none".to_string(),
             Some(model) => {
-                let field = |key: &str| {
-                    model
-                        .get(key)
-                        .and_then(Value::as_str)
-                        .with_context(|| format!("the session model has no {key}"))
-                };
-                format!("{}/{}", field("provider")?, field("id")?)
+                let (provider, id) = model_parts(model, "the session model")?;
+                format!("{provider}/{id}")
             }
         };
         Ok(format!(
@@ -667,20 +640,19 @@ impl<L: DaemonLauncher> Gateway<L> {
     /// No session can open, or the daemon cannot report the memory.
     #[tracing::instrument(skip_all)]
     async fn memory(&mut self) -> anyhow::Result<String> {
-        let binding = self.routed_binding().await?;
-        let data = self
-            .link
-            .client
-            .request_ok(DaemonCommand::GetMemory {
+        let (client, binding) = self.routed_binding().await?;
+        let reply: MemoryReply = typed_reply(
+            client,
+            DaemonCommand::GetMemory {
                 id: None,
-                active_session_id: binding.active_session_id,
+                active_session_id: binding.active_session_id.clone(),
                 zoom: None,
                 rest: Map::default(),
-            })
-            .await
-            .context("read the chat memory")?;
-        let reply: MemoryReply =
-            serde_json::from_value(data).context("malformed get_memory reply")?;
+            },
+            "read the chat memory",
+            "malformed get_memory reply",
+        )
+        .await?;
         let Some(MemorySnapshot { status, .. }) = reply.memory else {
             return Ok("This session keeps no chat memory.".to_string());
         };
@@ -733,16 +705,35 @@ impl<L: DaemonLauncher> Gateway<L> {
             return Ok("Session: none open. The next message opens one.".to_string());
         };
         let state = self.connection_state(&binding.active_session_id).await?;
-        let current = state.get("model").and_then(|model| {
-            Some(format!(
-                "{}/{}",
-                model.get("provider")?.as_str()?,
-                model.get("id")?.as_str()?
-            ))
-        });
+        let data = self
+            .link
+            .client
+            .request_ok(DaemonCommand::GetAvailableModels {
+                id: None,
+                active_session_id: binding.active_session_id.clone(),
+                rest: Map::default(),
+            })
+            .await
+            .context("list the models")?;
+        let models = data
+            .get("models")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let (list, hint) = match switch {
+            ModelSwitch::Session => (
+                "/model",
+                "Send /model N to switch, /model all N to use it for every role.",
+            ),
+            ModelSwitch::AllRoles => ("/model all", "Send /model all N to use it for every role."),
+        };
         let Some(number) = number else {
-            let models = self.available_models(&binding.active_session_id).await?;
-            let mut lines = vec![format!("Model: {}", current.as_deref().unwrap_or("none"))];
+            let current = &state["model"];
+            let mut lines = vec![
+                match (current["provider"].as_str(), current["id"].as_str()) {
+                    (Some(provider), Some(id)) => format!("Model: {provider}/{id}"),
+                    (None, _) | (Some(_), None) => "Model: none".to_string(),
+                },
+            ];
             if let Some(all) = self
                 .settings
                 .all_roles_model()
@@ -762,36 +753,12 @@ impl<L: DaemonLauncher> Gateway<L> {
             if models.is_empty() {
                 lines.push("No other model is configured.".to_string());
             }
-            lines.push(
-                match switch {
-                    ModelSwitch::Session => {
-                        "Send /model N to switch, /model all N to use it for every role."
-                    }
-                    ModelSwitch::AllRoles => "Send /model all N to use it for every role.",
-                }
-                .to_string(),
-            );
+            lines.push(hint.to_string());
             return Ok(lines.join("\n"));
         };
-        let list = match switch {
-            ModelSwitch::Session => "/model",
-            ModelSwitch::AllRoles => "/model all",
-        };
-        let models = self.available_models(&binding.active_session_id).await?;
-        let index: usize = number
-            .parse()
-            .map_err(|_| anyhow::anyhow!("No model {number}. Send {list} for the list."))?;
-        let entry = models
-            .get(index.wrapping_sub(1))
-            .ok_or_else(|| anyhow::anyhow!("No model {number}. Send {list} for the list."))?;
-        let provider = entry
-            .get("provider")
-            .and_then(Value::as_str)
-            .context("the model has no provider")?;
-        let model_id = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .context("the model has no id")?;
+        let entry = numbered(models, &number)
+            .with_context(|| format!("No model {number}. Send {list} for the list."))?;
+        let (provider, model_id) = model_parts(entry, "the model")?;
         let selector = format!("{provider}/{model_id}");
         let rest = match switch {
             // The phone's model is the gateway role's: the next message
@@ -817,35 +784,6 @@ impl<L: DaemonLauncher> Gateway<L> {
         })
     }
 
-    /// The session's discovered models (`get_available_models`).
-    ///
-    /// # Errors
-    ///
-    /// The daemon cannot list the models.
-    async fn available_models(&self, active_session_id: &str) -> anyhow::Result<Vec<Value>> {
-        let mut data = self
-            .link
-            .client
-            .request_ok(DaemonCommand::GetAvailableModels {
-                id: None,
-                active_session_id: active_session_id.to_string(),
-                rest: Map::default(),
-            })
-            .await
-            .context("list the models")?;
-        Ok(match data.get_mut("models").map(Value::take) {
-            Some(Value::Array(models)) => models,
-            Some(
-                Value::Null
-                | Value::Bool(_)
-                | Value::Number(_)
-                | Value::String(_)
-                | Value::Object(_),
-            )
-            | None => Vec::new(),
-        })
-    }
-
     /// The `/reasoning` reply: the current thinking level and the levels
     /// the model offers; `/reasoning <level>` sets it.
     ///
@@ -858,10 +796,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             return Ok("Session: none open. The next message opens one.".to_string());
         };
         let state = self.connection_state(&binding.active_session_id).await?;
-        let current = state
-            .get("thinkingLevel")
-            .and_then(Value::as_str)
-            .unwrap_or("off");
+        let current = thinking_level(&state);
         let levels: Vec<&str> = state
             .get("availableThinkingLevels")
             .and_then(|value| Vec::<&str>::deserialize(value).ok())
@@ -925,24 +860,18 @@ impl<L: DaemonLauncher> Gateway<L> {
         } else {
             format!("{SIGNAL_REPLY_RULES}\n\n{}", inbound.text)
         };
-        let images = (!inbound.images.is_empty()).then(|| {
-            Value::Array(
-                inbound
-                    .images
-                    .iter()
-                    .map(|image| {
-                        json!({ "type": "image", "data": image.data_base64, "mimeType": image.mime_type })
-                    })
-                    .collect(),
-            )
-        });
-        let command = |active_session_id: String| DaemonCommand::Prompt {
+        let command = |active_session_id: String| {
+            DaemonCommand::Prompt {
             id: None,
             active_session_id,
             message: message.clone(),
             input: PromptInput {
                 content: None,
-                images: images.clone(),
+                images: (!inbound.images.is_empty()).then(|| {
+                    Value::Array(inbound.images.iter().map(|image| {
+                        json!({ "type": "image", "data": image.data_base64, "mimeType": image.mime_type })
+                    }).collect())
+                }),
                 streaming_behavior: Some(StreamingBehavior::FollowUp),
                 queue_if_busy: Some(true),
                 expand_prompt_templates: None,
@@ -956,9 +885,11 @@ impl<L: DaemonLauncher> Gateway<L> {
                 reply_to: None,
             },
             rest: Map::default(),
+        }
         };
-        let binding = self.routed_binding().await?;
-        self.select_model(&binding.active_session_id).await?;
+        let (_, binding) = self.routed_binding().await?;
+        let active_session_id = binding.active_session_id.clone();
+        self.select_model(&active_session_id).await?;
         if rules {
             // A session command has no turn. Its ack is the result, not an
             // admission: never resubmit a failed command as a prompt.
@@ -966,7 +897,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                 .link
                 .client
                 .request_ok_with_timeout(
-                    command(binding.active_session_id),
+                    command(active_session_id),
                     eukhe_client::daemon_client::LONG_RUNNING_REQUEST_TIMEOUT_MS,
                 )
                 .await?;
@@ -977,41 +908,22 @@ impl<L: DaemonLauncher> Gateway<L> {
             self.sent_prompts.pop_front();
         }
         self.sent_prompts.push_back(message.clone());
-        let response = self
-            .link
-            .client
-            .request(command(binding.active_session_id.clone()))
-            .await
-            .context("send the message; it may not have arrived")?;
-        if !response.success {
+        if let Some(refusal) = self.submit(command(active_session_id.clone())).await? {
             // A refusal admitted nothing: open the session again and retry
             // once (a replaced worker answers under a new id).
-            let refusal = response
-                .error
-                .unwrap_or_else(|| "no reason given".to_string());
             tracing::warn!(%refusal, "prompt refused; reopening the session");
             self.binding = None;
-            if let Err(error) = self.link.detach(&binding.active_session_id).await {
+            if let Err(error) = self.link.detach(&active_session_id).await {
                 tracing::debug!(error = %format!("{error:#}"), "detach of the refused binding failed");
             }
-            let binding = self
+            let (_, binding) = self
                 .routed_binding()
                 .await
                 .with_context(|| format!("the daemon refused the message ({refusal})"))?;
-            self.select_model(&binding.active_session_id).await?;
-            let response = self
-                .link
-                .client
-                .request(command(binding.active_session_id))
-                .await
-                .context("send the message; it may not have arrived")?;
-            if !response.success {
-                anyhow::bail!(
-                    "the daemon refused the message: {}",
-                    response
-                        .error
-                        .unwrap_or_else(|| "no reason given".to_string())
-                );
+            let active_session_id = binding.active_session_id.clone();
+            self.select_model(&active_session_id).await?;
+            if let Some(reason) = self.submit(command(active_session_id)).await? {
+                anyhow::bail!("the daemon refused the message: {reason}");
             }
         }
         self.floor = Some(inbound.peer.clone());
@@ -1034,24 +946,10 @@ impl<L: DaemonLauncher> Gateway<L> {
         let Some(model) = crate::signal_model(self.settings.as_ref())? else {
             return Ok(());
         };
-        let state = self
-            .link
-            .client
-            .request_ok(DaemonCommand::GetState {
-                id: None,
-                active_session_id: active_session_id.to_string(),
-                rest: Map::default(),
-            })
-            .await
-            .context("read the session state")?;
-        let current = |key: &str| {
-            state
-                .get("model")
-                .and_then(|current| current.get(key))
-                .and_then(Value::as_str)
-        };
-        if current("provider") == Some(model.provider.as_str())
-            && current("id") == Some(model.model_id.as_str())
+        let state = self.connection_state(active_session_id).await?;
+        let current = &state["model"];
+        if current["provider"].as_str() == Some(&model.provider)
+            && current["id"].as_str() == Some(&model.model_id)
         {
             return Ok(());
         }
@@ -1075,7 +973,7 @@ impl<L: DaemonLauncher> Gateway<L> {
     /// is saved yet; a new one when nothing exists), or the session named
     /// [`ROOT_SESSION_NAME`] (made and named when missing).
     #[tracing::instrument(skip_all)]
-    async fn routed_binding(&mut self) -> anyhow::Result<Binding> {
+    async fn routed_binding(&mut self) -> anyhow::Result<(&DaemonClient, &Binding)> {
         if self.link.is_dead() {
             self.recover().await;
             if self.link.is_dead() {
@@ -1085,26 +983,17 @@ impl<L: DaemonLauncher> Gateway<L> {
         let (target, saved_cwd) = match &self.route {
             Route::Pinned(session) => (Some(session.clone()), None),
             Route::Follow => {
-                let newest = self
-                    .link
-                    .root_sessions(&self.config.session_dir, &self.config.new_session_cwd)
-                    .await?
-                    .into_iter()
-                    .next();
+                let newest = self.root_sessions().await?.into_iter().next();
                 match newest {
                     Some(saved) => (Some(SessionRef::from(&saved)), Some(saved.cwd)),
                     None => (None, None),
                 }
             }
             Route::Root => {
-                let sessions = self
-                    .link
-                    .root_sessions(&self.config.session_dir, &self.config.new_session_cwd)
-                    .await?;
+                let sessions = self.root_sessions().await?;
                 let Some(saved) = root_session(&sessions) else {
-                    let binding = self.open(None, None).await?;
-                    self.link
-                        .client
+                    let (client, binding) = self.open(None, None).await?;
+                    client
                         .request_ok(DaemonCommand::Rename {
                             id: None,
                             active_session_id: binding.active_session_id.clone(),
@@ -1115,17 +1004,25 @@ impl<L: DaemonLauncher> Gateway<L> {
                         .await
                         .context("name the root session")?;
                     tracing::info!(session = %binding.session.path, "made the root session");
-                    return Ok(binding);
+                    return Ok((client, binding));
                 };
                 (Some(SessionRef::from(saved)), Some(saved.cwd.clone()))
             }
         };
-        match (target, &self.binding) {
-            (Some(target), Some(binding)) if binding.session.id == target.id => Ok(binding.clone()),
-            (None, Some(binding)) => Ok(binding.clone()),
-            (Some(target), _) => self.open(Some(&target.path), saved_cwd.as_deref()).await,
-            (None, None) => self.open(None, None).await,
+        if self.binding.as_ref().is_none_or(|binding| {
+            target
+                .as_ref()
+                .is_some_and(|target| target.id != binding.session.id)
+        }) {
+            return self
+                .open(
+                    target.as_ref().map(|session| session.path.as_str()),
+                    saved_cwd.as_deref(),
+                )
+                .await;
         }
+        let binding = self.binding.as_ref().expect("an unbound route opens above");
+        Ok((&self.link.client, binding))
     }
 
     /// Open and attach a session (`session_path`, else a new one in the
@@ -1135,7 +1032,7 @@ impl<L: DaemonLauncher> Gateway<L> {
         &mut self,
         session_path: Option<&str>,
         saved_cwd: Option<&str>,
-    ) -> anyhow::Result<Binding> {
+    ) -> anyhow::Result<(&DaemonClient, &Binding)> {
         let mut create_config = Value::Object(self.config.create_config.clone());
         create_config["sessionDir"] = json!(self.config.session_dir.display().to_string());
         let new_cwd = self.config.new_session_cwd.display().to_string();
@@ -1149,36 +1046,37 @@ impl<L: DaemonLauncher> Gateway<L> {
             (Some(_), _) => {}
         }
         let Opened { binding, streaming } = self.link.open(session_path, create_config).await?;
-        let previous = self.binding.replace(binding.clone());
-        if let Some(previous) = previous {
-            if previous.active_session_id != binding.active_session_id {
-                if let Err(error) = self.link.detach(&previous.active_session_id).await {
-                    tracing::warn!(error = %format!("{error:#}"), "detach from the previous session failed");
-                }
-                // The new session's runs report to nobody on Signal yet.
-                self.leave_floor();
-                self.stop_pending = None;
-                self.stop_typing().await;
+        if let Some(previous) = self
+            .binding
+            .as_ref()
+            .filter(|previous| previous.active_session_id != binding.active_session_id)
+        {
+            if let Err(error) = self.link.detach(&previous.active_session_id).await {
+                tracing::warn!(error = %format!("{error:#}"), "detach from the previous session failed");
             }
+            // The new session's runs report to nobody on Signal yet.
+            self.leave_floor();
+            self.stop_pending = None;
+            self.stop_typing().await;
         }
         self.running = streaming;
-        Ok(binding)
+        Ok((&self.link.client, self.binding.insert(binding)))
     }
 
     #[tracing::instrument(skip_all)]
     async fn handle_event(&mut self, event: DaemonClientEvent) {
+        let bound = self
+            .binding
+            .as_ref()
+            .map(|binding| &binding.active_session_id);
         match event {
             DaemonClientEvent::SessionEvent {
                 active_session_id,
                 event,
                 ..
             } => {
-                if self
-                    .binding
-                    .as_ref()
-                    .is_some_and(|binding| binding.active_session_id == active_session_id)
-                {
-                    self.relay(&event).await;
+                if bound == Some(&active_session_id) {
+                    self.relay(&active_session_id, *event).await;
                 }
             }
             DaemonClientEvent::UndecodableSessionEvent {
@@ -1191,19 +1089,12 @@ impl<L: DaemonLauncher> Gateway<L> {
                 active_session_id,
                 reason,
             } => {
-                if self
-                    .binding
-                    .as_ref()
-                    .is_some_and(|binding| binding.active_session_id == active_session_id)
-                {
+                if bound == Some(&active_session_id) {
                     tracing::info!(%reason, "the bound session closed");
-                    self.binding = None;
-                    self.running = false;
-                    self.stop_typing().await;
-                    if let Some(peer) = self.leave_floor() {
-                        self.reply(&peer, format!("Error: the session closed ({reason}). The next message opens a session."))
-                            .await;
-                    }
+                    self.lose_session(format!(
+                        "Error: the session closed ({reason}). The next message opens a session."
+                    ))
+                    .await;
                 }
             }
             DaemonClientEvent::DaemonClosing { reason } => {
@@ -1216,27 +1107,12 @@ impl<L: DaemonLauncher> Gateway<L> {
             } => {
                 // A replaced worker serves the bound session under a new id:
                 // open it again to attach there.
-                let Some(binding) = self
-                    .binding
-                    .clone()
-                    .filter(|binding| binding.active_session_id == previous_active_session_id)
-                else {
+                if bound != Some(&previous_active_session_id) {
                     return;
-                };
+                }
                 tracing::info!(%active_session_id, "the bound session moved to a new worker");
-                match self
-                    .link
-                    .open(Some(&binding.session.path), binding.create_config)
-                    .await
-                {
-                    Ok(opened) => {
-                        self.running = opened.streaming;
-                        self.binding = Some(opened.binding);
-                    }
-                    Err(error) => {
-                        tracing::warn!(error = %format!("{error:#}"), "re-attach after a worker replacement failed");
-                        self.binding = None;
-                    }
+                if let Err(error) = self.reattach().await {
+                    tracing::warn!(error = %format!("{error:#}"), "re-attach after a worker replacement failed");
                 }
             }
             DaemonClientEvent::DirectLinkLost { .. }
@@ -1253,7 +1129,7 @@ impl<L: DaemonLauncher> Gateway<L> {
     /// and the one report Signal gets when a run it holds the floor of
     /// ends.
     #[tracing::instrument(skip_all)]
-    async fn relay(&mut self, event: &SessionEvent) {
+    async fn relay(&mut self, active_session_id: &str, event: SessionEvent) {
         match event {
             SessionEvent::AgentStart => {
                 self.running = true;
@@ -1282,8 +1158,18 @@ impl<L: DaemonLauncher> Gateway<L> {
                     tracing::info!("the CLI took the floor");
                     self.stop_typing().await;
                 }
+                return;
             }
-            SessionEvent::RunReport { ran, unknown } => self.send_run_report(ran, unknown).await,
+            SessionEvent::RunReport { ran, unknown } => {
+                // A root run ended: the peer holding the floor hears the end-of-run
+                // message (none when nothing ran and nothing was left unknown).
+                if let Some(peer) = &self.floor {
+                    if let Some(text) = run_report_text(&RunReport { ran, unknown }) {
+                        self.reply(peer, text).await;
+                    }
+                }
+                return;
+            }
             SessionEvent::MessageStart { .. }
             | SessionEvent::MessageUpdate { .. }
             | SessionEvent::MessageEnd { .. }
@@ -1316,18 +1202,30 @@ impl<L: DaemonLauncher> Gateway<L> {
             | SessionEvent::RefineFailed { .. }
             | SessionEvent::PythonSentAgentMessage { .. } => {}
         }
-        if self.floor.is_none() {
+        let Some(peer) = &self.floor else {
             return;
-        }
+        };
         let end = if let SessionEvent::AgentEnd { .. } = event {
-            self.run_end().await
+            self.run_end(active_session_id).await
         } else {
             End::No
         };
-        let step = report::step(self.held.as_ref(), answer(event).as_ref(), &end);
+        let step = report::step(self.held.as_ref(), answer(&event).as_ref(), &end);
         self.held = step.held;
-        if let Some(send) = step.send {
-            self.relay_answer(send).await;
+        match step.send {
+            None => {}
+            Some(Answer::Text(text)) => {
+                if let Err(error) = self.send_markdown(peer, &text).await {
+                    tracing::error!(error = %format!("{error:#}"), "reply send failed");
+                }
+            }
+            Some(Answer::Failed(reason)) => self.reply(peer, format!("Error: {reason}")).await,
+            Some(Answer::Stopped) => {
+                if self.stop_pending.as_ref() == Some(peer) {
+                    self.stop_pending = None;
+                }
+                self.reply(peer, "Stopped.".to_string()).await;
+            }
         }
     }
 
@@ -1343,49 +1241,29 @@ impl<L: DaemonLauncher> Gateway<L> {
     /// its task. A state that cannot be read ends the run with nothing
     /// running and nothing left, so the report still goes.
     #[tracing::instrument(skip_all)]
-    async fn run_end(&self) -> End {
-        let settled = End::Run {
-            work: Work::Settled,
-            left: None,
-        };
-        let Some(binding) = &self.binding else {
-            return settled;
-        };
+    async fn run_end(&self, active_session_id: &str) -> End {
         match self
-            .connection_state(&binding.active_session_id)
+            .connection_state(active_session_id)
             .await
             .and_then(|state| run_end(&state))
         {
             Ok(end) => end,
             Err(error) => {
                 tracing::warn!(error = %format!("{error:#}"), "the run end's state read failed");
-                settled
+                End::Run {
+                    work: Work::Settled,
+                    left: None,
+                }
             }
         }
     }
 
-    /// Send one report to the peer holding the floor.
-    async fn relay_answer(&mut self, answer: Answer) {
-        let Some(peer) = self.floor.clone() else {
-            return;
-        };
-        match answer {
-            Answer::Text(text) => {
-                for chunk in style::render(&text) {
-                    if let Err(error) = self.signal.send(&peer, &chunk).await {
-                        tracing::error!(error = %format!("{error:#}"), "reply send failed");
-                        break;
-                    }
-                }
-            }
-            Answer::Failed(reason) => self.reply(&peer, format!("Error: {reason}")).await,
-            Answer::Stopped => {
-                if self.stop_pending.as_ref() == Some(&peer) {
-                    self.stop_pending = None;
-                }
-                self.reply(&peer, "Stopped.".to_string()).await;
-            }
+    /// Send a report or diff as styled chunks, stopping on the first failure.
+    async fn send_markdown(&self, peer: &Peer, text: &str) -> anyhow::Result<()> {
+        for chunk in style::render(text) {
+            self.signal.send(peer, &chunk).await?;
         }
+        Ok(())
     }
 
     /// Send plain text (no styles) to `peer`.
@@ -1443,16 +1321,67 @@ impl<L: DaemonLauncher> Gateway<L> {
             tracing::warn!(error = %format!("{error:#}"), "typing refresh failed");
         }
     }
+
+    /// Only a refusal is safe to retry. A transport error may have admitted the prompt.
+    async fn submit(&self, command: DaemonCommand) -> anyhow::Result<Option<String>> {
+        let response = self
+            .link
+            .client
+            .request(command)
+            .await
+            .context("send the message; it may not have arrived")?;
+        Ok((!response.success).then(|| {
+            response
+                .error
+                .unwrap_or_else(|| "no reason given".to_string())
+        }))
+    }
+}
+
+async fn typed_reply<T: serde::de::DeserializeOwned>(
+    client: &DaemonClient,
+    command: DaemonCommand,
+    request: &'static str,
+    decode: &'static str,
+) -> anyhow::Result<T> {
+    let data = client.request_ok(command).await.context(request)?;
+    serde_json::from_value(data).context(decode)
+}
+
+fn numbered<'a, T>(items: &'a [T], number: &str) -> Option<&'a T> {
+    items.get(number.parse::<usize>().ok()?.checked_sub(1)?)
+}
+
+fn thinking_level(state: &Value) -> &str {
+    state["thinkingLevel"].as_str().unwrap_or("off")
+}
+
+fn model_parts<'a>(model: &'a Value, name: &str) -> anyhow::Result<(&'a str, &'a str)> {
+    let field = |key: &str| {
+        model[key]
+            .as_str()
+            .with_context(|| format!("{name} has no {key}"))
+    };
+    Ok((field("provider")?, field("id")?))
+}
+
+impl RestartSupport {
+    fn restarter(&self) -> Option<&SharedRestarter> {
+        match self {
+            Self::Available(restarter) => Some(restarter),
+            Self::Unavailable => None,
+        }
+    }
 }
 
 /// The build `/restart` starts and how long a daemon that agreed to stop
 /// may take to free its socket; `Err` is the reply that says why there is
 /// none.
 async fn prepared(restart: &RestartSupport) -> Result<(Target, Duration), String> {
-    let restarter = match restart {
-        RestartSupport::Available(restarter) => Arc::clone(restarter),
-        RestartSupport::Unavailable => return Err("/restart is not available here".to_string()),
-    };
+    let restarter = restart
+        .restarter()
+        .cloned()
+        .ok_or_else(|| "/restart is not available here".to_string())?;
     let release_wait = restarter.release_wait();
     // Applying the update and reading the target's identity run processes:
     // off the event loop.

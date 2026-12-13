@@ -11,14 +11,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eukhe_types::daemon::{
-    DaemonCommand, DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID, IDLE_SHUTDOWN_CAPABILITY,
-};
+use eukhe_types::daemon::{DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID, IDLE_SHUTDOWN_CAPABILITY};
 use serde_json::Value;
 
 use crate::daemon_build::{replacement_verdict, Build, Caller, Relation, Replacement};
 use crate::daemon_client::DaemonClient;
-use crate::launcher::socket_released;
+use crate::launcher::{socket_released, IdleStop};
 
 /// What a build tells a daemon about itself: the build a daemon's hello
 /// reports and the wire it speaks.
@@ -144,41 +142,36 @@ impl Plan {
     }
 }
 
-/// What an idle shutdown left.
-enum IdleStop {
-    Stopped,
-    Busy,
-}
-
 /// What a restart onto `target` does with the daemon `client` is attached
 /// to. A daemon the target would replace is asked to stop if idle (the
 /// client's connection ends when it agrees); every other daemon is kept.
 pub async fn plan(client: &DaemonClient, target: &Target, release_wait: Duration) -> Plan {
     let daemon = client.daemon_build();
-    let daemon_version = daemon.version.to_string();
-    let speaks = target
-        .identity
-        .as_ref()
-        .is_some_and(|identity| identity.speaks(client.hello()));
-    let verdict = target
-        .identity
-        .as_ref()
-        .map_or(Replacement::Replace, |identity| {
-            replacement_verdict(identity.build(), daemon, Caller::Interactive)
-        });
+    let daemon_version = || daemon.version.to_string();
+    let (speaks, verdict) =
+        target
+            .identity
+            .as_ref()
+            .map_or((false, Replacement::Replace), |identity| {
+                (
+                    identity.speaks(client.hello()),
+                    replacement_verdict(identity.build(), daemon, Caller::Interactive),
+                )
+            });
     match verdict {
         Replacement::Keep(Relation::Same) => Plan::Start,
-        Replacement::Keep(Relation::Older | Relation::Newer | Relation::Other) => {
-            if speaks {
-                Plan::Start
-            } else {
-                Plan::Blocked { daemon_version }
-            }
-        }
+        Replacement::Keep(_) if speaks => Plan::Start,
+        Replacement::Keep(_) => Plan::Blocked {
+            daemon_version: daemon_version(),
+        },
         Replacement::Replace => match stop_if_idle(client, release_wait).await {
             IdleStop::Stopped => Plan::Start,
-            IdleStop::Busy if speaks => Plan::StartBesideBusyDaemon { daemon_version },
-            IdleStop::Busy => Plan::WaitForIdle { daemon_version },
+            IdleStop::Busy if speaks => Plan::StartBesideBusyDaemon {
+                daemon_version: daemon_version(),
+            },
+            IdleStop::Busy => Plan::WaitForIdle {
+                daemon_version: daemon_version(),
+            },
         },
     }
 }
@@ -195,50 +188,25 @@ async fn stop_if_idle(client: &DaemonClient, release_wait: Duration) -> IdleStop
     if !client.supports_server_capability(IDLE_SHUTDOWN_CAPABILITY) {
         return IdleStop::Busy;
     }
-    let answer = client
-        .request(DaemonCommand::Shutdown {
-            id: None,
-            force: None,
-            if_idle: Some(true),
-            rest: serde_json::Map::default(),
-        })
-        .await;
-    match answer {
+    match client.request_shutdown(/*if_idle*/ Some(true)).await {
         Ok(response) if response.success => {
             // A socket still held after the wait is the next start's to
             // free (its takeover).
             socket_released(client.socket_path(), release_wait).await;
-            IdleStop::Stopped
+            return IdleStop::Stopped;
         }
         Ok(_) => {
             if !crate::daemon_work::in_flight(client).await.is_empty() {
                 return IdleStop::Busy;
             }
             // The daemon may stop before it answers: the socket decides.
-            let _ = client
-                .request(DaemonCommand::Shutdown {
-                    id: None,
-                    force: None,
-                    if_idle: None,
-                    rest: serde_json::Map::default(),
-                })
-                .await;
-            if socket_released(client.socket_path(), release_wait).await {
-                IdleStop::Stopped
-            } else {
-                IdleStop::Busy
-            }
+            let _ = client.request_shutdown(/*if_idle*/ None).await;
         }
         // No answer: the daemon may stop before it answers, so the socket
         // decides.
-        Err(_) => {
-            if socket_released(client.socket_path(), release_wait).await {
-                IdleStop::Stopped
-            } else {
-                IdleStop::Busy
-            }
-        }
+        Err(_) => {}
     }
+    IdleStop::after_wait(client.socket_path(), release_wait).await
 }
 
 #[cfg(test)]

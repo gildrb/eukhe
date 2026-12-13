@@ -25,8 +25,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::direct_transport::{
-    connect_direct, direct_attach_capabilities, read_session_transport_ticket,
-    supervisor_supports_direct, DirectLink, TICKET_TIMEOUT_MS,
+    connect_direct, read_session_transport_ticket, DirectLink, DIRECT_PEER_TRANSPORT_CAPABILITY,
+    TICKET_TIMEOUT_MS,
 };
 
 mod budget;
@@ -35,7 +35,7 @@ mod errors;
 mod tests;
 mod undo;
 
-use errors::{command_type_debug, response_data_or_error, DaemonConnectFailed, DirectRequestError};
+use errors::{command_type_debug, response_data_or_error, DaemonConnectFailed};
 pub use errors::{
     is_connect_failure, is_daemon_rejection, is_daemon_timeout, is_daemon_unreachable,
     is_foreign_daemon, is_kernel_not_running, rejected_provider_unauthenticated, CommandFailed,
@@ -223,7 +223,7 @@ fn decode<'a, T: Deserialize<'a>>(raw: Option<&'a RawValue>) -> Option<T> {
     serde_json::from_str(raw?.get()).ok()
 }
 
-fn decode_string(raw: Option<&RawValue>) -> String {
+fn field<'a, T: Deserialize<'a> + Default>(raw: Option<&'a RawValue>) -> T {
     decode(raw).unwrap_or_default()
 }
 
@@ -234,17 +234,16 @@ pub(crate) fn client_event_from_json(json: &[u8]) -> Option<DaemonClientEvent> {
 }
 
 fn client_event_from_frame(frame: &InboundFrame<'_>) -> Option<DaemonClientEvent> {
-    let kind = frame.kind?;
-    match kind {
+    match frame.kind? {
         FrameKind::SessionEvent => {
-            let active_session_id = decode_string(frame.active_session_id);
-            let Some(event) = frame.event else {
-                return Some(DaemonClientEvent::UndecodableSessionEvent {
-                    active_session_id,
-                    error: "the frame carries no event".to_string(),
+            let active_session_id = field(frame.active_session_id);
+            let event = frame
+                .event
+                .ok_or_else(|| "the frame carries no event".to_string())
+                .and_then(|event| {
+                    serde_json::from_str(event.get()).map_err(|error| error.to_string())
                 });
-            };
-            Some(match serde_json::from_str::<SessionEvent>(event.get()) {
+            Some(match event {
                 Ok(event) => DaemonClientEvent::SessionEvent {
                     active_session_id,
                     event: Box::new(event),
@@ -257,33 +256,32 @@ fn client_event_from_frame(frame: &InboundFrame<'_>) -> Option<DaemonClientEvent
                 },
                 Err(error) => DaemonClientEvent::UndecodableSessionEvent {
                     active_session_id,
-                    error: error.to_string(),
+                    error,
                 },
             })
         }
         FrameKind::SessionClosed => Some(DaemonClientEvent::SessionClosed {
-            active_session_id: decode_string(frame.active_session_id),
-            reason: decode_string(frame.reason),
+            active_session_id: field(frame.active_session_id),
+            reason: field(frame.reason),
         }),
         FrameKind::SideQuestionEvent => Some(DaemonClientEvent::SideQuestionEvent {
-            active_session_id: decode_string(frame.active_session_id),
-            event: decode(frame.event).unwrap_or(Value::Null),
+            active_session_id: field(frame.active_session_id),
+            event: field(frame.event),
         }),
         FrameKind::SessionListItem => Some(DaemonClientEvent::SessionListItem {
-            session: decode(frame.session).unwrap_or(Value::Null),
-            request_id: decode_string(frame.id),
+            session: field(frame.session),
+            request_id: field(frame.id),
         }),
         FrameKind::SessionListProgress => Some(DaemonClientEvent::SessionListProgress {
-            loaded: decode(frame.loaded).unwrap_or(0),
-            total: decode(frame.total).unwrap_or(0),
+            loaded: field(frame.loaded),
+            total: field(frame.total),
         }),
         FrameKind::DaemonClosing => Some(DaemonClientEvent::DaemonClosing {
-            reason: decode_string(frame.reason),
+            reason: field(frame.reason),
         }),
         FrameKind::RosterUpdate => Some(DaemonClientEvent::RosterUpdate {
-            changed: decode(frame.changed).unwrap_or_default(),
-            removed: decode::<Vec<Value>>(frame.removed)
-                .unwrap_or_default()
+            changed: field(frame.changed),
+            removed: field::<Vec<Value>>(frame.removed)
                 .into_iter()
                 .filter_map(|id| match id {
                     Value::String(id) => Some(id),
@@ -294,24 +292,26 @@ fn client_event_from_frame(frame: &InboundFrame<'_>) -> Option<DaemonClientEvent
                     | Value::Object(_) => None,
                 })
                 .collect(),
-            resync: decode(frame.resync) == Some(true),
+            resync: field(frame.resync),
         }),
         FrameKind::HeartbeatsChanged => Some(DaemonClientEvent::HeartbeatsChanged),
         // A frame whose records do not decode is dropped: the next frame
         // starts after a cursor the follower lacks, and it re-subscribes.
         FrameKind::StateTreeUpdate => {
             decode(frame.update).map(|update| DaemonClientEvent::StateTreeUpdate {
-                active_session_id: decode_string(frame.active_session_id),
+                active_session_id: field(frame.active_session_id),
                 update,
             })
         }
         FrameKind::SessionBinding => Some(DaemonClientEvent::SessionBinding {
-            previous_active_session_id: decode_string(frame.previous_active_session_id),
-            active_session_id: decode_string(frame.active_session_id),
+            previous_active_session_id: field(frame.previous_active_session_id),
+            active_session_id: field(frame.active_session_id),
         }),
         FrameKind::DaemonHello | FrameKind::Response | FrameKind::Other => None,
     }
 }
+
+type Reply = oneshot::Receiver<Result<DaemonResponse>>;
 
 /// Connection state shared between the request side and the reader task.
 #[derive(Default)]
@@ -327,11 +327,43 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub(crate) fn resolve(&self, id: &str, response: DaemonResponse) -> bool {
-        let mut pending = self.pending.lock().unwrap();
-        pending
-            .remove(id)
-            .is_some_and(|tx| tx.send(Ok(response)).is_ok())
+    fn register(&self, id: String) -> Reply {
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        rx
+    }
+
+    pub(crate) fn resolve(&self, id: &str, payload: &[u8]) {
+        if let Ok(response) = serde_json::from_slice(payload) {
+            if let Some(tx) = self.pending.lock().unwrap().remove(id) {
+                let _ = tx.send(Ok(response));
+            }
+        }
+    }
+
+    /// Once queued, a request can only finish here. A timeout is not
+    /// proof of non-delivery, so neither connection retries it.
+    async fn wait(
+        &self,
+        id: &str,
+        reply: Reply,
+        timeout_ms: u64,
+        socket: impl std::fmt::Display,
+        peer: &str,
+        closed: &str,
+    ) -> Result<DaemonResponse> {
+        match tokio::time::timeout(Duration::from_millis(timeout_ms), reply).await {
+            // Both a daemon answer (including refusal) and the close
+            // sweep's transport error reach us on this channel.
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(anyhow!("{closed}. Socket: {socket}.")),
+            Err(_) => {
+                self.pending.lock().unwrap().remove(id);
+                Err(anyhow!(
+                    "Timed out after {timeout_ms}ms waiting for the {peer} response. Socket: {socket}."
+                ))
+            }
+        }
     }
 
     /// Fail every pending request whose id starts with `prefix` with a
@@ -350,15 +382,8 @@ impl Shared {
     /// for a daemon refusal.
     pub(crate) fn fail_pending(&self, prefix: &str, error: &str) {
         let mut pending = self.pending.lock().unwrap();
-        let dead: Vec<String> = pending
-            .keys()
-            .filter(|id| id.starts_with(prefix))
-            .cloned()
-            .collect();
-        for id in dead {
-            if let Some(tx) = pending.remove(&id) {
-                let _ = tx.send(Err(anyhow!(error.to_string())));
-            }
+        for (_, tx) in pending.extract_if(|id, _| id.starts_with(prefix)) {
+            let _ = tx.send(Err(anyhow!(error.to_string())));
         }
     }
 }
@@ -389,6 +414,15 @@ pub struct DaemonClient {
 
 /// The client name of [`DaemonClient::connect`]: the terminal UI's.
 const TUI_CLIENT_NAME: &str = "daemon-tui";
+
+fn request_timeout(command: &DaemonCommand) -> u64 {
+    match command {
+        DaemonCommand::PromptAndWait { .. } | DaemonCommand::WaitForIdle { .. } => {
+            LONG_RUNNING_REQUEST_TIMEOUT_MS
+        }
+        _ => DEFAULT_REQUEST_TIMEOUT_MS,
+    }
+}
 
 impl DaemonClient {
     /// Connect to `socket_path` as the terminal UI, complete the hello
@@ -509,55 +543,32 @@ impl DaemonClient {
                 } else {
                     line.clear();
                 }
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
-                }
+                let Ok(1..) = reader.read_line(&mut line).await else {
+                    break;
+                };
                 let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let unparseable =
+                    || ForeignGreeting::Unparseable(trimmed.chars().take(120).collect());
                 let Ok(frame) = serde_json::from_str::<InboundFrame>(trimmed) else {
                     // A first line that is not a JSON frame is no hello at
                     // all: a foreign server holds the socket.
-                    if !trimmed.is_empty() {
-                        if let Some(tx) = hello_tx.take() {
-                            let _ = tx.send(Err(ForeignGreeting::Unparseable(
-                                trimmed.chars().take(120).collect(),
-                            )));
-                        }
+                    if let Some(tx) = hello_tx.take() {
+                        let _ = tx.send(Err(unparseable()));
                     }
                     continue;
                 };
-                match frame.kind {
-                    Some(FrameKind::DaemonHello) => {
-                        let Some(tx) = hello_tx.take() else { continue };
-                        let _ = tx.send(serde_json::from_str(trimmed).map_err(|_| {
-                            ForeignGreeting::Unparseable(trimmed.chars().take(120).collect())
-                        }));
+                if let Some(FrameKind::DaemonHello) = frame.kind {
+                    if let Some(tx) = hello_tx.take() {
+                        let _ = tx.send(serde_json::from_str(trimmed).map_err(|_| unparseable()));
                     }
-                    Some(FrameKind::Response) => {
-                        if let Ok(response) = serde_json::from_str::<DaemonResponse>(trimmed) {
-                            let id: std::borrow::Cow<'_, str> =
-                                decode(frame.id).unwrap_or_default();
-                            reader_shared.resolve(&id, response);
-                        }
-                    }
-                    Some(
-                        FrameKind::SessionEvent
-                        | FrameKind::SessionClosed
-                        | FrameKind::SideQuestionEvent
-                        | FrameKind::SessionListItem
-                        | FrameKind::SessionListProgress
-                        | FrameKind::DaemonClosing
-                        | FrameKind::RosterUpdate
-                        | FrameKind::HeartbeatsChanged
-                        | FrameKind::StateTreeUpdate
-                        | FrameKind::SessionBinding
-                        | FrameKind::Other,
-                    )
-                    | None => {
-                        if let Some(event) = client_event_from_frame(&frame) {
-                            let _ = event_tx.send(event);
-                        }
-                    }
+                } else if let Some(FrameKind::Response) = frame.kind {
+                    let id: std::borrow::Cow<'_, str> = field(frame.id);
+                    reader_shared.resolve(&id, trimmed.as_bytes());
+                } else if let Some(event) = client_event_from_frame(&frame) {
+                    let _ = event_tx.send(event);
                 }
             }
             // The supervisor socket closed: every supervisor-routed request
@@ -570,6 +581,13 @@ impl DaemonClient {
         // Hello handshake: the supervisor sends daemon_hello immediately on
         // connect (TS `waitForHello`). Every failure path aborts the
         // blocked reader task so a failed attempt leaks no socket halves.
+        let foreign = |greeting| {
+            reader_task.abort();
+            anyhow::Error::new(ForeignDaemon {
+                socket_path: socket_path.to_path_buf(),
+                greeting,
+            })
+        };
         let hello = tokio::time::timeout(Duration::from_millis(hello_timeout_ms), hello_rx)
             .await
             .map_err(|_| {
@@ -583,36 +601,20 @@ impl DaemonClient {
                 reader_task.abort();
                 anyhow!("the daemon connection closed before the handshake")
             })?
-            .map_err(|greeting| {
-                reader_task.abort();
-                anyhow::Error::new(ForeignDaemon {
-                    socket_path: socket_path.to_path_buf(),
-                    greeting,
-                })
-            })?;
-        let protocol = hello
+            .map_err(foreign)?;
+        let mut protocol = hello
             .get("protocol")
-            .cloned()
-            .and_then(|p| serde_json::from_value::<DaemonProtocolInfo>(p).ok())
+            .and_then(|protocol| DaemonProtocolInfo::deserialize(protocol).ok())
             .unwrap_or_else(|| DaemonProtocolInfo {
                 name: DAEMON_PROTOCOL_NAME.to_string(),
                 version: DAEMON_PROTOCOL_VERSION,
             });
-        let protocol = if protocol.name == DAEMON_PROTOCOL_NAME {
+        if protocol.name == DAEMON_PROTOCOL_NAME {
             // Envelope protocol version: the shared minimum (TS `request`).
-            DaemonProtocolInfo {
-                name: protocol.name,
-                version: protocol.version.min(DAEMON_PROTOCOL_VERSION),
-            }
-        } else if keep_foreign {
-            protocol
-        } else {
-            reader_task.abort();
-            return Err(anyhow::Error::new(ForeignDaemon {
-                socket_path: socket_path.to_path_buf(),
-                greeting: ForeignGreeting::Protocol(protocol.name),
-            }));
-        };
+            protocol.version = protocol.version.min(DAEMON_PROTOCOL_VERSION);
+        } else if !keep_foreign {
+            return Err(foreign(ForeignGreeting::Protocol(protocol.name)));
+        }
 
         Ok((
             DaemonClient {
@@ -663,19 +665,14 @@ impl DaemonClient {
         socket_path: &Path,
     ) -> Result<(Self, mpsc::UnboundedReceiver<DaemonClientEvent>)> {
         let mut delay = CONNECT_RETRY_BACKOFF_MS;
-        for attempt in 1..=CONNECT_ATTEMPTS {
-            match DaemonClient::connect(socket_path).await {
-                Ok(pair) => return Ok(pair),
-                Err(error) => {
-                    if attempt == CONNECT_ATTEMPTS {
-                        return Err(error);
-                    }
-                    tokio::time::sleep(Duration::from_millis(delay)).await;
-                    delay = delay.saturating_mul(2);
-                }
+        for _ in 1..CONNECT_ATTEMPTS {
+            if let Ok(pair) = Self::connect(socket_path).await {
+                return Ok(pair);
             }
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            delay = delay.saturating_mul(2);
         }
-        unreachable!("the attempt range is non-empty")
+        Self::connect(socket_path).await
     }
 
     /// Protocol identity negotiated in the hello handshake.
@@ -716,15 +713,12 @@ impl DaemonClient {
             .get("runtime")
             .and_then(|runtime| runtime.get("buildId"))
             .and_then(Value::as_str);
-        match (version, id) {
-            (None, None) => crate::daemon_build::Build::THIS,
-            (Some(version), None) if version == eukhe_build_info::VERSION => {
-                crate::daemon_build::Build::THIS
-            }
-            (version, id) => crate::daemon_build::Build {
-                version: version.unwrap_or_default(),
-                id: id.unwrap_or_default(),
-            },
+        if id.is_none() && version.is_none_or(|version| version == eukhe_build_info::VERSION) {
+            return crate::daemon_build::Build::THIS;
+        }
+        crate::daemon_build::Build {
+            version: version.unwrap_or_default(),
+            id: id.unwrap_or_default(),
         }
     }
 
@@ -737,12 +731,7 @@ impl DaemonClient {
     /// cannot be sent, the connection dies before the response, or the
     /// command-class timeout elapses.
     pub async fn request(&self, command: DaemonCommand) -> Result<DaemonResponse> {
-        let timeout_ms = match &command {
-            DaemonCommand::PromptAndWait { .. } | DaemonCommand::WaitForIdle { .. } => {
-                LONG_RUNNING_REQUEST_TIMEOUT_MS
-            }
-            _ => DEFAULT_REQUEST_TIMEOUT_MS,
-        };
+        let timeout_ms = request_timeout(&command);
         self.request_with_timeout(command, timeout_ms).await
     }
 
@@ -766,19 +755,23 @@ impl DaemonClient {
         command: DaemonCommand,
         timeout_ms: u64,
     ) -> Result<DaemonResponse> {
-        if let Some(link) = self.direct_link_for(&command) {
-            let sequence = self.next_request_id.fetch_add(1, Ordering::SeqCst) + 1;
-            let id = format!("{}{sequence}", link.request_prefix);
-            match self.request_direct(&link, &command, &id, timeout_ms).await {
-                Ok(response) => return Ok(response),
-                Err(DirectRequestError::NotSent) => {
-                    // The link was dead before the frame was queued; the
-                    // request never reached the worker, so supervisor
-                    // routing is safe.
-                    self.direct.drop_link();
-                }
-                Err(DirectRequestError::Wait(error)) => return Err(error),
+        if let Some((link, payload, kind)) = self.direct_route(&command) {
+            let id = self.request_id(&link.request_prefix);
+            if let Some(reply) = self.queue_direct(&link, &id, &kind, &payload) {
+                return self
+                    .shared
+                    .wait(
+                        &id,
+                        reply,
+                        timeout_ms,
+                        &link.socket_path,
+                        "session",
+                        "the direct session connection closed",
+                    )
+                    .await;
             }
+            // The frame was never queued; only then is fallback safe.
+            self.drop_direct();
         }
         self.request_supervisor(command, timeout_ms).await
     }
@@ -802,6 +795,11 @@ impl DaemonClient {
         response_data_or_error(&name, response)
     }
 
+    fn request_id(&self, prefix: &str) -> String {
+        let sequence = self.next_request_id.fetch_add(1, Ordering::SeqCst) + 1;
+        format!("{prefix}{sequence}")
+    }
+
     /// The supervisor leg of [`Self::request_with_timeout`]: one JSONL
     /// envelope on the supervisor connection.
     async fn request_supervisor(
@@ -809,10 +807,7 @@ impl DaemonClient {
         command: DaemonCommand,
         timeout_ms: u64,
     ) -> Result<DaemonResponse> {
-        let id = format!(
-            "daemon_{}",
-            self.next_request_id.fetch_add(1, Ordering::SeqCst) + 1
-        );
+        let id = self.request_id("daemon_");
         self.request_supervisor_with_id(command, &id, timeout_ms)
             .await
     }
@@ -864,8 +859,7 @@ impl DaemonClient {
             command,
         };
         let line = serde_json::to_string(&envelope)?;
-        let (tx, rx) = oneshot::channel::<Result<DaemonResponse>>();
-        self.shared.pending.lock().unwrap().insert(envelope.id, tx);
+        let reply = self.shared.register(envelope.id);
         // The reader runs on another worker: it can die (and run its
         // failure sweep) between the entry check and this registration,
         // and the writer channel outlives the reader's EOF -- an entry
@@ -880,23 +874,16 @@ impl DaemonClient {
         self.writer
             .send(line)
             .map_err(|_| anyhow!("the daemon connection is closed"))?;
-        match tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await {
-            // The daemon answered (its response says whether it was happy).
-            Ok(Ok(result)) => result,
-            // The reader task died before resolving this request: the
-            // connection was already gone.
-            Ok(Err(_)) => Err(anyhow!(
-                "Connection to the Eukhe daemon closed. Socket: {}.",
-                self.socket_path.display()
-            )),
-            Err(_) => {
-                self.shared.pending.lock().unwrap().remove(id);
-                Err(anyhow!(
-                    "Timed out after {timeout_ms}ms waiting for the Eukhe daemon response. Socket: {}.",
-                    self.socket_path.display()
-                ))
-            }
-        }
+        self.shared
+            .wait(
+                id,
+                reply,
+                timeout_ms,
+                self.socket_path.display(),
+                "Eukhe daemon",
+                "Connection to the Eukhe daemon closed",
+            )
+            .await
     }
 
     /// Send a command and require `success: true`, surfacing the daemon error
@@ -907,9 +894,8 @@ impl DaemonClient {
     /// Returns `Err` when [`Self::request`] fails or the response
     /// carries `success: false` (the daemon error string surfaces).
     pub async fn request_ok(&self, command: DaemonCommand) -> Result<Value> {
-        let name = command_type_debug(&command);
-        let response = self.request(command).await?;
-        response_data_or_error(&name, response)
+        let timeout_ms = request_timeout(&command);
+        self.request_ok_with_timeout(command, timeout_ms).await
     }
 
     /// [`Self::request_ok`] with the caller's response budget instead of
@@ -931,104 +917,81 @@ impl DaemonClient {
         response_data_or_error(&name, response)
     }
 
-    /// Whether a session-plane command for the direct link's session may
-    /// travel over the direct link (TS `servesDirect`).
-    /// The live direct link that may serve `command` (TS `servesDirect`):
-    /// the command must be session-plane and address the link's session.
-    fn direct_link_for(&self, command: &DaemonCommand) -> Option<DirectLink> {
-        let link = self.direct.live_link()?;
-        let command_type = command_type_debug(command);
-        if !is_session_plane_daemon_command(&command_type) {
-            return None;
-        }
-        let session = serde_json::to_value(command).ok().and_then(|payload| {
-            payload
-                .get("activeSessionId")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        });
-        (session.as_deref() == Some(link.active_session_id.as_str())).then_some(link)
+    /// A typed success payload. Refusals and transport errors must
+    /// surface before the decode context is applied.
+    async fn request_typed<T: serde::de::DeserializeOwned>(
+        &self,
+        command: DaemonCommand,
+    ) -> Result<T> {
+        let name = command_type_debug(&command);
+        let data = response_data_or_error(&name, self.request(command).await?)?;
+        serde_json::from_value(data).with_context(|| format!("read the {name} answer"))
     }
 
-    /// One request over the direct worker link.
-    async fn request_direct(
+    /// TS `servesDirect`: check the session on the same payload the
+    /// worker receives, before stamping the routed attach fields.
+    fn direct_route(&self, command: &DaemonCommand) -> Option<(Arc<DirectLink>, Value, String)> {
+        let link = self.direct.live_link()?;
+        let kind = command_type_debug(command);
+        if !is_session_plane_daemon_command(&kind) {
+            return None;
+        }
+        let mut payload = serde_json::to_value(command).ok()?;
+        let object = payload.as_object_mut()?;
+        if object.get("activeSessionId").and_then(Value::as_str) != Some(&link.active_session_id) {
+            return None;
+        }
+        object.insert(
+            "clientId".to_string(),
+            Value::String(self.client_id.clone()),
+        );
+        if matches!(command, DaemonCommand::Attach { .. }) {
+            object.insert(
+                "capabilities".to_string(),
+                serde_json::json!(crate::saved_sessions::ATTACH_CAPABILITIES),
+            );
+        }
+        Some((link, payload, kind))
+    }
+
+    /// `None` means the frame never reached the worker.
+    fn queue_direct(
         &self,
         link: &DirectLink,
-        command: &DaemonCommand,
         id: &str,
-        timeout_ms: u64,
-    ) -> std::result::Result<DaemonResponse, DirectRequestError> {
-        let payload = self
-            .direct_command_payload(command)
-            .map_err(|_| DirectRequestError::NotSent)?;
+        kind: &str,
+        payload: &Value,
+    ) -> Option<Reply> {
         let frame = eukhe_types::daemon::framing::encode_private_frame(
             &serde_json::json!({
                 "kind": "command",
                 "requestId": id,
-                "commandType": command_type_debug(command),
+                "commandType": kind,
             }),
-            &serde_json::to_vec(&payload).unwrap_or_default(),
+            &serde_json::to_vec(payload).unwrap_or_default(),
             eukhe_types::daemon::framing::DEFAULT_PRIVATE_FRAME_LIMITS,
         )
-        .map_err(|_| DirectRequestError::NotSent)?;
-        let (reply_tx, reply_rx) = oneshot::channel::<Result<DaemonResponse>>();
-        self.shared
-            .pending
-            .lock()
-            .unwrap()
-            .insert(id.to_string(), reply_tx);
+        .ok()?;
+        let reply = self.shared.register(id.to_owned());
         if !link.send(frame) {
             self.shared.pending.lock().unwrap().remove(id);
-            return Err(DirectRequestError::NotSent);
+            return None;
         }
-        match tokio::time::timeout(Duration::from_millis(timeout_ms), reply_rx).await {
-            // The worker answered (its response says whether it was happy).
-            Ok(Ok(Ok(response))) => Ok(response),
-            // The worker link died: a transport failure, never a refusal.
-            Ok(Ok(Err(error))) => Err(DirectRequestError::Wait(error)),
-            Ok(Err(_)) => Err(DirectRequestError::Wait(anyhow!(
-                "the direct session connection closed. Socket: {}.",
-                link.socket_path
-            ))),
-            Err(_) => {
-                self.shared.pending.lock().unwrap().remove(id);
-                Err(DirectRequestError::Wait(anyhow!(
-                    "Timed out after {timeout_ms}ms waiting for the session response. Socket: {}.",
-                    link.socket_path
-                )))
-            }
-        }
-    }
-
-    /// The wire payload for a direct session command: the command itself,
-    /// stamped with this client's id (the supervisor stamps it on the routed
-    /// path) and, for attach, the slim-snapshot capability set the
-    /// supervisor's routed attach uses, so both paths return identical
-    /// attach results.
-    fn direct_command_payload(&self, command: &DaemonCommand) -> Result<Value> {
-        let mut payload = serde_json::to_value(command)?;
-        if let Some(object) = payload.as_object_mut() {
-            object.insert("clientId".to_string(), serde_json::json!(self.client_id));
-            if matches!(command, DaemonCommand::Attach { .. }) {
-                object.insert(
-                    "capabilities".to_string(),
-                    serde_json::json!(direct_attach_capabilities()),
-                );
-            }
-        }
-        Ok(payload)
+        Some(reply)
     }
 
     /// The active direct link's session, when this client upgraded.
     #[must_use]
     pub fn direct_session_id(&self) -> Option<String> {
-        self.direct.session_id()
+        self.direct
+            .live_link()
+            .map(|link| link.active_session_id.clone())
     }
 
     /// Drop the direct link and keep plain supervisor routing (TS
     /// `fallbackToSupervisor`).
     pub fn drop_direct(&self) {
-        self.direct.drop_link();
+        self.direct.set_link(/*link*/ None);
     }
 
     /// Upgrade this connection with a direct worker link for
@@ -1045,15 +1008,19 @@ impl DaemonClient {
     /// ticket, or a failed worker connect) returns `Ok(false)` and keeps
     /// the plain supervisor connection.
     pub async fn upgrade_direct(&self, active_session_id: &str) -> Result<bool> {
-        if !supervisor_supports_direct(&self.hello) {
+        if !self.supports_server_capability(DIRECT_PEER_TRANSPORT_CAPABILITY) {
             return Ok(false);
         }
-        if self.direct_session_id().as_deref() == Some(active_session_id) {
+        if self
+            .direct
+            .live_link()
+            .is_some_and(|link| link.active_session_id == active_session_id)
+        {
             return Ok(true);
         }
         self.drop_direct();
-        let Ok(ticket_response) = self
-            .request_with_timeout(
+        let Ok(data) = self
+            .request_ok_with_timeout(
                 DaemonCommand::GetDirectWorkerTransport {
                     id: None,
                     active_session_id: active_session_id.to_string(),
@@ -1065,25 +1032,17 @@ impl DaemonClient {
         else {
             return Ok(false);
         };
-        if !ticket_response.success {
-            return Ok(false);
-        }
-        let Some(data) = ticket_response.data else {
-            return Ok(false);
-        };
         let Ok(ticket) = read_session_transport_ticket(&data, active_session_id) else {
             return Ok(false);
         };
         let Some(event_tx) = self.direct.event_sender() else {
             return Ok(false);
         };
-        match connect_direct(ticket, Arc::clone(&self.shared), event_tx).await {
-            Ok(link) => {
-                self.direct.set_link(link);
-                Ok(true)
-            }
-            Err(_) => Ok(false),
-        }
+        let Ok(link) = connect_direct(ticket, Arc::clone(&self.shared), event_tx).await else {
+            return Ok(false);
+        };
+        self.direct.set_link(Some(link));
+        Ok(true)
     }
 
     /// Close the connection; pending requests fail with the closed error.
@@ -1101,10 +1060,7 @@ impl DaemonClient {
     /// paths that replace an installed client use this (the plain
     /// `close` keeps the writer alive for teardown-order cases).
     pub fn hard_close(&mut self) {
-        self.direct.take_event_sender();
-        self.drop_direct();
-        let (replacement, _) = mpsc::unbounded_channel::<String>();
-        let writer = std::mem::replace(&mut self.writer, replacement);
-        let _ = writer.send(String::new());
+        self.close();
+        (self.writer, _) = mpsc::unbounded_channel();
     }
 }

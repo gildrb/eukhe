@@ -102,6 +102,14 @@ struct RpcError {
 }
 
 impl Shared {
+    /// Whichever arrives first, a reply or the timeout, retires the request.
+    async fn take_waiter(&self, id: u64) -> Option<oneshot::Sender<Result<Value>>> {
+        match &mut *self.link.lock().await {
+            Link::Up { pending, .. } => pending.remove(&id),
+            Link::Down { .. } => None,
+        }
+    }
+
     /// Marks the link down and fails every request still waiting on it.
     async fn go_down(&self, reason: &str) {
         let previous = std::mem::replace(
@@ -110,16 +118,13 @@ impl Shared {
                 reason: reason.to_owned(),
             },
         );
-        match previous {
-            Link::Up { pending, .. } => {
-                for waiter in pending.into_values() {
-                    // A closed receiver is a request that already gave up.
-                    let _ = waiter.send(Err(anyhow!(
-                        "signal-cli stopped before it answered: {reason}"
-                    )));
-                }
+        if let Link::Up { pending, .. } = previous {
+            for waiter in pending.into_values() {
+                // A closed receiver is a request that already gave up.
+                let _ = waiter.send(Err(anyhow!(
+                    "signal-cli stopped before it answered: {reason}"
+                )));
             }
-            Link::Down { .. } => {}
         }
     }
 }
@@ -191,12 +196,7 @@ impl Rpc {
                     .with_context(|| format!("signal-cli {method} returned an unexpected result"))
             }
             Err(_elapsed) => {
-                match &mut *self.shared.link.lock().await {
-                    Link::Up { pending, .. } => {
-                        pending.remove(&id);
-                    }
-                    Link::Down { .. } => {}
-                }
+                self.shared.take_waiter(id).await;
                 bail!(
                     "signal-cli did not answer {method} within {} s",
                     REQUEST_TIMEOUT.as_secs()
@@ -268,6 +268,14 @@ async fn launch(shared: &Shared, cli_path: &Path, account: &str) -> Result<Runni
     })
 }
 
+impl Running {
+    async fn kill(&mut self) {
+        if let Err(kill) = self.child.kill().await {
+            tracing::warn!(error = %kill, "failed to kill signal-cli");
+        }
+    }
+}
+
 /// Serves the child until it exits, then restarts it with exponential
 /// backoff (1 s to 60 s, reset after 5 healthy minutes). Returns when the
 /// notification receiver closes.
@@ -291,17 +299,13 @@ async fn supervise(
                 line = running.stdout.next_line() => match line {
                     Ok(Some(line)) => match serde_json::from_str::<Frame>(&line) {
                         Ok(Frame::Response(Response { id: Some(id), outcome })) => {
-                            let waiter = match &mut *shared.link.lock().await {
-                                Link::Up { pending, .. } => pending.remove(&id),
-                                Link::Down { .. } => None,
-                            };
-                            let result = match outcome {
-                                Outcome::Result(value) => Ok(value),
-                                Outcome::Error(error) => {
-                                    Err(anyhow!("{} (code {})", error.message, error.code))
-                                }
-                            };
-                            if let Some(waiter) = waiter {
+                            if let Some(waiter) = shared.take_waiter(id).await {
+                                let result = match outcome {
+                                    Outcome::Result(value) => Ok(value),
+                                    Outcome::Error(error) => {
+                                        Err(anyhow!("{} (code {})", error.message, error.code))
+                                    }
+                                };
                                 // A closed receiver is a request that already gave up.
                                 let _ = waiter.send(result);
                             } else {
@@ -332,16 +336,12 @@ async fn supervise(
                         Err(error) => format!("waiting for it failed: {error}"),
                     },
                     Err(error) => {
-                        if let Err(kill) = running.child.kill().await {
-                            tracing::warn!(error = %kill, "failed to kill signal-cli");
-                        }
+                        running.kill().await;
                         break format!("reading its output failed: {error}");
                     }
                 },
                 written = &mut running.writer => {
-                    if let Err(kill) = running.child.kill().await {
-                        tracing::warn!(error = %kill, "failed to kill signal-cli");
-                    }
+                    running.kill().await;
                     break match written {
                         Ok(Ok(())) => "its request queue closed".to_owned(),
                         Ok(Err(error)) => format!("{error:#}"),

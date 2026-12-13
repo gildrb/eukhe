@@ -23,24 +23,15 @@ use eukhe_client::saved_sessions::DaemonLauncher;
 /// (`bend/gateway_backoff.bend`, laws `laws/gateway_backoff.bend`): 250 ms,
 /// then doubling, at most 10 s. `last` is always a wait it answered.
 pub(crate) fn reconnect_delay(last: Option<Duration>) -> Duration {
-    let answer = || -> Result<u64, eukhe_bend::Error> {
-        let mut writer = eukhe_bend::wire::Writer::new();
-        match last {
-            None => writer.tag(0),
-            Some(last) => writer
-                .tag(1)
-                .nat(u64::try_from(last.as_millis()).unwrap_or(u64::MAX)),
-        };
-        let reply = eukhe_bend::call(eukhe_bend::Entry::GatewayBackoff, &writer.finish()?)?;
-        let mut reader = eukhe_bend::wire::Reader::reply(&reply)?;
-        let millis = reader.nat()?;
-        reader.end()?;
-        Ok(millis)
-    };
-    Duration::from_millis(eukhe_bend::expect_core(
+    eukhe_bend::decide(
         eukhe_bend::Entry::GatewayBackoff,
-        answer(),
-    ))
+        |writer| {
+            writer.optional(last, |writer, delay| {
+                writer.nat(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX))
+            });
+        },
+        |reader| reader.nat().map(Duration::from_millis),
+    )
 }
 
 /// The session the gateway is attached to.

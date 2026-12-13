@@ -175,17 +175,13 @@ impl SignalCli {
             Peer::NoteToSelf => &*self.account,
             Peer::Contact(id) => id.as_str(),
         };
-        let stop = match typing {
-            Typing::Started => false,
-            Typing::Stopped => true,
-        };
         let _: IgnoredAny = self
             .rpc
             .call(
                 "sendTyping",
                 &TypingParams {
                     recipient: [recipient],
-                    stop,
+                    stop: typing == Typing::Stopped,
                 },
             )
             .await?;
@@ -198,24 +194,22 @@ impl SignalCli {
     /// `signal-cli` is down, fails, or does not answer in 30 s.
     #[tracing::instrument(skip(self))]
     pub(crate) async fn read_receipt(&self, peer: &Peer, timestamp: u64) -> Result<()> {
-        match peer {
-            // Note to Self messages are the account's own: they take no receipt.
-            Peer::NoteToSelf => Ok(()),
-            Peer::Contact(id) => {
-                let _: IgnoredAny = self
-                    .rpc
-                    .call(
-                        "sendReceipt",
-                        &ReceiptParams {
-                            recipient: id,
-                            target_timestamp: [timestamp],
-                            kind: "read",
-                        },
-                    )
-                    .await?;
-                Ok(())
-            }
-        }
+        // Note to Self messages are the account's own: they take no receipt.
+        let Peer::Contact(id) = peer else {
+            return Ok(());
+        };
+        let _: IgnoredAny = self
+            .rpc
+            .call(
+                "sendReceipt",
+                &ReceiptParams {
+                    recipient: id,
+                    target_timestamp: [timestamp],
+                    kind: "read",
+                },
+            )
+            .await?;
+        Ok(())
     }
 }
 

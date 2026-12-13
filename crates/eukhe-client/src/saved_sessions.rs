@@ -53,7 +53,7 @@ impl SharedDaemonLauncher {
 
 /// The attach capabilities: the interactive client's set (snapshot state
 /// without duplicated history or image payloads).
-const ATTACH_CAPABILITIES: [&str; 4] = [
+pub(crate) const ATTACH_CAPABILITIES: [&str; 4] = [
     "attach_snapshot",
     "event_sequence",
     "slim_attach",
@@ -246,7 +246,12 @@ pub async fn attach(
             active_session_id: active_session_id.to_string(),
             client_id: None,
             client_kind: Some(kind),
-            capabilities: Some(ATTACH_CAPABILITIES.map(str::to_string).to_vec()),
+            capabilities: Some(
+                ATTACH_CAPABILITIES
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+            ),
             resume_cursor: None,
             recovery_config: None,
             env: None,

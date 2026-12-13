@@ -18,9 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use eukhe_types::daemon::{
-    framing, DaemonClientCapability, DaemonPeerCommand, DaemonPeerTransportTicket,
-};
+use eukhe_types::daemon::{framing, DaemonPeerCommand, DaemonPeerTransportTicket};
 use eukhe_types::platform::transport::connect_transport;
 use serde_json::{json, Map, Value};
 use tokio::io::AsyncWriteExt;
@@ -41,7 +39,7 @@ pub(crate) const TICKET_TIMEOUT_MS: u64 = 5_000;
 pub(crate) const DIRECT_PEER_TRANSPORT_CAPABILITY: &str = "direct_peer_transport";
 
 /// One live direct link to a session worker.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct DirectLink {
     /// The session the ticket was granted for.
     pub(crate) active_session_id: String,
@@ -103,7 +101,7 @@ enum OutboundType {
 #[derive(Default)]
 pub(crate) struct DirectState {
     event_tx: std::sync::Mutex<Option<mpsc::UnboundedSender<DaemonClientEvent>>>,
-    link: std::sync::Mutex<Option<DirectLink>>,
+    link: std::sync::Mutex<Option<Arc<DirectLink>>>,
 }
 
 impl DirectState {
@@ -115,7 +113,7 @@ impl DirectState {
     }
 
     /// The live link, when one is established.
-    pub(crate) fn live_link(&self) -> Option<DirectLink> {
+    pub(crate) fn live_link(&self) -> Option<Arc<DirectLink>> {
         self.link
             .lock()
             .unwrap()
@@ -124,23 +122,14 @@ impl DirectState {
             .cloned()
     }
 
-    /// Install a link (dropping any previous one).
-    pub(crate) fn set_link(&self, link: DirectLink) {
-        if let Some(previous) = self.link.lock().unwrap().replace(link) {
+    /// Replacing the link or returning to supervisor routing both mark
+    /// the previous link closed before its writer can reach EOF.
+    pub(crate) fn set_link(&self, link: Option<DirectLink>) {
+        let next = link.map(Arc::new);
+        let mut current = self.link.lock().unwrap();
+        if let Some(previous) = std::mem::replace(&mut *current, next) {
             previous.close();
         }
-    }
-
-    /// Drop the link and keep plain supervisor routing.
-    pub(crate) fn drop_link(&self) {
-        if let Some(link) = self.link.lock().unwrap().take() {
-            link.close();
-        }
-    }
-
-    /// The live link's session, when this client upgraded.
-    pub(crate) fn session_id(&self) -> Option<String> {
-        self.live_link().map(|link| link.active_session_id)
     }
 
     /// The retained event sender, for spawning a direct reader pump.
@@ -195,18 +184,6 @@ pub(crate) fn read_session_transport_ticket(
         bail!("direct transport socket identity changed");
     }
     Ok(ticket)
-}
-
-/// Whether the supervisor advertises direct peer transport.
-pub(crate) fn supervisor_supports_direct(hello: &Value) -> bool {
-    hello
-        .get("serverCapabilities")
-        .and_then(Value::as_array)
-        .is_some_and(|capabilities: &Vec<Value>| {
-            capabilities
-                .iter()
-                .any(|capability| capability.as_str() == Some(DIRECT_PEER_TRANSPORT_CAPABILITY))
-        })
 }
 
 /// Connect to the worker socket, complete the hello + `peer_auth` handshake,
@@ -324,12 +301,7 @@ pub(crate) async fn connect_direct(
                     request_id,
                 }) = FrameHeader::of(&frame.header)
                 {
-                    if let Ok(response) = serde_json::from_slice::<
-                        eukhe_types::daemon::DaemonResponse,
-                    >(&frame.payload)
-                    {
-                        shared.resolve(request_id.unwrap_or_default(), response);
-                    }
+                    shared.resolve(request_id.unwrap_or_default(), &frame.payload);
                 } else if let Some(event) = client_event_from_json(&frame.payload) {
                     let _ = event_tx.send(event);
                 }
@@ -470,17 +442,6 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + i64::from(doy);
     era * 146_097 + doe - 719_468
-}
-
-/// Capability filter used when the direct link stamps attach commands the
-/// way the supervisor's routed attach does (slim snapshot in the response).
-pub(crate) fn direct_attach_capabilities() -> Vec<DaemonClientCapability> {
-    vec![
-        "attach_snapshot".to_string(),
-        "event_sequence".to_string(),
-        "slim_attach".to_string(),
-        "elide_snapshot_images".to_string(),
-    ]
 }
 
 #[cfg(test)]

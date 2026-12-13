@@ -1,30 +1,55 @@
 use super::*;
 use serde_json::json;
-use tokio::net::UnixListener;
+use tokio::net::{UnixListener, UnixStream};
 
-/// Minimal scripted supervisor used by client tests: hello on connect,
-/// canned responses keyed by command type.
-async fn spawn_mock_daemon(listener: UnixListener) {
-    let (stream, _) = listener.accept().await.expect("accept");
-    let (reader, mut writer) = stream.into_split();
-    let mut reader = BufReader::new(reader);
+fn list_command() -> DaemonCommand {
+    DaemonCommand::List {
+        id: None,
+        all: None,
+        cwd: None,
+        session_dir: None,
+        include_client_owned: None,
+        rest: Map::default(),
+    }
+}
+
+async fn greet(listener: &UnixListener) -> UnixStream {
+    let (mut stream, _) = listener.accept().await.expect("accept");
     let hello = json!({
         "type": "daemon_hello",
         "protocol": { "name": "eukhe.daemon", "version": 7 },
         "clientId": "srv",
         "serverCapabilities": [],
     });
-    let mut line = serde_json::to_string(&hello).unwrap();
-    line.push('\n');
-    writer.write_all(line.as_bytes()).await.unwrap();
-    let mut seen = String::new();
-    loop {
-        seen.clear();
-        match reader.read_line(&mut seen).await {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let envelope: Value = serde_json::from_str(seen.trim()).unwrap();
+    stream
+        .write_all(format!("{hello}\n").as_bytes())
+        .await
+        .unwrap();
+    stream
+}
+
+async fn assert_turn_end(events: &mut mpsc::UnboundedReceiver<DaemonClientEvent>, wait: Duration) {
+    let event = tokio::time::timeout(wait, events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(
+            &event,
+            DaemonClientEvent::SessionEvent { event, .. }
+                if matches!(**event, SessionEvent::TurnEnd { .. })
+        ),
+        "unexpected event: {event:?}"
+    );
+}
+
+/// Minimal scripted supervisor used by client tests: hello on connect,
+/// canned responses keyed by command type.
+async fn spawn_mock_daemon(listener: UnixListener) {
+    let (reader, mut writer) = greet(&listener).await.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let envelope: Value = serde_json::from_str(line.trim()).unwrap();
         let id = envelope["id"].as_str().unwrap().to_string();
         let command_type = envelope["command"]["type"].as_str().unwrap();
         if command_type == "prompt" {
@@ -78,17 +103,7 @@ async fn handshake_and_request_round_trip() {
 
     let (client, mut events) = DaemonClient::connect(&socket).await.unwrap();
     assert_eq!(client.protocol().version, 7);
-    let data = client
-        .request_ok(DaemonCommand::List {
-            id: None,
-            all: None,
-            cwd: None,
-            session_dir: None,
-            include_client_owned: None,
-            rest: Map::default(),
-        })
-        .await
-        .unwrap();
+    let data = client.request_ok(list_command()).await.unwrap();
     assert_eq!(data["ok"], true);
 
     // A session event frames arrives out of band, ahead of its response.
@@ -102,18 +117,7 @@ async fn handshake_and_request_round_trip() {
         })
         .await
         .unwrap();
-    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        matches!(
-            &event,
-            DaemonClientEvent::SessionEvent { event, .. }
-                if matches!(**event, SessionEvent::TurnEnd { .. })
-        ),
-        "unexpected event: {event:?}"
-    );
+    assert_turn_end(&mut events, Duration::from_secs(2)).await;
     client.close();
 }
 
@@ -144,18 +148,7 @@ async fn a_named_client_is_its_name_and_pid_to_the_daemon() {
         .await
         .unwrap();
     let requester = client.clone();
-    let request = tokio::spawn(async move {
-        requester
-            .request(DaemonCommand::List {
-                id: None,
-                all: None,
-                cwd: None,
-                session_dir: None,
-                include_client_owned: None,
-                rest: Map::default(),
-            })
-            .await
-    });
+    let request = tokio::spawn(async move { requester.request(list_command()).await });
     let envelope = seen_rx.await.unwrap();
     assert_eq!(
         envelope["clientId"],
@@ -172,32 +165,12 @@ async fn request_timeout_reports_socket() {
     let listener = UnixListener::bind(&socket).unwrap();
     // A daemon that sends hello but never answers commands.
     tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut writer = stream;
-        let mut hello = json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "clientId": "srv",
-            "serverCapabilities": [],
-        })
-        .to_string();
-        hello.push('\n');
-        writer.write_all(hello.as_bytes()).await.unwrap();
+        let _stream = greet(&listener).await;
         std::future::pending::<()>().await;
     });
     let (client, _events) = DaemonClient::connect(&socket).await.unwrap();
     let error = client
-        .request_with_timeout(
-            DaemonCommand::List {
-                id: None,
-                all: None,
-                cwd: None,
-                session_dir: None,
-                include_client_owned: None,
-                rest: Map::default(),
-            },
-            100,
-        )
+        .request_with_timeout(list_command(), 100)
         .await
         .unwrap_err();
     assert!(
@@ -222,26 +195,10 @@ async fn request_ok_with_timeout_holds_the_callers_budget_and_types_refusals() {
     let listener = UnixListener::bind(&socket).unwrap();
     // A daemon that refuses `list` and never answers `prompt`.
     tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let (reader, mut writer) = stream.into_split();
-        let mut reader = BufReader::new(reader);
-        let mut hello = json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "clientId": "srv",
-            "serverCapabilities": [],
-        })
-        .to_string();
-        hello.push('\n');
-        writer.write_all(hello.as_bytes()).await.unwrap();
-        let mut seen = String::new();
-        loop {
-            seen.clear();
-            match reader.read_line(&mut seen).await {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let envelope: Value = serde_json::from_str(seen.trim()).unwrap();
+        let (reader, mut writer) = greet(&listener).await.into_split();
+        let mut lines = BufReader::new(reader).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let envelope: Value = serde_json::from_str(line.trim()).unwrap();
             if envelope["command"]["type"] != "list" {
                 continue;
             }
@@ -277,17 +234,7 @@ async fn request_ok_with_timeout_holds_the_callers_budget_and_types_refusals() {
     );
     assert!(is_daemon_timeout(&error));
     let refusal = client
-        .request_ok_with_timeout(
-            DaemonCommand::List {
-                id: None,
-                all: None,
-                cwd: None,
-                session_dir: None,
-                include_client_owned: None,
-                rest: Map::default(),
-            },
-            5_000,
-        )
+        .request_ok_with_timeout(list_command(), 5_000)
         .await
         .unwrap_err();
     assert!(is_daemon_rejection(&refusal), "unexpected error: {refusal}");
@@ -306,18 +253,7 @@ async fn a_request_after_the_reader_died_refuses_instead_of_riding_the_budget() 
     // A daemon that greets, then drops the socket: the client's reader
     // task ends and its close-time failure pass runs.
     tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut writer = stream;
-        let mut hello = json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "clientId": "srv",
-            "serverCapabilities": [],
-        })
-        .to_string();
-        hello.push('\n');
-        writer.write_all(hello.as_bytes()).await.unwrap();
-        drop(writer);
+        drop(greet(&listener).await);
     });
     let (client, _events) = DaemonClient::connect(&socket).await.unwrap();
     // Observable readiness: wait for the reader's death watch before
@@ -339,17 +275,7 @@ async fn a_request_after_the_reader_died_refuses_instead_of_riding_the_budget() 
     // the one-second failure bound.
     let error = tokio::time::timeout(
         Duration::from_secs(1),
-        client.request_with_timeout(
-            DaemonCommand::List {
-                id: None,
-                all: None,
-                cwd: None,
-                session_dir: None,
-                include_client_owned: None,
-                rest: Map::default(),
-            },
-            30_000,
-        ),
+        client.request_with_timeout(list_command(), 30_000),
     )
     .await
     .expect("a dead reader refuses the send instead of riding the budget")
@@ -412,12 +338,11 @@ fn session_event_parses_the_meta_sequence_for_the_handoff_tracker() {
             "cursor": { "generation": "g-1", "sequence": 41 }
         }
     });
-    match client_event_from_json(with_sequence.to_string().as_bytes()) {
-        Some(DaemonClientEvent::SessionEvent { meta_sequence, .. }) => {
-            assert_eq!(meta_sequence, 41);
-        }
+    let sequence = |frame: Value| match client_event_from_json(frame.to_string().as_bytes()) {
+        Some(DaemonClientEvent::SessionEvent { meta_sequence, .. }) => meta_sequence,
         other => panic!("the frame must parse as a session event: {other:?}"),
-    }
+    };
+    assert_eq!(sequence(with_sequence), 41);
     // The cursor's sequence is the fallback shape; a frame without
     // either collapses to zero (the tracker's monotonic max ignores
     // it - an unkeyed event never lowers the tracked sequence).
@@ -427,23 +352,13 @@ fn session_event_parses_the_meta_sequence_for_the_handoff_tracker() {
         "event": { "type": "turn_end" },
         "meta": { "cursor": { "generation": "g-1", "sequence": 12 } }
     });
-    match client_event_from_json(cursor_only.to_string().as_bytes()) {
-        Some(DaemonClientEvent::SessionEvent { meta_sequence, .. }) => {
-            assert_eq!(meta_sequence, 12);
-        }
-        other => panic!("the frame must parse as a session event: {other:?}"),
-    }
+    assert_eq!(sequence(cursor_only), 12);
     let no_meta = json!({
         "type": "session_event",
         "activeSessionId": "sess-1",
         "event": { "type": "turn_end" }
     });
-    match client_event_from_json(no_meta.to_string().as_bytes()) {
-        Some(DaemonClientEvent::SessionEvent { meta_sequence, .. }) => {
-            assert_eq!(meta_sequence, 0);
-        }
-        other => panic!("the frame must parse as a session event: {other:?}"),
-    }
+    assert_eq!(sequence(no_meta), 0);
 }
 
 #[test]
@@ -495,12 +410,7 @@ fn fail_pending_resolves_a_transport_failure_not_a_refusal() {
     // transport half of the pending channel: a closed socket can never
     // masquerade as a daemon refusal and keep the UI alive.
     let shared = Shared::default();
-    let (tx, rx) = oneshot::channel();
-    shared
-        .pending
-        .lock()
-        .unwrap()
-        .insert("daemon_1".to_string(), tx);
+    let rx = shared.register("daemon_1".to_string());
     shared.fail_pending("daemon_", "the daemon connection closed");
     let error = rx.blocking_recv().unwrap().unwrap_err();
     assert!(!is_daemon_rejection(&error));
@@ -679,7 +589,7 @@ async fn direct_upgrade_routes_attach_and_streams_events() {
 
     let (client, mut events) = DaemonClient::connect(&socket).await.unwrap();
     assert!(
-        crate::direct_transport::supervisor_supports_direct(client.hello()),
+        client.supports_server_capability(DIRECT_PEER_TRANSPORT_CAPABILITY),
         "capability advertised"
     );
     assert!(client.upgrade_direct("s1").await.unwrap());
@@ -714,18 +624,7 @@ async fn direct_upgrade_routes_attach_and_streams_events() {
         .await
         .unwrap();
     assert_eq!(state["id"], "s1");
-    let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        matches!(
-            &event,
-            DaemonClientEvent::SessionEvent { event, .. }
-                if matches!(**event, SessionEvent::TurnEnd { .. })
-        ),
-        "unexpected event: {event:?}"
-    );
+    assert_turn_end(&mut events, Duration::from_secs(5)).await;
     client.close();
     let _ = supervisor.await;
 }
@@ -840,7 +739,7 @@ async fn a_replaced_link_closing_late_never_fails_the_live_links_requests() {
     )
     .await
     .unwrap();
-    client.direct.set_link(live);
+    client.direct.set_link(Some(live));
     let request = tokio::spawn({
         let client = client.clone();
         async move {
@@ -885,17 +784,7 @@ async fn dead_connection_fails_pending_requests_immediately() {
     let socket = dir.path().join("d.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let handle = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut writer = stream;
-        let mut hello = json!({
-            "type": "daemon_hello",
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "clientId": "srv",
-            "serverCapabilities": [],
-        })
-        .to_string();
-        hello.push('\n');
-        writer.write_all(hello.as_bytes()).await.unwrap();
+        let writer = greet(&listener).await;
         // Hold the accept open until the request is in flight, then
         // close the socket (the supervisor process dies).
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -905,17 +794,7 @@ async fn dead_connection_fails_pending_requests_immediately() {
     // The default timeout is 30s; the failure must land in well under a
     // second because the socket died, not because a timer fired.
     let started = std::time::Instant::now();
-    let error = client
-        .request_ok(DaemonCommand::List {
-            id: None,
-            all: None,
-            cwd: None,
-            session_dir: None,
-            include_client_owned: None,
-            rest: Map::default(),
-        })
-        .await
-        .unwrap_err();
+    let error = client.request_ok(list_command()).await.unwrap_err();
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!(
         error.to_string().contains("the daemon connection closed"),
@@ -935,9 +814,7 @@ async fn without_capability_upgrade_is_a_no_op() {
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     tokio::spawn(async move { spawn_mock_daemon(listener).await });
     let (client, _events) = DaemonClient::connect(&socket).await.unwrap();
-    assert!(!crate::direct_transport::supervisor_supports_direct(
-        client.hello()
-    ));
+    assert!(!client.supports_server_capability(DIRECT_PEER_TRANSPORT_CAPABILITY));
     assert!(!client.upgrade_direct("s1").await.unwrap());
     assert_eq!(client.direct_session_id(), None);
     client.close();

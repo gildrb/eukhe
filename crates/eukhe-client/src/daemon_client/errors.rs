@@ -3,12 +3,6 @@ use eukhe_types::daemon::{
     DaemonCommand, DaemonErrorInfo, DaemonResponse, KERNEL_NOT_RUNNING_MESSAGE,
 };
 use serde_json::Value;
-/// Why a direct request failed: `NotSent` never reached the worker (safe to
-/// fall back to the supervisor), `Wait` did and must not be retried.
-pub(super) enum DirectRequestError {
-    NotSent,
-    Wait(anyhow::Error),
-}
 
 /// The daemon answered with `success: false` for one request: the daemon
 /// is alive and healthy -- it refused THIS request ("Prompt cannot be

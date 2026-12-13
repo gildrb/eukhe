@@ -44,10 +44,9 @@ pub fn resolve_daemon_socket_path(explicit: Option<&Path>) -> PathBuf {
 /// bytes (a lossy conversion would rewrite a non-UTF-8 socket path and
 /// point the client at a socket nobody serves).
 fn expand_tilde_os(value: &OsStr) -> PathBuf {
-    match value.to_str() {
-        Some(path) if path.starts_with('~') => expand_tilde(path),
-        Some(_) | None => PathBuf::from(value),
-    }
+    value
+        .to_str()
+        .map_or_else(|| PathBuf::from(value), expand_tilde)
 }
 
 #[cfg(test)]
@@ -62,6 +61,13 @@ mod tests {
     /// and restores the previous values on exit.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+    fn set_env(name: &str, value: Option<&OsStr>) {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+
     /// `body`'s result with the named variables set (`None` removes them),
     /// the previous values restored afterwards.
     fn with_env<T>(names: &[(&str, Option<&OsStr>)], body: impl FnOnce() -> T) -> T {
@@ -73,17 +79,11 @@ mod tests {
             .map(|(name, _)| (*name, std::env::var_os(name)))
             .collect();
         for (name, value) in names {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
-            }
+            set_env(name, *value);
         }
         let result = body();
         for (name, value) in previous {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
-            }
+            set_env(name, value.as_deref());
         }
         result
     }

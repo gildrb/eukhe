@@ -24,15 +24,15 @@ const LABEL_CHARS: usize = 40;
 /// when every resident session is idle. A list the daemon does not answer
 /// is one entry: unknown never reads idle.
 pub async fn in_flight(client: &DaemonClient) -> Vec<String> {
-    match listed_sessions(client).await {
-        Ok(sessions) => work_in(&sessions),
+    match listed_work(client).await {
+        Ok(work) => work,
         Err(error) => vec![format!("an answer to its session list ({error:#})")],
     }
 }
 
 /// The resident sessions' summaries (`list` without `all`: the live
 /// residents only, the workers a stop of the daemon reaches).
-async fn listed_sessions(client: &DaemonClient) -> Result<Vec<Value>> {
+async fn listed_work(client: &DaemonClient) -> Result<Vec<String>> {
     let response = client
         .request(DaemonCommand::List {
             id: None,
@@ -49,13 +49,13 @@ async fn listed_sessions(client: &DaemonClient) -> Result<Vec<Value>> {
             response.error.unwrap_or_else(|| "list failed".to_string())
         ));
     }
-    match response
+    response
         .data
-        .and_then(|mut data| data.get_mut("sessions").map(Value::take))
-    {
-        Some(Value::Array(sessions)) => Ok(sessions),
-        _ => Err(anyhow!("the list carried no sessions")),
-    }
+        .as_ref()
+        .and_then(|data| data.get("sessions"))
+        .and_then(Value::as_array)
+        .map(|sessions| work_in(sessions))
+        .ok_or_else(|| anyhow!("the list carried no sessions"))
 }
 
 /// The work in flight in `sessions` (session summaries), one entry per
@@ -124,18 +124,16 @@ fn label_of(session: &Value) -> String {
 /// how many more.
 #[must_use]
 pub fn describe(work: &[String]) -> String {
-    let named = work
-        .iter()
-        .take(NAMED_SESSIONS)
-        .cloned()
-        .collect::<Vec<_>>();
-    match work.len().saturating_sub(NAMED_SESSIONS) {
-        0 => match named.split_last() {
-            Some((last, [])) => last.clone(),
-            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-            None => String::new(),
-        },
-        more => format!("{}, and {more} more", named.join(", ")),
+    match work {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] if work.len() <= NAMED_SESSIONS => {
+            format!("{} and {last}", rest.join(", "))
+        }
+        longer => {
+            let (named, more) = longer.split_at(NAMED_SESSIONS);
+            format!("{}, and {} more", named.join(", "), more.len())
+        }
     }
 }
 
