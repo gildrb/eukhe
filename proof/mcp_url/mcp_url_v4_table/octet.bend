@@ -5,28 +5,19 @@
 
 import Base
 import ../../../bend/mcp_url.bend as Mu
-import ../../../laws/mcp_url.bend as McpUrl
 import ../base/text.bend as LT
 
-# String.order once a char differs
-def mvo.ord_lt(a: String, b: String) -> {String.order.go(a, b, LT{}) == LT{} : Cmp}:
-  match a:
+# the fifth fact of mvo.OF for the octets 0-9, whose one-char spelling
+# orders below "localhost": whatever follows the spelling, the host is no
+# "localhost"
+def mvo.ne_localhost(+r: String) -> {Cmp.is_eq(String.order.go(r, "ocalhost", LT{})) == False{} : Bool}:
+  match r:
     case SNil{}:
-      match b:
-        case SNil{}:
+      {==}
+    case SCon{c, t}:
+      match c:
+        case Chr{x}:
           {==}
-        case SCon{y, t}:
-          {==}
-    case SCon{x, s}:
-      match x:
-        case Chr{xx}:
-          match b:
-            case SNil{}:
-              {==}
-            case SCon{y, t}:
-              match y:
-                case Chr{yy}:
-                  {==}
 
 # what the model does with the spelling of the octet n
 def mvo.OF(+n: Nat) -> Type:
@@ -35,25 +26,25 @@ def mvo.OF(+n: Nat) -> Type:
 def mvo.of(n: Nat, h: {Nat.is_le(n, 255n) == True{} : Bool}) -> mvo.OF(n):
   match n:
     case 0n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 1n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 2n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 3n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 4n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 5n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 6n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 7n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 8n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 9n:
-      ({==}, (r => {==}, ({==}, ({==}, (r => Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), String.order.go(r, "ocalhost", LT{}), LT{}, mvo.ord_lt(r, "ocalhost")), (acc => {==}, (r => {==}, {==})))))))
+      ({==}, (r => {==}, ({==}, ({==}, (r => mvo.ne_localhost(r), (acc => {==}, (r => {==}, {==})))))))
     case 10n:
       ({==}, (r => {==}, ({==}, ({==}, (r => {==}, (acc => {==}, (r => {==}, {==})))))))
     case 11n:
