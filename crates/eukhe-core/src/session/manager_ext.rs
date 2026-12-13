@@ -87,11 +87,18 @@ impl SessionManager {
     ///
     /// Asserts that the target entry exists.
     pub fn branch(&mut self, branch_from_id: &str) {
-        assert!(
-            self.get_entry_by_id(branch_from_id).is_some(),
-            "Entry {branch_from_id} not found"
-        );
+        self.assert_entry_exists(branch_from_id);
         self.set_leaf_id(Some(branch_from_id));
+    }
+
+    /// Assert that `id` names an entry of this session: a branch target
+    /// must exist before the leaf moves to it.
+    ///
+    /// # Panics
+    ///
+    /// Asserts that the entry exists.
+    fn assert_entry_exists(&self, id: &str) {
+        assert!(self.get_entry_by_id(id).is_some(), "Entry {id} not found");
     }
 
     /// Branch with a summary message describing what the abandoned branch held.
@@ -108,10 +115,7 @@ impl SessionManager {
         usage: Option<eukhe_types::ai::Usage>,
     ) -> String {
         if let Some(branch_from_id) = branch_from_id {
-            assert!(
-                self.get_entry_by_id(branch_from_id).is_some(),
-                "Entry {branch_from_id} not found"
-            );
+            self.assert_entry_exists(branch_from_id);
         }
         self.set_leaf_id(branch_from_id);
         let base = self.next_base();

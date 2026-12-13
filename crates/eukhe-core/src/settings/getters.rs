@@ -114,6 +114,12 @@ impl SettingsManager {
         zero_as_default(decl, self.cvars().nat(decl))
     }
 
+    /// A Nat cvar that may be unset (`None`: the reader takes its own
+    /// default, such as the provider's timeout).
+    fn optional_nat(&self, decl: &Decl) -> Option<u64> {
+        self.cvars().as_u64(decl)
+    }
+
     /// A resolved `NatOrOff` is already a whole number or an off word:
     /// malformed values never reach the getters.
     fn duration_or_off(&self, decl: &Decl) -> Option<u64> {
@@ -301,26 +307,10 @@ impl SettingsManager {
     #[must_use]
     pub fn get_thinking_budgets(&self) -> Option<eukhe_types::pi_ai::ThinkingBudgets> {
         let budgets = eukhe_types::pi_ai::ThinkingBudgets {
-            minimal: {
-                let this = &self;
-                let decl: &Decl = &table::THINKING_BUDGET_MINIMAL;
-                this.cvars().as_u64(decl)
-            },
-            low: {
-                let this = &self;
-                let decl: &Decl = &table::THINKING_BUDGET_LOW;
-                this.cvars().as_u64(decl)
-            },
-            medium: {
-                let this = &self;
-                let decl: &Decl = &table::THINKING_BUDGET_MEDIUM;
-                this.cvars().as_u64(decl)
-            },
-            high: {
-                let this = &self;
-                let decl: &Decl = &table::THINKING_BUDGET_HIGH;
-                this.cvars().as_u64(decl)
-            },
+            minimal: self.optional_nat(&table::THINKING_BUDGET_MINIMAL),
+            low: self.optional_nat(&table::THINKING_BUDGET_LOW),
+            medium: self.optional_nat(&table::THINKING_BUDGET_MEDIUM),
+            high: self.optional_nat(&table::THINKING_BUDGET_HIGH),
         };
         (budgets != eukhe_types::pi_ai::ThinkingBudgets::default()).then_some(budgets)
     }
@@ -397,11 +387,7 @@ impl SettingsManager {
 
     #[must_use]
     pub fn get_rlm_max_depth(&self) -> Option<u64> {
-        {
-            let this = &self;
-            let decl: &Decl = &table::RLM_MAX_DEPTH;
-            this.cvars().as_u64(decl)
-        }
+        self.optional_nat(&table::RLM_MAX_DEPTH)
     }
 
     /// `gateway.signal`: the Signal gateway's launch settings (Global: a
@@ -590,34 +576,22 @@ impl SettingsManager {
     /// `retry.provider.timeoutMs`; `None` is each provider's own timeout.
     #[must_use]
     pub fn get_provider_timeout_ms(&self) -> Option<u64> {
-        {
-            let this = &self;
-            let decl: &Decl = &table::RETRY_PROVIDER_TIMEOUT_MS;
-            this.cvars().as_u64(decl)
-        }
+        self.optional_nat(&table::RETRY_PROVIDER_TIMEOUT_MS)
     }
 
     /// `retry.provider.streamIdleTimeoutMs` (`0` disables); `None` is the
     /// provider default.
     #[must_use]
     pub fn get_stream_idle_timeout_ms(&self) -> Option<u64> {
-        {
-            let this = &self;
-            let decl: &Decl = &table::RETRY_PROVIDER_STREAM_IDLE_TIMEOUT_MS;
-            this.cvars().as_u64(decl)
-        }
+        self.optional_nat(&table::RETRY_PROVIDER_STREAM_IDLE_TIMEOUT_MS)
     }
 
     /// `retry.provider.streamRepeatLimit` (`0` takes the provider
     /// default); `None` is the provider default.
     #[must_use]
     pub fn get_stream_repeat_limit(&self) -> Option<u32> {
-        {
-            let this = &self;
-            let decl: &Decl = &table::RETRY_PROVIDER_STREAM_REPEAT_LIMIT;
-            this.cvars().as_u64(decl)
-        }
-        .map(saturating_u32)
+        self.optional_nat(&table::RETRY_PROVIDER_STREAM_REPEAT_LIMIT)
+            .map(saturating_u32)
     }
 
     /// `retry.failover.enabled`.

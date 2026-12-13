@@ -270,19 +270,24 @@ pub(crate) fn sanitize_message_header_value(value: &str) -> String {
     out
 }
 
+/// The name a `[<kind> from ...]` header shows for `name`: its sanitized
+/// form, or `unknown` when nothing is left (a header never reads empty).
+fn header_name(name: &str) -> String {
+    let sanitized = sanitize_message_header_value(name);
+    if sanitized.is_empty() {
+        "unknown".to_string()
+    } else {
+        sanitized
+    }
+}
+
 /// The report a receiving context gets; its prompt is
 /// `report.render(&payload.message)`.
 #[must_use]
 pub fn agent_session_message_report(payload: &AgentMessagePromptPayload) -> Report {
-    let sender = sanitize_message_header_value(&payload.sender_name);
-    let sender = if sender.is_empty() {
-        "unknown".to_string()
-    } else {
-        sender
-    };
     Report::AgentMessage {
         from: payload.from,
-        name: sender,
+        name: header_name(&payload.sender_name),
     }
 }
 
@@ -290,13 +295,7 @@ pub fn agent_session_message_report(payload: &AgentMessagePromptPayload) -> Repo
 /// `[agent-reply from <name>]`, a blank line, the answer.
 #[must_use]
 pub fn create_agent_reply_prompt(from: &str, answer: &str) -> String {
-    let from = sanitize_message_header_value(from);
-    let from = if from.is_empty() {
-        "unknown".to_string()
-    } else {
-        from
-    };
-    format!("[agent-reply from {from}]\n\n{answer}")
+    format!("[agent-reply from {}]\n\n{answer}", header_name(from))
 }
 
 /// The receiving side's custom-row inputs (TS

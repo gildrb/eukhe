@@ -21,7 +21,7 @@ use super::load::{load_document, single_setting};
 use super::manager::SettingsError;
 use super::storage::{SettingsScope, SettingsStorage};
 use super::trust::{effective_project, TrustLevel};
-use super::types::Settings;
+use super::types::{document_value, Settings};
 
 #[cfg(test)]
 mod tests;
@@ -98,31 +98,67 @@ pub(super) fn run_script(
         .collect()
 }
 
-/// The list value of cvar `decl` in the global layer alone: the global
-/// `settings.json`, then the global `config.cfg` (the `trustedProjects`
-/// reader: trust must be known before the project layers). The cfg's
-/// errors are recorded by [`config_layer`].
+/// The base of every config layer: the `settings.json` documents (`merged`
+/// for Local cvars, `global` alone for Global ones), then the global
+/// `config.cfg` over them. Returns the cvars, how many sets the documents
+/// contributed, and an unreadable cfg file (a load error, recorded in
+/// `errors` too: its writers refuse it as well,
+/// `SettingsStorage::with_cfg_lock`). The cfg's aliases land in `aliases`
+/// and its failures in `errors`.
+fn document_layer(
+    storage: &dyn SettingsStorage,
+    merged: &Settings,
+    global: &Settings,
+    aliases: &mut Aliases,
+    errors: &mut Vec<SettingsError>,
+) -> (Cvars, usize, Option<SettingsError>) {
+    let registry = registry();
+    let mut cvars = Cvars::new(
+        registry,
+        document_sets(registry, &document_value(merged), &document_value(global)),
+    );
+    let document = cvars.config().0.len();
+    let unreadable = match read_script(storage, SettingsScope::Global, CONFIG_CFG) {
+        Ok(Some(text)) => {
+            errors.extend(run_script(
+                &mut cvars,
+                Target::Config,
+                &text,
+                aliases,
+                SettingsScope::Global,
+                CONFIG_CFG,
+            ));
+            None
+        }
+        Ok(None) => None,
+        Err(error) => Some(error),
+    };
+    if let Some(error) = &unreadable {
+        errors.push(error.clone());
+    }
+    (cvars, document, unreadable)
+}
+
+/// The list value of cvar `decl` in the global layer alone (the
+/// `trustedProjects` reader: trust must be known before the project
+/// layers). The cfg's errors are recorded by [`config_layer`], which reads
+/// the same file.
 pub(super) fn global_list(
     storage: &dyn SettingsStorage,
     global: &Settings,
     decl: &Decl,
 ) -> Result<Vec<String>, SettingsError> {
-    let registry = registry();
-    let global_value = serde_json::to_value(global).unwrap_or(Value::Null);
-    let mut cvars = Cvars::new(
-        registry,
-        document_sets(registry, &global_value, &global_value),
+    let (cvars, _, unreadable) = document_layer(
+        storage,
+        global,
+        global,
+        &mut Aliases::default(),
+        &mut Vec::new(),
     );
-    if let Some(text) = read_script(storage, SettingsScope::Global, CONFIG_CFG)? {
-        // Recorded by `config_layer`, which runs the same file.
-        let _recorded_by_config_layer = run_script(
-            &mut cvars,
-            Target::Config,
-            &text,
-            &mut Aliases::default(),
-            SettingsScope::Global,
-            CONFIG_CFG,
-        );
+    // An unreadable cfg file leaves the global layer unknown: no value of
+    // it is trusted.
+    if let Some(error) = unreadable {
+        return Err(error);
     }
     Ok(cvars.list(decl))
 }
@@ -139,34 +175,18 @@ pub(super) fn config_layer(
     trust: TrustLevel,
 ) -> ConfigLayer {
     let registry = registry();
-    let merged_value = serde_json::to_value(merged).unwrap_or(Value::Null);
-    let global_value = serde_json::to_value(global).unwrap_or(Value::Null);
-    let mut cvars = Cvars::new(
-        registry,
-        document_sets(registry, &merged_value, &global_value),
-    );
-    let document = cvars.config().0.len();
     let mut aliases = Aliases::default();
     let mut errors = Vec::new();
     let mut withheld = Vec::new();
-    // A cfg file that exists but cannot be read is a load error; its
-    // writers refuse it too (`SettingsStorage::with_cfg_lock`).
+    let (mut cvars, document, _) =
+        document_layer(storage, merged, global, &mut aliases, &mut errors);
+    // A project cfg file that exists but cannot be read is a load error.
     let read = |scope: SettingsScope, errors: &mut Vec<SettingsError>| {
         read_script(storage, scope, CONFIG_CFG).unwrap_or_else(|error| {
             errors.push(error);
             None
         })
     };
-    if let Some(text) = read(SettingsScope::Global, &mut errors) {
-        errors.extend(run_script(
-            &mut cvars,
-            Target::Config,
-            &text,
-            &mut aliases,
-            SettingsScope::Global,
-            CONFIG_CFG,
-        ));
-    }
     let bounds = ConfigBounds {
         document,
         global_cfg: cvars.config().0.len(),

@@ -27,7 +27,9 @@ use super::persist::{
 use super::retired::{self, RetiredSetting};
 use super::storage::{Holding, SettingsScope, SettingsStorage, CONFIG_DIR_NAME};
 use super::trust::{apply_project_trust, effective_project, ProjectTrust};
-use super::types::{QueueModeSetting, Settings, ThinkingLevelSetting, TransportSetting};
+use super::types::{
+    document_value, QueueModeSetting, Settings, ThinkingLevelSetting, TransportSetting,
+};
 
 pub const RECENT_MODELS_LIMIT: usize = 20;
 
@@ -349,7 +351,7 @@ impl SettingsManager {
     /// cfg file cannot be locked, read, or written.
     pub fn run_global(&mut self, commands: &[Command]) -> Result<(), CvarWriteError> {
         let registry = registry();
-        let global = serde_json::to_value(&self.global).unwrap_or(serde_json::Value::Null);
+        let global = document_value(&self.global);
         let mut failure = None;
         self.storage
             .with_cfg_lock(SettingsScope::Global, CONFIG_CFG, &mut |current| {

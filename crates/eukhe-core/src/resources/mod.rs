@@ -326,12 +326,10 @@ pub(crate) fn load_system_prompts(request: &SystemPromptRequest<'_>) -> Result<S
             input,
             PromptSlot::SYSTEM,
         )?),
-        None => discover_prompt_file(request, PromptSlot::SYSTEM, &mut withheld, &mut diagnostics)
-            .and_then(|path| read_discovered_prompt(path, &mut diagnostics)),
+        None => discovered_prompt(request, PromptSlot::SYSTEM, &mut withheld, &mut diagnostics),
     };
     let append = if request.append.is_empty() {
-        discover_prompt_file(request, PromptSlot::APPEND, &mut withheld, &mut diagnostics)
-            .and_then(|path| read_discovered_prompt(path, &mut diagnostics))
+        discovered_prompt(request, PromptSlot::APPEND, &mut withheld, &mut diagnostics)
             .into_iter()
             .collect()
     } else {
@@ -459,6 +457,19 @@ fn discover_prompt_file(
     }
     let global = request.agent_dir.join(slot.file_name);
     exists(&global).then_some(global)
+}
+
+/// The prompt of the discovered file of `slot`: the file its trust lets
+/// apply, read; `None` when no file applies. An unreadable file is an
+/// error diagnostic, and a withheld project file goes into `withheld`.
+fn discovered_prompt(
+    request: &SystemPromptRequest<'_>,
+    slot: PromptSlot,
+    withheld: &mut Vec<PathBuf>,
+    diagnostics: &mut Vec<ResourceDiagnostic>,
+) -> Option<SourcedPrompt> {
+    discover_prompt_file(request, slot, withheld, diagnostics)
+        .and_then(|path| read_discovered_prompt(path, diagnostics))
 }
 
 /// The text of a discovered file. A file that cannot be read is an error

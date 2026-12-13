@@ -18,7 +18,7 @@ use eukhe_chord::json::JsonError;
 use eukhe_durable::harness::types::CompactionResult;
 use eukhe_durable::harness::Conversation;
 use eukhe_durable::session::SessionError;
-use eukhe_durable::types::{EntryDraft, TaskId};
+use eukhe_durable::types::TaskId;
 use eukhe_types::pi_ai::UserContent;
 use eukhe_types::slash_commands::SlashCommandRegistry;
 use serde_json::{json, Value};
@@ -299,7 +299,7 @@ pub async fn execute_session_command(
     cx: &Context,
 ) -> SessionCommandOutcome {
     let mut outcome = SessionCommandOutcome::default();
-    if let Err(error) = append_rows(conversation, vec![echo_row(command)], cx).await {
+    if let Err(error) = append_row(conversation, echo_row(command), cx).await {
         outcome.error = Some(error);
         return outcome;
     }
@@ -320,12 +320,7 @@ pub async fn execute_session_command(
             {
                 Ok(text) => {
                     outcome.rule_result = Some(text.clone());
-                    append_rows(
-                        conversation,
-                        vec![result_row(command, text, Visibility::Shown)],
-                        cx,
-                    )
-                    .await
+                    show_result(conversation, command, text, cx).await
                 }
                 Err(error) => Err(SessionCommandError::Rules(error)),
             }
@@ -335,12 +330,7 @@ pub async fn execute_session_command(
         }
         SessionCommandName::Goal => {
             let pointer = goal_pointer(&command.args);
-            append_rows(
-                conversation,
-                vec![result_row(command, pointer, Visibility::Shown)],
-                cx,
-            )
-            .await
+            show_result(conversation, command, pointer, cx).await
         }
         SessionCommandName::Accept => {
             execute_accept(session, conversation, command, &mut outcome, cx).await
@@ -373,14 +363,7 @@ pub async fn execute_session_command(
             )
             .await
             {
-                Ok(text) => {
-                    append_rows(
-                        conversation,
-                        vec![result_row(command, text, Visibility::Shown)],
-                        cx,
-                    )
-                    .await
-                }
+                Ok(text) => show_result(conversation, command, text, cx).await,
                 Err(error) => Err(error.into()),
             }
         }
@@ -388,25 +371,14 @@ pub async fn execute_session_command(
             match crate::autoresearch::execute_command(session, conversation, &command.args, cx)
                 .await
             {
-                Ok(text) => {
-                    append_rows(
-                        conversation,
-                        vec![result_row(command, text, Visibility::Shown)],
-                        cx,
-                    )
-                    .await
-                }
+                Ok(text) => show_result(conversation, command, text, cx).await,
                 Err(error) => Err(error.into()),
             }
         }
     };
     if let Err(failure) = result {
-        let committed = append_rows(
-            conversation,
-            vec![failure_row(command, &failure.to_string())],
-            cx,
-        )
-        .await;
+        let committed =
+            append_row(conversation, failure_row(command, &failure.to_string()), cx).await;
         outcome.error = Some(match committed {
             Ok(()) => failure,
             Err(commit) => SessionCommandError::Unrecorded {
@@ -431,7 +403,7 @@ pub async fn commit_session_command_echo(
     command: &SessionCommand,
     cx: &Context,
 ) -> Result<(), SessionCommandError> {
-    append_rows(conversation, vec![echo_row(command)], cx).await
+    append_row(conversation, echo_row(command), cx).await
 }
 
 /// Commit the `Command failed: <error>` result row of `command` (the
@@ -446,7 +418,7 @@ pub async fn commit_session_command_failure(
     error: &str,
     cx: &Context,
 ) -> Result<(), SessionCommandError> {
-    append_rows(conversation, vec![failure_row(command, error)], cx).await
+    append_row(conversation, failure_row(command, error), cx).await
 }
 
 /// A custom row before its timestamp and draft.
@@ -512,32 +484,40 @@ fn failure_row(command: &SessionCommand, error: &str) -> Row {
     }
 }
 
-/// Commit `rows` in order on `conversation`, in one commit.
-async fn append_rows(
+/// Append the shown `session_slash_command_result` row that answers
+/// `text`: what every command that produces an answer reports.
+async fn show_result(
     conversation: &Conversation,
-    rows: Vec<Row>,
+    command: &SessionCommand,
+    text: String,
     cx: &Context,
 ) -> Result<(), SessionCommandError> {
-    let timestamp = now_millis();
-    let drafts = rows
-        .into_iter()
-        .map(|row| {
-            custom_entry_draft(
-                row.custom_type,
-                UserContent::Text(row.text),
-                row.display,
-                Some(row.details),
-                timestamp,
-            )
-        })
-        .collect::<Result<Vec<EntryDraft>, _>>()?;
+    append_row(
+        conversation,
+        result_row(command, text, Visibility::Shown),
+        cx,
+    )
+    .await
+}
+
+/// Commit `row` on `conversation`, in one commit.
+async fn append_row(
+    conversation: &Conversation,
+    row: Row,
+    cx: &Context,
+) -> Result<(), SessionCommandError> {
+    let draft = custom_entry_draft(
+        row.custom_type,
+        UserContent::Text(row.text),
+        row.display,
+        Some(row.details),
+        now_millis(),
+    )?;
     let conversation_id = conversation.id();
     conversation
         .commit(
             move |tx| async move {
-                for draft in drafts {
-                    tx.append_entry(conversation_id, draft).await?;
-                }
+                tx.append_entry(conversation_id, draft).await?;
                 Ok(())
             },
             cx,
@@ -574,12 +554,7 @@ async fn execute_on_worker(
     {
         Ok(Some(worker)) => {
             let text = format!("/{name} applied to {worker}: its chat shows the result.");
-            append_rows(
-                conversation,
-                vec![result_row(command, text, Visibility::Shown)],
-                cx,
-            )
-            .await
+            show_result(conversation, command, text, cx).await
         }
         Ok(None) => Err(no_worker()),
         Err(error) => Err(SessionCommandError::Worker(error)),
@@ -627,9 +602,9 @@ async fn execute_refine(
         "Refined continual harness state: {applied} edit{} applied.",
         if applied == 1 { "" } else { "s" }
     );
-    append_rows(
+    append_row(
         conversation,
-        vec![result_row(command, text, Visibility::Hidden)],
+        result_row(command, text, Visibility::Hidden),
         cx,
     )
     .await
@@ -637,6 +612,12 @@ async fn execute_refine(
 
 fn is_intent(spec: &CheckSpec) -> bool {
     matches!(spec, CheckSpec::Intent { .. })
+}
+
+/// `checks` without the intent judge: the judge is never stored among the
+/// owner's checks, [`owner_checks`] puts it last when it is on.
+fn without_intent(checks: Vec<CheckSpec>) -> Vec<CheckSpec> {
+    checks.into_iter().filter(|spec| !is_intent(spec)).collect()
 }
 
 /// `/accept`: the acceptance checks of the conversation, as its owner:
@@ -692,28 +673,20 @@ async fn execute_accept(
             .await?
         }
         AcceptCommand::Intent(on) => {
-            let checks: Vec<CheckSpec> = specs(&current)
-                .into_iter()
-                .filter(|spec| !is_intent(spec))
-                .collect();
+            let checks = without_intent(specs(&current));
             set_acceptance(harness, id, owner_checks(checks, on), None, cwd, cx).await?
         }
     };
     let text = format_acceptance_status(&state)?;
     outcome.acceptance = Some(state);
-    append_rows(
-        conversation,
-        vec![result_row(command, text, Visibility::Shown)],
-        cx,
-    )
-    .await
+    show_result(conversation, command, text, cx).await
 }
 
 /// The checks `all` with `check` added: the first check brings the intent
 /// judge; later ones keep whether it is there, and it stays last.
 fn with_check(all: Vec<CheckSpec>, check: CheckSpec) -> Vec<CheckSpec> {
     let intent = all.is_empty() || all.iter().any(is_intent);
-    let mut checks: Vec<CheckSpec> = all.into_iter().filter(|spec| !is_intent(spec)).collect();
+    let mut checks = without_intent(all);
     checks.push(check);
     owner_checks(checks, intent)
 }
@@ -778,7 +751,7 @@ async fn execute_auto(
                 details,
             };
             outcome.autonomous = Some(status);
-            append_rows(conversation, vec![row], cx).await
+            append_row(conversation, row, cx).await
         }
     }
 }
@@ -856,10 +829,5 @@ async fn push_layer(
 ) -> Result<(), SessionCommandError> {
     let limits = DirectorLimits::of(session.deps().settings.manager().settings());
     push_director(session.harness(), conversation.id(), layer, limits, cx).await?;
-    append_rows(
-        conversation,
-        vec![result_row(command, text, Visibility::Shown)],
-        cx,
-    )
-    .await
+    show_result(conversation, command, text, cx).await
 }

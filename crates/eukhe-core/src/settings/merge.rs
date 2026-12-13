@@ -3,7 +3,7 @@
 use eukhe_bend::rules::config;
 use serde_json::{Map, Value};
 
-use super::types::Settings;
+use super::types::{document_value, Settings};
 
 /// Settings that map names to entries: an entry is one unit, so an
 /// override entry replaces the base entry of its name whole and never
@@ -21,8 +21,8 @@ const UNITS: &[&str] = &["kernelTransport"];
 /// scalars replace (`deepMergeSettings`); the entries of [`ENTRY_MAPS`]
 /// and the values of [`UNITS`] go through the core's merge.
 pub fn deep_merge(base: &Settings, overrides: &Settings) -> Settings {
-    let mut base_value = serde_json::to_value(base).unwrap_or_default();
-    let overrides_value = serde_json::to_value(overrides).unwrap_or_default();
+    let mut base_value = document_value(base);
+    let overrides_value = document_value(overrides);
     if let (Value::Object(base_obj), Value::Object(overrides_obj)) =
         (&mut base_value, overrides_value)
     {

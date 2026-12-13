@@ -642,3 +642,12 @@ pub struct Settings {
     #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
+
+/// The document value of `settings` (what a `settings.json` holds, `None`
+/// fields as `null`): the input of the cvar layer, the merge and the leaf
+/// load. `Value::Null` when it does not serialize, which a `Settings`
+/// always does.
+#[must_use]
+pub(crate) fn document_value(settings: &Settings) -> serde_json::Value {
+    serde_json::to_value(settings).unwrap_or(serde_json::Value::Null)
+}

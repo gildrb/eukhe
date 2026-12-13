@@ -22,7 +22,7 @@ use serde::Deserialize as _;
 use serde_json::{Map, Value};
 
 use super::cvar::{registry, value_text, CvarError, CvarType, Registry};
-use super::types::Settings;
+use super::types::{document_value, Settings};
 
 /// One loaded settings document: what applies and what was dropped.
 #[derive(Debug, Clone)]
@@ -55,7 +55,7 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
         }
     }
     let mut settings = parse(&kept);
-    let mut round = serde_json::to_value(&settings).unwrap_or(Value::Null);
+    let mut round = document_value(&settings);
     let mut refused = Vec::new();
     for decl in registry.decls() {
         if let Some(value) = decl
@@ -76,7 +76,7 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
         }
         let empty = Map::new();
         settings = parse(round.as_object().unwrap_or(&empty));
-        round = serde_json::to_value(&settings).unwrap_or(Value::Null);
+        round = document_value(&settings);
     }
     // The leaves: each dropped value with its diagnostic, then each
     // declared top-level key the load kept. The core says which apply

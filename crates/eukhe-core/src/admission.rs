@@ -91,30 +91,27 @@ impl AdmissionLimits {
     pub fn from_setting(max_in_flight: &serde_json::Value, max_queued: Option<u32>) -> Self {
         use eukhe_bend::rules::config::{limits, InFlight, Lim, Val};
         use serde_json::Value;
-        let providers: Vec<&String> = match max_in_flight {
-            Value::Object(entries) => entries.keys().collect(),
+        // One read of the value's map: the provider names and their limits
+        // in the same order (a value that is no map names nothing).
+        let (providers, slots): (Vec<&String>, Vec<(u64, Val)>) = match max_in_flight {
+            Value::Object(entries) => (
+                entries.keys().collect(),
+                entries
+                    .values()
+                    .zip(0u64..)
+                    .map(|(entry, place)| {
+                        let value = entry.as_u64().map_or(Val::Malformed, |n| {
+                            Val::Num(u32::try_from(n).unwrap_or(u32::MAX))
+                        });
+                        (place, value)
+                    })
+                    .collect(),
+            ),
             Value::Null
             | Value::Bool(_)
             | Value::Number(_)
             | Value::String(_)
-            | Value::Array(_) => Vec::new(),
-        };
-        let slots: Vec<(u64, Val)> = match max_in_flight {
-            Value::Object(entries) => entries
-                .values()
-                .zip(0u64..)
-                .map(|(entry, place)| {
-                    let value = entry.as_u64().map_or(Val::Malformed, |n| {
-                        Val::Num(u32::try_from(n).unwrap_or(u32::MAX))
-                    });
-                    (place, value)
-                })
-                .collect(),
-            Value::Null
-            | Value::Bool(_)
-            | Value::Number(_)
-            | Value::String(_)
-            | Value::Array(_) => Vec::new(),
+            | Value::Array(_) => (Vec::new(), Vec::new()),
         };
         let in_flight = match max_in_flight {
             Value::Null => InFlight::Unset,
