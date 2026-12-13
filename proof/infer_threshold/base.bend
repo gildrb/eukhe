@@ -14,7 +14,7 @@ def gt.lt_le(a: Nat, b: Nat) -> {Nat.is_lt(a, b) == Nat.is_le(1n+a, b) : Bool}:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      Equal.sym(Bool, Nat.is_le(0n, q), True{}, LNat.pq.le0(q))
+      Equal.sym(Bool, Nat.is_le(0n, q), True{}, LNat.zero_le(q))
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -24,7 +24,7 @@ def gt.lt_le(a: Nat, b: Nat) -> {Nat.is_lt(a, b) == Nat.is_le(1n+a, b) : Bool}:
 def gt.sub(x: Nat, a: Nat, +t: Nat) -> {Nat.is_le(Nat.sub(x, a), t) == Nat.is_le(x, Nat.add(a, t)) : Bool}:
   match x a:
     case 0n _:
-      Equal.trans(Bool, Nat.is_le(0n, t), True{}, Nat.is_le(0n, Nat.add(a, t)), LNat.pq.le0(t), Equal.sym(Bool, Nat.is_le(0n, Nat.add(a, t)), True{}, LNat.pq.le0(Nat.add(a, t))))
+      Equal.trans(Bool, Nat.is_le(0n, t), True{}, Nat.is_le(0n, Nat.add(a, t)), LNat.zero_le(t), Equal.sym(Bool, Nat.is_le(0n, Nat.add(a, t)), True{}, LNat.zero_le(Nat.add(a, t))))
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:

@@ -71,15 +71,15 @@ def pa.add_bits(x: Bool, y: Bool, +P: Nat, +Q: Nat) -> {Nat.add(OBits.bit(x, P),
     case True{} False{}:
       {==}
     case False{} True{}:
-      LNat.pa.add_succ(P, Q)
+      LNat.add_succ(P, Q)
     case True{} True{}:
-      LLogicNat.pa.succ(Nat.add(P, 1n+Q), 1n+Nat.add(P, Q), LNat.pa.add_succ(P, Q))
+      LLogicNat.pa.succ(Nat.add(P, 1n+Q), 1n+Nat.add(P, Q), LNat.add_succ(P, Q))
 
 def pa.good_lift.eq(d: Bool, +k: Nat, +R: Nat, -S: Nat, e: {Nat.double(S) == Nat.add(Nat.double(k), 4n+Nat.double(R)) : Nat})
   -> {Nat.double(S) == Nat.add(LLLogic.pa.bit_k(d, k), 2n+LLLogic.pa.Bd(d, R)) : Nat}:
   match d:
     case False{}:
-      Equal.trans(Nat, Nat.double(S), Nat.add(Nat.double(k), 4n+Nat.double(R)), 1n+Nat.add(Nat.double(k), 3n+Nat.double(R)), e, LNat.pa.add_succ(Nat.double(k), 3n+Nat.double(R)))
+      Equal.trans(Nat, Nat.double(S), Nat.add(Nat.double(k), 4n+Nat.double(R)), 1n+Nat.add(Nat.double(k), 3n+Nat.double(R)), e, LNat.add_succ(Nat.double(k), 3n+Nat.double(R)))
     case True{}:
       e
 
@@ -92,7 +92,7 @@ def pa.swap_mid(+a: Nat, +b: Nat, +c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.
   Equal.trans(Nat, Nat.add(Nat.add(a, b), c), Nat.add(a, Nat.add(b, c)), Nat.add(Nat.add(a, c), b),
     pa.add_assoc(a, b, c),
     Equal.trans(Nat, Nat.add(a, Nat.add(b, c)), Nat.add(a, Nat.add(c, b)), Nat.add(Nat.add(a, c), b),
-      Equal.cong(Nat, Nat, z => Nat.add(a, z), Nat.add(b, c), Nat.add(c, b), LNat.pa.add_comm(b, c)),
+      Equal.cong(Nat, Nat, z => Nat.add(a, z), Nat.add(b, c), Nat.add(c, b), LNat.add_comm(b, c)),
       Equal.sym(Nat, Nat.add(Nat.add(a, c), b), Nat.add(a, Nat.add(c, b)), pa.add_assoc(a, c, b))))
 
 # 2·2^l·(R + 3/2) + 2·2^l·(i + 2) = (3 + 2R + 2·2^l·(R + 1)) + 1 + 2k
@@ -123,9 +123,9 @@ def pa.ineq(+l: Nat, +R: Nat, +vi: Nat, +k: Nat, e: {LLLogic.pa.sh(l, 3n+vi) == 
   c4 = Equal.trans(Nat, L0, L3, L4, c3, Equal.cong(Nat, Nat, z => Nat.add(z, dP), Nat.add(dA, dS), Nat.double(Nat.add(A, S)), Equal.sym(Nat, Nat.double(Nat.add(A, S)), Nat.add(dA, dS), pa.double_add(A, S))))
   c5 = Equal.trans(Nat, L0, L4, L5, c4, Equal.cong(Nat, Nat, z => Nat.add(Nat.double(z), dP), Nat.add(A, S), Nat.add(k, 2n+R), hs))
   c6 = Equal.trans(Nat, L0, L5, L6, c5, Equal.cong(Nat, Nat, z => Nat.add(z, dP), Nat.double(Nat.add(k, 2n+R)), Nat.add(dk, 4n+Nat.double(R)), pa.double_add(k, 2n+R)))
-  c7 = Equal.trans(Nat, L0, L6, L7, c6, Equal.cong(Nat, Nat, z => Nat.add(z, dP), Nat.add(dk, 4n+Nat.double(R)), Nat.add(4n+Nat.double(R), dk), LNat.pa.add_comm(dk, 4n+Nat.double(R))))
+  c7 = Equal.trans(Nat, L0, L6, L7, c6, Equal.cong(Nat, Nat, z => Nat.add(z, dP), Nat.add(dk, 4n+Nat.double(R)), Nat.add(4n+Nat.double(R), dk), LNat.add_comm(dk, 4n+Nat.double(R))))
   c8 = Equal.trans(Nat, L0, L7, L8, c7, pa.swap_mid(4n+Nat.double(R), dk, dP))
-  Equal.trans(Nat, L0, L8, L9, c8, Equal.sym(Nat, L9, 1n+Nat.add(Y, dk), LNat.pa.add_succ(Y, dk)))
+  Equal.trans(Nat, L0, L8, L9, c8, Equal.sym(Nat, L9, 1n+Nat.add(Y, dk), LNat.add_succ(Y, dk)))
 
 def pa.old_one.gt(-X: List<&2, Bool>, -Y: List<&2, Bool>, -XX: Nat, +YY: Nat, +k: Nat, ex: {OBits.Bits.val(X) == XX : Nat}, ey: {OBits.Bits.val(Y) == YY : Nat}, ei: {XX == Nat.add(YY, 1n+Nat.double(k)) : Nat})
   -> {Nat.is_gt(OBits.Bits.val(X), OBits.Bits.val(Y)) == True{} : Bool}:

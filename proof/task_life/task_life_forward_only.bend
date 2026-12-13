@@ -50,7 +50,7 @@ def tlf.step(+s: Tl.St, e: Tl.Ev) -> {Sp.forward_ok(s, Tl.step(s, e)) == True{} 
                 case False{}:
                   {==}
         case Tl.Requeue{}:
-          LNat.cb_nat_refl(c)
+          LNat.eq_refl(c)
         case Tl.Settle{o, h}:
           match h:
             case True{}:
@@ -99,7 +99,7 @@ def tlf.resume(+s: Tl.St) -> {Sp.forward_ok(s, Done{Sp.resumed(Tl.resume(s))}) =
     case Tl.Pending{c}:
       {==}
     case Tl.Running{+c}:
-      LNat.cb_nat_refl(c)
+      LNat.eq_refl(c)
     case Tl.Waiting{c, p}:
       {==}
     case Tl.Completing{o}:

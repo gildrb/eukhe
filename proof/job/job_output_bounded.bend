@@ -45,7 +45,7 @@ def pj.bounded(es: List<&2, Jb.JEv>, +c: Nat, +j: Jb.J, h: {Nat.is_le(Jb.J.kept(
 # --------
 
 def pj.job_output_bounded(+c: Nat, es: List<&2, Jb.JEv>) -> {Nat.is_le(Jb.J.kept(Jb.run(Some{c}, es)), c) == True{} : Bool}:
-  pj.bounded(es, c, Jb.Live{0n, 0n}, LNat.pj.le0(c))
+  pj.bounded(es, c, Jb.Live{0n, 0n}, LNat.zero_le(c))
 
 # (S2) Jobs and limits
 

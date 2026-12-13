@@ -153,7 +153,7 @@ def wh.pick_call(c: Bool, f: Nat, y: Maybe<&2, Nat>) -> {Work.wk_pick(c, Some{f}
 def wh.del_miss(d: Bool, +i: Nat, +j: Nat, +k: Nat, g: Nat, y: Maybe<&2, Nat>, eij: {Nat.is_eq(i, j) == False{} : Bool}, ejk: {Nat.is_eq(j, k) == d : Bool}) -> {Work.wk_pick(d, None{}, Pr.pend.hit(Nat.is_eq(i, k), g, y)) == Pr.pend.hit(Nat.is_eq(i, k), g, Work.wk_pick(d, None{}, y)) : Maybe<&2, Nat>}:
   match d:
     case True{}:
-      %LLogicNat.cb_nat_eq(j, k, ejk) : {None{} == Pr.pend.hit(Nat.is_eq(i, _), g, None{}) : Maybe<&2, Nat>}
+      %LLogicNat.eq_of_is_eq(j, k, ejk) : {None{} == Pr.pend.hit(Nat.is_eq(i, _), g, None{}) : Maybe<&2, Nat>}
       %Equal.sym(Bool, Nat.is_eq(i, j), False{}, eij) : {None{} == Pr.pend.hit(_, g, None{}) : Maybe<&2, Nat>}
       {==}
     case False{}:
@@ -163,7 +163,7 @@ def wh.del_at(c: Bool, +i: Nat, +j: Nat, +k: Nat, +g: Nat, +t: List<&2, Pr.Pend>
   match c:
     case True{}:
       %ih : {Work.wk_pick(Nat.is_eq(j, k), None{}, Pr.pend.hit(Nat.is_eq(i, k), g, Pr.pend.get(t, k))) == _ : Maybe<&2, Nat>}
-      %Equal.sym(Nat, i, j, LLogicNat.cb_nat_eq(i, j, eij)) : {Work.wk_pick(Nat.is_eq(j, k), None{}, Pr.pend.hit(Nat.is_eq(_, k), g, Pr.pend.get(t, k))) == Work.wk_pick(Nat.is_eq(j, k), None{}, Pr.pend.get(t, k)) : Maybe<&2, Nat>}
+      %Equal.sym(Nat, i, j, LLogicNat.eq_of_is_eq(i, j, eij)) : {Work.wk_pick(Nat.is_eq(j, k), None{}, Pr.pend.hit(Nat.is_eq(_, k), g, Pr.pend.get(t, k))) == Work.wk_pick(Nat.is_eq(j, k), None{}, Pr.pend.get(t, k)) : Maybe<&2, Nat>}
       wh.pick_hit(Nat.is_eq(j, k), g, Pr.pend.get(t, k))
     case False{}:
       %ih : {Work.wk_pick(Nat.is_eq(j, k), None{}, Pr.pend.hit(Nat.is_eq(i, k), g, Pr.pend.get(t, k))) == Pr.pend.hit(Nat.is_eq(i, k), g, _) : Maybe<&2, Nat>}

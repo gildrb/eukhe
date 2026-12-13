@@ -750,7 +750,7 @@ def nm_jw_put(ws: List<&2, List<&2, Nat>>, +c: Nat, +x: List<&2, Nat>, -r: List<
 def nm_jw_at(b: Bool, +c: Nat, +r: List<&2, Nat>, +x: List<&2, Nat>, hb: {Nat.is_eq(c, 32n) == b : Bool}, ih: {Cmd.join.go(Cmd.words(r), Nil{}) == 32n <> r : List<&2, Nat>}) -> {Cmd.join.go(Cmd.words.at(b, c, Cmd.words(r)), x) == List.append(&2, Nat, x, 32n <> c <> r) : List<&2, Nat>}:
   match b:
     case True{}:
-      %Equal.sym(Nat, c, 32n, LLogicNat.cb_nat_eq(c, 32n, hb)) : {Cmd.join.go(Nil{} <> Cmd.words(r), x) == List.append(&2, Nat, x, 32n <> _ <> r) : List<&2, Nat>}
+      %Equal.sym(Nat, c, 32n, LLogicNat.eq_of_is_eq(c, 32n, hb)) : {Cmd.join.go(Nil{} <> Cmd.words(r), x) == List.append(&2, Nat, x, 32n <> _ <> r) : List<&2, Nat>}
       %Equal.sym(List<&2, Nat>, Cmd.join.go(Cmd.words(r), Nil{}), 32n <> r, ih) : {List.append(&2, Nat, x, 32n <> _) == List.append(&2, Nat, x, 32n <> 32n <> r) : List<&2, Nat>}
       {==}
     case False{}:
@@ -771,7 +771,7 @@ def nm_join_tail(s: List<&2, Nat>, +x: List<&2, Nat>, gap: {CommandNamed.cmd_cut
     case Nil{}:
       Equal.sym(List<&2, Nat>, List.append(&2, Nat, x, Nil{}), x, LA.cb_app_nil(Nat, x))
     case Con{+c, +r}:
-      %Equal.sym(Nat, c, 32n, LLogicNat.cb_nat_eq(c, 32n, gap)) : {Cmd.join.go(Cmd.words(r), x) == List.append(&2, Nat, x, _ <> r) : List<&2, Nat>}
+      %Equal.sym(Nat, c, 32n, LLogicNat.eq_of_is_eq(c, 32n, gap)) : {Cmd.join.go(Cmd.words(r), x) == List.append(&2, Nat, x, _ <> r) : List<&2, Nat>}
       nm_jw(r, x)
 
 # what the walk after a miss finishes as: the entry's flag decides

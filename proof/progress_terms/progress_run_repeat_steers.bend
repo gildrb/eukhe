@@ -14,5 +14,5 @@ import ./base.bend as LPT
 def ProgressTerms.progress_run_repeat_steers(s, hist, seg, segs, within):
   %Equal.sym(Bool, Pr.grew(hist, seg), False{}, LPT.pgt.no_growth(hist, seg, within)) : {Pr.run(segs, 1n+s, List.append(&2, Nat, hist, seg), Pr.check(1n+s, s, _)) == Pr.run(segs, 1n+s, List.append(&2, Nat, hist, seg), Pr.Steer{1n+s}) : Pr.Run}
   %Equal.sym(Bool, Nat.is_le(Nat.add(1n+s, 1n+s), 1n+s), False{}, LA.pp.twice_not_le(s)) : {Pr.run(segs, 1n+s, List.append(&2, Nat, hist, seg), Pr.strike.put(_, Nat.is_eq(1n+s, 1n+s), 1n+s)) == Pr.run(segs, 1n+s, List.append(&2, Nat, hist, seg), Pr.Steer{1n+s}) : Pr.Run}
-  %Equal.sym(Bool, Nat.is_eq(1n+s, 1n+s), True{}, LNat.child.pc.eq_refl(1n+s)) : {Pr.run(segs, 1n+s, List.append(&2, Nat, hist, seg), Pr.strike.put(False{}, _, 1n+s)) == Pr.run(segs, 1n+s, List.append(&2, Nat, hist, seg), Pr.Steer{1n+s}) : Pr.Run}
+  %Equal.sym(Bool, Nat.is_eq(1n+s, 1n+s), True{}, LNat.eq_refl(1n+s)) : {Pr.run(segs, 1n+s, List.append(&2, Nat, hist, seg), Pr.strike.put(False{}, _, 1n+s)) == Pr.run(segs, 1n+s, List.append(&2, Nat, hist, seg), Pr.Steer{1n+s}) : Pr.Run}
   {==}

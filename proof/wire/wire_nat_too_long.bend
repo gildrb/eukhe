@@ -51,7 +51,7 @@ def wn_f2h(b: Bool, +u: List<&2, Nat>, +e2: Nat, +d: Nat, +x: String,
       +l14 = wn_le_last(List.length(&2, Nat, e2 <> u), 13n, eb, hyp)
       +r = LWire.wn_f1(u, e2, SCon{Wr.dchar(d), x}, 0n, ct,
         Equal.trans(Nat, Nat.add(List.length(&2, Nat, e2 <> u), 0n), List.length(&2, Nat, e2 <> u), 14n,
-          LNat.wn_add_zero_r(List.length(&2, Nat, e2 <> u)), l14))
+          LNat.add_zero(List.length(&2, Nat, e2 <> u)), l14))
       %Equal.sym(Wr.Dec<Nat>, LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit(e2 <> u, SCon{Wr.dchar(d), x}))), LLogicWire.wo_go(0n, LLogicWire.wo_peek(SCon{Wr.dchar(d), x}), e2 <> u), r) : {_ == Wr.Bad{} : Wr.Dec<Nat>}
       %Equal.sym(Wr.Tok, Wr.tok(Wr.dchar(d)), Wr.Dig{d}, LWire.wn_tok_dig(d, hd)) : {LLogicWire.wo_end((_, x), e2 <> u) == Wr.Bad{} : Wr.Dec<Nat>}
       {==}

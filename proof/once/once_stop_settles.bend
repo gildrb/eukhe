@@ -22,13 +22,13 @@ def ok.all(w: S.World, look: Bool, p: O.Policy) -> {Bool.or(Once.wd_live(w), Boo
             case True{}:
               {==}
             case False{}:
-              N.cb_nat_refl(n)
+              N.eq_refl(n)
         case O.Pending{}:
           match live:
             case True{}:
               {==}
             case False{}:
-              N.cb_nat_refl(n)
+              N.eq_refl(n)
         case O.Running{again}:
           match live:
             case True{}:
@@ -38,33 +38,33 @@ def ok.all(w: S.World, look: Bool, p: O.Policy) -> {Bool.or(Once.wd_live(w), Boo
                 case 0n:
                   match look:
                     case True{}:
-                      N.cb_nat_refl(n)
+                      N.eq_refl(n)
                     case False{}:
-                      N.cb_nat_refl(n)
+                      N.eq_refl(n)
                 case 1n+j:
                   match look:
                     case True{}:
-                      N.cb_nat_refl(n)
+                      N.eq_refl(n)
                     case False{}:
-                      N.cb_nat_refl(n)
+                      N.eq_refl(n)
         case O.Ran{}:
           match live:
             case True{}:
               {==}
             case False{}:
-              N.cb_nat_refl(n)
+              N.eq_refl(n)
         case O.Unsure{}:
           match live:
             case True{}:
               {==}
             case False{}:
-              N.cb_nat_refl(n)
+              N.eq_refl(n)
         case O.Void{}:
           match live:
             case True{}:
               {==}
             case False{}:
-              N.cb_nat_refl(n)
+              N.eq_refl(n)
 
 def Once.once_stop_settles(p, es, look):
   ok.all(Once.wd_run(es, S.w0(), p), look, p)

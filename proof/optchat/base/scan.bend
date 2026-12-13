@@ -33,7 +33,7 @@ def pc.add_zero(n: Nat) -> {n == Nat.add(n, 0n) : Nat}:
 def pc.le_add_r(a: Nat, c: Nat) -> {Nat.is_le(a, Nat.add(a, c)) == True{} : Bool}:
   match a:
     case 0n:
-      LNat.compactor.pc.le_zero(c)
+      LNat.zero_le(c)
     case 1n+p:
       pc.le_add_r(p, c)
 
@@ -71,7 +71,7 @@ def pc.count_pos(n: ONode.Node) -> {OBits.Nat.is_pos(ONode.Node.count(n)) == Tru
 def pc.le_add_both(+a: Nat, +b: Nat, +c: Nat, +d: Nat, ab: {Nat.is_le(a, b) == True{} : Bool}, cd: {Nat.is_le(c, d) == True{} : Bool}) -> {Nat.is_le(Nat.add(a, c), Nat.add(b, d)) == True{} : Bool}:
   match a b:
     case 0n q:
-      LNat.compactor.pc.le_trans(c, d, Nat.add(q, d), cd, LNat.compactor.pc.le_add(q, d))
+      LNat.le_trans(c, d, Nat.add(q, d), cd, LNat.le_add_left(q, d))
     case 1n+p 0n:
       LLogicLogic.absurd({Nat.is_le(Nat.add(1n+p, c), d) == True{} : Bool}, ab)
     case 1n+p 1n+q:
@@ -80,7 +80,7 @@ def pc.le_add_both(+a: Nat, +b: Nat, +c: Nat, +d: Nat, ab: {Nat.is_le(a, b) == T
 def pc.bit_le(x: Bool, y: Bool, imp: {x == True{} : Bool} -> {y == True{} : Bool}) -> {Nat.is_le(OBits.bit(x, 0n), OBits.bit(y, 0n)) == True{} : Bool}:
   match x y:
     case False{} z:
-      LNat.compactor.pc.le_zero(OBits.bit(z, 0n))
+      LNat.zero_le(OBits.bit(z, 0n))
     case True{} True{}:
       {==}
     case True{} False{}:
@@ -153,20 +153,20 @@ def pc.ahead_mono(bs: List<&2, ONode.Node>, +s: Nat, +s2: Nat, +le: {Nat.is_le(s
       {==}
     case +b <> +rest:
       +sb = ONode.Node.start(b)
-      pc.le_add_both(OBits.bit(Nat.is_le(s2, sb), 0n), OBits.bit(Nat.is_le(s, sb), 0n), pc.ahead(s2, rest), pc.ahead(s, rest), pc.bit_le(Nat.is_le(s2, sb), Nat.is_le(s, sb), z => LNat.compactor.pc.le_trans(s, s2, sb, le, z)), pc.ahead_mono(rest, s, s2, le))
+      pc.le_add_both(OBits.bit(Nat.is_le(s2, sb), 0n), OBits.bit(Nat.is_le(s, sb), 0n), pc.ahead(s2, rest), pc.ahead(s, rest), pc.bit_le(Nat.is_le(s2, sb), Nat.is_le(s, sb), z => LNat.le_trans(s, s2, sb, le, z)), pc.ahead_mono(rest, s, s2, le))
 
 def pc.drop_step(x: Bool, -y: Bool, +s: Nat, +s2: Nat, +sb: Nat, +a1: Nat, +a2: Nat, lt: {Nat.is_lt(s, s2) == True{} : Bool}, has: {Bool.or(x, y) == True{} : Bool}, at: {x == True{} : Bool} -> {s == sb : Nat}, mono: {Nat.is_le(a2, a1) == True{} : Bool}, ih: {y == True{} : Bool} -> {Nat.is_le(1n+a2, a1) == True{} : Bool}) -> {Nat.is_le(1n+Nat.add(OBits.bit(Nat.is_le(s2, sb), 0n), a2), Nat.add(OBits.bit(Nat.is_le(s, sb), 0n), a1)) == True{} : Bool}:
   match x:
     case True{}:
       %at({==}) : {Nat.is_le(1n+Nat.add(OBits.bit(Nat.is_le(s2, _), 0n), a2), Nat.add(OBits.bit(Nat.is_le(s, _), 0n), a1)) == True{} : Bool}
-      %Equal.sym(Bool, Nat.is_le(s2, s), False{}, LNat.pc.lt_not_le(s, s2, lt)) : {Nat.is_le(1n+Nat.add(OBits.bit(_, 0n), a2), Nat.add(OBits.bit(Nat.is_le(s, s), 0n), a1)) == True{} : Bool}
-      %Equal.sym(Bool, Nat.is_le(s, s), True{}, LNat.compactor.pc.le_refl(s)) : {Nat.is_le(1n+Nat.add(OBits.bit(False{}, 0n), a2), Nat.add(OBits.bit(_, 0n), a1)) == True{} : Bool}
+      %Equal.sym(Bool, Nat.is_le(s2, s), False{}, LNat.lt_not_le(s, s2, lt)) : {Nat.is_le(1n+Nat.add(OBits.bit(_, 0n), a2), Nat.add(OBits.bit(Nat.is_le(s, s), 0n), a1)) == True{} : Bool}
+      %Equal.sym(Bool, Nat.is_le(s, s), True{}, LNat.le_refl(s)) : {Nat.is_le(1n+Nat.add(OBits.bit(False{}, 0n), a2), Nat.add(OBits.bit(_, 0n), a1)) == True{} : Bool}
       mono
     case False{}:
       +x2 = OBits.bit(Nat.is_le(s2, sb), 0n)
       +x1 = OBits.bit(Nat.is_le(s, sb), 0n)
       %Equal.sym(Nat, 1n+Nat.add(x2, a2), Nat.add(x2, 1n+a2), LA.cover.add_succ(x2, a2)) : {Nat.is_le(_, Nat.add(x1, a1)) == True{} : Bool}
-      pc.le_add_both(x2, x1, 1n+a2, a1, pc.bit_le(Nat.is_le(s2, sb), Nat.is_le(s, sb), z => LNat.compactor.pc.le_trans(s, s2, sb, LNat.pc.lt_to_le(s, s2, lt), z)), ih(has))
+      pc.le_add_both(x2, x1, 1n+a2, a1, pc.bit_le(Nat.is_le(s2, sb), Nat.is_le(s, sb), z => LNat.le_trans(s, s2, sb, LNat.pc.lt_to_le(s, s2, lt), z)), ih(has))
 
 # a busy call at s drops out of the calls ahead once the scan is past s
 def pc.ahead_drop(bs: List<&2, ONode.Node>, +h: ONode.Node, +s: Nat, +s2: Nat, +lt: {Nat.is_lt(s, s2) == True{} : Bool}, +st: {ONode.Node.start(h) == s : Nat}, has: {ONode.Nodes.has(bs, h) == True{} : Bool}) -> {Nat.is_le(1n+pc.ahead(s2, bs), pc.ahead(s, bs)) == True{} : Bool}:
@@ -178,12 +178,12 @@ def pc.ahead_drop(bs: List<&2, ONode.Node>, +h: ONode.Node, +s: Nat, +s2: Nat, +
 
 def pc.under_built(+a1: Nat, +a2: Nat, +unb: Nat, +jobs: Nat, under: {Nat.is_lt(Nat.add(a1, unb), jobs) == True{} : Bool}, mono: {Nat.is_le(a2, a1) == True{} : Bool}) -> {Nat.is_lt(Nat.add(a2, Nat.add(unb, 0n)), jobs) == True{} : Bool}:
   %pc.add_zero(unb) : {Nat.is_lt(Nat.add(a2, _), jobs) == True{} : Bool}
-  LNat.pc.le_lt_trans(Nat.add(a2, unb), Nat.add(a1, unb), jobs, pc.le_add_both(a2, a1, unb, unb, mono, LNat.compactor.pc.le_refl(unb)), under)
+  LNat.pc.le_lt_trans(Nat.add(a2, unb), Nat.add(a1, unb), jobs, pc.le_add_both(a2, a1, unb, unb, mono, LNat.le_refl(unb)), under)
 
 def pc.under_busy(+a1: Nat, +a2: Nat, +unb: Nat, +jobs: Nat, under: {Nat.is_lt(Nat.add(a1, unb), jobs) == True{} : Bool}, drop: {Nat.is_le(1n+a2, a1) == True{} : Bool}) -> {Nat.is_lt(Nat.add(a2, Nat.add(unb, 1n)), jobs) == True{} : Bool}:
   %LA.cover.add_one(unb) : {Nat.is_lt(Nat.add(a2, _), jobs) == True{} : Bool}
   %LA.cover.add_succ(a2, unb) : {Nat.is_lt(_, jobs) == True{} : Bool}
-  LNat.pc.le_lt_trans(1n+Nat.add(a2, unb), Nat.add(a1, unb), jobs, pc.le_add_both(1n+a2, a1, unb, unb, drop, LNat.compactor.pc.le_refl(unb)), under)
+  LNat.pc.le_lt_trans(1n+Nat.add(a2, unb), Nat.add(a1, unb), jobs, pc.le_add_both(1n+a2, a1, unb, unb, drop, LNat.le_refl(unb)), under)
 
 # one line of the scan: a built line passes, a free one starts, a busy
 # one passes and its call drops out of the calls ahead
@@ -209,7 +209,7 @@ def pc.scan(v: List<&2, ONode.Node>, +room: Nat, +info: OInfo.Info, +busy: List<
       +s2 = Nat.add(s, ONode.Node.count(h))
       +a1 = pc.ahead(s, busy)
       +a2 = pc.ahead(s2, busy)
-      pc.scan_step(Nat.is_ge(unb, jobs), OInfo.Info.built(info, h), Bool.not(ONode.Nodes.has(busy, h)), info, h, rest, busy, jobs, unb, r, a1, a2, pc.lt_not_ge(unb, jobs, LNat.pc.le_lt_trans(unb, Nat.add(a1, unb), jobs, LNat.compactor.pc.le_add(a1, unb), under)), idle, under, pc.ahead_mono(busy, s, s2, pc.le_add_r(s, ONode.Node.count(h))), nf => pc.ahead_drop(busy, h, s, s2, pc.lt_add_pos(s, ONode.Node.count(h), pc.count_pos(h)), st, pc.not_false(ONode.Nodes.has(busy, h), nf)), i => u => pc.scan(rest, 1n+r, info, busy, jobs, Nat.add(unb, OBits.bit(Bool.not(OInfo.Info.built(info, h)), 0n)), s2, e, tl, i, {==}, u))
+      pc.scan_step(Nat.is_ge(unb, jobs), OInfo.Info.built(info, h), Bool.not(ONode.Nodes.has(busy, h)), info, h, rest, busy, jobs, unb, r, a1, a2, pc.lt_not_ge(unb, jobs, LNat.pc.le_lt_trans(unb, Nat.add(a1, unb), jobs, LNat.le_add_left(a1, unb), under)), idle, under, pc.ahead_mono(busy, s, s2, pc.le_add_r(s, ONode.Node.count(h))), nf => pc.ahead_drop(busy, h, s, s2, pc.lt_add_pos(s, ONode.Node.count(h), pc.count_pos(h)), st, pc.not_false(ONode.Nodes.has(busy, h), nf)), i => u => pc.scan(rest, 1n+r, info, busy, jobs, Nat.add(unb, OBits.bit(Bool.not(OInfo.Info.built(info, h)), 0n)), s2, e, tl, i, {==}, u))
 
 def pc.under0(+jobs: Nat, +busy: List<&2, ONode.Node>, room: {Nat.is_lt(List.length(&2, ONode.Node, busy), jobs) == True{} : Bool}) -> {Nat.is_lt(Nat.add(pc.ahead(0n, busy), 0n), jobs) == True{} : Bool}:
   %pc.add_zero(pc.ahead(0n, busy)) : {Nat.is_lt(_, jobs) == True{} : Bool}

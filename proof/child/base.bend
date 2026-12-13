@@ -49,7 +49,7 @@ def pc.le_of_eq(+a: Nat, +b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {Nat
 def pc.le_pred(+a: Nat, +b: Nat, e: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a b:
     case 0n b:
-      LNat.child.pc.le_zero(b)
+      LNat.zero_le(b)
     case 1n+p 0n:
       LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
     case 1n+p 1n+q:
@@ -157,7 +157,7 @@ def pc.old_none(rest: List<&2, Ch.Sub>, +m: Nat, +n: Nat, +o: {pc.Old(rest, m) =
     case s <> +r:
       match s:
         case Ch.Sub{+j, +f}:
-          pc.old_none.at(Nat.is_eq(j, n), j, n, f, r, {==}, LNat.child.pc.le_trans(1n+j, m, n, pc.old_lt(f, j, m, r, o), le), pc.old_none(r, j, n, pc.old_tail(f, j, m, r, o), pc.le_pred(j, n, LNat.child.pc.le_trans(1n+j, m, n, pc.old_lt(f, j, m, r, o), le))))
+          pc.old_none.at(Nat.is_eq(j, n), j, n, f, r, {==}, LNat.le_trans(1n+j, m, n, pc.old_lt(f, j, m, r, o), le), pc.old_none(r, j, n, pc.old_tail(f, j, m, r, o), pc.le_pred(j, n, LNat.le_trans(1n+j, m, n, pc.old_lt(f, j, m, r, o), le))))
 
 # no submission in an old list is placed or live
 def pc.old_placed(rest: List<&2, Ch.Sub>, +m: Nat, o: {pc.Old(rest, m) == True{} : Bool}) -> {0n == Ch.placed(rest) : Nat}:
@@ -272,7 +272,7 @@ def pc.Kph_watched(x: Ch.Next) -> {pc.Kph(Ch.watched(x), Nil{}) == True{} : Bool
 def pc.K_new0(open: Bool, +kr: Ch.Report, +n: Nat, kph: {Nat.is_eq(n, 1n) == True{} : Bool}) -> {pc.K(Ch.owe.new(open, kr, n, Nil{})) == True{} : Bool}:
   match open:
     case True{}:
-      pc.and_in(pc.Kowe.at(Nat.is_eq(n, n), n, n, Ch.Queued{}), True{}, pc.kat(Nat.is_eq(n, n), n, n, Ch.Queued{}, LNat.child.pc.eq_refl(n)), {==})
+      pc.and_in(pc.Kowe.at(Nat.is_eq(n, n), n, n, Ch.Queued{}), True{}, pc.kat(Nat.is_eq(n, n), n, n, Ch.Queued{}, LNat.eq_refl(n)), {==})
     case False{}:
       pc.and_in(Nat.is_eq(n, 1n), True{}, kph, {==})
 
@@ -280,7 +280,7 @@ def pc.K_new0(open: Bool, +kr: Ch.Report, +n: Nat, kph: {Nat.is_eq(n, 1n) == Tru
 def pc.K_new(open: Bool, +kr: Ch.Report, +n: Nat, +m: Nat, +f: Ch.Fate, +rest: List<&2, Ch.Sub>, +kph: {Bool.and(Nat.is_eq(1n+m, n), pc.isW(f)) == True{} : Bool}, kph0: {pc.Kowe.at(Nat.is_eq(m, n), n, m, f) == True{} : Bool}, kin: {pc.Old(rest, m) == True{} : Bool}) -> {pc.K(Ch.owe.new(open, kr, n, Ch.Sub{m, f} <> rest)) == True{} : Bool}:
   match open:
     case True{}:
-      pc.and_in(pc.Kowe.at(Nat.is_eq(n, n), n, n, Ch.Queued{}), pc.Old(Ch.Sub{m, f} <> rest, n), pc.kat(Nat.is_eq(n, n), n, n, Ch.Queued{}, LNat.child.pc.eq_refl(n)), pc.and_in(pc.isW(f), Bool.and(Nat.is_le(1n+m, n), pc.Old(rest, m)), pc.and_r(Nat.is_eq(1n+m, n), pc.isW(f), kph), pc.and_in(Nat.is_le(1n+m, n), pc.Old(rest, m), pc.le_of_eq(1n+m, n, pc.and_l(Nat.is_eq(1n+m, n), pc.isW(f), kph)), kin)))
+      pc.and_in(pc.Kowe.at(Nat.is_eq(n, n), n, n, Ch.Queued{}), pc.Old(Ch.Sub{m, f} <> rest, n), pc.kat(Nat.is_eq(n, n), n, n, Ch.Queued{}, LNat.eq_refl(n)), pc.and_in(pc.isW(f), Bool.and(Nat.is_le(1n+m, n), pc.Old(rest, m)), pc.and_r(Nat.is_eq(1n+m, n), pc.isW(f), kph), pc.and_in(Nat.is_le(1n+m, n), pc.Old(rest, m), pc.le_of_eq(1n+m, n, pc.and_l(Nat.is_eq(1n+m, n), pc.isW(f), kph)), kin)))
     case False{}:
       pc.and_in(pc.Kowe.at(Nat.is_eq(m, n), n, m, f), pc.Old(rest, m), kph0, kin)
 
@@ -370,12 +370,12 @@ def pc.K_read.at(same: Bool, +n: Nat, +m: Nat, +f: Ch.Fate, +rest: List<&2, Ch.S
     case True{}:
       pc.and_in(pc.Kowe.at(Nat.is_eq(m, n), n, m, Ch.Fate.read(f)), pc.Old(rest, m), pc.kat(Nat.is_eq(m, n), n, m, Ch.Fate.read(f), eb), kin)
     case False{}:
-      pc.and_in(pc.Kowe.at(Nat.is_eq(n, n), n, n, Ch.Read{}), pc.Old(Ch.Sub{m, f} <> rest, n), pc.kat(Nat.is_eq(n, n), n, n, Ch.Read{}, LNat.child.pc.eq_refl(n)), pc.and_in(pc.isW(f), Bool.and(Nat.is_le(1n+m, n), pc.Old(rest, m)), pc.and_r(Nat.is_eq(1n+m, n), pc.isW(f), kph), pc.and_in(Nat.is_le(1n+m, n), pc.Old(rest, m), pc.le_of_eq(1n+m, n, pc.and_l(Nat.is_eq(1n+m, n), pc.isW(f), kph)), kin)))
+      pc.and_in(pc.Kowe.at(Nat.is_eq(n, n), n, n, Ch.Read{}), pc.Old(Ch.Sub{m, f} <> rest, n), pc.kat(Nat.is_eq(n, n), n, n, Ch.Read{}, LNat.eq_refl(n)), pc.and_in(pc.isW(f), Bool.and(Nat.is_le(1n+m, n), pc.Old(rest, m)), pc.and_r(Nat.is_eq(1n+m, n), pc.isW(f), kph), pc.and_in(Nat.is_le(1n+m, n), pc.Old(rest, m), pc.le_of_eq(1n+m, n, pc.and_l(Nat.is_eq(1n+m, n), pc.isW(f), kph)), kin)))
 
 def pc.K_read.sub(inbox: List<&2, Ch.Sub>, +n: Nat, kph: {pc.Kowe(inbox, n) == True{} : Bool}, kin: {pc.Kin(inbox) == True{} : Bool}) -> {Bool.and(pc.Kowe(Ch.read.sub(inbox, n), n), pc.Kin(Ch.read.sub(inbox, n))) == True{} : Bool}:
   match inbox:
     case Nil{}:
-      pc.and_in(pc.Kowe.at(Nat.is_eq(n, n), n, n, Ch.Read{}), True{}, pc.kat(Nat.is_eq(n, n), n, n, Ch.Read{}, LNat.child.pc.eq_refl(n)), {==})
+      pc.and_in(pc.Kowe.at(Nat.is_eq(n, n), n, n, Ch.Read{}), True{}, pc.kat(Nat.is_eq(n, n), n, n, Ch.Read{}, LNat.eq_refl(n)), {==})
     case s <> rest:
       match s:
         case Ch.Sub{+m, f}:

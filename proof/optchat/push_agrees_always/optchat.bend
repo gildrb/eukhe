@@ -76,9 +76,9 @@ def pa.val_add(xs: List<&2, Bool>, ys: List<&2, Bool>, +c: Bool) -> {OBits.Bits.
     case +x <> +xt Nil{}:
       match c:
         case False{}:
-          Equal.sym(Nat, Nat.add(OBits.Bits.val(x <> xt), 0n), OBits.Bits.val(x <> xt), LNat.pa.add_zero(OBits.Bits.val(x <> xt)))
+          Equal.sym(Nat, Nat.add(OBits.Bits.val(x <> xt), 0n), OBits.Bits.val(x <> xt), LNat.add_zero(OBits.Bits.val(x <> xt)))
         case True{}:
-          Equal.trans(Nat, OBits.Bits.val(OBits.Bits.inc(x <> xt)), 1n+OBits.Bits.val(x <> xt), 1n+Nat.add(OBits.Bits.val(x <> xt), 0n), pa.val_inc(x <> xt), LLogicNat.pa.succ(OBits.Bits.val(x <> xt), Nat.add(OBits.Bits.val(x <> xt), 0n), Equal.sym(Nat, Nat.add(OBits.Bits.val(x <> xt), 0n), OBits.Bits.val(x <> xt), LNat.pa.add_zero(OBits.Bits.val(x <> xt)))))
+          Equal.trans(Nat, OBits.Bits.val(OBits.Bits.inc(x <> xt)), 1n+OBits.Bits.val(x <> xt), 1n+Nat.add(OBits.Bits.val(x <> xt), 0n), pa.val_inc(x <> xt), LLogicNat.pa.succ(OBits.Bits.val(x <> xt), Nat.add(OBits.Bits.val(x <> xt), 0n), Equal.sym(Nat, Nat.add(OBits.Bits.val(x <> xt), 0n), OBits.Bits.val(x <> xt), LNat.add_zero(OBits.Bits.val(x <> xt)))))
     case +x <> +xt +y <> +yt:
       pa.val_add.cons(x, y, c, OBits.Bits.val(xt), OBits.Bits.val(yt), OBits.Bits.val(OBits.Bits.add.go(xt, yt, Bool.or(Bool.and(x, y), Bool.and(c, Bool.or(x, y))))), pa.val_add(xt, yt, Bool.or(Bool.and(x, y), Bool.and(c, Bool.or(x, y)))))
 

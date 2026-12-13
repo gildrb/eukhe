@@ -20,7 +20,7 @@ def pu.shipped_wide(s: TBundled.Shipped) -> {Nat.is_le(TC.ladder.max(), TC.span(
 def tui_effort_shipped_distinct(+s: TBundled.Shipped, +n: Nat, +fits: {Nat.is_le(n, TC.ladder.max()) == True{} : Bool}) -> {TC.distinct(TC.ramp(TC.shipped.lo(s), TC.shipped.hi(s), n)) == True{} : Bool}:
   +lo = TC.shipped.lo(s)
   +hi = TC.shipped.hi(s)
-  LA.tui_effort_ramp_distinct(lo, hi, n, LNat.pu.le_trans(n, TC.ladder.max(), TC.span(lo, hi), fits, pu.shipped_wide(s)))
+  LA.tui_effort_ramp_distinct(lo, hi, n, LNat.le_trans(n, TC.ladder.max(), TC.span(lo, hi), fits, pu.shipped_wide(s)))
 
 def TuiColor.tui_effort_shipped_distinct(s, n, fits):
   tui_effort_shipped_distinct(s, n, fits)

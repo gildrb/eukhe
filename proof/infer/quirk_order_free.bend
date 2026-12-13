@@ -52,7 +52,7 @@ def pq.pair_swap(+a: If.Rule, +b: If.Rule, +q: If.Query, +d: Nat, c1: Bool, +e1:
       +VB = If.Rule.val(b)
       +er = LA.pq.tri(RA, RB, e1, e2)
       +ev = LA.pq.same_val(q, a, b, d, nc, ha, hb, er)
-      +ek = LLogicNat.pq.eq_true(RA, RB, er)
+      +ek = LLogicNat.eq_of_is_eq(RA, RB, er)
       %ek : {Some{If.Best{_, VB}} == Some{If.Best{RA, VA}} : Maybe<&2, If.Best>}
       %ev : {Some{If.Best{RA, _}} == Some{If.Best{RA, VA}} : Maybe<&2, If.Best>}
       {==}

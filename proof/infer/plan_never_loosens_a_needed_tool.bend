@@ -16,7 +16,7 @@ def w2.of_none(m: Maybe<&2, Nat>, +L: List<&2, If.ToolPrio>, +ls: List<&2, Nat>,
 
 # is_eq(a, i) true, a not needed, i needed: impossible
 def w2.eq_ne(+a: Nat, +i: Nat, h: {Nat.is_eq(a, i) == True{} : Bool}, +need: List<&2, Nat>, en: {If.elem(need, a) == False{} : Bool}, n: {If.elem(need, i) == True{} : Bool}) -> Empty:
-  +na = LA.w2.elem_at(need, a, i, LLogicNat.pq.eq_true(a, i, h), n)
+  +na = LA.w2.elem_at(need, a, i, LLogicNat.eq_of_is_eq(a, i, h), n)
   LLogicLogic.absurd_true(Empty, Equal.trans(Bool, True{}, If.elem(need, a), False{}, Equal.sym(Bool, If.elem(need, a), True{}, na), en))
 
 def w2.or_f(a: Bool, -b: Bool, ea: {a == False{} : Bool}, eb: {b == False{} : Bool}) -> {Bool.or(a, b) == False{} : Bool}:

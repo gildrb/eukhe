@@ -10,7 +10,7 @@ import ../base/nat.bend as LNat
 def ps.le_mono_r(a: Nat, h: Nat, +b: Nat, ah: {Nat.is_le(a, h) == True{} : Bool}) -> {Nat.is_le(Nat.add(a, b), Nat.add(h, b)) == True{} : Bool}:
   match a h:
     case 0n _:
-      LNat.supervisor.ps.le_add_l(h, b)
+      LNat.le_add_left(h, b)
     case 1n+p 0n:
       LLogicLogic.absurd({Nat.is_le(Nat.add(1n+p, b), Nat.add(0n, b)) == True{} : Bool}, ah)
     case 1n+p 1n+q:
@@ -19,7 +19,7 @@ def ps.le_mono_r(a: Nat, h: Nat, +b: Nat, ah: {Nat.is_le(a, h) == True{} : Bool}
 def ps.lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a b:
     case 0n _:
-      LNat.ps.le_zero(b)
+      LNat.zero_le(b)
     case 1n+p 0n:
       LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
@@ -66,7 +66,7 @@ def ps.since_lt(c: Nat, +h: Nat, +r: Nat, +pos: {Nat.is_lt(0n, h) == True{} : Bo
 def ps.revive_after_refresh(+h: Nat, +pos: {Nat.is_lt(0n, h) == True{} : Bool}, +b: Nat, +c: Nat, +d: Nat, soon: {Nat.is_le(d, b) == True{} : Bool}) -> {Rv.fresh(Nat.add(h, b), Rv.age(h, c, d)) == True{} : Bool}:
   +a = Rv.since(c, h, 0n)
   +al = ps.lt_le(a, h, ps.since_lt(c, h, 0n, pos, pos))
-  LNat.supervisor.ps.le_trans(Nat.add(a, d), Nat.add(a, b), Nat.add(h, b), LNat.ps.le_mono(a, d, b, soon), ps.le_mono_r(a, h, b, al))
+  LNat.le_trans(Nat.add(a, d), Nat.add(a, b), Nat.add(h, b), LNat.ps.le_mono(a, d, b, soon), ps.le_mono_r(a, h, b, al))
 
 def Revive.revive_after_refresh(h, LNat.pos, b, c, d, soon):
   ps.revive_after_refresh(h, LNat.pos, b, c, d, soon)

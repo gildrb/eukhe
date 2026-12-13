@@ -14,7 +14,7 @@ def ps.digs_refl(+ds: List<&2, Sv.Dig>) -> {True{} == Sv.Num.digs_eq(ds, ds) : B
     case Nil{}:
       {==}
     case d <> r:
-      %LNat.semver.ps.eq_refl(Sv.Dig.val(d)) : {True{} == Bool.and(_, Sv.Num.digs_eq(r, r)) : Bool}
+      %LNat.eq_refl_rev(Sv.Dig.val(d)) : {True{} == Bool.and(_, Sv.Num.digs_eq(r, r)) : Bool}
       ps.digs_refl(r)
 
 # The rank's field reader against semver.bend's Num.read
@@ -142,7 +142,7 @@ def rk.ofv_val(d: Sv.Dig) -> {LLogicSemver.rk.ofv(Sv.Dig.val(d)) == d : Sv.Dig}:
       {==}
 
 def rk.dig_sound(+a: Sv.Dig, +b: Sv.Dig, h: {Sv.Dig.eq(a, b) == True{} : Bool}) -> {a == b : Sv.Dig}:
-  Equal.trans(Sv.Dig, a, LLogicSemver.rk.ofv(Sv.Dig.val(a)), b, Equal.sym(Sv.Dig, LLogicSemver.rk.ofv(Sv.Dig.val(a)), a, rk.ofv_val(a)), Equal.trans(Sv.Dig, LLogicSemver.rk.ofv(Sv.Dig.val(a)), LLogicSemver.rk.ofv(Sv.Dig.val(b)), b, Equal.cong(Nat, Sv.Dig, LLogicSemver.rk.ofv, Sv.Dig.val(a), Sv.Dig.val(b), LLogicNat.semver.ps.eq_true(Sv.Dig.val(a), Sv.Dig.val(b), h)), rk.ofv_val(b)))
+  Equal.trans(Sv.Dig, a, LLogicSemver.rk.ofv(Sv.Dig.val(a)), b, Equal.sym(Sv.Dig, LLogicSemver.rk.ofv(Sv.Dig.val(a)), a, rk.ofv_val(a)), Equal.trans(Sv.Dig, LLogicSemver.rk.ofv(Sv.Dig.val(a)), LLogicSemver.rk.ofv(Sv.Dig.val(b)), b, Equal.cong(Nat, Sv.Dig, LLogicSemver.rk.ofv, Sv.Dig.val(a), Sv.Dig.val(b), LLogicNat.eq_of_is_eq(Sv.Dig.val(a), Sv.Dig.val(b), h)), rk.ofv_val(b)))
 
 def rk.digs_sound(xs: List<&2, Sv.Dig>, ys: List<&2, Sv.Dig>, +h: {Sv.Num.digs_eq(xs, ys) == True{} : Bool}) -> {xs == ys : List<&2, Sv.Dig>}:
   match xs ys:

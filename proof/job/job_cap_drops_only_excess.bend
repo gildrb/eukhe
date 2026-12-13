@@ -10,7 +10,7 @@ import ./base.bend as LA
 def pj.le_addl(n: Nat, +p: Nat, m: Nat, h: {Nat.is_le(Nat.add(n, p), m) == True{} : Bool}) -> {Nat.is_le(n, m) == True{} : Bool}:
   match n m:
     case 0n _:
-      LNat.pj.le0(m)
+      LNat.zero_le(m)
     case 1n+np 0n:
       LLogicLogic.absurd({Nat.is_le(1n+np, 0n) == True{} : Bool}, h)
     case 1n+np 1n+mp:

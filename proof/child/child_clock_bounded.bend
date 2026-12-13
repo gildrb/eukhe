@@ -16,11 +16,11 @@ def pc.spend_within(+cfg: Ch.Cfg, +r: Nat, +tok: Maybe<&2, Nat>, +n: Nat, er: {N
 def pc.busy_within(b: Bool, +cfg: Ch.Cfg, +w: Ch.W, +t: Maybe<&2, Nat>, +e: Nat, full: {Ch.within(cfg, Ch.Watch{w}) == True{} : Bool}) -> {Ch.within(cfg, Ch.busy(b, cfg, w, t, e)) == True{} : Bool}:
   match b:
     case True{}:
-      LA.pc.and_in(Nat.is_le(Ch.Cfg.stall(cfg), Ch.Cfg.stall(cfg)), Nat.is_le(Ch.Cfg.fails(cfg), Ch.Cfg.fails(cfg)), LNat.child.pc.le_refl(Ch.Cfg.stall(cfg)), LNat.child.pc.le_refl(Ch.Cfg.fails(cfg)))
+      LA.pc.and_in(Nat.is_le(Ch.Cfg.stall(cfg), Ch.Cfg.stall(cfg)), Nat.is_le(Ch.Cfg.fails(cfg), Ch.Cfg.fails(cfg)), LNat.le_refl(Ch.Cfg.stall(cfg)), LNat.le_refl(Ch.Cfg.fails(cfg)))
     case False{}:
       match w:
         case Ch.W{+tok, +l, +n}:
-          pc.spend_within(cfg, Nat.sub(l, e), tok, Ch.Cfg.fails(cfg), LNat.child.pc.le_trans(Nat.sub(l, e), l, Ch.Cfg.stall(cfg), LNat.pc.sub_le(l, e), LA.pc.and_l(Nat.is_le(l, Ch.Cfg.stall(cfg)), Nat.is_le(n, Ch.Cfg.fails(cfg)), full)), LNat.child.pc.le_refl(Ch.Cfg.fails(cfg)))
+          pc.spend_within(cfg, Nat.sub(l, e), tok, Ch.Cfg.fails(cfg), LNat.le_trans(Nat.sub(l, e), l, Ch.Cfg.stall(cfg), LNat.sub_le(l, e), LA.pc.and_l(Nat.is_le(l, Ch.Cfg.stall(cfg)), Nat.is_le(n, Ch.Cfg.fails(cfg)), full)), LNat.le_refl(Ch.Cfg.fails(cfg)))
 
 def pc.look_within(o: Ch.Obs, +cfg: Ch.Cfg, +w: Ch.W, +e: Nat, +full: {Ch.within(cfg, Ch.Watch{w}) == True{} : Bool}) -> {Ch.within(cfg, Ch.look(cfg, w, e, o)) == True{} : Bool}:
   match o:
@@ -37,7 +37,7 @@ def pc.look_within(o: Ch.Obs, +cfg: Ch.Cfg, +w: Ch.W, +e: Nat, +full: {Ch.within
                 case 0n:
                   {==}
                 case 1n+u:
-                  pc.spend_within(cfg, Nat.sub(l, e), tok, 1n+u, LNat.child.pc.le_trans(Nat.sub(l, e), l, Ch.Cfg.stall(cfg), LNat.pc.sub_le(l, e), LA.pc.and_l(Nat.is_le(l, Ch.Cfg.stall(cfg)), Nat.is_le(2n+u, Ch.Cfg.fails(cfg)), full)), LA.pc.le_pred(1n+u, Ch.Cfg.fails(cfg), LA.pc.and_r(Nat.is_le(l, Ch.Cfg.stall(cfg)), Nat.is_le(2n+u, Ch.Cfg.fails(cfg)), full)))
+                  pc.spend_within(cfg, Nat.sub(l, e), tok, 1n+u, LNat.le_trans(Nat.sub(l, e), l, Ch.Cfg.stall(cfg), LNat.sub_le(l, e), LA.pc.and_l(Nat.is_le(l, Ch.Cfg.stall(cfg)), Nat.is_le(2n+u, Ch.Cfg.fails(cfg)), full)), LA.pc.le_pred(1n+u, Ch.Cfg.fails(cfg), LA.pc.and_r(Nat.is_le(l, Ch.Cfg.stall(cfg)), Nat.is_le(2n+u, Ch.Cfg.fails(cfg)), full)))
     case Ch.Answered{r}:
       match r:
         case True{}:

@@ -17,5 +17,5 @@ def Progress.auto_entry_stall_steers(t, s, w, work, h, same, below):
   %Equal.sym(Bool, Nat.is_lt(w, work), False{}, same) : {FPr.put_run(Pr.check(1n+s, Nat.min(s, Nat.sub(t, 1n)), _), "") == Progress.gs_reply(2n, 1n+s) : String}
   %LNat.pj.min_of_le(s, Nat.sub(t, 1n), LA.pp.lt_pred(s, t, below)) : {FPr.put_run(Pr.check(1n+s, _, False{}), "") == Progress.gs_reply(2n, 1n+s) : String}
   %Equal.sym(Bool, Nat.is_le(Nat.add(1n+s, 1n+s), 1n+s), False{}, LA.pp.twice_not_le(s)) : {FPr.put_run(Pr.strike.put(_, Nat.is_eq(1n+s, 1n+s), 1n+s), "") == Progress.gs_reply(2n, 1n+s) : String}
-  %Equal.sym(Bool, Nat.is_eq(1n+s, 1n+s), True{}, LNat.child.pc.eq_refl(1n+s)) : {FPr.put_run(Pr.strike.put(False{}, _, 1n+s), "") == Progress.gs_reply(2n, 1n+s) : String}
+  %Equal.sym(Bool, Nat.is_eq(1n+s, 1n+s), True{}, LNat.eq_refl(1n+s)) : {FPr.put_run(Pr.strike.put(False{}, _, 1n+s), "") == Progress.gs_reply(2n, 1n+s) : String}
   {==}

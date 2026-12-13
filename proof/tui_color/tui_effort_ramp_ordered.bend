@@ -11,7 +11,7 @@ import ./base.bend as LA
 def pu.dv_le_add(+x: Nat, +d: Nat, +n: Nat, +en: {Nat.is_le(1n, n) == True{} : Bool}) -> {Nat.is_le(Nat.div(x, n), Nat.div(Nat.add(d, x), n)) == True{} : Bool}:
   +y = Nat.add(d, x)
   +q = Nat.div(x, n)
-  +low = LNat.pu.le_trans(Nat.mul(q, n), x, y, LA.pu.div_low(x, n, en), LA.pu.le_add(d, x))
+  +low = LNat.le_trans(Nat.mul(q, n), x, y, LA.pu.div_low(x, n, en), LA.pu.le_add(d, x))
   LA.pu.div_max(y, n, q, en, low)
 
 # The effort ramp
@@ -47,7 +47,7 @@ def tui_effort_ramp_ordered(+lo: TC.Px, +hi: TC.Px, +n: Nat) -> {TC.ordered(lo, 
     case TC.Px{lr, lg, lb} TC.Px{hr, hg, hb} 0n:
       {==}
     case TC.Px{lr, lg, lb} TC.Px{hr, hg, hb} 1n+m:
-      pu.ordered_go(m, 1n, lr, lg, lb, hr, hg, hb, 1n+m, LNat.pu.le_zero(m))
+      pu.ordered_go(m, 1n, lr, lg, lb, hr, hg, hb, 1n+m, LNat.zero_le(m))
 
 def TuiColor.tui_effort_ramp_ordered(lo, hi, n):
   tui_effort_ramp_ordered(lo, hi, n)

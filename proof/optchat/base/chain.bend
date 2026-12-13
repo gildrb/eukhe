@@ -83,8 +83,8 @@ def ch.imp_by(+a: Bool, -b: Bool, h: {b == True{} : Bool}) -> {OBits.Bool.implie
 def ch.same_refl(a: ONode.Node) -> {S.same(a, a) == True{} : Bool}:
   match a:
     case ONode.Node{+l, +i}:
-      %Equal.sym(Bool, Nat.is_eq(l, l), True{}, LNat.child.pc.eq_refl(l)) : {Bool.and(_, Nat.is_eq(OBits.Bits.val(i), OBits.Bits.val(i))) == True{} : Bool}
-      LNat.child.pc.eq_refl(OBits.Bits.val(i))
+      %Equal.sym(Bool, Nat.is_eq(l, l), True{}, LNat.eq_refl(l)) : {Bool.and(_, Nat.is_eq(OBits.Bits.val(i), OBits.Bits.val(i))) == True{} : Bool}
+      LNat.eq_refl(OBits.Bits.val(i))
 
 def ch.eq_refl(+a: ONode.Node) -> {ONode.Node.eq(a, a) == True{} : Bool}:
   %Equal.sym(Bool, ONode.Node.eq(a, a), S.same(a, a), LQ.oq.eq(a, a)) : {_ == True{} : Bool}
@@ -429,7 +429,7 @@ def ch.go(f: Nat, c: Maybe<&2, ONode.Node>, +m: OFit.Age, +t: List<&2, Bool>, +b
 
 # every fit is a chain of merges of the most due pair
 def ch.fit(+m: OFit.Age, +t: List<&2, Bool>, +budget: Nat, +ph: Nat, +info: OInfo.Info, +v: List<&2, ONode.Node>) -> S.Chain(m, t, info, budget, ph, v, Pair.fst(List<&2, ONode.Node>, List<&2, ONode.Node>, OFit.fit(m, t, budget, ph, info, v)), Pair.snd(List<&2, ONode.Node>, List<&2, ONode.Node>, OFit.fit(m, t, budget, ph, info, v))):
-  ch.go(List.length(&2, ONode.Node, v), OFit.choose(m, t, budget, ph, info, v), m, t, budget, ph, info, v, {==}, LNat.child.pc.le_refl(List.length(&2, ONode.Node, v)))
+  ch.go(List.length(&2, ONode.Node, v), OFit.choose(m, t, budget, ph, info, v), m, t, budget, ph, info, v, {==}, LNat.le_refl(List.length(&2, ONode.Node, v)))
 
 # so the fitted view is Fitted
 def ch.fitted(+m: OFit.Age, +t: List<&2, Bool>, +budget: Nat, +ph: Nat, +info: OInfo.Info, +v: List<&2, ONode.Node>) -> S.Fitted(m, t, info, budget, ph, v, OFit.fit.view(m, t, budget, ph, info, v)):

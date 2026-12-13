@@ -643,7 +643,7 @@ def oh.queues_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_queues(oh.s
       {==}
     case +h <> +t:
       %Equal.sym(Nat, Orphan.orphan_queues(oh.snoc(t, e)), Nat.add(Orphan.orphan_one_queue(e), Orphan.orphan_queues(t)), oh.queues_snoc(t, e)) : {Nat.add(Orphan.orphan_one_queue(h), _) == Nat.add(Orphan.orphan_one_queue(e), Orphan.orphan_queues(h <> t)) : Nat}
-      LNat.wn_add_swap(Orphan.orphan_one_queue(h), Orphan.orphan_one_queue(e), Orphan.orphan_queues(t))
+      LNat.add_lcomm(Orphan.orphan_one_queue(h), Orphan.orphan_one_queue(e), Orphan.orphan_queues(t))
 
 def oh.drains_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_drains(oh.snoc(xs, e)) == Nat.add(Orphan.orphan_one_drain(e), Orphan.orphan_drains(xs)) : Nat}:
   match xs:
@@ -651,7 +651,7 @@ def oh.drains_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_drains(oh.s
       {==}
     case +h <> +t:
       %Equal.sym(Nat, Orphan.orphan_drains(oh.snoc(t, e)), Nat.add(Orphan.orphan_one_drain(e), Orphan.orphan_drains(t)), oh.drains_snoc(t, e)) : {Nat.add(Orphan.orphan_one_drain(h), _) == Nat.add(Orphan.orphan_one_drain(e), Orphan.orphan_drains(h <> t)) : Nat}
-      LNat.wn_add_swap(Orphan.orphan_one_drain(h), Orphan.orphan_one_drain(e), Orphan.orphan_drains(t))
+      LNat.add_lcomm(Orphan.orphan_one_drain(h), Orphan.orphan_one_drain(e), Orphan.orphan_drains(t))
 
 # one more queue: every stretch's excess rises by one, and the empty
 # stretch's 0 stays below the rest
@@ -786,7 +786,7 @@ def oh.ms_gone(nb: Bool, +m: Nat, +g: Nat, +a: Nat) -> {Nat.add(Bool.pick(Nat, B
     case False{}:
       {==}
     case True{}:
-      LNat.wn_add_swap(m, g, a)
+      LNat.add_lcomm(m, g, a)
 
 # any other event keeps the absences counted
 def oh.ms_kept(nb: Bool, m: Nat, a: Nat) -> {Nat.add(Bool.pick(Nat, Bool.and(nb, True{}), m, 0n), a) == Nat.add(Bool.pick(Nat, nb, m, 0n), a) : Nat}:

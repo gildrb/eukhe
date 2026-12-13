@@ -203,7 +203,7 @@ def psv.numeral(+n: Nat) -> {Semver.numeral(Sv.Num.str(Sv.Num.dec(n), SNil{}), n
   %Equal.sym(Bool, Semver.num_digits(s), True{}, psv.digits(Sv.Num.dec(n), SNil{})) : {Bool.and(_, Bool.and(Semver.num_lead(s), Nat.is_eq(Semver.num_val(s, 0n), n))) == True{} : Bool}
   %Equal.sym(Bool, Semver.num_lead(s), True{}, psv.lead(Sv.Num.dec(n), LReplace.rk.canon_dec(n))) : {Bool.and(_, Nat.is_eq(Semver.num_val(s, 0n), n)) == True{} : Bool}
   %Equal.sym(Nat, Semver.num_val(s, 0n), n, psv.value(n)) : {Nat.is_eq(_, n) == True{} : Bool}
-  LNat.ppr.nat_eq_refl(n)
+  LNat.eq_refl(n)
 
 def psv.numerals(+a: Nat, +b: Nat, +c: Nat) -> {Bool.and(Semver.numeral(Sv.Num.str(Sv.Num.dec(a), SNil{}), a), Bool.and(Semver.numeral(Sv.Num.str(Sv.Num.dec(b), SNil{}), b), Semver.numeral(Sv.Num.str(Sv.Num.dec(c), SNil{}), c))) == True{} : Bool}:
   %Equal.sym(Bool, Semver.numeral(Sv.Num.str(Sv.Num.dec(a), SNil{}), a), True{}, psv.numeral(a)) : {Bool.and(_, Bool.and(Semver.numeral(Sv.Num.str(Sv.Num.dec(b), SNil{}), b), Semver.numeral(Sv.Num.str(Sv.Num.dec(c), SNil{}), c))) == True{} : Bool}

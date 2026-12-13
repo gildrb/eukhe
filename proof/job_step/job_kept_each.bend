@@ -25,10 +25,10 @@ def jk.self_ok(s: Jb.Slot, +keep: List<&2, Nat>) -> {True{} == jk.C(s, keep) : B
     case Jb.Slot{+i, r}:
       match r:
         case True{}:
-          %LNat.pf.nat_eq_refl(i) : {True{} == Bool.or(Bool.not(Jb.elem(keep, i)), Bool.and(_, True{})) : Bool}
+          %LNat.eq_refl_rev(i) : {True{} == Bool.or(Bool.not(Jb.elem(keep, i)), Bool.and(_, True{})) : Bool}
           Equal.sym(Bool, Bool.or(Bool.not(Jb.elem(keep, i)), True{}), True{}, LA.js.or_t(Bool.not(Jb.elem(keep, i))))
         case False{}:
-          %LNat.pf.nat_eq_refl(i) : {True{} == Bool.or(Bool.not(Jb.elem(keep, i)), Bool.and(_, True{})) : Bool}
+          %LNat.eq_refl_rev(i) : {True{} == Bool.or(Bool.not(Jb.elem(keep, i)), Bool.and(_, True{})) : Bool}
           Equal.sym(Bool, Bool.or(Bool.not(Jb.elem(keep, i)), True{}), True{}, LA.js.or_t(Bool.not(Jb.elem(keep, i))))
 
 def jk.self(js: List<&2, Jb.Slot>, +keep: List<&2, Nat>) -> {Jb.kept(js, js, keep) == True{} : Bool}:

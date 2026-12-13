@@ -125,7 +125,7 @@ def ob.hf_le(p: Nat) -> {Nat.is_le(ob.hf(1n+p), p) == True{} : Bool}:
         case 0n:
           {==}
         case 1n++r:
-          LNat.compactor.pc.le_trans(ob.hf(1n+r), r, 1n+r, ob.hf_le(r), ob.le_succ(r))
+          LNat.le_trans(ob.hf(1n+r), r, 1n+r, ob.hf_le(r), ob.le_succ(r))
 
 # with fuel g >= n, the bits' value is n
 def ob.val_go(+g: Nat, +n: Nat, le: {Nat.is_le(n, g) == True{} : Bool}) -> {OBits.Bits.val(OBits.Bits.of.go(g, n)) == n : Nat}:
@@ -143,11 +143,11 @@ def ob.val_go(+g: Nat, +n: Nat, le: {Nat.is_le(n, g) == True{} : Bool}) -> {OBit
         case 1n+p:
           %Equal.sym(Bool, Nat.is_eq(Nat.mod(1n+p, 2n), 1n), ob.pr(1n+p), ob.mod2(1n+p)) : {OBits.bit(_, Nat.double(OBits.Bits.val(OBits.Bits.of.go(f, Nat.div(1n+p, 2n))))) == 1n+p : Nat}
           %Equal.sym(Nat, Nat.div(1n+p, 2n), ob.hf(1n+p), ob.div2(1n+p)) : {OBits.bit(ob.pr(1n+p), Nat.double(OBits.Bits.val(OBits.Bits.of.go(f, _)))) == 1n+p : Nat}
-          %Equal.sym(Nat, OBits.Bits.val(OBits.Bits.of.go(f, ob.hf(1n+p))), ob.hf(1n+p), ob.val_go(f, ob.hf(1n+p), LNat.compactor.pc.le_trans(ob.hf(1n+p), p, f, ob.hf_le(p), le))) : {OBits.bit(ob.pr(1n+p), Nat.double(_)) == 1n+p : Nat}
+          %Equal.sym(Nat, OBits.Bits.val(OBits.Bits.of.go(f, ob.hf(1n+p))), ob.hf(1n+p), ob.val_go(f, ob.hf(1n+p), LNat.le_trans(ob.hf(1n+p), p, f, ob.hf_le(p), le))) : {OBits.bit(ob.pr(1n+p), Nat.double(_)) == 1n+p : Nat}
           ob.recompose(1n+p)
 
 def ob.val_of(+n: Nat) -> {OBits.Bits.val(OBits.Bits.of(n)) == n : Nat}:
-  ob.val_go(n, n, LNat.compactor.pc.le_refl(n))
+  ob.val_go(n, n, LNat.le_refl(n))
 
 def ob.isz(n: Nat) -> Bool:
   match n:
@@ -214,10 +214,10 @@ def ob.canon_go(+g: Nat, +n: Nat, +le: {Nat.is_le(n, g) == True{} : Bool}) -> {S
         case 0n:
           {==}
         case 1n+p:
-          +lh = LNat.compactor.pc.le_trans(ob.hf(1n+p), p, f, ob.hf_le(p), le)
+          +lh = LNat.le_trans(ob.hf(1n+p), p, f, ob.hf_le(p), le)
           %Equal.sym(Bool, Nat.is_eq(Nat.mod(1n+p, 2n), 1n), ob.pr(1n+p), ob.mod2(1n+p)) : {S.Bits.canon(_ <> OBits.Bits.of.go(f, Nat.div(1n+p, 2n))) == True{} : Bool}
           %Equal.sym(Nat, Nat.div(1n+p, 2n), ob.hf(1n+p), ob.div2(1n+p)) : {S.Bits.canon(ob.pr(1n+p) <> OBits.Bits.of.go(f, _)) == True{} : Bool}
           ob.canon_step(OBits.Bits.of.go(f, ob.hf(1n+p)), ob.pr(1n+p), ob.canon_go(f, ob.hf(1n+p), lh), nil => ob.one_odd(p, ob.nil_zero(f, ob.hf(1n+p), lh, nil)))
 
 def ob.canon_of(+n: Nat) -> {S.Bits.canon(OBits.Bits.of(n)) == True{} : Bool}:
-  ob.canon_go(n, n, LNat.compactor.pc.le_refl(n))
+  ob.canon_go(n, n, LNat.le_refl(n))

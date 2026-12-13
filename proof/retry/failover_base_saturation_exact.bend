@@ -13,7 +13,7 @@ import ./base.bend as LA
 def rx.flip_le(+a: Nat, +b: Nat, e: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.is_le(b, a) == True{} : Bool}:
   match a b:
     case 0n b:
-      LLogicLogic.absurd_true({Nat.is_le(b, 0n) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(0n, b), False{}, Equal.sym(Bool, Nat.is_le(0n, b), True{}, LNat.rp.le_zero(b)), e))
+      LLogicLogic.absurd_true({Nat.is_le(b, 0n) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(0n, b), False{}, Equal.sym(Bool, Nat.is_le(0n, b), True{}, LNat.zero_le(b)), e))
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:

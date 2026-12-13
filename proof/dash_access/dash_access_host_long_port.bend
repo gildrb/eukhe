@@ -280,7 +280,7 @@ def dlp.lead_no_colon(+a: DashAccess.PortLead) -> {Char.is_eq(DashAccess.sp_lead
 def dlp.mul_le(+m: Nat, +v: Nat, +h: {Nat.is_le(m, v) == True{} : Bool}) -> {Nat.is_le(Nat.mul(10n, m), Nat.mul(10n, v)) == True{} : Bool}:
   match m v:
     case 0n _:
-      LNat.compactor.pc.le_zero(Nat.mul(10n, v))
+      LNat.zero_le(Nat.mul(10n, v))
     case 1n+p 0n:
       dlp.b_absurd({Nat.is_le(Nat.mul(10n, 1n+p), Nat.mul(10n, 0n)) == True{} : Bool}, h)
     case 1n++p 1n++q:
@@ -302,7 +302,7 @@ def dlp.cap_ge(+y: Nat, +x: Nat, +hx: {Nat.is_le(y, x) == True{} : Bool}, +hy: {
 def dlp.cap_top.at(+b: Bool, +x: Nat, +e: {Nat.is_le(x, 65535n) == b : Bool}, +h: {Nat.is_le(Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, 1n))))), x) == True{} : Bool}) -> {Ac.cap.at(b, x) == 65536n : Nat}:
   match b:
     case True{}:
-      dlp.b_absurd({Ac.cap.at(True{}, x) == 65536n : Nat}, LNat.wn_le_trans(Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, 1n))))), x, 65535n, h, e))
+      dlp.b_absurd({Ac.cap.at(True{}, x) == 65536n : Nat}, LNat.le_trans(Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, 1n))))), x, 65535n, h, e))
     case False{}:
       {==}
 
@@ -312,7 +312,7 @@ def dlp.cap_top(+x: Nat, +h: {Nat.is_le(Nat.mul(10n, Nat.mul(10n, Nat.mul(10n, N
 
 # 10 * m <= 10 * v + d when m <= v
 def dlp.raw(+m: Nat, +v: Nat, +d: DashAccess.PortDigit, +h: {Nat.is_le(m, v) == True{} : Bool}) -> {Nat.is_le(Nat.mul(10n, m), Nat.add(Nat.mul(10n, v), dlp.val(d))) == True{} : Bool}:
-  LNat.wn_le_trans(Nat.mul(10n, m), Nat.mul(10n, v), Nat.add(Nat.mul(10n, v), dlp.val(d)), dlp.mul_le(m, v, h), LNat.pu.le_add_r(Nat.mul(10n, v), dlp.val(d)))
+  LNat.le_trans(Nat.mul(10n, m), Nat.mul(10n, v), Nat.add(Nat.mul(10n, v), dlp.val(d)), dlp.mul_le(m, v, h), LNat.le_add_right(Nat.mul(10n, v), dlp.val(d)))
 
 # a digit multiplies a lower bound by 10, the cap allowing
 def dlp.grow(+m: Nat, +v: Nat, +d: DashAccess.PortDigit, +h: {Nat.is_le(m, v) == True{} : Bool}, +small: {Nat.is_le(Nat.mul(10n, m), 65536n) == True{} : Bool}) -> {Nat.is_le(Nat.mul(10n, m), dlp.nx(v, d)) == True{} : Bool}:

@@ -19,7 +19,7 @@ def pu.absurd_tf(-A: Type, +e: {True{} == False{} : Bool}) -> A:
 def pu.lt_le(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a b:
     case 0n q:
-      LNat.pu.le_zero(q)
+      LNat.zero_le(q)
     case 1n+p 0n:
       LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, e)
     case 1n+p 1n+q:
@@ -71,10 +71,10 @@ def pu.gt_ne(+a: Nat, +b: Nat, +e: {Nat.is_lt(b, a) == True{} : Bool}) -> {Nat.i
 def pu.le_add(+n: Nat, +m: Nat) -> {Nat.is_le(m, Nat.add(n, m)) == True{} : Bool}:
   match n:
     case 0n:
-      LNat.pu.le_refl(m)
+      LNat.le_refl(m)
     case 1n+p:
       +q = p
-      LNat.pu.le_succ_r(m, Nat.add(q, m), pu.le_add(q, m))
+      LNat.le_step(m, Nat.add(q, m), pu.le_add(q, m))
 
 def pu.le_add_l(+c: Nat, -x: Nat, -y: Nat, +e: {Nat.is_le(x, y) == True{} : Bool}) -> {Nat.is_le(Nat.add(c, x), Nat.add(c, y)) == True{} : Bool}:
   match c:
@@ -100,14 +100,14 @@ def pu.le_add_mono_r(+a: Nat, +b: Nat, +d: Nat, +e: {Nat.is_le(a, b) == True{} :
       pu.le_add_mono_r(p, q, d, e)
 
 def pu.le_add_both(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +ab: {Nat.is_le(a, b) == True{} : Bool}, +cd: {Nat.is_le(c, d) == True{} : Bool}) -> {Nat.is_le(Nat.add(a, c), Nat.add(b, d)) == True{} : Bool}:
-  LNat.pu.le_trans(Nat.add(a, c), Nat.add(a, d), Nat.add(b, d), pu.le_add_l(a, c, d, cd), pu.le_add_mono_r(a, b, d, ab))
+  LNat.le_trans(Nat.add(a, c), Nat.add(a, d), Nat.add(b, d), pu.le_add_l(a, c, d, cd), pu.le_add_mono_r(a, b, d, ab))
 
 def pu.le_succ_of_lt(+a: Nat, +b: Nat, +e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(1n+a, b) == True{} : Bool}:
   match a b:
     case p 0n:
       LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(p, 0n), True{}, LNat.pu.lt_zero_f(p), e))
     case 0n 1n+q:
-      LNat.pu.le_zero(q)
+      LNat.zero_le(q)
     case 1n+p 1n+q:
       pu.le_succ_of_lt(p, q, e)
 
@@ -148,21 +148,21 @@ def pu.go_eq(+a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) ==
         case 0n:
           +lhs = Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(ap, r, 1n+d, 0n)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(ap, r, 1n+d, 0n)))
           +dm = Nat.mul(d, 1n+bp)
-          +h2 = {%Equal.sym(Nat, Nat.add(r, 0n), r, LNat.pa.add_zero(r)) : {_ == bp : Nat}; h : {Nat.add(r, 0n) == bp : Nat}}
+          +h2 = {%Equal.sym(Nat, Nat.add(r, 0n), r, LNat.add_zero(r)) : {_ == bp : Nat}; h : {Nat.add(r, 0n) == bp : Nat}}
           +ih = pu.go_eq(ap, r, 1n+d, 0n, bp, h2)
           +y = Nat.add(bp, dm)
           %Equal.sym(Nat, r, bp, h) : {lhs == 1n+Nat.add(ap, Nat.add(dm, _)) : Nat}
-          %LNat.pa.add_comm(bp, dm) : {lhs == 1n+Nat.add(ap, _) : Nat}
-          %LNat.pa.add_succ(ap, y) : {lhs == _ : Nat}
-          %LNat.pa.add_zero(y) : {lhs == Nat.add(ap, 1n+_) : Nat}
+          %LNat.add_comm(bp, dm) : {lhs == 1n+Nat.add(ap, _) : Nat}
+          %LNat.add_succ(ap, y) : {lhs == _ : Nat}
+          %LNat.add_zero(y) : {lhs == Nat.add(ap, 1n+_) : Nat}
           ih
         case 1n+mp:
           +lhs = Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(ap, mp, d, 1n+r)), 1n+bp), Pair.snd(Nat, Nat, Nat.divmod.go(ap, mp, d, 1n+r)))
           +dm = Nat.mul(d, 1n+bp)
-          +h3 = Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), bp, LNat.pa.add_succ(mp, r), h)
+          +h3 = Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), bp, LNat.add_succ(mp, r), h)
           +ih = pu.go_eq(ap, mp, d, 1n+r, bp, h3)
-          %LNat.pa.add_succ(ap, Nat.add(dm, r)) : {lhs == _ : Nat}
-          %LNat.pa.add_succ(dm, r) : {lhs == Nat.add(ap, _) : Nat}
+          %LNat.add_succ(ap, Nat.add(dm, r)) : {lhs == _ : Nat}
+          %LNat.add_succ(dm, r) : {lhs == Nat.add(ap, _) : Nat}
           ih
 
 def pu.go_le(+a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) == bp : Nat})
@@ -174,23 +174,23 @@ def pu.go_le(+a: Nat, +m: Nat, +d: Nat, +r: Nat, +bp: Nat, +h: {Nat.add(m, r) ==
     case 1n+ap:
       match m:
         case 0n:
-          pu.go_le(ap, r, 1n+d, 0n, bp, {%Equal.sym(Nat, Nat.add(r, 0n), r, LNat.pa.add_zero(r)) : {_ == bp : Nat}; h : {Nat.add(r, 0n) == bp : Nat}})
+          pu.go_le(ap, r, 1n+d, 0n, bp, {%Equal.sym(Nat, Nat.add(r, 0n), r, LNat.add_zero(r)) : {_ == bp : Nat}; h : {Nat.add(r, 0n) == bp : Nat}})
         case 1n+mp:
-          pu.go_le(ap, mp, d, 1n+r, bp, Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), bp, LNat.pa.add_succ(mp, r), h))
+          pu.go_le(ap, mp, d, 1n+r, bp, Equal.trans(Nat, Nat.add(mp, 1n+r), 1n+Nat.add(mp, r), bp, LNat.add_succ(mp, r), h))
 
 # x = (x / n) * n + x mod n, for n = 1 + bp
 def pu.div_eq(+x: Nat, +bp: Nat) -> {Nat.add(Nat.mul(Nat.div(x, 1n+bp), 1n+bp), Nat.mod(x, 1n+bp)) == x : Nat}:
-  %LNat.pa.add_zero(x) : {Nat.add(Nat.mul(Nat.div(x, 1n+bp), 1n+bp), Nat.mod(x, 1n+bp)) == _ : Nat}
-  pu.go_eq(x, bp, 0n, 0n, bp, LNat.pa.add_zero(bp))
+  %LNat.add_zero(x) : {Nat.add(Nat.mul(Nat.div(x, 1n+bp), 1n+bp), Nat.mod(x, 1n+bp)) == _ : Nat}
+  pu.go_eq(x, bp, 0n, 0n, bp, LNat.add_zero(bp))
 
 # x mod n < n, for n = 1 + bp
 def pu.mod_le(+x: Nat, +bp: Nat) -> {Nat.is_le(Nat.mod(x, 1n+bp), bp) == True{} : Bool}:
-  pu.go_le(x, bp, 0n, 0n, bp, LNat.pa.add_zero(bp))
+  pu.go_le(x, bp, 0n, 0n, bp, LNat.add_zero(bp))
 
 def pu.mul_le_mono_l(+x: Nat, +y: Nat, +k: Nat, +h: {Nat.is_le(x, y) == True{} : Bool}) -> {Nat.is_le(Nat.mul(x, k), Nat.mul(y, k)) == True{} : Bool}:
   match x y:
     case 0n q:
-      LNat.pu.le_zero(Nat.mul(q, k))
+      LNat.zero_le(Nat.mul(q, k))
     case 1n+p 0n:
       LLogicLogic.absurd({Nat.is_le(Nat.mul(1n+p, k), Nat.mul(0n, k)) == True{} : Bool}, h)
     case 1n+p 1n+q:
@@ -218,7 +218,7 @@ def pu.div_low(+x: Nat, +n: Nat, +en: {Nat.is_le(1n, n) == True{} : Bool}) -> {N
     case 1n+bp:
       +qn = Nat.mul(Nat.div(x, 1n+bp), 1n+bp)
       %pu.div_eq(x, bp) : {Nat.is_le(qn, _) == True{} : Bool}
-      LNat.pu.le_add_r(qn, Nat.mod(x, 1n+bp))
+      LNat.le_add_right(qn, Nat.mod(x, 1n+bp))
 
 def pu.div_max.pick(+b: Bool, +x: Nat, +bp: Nat, +q: Nat, +eb: {Nat.is_le(q, Nat.div(x, 1n+bp)) == b : Bool}, +eq: {Nat.is_le(Nat.mul(q, 1n+bp), x) == True{} : Bool})
   -> {Nat.is_le(q, Nat.div(x, 1n+bp)) == True{} : Bool}:
@@ -231,10 +231,10 @@ def pu.div_max.pick(+b: Bool, +x: Nat, +bp: Nat, +q: Nat, +eb: {Nat.is_le(q, Nat
       +dn = Nat.mul(dq, n)
       +r = Nat.mod(x, n)
       +up = pu.mul_le_mono_l(1n+dq, q, n, pu.le_succ_of_lt(dq, q, pu.not_le_lt(q, dq, eb)))
-      +over = LNat.pu.le_trans(Nat.add(n, dn), Nat.mul(q, n), x, up, eq)
+      +over = LNat.le_trans(Nat.add(n, dn), Nat.mul(q, n), x, up, eq)
       +over2 = {%Equal.sym(Nat, Nat.add(dn, r), x, pu.div_eq(x, bp)) : {Nat.is_le(Nat.add(n, dn), _) == True{} : Bool}; over : {Nat.is_le(Nat.add(n, dn), Nat.add(dn, r)) == True{} : Bool}}
-      +over3 = {%LNat.pa.add_comm(n, dn) : {Nat.is_le(_, Nat.add(dn, r)) == True{} : Bool}; over2 : {Nat.is_le(Nat.add(dn, n), Nat.add(dn, r)) == True{} : Bool}}
-      +big = LNat.pu.le_trans(n, r, bp, pu.le_add_cancel_l(dn, n, r, over3), pu.mod_le(x, bp))
+      +over3 = {%LNat.add_comm(n, dn) : {Nat.is_le(_, Nat.add(dn, r)) == True{} : Bool}; over2 : {Nat.is_le(Nat.add(dn, n), Nat.add(dn, r)) == True{} : Bool}}
+      +big = LNat.le_trans(n, r, bp, pu.le_add_cancel_l(dn, n, r, over3), pu.mod_le(x, bp))
       pu.absurd_tf({Nat.is_le(q, dq) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(n, bp), False{}, Equal.sym(Bool, Nat.is_le(n, bp), True{}, big), pu.lt_not_le(bp, n, pu.lt_succ(bp))))
 
 # a q with q * n at most x is at most the quotient (n >= 1)
@@ -332,7 +332,7 @@ def pu.ne_px(+c: pu.Ch, +x: TC.Px, +y: TC.Px, +h: {Nat.is_eq(pu.ch(c, x), pu.ch(
       pu.not_and2_f(Nat.is_eq(xr, yr), Nat.is_eq(xg, yg))
 
 def pu.lt_le_trans(+a: Nat, +b: Nat, +c: Nat, +ab: {Nat.is_lt(a, b) == True{} : Bool}, +bc: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
-  pu.lt_of_le_succ(a, c, LNat.pu.le_trans(1n+a, b, c, pu.le_succ_of_lt(a, b, ab), bc))
+  pu.lt_of_le_succ(a, c, LNat.le_trans(1n+a, b, c, pu.le_succ_of_lt(a, b, ab), bc))
 
 def pu.rel_trans(+u: Bool, +p: Nat, +q: Nat, +r: Nat, +h1: {TC.step.pick(u, p, q) == True{} : Bool}, +h2: {pu.rel(u, q, r) == True{} : Bool}) -> {pu.rel(u, p, r) == True{} : Bool}:
   match u:
@@ -358,9 +358,9 @@ def pu.rel_step(+u: Bool, +p: Nat, +r: Nat, +h: {pu.rel(u, p, r) == True{} : Boo
 def pu.step_refl(+u: Bool, +p: Nat) -> {TC.step.pick(u, p, p) == True{} : Bool}:
   match u:
     case True{}:
-      LNat.pu.le_refl(p)
+      LNat.le_refl(p)
     case False{}:
-      LNat.pu.le_refl(p)
+      LNat.le_refl(p)
 
 # a color at or behind rung done in a channel at least n wide is none of
 # the rungs after it
@@ -401,7 +401,7 @@ def pu.distinct_go(+c: pu.Ch, +left: Nat, +done: Nat, +lr: Nat, +lg: Nat, +lb: N
 def pu.max_or(+n: Nat, +a: Nat, +b: Nat, +h: {Nat.is_le(n, Nat.max(a, b)) == True{} : Bool}) -> {Bool.or(Nat.is_le(n, a), Nat.is_le(n, b)) == True{} : Bool}:
   match n a b:
     case 0n p q:
-      %Equal.sym(Bool, Nat.is_le(0n, p), True{}, LNat.pu.le_zero(p)) : {Bool.or(_, Nat.is_le(0n, q)) == True{} : Bool}
+      %Equal.sym(Bool, Nat.is_le(0n, p), True{}, LNat.zero_le(p)) : {Bool.or(_, Nat.is_le(0n, q)) == True{} : Bool}
       {==}
     case 1n+m 0n q:
       h
@@ -413,7 +413,7 @@ def pu.max_or(+n: Nat, +a: Nat, +b: Nat, +h: {Nat.is_le(n, Nat.max(a, b)) == Tru
 
 def pu.distinct_by(+c: pu.Ch, +m: Nat, +lr: Nat, +lg: Nat, +lb: Nat, +hr: Nat, +hg: Nat, +hb: Nat, +ed: {Nat.is_le(1n+m, TC.gap(pu.ch(c, TC.Px{lr, lg, lb}), pu.ch(c, TC.Px{hr, hg, hb}))) == True{} : Bool})
   -> {TC.distinct(TC.ramp(TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, 1n+m)) == True{} : Bool}:
-  pu.distinct_go(c, 1n+m, 0n, lr, lg, lb, hr, hg, hb, 1n+m, LNat.pu.le_zero(m), ed)
+  pu.distinct_go(c, 1n+m, 0n, lr, lg, lb, hr, hg, hb, 1n+m, LNat.zero_le(m), ed)
 
 def pu.distinct_gb(+xg: Bool, +m: Nat, +lr: Nat, +lg: Nat, +lb: Nat, +hr: Nat, +hg: Nat, +hb: Nat, +eg: {Nat.is_le(1n+m, TC.gap(lg, hg)) == xg : Bool}, +h: {Bool.or(xg, Nat.is_le(1n+m, TC.gap(lb, hb))) == True{} : Bool})
   -> {TC.distinct(TC.ramp(TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, 1n+m)) == True{} : Bool}:

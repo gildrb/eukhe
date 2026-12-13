@@ -71,7 +71,7 @@ def acb.unusable(+now: Nat, m: Ac.Mark, h: {Bool.not(Account.ac_usable(now, m)) 
     case Ac.Free{}:
       LStg.stg.absurdF({True{} == False{} : Bool}, h)
     case Ac.Until{+t}:
-      LNat.pc.lt_not_le(now, t, acb.not_not(Nat.is_lt(now, t), h))
+      LNat.lt_not_le(now, t, acb.not_not(Nat.is_lt(now, t), h))
     case Ac.Dead{}:
       {==}
 
@@ -104,7 +104,7 @@ def acb.first_none_from(+now: Nat, +e: Nat, ms: List<&2, Ac.Mark>, +he: {Nat.is_
         case Ac.Until{+u}:
           +hu = LStg.stg.and_l(Nat.is_le(e, u), Account.ac_all_from(e, t), h)
           +ht = LStg.stg.and_r(Nat.is_le(e, u), Account.ac_all_from(e, t), h)
-          %Equal.sym(Bool, Nat.is_le(u, now), False{}, LNat.pc.lt_not_le(now, u, acb.lt_le(now, e, u, he, hu))) : {Ac.first.of(_, Ac.first(now, t)) == None{} : Maybe<&2, Nat>}
+          %Equal.sym(Bool, Nat.is_le(u, now), False{}, LNat.lt_not_le(now, u, acb.lt_le(now, e, u, he, hu))) : {Ac.first.of(_, Ac.first(now, t)) == None{} : Maybe<&2, Nat>}
           %Equal.sym(Maybe<&2, Nat>, Ac.first(now, t), None{}, acb.first_none_from(now, e, t, he, ht)) : {Ac.first.of(False{}, _) == None{} : Maybe<&2, Nat>}
           {==}
         case Ac.Dead{}:
@@ -116,7 +116,7 @@ def acb.first_none_from(+now: Nat, +e: Nat, ms: List<&2, Ac.Mark>, +he: {Nat.is_
 def acb.first_none_at(+now: Nat, p: List<&2, Ac.Mark>, +e: Nat, +rest: List<&2, Ac.Mark>, +he: {Nat.is_lt(now, e) == True{} : Bool}, +hp: {Account.ac_all_after(e, p) == True{} : Bool}, +hr: {Account.ac_all_from(e, rest) == True{} : Bool}) -> {Ac.first(now, List.append(&2, Ac.Mark, p, Ac.Until{e} <> rest)) == None{} : Maybe<&2, Nat>}:
   match p:
     case Nil{}:
-      %Equal.sym(Bool, Nat.is_le(e, now), False{}, LNat.pc.lt_not_le(now, e, he)) : {Ac.first.of(_, Ac.first(now, rest)) == None{} : Maybe<&2, Nat>}
+      %Equal.sym(Bool, Nat.is_le(e, now), False{}, LNat.lt_not_le(now, e, he)) : {Ac.first.of(_, Ac.first(now, rest)) == None{} : Maybe<&2, Nat>}
       %Equal.sym(Maybe<&2, Nat>, Ac.first(now, rest), None{}, acb.first_none_from(now, e, rest, he, hr)) : {Ac.first.of(False{}, _) == None{} : Maybe<&2, Nat>}
       {==}
     case x <> +t:
@@ -126,7 +126,7 @@ def acb.first_none_at(+now: Nat, p: List<&2, Ac.Mark>, +e: Nat, +rest: List<&2, 
         case Ac.Until{+u}:
           +hu = LStg.stg.and_l(Nat.is_lt(e, u), Account.ac_all_after(e, t), hp)
           +ht = LStg.stg.and_r(Nat.is_lt(e, u), Account.ac_all_after(e, t), hp)
-          %Equal.sym(Bool, Nat.is_le(u, now), False{}, LNat.pc.lt_not_le(now, u, acb.lt_le(now, e, u, he, LNat.pc.lt_to_le(e, u, hu)))) : {Ac.first.of(_, Ac.first(now, List.append(&2, Ac.Mark, t, Ac.Until{e} <> rest))) == None{} : Maybe<&2, Nat>}
+          %Equal.sym(Bool, Nat.is_le(u, now), False{}, LNat.lt_not_le(now, u, acb.lt_le(now, e, u, he, LNat.pc.lt_to_le(e, u, hu)))) : {Ac.first.of(_, Ac.first(now, List.append(&2, Ac.Mark, t, Ac.Until{e} <> rest))) == None{} : Maybe<&2, Nat>}
           %Equal.sym(Maybe<&2, Nat>, Ac.first(now, List.append(&2, Ac.Mark, t, Ac.Until{e} <> rest)), None{}, acb.first_none_at(now, t, e, rest, he, ht, hr)) : {Ac.first.of(False{}, _) == None{} : Maybe<&2, Nat>}
           {==}
         case Ac.Dead{}:
@@ -214,7 +214,7 @@ def acb.soonest_at(p: List<&2, Ac.Mark>, +e: Nat, +rest: List<&2, Ac.Mark>, +hp:
           +hu = LStg.stg.and_l(Nat.is_lt(e, u), Account.ac_all_after(e, t), hp)
           +ht = LStg.stg.and_r(Nat.is_lt(e, u), Account.ac_all_after(e, t), hp)
           %Equal.sym(Maybe<&2, Ac.Soon>, Ac.soonest(List.append(&2, Ac.Mark, t, Ac.Until{e} <> rest)), Some{Ac.Soon{List.length(&2, Ac.Mark, t), e}}, acb.soonest_at(t, e, rest, ht, hr)) : {Ac.soonest.until(u, _) == Some{Ac.Soon{1n+List.length(&2, Ac.Mark, t), e}} : Maybe<&2, Ac.Soon>}
-          %Equal.sym(Bool, Nat.is_le(u, e), False{}, LNat.pc.lt_not_le(e, u, hu)) : {Ac.soonest.pick(_, u, List.length(&2, Ac.Mark, t), e) == Some{Ac.Soon{1n+List.length(&2, Ac.Mark, t), e}} : Maybe<&2, Ac.Soon>}
+          %Equal.sym(Bool, Nat.is_le(u, e), False{}, LNat.lt_not_le(e, u, hu)) : {Ac.soonest.pick(_, u, List.length(&2, Ac.Mark, t), e) == Some{Ac.Soon{1n+List.length(&2, Ac.Mark, t), e}} : Maybe<&2, Ac.Soon>}
           {==}
         case Ac.Dead{}:
           %Equal.sym(Maybe<&2, Ac.Soon>, Ac.soonest(List.append(&2, Ac.Mark, t, Ac.Until{e} <> rest)), Some{Ac.Soon{List.length(&2, Ac.Mark, t), e}}, acb.soonest_at(t, e, rest, hp, hr)) : {Ac.later(_) == Some{Ac.Soon{1n+List.length(&2, Ac.Mark, t), e}} : Maybe<&2, Ac.Soon>}

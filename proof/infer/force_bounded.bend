@@ -9,7 +9,7 @@ import ./base.bend as LA
 def pi.bounded_go(+replies: List<&2, Bool>, +r: Nat, +flag: Bool, +sup: Bool) -> {Nat.is_le(List.length(&2, If.Try, Pair.fst(List<&2, If.Try>, If.Forced, If.force.go(replies, r, flag, sup))), 1n+r) == True{} : Bool}:
   match replies:
     case Nil{}:
-      LNat.pi.le0(r)
+      LNat.zero_le(r)
     case c <> rest:
       match c:
         case True{}:

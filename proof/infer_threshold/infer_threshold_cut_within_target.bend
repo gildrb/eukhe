@@ -41,7 +41,7 @@ def icw.fs(i: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>, +n: Nat, +b: Nat) -
 def icw.room(le: Bool, +keep: Nat, +room: Nat, +h: Nat, el: {Nat.is_le(keep, room) == le : Bool}, hb: {Nat.is_le(h, InferThreshold.budget_spec.min(le, keep, room)) == True{} : Bool}) -> {Nat.is_le(h, room) == True{} : Bool}:
   match le:
     case True{}:
-      LNat.pu.le_trans(h, keep, room, hb, el)
+      LNat.le_trans(h, keep, room, hb, el)
     case False{}:
       hb
 
@@ -50,7 +50,7 @@ def icw.keep(le: Bool, +keep: Nat, +room: Nat, +h: Nat, el: {Nat.is_le(keep, roo
     case True{}:
       hb
     case False{}:
-      LNat.pu.le_trans(h, room, keep, hb, LAWalk.iw.nle(keep, room, el))
+      LNat.le_trans(h, room, keep, hb, LAWalk.iw.nle(keep, room, el))
 
 # base + h within the target when h is within target - base
 def icw.sum(+base: Nat, +tgt: Nat, +h: Nat, hr: {Nat.is_le(h, Nat.sub(tgt, base)) == True{} : Bool}, bt: {Nat.is_le(base, tgt) == True{} : Bool}) -> {Nat.is_le(Nat.add(base, h), tgt) == True{} : Bool}:
@@ -110,7 +110,7 @@ def icw.or(f: Maybe<&2, Nat>, +k: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>,
   match f:
     case None{}:
       %Equal.sym(Maybe<&2, Nat>, InferThreshold.newest_spec(xs, cuts), Some{k}, e) : {Bool.or(InferThreshold.fits_spec(k, xs, base, tgt, keep), InferThreshold.is_newest(_, k)) == True{} : Bool}
-      %LNat.pf.nat_eq_refl(k) : {Bool.or(InferThreshold.fits_spec(k, xs, base, tgt, keep), _) == True{} : Bool}
+      %LNat.eq_refl_rev(k) : {Bool.or(InferThreshold.fits_spec(k, xs, base, tgt, keep), _) == True{} : Bool}
       LAWalk.iw.or_t(InferThreshold.fits_spec(k, xs, base, tgt, keep))
     case Some{+j}:
       +jk = Equal.cong(Maybe<&2, Nat>, Nat, icw.val, Some{j}, Some{k}, e)

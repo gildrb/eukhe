@@ -34,7 +34,7 @@ def lpf.cell_w(r: List<&2, Nat>, i: Nat) -> {Gw.get.w(GatewayWidth.gw_cells(r), 
     case w <> rest:
       match i:
         case 0n:
-          LNat.wn_add_zero_r(w)
+          LNat.add_zero(w)
         case 1n+p:
           lpf.cell_w(rest, p)
 
@@ -49,7 +49,7 @@ def lpf.at_val(k: Nat, +t: List<&2, List<&2, List<&2, Nat>>>, +row: List<&2, Lis
     case 1n+q 0n:
       LA.gw.some_inj(Nat, Nat.sub(Gw.col.w(t, Gw.Display{}, i0), Gw.get.w(row, Gw.Display{}, i0)), p, e)
     case 1n+q 1n++m:
-      %LNat.wn_add_succ_r(m, i0) : {Nat.sub(Gw.col.w(t, Gw.Display{}, _), Gw.get.w(row, Gw.Display{}, _)) == p : Nat}
+      %LNat.add_succ(m, i0) : {Nat.sub(Gw.col.w(t, Gw.Display{}, _), Gw.get.w(row, Gw.Display{}, _)) == p : Nat}
       lpf.at_val(q, t, row, 1n+i0, m, p, e)
 
 # a pad at i of a row over k more columns: i is below k
@@ -73,7 +73,7 @@ def lpf.pair(-ws: List<&2, Nat>, +rows: List<&2, List<&2, Nat>>, +r: List<&2, Na
   %lpf.cell_w(r, i) : {(List.get(&2, Nat, ws, i), Nat.add(_, p)) == (Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)}, Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)) : Maybe<&2, Nat> & Nat}
   %hv : {(List.get(&2, Nat, ws, i), Nat.add(Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, i), _)) == (Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)}, Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)) : Maybe<&2, Nat> & Nat}
   %Equal.sym(Maybe<&2, Nat>, List.get(&2, Nat, ws, i), Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, Nat.add(i, 0n))}, ew) : {(_, Nat.add(Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, i), Nat.sub(Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, Nat.add(i, 0n)), Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, Nat.add(i, 0n))))) == (Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)}, Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)) : Maybe<&2, Nat> & Nat}
-  %Equal.sym(Nat, Nat.add(i, 0n), i, LNat.wn_add_zero_r(i)) : {(Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, _)}, Nat.add(Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, i), Nat.sub(Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, _), Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, _)))) == (Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)}, Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)) : Maybe<&2, Nat> & Nat}
+  %Equal.sym(Nat, Nat.add(i, 0n), i, LNat.add_zero(i)) : {(Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, _)}, Nat.add(Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, i), Nat.sub(Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, _), Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, _)))) == (Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)}, Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)) : Maybe<&2, Nat> & Nat}
   %Equal.sym(Nat, Nat.add(Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, i), Nat.sub(Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i), Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, i))), Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i), LA.gw.add_sub(Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, i), Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i), hle)) : {(Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)}, _) == (Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)}, Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)) : Maybe<&2, Nat> & Nat}
   {==}
 

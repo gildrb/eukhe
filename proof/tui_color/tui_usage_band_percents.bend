@@ -55,7 +55,7 @@ def bo.nine(+x: Nat, +t: Nat) -> {TuiColor.usage_reaches(t, x, 90n) == Nat.is_le
 
 # reaching p percent reaches every q <= p percent
 def bo.down(+x: Nat, +t: Nat, +q: Nat, +p: Nat, +qp: {Nat.is_le(q, p) == True{} : Bool}, +h: {TuiColor.usage_reaches(t, x, p) == True{} : Bool}) -> {TuiColor.usage_reaches(t, x, q) == True{} : Bool}:
-  LNat.pu.le_trans(Nat.mul(x, q), Nat.mul(x, p), Nat.mul(t, 100n), LA.pu.mul_le_mono_r(x, q, p, qp), h)
+  LNat.le_trans(Nat.mul(x, q), Nat.mul(x, p), Nat.mul(t, 100n), LA.pu.mul_le_mono_r(x, q, p, qp), h)
 
 # a lower percent missed while a higher one is reached: impossible
 def bo.gap(-G: Type, +x: Nat, +t: Nat, +q: Nat, +p: Nat, +qp: {Nat.is_le(q, p) == True{} : Bool}, +h: {TuiColor.usage_reaches(t, x, p) == True{} : Bool}, +no: {TuiColor.usage_reaches(t, x, q) == False{} : Bool}) -> G:

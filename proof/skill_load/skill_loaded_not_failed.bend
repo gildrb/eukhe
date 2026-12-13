@@ -56,7 +56,7 @@ def ppr.not_in(b: Bool, +ns: List<&2, Nat>, +rest: List<&2, Sk.Cand>, +q: Nat, e
 def ppr.good_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Sk.Cand>, +ec: {Nat.is_eq(p, n) == c : Bool}, +dp: {Sk.listed(Sk.paths(rest), p) == False{} : Bool}, ih: {Bool.and(Sk.listed(Sk.loaded(rest), n), Sk.listed(Sk.named(Sk.diags(rest)), n)) == False{} : Bool}) -> {Bool.and(Bool.or(c, Sk.listed(Sk.loaded(rest), n)), Sk.listed(Sk.named(Sk.diags(rest)), n)) == False{} : Bool}:
   match c:
     case True{}:
-      %LLogicNat.ppr.nat_eq_true(p, n, ec) : {Sk.listed(Sk.named(Sk.diags(rest)), _) == False{} : Bool}
+      %LLogicNat.eq_of_is_eq(p, n, ec) : {Sk.listed(Sk.named(Sk.diags(rest)), _) == False{} : Bool}
       ppr.not_in(Sk.listed(Sk.named(Sk.diags(rest)), p), Sk.named(Sk.diags(rest)), rest, p, {==}, ppr.named_sub(rest, p), dp)
     case False{}:
       ih
@@ -66,7 +66,7 @@ def ppr.bad_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Sk.Cand>, +ec: {Nat.is
   match c:
     case True{}:
       +eL = ppr.not_in(Sk.listed(Sk.loaded(rest), p), Sk.loaded(rest), rest, p, {==}, ppr.loaded_sub(rest, p), dp)
-      %LLogicNat.ppr.nat_eq_true(p, n, ec) : {Bool.and(Sk.listed(Sk.loaded(rest), _), True{}) == False{} : Bool}
+      %LLogicNat.eq_of_is_eq(p, n, ec) : {Bool.and(Sk.listed(Sk.loaded(rest), _), True{}) == False{} : Bool}
       %Equal.sym(Bool, Sk.listed(Sk.loaded(rest), p), False{}, eL) : {Bool.and(_, True{}) == False{} : Bool}
       {==}
     case False{}:

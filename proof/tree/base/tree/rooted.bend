@@ -99,6 +99,6 @@ def pd.enc_rooted(s: List<&2, Dr.Layer>) -> {Tr.rooted(Dr.encode(s)) == True{} :
           +X = {[x, y] : List<&2, Tr.Ent>}
           +T = List.append(&2, Tr.Ent, E, X)
           +ra = pd.rooted_app_all(E, E, X, pd.enc_rooted(rest))
-          +hy = LBool.tree.pt.and_t(Nat.is_lt(1n+Nat.double(n), 2n+Nat.double(n)), Bool.or(Nat.is_eq(1n+Nat.double(n), 0n), Tr.has(T, 1n+Nat.double(n))), LNat.pd.lt_succ(1n+Nat.double(n)), LABool.pt.or_tr(Nat.is_eq(1n+Nat.double(n), 0n), Tr.has(T, 1n+Nat.double(n)), LATreeHas.pt.has_app_r(E, X, 1n+Nat.double(n), LATreeHas.pt.has_head(x, [y]))))
+          +hy = LBool.tree.pt.and_t(Nat.is_lt(1n+Nat.double(n), 2n+Nat.double(n)), Bool.or(Nat.is_eq(1n+Nat.double(n), 0n), Tr.has(T, 1n+Nat.double(n))), LNat.lt_succ(1n+Nat.double(n)), LABool.pt.or_tr(Nat.is_eq(1n+Nat.double(n), 0n), Tr.has(T, 1n+Nat.double(n)), LATreeHas.pt.has_app_r(E, X, 1n+Nat.double(n), LATreeHas.pt.has_head(x, [y]))))
           +rb = LBool.tree.pt.and_t(Tr.ok(T, 1n+Nat.double(n), Dr.kind.parent(n)), Bool.and(Tr.ok(T, 2n+Nat.double(n), 1n+Nat.double(n)), True{}), LATreeOk.pd.parent_ok(rest, X), LBool.tree.pt.and_t(Tr.ok(T, 2n+Nat.double(n), 1n+Nat.double(n)), True{}, hy, {==}))
           pd.rooted_go_app(E, X, T, ra, rb)

@@ -52,7 +52,7 @@ def pcf.not_in(b: Bool, +ns: List<&2, Nat>, +rest: List<&2, Cf.Leaf>, +q: Nat, e
 def pcf.good_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Cf.Leaf>, +ec: {Nat.is_eq(p, n) == c : Bool}, +dp: {Cf.listed(Cf.paths(rest), p) == False{} : Bool}, ih: {Bool.and(Cf.listed(Cf.applied(rest), n), Cf.listed(Cf.reported(rest), n)) == False{} : Bool}) -> {Bool.and(Bool.or(c, Cf.listed(Cf.applied(rest), n)), Cf.listed(Cf.reported(rest), n)) == False{} : Bool}:
   match c:
     case True{}:
-      %LLogicNat.ppr.nat_eq_true(p, n, ec) : {Cf.listed(Cf.reported(rest), _) == False{} : Bool}
+      %LLogicNat.eq_of_is_eq(p, n, ec) : {Cf.listed(Cf.reported(rest), _) == False{} : Bool}
       pcf.not_in(Cf.listed(Cf.reported(rest), p), Cf.reported(rest), rest, p, {==}, pcf.reported_sub(rest, p), dp)
     case False{}:
       ih
@@ -62,7 +62,7 @@ def pcf.bad_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Cf.Leaf>, +ec: {Nat.is
   match c:
     case True{}:
       +eL = pcf.not_in(Cf.listed(Cf.applied(rest), p), Cf.applied(rest), rest, p, {==}, pcf.applied_sub(rest, p), dp)
-      %LLogicNat.ppr.nat_eq_true(p, n, ec) : {Bool.and(Cf.listed(Cf.applied(rest), _), True{}) == False{} : Bool}
+      %LLogicNat.eq_of_is_eq(p, n, ec) : {Bool.and(Cf.listed(Cf.applied(rest), _), True{}) == False{} : Bool}
       %Equal.sym(Bool, Cf.listed(Cf.applied(rest), p), False{}, eL) : {Bool.and(_, True{}) == False{} : Bool}
       {==}
     case False{}:

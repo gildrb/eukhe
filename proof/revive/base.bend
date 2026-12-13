@@ -221,7 +221,7 @@ def rvb.since_zero(c: Nat, +r: Nat) -> {Nat.add(c, r) == Rv.since(c, 0n, r) : Na
     case 0n:
       {==}
     case 1n++p:
-      %LNat.wn_add_succ_r(p, r) : {_ == Rv.since(p, 0n, 1n+r) : Nat}
+      %LNat.add_succ(p, r) : {_ == Rv.since(p, 0n, 1n+r) : Nat}
       rvb.since_zero(p, 1n+r)
 
 # the remainder loop of Nat.mod, r counted and m left before its wrap, runs
@@ -233,11 +233,11 @@ def rvb.go_since(n: Nat, m: Nat, -d: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.di
     case 1n+np:
       match m:
         case 0n:
-          %Equal.sym(Nat, Nat.add(r, 0n), r, LNat.wn_add_zero_r(r)) : {Pair.snd(Nat, Nat, Nat.divmod.go(1n+np, 0n, d, r)) == Rv.since(1n+np, 1n+_, r) : Nat}
-          %Equal.sym(Bool, Nat.is_eq(r, r), True{}, LNat.child.pc.eq_refl(r)) : {Pair.snd(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)) == Rv.since(np, 1n+r, Rv.tick.put(_, r)) : Nat}
+          %Equal.sym(Nat, Nat.add(r, 0n), r, LNat.add_zero(r)) : {Pair.snd(Nat, Nat, Nat.divmod.go(1n+np, 0n, d, r)) == Rv.since(1n+np, 1n+_, r) : Nat}
+          %Equal.sym(Bool, Nat.is_eq(r, r), True{}, LNat.eq_refl(r)) : {Pair.snd(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)) == Rv.since(np, 1n+r, Rv.tick.put(_, r)) : Nat}
           rvb.go_since(np, r, 1n+d, 0n)
         case 1n+mp:
-          %Equal.sym(Nat, Nat.add(r, 1n+mp), 1n+Nat.add(r, mp), LNat.wn_add_succ_r(r, mp)) : {Pair.snd(Nat, Nat, Nat.divmod.go(1n+np, 1n+mp, d, r)) == Rv.since(1n+np, 1n+_, r) : Nat}
+          %Equal.sym(Nat, Nat.add(r, 1n+mp), 1n+Nat.add(r, mp), LNat.add_succ(r, mp)) : {Pair.snd(Nat, Nat, Nat.divmod.go(1n+np, 1n+mp, d, r)) == Rv.since(1n+np, 1n+_, r) : Nat}
           %Equal.sym(Bool, Nat.is_eq(r, 1n+Nat.add(r, mp)), False{}, rvb.ne_more(r, mp)) : {Pair.snd(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r)) == Rv.since(np, 2n+Nat.add(r, mp), Rv.tick.put(_, r)) : Nat}
           rvb.go_since(np, mp, d, 1n+r)
 
@@ -245,7 +245,7 @@ def rvb.go_since(n: Nat, m: Nat, -d: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.di
 def rvb.mod_since(+c: Nat, +h: Nat) -> {Nat.mod(c, h) == Rv.since(c, h, 0n) : Nat}:
   match h:
     case 0n:
-      %LNat.wn_add_zero_r(c) : {_ == Rv.since(c, 0n, 0n) : Nat}
+      %LNat.add_zero(c) : {_ == Rv.since(c, 0n, 0n) : Nat}
       rvb.since_zero(c, 0n)
     case 1n+bp:
       rvb.go_since(c, bp, 0n, 0n)
@@ -260,9 +260,9 @@ def rvb.mod_step(+c: Nat, +h: Nat) -> {Nat.mod(1n+c, h) == Rv.tick(h, Nat.mod(c,
 def rvb.since_mod(c: Nat, +h: Nat, +x: Nat) -> {Rv.since(c, h, Nat.mod(x, h)) == Nat.mod(Nat.add(x, c), h) : Nat}:
   match c:
     case 0n:
-      %Equal.sym(Nat, Nat.add(x, 0n), x, LNat.wn_add_zero_r(x)) : {Nat.mod(x, h) == Nat.mod(_, h) : Nat}
+      %Equal.sym(Nat, Nat.add(x, 0n), x, LNat.add_zero(x)) : {Nat.mod(x, h) == Nat.mod(_, h) : Nat}
       {==}
     case 1n+p:
       %rvb.mod_step(x, h) : {Rv.since(p, h, _) == Nat.mod(Nat.add(x, 1n+p), h) : Nat}
-      %Equal.sym(Nat, Nat.add(x, 1n+p), 1n+Nat.add(x, p), LNat.wn_add_succ_r(x, p)) : {Rv.since(p, h, Nat.mod(1n+x, h)) == Nat.mod(_, h) : Nat}
+      %Equal.sym(Nat, Nat.add(x, 1n+p), 1n+Nat.add(x, p), LNat.add_succ(x, p)) : {Rv.since(p, h, Nat.mod(1n+x, h)) == Nat.mod(_, h) : Nat}
       rvb.since_mod(p, h, 1n+x)

@@ -20,7 +20,7 @@ def gl.hi(+g: Bool, +x: Nat, +hi: Nat, +eg: {Nat.is_lt(hi, x) == g : Bool}, +h: 
 def gl.lo(+c: Bool, +x: Nat, +lo: Nat, +hi: Nat, +ec: {Nat.is_lt(x, lo) == c : Bool}, +h: {Nat.is_lt(hi, x) == True{} : Bool}, +lohi: {Nat.is_le(lo, hi) == True{} : Bool}) -> {Fx.clamp.lo(c, x, lo, hi) == hi : Nat}:
   match c:
     case True{}:
-      LA.fb.clash({Fx.clamp.lo(True{}, x, lo, hi) == hi : Nat}, Nat.is_le(lo, hi), LNat.pi.lt_nle(hi, lo, LNat.pc.le_lt_trans(hi, x, lo, LNat.pc.lt_to_le(hi, x, h), ec)), lohi)
+      LA.fb.clash({Fx.clamp.lo(True{}, x, lo, hi) == hi : Nat}, Nat.is_le(lo, hi), LNat.lt_not_le(hi, lo, LNat.pc.le_lt_trans(hi, x, lo, LNat.pc.lt_to_le(hi, x, h), ec)), lohi)
     case False{}:
       gl.hi(Nat.is_lt(hi, x), x, hi, {==}, h)
 

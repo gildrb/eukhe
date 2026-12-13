@@ -51,7 +51,7 @@ def pf.not_lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {N
 def pf.le_trans(+a: Nat, +b: Nat, +c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool}, bc: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
   match a b c:
     case 0n b c:
-      LNat.pq.le0(c)
+      LNat.zero_le(c)
     case 1n+p 0n c:
       LLogicLogic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, ab)
     case 1n+p 1n+q 0n:
@@ -62,7 +62,7 @@ def pf.le_trans(+a: Nat, +b: Nat, +c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool
 def pf.min_le_r(+x: Nat, +y: Nat) -> {Nat.is_le(Nat.min(x, y), y) == True{} : Bool}:
   match x y:
     case 0n y:
-      LNat.pq.le0(y)
+      LNat.zero_le(y)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -169,7 +169,7 @@ def pf.shrink(+x: Nat, +w: Nat, +p: Nat, +s: Nat, +f: Nat, +st: Bool) -> {Fx.cap
 def pf.lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a b:
     case 0n b:
-      LNat.pq.le0(b)
+      LNat.zero_le(b)
     case 1n+p 0n:
       LLogicLogic.absurd({Nat.is_le(1n+p, 0n) == True{} : Bool}, h)
     case 1n+p 1n+q:
@@ -179,7 +179,7 @@ def pf.lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is
 def pf.lt_sub_le(+w: Nat, +q: Nat, +x: Nat, h: {Nat.is_lt(w, Nat.add(q, x)) == True{} : Bool}) -> {Nat.is_le(Nat.sub(w, q), x) == True{} : Bool}:
   match w q:
     case 0n q:
-      LNat.pq.le0(x)
+      LNat.zero_le(x)
     case 1n+a 0n:
       pf.lt_le(1n+a, x, h)
     case 1n+a 1n+b:
@@ -205,7 +205,7 @@ def pf.min_zero(+b: Nat) -> {Nat.min(b, 0n) == 0n : Nat}:
 def pf.le_max_l(+f: Nat, +y: Nat) -> {Nat.is_le(f, Nat.max(f, y)) == True{} : Bool}:
   match f y:
     case 0n y:
-      LNat.pq.le0(y)
+      LNat.zero_le(y)
     case 1n+p 0n:
       facts.pf.le_refl(1n+p)
     case 1n+p 1n+q:
@@ -769,14 +769,14 @@ def fg.at(+c: Fx.Customs, +l: Fx.Lv) -> {Fx.Customs.at(c, l) == Facts.customs_sp
 def fg.kept.hi(+g: Bool, +x: Nat, +hi: Nat, +eg: {Nat.is_lt(hi, x) == g : Bool}, +b: {Nat.is_le(x, hi) == True{} : Bool}) -> {Fx.clamp.hi(g, x, hi) == x : Nat}:
   match g:
     case True{}:
-      fb.clash({Fx.clamp.hi(True{}, x, hi) == x : Nat}, Nat.is_le(x, hi), LNat.pi.lt_nle(hi, x, eg), b)
+      fb.clash({Fx.clamp.hi(True{}, x, hi) == x : Nat}, Nat.is_le(x, hi), LNat.lt_not_le(hi, x, eg), b)
     case False{}:
       {==}
 
 def fg.kept.lo(+c: Bool, +x: Nat, +lo: Nat, +hi: Nat, +ec: {Nat.is_lt(x, lo) == c : Bool}, +a: {Nat.is_le(lo, x) == True{} : Bool}, +b: {Nat.is_le(x, hi) == True{} : Bool}) -> {Fx.clamp.lo(c, x, lo, hi) == x : Nat}:
   match c:
     case True{}:
-      fb.clash({Fx.clamp.lo(True{}, x, lo, hi) == x : Nat}, Nat.is_le(lo, x), LNat.pi.lt_nle(x, lo, ec), a)
+      fb.clash({Fx.clamp.lo(True{}, x, lo, hi) == x : Nat}, Nat.is_le(lo, x), LNat.lt_not_le(x, lo, ec), a)
     case False{}:
       fg.kept.hi(Nat.is_lt(hi, x), x, hi, {==}, b)
 
@@ -882,7 +882,7 @@ def fp.none_a(+rows: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +h: {Facts.rows_of_all
 def fp.first_m(+pre: List<&2, Fx.PRow>, +post: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +k: Nat, +h: {Facts.rows_of_model(pre, m, t) == False{} : Bool}) -> {Fx.price.find(List.append(&2, Fx.PRow, pre, Fx.PRow{Some{m}, t, k} <> post), m, t, True{}) == Some{k} : Maybe<&2, Nat>}:
   match pre:
     case Nil{}:
-      +hit = fb.and_tt(Nat.is_eq(t, t), Nat.is_eq(m, m), LNat.child.pc.eq_refl(t), LNat.child.pc.eq_refl(m))
+      +hit = fb.and_tt(Nat.is_eq(t, t), Nat.is_eq(m, m), LNat.eq_refl(t), LNat.eq_refl(m))
       fp.pick_t(Fx.PRow.hit(Fx.PRow{Some{m}, t, k}, m, t, True{}), hit, Fx.PRow{Some{m}, t, k}, Fx.price.find(post, m, t, True{}))
     case r <> more:
       +X = List.append(&2, Fx.PRow, more, Fx.PRow{Some{m}, t, k} <> post)
@@ -893,7 +893,7 @@ def fp.first_m(+pre: List<&2, Fx.PRow>, +post: List<&2, Fx.PRow>, +m: Nat, +t: N
 def fp.first_a(+pre: List<&2, Fx.PRow>, +post: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +k: Nat, +h: {Facts.rows_of_all(pre, t) == False{} : Bool}) -> {Fx.price.find(List.append(&2, Fx.PRow, pre, Fx.PRow{None{}, t, k} <> post), m, t, False{}) == Some{k} : Maybe<&2, Nat>}:
   match pre:
     case Nil{}:
-      +hit = fb.and_tt(Nat.is_eq(t, t), True{}, LNat.child.pc.eq_refl(t), {==})
+      +hit = fb.and_tt(Nat.is_eq(t, t), True{}, LNat.eq_refl(t), {==})
       fp.pick_t(Fx.PRow.hit(Fx.PRow{None{}, t, k}, m, t, False{}), hit, Fx.PRow{None{}, t, k}, Fx.price.find(post, m, t, False{}))
     case r <> more:
       +X = List.append(&2, Fx.PRow, more, Fx.PRow{None{}, t, k} <> post)

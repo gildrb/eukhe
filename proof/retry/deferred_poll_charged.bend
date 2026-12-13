@@ -12,12 +12,12 @@ def pc.pending(over: Bool, +left: Nat, +gap: Nat) -> {RetryDeferred.rs.charged(R
     case True{}:
       {==}
     case False{}:
-      LNat.child.pc.eq_refl(Nat.sub(left, 1n+gap))
+      LNat.eq_refl(Nat.sub(left, 1n+gap))
 
 def pc.failed(again: Bool, +failed: Nat, +left: Nat, +gap: Nat) -> {RetryDeferred.rs.charged(R.live.failed(again, failed, left, gap), left, gap) == True{} : Bool}:
   match again:
     case True{}:
-      LNat.child.pc.eq_refl(Nat.sub(left, 1n+gap))
+      LNat.eq_refl(Nat.sub(left, 1n+gap))
     case False{}:
       {==}
 

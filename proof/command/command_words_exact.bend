@@ -20,7 +20,7 @@ def pwe.render.at(b: Bool, +c: Nat, eb: {Nat.is_eq(c, 32n) == b : Bool}, W: List
         case Nil{}:
           LLogicLogic.absurd({Command.cmd_render(Cmd.words.at(True{}, c, Nil{})) == c <> r : List<&2, Nat>}, ne)
         case Con{+w1, +rest}:
-          %Equal.sym(Nat, c, 32n, LLogicNat.cb_nat_eq(c, 32n, eb)) : {32n <> List.append(&2, Nat, w1, Command.cmd_sep(rest)) == _ <> r : List<&2, Nat>}
+          %Equal.sym(Nat, c, 32n, LLogicNat.eq_of_is_eq(c, 32n, eb)) : {32n <> List.append(&2, Nat, w1, Command.cmd_sep(rest)) == _ <> r : List<&2, Nat>}
           Equal.cong(List<&2, Nat>, List<&2, Nat>, z => 32n <> z, Command.cmd_render(w1 <> rest), r, ih)
     case False{}:
       match W:

@@ -68,7 +68,7 @@ def rx.dm_below(n: Nat, m: Nat, +d: Nat, +r: Nat, +p: Nat, e: {Nat.add(m, r) == 
   match n:
     case 0n:
       %e : {Nat.is_le(r, _) == True{} : Bool}
-      LNat.child.pc.le_add(m, r)
+      LNat.le_add_left(m, r)
     case 1n+np:
       match m:
         case 0n:
@@ -151,7 +151,7 @@ def rp.le_refl(n: Nat) -> {Nat.is_le(n, n) == True{} : Bool}:
 def rp.le_add(n: Nat, +d: Nat) -> {Nat.is_le(n, Nat.add(n, d)) == True{} : Bool}:
   match n:
     case 0n:
-      LNat.rp.le_zero(d)
+      LNat.zero_le(d)
     case 1n+p:
       rp.le_add(p, d)
 
@@ -183,7 +183,7 @@ def rx.le_of_not_gt(c: Cmp, e: {Cmp.is_gt(c) == False{} : Bool}) -> {Cmp.is_le(c
 def rx.le_trans(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, h2: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
   match a b c:
     case 0n b c:
-      LNat.rp.le_zero(c)
+      LNat.zero_le(c)
     case 1n+p 0n c:
       LLogicLogic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, h1)
     case 1n+p 1n+q 0n:
@@ -195,7 +195,7 @@ def rx.le_trans(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool
 def rx.le_gt(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, h2: {Nat.is_gt(c, b) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
   match a b c:
     case 0n b c:
-      LNat.rp.le_zero(c)
+      LNat.zero_le(c)
     case 1n+p 0n c:
       LLogicLogic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, h1)
     case 1n+p 1n+q 0n:

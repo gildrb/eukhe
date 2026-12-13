@@ -22,7 +22,7 @@ def tc.unset_above(r: List<&2, Tr.Ent>, +k: Nat, +ar: {Tr.above(k, r) == True{} 
     case Nil{}:
       {==}
     case +f <> +r2:
-      +ne = LNat.pt.lt_ne_r(k, Tr.Ent.k(f), ar)
+      +ne = LNat.lt_ne_r(k, Tr.Ent.k(f), ar)
       +af = LLogicBool.and_l(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
       +sr2 = LLogicBool.and_r(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
       %Equal.sym(Bool, Nat.is_eq(Tr.Ent.k(f), k), False{}, ne) : {Tr.unset.go(f <> r2, k, _) == f <> r2 : List<&2, Tr.Ent>}

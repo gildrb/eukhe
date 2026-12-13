@@ -157,7 +157,7 @@ def ml_rise(t: List<&2, Cmd.Ent>, +n: Nat, +lo: Nat, +q: List<&2, List<&2, Nat>>
     case Nil{}:
       {==}
     case Con{+e, +rest}:
-      ml_rise_at(Bool.and(Cmd.kid(q, Cmd.Ent.path(e)), Cmd.opens_with(x, e)), lo, n, Cmd.items(rest, 1n+n, q, x), h, ml_rise(rest, 1n+n, 1n+n, q, x, LNat.compactor.pc.le_refl(1n+n)), ml_rise(rest, 1n+n, lo, q, x, LNat.wn_le_step(lo, n, h)))
+      ml_rise_at(Bool.and(Cmd.kid(q, Cmd.Ent.path(e)), Cmd.opens_with(x, e)), lo, n, Cmd.items(rest, 1n+n, q, x), h, ml_rise(rest, 1n+n, 1n+n, q, x, LNat.le_refl(1n+n)), ml_rise(rest, 1n+n, lo, q, x, LNat.le_step(lo, n, h)))
 
 # ---- the menu ----
 

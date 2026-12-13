@@ -106,7 +106,7 @@ def bh.count(+n: Sv.Ver, +ts: List<&2, String>) -> {Bool.and(Semver.behind_all(n
   %Equal.sym(List<&2, String>, Semver.pick_spec(ts, bh.mask(n, ts)), FSv.newer(n, ts), bh.pick(n, ts)) : {Bool.and(Semver.behind_all(n, _), Nat.is_eq(List.length(&2, String, _), Semver.behind_count(n, ts))) == True{} : Bool}
   %Equal.sym(Bool, Semver.behind_all(n, FSv.newer(n, ts)), True{}, bh.all(n, ts)) : {Bool.and(_, Nat.is_eq(List.length(&2, String, FSv.newer(n, ts)), Semver.behind_count(n, ts))) == True{} : Bool}
   %Equal.sym(Nat, List.length(&2, String, FSv.newer(n, ts)), Semver.behind_count(n, ts), bh.len(n, ts)) : {Nat.is_eq(_, Semver.behind_count(n, ts)) == True{} : Bool}
-  LNat.ppr.nat_eq_refl(Semver.behind_count(n, ts))
+  LNat.eq_refl(Semver.behind_count(n, ts))
 
 def Semver.semver_ffi_release_behind(c, ts, fit, few, a, b, parsed, none):
   +n = Sv.Rel.next(Sv.Ver{a, b, 0n}, ts)

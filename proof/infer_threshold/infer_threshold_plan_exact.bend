@@ -61,13 +61,13 @@ def ipe.within(xs: List<&2, Nat>, k: Nat, +room: Nat) -> {M.kept_within(xs, k, r
     case Nil{}:
       match k:
         case 0n:
-          Equal.sym(Bool, Nat.is_le(0n, room), True{}, LNat.pq.le0(room))
+          Equal.sym(Bool, Nat.is_le(0n, room), True{}, LNat.zero_le(room))
         case 1n+j:
-          Equal.sym(Bool, Nat.is_le(0n, room), True{}, LNat.pq.le0(room))
+          Equal.sym(Bool, Nat.is_le(0n, room), True{}, LNat.zero_le(room))
     case +x <> +rest:
       match k:
         case 0n:
-          Equal.sym(Bool, Nat.is_le(0n, room), True{}, LNat.pq.le0(room))
+          Equal.sym(Bool, Nat.is_le(0n, room), True{}, LNat.zero_le(room))
         case 1n++j:
           +h = InferThreshold.held(j, rest)
           %Equal.sym(Bool, M.kept_within(rest, j, Nat.sub(room, x)), Nat.is_le(h, Nat.sub(room, x)), ipe.within(rest, j, Nat.sub(room, x))) : {Bool.and(Nat.is_le(x, room), _) == Nat.is_le(Nat.add(h, x), room) : Bool}

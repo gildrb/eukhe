@@ -11,9 +11,9 @@ import ../base/nat.bend as LNat
 def pc.calls_next(fit: Bool, less: Bool, -ws: List<&2, C.W>, -node: Nat, -best: Maybe<&2, List<&2, C.W>>, -input: List<&2, C.W>, rec: C.Line, p: Nat, ih: {Nat.is_le(C.Line.calls(rec), p) == True{} : Bool}) -> {Nat.is_le(C.Line.calls(C.line.next(fit, less, ws, node, best, input, rec)), 1n+p) == True{} : Bool}:
   match fit less:
     case True{} l:
-      LNat.compactor.pc.le_zero(p)
+      LNat.zero_le(p)
     case False{} False{}:
-      LNat.compactor.pc.le_zero(p)
+      LNat.zero_le(p)
     case False{} True{}:
       match rec:
         case C.Line{c, l}:
@@ -26,15 +26,15 @@ def pc.calls_go(tries: Nat, +node: Nat, +best: Maybe<&2, List<&2, C.W>>, +bl: Na
     case 1n+p:
       match rs:
         case Nil{}:
-          LNat.compactor.pc.le_zero(p)
+          LNat.zero_le(p)
         case r <> +rest:
           match r:
             case C.Erred{}:
-              LNat.compactor.pc.le_zero(p)
+              LNat.zero_le(p)
             case C.Says{ws}:
               match ws:
                 case Nil{}:
-                  LNat.compactor.pc.le_zero(p)
+                  LNat.zero_le(p)
                 case +w <> +t:
                   +q = p
                   +len = C.Text.len(w <> t)

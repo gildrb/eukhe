@@ -108,7 +108,7 @@ def pp.mem_self.at(b: Bool, +s: List<&2, Nat>, +x: Nat, e: {Pr.mem(x, s) == b : 
     case True{}:
       e
     case False{}:
-      %Equal.sym(Bool, Nat.is_eq(x, x), True{}, LNat.child.pc.eq_refl(x)) : {Bool.or(_, Pr.mem(x, s)) == True{} : Bool}
+      %Equal.sym(Bool, Nat.is_eq(x, x), True{}, LNat.eq_refl(x)) : {Bool.or(_, Pr.mem(x, s)) == True{} : Bool}
       {==}
 
 # an act read is held
@@ -146,18 +146,18 @@ def pp.repeat(+seen: List<&2, Nat>, +loop: List<&2, Nat>, w: Pr.Within(loop, see
 def pp.len_put(b: Bool, +s: List<&2, Nat>, +x: Nat) -> {Nat.is_le(List.length(&2, Nat, s), List.length(&2, Nat, Pr.add.put(b, x, s))) == True{} : Bool}:
   match b:
     case True{}:
-      LNat.child.pc.le_refl(List.length(&2, Nat, s))
+      LNat.le_refl(List.length(&2, Nat, s))
     case False{}:
-      LNat.pc.le_succ(List.length(&2, Nat, s), List.length(&2, Nat, s), LNat.child.pc.le_refl(List.length(&2, Nat, s)))
+      LNat.le_step(List.length(&2, Nat, s), List.length(&2, Nat, s), LNat.le_refl(List.length(&2, Nat, s)))
 
 # the ledger never shrinks
 def pp.len_ledger(xs: List<&2, Nat>, +s: List<&2, Nat>) -> {Nat.is_le(List.length(&2, Nat, s), List.length(&2, Nat, Pr.ledger(xs, s))) == True{} : Bool}:
   match xs:
     case Nil{}:
-      LNat.child.pc.le_refl(List.length(&2, Nat, s))
+      LNat.le_refl(List.length(&2, Nat, s))
     case +h <> +t:
       +a = Pr.add(s, h)
-      LNat.child.pc.le_trans(List.length(&2, Nat, s), List.length(&2, Nat, a), List.length(&2, Nat, Pr.ledger(t, a)), pp.len_put(Pr.mem(h, s), s, h), pp.len_ledger(t, a))
+      LNat.le_trans(List.length(&2, Nat, s), List.length(&2, Nat, a), List.length(&2, Nat, Pr.ledger(t, a)), pp.len_put(Pr.mem(h, s), s, h), pp.len_ledger(t, a))
 
 # x is held by s, or reading xs grows the ledger past s
 def pp.Grown(+x: Nat, +s: List<&2, Nat>, +r: List<&2, Nat>) -> Type:
@@ -192,7 +192,7 @@ def pp.grown_past(+x: Nat, +s: List<&2, Nat>, +a: List<&2, Nat>, +r: List<&2, Na
     case Inl{m}:
       back(m)
     case Inr{le}:
-      Inr{LNat.child.pc.le_trans(1n+List.length(&2, Nat, s), 1n+List.length(&2, Nat, a), List.length(&2, Nat, r), sa, le)}
+      Inr{LNat.le_trans(1n+List.length(&2, Nat, s), 1n+List.length(&2, Nat, a), List.length(&2, Nat, r), sa, le)}
 
 # an act x of xs is held by s, or reading xs grows the ledger past s
 def pp.grows(xs: List<&2, Nat>, +s: List<&2, Nat>, +x: Nat, i: Pr.In(x, xs)) -> pp.Grown(x, s, Pr.ledger(xs, s)):
@@ -297,7 +297,7 @@ def pp.lt_pred(s: Nat, t: Nat, h: {Nat.is_lt(s, t) == True{} : Bool}) -> {Nat.is
     case 0n 0n:
       LLogicLogic.absurd({Nat.is_le(0n, Nat.sub(0n, 1n)) == True{} : Bool}, h)
     case 0n 1n+tp:
-      LNat.pj.le0(Nat.sub(1n+tp, 1n))
+      LNat.zero_le(Nat.sub(1n+tp, 1n))
     case 1n+sp 0n:
       LLogicLogic.absurd({Nat.is_le(1n+sp, Nat.sub(0n, 1n)) == True{} : Bool}, h)
     case 1n+sp 1n++tp:

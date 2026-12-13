@@ -57,7 +57,7 @@ def lr.add_le(+a: Nat, +b: Nat, +c: Nat, +d: Nat, h1: {Nat.is_le(a, b) == True{}
     case 0n 0n:
       h2
     case 0n 1n++q:
-      LNat.child.pc.le_trans(c, d, 1n+Nat.add(q, d), h2, LNat.child.pc.le_add(1n+q, d))
+      LNat.le_trans(c, d, 1n+Nat.add(q, d), h2, LNat.le_add_left(1n+q, d))
     case 1n++p 0n:
       LLogicLogic.absurd({Nat.is_le(1n+Nat.add(p, c), Nat.add(0n, d)) == True{} : Bool}, h1)
     case 1n++p 1n++q:
@@ -233,7 +233,7 @@ def lr.cy_no(t: Bool, +S: Nat, +V: Nat, +P: Nat, +S2: Nat, +V2: Nat, e: {S == Na
     case False{}:
       {==}
     case True{}:
-      +hP = LNat.child.pc.le_trans(P, S, S2, Equal.trans(Bool, Nat.is_le(P, S), Nat.is_le(P, Nat.add(V, P)), True{}, Equal.cong(Nat, Bool, z => Nat.is_le(P, z), S, Nat.add(V, P), e), LNat.child.pc.le_add(V, P)), hle)
+      +hP = LNat.le_trans(P, S, S2, Equal.trans(Bool, Nat.is_le(P, S), Nat.is_le(P, Nat.add(V, P)), True{}, Equal.cong(Nat, Bool, z => Nat.is_le(P, z), S, Nat.add(V, P), e), LNat.le_add_left(V, P)), hle)
       +hS2 = Equal.trans(Bool, Nat.is_lt(S2, P), Nat.is_lt(V2, P), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(z, P), S2, V2, Equal.trans(Nat, S2, Nat.add(V2, 0n), V2, e2, LNat.add_zero(V2))), hv2)
       LLogicLogic.absurd({True{} == False{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(P, P), True{}, Equal.sym(Bool, Nat.is_lt(P, P), False{}, LNat.pt.lt_irrefl(P)), LNat.pc.le_lt_trans(P, S2, P, hP, hS2)))
 
@@ -244,7 +244,7 @@ def lr.cy_mono(+n: Nat, +a: Word(n), +b: Word(n), +a2: Word(n), +b2: Word(n), +c
     lr.full(n, a, b, c),
     lr.full_nc(n, a2, b2, c, h2),
     lr.wlt(n, Word.adc(n, a2, b2, False{}, c)),
-    lr.add_le(C, C, Nat.add(Word.to_nat(n, a), Word.to_nat(n, b)), Nat.add(Word.to_nat(n, a2), Word.to_nat(n, b2)), LNat.child.pc.le_refl(C), lr.add_le(Word.to_nat(n, a), Word.to_nat(n, a2), Word.to_nat(n, b), Word.to_nat(n, b2), ha, hb)))
+    lr.add_le(C, C, Nat.add(Word.to_nat(n, a), Word.to_nat(n, b)), Nat.add(Word.to_nat(n, a2), Word.to_nat(n, b2)), LNat.le_refl(C), lr.add_le(Word.to_nat(n, a), Word.to_nat(n, a2), Word.to_nat(n, b), Word.to_nat(n, b2), ha, hb)))
 
 # U32
 # ---

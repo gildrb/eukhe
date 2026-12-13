@@ -13,16 +13,16 @@ def ppr.skill_head(+x: Sk.Cand, +rest: List<&2, Sk.Cand>) -> {Bool.or(Sk.listed(
       match o:
         case Sk.Good{}:
           +a = Sk.listed(Sk.loaded(rest), p)
-          LBool.ppr.or_l(Bool.or(Nat.is_eq(p, p), a), Sk.listed(Sk.named(Sk.diags(rest)), p), LBool.ppr.or_l(Nat.is_eq(p, p), a, LNat.ppr.nat_eq_refl(p)))
+          LBool.ppr.or_l(Bool.or(Nat.is_eq(p, p), a), Sk.listed(Sk.named(Sk.diags(rest)), p), LBool.ppr.or_l(Nat.is_eq(p, p), a, LNat.eq_refl(p)))
         case Sk.Unreadable{}:
           +b = Sk.listed(Sk.named(Sk.diags(rest)), p)
-          LBool.ppr.or_r(Sk.listed(Sk.loaded(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.ppr.nat_eq_refl(p)))
+          LBool.ppr.or_r(Sk.listed(Sk.loaded(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.eq_refl(p)))
         case Sk.Malformed{}:
           +b = Sk.listed(Sk.named(Sk.diags(rest)), p)
-          LBool.ppr.or_r(Sk.listed(Sk.loaded(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.ppr.nat_eq_refl(p)))
+          LBool.ppr.or_r(Sk.listed(Sk.loaded(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.eq_refl(p)))
         case Sk.Incomplete{}:
           +b = Sk.listed(Sk.named(Sk.diags(rest)), p)
-          LBool.ppr.or_r(Sk.listed(Sk.loaded(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.ppr.nat_eq_refl(p)))
+          LBool.ppr.or_r(Sk.listed(Sk.loaded(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.eq_refl(p)))
 
 # a path loaded or reported in rest stays so with x before rest
 def ppr.skill_cons(+x: Sk.Cand, +rest: List<&2, Sk.Cand>, +n: Nat, h: {Bool.or(Sk.listed(Sk.loaded(rest), n), Sk.listed(Sk.named(Sk.diags(rest)), n)) == True{} : Bool}) -> {Bool.or(Sk.listed(Sk.loaded(x <> rest), n), Sk.listed(Sk.named(Sk.diags(x <> rest)), n)) == True{} : Bool}:

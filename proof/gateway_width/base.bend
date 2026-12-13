@@ -111,7 +111,7 @@ def gw.le_max_l(a: Nat, b: Nat) -> {Nat.is_le(a, Nat.max(a, b)) == True{} : Bool
     case 0n 1n+q:
       {==}
     case 1n+p 0n:
-      LNat.compactor.pc.le_refl(p)
+      LNat.le_refl(p)
     case 1n+p 1n+q:
       gw.le_max_l(p, q)
 
@@ -120,7 +120,7 @@ def gw.le_max_r(a: Nat, b: Nat) -> {Nat.is_le(b, Nat.max(a, b)) == True{} : Bool
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      LNat.compactor.pc.le_refl(q)
+      LNat.le_refl(q)
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -183,7 +183,7 @@ def gw.cell_some(r: List<&2, Nat>, i: Nat, -c: Nat, e: {List.get(&2, Nat, r, i) 
     case w <> rest:
       match i:
         case 0n:
-          Equal.trans(Nat, Nat.add(w, 0n), w, c, LNat.wn_add_zero_r(w), gw.some_inj(Nat, w, c, e))
+          Equal.trans(Nat, Nat.add(w, 0n), w, c, LNat.add_zero(w), gw.some_inj(Nat, w, c, e))
         case 1n+p:
           gw.cell_some(rest, p, c, e)
 
@@ -218,7 +218,7 @@ def gw.colw_ge(rows: List<&2, List<&2, Nat>>, j: Nat, +r: List<&2, Nat>, +i: Nat
           %gw.some_inj(List<&2, Nat>, r0, r, e) : {Nat.is_le(Gw.get.w(GatewayWidth.gw_cells(_), Gw.Display{}, i), Nat.max(Gw.get.w(GatewayWidth.gw_cells(r0), Gw.Display{}, i), Gw.col.w(GatewayWidth.gw_table(rest), Gw.Display{}, i))) == True{} : Bool}
           gw.le_max_l(Gw.get.w(GatewayWidth.gw_cells(r0), Gw.Display{}, i), Gw.col.w(GatewayWidth.gw_table(rest), Gw.Display{}, i))
         case 1n+p:
-          LNat.wn_le_trans(Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, i), Gw.col.w(GatewayWidth.gw_table(rest), Gw.Display{}, i), Nat.max(Gw.get.w(GatewayWidth.gw_cells(r0), Gw.Display{}, i), Gw.col.w(GatewayWidth.gw_table(rest), Gw.Display{}, i)), gw.colw_ge(rest, p, r, i, e), gw.le_max_r(Gw.get.w(GatewayWidth.gw_cells(r0), Gw.Display{}, i), Gw.col.w(GatewayWidth.gw_table(rest), Gw.Display{}, i)))
+          LNat.le_trans(Gw.get.w(GatewayWidth.gw_cells(r), Gw.Display{}, i), Gw.col.w(GatewayWidth.gw_table(rest), Gw.Display{}, i), Nat.max(Gw.get.w(GatewayWidth.gw_cells(r0), Gw.Display{}, i), Gw.col.w(GatewayWidth.gw_table(rest), Gw.Display{}, i)), gw.colw_ge(rest, p, r, i, e), gw.le_max_r(Gw.get.w(GatewayWidth.gw_cells(r0), Gw.Display{}, i), Gw.col.w(GatewayWidth.gw_table(rest), Gw.Display{}, i)))
 
 # The layout's widths
 # -------------------
@@ -233,7 +233,7 @@ def gw.wget(k: Nat, +t: List<&2, List<&2, List<&2, Nat>>>, +i0: Nat, i: Nat, h: 
     case 1n+p 0n:
       {==}
     case 1n+p 1n++q:
-      %LNat.wn_add_succ_r(q, i0) : {List.get(&2, Nat, Gw.widths(p, Gw.Display{}, t, 1n+i0), q) == Some{Gw.col.w(t, Gw.Display{}, _)} : Maybe<&2, Nat>}
+      %LNat.add_succ(q, i0) : {List.get(&2, Nat, Gw.widths(p, Gw.Display{}, t, 1n+i0), q) == Some{Gw.col.w(t, Gw.Display{}, _)} : Maybe<&2, Nat>}
       gw.wget(p, t, 1n+i0, q, h)
 
 # a width at i: i is below k

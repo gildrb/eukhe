@@ -14,7 +14,7 @@ def rp.notin_above(k: Nat, +a: Nat, +last: Nat, +h: {Nat.is_lt(last, a) == True{
     case 0n:
       {==}
     case 1n+j:
-      LBool.rp.and_tt(Bool.not(Nat.is_eq(a, last)), LLogicBool.rp.notin(last, R.upto(j, 1n+a)), LBool.rp.not_of_false(Nat.is_eq(a, last), LNat.rp.ne_of_lt(last, a, h)), rp.notin_above(j, 1n+a, last, LNat.rp.lt_succ(last, a, h)))
+      LBool.rp.and_tt(Bool.not(Nat.is_eq(a, last)), LLogicBool.rp.notin(last, R.upto(j, 1n+a)), LBool.rp.not_of_false(Nat.is_eq(a, last), LNat.lt_ne_r(last, a, h)), rp.notin_above(j, 1n+a, last, LNat.rp.lt_succ(last, a, h)))
 
 # shifting the list and last by one keeps the answer
 def rp.notin_shift(k: Nat, +a: Nat, +last: Nat) -> {LLogicBool.rp.notin(1n+last, R.upto(k, 1n+a)) == LLogicBool.rp.notin(last, R.upto(k, a)) : Bool}:
@@ -38,7 +38,7 @@ def rp.notin_below(+k: Nat, +last: Nat, h: {Nat.is_le(k, last) == True{} : Bool}
 
 # the chain order after last never holds last
 def rp.order_notin(+last: Nat, +len: Nat) -> {LLogicBool.rp.notin(last, R.order(last, len)) == True{} : Bool}:
-  LList.rp.notin_append(last, R.upto(Nat.sub(len, 1n+last), 1n+last), R.upto(Nat.min(last, len), 0n), rp.notin_above(Nat.sub(len, 1n+last), 1n+last, last, LNat.rp.lt_self(last)), rp.notin_below(Nat.min(last, len), last, LNat.rp.min_le(last, len)))
+  LList.rp.notin_append(last, R.upto(Nat.sub(len, 1n+last), 1n+last), R.upto(Nat.min(last, len), 0n), rp.notin_above(Nat.sub(len, 1n+last), 1n+last, last, LNat.lt_succ(last)), rp.notin_below(Nat.min(last, len), last, LNat.rp.min_le(last, len)))
 
 # The picks
 # ---------
@@ -63,7 +63,7 @@ def rp.back_sel(c: Bool, +x: Nat, +last: Nat, +ts: List<&2, R.Tried>, +backoff: 
   match c:
     case True{}:
       +w = Nat.max(backoff, R.server(x, ts))
-      LBool.rp.and_tt(Nat.is_eq(w, w), Bool.and(Bool.not(Nat.is_eq(x, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, max))), Equal.sym(Bool, True{}, Nat.is_eq(w, w), LNat.rp.eq_refl(w)), LBool.rp.and_tt(Bool.not(Nat.is_eq(x, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, max)), ne, ec))
+      LBool.rp.and_tt(Nat.is_eq(w, w), Bool.and(Bool.not(Nat.is_eq(x, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, max))), Equal.sym(Bool, True{}, Nat.is_eq(w, w), LNat.eq_refl_rev(w)), LBool.rp.and_tt(Bool.not(Nat.is_eq(x, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, max)), ne, ec))
     case False{}:
       ih
 

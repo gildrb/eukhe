@@ -16,13 +16,13 @@ def pcf.leaf_head(+x: Cf.Leaf, +rest: List<&2, Cf.Leaf>) -> {Bool.or(Cf.listed(C
       match o:
         case Cf.Good{}:
           +a = Cf.listed(Cf.applied(rest), p)
-          LBool.ppr.or_l(Bool.or(Nat.is_eq(p, p), a), Cf.listed(Cf.reported(rest), p), LBool.ppr.or_l(Nat.is_eq(p, p), a, LNat.ppr.nat_eq_refl(p)))
+          LBool.ppr.or_l(Bool.or(Nat.is_eq(p, p), a), Cf.listed(Cf.reported(rest), p), LBool.ppr.or_l(Nat.is_eq(p, p), a, LNat.eq_refl(p)))
         case Cf.BadType{}:
           +b = Cf.listed(Cf.reported(rest), p)
-          LBool.ppr.or_r(Cf.listed(Cf.applied(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.ppr.nat_eq_refl(p)))
+          LBool.ppr.or_r(Cf.listed(Cf.applied(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.eq_refl(p)))
         case Cf.Undeclared{}:
           +b = Cf.listed(Cf.reported(rest), p)
-          LBool.ppr.or_r(Cf.listed(Cf.applied(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.ppr.nat_eq_refl(p)))
+          LBool.ppr.or_r(Cf.listed(Cf.applied(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.eq_refl(p)))
 
 # a path that applies or is reported in rest stays so with x before rest
 def pcf.leaf_cons(+x: Cf.Leaf, +rest: List<&2, Cf.Leaf>, +n: Nat, h: {Bool.or(Cf.listed(Cf.applied(rest), n), Cf.listed(Cf.reported(rest), n)) == True{} : Bool}) -> {Bool.or(Cf.listed(Cf.applied(x <> rest), n), Cf.listed(Cf.reported(x <> rest), n)) == True{} : Bool}:

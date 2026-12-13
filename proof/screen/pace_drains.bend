@@ -12,9 +12,9 @@ def ps.sub_le(+n: Nat, +m: Nat) -> {Nat.is_le(Nat.sub(n, m), n) == True{} : Bool
     case 0n _:
       {==}
     case 1n+np 0n:
-      LNat.screen.ps.le_refl(1n+np)
+      LNat.le_refl(1n+np)
     case 1n+np 1n+mp:
-      LNat.screen.ps.le_trans(Nat.sub(np, mp), np, 1n+np, ps.sub_le(np, mp), LNat.screen.ps.le_succ(np))
+      LNat.le_trans(Nat.sub(np, mp), np, 1n+np, ps.sub_le(np, mp), LNat.le_succ(np))
 
 def ps.sub_sub(c: Nat, k: Nat, +n: Nat) -> {Nat.sub(Nat.sub(c, k), n) == Nat.sub(c, Nat.add(k, n)) : Nat}:
   match c k:
@@ -31,9 +31,9 @@ def ps.max_ge(min: Nat, x: Nat, one: {Nat.is_le(1n, min) == True{} : Bool}) -> {
     case 0n _:
       LLogicLogic.absurd({Nat.is_le(1n, Nat.max(0n, x)) == True{} : Bool}, one)
     case 1n+mp 0n:
-      LNat.ps.le0(mp)
+      LNat.zero_le(mp)
     case 1n+mp 1n+xp:
-      LNat.ps.le0(Nat.max(mp, xp))
+      LNat.zero_le(Nat.max(mp, xp))
 
 def ps.eq_of(s: Nat, r: Nat, h1: {Nat.is_le(s, r) == True{} : Bool}, h2: {Nat.is_le(Nat.sub(r, s), 0n) == True{} : Bool}) -> {s == r : Nat}:
   match s r:
@@ -52,11 +52,11 @@ def ps.eq_of(s: Nat, r: Nat, h1: {Nat.is_le(s, r) == True{} : Bool}, h2: {Nat.is
 def ps.drop(+b: Nat, +m: Nat, +x: Nat, hb: {Nat.is_le(b, 1n+m) == True{} : Bool}, hx: {Nat.is_le(1n, x) == True{} : Bool}) -> {Nat.is_le(Nat.sub(b, Nat.min(b, x)), m) == True{} : Bool}:
   match b x:
     case 0n _:
-      LNat.ps.le0(m)
+      LNat.zero_le(m)
     case 1n+bp 0n:
       LLogicLogic.absurd({Nat.is_le(Nat.sub(1n+bp, Nat.min(1n+bp, 0n)), m) == True{} : Bool}, hx)
     case 1n+bp 1n+xp:
-      LNat.screen.ps.le_trans(Nat.sub(bp, Nat.min(bp, xp)), bp, m, ps.sub_le(bp, Nat.min(bp, xp)), hb)
+      LNat.le_trans(Nat.sub(bp, Nat.min(bp, xp)), bp, m, ps.sub_le(bp, Nat.min(bp, xp)), hb)
 
 def ps.drop_after(+r: Nat, +s: Nat, +m: Nat, +x: Nat, hb: {Nat.is_le(Nat.sub(r, s), 1n+m) == True{} : Bool}, hx: {Nat.is_le(1n, x) == True{} : Bool}) -> {Nat.is_le(Nat.sub(r, Nat.add(s, Nat.min(Nat.sub(r, s), x))), m) == True{} : Bool}:
   %ps.sub_sub(r, s, Nat.min(Nat.sub(r, s), x)) : {Nat.is_le(_, m) == True{} : Bool}

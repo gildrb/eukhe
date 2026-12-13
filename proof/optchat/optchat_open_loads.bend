@@ -59,7 +59,7 @@ def ol.bs_refl(x: List<&2, Bool>) -> {S.bits_same(x, x) == True{} : Bool}:
 
 def ol.eq_t(+a: Nat, -b: Nat, ab: {a == b : Nat}) -> {Nat.is_eq(a, b) == True{} : Bool}:
   %ab : {Nat.is_eq(a, _) == True{} : Bool}
-  LNat.child.pc.eq_refl(a)
+  LNat.eq_refl(a)
 
 def ol.bs_ne(r: Bool, +a: Nat, +b: Nat, er: {S.bits_same(OBits.Bits.of(a), OBits.Bits.of(b)) == r : Bool}, eq: {Nat.is_eq(a, b) == False{} : Bool}) -> {S.bits_same(OBits.Bits.of(a), OBits.Bits.of(b)) == False{} : Bool}:
   match r:

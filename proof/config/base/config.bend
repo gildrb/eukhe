@@ -99,7 +99,7 @@ def pcf.app_hit.step(b: Bool, w: Nat, v: Nat, l1: Maybe<&2, Nat>, l2: Maybe<&2, 
 def pcf.app_hit(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Cf.lookup(List.append(&2, Cf.Entry, d, [Cf.Entry{k, v}]), k) == pcf.or_some(Cf.lookup(d, k), v) : Maybe<&2, Nat>}:
   match d:
     case Nil{}:
-      %Equal.sym(Bool, Nat.is_eq(k, k), True{}, LNat.ppr.nat_eq_refl(k)) : {Cf.pick(_, v, None{}) == Some{v} : Maybe<&2, Nat>}
+      %Equal.sym(Bool, Nat.is_eq(k, k), True{}, LNat.eq_refl(k)) : {Cf.pick(_, v, None{}) == Some{v} : Maybe<&2, Nat>}
       {==}
     case e <> +rest:
       match e:
@@ -148,7 +148,7 @@ def pcf.set_hit(+d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Cf.lookup(Cf.set(d
 def pcf.not_both.go(b: Bool, +i: Nat, +j: Nat, +k: Nat, e: {Nat.is_eq(i, k) == b : Bool}, h: {Nat.is_eq(k, j) == False{} : Bool}) -> {Bool.and(b, Nat.is_eq(i, j)) == False{} : Bool}:
   match b:
     case True{}:
-      %Equal.sym(Nat, i, k, LLogicNat.ppr.nat_eq_true(i, k, e)) : {Nat.is_eq(_, j) == False{} : Bool}
+      %Equal.sym(Nat, i, k, LLogicNat.eq_of_is_eq(i, k, e)) : {Nat.is_eq(_, j) == False{} : Bool}
       h
     case False{}:
       {==}

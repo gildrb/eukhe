@@ -71,8 +71,8 @@ def cs.trans(a: ONode.Node, b: ONode.Node, c: ONode.Node, +e1: {S.same(a, b) == 
       %l2 : {Bool.and(Nat.is_eq(lb, _), Nat.is_eq(va, vc)) == True{} : Bool}
       %Equal.sym(Nat, va, vb, v1) : {Bool.and(Nat.is_eq(lb, lb), Nat.is_eq(_, vc)) == True{} : Bool}
       %v2 : {Bool.and(Nat.is_eq(lb, lb), Nat.is_eq(vb, _)) == True{} : Bool}
-      %Equal.sym(Bool, Nat.is_eq(lb, lb), True{}, LNat.child.pc.eq_refl(lb)) : {Bool.and(_, Nat.is_eq(vb, vb)) == True{} : Bool}
-      LNat.child.pc.eq_refl(vb)
+      %Equal.sym(Bool, Nat.is_eq(lb, lb), True{}, LNat.eq_refl(lb)) : {Bool.and(_, Nat.is_eq(vb, vb)) == True{} : Bool}
+      LNat.eq_refl(vb)
 
 # One node exactly
 # ----------------

@@ -24,9 +24,9 @@ def dc.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +sw: Nat, 
     case False{}:
       (ea, pf) = M
       +F = LW.fw.fresh_of(ts, to, w, R.order(last, len), last, LRetry.rp.order_notin(last, len), pf)
-      +w0 = LLogicNat.rp.eq_true(w, 0n, LLogicBool.and_l(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
+      +w0 = LLogicNat.eq_of_is_eq(w, 0n, LLogicBool.and_l(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
       %Equal.sym(Nat, w, 0n, w0) : {Nat.is_le(_, m) == True{} : Bool}
-      LNat.rp.le_zero(m)
+      LNat.zero_le(m)
 
 def dc.split(+len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +sw: Nat, +b: Nat, +m: Nat, +to: Nat, +w: Nat, sp: LW.fw.Split(len, ts, last, R.Policy{sw, b, m}, to, w)) -> {Nat.is_le(w, m) == True{} : Bool}:
   (B, S) = sp

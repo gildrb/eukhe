@@ -109,7 +109,7 @@ def pt.get_below(X: List<&2, Tr.Ent>, +y: Nat, +al: {Tr.above(y, X) == True{} : 
     case Nil{}:
       {==}
     case +h <> +r:
-      Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(h <> r, y), Tr.get(r, y), None{}, pt.get_miss(h, r, y, LNat.pt.lt_ne_r(y, Tr.Ent.k(h), al)), pt.get_below(r, y, LATreeAbove.pt.above_tail(y, h, r, al, st), LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)))
+      Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(h <> r, y), Tr.get(r, y), None{}, pt.get_miss(h, r, y, LNat.lt_ne_r(y, Tr.Ent.k(h), al)), pt.get_below(r, y, LATreeAbove.pt.above_tail(y, h, r, al, st), LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)))
 
 def pt.get_put_go(+t: List<&2, Tr.Ent>, +k: Nat, +p: Nat, +v: Nat, +x: Nat, c: Bool, ec: {Nat.is_eq(k, x) == c : Bool}) -> {Tr.get(Tr.set(t, Tr.Ent{k, p, v}), x) == LALogic.tree.pt.pick(c, Some{Tr.Ent{k, p, v}}, Tr.get(t, x)) : Maybe<&2, Tr.Ent>}:
   match c:

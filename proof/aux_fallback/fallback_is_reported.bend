@@ -15,10 +15,10 @@ def ppr.key_eq_true(a: Af.Key, b: Af.Key, +h: {Af.Key.eq(a, b) == True{} : Bool}
   match a b:
     case Af.K{+ap, +as1, +ar} Af.K{+bp, +bs1, +br}:
       +i = Bool.and(Nat.is_eq(as1, bs1), Nat.is_eq(ar, br))
-      +ep = LLogicNat.ppr.nat_eq_true(ap, bp, LLogicBool.and_l(Nat.is_eq(ap, bp), i, h))
+      +ep = LLogicNat.eq_of_is_eq(ap, bp, LLogicBool.and_l(Nat.is_eq(ap, bp), i, h))
       +hs = LLogicBool.and_r(Nat.is_eq(ap, bp), i, h)
-      +es = LLogicNat.ppr.nat_eq_true(as1, bs1, LLogicBool.and_l(Nat.is_eq(as1, bs1), Nat.is_eq(ar, br), hs))
-      +er = LLogicNat.ppr.nat_eq_true(ar, br, LLogicBool.and_r(Nat.is_eq(as1, bs1), Nat.is_eq(ar, br), hs))
+      +es = LLogicNat.eq_of_is_eq(as1, bs1, LLogicBool.and_l(Nat.is_eq(as1, bs1), Nat.is_eq(ar, br), hs))
+      +er = LLogicNat.eq_of_is_eq(ar, br, LLogicBool.and_r(Nat.is_eq(as1, bs1), Nat.is_eq(ar, br), hs))
       %ep : {Af.K{ap, as1, ar} == Af.K{_, bs1, br} : Af.Key}
       %es : {Af.K{ap, as1, ar} == Af.K{ap, _, br} : Af.Key}
       %er : {Af.K{ap, as1, ar} == Af.K{ap, as1, _} : Af.Key}

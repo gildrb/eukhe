@@ -39,14 +39,14 @@ def itu.eu(-G: Type, e: {M.Early{} == M.Under{} : M.Over}) -> G:
 def itu.dm(n: Nat, m: Nat, +d: Nat, +r: Nat) -> {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)), Nat.add(n, d)) == True{} : Bool}:
   match n:
     case 0n:
-      LNat.pu.le_refl(d)
+      LNat.le_refl(d)
     case 1n++np:
       match m:
         case 0n:
           %LNat.add_succ(np, d) : {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)), _) == True{} : Bool}
           itu.dm(np, r, 1n+d, 0n)
         case 1n++mp:
-          LNat.pu.le_succ_r(Pair.fst(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r)), Nat.add(np, d), itu.dm(np, mp, d, 1n+r))
+          LNat.le_step(Pair.fst(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r)), Nat.add(np, d), itu.dm(np, mp, d, 1n+r))
 
 # (1 + p) / 2 <= p
 def itu.half(+p: Nat) -> {Nat.is_le(Nat.div(1n+p, 2n), p) == True{} : Bool}:
@@ -60,13 +60,13 @@ def itu.below(s: Nat, +t: Nat, l0: {Nat.is_le(s, 0n) == False{} : Bool}, small: 
       Logic.absurd_true({Nat.is_lt(t, 0n) == True{} : Bool}, l0)
     case 1n++p:
       %Equal.sym(Bool, Nat.is_lt(t, 1n+p), Nat.is_le(1n+t, 1n+p), LAThreshold.gt.lt_le(t, 1n+p)) : {_ == True{} : Bool}
-      LNat.pu.le_trans(t, Nat.div(1n+p, 2n), p, small, itu.half(p))
+      LNat.le_trans(t, Nat.div(1n+p, 2n), p, small, itu.half(p))
 
 # t < s <= l: t < l
 def itu.lt_le(+t: Nat, +s: Nat, +l: Nat, ts: {Nat.is_lt(t, s) == True{} : Bool}, sl: {Nat.is_le(s, l) == True{} : Bool}) -> {Nat.is_lt(t, l) == True{} : Bool}:
   +a = Equal.trans(Bool, Nat.is_le(1n+t, s), Nat.is_lt(t, s), True{}, Equal.sym(Bool, Nat.is_lt(t, s), Nat.is_le(1n+t, s), LAThreshold.gt.lt_le(t, s)), ts)
   %Equal.sym(Bool, Nat.is_lt(t, l), Nat.is_le(1n+t, l), LAThreshold.gt.lt_le(t, l)) : {_ == True{} : Bool}
-  LNat.pu.le_trans(1n+t, s, l, a, sl)
+  LNat.le_trans(1n+t, s, l, a, sl)
 
 # The threshold
 # -------------
@@ -88,7 +88,7 @@ def itu.early(x: Bool, e: {M.over.early(x) == M.Under{} : M.Over}) -> {x == Fals
 
 # no margin
 def itu.flat(+lim: Nat, +t: Nat, m: M.Z, l0: {Nat.is_le(lim, 0n) == False{} : Bool}, small: {Nat.is_le(t, Nat.div(lim, 2n)) == True{} : Bool}, mu: {M.over.margin(lim, t, m) == M.Under{} : M.Over}) -> {M.over.at(Nat.is_le(lim, t), lim, t, m) == M.Under{} : M.Over}:
-  %Equal.sym(Bool, Nat.is_le(lim, t), False{}, LNat.pi.lt_nle(t, lim, itu.below(lim, t, l0, small))) : {M.over.at(_, lim, t, m) == M.Under{} : M.Over}
+  %Equal.sym(Bool, Nat.is_le(lim, t), False{}, LNat.lt_not_le(t, lim, itu.below(lim, t, l0, small))) : {M.over.at(_, lim, t, m) == M.Under{} : M.Over}
   mu
 
 def itu.up0(+lim: Nat, +t: Nat, live: {M.over.at(Nat.is_le(lim, 0n), lim, 0n, M.Up{0n}) == M.Under{} : M.Over}, small: {Nat.is_le(t, Nat.div(Nat.sub(lim, 0n), 2n)) == True{} : Bool}) -> {M.over.at(Nat.is_le(lim, t), lim, t, M.Up{0n}) == M.Under{} : M.Over}:
@@ -108,9 +108,9 @@ def itu.up(+lim: Nat, +t: Nat, +b: Nat, +live: {M.over.at(Nat.is_le(lim, 0n), li
   +l0 = itu.pos(lim, M.Up{1n+b}, live)
   +live1 = itu.live1(lim, b, l0, live)
   +lts = itu.below(s, t, itu.early(Nat.is_le(s, 0n), live1), small)
-  +ltl = itu.lt_le(t, s, lim, lts, LNat.pu.sub_le_self(lim, 1n+b))
-  %Equal.sym(Bool, Nat.is_le(lim, t), False{}, LNat.pi.lt_nle(t, lim, ltl)) : {M.over.at(_, lim, t, M.Up{1n+b}) == M.Under{} : M.Over}
-  %Equal.sym(Bool, Nat.is_le(s, t), False{}, LNat.pi.lt_nle(t, s, lts)) : {M.over.early(_) == M.Under{} : M.Over}
+  +ltl = itu.lt_le(t, s, lim, lts, LNat.sub_le(lim, 1n+b))
+  %Equal.sym(Bool, Nat.is_le(lim, t), False{}, LNat.lt_not_le(t, lim, ltl)) : {M.over.at(_, lim, t, M.Up{1n+b}) == M.Under{} : M.Over}
+  %Equal.sym(Bool, Nat.is_le(s, t), False{}, LNat.lt_not_le(t, s, lts)) : {M.over.early(_) == M.Under{} : M.Over}
   {==}
 
 def itu.over(+t: Nat, +v: Nat, +r: M.Z, m: M.Z, live: {M.over(True{}, 0n, 1n+v, r, m) == M.Under{} : M.Over}, small: {Nat.is_le(t, M.target(1n+v, r, m)) == True{} : Bool}) -> {M.over(True{}, t, 1n+v, r, m) == M.Under{} : M.Over}:
@@ -136,7 +136,7 @@ def itu.lt_up(+lim: Nat, +t: Nat, +b: Nat, +live: {M.over.at(Nat.is_le(lim, 0n),
   +l0 = itu.pos(lim, M.Up{1n+b}, live)
   +live1 = itu.live1(lim, b, l0, live)
   +lts = itu.below(s, t, itu.early(Nat.is_le(s, 0n), live1), small)
-  itu.lt_le(t, s, lim, lts, LNat.pu.sub_le_self(lim, 1n+b))
+  itu.lt_le(t, s, lim, lts, LNat.sub_le(lim, 1n+b))
 
 def itu.lt_down(+lim: Nat, +t: Nat, +c: Nat, live: {M.over.at(Nat.is_le(lim, 0n), lim, 0n, M.Down{c}) == M.Under{} : M.Over}, small: {Nat.is_le(t, Nat.div(lim, 2n)) == True{} : Bool}) -> {Nat.is_lt(t, lim) == True{} : Bool}:
   itu.below(lim, t, itu.pos(lim, M.Down{c}, live), small)
@@ -157,15 +157,15 @@ def itu.lt_lim(+t: Nat, +v: Nat, +r: M.Z, m: M.Z, live: {M.over(True{}, 0n, 1n+v
 def itu.lim_hard(+w: Nat, r: M.Z) -> {Nat.is_le(M.limit_at(w, r), M.hard_at(w, r)) == True{} : Bool}:
   match r:
     case M.Up{+a}:
-      LNat.pu.sub_le_self(1n+w, a)
+      LNat.sub_le(1n+w, a)
     case M.Down{+a}:
-      LNat.pu.le_refl(Nat.add(2n+a, w))
+      LNat.le_refl(Nat.add(2n+a, w))
 
 # a request within the target is within the hard window
 def itu.within(+t: Nat, +v: Nat, +r: M.Z, +m: M.Z, live: {M.over(True{}, 0n, 1n+v, r, m) == M.Under{} : M.Over}, small: {Nat.is_le(t, M.target(1n+v, r, m)) == True{} : Bool}) -> {Nat.is_le(M.hard_at(1n+v, r), t) == False{} : Bool}:
   +lim = M.limit_at(1n+v, r)
   +hard = M.hard_at(1n+v, r)
-  LNat.pi.lt_nle(t, hard, itu.lt_le(t, lim, hard, itu.lt_lim(t, v, r, m, live, small), itu.lim_hard(1n+v, r)))
+  LNat.lt_not_le(t, hard, itu.lt_le(t, lim, hard, itu.lt_lim(t, v, r, m, live, small), itu.lim_hard(1n+v, r)))
 
 # a request within the window after a turn under every threshold
 def itu.due(-t: Nat, +last: Nat, +v: Nat, +r: M.Z, +m: M.Z, e: {Nat.is_le(M.hard_at(1n+v, r), t) == False{} : Bool}, u: {M.over(True{}, last, 1n+v, r, m) == M.Under{} : M.Over}) -> {M.due(True{}, t, last, 1n+v, r, m) == M.Under{} : M.Over}:

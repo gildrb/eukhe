@@ -20,7 +20,7 @@ def jo.cons(+y: Nat, -rest: List<&2, Nat>, -x: Nat, g: jo.G(rest, x)) -> jo.G(y 
 def jo.head(b: Bool, +y: Nat, +x: Nat, +rest: List<&2, Nat>, eb: {Nat.is_eq(y, x) == b : Bool}, found: {Bool.or(Nat.is_eq(y, x), Jb.elem(rest, x)) == True{} : Bool}, ih: {Jb.elem(rest, x) == True{} : Bool} -> jo.G(rest, x)) -> jo.G(y <> rest, x):
   match b:
     case True{}:
-      (Nil{}, (rest, Equal.cong(Nat, List<&2, Nat>, z => z <> rest, y, x, LLogicNat.pq.eq_true(y, x, eb))))
+      (Nil{}, (rest, Equal.cong(Nat, List<&2, Nat>, z => z <> rest, y, x, LLogicNat.eq_of_is_eq(y, x, eb))))
     case False{}:
       +er = Equal.trans(Bool, Jb.elem(rest, x), Bool.or(Nat.is_eq(y, x), Jb.elem(rest, x)), True{}, Equal.sym(Bool, Bool.or(Nat.is_eq(y, x), Jb.elem(rest, x)), Jb.elem(rest, x), Equal.cong(Bool, Bool, v => Bool.or(v, Jb.elem(rest, x)), Nat.is_eq(y, x), False{}, eb)), found)
       jo.cons(y, rest, x, ih(er))

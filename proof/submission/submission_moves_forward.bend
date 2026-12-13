@@ -30,9 +30,9 @@ def Submission.submission_moves_forward(s, c):
         case Sb.Place{f}:
           {==}
         case Sb.Answer{a}:
-          LNat.cb_nat_refl(e)
+          LNat.eq_refl(e)
         case Sb.Drop{}:
-          LNat.cb_nat_refl(e)
+          LNat.eq_refl(e)
     case Sb.InAnswered{e, a}:
       {==}
     case Sb.InDropped{m}:

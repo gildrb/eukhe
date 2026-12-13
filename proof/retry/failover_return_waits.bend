@@ -26,7 +26,7 @@ def rwt.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +p: R.Pol
       +k2 = LLogicBool.and_r(Nat.is_eq(Nat.max(B, S), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X))), K)
       +k3 = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X)), k2)
       +gt = LLogicBool.and_l(Nat.is_gt(w, 0n), Nat.is_le(w, X), k3)
-      +ge = LNat.rp.ge_move(Nat.max(B, S), w, S, LLogicNat.rp.eq_true(Nat.max(B, S), w, k1), Nat.max_ge_r(B, S))
+      +ge = LNat.rp.ge_move(Nat.max(B, S), w, S, LLogicNat.eq_of_is_eq(Nat.max(B, S), w, k1), Nat.max_ge_r(B, S))
       (gt, Equal.trans(Bool, Nat.is_ge(w, Retry.rs.wait(to, ts, 0n)), Nat.is_ge(w, S), True{}, Equal.cong(Nat, Bool, z => Nat.is_ge(w, z), Retry.rs.wait(to, ts, 0n), S, Equal.sym(Nat, S, Retry.rs.wait(to, ts, 0n), LW.fw.wait(to, ts, 0n))), ge))
     case False{}:
       (ea, pf) = M

@@ -99,7 +99,7 @@ def pp.stops(rest: List<&2, List<&2, Nat>>, +seg: List<&2, Nat>, +cap: Nat, +s: 
 
 def pp.run_stops(+cap: Nat, +s: Nat, +hist: List<&2, Nat>, +seg: List<&2, Nat>, +segs: List<&2, List<&2, Nat>>, r: Pr.Repeats(seg <> segs, hist), long: {Nat.is_le(Nat.add(cap, cap), List.length(&2, List<&2, Nat>, seg <> segs)) == True{} : Bool}) -> {Pr.Run.stopped(Pr.run(seg <> segs, cap, hist, Pr.Go{s})) == True{} : Bool}:
   +l = List.length(&2, List<&2, Nat>, segs)
-  pp.stops(segs, seg, cap, s, hist, r, LNat.child.pc.le_trans(Nat.add(cap, cap), 1n+l, Nat.add(1n+s, l), long, LNat.child.pc.le_add(s, l)))
+  pp.stops(segs, seg, cap, s, hist, r, LNat.le_trans(Nat.add(cap, cap), 1n+l, Nat.add(1n+s, l), long, LNat.le_add_left(s, l)))
 
 # a stopped verdict is Stop with its count
 def pp.stop_of(g: Pr.Run, e: {Pr.Run.stopped(g) == True{} : Bool}) -> {g == Pr.Stop{Pr.Run.stalls(g)} : Pr.Run}:

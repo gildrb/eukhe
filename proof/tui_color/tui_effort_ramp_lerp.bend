@@ -99,7 +99,7 @@ def rl.e_up(+a: Nat, +b: Nat, +k: Nat, +l: Nat, +eu: {Nat.is_le(a, b) == True{} 
   +N = {1n+l : Nat}
   +m = Nat.sub(l, k)
   +d = Nat.sub(b, a)
-  +km = Equal.trans(Nat, Nat.add(m, K), Nat.add(K, m), N, LNat.pa.add_comm(m, K), Equal.cong(Nat, Nat, z => 1n+z, Nat.add(k, m), l, LNat.pu.sub_add(k, l, le)))
+  +km = Equal.trans(Nat, Nat.add(m, K), Nat.add(K, m), N, LNat.add_comm(m, K), Equal.cong(Nat, Nat, z => 1n+z, Nat.add(k, m), l, LNat.pu.sub_add(k, l, le)))
   %LNat.pu.sub_add(a, b, eu) : {Nat.add(Nat.mul(a, N), Nat.mul(K, d)) == Nat.add(Nat.mul(a, m), Nat.mul(_, K)) : Nat}
   %Equal.sym(Nat, Nat.mul(Nat.add(a, d), K), Nat.add(Nat.mul(a, K), Nat.mul(d, K)), LA.pu.mul_add_r(a, d, K)) : {Nat.add(Nat.mul(a, N), Nat.mul(K, d)) == Nat.add(Nat.mul(a, m), _) : Nat}
   %LA.pu.add_assoc(Nat.mul(a, m), Nat.mul(a, K), Nat.mul(d, K)) : {Nat.add(Nat.mul(a, N), Nat.mul(K, d)) == _ : Nat}
@@ -115,12 +115,12 @@ def rl.e_down(+a: Nat, +b: Nat, +k: Nat, +l: Nat, +eu: {Nat.is_le(a, b) == False
   +N = {1n+l : Nat}
   +m = Nat.sub(l, k)
   +d = Nat.sub(a, b)
-  +km = Equal.trans(Nat, Nat.add(m, K), Nat.add(K, m), N, LNat.pa.add_comm(m, K), Equal.cong(Nat, Nat, z => 1n+z, Nat.add(k, m), l, LNat.pu.sub_add(k, l, le)))
+  +km = Equal.trans(Nat, Nat.add(m, K), Nat.add(K, m), N, LNat.add_comm(m, K), Equal.cong(Nat, Nat, z => 1n+z, Nat.add(k, m), l, LNat.pu.sub_add(k, l, le)))
   +ba = LA.pu.lt_le(b, a, LA.pu.not_le_lt(a, b, eu))
   %LNat.pu.sub_add(b, a, ba) : {Nat.add(Nat.mul(b, N), Nat.mul(m, d)) == Nat.add(Nat.mul(_, m), Nat.mul(b, K)) : Nat}
   %Equal.sym(Nat, Nat.mul(Nat.add(b, d), m), Nat.add(Nat.mul(b, m), Nat.mul(d, m)), LA.pu.mul_add_r(b, d, m)) : {Nat.add(Nat.mul(b, N), Nat.mul(m, d)) == Nat.add(_, Nat.mul(b, K)) : Nat}
   %Equal.sym(Nat, Nat.add(Nat.add(Nat.mul(b, m), Nat.mul(d, m)), Nat.mul(b, K)), Nat.add(Nat.mul(b, m), Nat.add(Nat.mul(d, m), Nat.mul(b, K))), LA.pu.add_assoc(Nat.mul(b, m), Nat.mul(d, m), Nat.mul(b, K))) : {Nat.add(Nat.mul(b, N), Nat.mul(m, d)) == _ : Nat}
-  %LNat.pa.add_comm(Nat.mul(b, K), Nat.mul(d, m)) : {Nat.add(Nat.mul(b, N), Nat.mul(m, d)) == Nat.add(Nat.mul(b, m), _) : Nat}
+  %LNat.add_comm(Nat.mul(b, K), Nat.mul(d, m)) : {Nat.add(Nat.mul(b, N), Nat.mul(m, d)) == Nat.add(Nat.mul(b, m), _) : Nat}
   %LA.pu.add_assoc(Nat.mul(b, m), Nat.mul(b, K), Nat.mul(d, m)) : {Nat.add(Nat.mul(b, N), Nat.mul(m, d)) == _ : Nat}
   %rl.mul_add_l(b, m, K) : {Nat.add(Nat.mul(b, N), Nat.mul(m, d)) == Nat.add(_, Nat.mul(d, m)) : Nat}
   %Equal.sym(Nat, Nat.add(m, K), N, km) : {Nat.add(Nat.mul(b, N), Nat.mul(m, d)) == Nat.add(Nat.mul(b, _), Nat.mul(d, m)) : Nat}
@@ -164,7 +164,7 @@ def rex.go(+k: Nat, +l: Nat, +done: Nat, +lo: TC.Px, +hi: TC.Px, +n: Nat, +le: {
   -> {List.get(&2, TC.Px, TC.ramp.go(1n+l, done, lo, hi, n), k) == Some{TC.rung(lo, hi, 1n+Nat.add(done, k), Nat.sub(l, k), n)} : Maybe<&2, TC.Px>}:
   match k:
     case 0n:
-      %Equal.sym(Nat, Nat.add(done, 0n), done, LNat.pa.add_zero(done)) : {List.get(&2, TC.Px, TC.ramp.go(1n+l, done, lo, hi, n), 0n) == Some{TC.rung(lo, hi, 1n+_, Nat.sub(l, 0n), n)} : Maybe<&2, TC.Px>}
+      %Equal.sym(Nat, Nat.add(done, 0n), done, LNat.add_zero(done)) : {List.get(&2, TC.Px, TC.ramp.go(1n+l, done, lo, hi, n), 0n) == Some{TC.rung(lo, hi, 1n+_, Nat.sub(l, 0n), n)} : Maybe<&2, TC.Px>}
       %LNat.pj.sub_zero(l) : {List.get(&2, TC.Px, TC.ramp.go(1n+l, done, lo, hi, n), 0n) == Some{TC.rung(lo, hi, 1n+done, _, n)} : Maybe<&2, TC.Px>}
       {==}
     case 1n+j:

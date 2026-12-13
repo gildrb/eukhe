@@ -93,7 +93,7 @@ def wn_ud(+v: Nat, +d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat
       wn_ud0(d, h)
     case 1n+w:
       %Equal.sym(Nat, Nat.mul(10n, 1n+w), Nat.add(10n, Nat.mul(10n, w)), LNat.wn_mul_succ_r(10n, w)) : {Nat.div(Nat.add(d, _), 10n) == 1n+w : Nat}
-      %Equal.sym(Nat, Nat.add(d, Nat.add(10n, Nat.mul(10n, w))), Nat.add(10n, Nat.add(d, Nat.mul(10n, w))), LNat.wn_add_swap(d, 10n, Nat.mul(10n, w))) : {Nat.div(_, 10n) == 1n+w : Nat}
+      %Equal.sym(Nat, Nat.add(d, Nat.add(10n, Nat.mul(10n, w))), Nat.add(10n, Nat.add(d, Nat.mul(10n, w))), LNat.add_lcomm(d, 10n, Nat.mul(10n, w))) : {Nat.div(_, 10n) == 1n+w : Nat}
       %Equal.sym(Nat, Nat.div(10n+Nat.add(d, Nat.mul(10n, w)), 10n), 1n+Nat.div(Nat.add(d, Nat.mul(10n, w)), 10n), LPair.wn_div_step(Nat.add(d, Nat.mul(10n, w)))) : {_ == 1n+w : Nat}
       Equal.cong(Nat, Nat, k => 1n+k, Nat.div(Nat.add(d, Nat.mul(10n, w)), 10n), w, wn_ud(w, d, h))
 
@@ -104,7 +104,7 @@ def wn_um(+v: Nat, +d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat
       wn_um0(d, h)
     case 1n+w:
       %Equal.sym(Nat, Nat.mul(10n, 1n+w), Nat.add(10n, Nat.mul(10n, w)), LNat.wn_mul_succ_r(10n, w)) : {Nat.mod(Nat.add(d, _), 10n) == d : Nat}
-      %Equal.sym(Nat, Nat.add(d, Nat.add(10n, Nat.mul(10n, w))), Nat.add(10n, Nat.add(d, Nat.mul(10n, w))), LNat.wn_add_swap(d, 10n, Nat.mul(10n, w))) : {Nat.mod(_, 10n) == d : Nat}
+      %Equal.sym(Nat, Nat.add(d, Nat.add(10n, Nat.mul(10n, w))), Nat.add(10n, Nat.add(d, Nat.mul(10n, w))), LNat.add_lcomm(d, 10n, Nat.mul(10n, w))) : {Nat.mod(_, 10n) == d : Nat}
       %Equal.sym(Nat, Nat.mod(10n+Nat.add(d, Nat.mul(10n, w)), 10n), Nat.mod(Nat.add(d, Nat.mul(10n, w)), 10n), LPair.wn_mod_step(Nat.add(d, Nat.mul(10n, w)))) : {_ == d : Nat}
       wn_um(w, d, h)
 
@@ -155,7 +155,7 @@ def wn_lth(+q: Nat, +g: Nat, +e: Nat, +u: List<&2, Nat>, +eq: {LLogicNat.wo_valu
         wn_um(LLogicNat.wo_value(u), e, he))
       +fuel = Equal.trans(Bool, Nat.is_le(LLogicNat.wo_value(u), f), Nat.is_le(Nat.div(1n+p, 10n), f), True{},
         Equal.cong(Nat, Bool, x => Nat.is_le(x, f), LLogicNat.wo_value(u), Nat.div(1n+p, 10n), Equal.sym(Nat, Nat.div(1n+p, 10n), LLogicNat.wo_value(u), ed)),
-        LNat.wn_le_trans(Nat.div(1n+p, 10n), p, f, LPair.wn_div_lt(p), h))
+        LNat.le_trans(Nat.div(1n+p, 10n), p, f, LPair.wn_div_lt(p), h))
       %Equal.sym(Nat, Nat.mod(1n+p, 10n), e, em) : {_ <> LLogicList.wn_L(f, Nat.div(1n+p, 10n)) == e <> u : List<&2, Nat>}
       %Equal.sym(Nat, Nat.div(1n+p, 10n), LLogicNat.wo_value(u), ed) : {e <> LLogicList.wn_L(f, _) == e <> u : List<&2, Nat>}
       %Equal.sym(List<&2, Nat>, LLogicList.wn_L(f, LLogicNat.wo_value(u)), u, rec(e, f, cu, fuel)) : {e <> _ == e <> u : List<&2, Nat>}

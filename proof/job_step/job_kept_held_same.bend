@@ -32,7 +32,7 @@ def jh.beq(r: Bool, q: Bool, h: {Jb.b.eq(r, q) == True{} : Bool}) -> {r == q : B
 
 def jh.fin(+i: Nat, +r: Bool, +h: Nat, +q: Bool, p: {Nat.is_eq(i, h) == True{} : Bool} & {Jb.b.eq(r, q) == True{} : Bool}) -> {Jb.Slot{h, q} == Jb.Slot{i, r} : Jb.Slot}:
   (ei, er) = p
-  %LLogicNat.pq.eq_true(i, h, ei) : {Jb.Slot{_, q} == Jb.Slot{i, r} : Jb.Slot}
+  %LLogicNat.eq_of_is_eq(i, h, ei) : {Jb.Slot{_, q} == Jb.Slot{i, r} : Jb.Slot}
   %jh.beq(r, q, er) : {Jb.Slot{i, _} == Jb.Slot{i, r} : Jb.Slot}
   {==}
 

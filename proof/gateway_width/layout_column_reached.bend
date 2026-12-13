@@ -74,7 +74,7 @@ def lcr.lt_max_r(x: Nat, y: Nat, i: Nat, h: {Nat.is_lt(i, Nat.max(x, y)) == True
     case 1n+p 0n 0n:
       LLogicLogic.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, hx)
     case 1n+p 0n 1n+k:
-      LLogicLogic.absurd({Nat.is_lt(1n+k, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_le(p, k), True{}, Equal.sym(Bool, Nat.is_le(p, k), False{}, LNat.pc.lt_not_le(k, p, h)), hx))
+      LLogicLogic.absurd({Nat.is_lt(1n+k, 0n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_le(p, k), True{}, Equal.sym(Bool, Nat.is_le(p, k), False{}, LNat.lt_not_le(k, p, h)), hx))
     case 1n+p 1n+q 0n:
       {==}
     case 1n+p 1n+q 1n+k:
@@ -82,7 +82,7 @@ def lcr.lt_max_r(x: Nat, y: Nat, i: Nat, h: {Nat.is_lt(i, Nat.max(x, y)) == True
 
 # x is 0 and not x <= c: anything follows
 def lcr.zero_absurd(-G: Type, -x: Nat, c: Nat, ez: {x == 0n : Nat}, eb: {Nat.is_le(x, c) == False{} : Bool}) -> G:
-  LLogicLogic.absurd(G, Equal.trans(Bool, False{}, Nat.is_le(0n, c), True{}, Equal.trans(Bool, False{}, Nat.is_le(x, c), Nat.is_le(0n, c), Equal.sym(Bool, Nat.is_le(x, c), False{}, eb), Equal.cong(Nat, Bool, y => Nat.is_le(y, c), x, 0n, ez)), LNat.compactor.pc.le_zero(c)))
+  LLogicLogic.absurd(G, Equal.trans(Bool, False{}, Nat.is_le(0n, c), True{}, Equal.trans(Bool, False{}, Nat.is_le(x, c), Nat.is_le(0n, c), Equal.sym(Bool, Nat.is_le(x, c), False{}, eb), Equal.cong(Nat, Bool, y => Nat.is_le(y, c), x, 0n, ez)), LNat.zero_le(c)))
 
 # Cells past the end
 # -----------------
@@ -91,7 +91,7 @@ def lcr.zero_absurd(-G: Type, -x: Nat, c: Nat, ez: {x == 0n : Nat}, eb: {Nat.is_
 def lcr.none_ge(r: List<&2, Nat>, i: Nat, e: {List.get(&2, Nat, r, i) == None{} : Maybe<&2, Nat>}) -> {Nat.is_le(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r)), i) == True{} : Bool}:
   match r:
     case Nil{}:
-      LNat.compactor.pc.le_zero(i)
+      LNat.zero_le(i)
     case w <> rest:
       match i:
         case 0n:
@@ -118,9 +118,9 @@ def lcr.colw_zero(rows: List<&2, List<&2, Nat>>, +i: Nat, h: {Nat.is_le(Gw.cols(
       {==}
     case +r0 <> +rest:
       +h2 = h
-      +ea = lcr.cells_past(r0, i, LNat.wn_le_trans(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Nat.max(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Gw.cols(GatewayWidth.gw_table(rest))), i, LA.gw.le_max_l(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Gw.cols(GatewayWidth.gw_table(rest))), h2))
+      +ea = lcr.cells_past(r0, i, LNat.le_trans(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Nat.max(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Gw.cols(GatewayWidth.gw_table(rest))), i, LA.gw.le_max_l(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Gw.cols(GatewayWidth.gw_table(rest))), h2))
       %Equal.sym(Nat, Gw.get.w(GatewayWidth.gw_cells(r0), Gw.Display{}, i), 0n, ea) : {Nat.max(_, Gw.col.w(GatewayWidth.gw_table(rest), Gw.Display{}, i)) == 0n : Nat}
-      lcr.colw_zero(rest, i, LNat.wn_le_trans(Gw.cols(GatewayWidth.gw_table(rest)), Nat.max(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Gw.cols(GatewayWidth.gw_table(rest))), i, LA.gw.le_max_r(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Gw.cols(GatewayWidth.gw_table(rest))), h2))
+      lcr.colw_zero(rest, i, LNat.le_trans(Gw.cols(GatewayWidth.gw_table(rest)), Nat.max(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Gw.cols(GatewayWidth.gw_table(rest))), i, LA.gw.le_max_r(List.length(&2, List<&2, Nat>, GatewayWidth.gw_cells(r0)), Gw.cols(GatewayWidth.gw_table(rest))), h2))
 
 # Reach
 # -----
@@ -190,7 +190,7 @@ def lcr.reach(rows: List<&2, List<&2, Nat>>, +i: Nat, h: {Nat.is_lt(i, Gw.cols(G
 def lcr.fin(+rows: List<&2, List<&2, Nat>>, +i: Nat, -w: Nat, -j: Nat, -r: List<&2, Nat>, col: {List.get(&2, Nat, Gw.widths(Gw.cols(GatewayWidth.gw_table(rows)), Gw.Display{}, GatewayWidth.gw_table(rows), 0n), i) == Some{w} : Maybe<&2, Nat>}, ew: {List.get(&2, Nat, Gw.widths(Gw.cols(GatewayWidth.gw_table(rows)), Gw.Display{}, GatewayWidth.gw_table(rows), 0n), i) == Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, Nat.add(i, 0n))} : Maybe<&2, Nat>}, pf: {(List.get(&2, List<&2, Nat>, rows, j), List.get(&2, Nat, r, i)) == (Some{r}, Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, i)}) : Maybe<&2, List<&2, Nat>> & Maybe<&2, Nat>}) -> {(List.get(&2, List<&2, Nat>, rows, j), List.get(&2, Nat, r, i)) == (Some{r}, Some{w}) : Maybe<&2, List<&2, Nat>> & Maybe<&2, Nat>}:
   +W = List.get(&2, Nat, Gw.widths(Gw.cols(GatewayWidth.gw_table(rows)), Gw.Display{}, GatewayWidth.gw_table(rows), 0n), i)
   %LA.gw.some_inj(Nat, Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, Nat.add(i, 0n)), w, Equal.trans(Maybe<&2, Nat>, Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, Nat.add(i, 0n))}, W, Some{w}, Equal.sym(Maybe<&2, Nat>, W, Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, Nat.add(i, 0n))}, ew), col)) : {(List.get(&2, List<&2, Nat>, rows, j), List.get(&2, Nat, r, i)) == (Some{r}, Some{_}) : Maybe<&2, List<&2, Nat>> & Maybe<&2, Nat>}
-  %Equal.sym(Nat, Nat.add(i, 0n), i, LNat.wn_add_zero_r(i)) : {(List.get(&2, List<&2, Nat>, rows, j), List.get(&2, Nat, r, i)) == (Some{r}, Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, _)}) : Maybe<&2, List<&2, Nat>> & Maybe<&2, Nat>}
+  %Equal.sym(Nat, Nat.add(i, 0n), i, LNat.add_zero(i)) : {(List.get(&2, List<&2, Nat>, rows, j), List.get(&2, Nat, r, i)) == (Some{r}, Some{Gw.col.w(GatewayWidth.gw_table(rows), Gw.Display{}, _)}) : Maybe<&2, List<&2, Nat>> & Maybe<&2, Nat>}
   pf
 
 # the law's claim, from a cell of column i's width

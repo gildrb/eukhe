@@ -38,7 +38,7 @@ def pcr.none(inbox: List<&2, Ch.Sub>, +n: Nat, +h: {ChildRun.chr_has(inbox, n) =
 def pcr.finds(pre: List<&2, Ch.Sub>, +n: Nat, +f: Ch.Fate, +rest: List<&2, Ch.Sub>, +h: {ChildRun.chr_has(pre, n) == False{} : Bool}) -> {Ch.fate(List.append(&2, Ch.Sub, pre, Ch.Sub{n, f} <> rest), n) == Some{f} : Maybe<&2, Ch.Fate>}:
   match pre:
     case Nil{}:
-      %LNat.child.pc.eq_refl(n) : {Maybe.or(&2, Ch.Fate, Ch.fate.here(Nat.is_eq(n, n), f), Ch.fate(rest, n)) == Maybe.or(&2, Ch.Fate, Ch.fate.here(_, f), Ch.fate(rest, n)) : Maybe<&2, Ch.Fate>}
+      %LNat.eq_refl(n) : {Maybe.or(&2, Ch.Fate, Ch.fate.here(Nat.is_eq(n, n), f), Ch.fate(rest, n)) == Maybe.or(&2, Ch.Fate, Ch.fate.here(_, f), Ch.fate(rest, n)) : Maybe<&2, Ch.Fate>}
       {==}
     case s <> p:
       match s:
@@ -59,10 +59,10 @@ def pcr.act_app(xs: List<&2, Ch.Sub>, +ys: List<&2, Ch.Sub>, +a: Ch.Act) -> {Ch.
 
 # an act that names the id i gives a queued submission i the act's fate
 def pcr.named(+i: Nat, +f: Ch.Fate) -> {[Ch.Sub{i, Ch.Act.hit(Nat.is_eq(i, i), f)}] == [Ch.Sub{i, f}] : List<&2, Ch.Sub>}:
-  %LNat.child.pc.eq_refl(i) : {[Ch.Sub{i, Ch.Act.hit(Nat.is_eq(i, i), f)}] == [Ch.Sub{i, Ch.Act.hit(_, f)}] : List<&2, Ch.Sub>}
+  %LNat.eq_refl(i) : {[Ch.Sub{i, Ch.Act.hit(Nat.is_eq(i, i), f)}] == [Ch.Sub{i, Ch.Act.hit(_, f)}] : List<&2, Ch.Sub>}
   {==}
 
 # the read of report n on the newest submission, when it is n
 def pcr.read_at(+n: Nat, +f: Ch.Fate, +rest: List<&2, Ch.Sub>) -> {Ch.read.at(Nat.is_eq(n, n), n, Ch.Sub{n, f}, rest) == Ch.Sub{n, Ch.Fate.read(f)} <> rest : List<&2, Ch.Sub>}:
-  %LNat.child.pc.eq_refl(n) : {Ch.read.at(Nat.is_eq(n, n), n, Ch.Sub{n, f}, rest) == Ch.read.at(_, n, Ch.Sub{n, f}, rest) : List<&2, Ch.Sub>}
+  %LNat.eq_refl(n) : {Ch.read.at(Nat.is_eq(n, n), n, Ch.Sub{n, f}, rest) == Ch.read.at(_, n, Ch.Sub{n, f}, rest) : List<&2, Ch.Sub>}
   {==}

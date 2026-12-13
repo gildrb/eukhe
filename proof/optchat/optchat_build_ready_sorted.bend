@@ -129,7 +129,7 @@ def bt.tot_l(q: Bool, +lx: Nat, +vx: Nat, +lh: Nat, +vh: Nat, +eq: {Nat.is_eq(lx
       +vlt = bt.and_on(Nat.is_eq(lx, lh), Nat.is_lt(vx, vh), False{}, eq, lv)
       +veq = bt.and_on(Nat.is_eq(lx, lh), Nat.is_eq(vx, vh), False{}, eq, sm)
       %Equal.sym(Nat, lx, lh, e) : {Bool.or(Nat.is_lt(lh, _), Bool.and(Nat.is_eq(lh, _), Nat.is_lt(vh, vx))) == True{} : Bool}
-      bt.or_r(Nat.is_lt(lh, lh), Bool.and(Nat.is_eq(lh, lh), Nat.is_lt(vh, vx)), bt.and_t(Nat.is_eq(lh, lh), Nat.is_lt(vh, vx), LNat.child.pc.eq_refl(lh), bt.tri(vx, vh, vlt, veq)))
+      bt.or_r(Nat.is_lt(lh, lh), Bool.and(Nat.is_eq(lh, lh), Nat.is_lt(vh, vx)), bt.and_t(Nat.is_eq(lh, lh), Nat.is_lt(vh, vx), LNat.eq_refl(lh), bt.tri(vx, vh, vlt, veq)))
 
 # two nodes not named alike, the first not before the second: the second
 # is before the first

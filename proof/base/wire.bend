@@ -109,7 +109,7 @@ def wn_eq_lead(d: Nat, t: Wr.Tok, s: String) -> {Wr.get_nat.lead(d, t, s) == LLo
     case 0n:
       wn_eq_end(t, s, 0n, [0n], {==})
     case 1n++p:
-      wn_eq_go(13n, t, s, 1n+p, [1n+p], Equal.sym(Nat, Nat.add(1n+p, 0n), 1n+p, LNat.wn_add_zero_r(1n+p)))
+      wn_eq_go(13n, t, s, 1n+p, [1n+p], Equal.sym(Nat, Nat.add(1n+p, 0n), 1n+p, LNat.add_zero(1n+p)))
 
 def wn_eq_first(t: Wr.Tok, s: String) -> {Wr.get_nat.first(t, s) == LLogicWire.wo_first((t, s)) : Wr.Dec<Nat>}:
   match t:
@@ -146,7 +146,7 @@ def wn_f1_one(+d: Nat, x: String, +k: Nat, c: {LLogicBool.wn_nz10(d) == True{} :
     case 0n:
       LLogicLogic.absurd({LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit([0n], x))) == LLogicWire.wo_go(k, LLogicWire.wo_peek(x), [0n]) : Wr.Dec<Nat>}, c)
     case 1n+p:
-      %Equal.sym(Nat, k, 13n, Equal.cong(Nat, Nat, LLogicNat.wn_pred, 1n+k, 14n, e)) : {LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit([1n+p], x))) == LLogicWire.wo_go(_, LLogicWire.wo_peek(x), [1n+p]) : Wr.Dec<Nat>}
+      %Equal.sym(Nat, k, 13n, Equal.cong(Nat, Nat, LLogicNat.pred, 1n+k, 14n, e)) : {LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit([1n+p], x))) == LLogicWire.wo_go(_, LLogicWire.wo_peek(x), [1n+p]) : Wr.Dec<Nat>}
       %Equal.sym(Wr.Tok, Wr.tok(Wr.dchar(1n+p)), Wr.Dig{1n+p}, wn_tok_dig(1n+p, c)) : {LLogicWire.wo_first((_, x)) == LLogicWire.wo_go(13n, LLogicWire.wo_peek(x), [1n+p]) : Wr.Dec<Nat>}
       {==}
 
@@ -162,7 +162,7 @@ def wn_f1(t: List<&2, Nat>, +d: Nat, +x: String, +k: Nat, +c: {LLogicBool.wn_okc
       +hd = LLogicBool.and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c)
       +ih = wn_f1(u, e2, SCon{Wr.dchar(d), x}, 1n+k, LLogicBool.and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c),
         Equal.trans(Nat, Nat.add(List.length(&2, Nat, e2 <> u), 1n+k), 1n+Nat.add(List.length(&2, Nat, e2 <> u), k), 14n,
-          LNat.wn_add_succ_r(List.length(&2, Nat, e2 <> u), k), e))
+          LNat.add_succ(List.length(&2, Nat, e2 <> u), k), e))
       %Equal.sym(Wr.Dec<Nat>, LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit(e2 <> u, SCon{Wr.dchar(d), x}))), LLogicWire.wo_go(1n+k, LLogicWire.wo_peek(SCon{Wr.dchar(d), x}), e2 <> u), ih) : {_ == LLogicWire.wo_go(k, LLogicWire.wo_peek(x), d <> (e2 <> u)) : Wr.Dec<Nat>}
       %Equal.sym(Wr.Tok, Wr.tok(Wr.dchar(d)), Wr.Dig{d}, wn_tok_dig(d, hd)) : {LLogicWire.wo_go(1n+k, (_, x), e2 <> u) == LLogicWire.wo_go(k, LLogicWire.wo_peek(x), d <> (e2 <> u)) : Wr.Dec<Nat>}
       {==}
@@ -197,14 +197,14 @@ def wr_put_str_go(a: String, -acc: String, -n: Nat) ->
       {==}
     case SCon{c, +t}:
       %Equal.sym(Nat & String, Wr.put_str.go(t, SCon{c, acc}, 1n+n), (Nat.add(String.length(t), 1n+n), String.reverse.go(t, SCon{c, acc})), wr_put_str_go(t, SCon{c, acc}, 1n+n)) : {_ == (1n+Nat.add(String.length(t), n), String.reverse.go(t, SCon{c, acc})) : Nat & String}
-      %LNat.wn_add_succ_r(String.length(t), n) : {(Nat.add(String.length(t), 1n+n), String.reverse.go(t, SCon{c, acc})) == (_, String.reverse.go(t, SCon{c, acc})) : Nat & String}
+      %LNat.add_succ(String.length(t), n) : {(Nat.add(String.length(t), 1n+n), String.reverse.go(t, SCon{c, acc})) == (_, String.reverse.go(t, SCon{c, acc})) : Nat & String}
       {==}
 
 # a string is its length, then its chars
 def wr_put_str(+a: String, +rest: String) ->
   {Wr.put_str(a, rest) == Wr.put_nat(String.length(a), LLogicString.wr_app(a, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_str.go(a, SNil{}, 0n), (Nat.add(String.length(a), 0n), String.reverse.go(a, SNil{})), wr_put_str_go(a, SNil{}, 0n)) : {Wr.put_str.fin(_, rest) == Wr.put_nat(String.length(a), LLogicString.wr_app(a, rest)) : String}
-  %Equal.sym(Nat, Nat.add(String.length(a), 0n), String.length(a), LNat.wn_add_zero_r(String.length(a))) : {Wr.put_nat(_, String.reverse.go(String.reverse.go(a, SNil{}), rest)) == Wr.put_nat(String.length(a), LLogicString.wr_app(a, rest)) : String}
+  %Equal.sym(Nat, Nat.add(String.length(a), 0n), String.length(a), LNat.add_zero(String.length(a))) : {Wr.put_nat(_, String.reverse.go(String.reverse.go(a, SNil{}), rest)) == Wr.put_nat(String.length(a), LLogicString.wr_app(a, rest)) : String}
   %Equal.sym(String, String.reverse.go(String.reverse.go(a, SNil{}), rest), LLogicString.wr_app(a, rest), LString.wr_rev_rev(a, SNil{}, rest)) : {Wr.put_nat(String.length(a), _) == Wr.put_nat(String.length(a), LLogicString.wr_app(a, rest)) : String}
   {==}
 

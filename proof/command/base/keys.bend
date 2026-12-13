@@ -114,7 +114,7 @@ def kb_front(pre: List<&2, Nat>) -> List<&2, Nat>:
 def kb_front_go(r: List<&2, Nat>, +c: Nat, -p: List<&2, Nat>, es: {CommandNamed.cmd_ends_space.go(r, c) == True{} : Bool}) -> {c <> List.append(&2, Nat, r, p) == List.append(&2, Nat, kb_front.go(r, c), 32n <> p) : List<&2, Nat>}:
   match r:
     case Nil{}:
-      %Equal.sym(Nat, c, 32n, LLogicNat.cb_nat_eq(c, 32n, es)) : {_ <> p == 32n <> p : List<&2, Nat>}
+      %Equal.sym(Nat, c, 32n, LLogicNat.eq_of_is_eq(c, 32n, es)) : {_ <> p == 32n <> p : List<&2, Nat>}
       {==}
     case Con{+d, m}:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, l => c <> l, d <> List.append(&2, Nat, m, p), List.append(&2, Nat, kb_front.go(m, d), 32n <> p), kb_front_go(m, d, p, es))

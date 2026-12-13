@@ -100,21 +100,21 @@ def pc.len_le(inbox: List<&2, Ch.Sub>, kin: {LA.pc.Kin(inbox) == True{} : Bool})
     case s <> +rest:
       match s:
         case Ch.Sub{+m, +f}:
-          LNat.child.pc.le_trans(1n+List.length(&2, Ch.Sub, rest), pc.slots(rest), Nat.add(pc.fwd(f), pc.slots(rest)), pc.old_len(rest, m, kin), LNat.child.pc.le_add(pc.fwd(f), pc.slots(rest)))
+          LNat.le_trans(1n+List.length(&2, Ch.Sub, rest), pc.slots(rest), Nat.add(pc.fwd(f), pc.slots(rest)), pc.old_len(rest, m, kin), LNat.le_add_left(pc.fwd(f), pc.slots(rest)))
 
 def pc.hit_placed(b: Bool, +w: Nat) -> {Nat.is_le(Nat.add(pc.fwd(Ch.Act.hit(b, Ch.Placed{})), w), w) == True{} : Bool}:
   match b:
     case True{}:
-      LNat.child.pc.le_refl(w)
+      LNat.le_refl(w)
     case False{}:
-      LNat.child.pc.le_refl(w)
+      LNat.le_refl(w)
 
 def pc.hit_pulled(b: Bool, +w: Nat) -> {Nat.is_le(Nat.add(pc.fwd(Ch.Act.hit(b, Ch.Withdrawn{})), w), 1n+w) == True{} : Bool}:
   match b:
     case True{}:
-      LNat.child.pc.le_refl(w)
+      LNat.le_refl(w)
     case False{}:
-      LNat.pc.le_succ(w, w, LNat.child.pc.le_refl(w))
+      LNat.le_step(w, w, LNat.le_refl(w))
 
 def pc.slots_queued(a: Ch.Act, +i: Nat, +w: Nat) -> {Nat.is_le(Nat.add(pc.fwd(Ch.Act.queued(a, i)), w), Nat.add(pc.acut(a), Nat.add(0n, w))) == True{} : Bool}:
   match a:
@@ -123,7 +123,7 @@ def pc.slots_queued(a: Ch.Act, +i: Nat, +w: Nat) -> {Nat.is_le(Nat.add(pc.fwd(Ch
     case Ch.Pull{+x}:
       pc.hit_pulled(Nat.is_eq(i, x), w)
     case Ch.PullAll{}:
-      LNat.child.pc.le_refl(w)
+      LNat.le_refl(w)
 
 # the newest submission's share of the potential grows by at most the act's
 def pc.slots_head(f: Ch.Fate, +a: Ch.Act, +i: Nat, +w: Nat) -> {Nat.is_le(Nat.add(pc.fwd(Ch.Fate.act(a, i, f)), w), Nat.add(pc.acut(a), Nat.add(pc.fwd(f), w))) == True{} : Bool}:
@@ -131,16 +131,16 @@ def pc.slots_head(f: Ch.Fate, +a: Ch.Act, +i: Nat, +w: Nat) -> {Nat.is_le(Nat.ad
     case Ch.Queued{}:
       pc.slots_queued(a, i, w)
     case Ch.Withdrawn{}:
-      LNat.child.pc.le_add(pc.acut(a), Nat.add(1n, w))
+      LNat.le_add_left(pc.acut(a), Nat.add(1n, w))
     case Ch.Placed{}:
-      LNat.child.pc.le_add(pc.acut(a), w)
+      LNat.le_add_left(pc.acut(a), w)
     case Ch.Read{}:
-      LNat.child.pc.le_add(pc.acut(a), w)
+      LNat.le_add_left(pc.acut(a), w)
 
 def pc.slots_act(inbox: List<&2, Ch.Sub>, +a: Ch.Act, kin: {LA.pc.Kin(inbox) == True{} : Bool}) -> {Nat.is_le(pc.slots(Ch.act(inbox, a)), Nat.add(pc.acut(a), pc.slots(inbox))) == True{} : Bool}:
   match inbox:
     case Nil{}:
-      LNat.child.pc.le_add(pc.acut(a), 1n)
+      LNat.le_add_left(pc.acut(a), 1n)
     case s <> +rest:
       match s:
         case Ch.Sub{+m, +f}:
@@ -152,19 +152,19 @@ def pc.slots_owe(x: Maybe<&2, Ch.Fate>, +kr: Ch.Report, +n: Nat, open: Bool, +in
     case None{}:
       match open:
         case True{}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
         case False{}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
     case Some{y}:
       match y:
         case Ch.Queued{}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
         case Ch.Withdrawn{}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
         case Ch.Placed{}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
         case Ch.Read{}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
 
 # the parent's read frees no slot it did not hold: it reads the newest
 # submission, or stands a read one that takes none
@@ -173,15 +173,15 @@ def pc.slots_read.at(same: Bool, +n: Nat, +m: Nat, +f: Ch.Fate, +rest: List<&2, 
     case True{}:
       match f:
         case Ch.Queued{}:
-          LNat.child.pc.le_refl(pc.slots(rest))
+          LNat.le_refl(pc.slots(rest))
         case Ch.Withdrawn{}:
-          LNat.pc.le_succ(pc.slots(rest), pc.slots(rest), LNat.child.pc.le_refl(pc.slots(rest)))
+          LNat.le_step(pc.slots(rest), pc.slots(rest), LNat.le_refl(pc.slots(rest)))
         case Ch.Placed{}:
-          LNat.child.pc.le_refl(pc.slots(rest))
+          LNat.le_refl(pc.slots(rest))
         case Ch.Read{}:
-          LNat.child.pc.le_refl(pc.slots(rest))
+          LNat.le_refl(pc.slots(rest))
     case False{}:
-      LNat.child.pc.le_refl(Nat.add(pc.fwd(f), pc.slots(rest)))
+      LNat.le_refl(Nat.add(pc.fwd(f), pc.slots(rest)))
 
 def pc.slots_read.sub(inbox: List<&2, Ch.Sub>, +n: Nat) -> {Nat.is_le(pc.slots(Ch.read.sub(inbox, n)), pc.slots(inbox)) == True{} : Bool}:
   match inbox:
@@ -195,24 +195,24 @@ def pc.slots_read.sub(inbox: List<&2, Ch.Sub>, +n: Nat) -> {Nat.is_le(pc.slots(C
 def pc.slots_read(ph: Ch.Ph, +inbox: List<&2, Ch.Sub>) -> {Nat.is_le(pc.slots(Ch.read(ph, inbox)), pc.slots(inbox)) == True{} : Bool}:
   match ph:
     case Ch.Watching{w}:
-      LNat.child.pc.le_refl(pc.slots(inbox))
+      LNat.le_refl(pc.slots(inbox))
     case Ch.Owing{kr, +n}:
       pc.slots_read.sub(inbox, n)
     case Ch.Ended{}:
-      LNat.child.pc.le_refl(pc.slots(inbox))
+      LNat.le_refl(pc.slots(inbox))
 
 def pc.slots_poll(cut: Maybe<&2, Bool>, ph: Ch.Ph, +inbox: List<&2, Ch.Sub>, +open: Bool, +cfg: Ch.Cfg, +dt: Nat, +o: Ch.Obs) -> {Nat.is_le(pc.slots(Ch.St.inbox(Ch.task(cfg, ph, cut, open, inbox, dt, o))), pc.slots(inbox)) == True{} : Bool}:
   match cut:
     case None{}:
       match ph:
         case Ch.Watching{w}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
         case Ch.Owing{kr, +n}:
           pc.slots_owe(Ch.fate(inbox, n), kr, n, open, inbox)
         case Ch.Ended{}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
     case Some{del}:
-      LNat.child.pc.le_refl(pc.slots(inbox))
+      LNat.le_refl(pc.slots(inbox))
 
 def pc.pot_step(+cfg: Ch.Cfg, s: Ch.St, e: Ch.Ev, k: {LA.pc.K(s) == True{} : Bool}) -> {Nat.is_le(pc.pot(Ch.step(cfg, s, e)), Nat.add(Ch.Ev.cut(e), pc.pot(s))) == True{} : Bool}:
   match s:
@@ -229,22 +229,22 @@ def pc.pot_step(+cfg: Ch.Cfg, s: Ch.St, e: Ch.Ev, k: {LA.pc.K(s) == True{} : Boo
         case Ch.Shut{}:
           pc.slots_act(inbox, Ch.PullAll{}, LA.pc.and_r(LA.pc.Kph(ph, inbox), LA.pc.Kin(inbox), k))
         case Ch.Reopen{}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
         case Ch.Cut{del}:
-          LNat.child.pc.le_refl(pc.slots(inbox))
+          LNat.le_refl(pc.slots(inbox))
         case Ch.Collect{}:
           pc.slots_read(ph, inbox)
 
 def pc.pot_run(evs: List<&2, Ch.Ev>, +cfg: Ch.Cfg, +s: Ch.St, +k: {LA.pc.K(s) == True{} : Bool}) -> {Nat.is_le(pc.pot(Ch.run(evs, cfg, s)), Nat.add(Ch.cuts(evs), pc.pot(s))) == True{} : Bool}:
   match evs:
     case Nil{}:
-      LNat.child.pc.le_refl(pc.pot(s))
+      LNat.le_refl(pc.pot(s))
     case +e <> +t:
       %Equal.sym(Nat, Nat.add(Nat.add(Ch.cuts(t), Ch.Ev.cut(e)), pc.pot(s)), Nat.add(Ch.cuts(t), Nat.add(Ch.Ev.cut(e), pc.pot(s))), pc.add_assoc(Ch.cuts(t), Ch.Ev.cut(e), pc.pot(s))) : {Nat.is_le(pc.pot(Ch.run(t, cfg, Ch.step(cfg, s, e))), _) == True{} : Bool}
-      LNat.child.pc.le_trans(pc.pot(Ch.run(t, cfg, Ch.step(cfg, s, e))), Nat.add(Ch.cuts(t), pc.pot(Ch.step(cfg, s, e))), Nat.add(Ch.cuts(t), Nat.add(Ch.Ev.cut(e), pc.pot(s))), pc.pot_run(t, cfg, Ch.step(cfg, s, e), LA.pc.K_step(cfg, s, e, k)), pc.le_add_mono(Ch.cuts(t), pc.pot(Ch.step(cfg, s, e)), Nat.add(Ch.Ev.cut(e), pc.pot(s)), pc.pot_step(cfg, s, e, k)))
+      LNat.le_trans(pc.pot(Ch.run(t, cfg, Ch.step(cfg, s, e))), Nat.add(Ch.cuts(t), pc.pot(Ch.step(cfg, s, e))), Nat.add(Ch.cuts(t), Nat.add(Ch.Ev.cut(e), pc.pot(s))), pc.pot_run(t, cfg, Ch.step(cfg, s, e), LA.pc.K_step(cfg, s, e, k)), pc.le_add_mono(Ch.cuts(t), pc.pot(Ch.step(cfg, s, e)), Nat.add(Ch.Ev.cut(e), pc.pot(s)), pc.pot_step(cfg, s, e, k)))
 
 def pc.resubmits_per_abort(+cfg: Ch.Cfg, +evs: List<&2, Ch.Ev>) -> {Nat.is_le(List.length(&2, Ch.Sub, Ch.St.inbox(Ch.run(evs, cfg, Ch.St.init(cfg)))), Nat.add(Ch.cuts(evs), 1n)) == True{} : Bool}:
-  LNat.child.pc.le_trans(List.length(&2, Ch.Sub, Ch.St.inbox(Ch.run(evs, cfg, Ch.St.init(cfg)))), pc.pot(Ch.run(evs, cfg, Ch.St.init(cfg))), Nat.add(Ch.cuts(evs), 1n), pc.len_le(Ch.St.inbox(Ch.run(evs, cfg, Ch.St.init(cfg))), LA.pc.Kin_of(Ch.run(evs, cfg, Ch.St.init(cfg)), LA.pc.K_run(evs, cfg, Ch.St.init(cfg), {==}))), pc.pot_run(evs, cfg, Ch.St.init(cfg), {==}))
+  LNat.le_trans(List.length(&2, Ch.Sub, Ch.St.inbox(Ch.run(evs, cfg, Ch.St.init(cfg)))), pc.pot(Ch.run(evs, cfg, Ch.St.init(cfg))), Nat.add(Ch.cuts(evs), 1n), pc.len_le(Ch.St.inbox(Ch.run(evs, cfg, Ch.St.init(cfg))), LA.pc.Kin_of(Ch.run(evs, cfg, Ch.St.init(cfg)), LA.pc.K_run(evs, cfg, Ch.St.init(cfg), {==}))), pc.pot_run(evs, cfg, Ch.St.init(cfg), {==}))
 
 def Child.child_resubmits_per_abort(cfg, evs):
   pc.resubmits_per_abort(cfg, evs)

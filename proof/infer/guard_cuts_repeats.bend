@@ -79,11 +79,11 @@ def pi.periodic_one(+s: List<&2, Nat>, +k: Nat, q: Nat, +e: {If.each(s, 0n, Nat.
 def pi.sub1_le(+k: Nat, +s: Nat, +h: {Nat.is_le(k, 1n+s) == True{} : Bool}) -> {Nat.is_le(Nat.sub(k, 1n), s) == True{} : Bool}:
   match k:
     case 0n:
-      LNat.pi.le0(s)
+      LNat.zero_le(s)
     case 1n+j:
       match j:
         case 0n:
-          LNat.pi.le0(s)
+          LNat.zero_le(s)
         case 1n+i:
           h
 

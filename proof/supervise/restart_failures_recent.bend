@@ -46,7 +46,7 @@ def srf.e(+x: Nat, +d: Nat, +a: Nat) -> {Nat.add(d, Nat.add(x, a)) == Nat.add(Na
 # x + a <= (x + d) + a
 def srf.le_shift(+x: Nat, +d: Nat, +a: Nat) -> {Nat.is_le(Nat.add(x, a), Nat.add(Nat.add(x, d), a)) == True{} : Bool}:
   %srf.e(x, d, a) : {Nat.is_le(Nat.add(x, a), _) == True{} : Bool}
-  LNat.supervisor.ps.le_add_l(d, Nat.add(x, a))
+  LNat.le_add_left(d, Nat.add(x, a))
 
 def srf.lt_false.at(b: Bool, +y: Nat, +z: Nat, +w: Nat, e: {Nat.is_lt(z, w) == b : Bool}, le: {Nat.is_le(y, z) == True{} : Bool}, f: {Nat.is_lt(y, w) == False{} : Bool}) -> {b == False{} : Bool}:
   match b:

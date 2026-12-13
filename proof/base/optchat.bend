@@ -17,6 +17,6 @@ def pf.bits_cmp_refl(bs: List<&2, Bool>) -> {EQ{} == OBits.Bits.cmp(bs, bs) : Cm
 def pf.node_eq_refl(n: ONode.Node) -> {True{} == ONode.Node.eq(n, n) : Bool}:
   match n:
     case ONode.Node{+l, +i}:
-      %LNat.pf.nat_eq_refl(l) : {True{} == Bool.and(_, OBits.Bits.same(i, i)) : Bool}
+      %LNat.eq_refl_rev(l) : {True{} == Bool.and(_, OBits.Bits.same(i, i)) : Bool}
       %pf.bits_cmp_refl(i) : {True{} == Cmp.is_eq(_) : Bool}
       {==}

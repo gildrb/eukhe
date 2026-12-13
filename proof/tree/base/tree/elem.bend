@@ -14,7 +14,7 @@ def tc.elem_none(gone: List<&2, Nat>, +x: Nat, +y: Nat, +ng: {LALogic.tc.nall(go
       {==}
     case +g <> +rest:
       +gx = LLogicBool.not_true_implies_false(Nat.is_lt(g, x), LLogicBool.and_l(Bool.not(Nat.is_lt(g, x)), LALogic.tc.nall(rest, x), ng))
-      +ne = LNat.pt.lt_ne_r(y, g, LNat.tc.lt_le(y, x, g, yx, gx))
+      +ne = LNat.lt_ne_r(y, g, LNat.tc.lt_le(y, x, g, yx, gx))
       %Equal.sym(Bool, Nat.is_eq(g, y), False{}, ne) : {Bool.or(_, Tr.elem(rest, y)) == False{} : Bool}
       tc.elem_none(rest, x, y, LLogicBool.and_r(Bool.not(Nat.is_lt(g, x)), LALogic.tc.nall(rest, x), ng), yx)
 

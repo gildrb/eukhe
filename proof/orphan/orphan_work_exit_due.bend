@@ -22,7 +22,7 @@ def ps.or_le_sub(n: Nat, +p: Nat, m: Nat, h: {Nat.is_le(n, p) == True{} : Bool})
     case 1n+(+np) 0n:
       ps.or_le_sub_zero(np, p, h)
     case 1n+(+np) 1n+mp:
-      ps.or_le_sub(np, p, mp, LNat.screen.ps.le_trans(np, 1n+np, p, LNat.screen.ps.le_succ(np), h))
+      ps.or_le_sub(np, p, mp, LNat.le_trans(np, 1n+np, p, LNat.le_succ(np), h))
 
 def Orphan.orphan_work_exit_due(window, absent):
-  ps.or_le_sub(window, window, absent, LNat.screen.ps.le_refl(window))
+  ps.or_le_sub(window, window, absent, LNat.le_refl(window))

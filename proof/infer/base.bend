@@ -50,7 +50,7 @@ def pi.fst_next(-t: If.Try, p: List<&2, If.Try> & If.Forced) -> {t <> Pair.fst(L
 def pi.le_trans(a: Nat, b: Nat, c: Nat, +ab: {Nat.is_le(a, b) == True{} : Bool}, +bc: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
   match a b c:
     case 0n _ _:
-      LNat.pi.le0(c)
+      LNat.zero_le(c)
     case 1n+p 0n _:
       LLogicLogic.absurd({Nat.is_le(1n+p, c) == True{} : Bool}, ab)
     case 1n+p 1n+q 0n:
@@ -92,7 +92,7 @@ def pi.each_step(b: Bool, +x: Nat, +rest: List<&2, Nat>, +q: Nat, +n: Nat, +ih: 
 def pi.each_cycle(+s: List<&2, Nat>, +q: Nat, +m: Nat) -> {If.each(s, q, m) == Nat.is_le(m, If.cycle(s, q)) : Bool}:
   match s m:
     case _ 0n:
-      Equal.sym(Bool, Nat.is_le(0n, If.cycle(s, q)), True{}, LNat.pi.le0(If.cycle(s, q)))
+      Equal.sym(Bool, Nat.is_le(0n, If.cycle(s, q)), True{}, LNat.zero_le(If.cycle(s, q)))
     case Nil{} 1n+n:
       {==}
     case x <> rest 1n+n:
@@ -199,7 +199,7 @@ def pq.eq_of(+a: Nat, +b: Nat, ab: {a == b : Nat}) -> {Nat.is_eq(a, b) == True{}
   Equal.sym(Bool, True{}, Nat.is_eq(a, a), pq.eq_refl(a))
 
 def pq.eq_tr(+x: Nat, +y: Nat, +z: Nat, xz: {Nat.is_eq(x, z) == True{} : Bool}, yz: {Nat.is_eq(y, z) == True{} : Bool}) -> {Nat.is_eq(x, y) == True{} : Bool}:
-  %Equal.sym(Nat, y, z, LLogicNat.pq.eq_true(y, z, yz)) : {Nat.is_eq(x, _) == True{} : Bool}
+  %Equal.sym(Nat, y, z, LLogicNat.eq_of_is_eq(y, z, yz)) : {Nat.is_eq(x, _) == True{} : Bool}
   xz
 
 # neither below the other: equal
@@ -219,7 +219,7 @@ def pq.lt_le(a: Nat, b: Nat) -> {Nat.is_lt(a, b) == Nat.is_le(1n+a, b) : Bool}:
     case 0n 0n:
       {==}
     case 0n 1n+q:
-      Equal.sym(Bool, Nat.is_le(0n, q), True{}, LNat.pq.le0(q))
+      Equal.sym(Bool, Nat.is_le(0n, q), True{}, LNat.zero_le(q))
     case 1n+p 0n:
       {==}
     case 1n+p 1n+q:
@@ -242,7 +242,7 @@ def pq.none_go(rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, +b: Maybe<&2, If.Be
           +H = Bool.and(If.applies(q, r), Nat.is_eq(If.Rule.dir(r), d))
           +z = Nat.is_le(0n, If.Rule.rank(r))
           +le = pq.and_tf(H, z, pq.or_l(Bool.and(H, z), If.any_at(rest, q, d, 0n), none), eh)
-          pq.flip({If.look.go(r <> rest, q, d, b, True{}) == b : Maybe<&2, If.Best>}, z, LNat.pq.le0(If.Rule.rank(r)), le)
+          pq.flip({If.look.go(r <> rest, q, d, b, True{}) == b : Maybe<&2, If.Best>}, z, LNat.zero_le(If.Rule.rank(r)), le)
         case False{}:
           +H = Bool.and(Bool.and(If.applies(q, r), Nat.is_eq(If.Rule.dir(r), d)), Nat.is_le(0n, If.Rule.rank(r)))
           pq.none_go(rest, q, d, b, If.use.at(rest, q, d), {==}, pq.or_r(H, If.any_at(rest, q, d, 0n), none))
@@ -255,7 +255,7 @@ def pq.quirk_unknown_when_none(+rs: List<&2, If.Rule>, +q: If.Query, +d: Nat, no
 # --------------------
 
 def pq.val_of(+ta: Nat, +tb: Nat, +da: Nat, +db: Nat, +va: Nat, +vb: Nat, +f: Nat, +d: Nat, nc: {Bool.and(Nat.is_eq(ta, tb), Bool.and(Nat.is_eq(da, db), Bool.not(Nat.is_eq(va, vb)))) == False{} : Bool}, af: {Nat.is_eq(ta, f) == True{} : Bool}, bf: {Nat.is_eq(tb, f) == True{} : Bool}, ad: {Nat.is_eq(da, d) == True{} : Bool}, bd: {Nat.is_eq(db, d) == True{} : Bool}) -> {va == vb : Nat}:
-  LLogicNat.pq.eq_true(va, vb, pq.ncv(Nat.is_eq(ta, tb), Nat.is_eq(da, db), Nat.is_eq(va, vb), nc, pq.eq_tr(ta, tb, f, af, bf), pq.eq_tr(da, db, d, ad, bd)))
+  LLogicNat.eq_of_is_eq(va, vb, pq.ncv(Nat.is_eq(ta, tb), Nat.is_eq(da, db), Nat.is_eq(va, vb), nc, pq.eq_tr(ta, tb, f, af, bf), pq.eq_tr(da, db, d, ad, bd)))
 
 # two rules of one rank that apply with one directive and do not clash
 # have one value
@@ -310,7 +310,7 @@ def pq.good_ans(b: Maybe<&2, If.Best>, +r: If.Rule, g: {pq.good(b, r) == True{} 
     case Some{x}:
       match x:
         case If.Best{+k, +v}:
-          +ev = LLogicNat.pq.eq_true(v, If.Rule.val(r), LLogicBool.and_r(Nat.is_eq(k, If.Rule.rank(r)), Nat.is_eq(v, If.Rule.val(r)), g))
+          +ev = LLogicNat.eq_of_is_eq(v, If.Rule.val(r), LLogicBool.and_r(Nat.is_eq(k, If.Rule.rank(r)), Nat.is_eq(v, If.Rule.val(r)), g))
           Equal.cong(Nat, If.Ans, z => If.Known{z}, v, If.Rule.val(r), ev)
 
 def pq.good_fresh(+r: If.Rule) -> {pq.good(Some{If.Best{If.Rule.rank(r), If.Rule.val(r)}}, r) == True{} : Bool}:
@@ -328,7 +328,7 @@ def pq.post_step(b: Maybe<&2, If.Best>, +s: If.Rule, +r: If.Rule, +gb: {pq.good(
       match x:
         case If.Best{+k, +v}:
           +R = If.Rule.rank(r)
-          +ek = LLogicNat.pq.eq_true(k, R, LLogicBool.and_l(Nat.is_eq(k, R), Nat.is_eq(v, If.Rule.val(r)), gb))
+          +ek = LLogicNat.eq_of_is_eq(k, R, LLogicBool.and_l(Nat.is_eq(k, R), Nat.is_eq(v, If.Rule.val(r)), gb))
           +lk = pq.lt_at(k, R, If.Rule.rank(s), ek, ns)
           %Equal.sym(Bool, Nat.is_lt(k, If.Rule.rank(s)), False{}, lk) : {pq.good(If.better.at(_, If.Best{k, v}, s), r) == True{} : Bool}
           gb

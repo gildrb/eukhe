@@ -11,7 +11,7 @@ import ../base/nat.bend as LNat
 def pi.take_len(xs: List<&2, If.ToolPrio>, n: Nat) -> {Nat.is_le(List.length(&2, If.ToolPrio, List.take(&2, If.ToolPrio, xs, n)), n) == True{} : Bool}:
   match xs n:
     case Nil{} _:
-      LNat.pi.le0(n)
+      LNat.zero_le(n)
     case h <> t 0n:
       {==}
     case h <> t 1n+p:

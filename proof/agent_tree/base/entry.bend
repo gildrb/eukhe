@@ -227,8 +227,8 @@ def ate.node(t: T.Node, +rest: String, f: Nat, h: {AgentTree.fit_node(t) == True
               +nl = ate.need(l)
               +nr = ate.need(r)
               +le0 = le
-              +le_l = LNat.pu.le_succ_r(nl, g2, LNat.pu.le_trans(nl, Nat.add(nl, nr), g2, LNat.pu.le_add_r(nl, nr), le0))
-              +le_r = LNat.pu.le_trans(nr, Nat.add(nl, nr), g2, LNat.compactor.pc.le_add(nl, nr), le0)
+              +le_l = LNat.le_step(nl, g2, LNat.le_trans(nl, Nat.add(nl, nr), g2, LNat.le_add_right(nl, nr), le0))
+              +le_r = LNat.le_trans(nr, Nat.add(nl, nr), g2, LNat.le_add_left(nl, nr), le0)
               +rr = AgentTree.w_node(r, rest)
               +y = AgentTree.w_node(l, rr)
               +v = {Wr.Got{T.Split{i, own, l, r}, rest} : Wr.Dec<T.Node>}
@@ -244,35 +244,35 @@ def ate.node(t: T.Node, +rest: String, f: Nat, h: {AgentTree.fit_node(t) == True
 def ate.grow_go(g: Nat, q: Nat, +acc: String) -> {Nat.is_le(String.length(acc), String.length(Wr.put_nat.go(g, q, acc))) == True{} : Bool}:
   match g:
     case 0n:
-      LNat.pu.le_refl(String.length(acc))
+      LNat.le_refl(String.length(acc))
     case 1n++f:
       match q:
         case 0n:
-          LNat.pu.le_refl(String.length(acc))
+          LNat.le_refl(String.length(acc))
         case 1n+p:
           +m = {1n+p : Nat}
           +a2 = {SCon{Wr.dchar(Nat.mod(m, 10n)), acc} : String}
-          LNat.pu.le_trans(String.length(acc), String.length(a2), String.length(Wr.put_nat.go(f, Nat.div(m, 10n), a2)), LNat.screen.ps.le_succ(String.length(acc)), ate.grow_go(f, Nat.div(m, 10n), a2))
+          LNat.le_trans(String.length(acc), String.length(a2), String.length(Wr.put_nat.go(f, Nat.div(m, 10n), a2)), LNat.le_succ(String.length(acc)), ate.grow_go(f, Nat.div(m, 10n), a2))
 
 def ate.grow_nat(+n: Nat, +rest: String) -> {Nat.is_le(String.length(rest), String.length(Wr.put_nat(n, rest))) == True{} : Bool}:
   +a2 = {SCon{Wr.dchar(Nat.mod(n, 10n)), SCon{',', rest}} : String}
-  LNat.pu.le_trans(String.length(rest), String.length(a2), String.length(Wr.put_nat.go(n, Nat.div(n, 10n), a2)), LNat.pu.le_succ_r(String.length(rest), 1n+String.length(rest), LNat.screen.ps.le_succ(String.length(rest))), ate.grow_go(n, Nat.div(n, 10n), a2))
+  LNat.le_trans(String.length(rest), String.length(a2), String.length(Wr.put_nat.go(n, Nat.div(n, 10n), a2)), LNat.le_step(String.length(rest), 1n+String.length(rest), LNat.le_succ(String.length(rest))), ate.grow_go(n, Nat.div(n, 10n), a2))
 
 def ate.grow_bool(b: Bool, +rest: String) -> {Nat.is_le(String.length(rest), String.length(Wr.put_bool(b, rest))) == True{} : Bool}:
   match b:
     case True{}:
-      LNat.screen.ps.le_succ(String.length(rest))
+      LNat.le_succ(String.length(rest))
     case False{}:
-      LNat.screen.ps.le_succ(String.length(rest))
+      LNat.le_succ(String.length(rest))
 
 # a <= b <= c
 def ate.tr(+a: Nat, +b: Nat, +c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool}, bc: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
-  LNat.pu.le_trans(a, b, c, ab, bc)
+  LNat.le_trans(a, b, c, ab, bc)
 
 def ate.grow_bools.items(xs: List<&2, Bool>, +rest: String) -> {Nat.is_le(String.length(rest), String.length(AgentTree.w_bools.items(xs, rest))) == True{} : Bool}:
   match xs:
     case Nil{}:
-      LNat.pu.le_refl(String.length(rest))
+      LNat.le_refl(String.length(rest))
     case Con{+x, +t}:
       +s1 = AgentTree.w_bools.items(t, rest)
       ate.tr(String.length(rest), String.length(s1), String.length(Wr.put_bool(x, s1)), ate.grow_bools.items(t, rest), ate.grow_bool(x, s1))
@@ -303,7 +303,7 @@ def ate.grow_lim(l: T.Lim, +rest: String) -> {Nat.is_le(String.length(rest), Str
 def ate.grow_patch.items(xs: List<&2, Maybe<&2, Nat>>, +rest: String) -> {Nat.is_le(String.length(rest), String.length(AgentTree.w_patch.items(xs, rest))) == True{} : Bool}:
   match xs:
     case Nil{}:
-      LNat.pu.le_refl(String.length(rest))
+      LNat.le_refl(String.length(rest))
     case Con{+x, +t}:
       +s1 = AgentTree.w_patch.items(t, rest)
       ate.tr(String.length(rest), String.length(s1), String.length(AgentTree.w_mnat(x, s1)), ate.grow_patch.items(t, rest), ate.grow_mnat(x, s1))
@@ -332,7 +332,7 @@ def ate.grow_info(i: T.Info, +rest: String) -> {Nat.is_le(String.length(rest), S
 def ate.len_node(t: T.Node, +rest: String) -> {Nat.is_le(Nat.add(ate.need(t), String.length(rest)), String.length(AgentTree.w_node(t, rest))) == True{} : Bool}:
   match t:
     case T.Leaf{+i}:
-      LNat.pu.le_succ_r(String.length(rest), String.length(AgentTree.w_info(i, rest)), ate.grow_info(i, rest))
+      LNat.le_step(String.length(rest), String.length(AgentTree.w_info(i, rest)), ate.grow_info(i, rest))
     case T.Split{+i, +own, +l, +r}:
       +nl = ate.need(l)
       +nr = ate.need(r)
@@ -348,7 +348,7 @@ def ate.len_node(t: T.Node, +rest: String) -> {Nat.is_le(Nat.add(ate.need(t), St
 def ate.node_top(+t: T.Node, +rest: String, h: {AgentTree.fit_node(t) == True{} : Bool}) -> {FAt.get_node(AgentTree.w_node(t, rest)) == Wr.Got{t, rest} : Wr.Dec<T.Node>}:
   +s = AgentTree.w_node(t, rest)
   +n = ate.need(t)
-  ate.node(t, rest, String.length(s), h, ate.tr(n, Nat.add(n, String.length(rest)), String.length(s), LNat.pu.le_add_r(n, String.length(rest)), ate.len_node(t, rest)))
+  ate.node(t, rest, String.length(s), h, ate.tr(n, Nat.add(n, String.length(rest)), String.length(s), LNat.le_add_right(n, String.length(rest)), ate.len_node(t, rest)))
 
 # Round trip: bounds, view, event, request
 # ----------------------------------------

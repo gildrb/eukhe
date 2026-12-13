@@ -11,7 +11,7 @@ import ../base/nat.bend as LNat
 def pse.rep.step(b: Bool, +v: Nat, w: Nat, r: List<&2, Nat>, ih: {Config.cf_all_v(r, v) == True{} : Bool}) -> {Config.cf_all_v(Config.cf_vals.put(b, Cf.pick_v(b, v, w), r), v) == True{} : Bool}:
   match b:
     case True{}:
-      %Equal.sym(Bool, Nat.is_eq(v, v), True{}, LNat.ppr.nat_eq_refl(v)) : {Bool.and(_, Config.cf_all_v(r, v)) == True{} : Bool}
+      %Equal.sym(Bool, Nat.is_eq(v, v), True{}, LNat.eq_refl(v)) : {Bool.and(_, Config.cf_all_v(r, v)) == True{} : Bool}
       ih
     case False{}:
       ih
@@ -44,8 +44,8 @@ def pse.or_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == F
 def pse.app(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +h: {Cf.has_key(d, k) == False{} : Bool}) -> {Config.cf_all_v(Config.cf_vals(List.append(&2, Cf.Entry, d, [Cf.Entry{k, v}]), k), v) == True{} : Bool}:
   match d:
     case Nil{}:
-      %Equal.sym(Bool, Nat.is_eq(k, k), True{}, LNat.ppr.nat_eq_refl(k)) : {Config.cf_all_v(Config.cf_vals.put(_, v, Nil{}), v) == True{} : Bool}
-      %Equal.sym(Bool, Nat.is_eq(v, v), True{}, LNat.ppr.nat_eq_refl(v)) : {Bool.and(_, True{}) == True{} : Bool}
+      %Equal.sym(Bool, Nat.is_eq(k, k), True{}, LNat.eq_refl(k)) : {Config.cf_all_v(Config.cf_vals.put(_, v, Nil{}), v) == True{} : Bool}
+      %Equal.sym(Bool, Nat.is_eq(v, v), True{}, LNat.eq_refl(v)) : {Bool.and(_, True{}) == True{} : Bool}
       {==}
     case e <> +t:
       match e:

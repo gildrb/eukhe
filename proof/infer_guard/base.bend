@@ -36,7 +36,7 @@ def gb.step(b: Bool, -x: Nat, -rest: List<&2, Nat>, -q: Nat, -n: Nat, ih: {Nat.i
 def gb.test(+s: List<&2, Nat>, +q: Nat, +m: Nat) -> {Nat.is_le(m, If.cycle(s, q)) == InferGuard.agree(m, s, InferGuard.skip(1n+q, s)) : Bool}:
   match s m:
     case _ 0n:
-      LNat.pq.le0(If.cycle(s, q))
+      LNat.zero_le(If.cycle(s, q))
     case Nil{} 1n+n:
       {==}
     case x <> +rest 1n++n:

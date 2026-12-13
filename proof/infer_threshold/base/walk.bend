@@ -87,7 +87,7 @@ def iw.nle(a: Nat, b: Nat, h: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.is_le
 def iw.gt.at(v: Bool, +a: Nat, +x: Nat, +b: Nat, ev: {Nat.is_le(x, b) == v : Bool}, h: {Nat.is_le(a, b) == False{} : Bool}, ax: {Nat.is_le(a, x) == True{} : Bool}) -> {v == False{} : Bool}:
   match v:
     case True{}:
-      Equal.trans(Bool, True{}, Nat.is_le(a, b), False{}, Equal.sym(Bool, Nat.is_le(a, b), True{}, LNat.pu.le_trans(a, x, b, ax, ev)), h)
+      Equal.trans(Bool, True{}, Nat.is_le(a, b), False{}, Equal.sym(Bool, Nat.is_le(a, b), True{}, LNat.le_trans(a, x, b, ax, ev)), h)
     case False{}:
       {==}
 
@@ -99,7 +99,7 @@ def iw.gt(+a: Nat, +x: Nat, +b: Nat, h: {Nat.is_le(a, b) == False{} : Bool}, ax:
 def iw.kn(+k: Nat, +l: Nat, -n: Nat, ek: {Nat.add(k, 1n+l) == n : Nat}) -> {Nat.is_le(1n+k, n) == True{} : Bool}:
   %ek : {Nat.is_le(1n+k, _) == True{} : Bool}
   %Equal.sym(Nat, Nat.add(k, 1n+l), 1n+Nat.add(k, l), LNat.add_succ(k, l)) : {Nat.is_le(1n+k, _) == True{} : Bool}
-  LNat.pu.le_add_r(k, l)
+  LNat.le_add_right(k, l)
 
 def iw.en(+k: Nat, +l: Nat, -n: Nat, ek: {Nat.add(k, 1n+l) == n : Nat}) -> {Nat.add(1n+k, l) == n : Nat}:
   Equal.trans(Nat, 1n+Nat.add(k, l), Nat.add(k, 1n+l), n, Equal.sym(Nat, Nat.add(k, 1n+l), 1n+Nat.add(k, l), LNat.add_succ(k, l)), ek)
@@ -174,15 +174,15 @@ def iw.held_step(k: Nat, all: List<&2, Nat>) -> {IT.held(1n+k, all) == Nat.add(I
 
 def iw.le_step(+m: Nat, +all: List<&2, Nat>) -> {Nat.is_le(IT.held(m, all), IT.held(1n+m, all)) == True{} : Bool}:
   %Equal.sym(Nat, IT.held(1n+m, all), Nat.add(IT.held(m, all), iw.hd(iw.skip(m, all))), iw.held_step(m, all)) : {Nat.is_le(IT.held(m, all), _) == True{} : Bool}
-  LNat.pu.le_add_r(IT.held(m, all), iw.hd(iw.skip(m, all)))
+  LNat.le_add_right(IT.held(m, all), iw.hd(iw.skip(m, all)))
 
 # a longer prefix holds at least as much
 def iw.mono(d: Nat, +all: List<&2, Nat>, +j: Nat) -> {Nat.is_le(IT.held(j, all), IT.held(Nat.add(d, j), all)) == True{} : Bool}:
   match d:
     case 0n:
-      LNat.pu.le_refl(IT.held(j, all))
+      LNat.le_refl(IT.held(j, all))
     case 1n++e:
-      LNat.pu.le_trans(IT.held(j, all), IT.held(Nat.add(e, j), all), IT.held(1n+Nat.add(e, j), all), iw.mono(e, all, j), iw.le_step(Nat.add(e, j), all))
+      LNat.le_trans(IT.held(j, all), IT.held(Nat.add(e, j), all), IT.held(1n+Nat.add(e, j), all), iw.mono(e, all, j), iw.le_step(Nat.add(e, j), all))
 
 # acc + x == held(k + 1) when acc == held(k) and x is the next entry
 def iw.acc(+k: Nat, +all: List<&2, Nat>, +acc: Nat, +x: Nat, -rest: List<&2, Nat>, es: {iw.skip(k, all) == x <> rest : List<&2, Nat>}, ea: {acc == IT.held(k, all) : Nat}) -> {Nat.add(acc, x) == IT.held(1n+k, all) : Nat}:
@@ -270,7 +270,7 @@ def iw.nf(k: Nat, +all: List<&2, Nat>, +cuts: List<&2, Nat>, +n: Nat, +b: Nat, +
       %Equal.sym(Bool, Nat.is_le(IT.held(1n+i, all), b), True{}, el) : {IT.or_else(IT.fit_spec.at(Bool.and(IT.is_cut(cuts, n, 1n+i), _), 1n+i, IT.fit_spec(all, cuts, n, b, i)), IT.least_cut(1n+i, cuts, n, 1n)) == IT.fit_spec.at(Bool.and(IT.is_cut(cuts, n, 1n+i), _), 1n+i, IT.fit_spec(all, cuts, n, b, i)) : Maybe<&2, Nat>}
       %Equal.sym(Bool, Bool.and(IT.is_cut(cuts, n, 1n+i), True{}), IT.is_cut(cuts, n, 1n+i), iw.and_t(IT.is_cut(cuts, n, 1n+i))) : {IT.or_else(IT.fit_spec.at(_, 1n+i, IT.fit_spec(all, cuts, n, b, i)), IT.least_cut(1n+i, cuts, n, 1n)) == IT.fit_spec.at(_, 1n+i, IT.fit_spec(all, cuts, n, b, i)) : Maybe<&2, Nat>}
       %Equal.sym(Maybe<&2, Nat>, IT.least_cut(1n+i, cuts, n, 1n), IT.or_else(IT.least_cut(i, cuts, n, 1n), IT.least_cut(1n, cuts, n, 1n+i)), iw.lc_succ(i, cuts, n)) : {IT.or_else(IT.fit_spec.at(IT.is_cut(cuts, n, 1n+i), 1n+i, IT.fit_spec(all, cuts, n, b, i)), _) == IT.fit_spec.at(IT.is_cut(cuts, n, 1n+i), 1n+i, IT.fit_spec(all, cuts, n, b, i)) : Maybe<&2, Nat>}
-      iw.nf_step(IT.is_cut(cuts, n, 1n+i), 1n+i, IT.fit_spec(all, cuts, n, b, i), IT.least_cut(i, cuts, n, 1n), iw.nf(i, all, cuts, n, b, LNat.pu.le_trans(IT.held(i, all), IT.held(1n+i, all), b, iw.le_step(i, all), el)))
+      iw.nf_step(IT.is_cut(cuts, n, 1n+i), 1n+i, IT.fit_spec(all, cuts, n, b, i), IT.least_cut(i, cuts, n, 1n), iw.nf(i, all, cuts, n, b, LNat.le_trans(IT.held(i, all), IT.held(1n+i, all), b, iw.le_step(i, all), el)))
 
 # no cut fits up to k (best None): none is a cut
 def iw.none_lc(+k: Nat, +all: List<&2, Nat>, +cuts: List<&2, Nat>, +n: Nat, +b: Nat, eb: {None{} == IT.fit_spec(all, cuts, n, b, k) : Maybe<&2, Nat>}, el: {Nat.is_le(IT.held(k, all), b) == True{} : Bool}) -> {None{} == IT.least_cut(k, cuts, n, 1n) : Maybe<&2, Nat>}:
@@ -399,5 +399,5 @@ def iw.left(c: Maybe<&2, Nat>, +full: Nat) -> {M.cut.left(c, full) == IT.left_sp
 # the model's cut is the spec's
 def iw.cut(+xs: List<&2, Nat>, +cuts: List<&2, Nat>, +b: Nat, +full: Nat) -> {M.cut(xs, cuts, b, full) == IT.cut_spec(xs, cuts, b, full) : Maybe<&2, Nat>}:
   +n = List.length(&2, Nat, xs)
-  %Equal.sym(Maybe<&2, Nat>, M.walk(xs, cuts, b, 0n, 0n, None{}, M.walk.fits(xs, b, 0n)), IT.or_else(IT.fit_spec(xs, cuts, n, b, n), IT.least_cut(n, cuts, n, 1n)), iw.walk(xs, M.walk.fits(xs, b, 0n), cuts, b, 0n, 0n, None{}, xs, n, {==}, {==}, {==}, {==}, LNat.pu.le_zero(b), {==})) : {M.cut.left(_, full) == IT.left_spec(IT.or_else(IT.fit_spec(xs, cuts, n, b, n), IT.least_cut(n, cuts, n, 1n)), full) : Maybe<&2, Nat>}
+  %Equal.sym(Maybe<&2, Nat>, M.walk(xs, cuts, b, 0n, 0n, None{}, M.walk.fits(xs, b, 0n)), IT.or_else(IT.fit_spec(xs, cuts, n, b, n), IT.least_cut(n, cuts, n, 1n)), iw.walk(xs, M.walk.fits(xs, b, 0n), cuts, b, 0n, 0n, None{}, xs, n, {==}, {==}, {==}, {==}, LNat.zero_le(b), {==})) : {M.cut.left(_, full) == IT.left_spec(IT.or_else(IT.fit_spec(xs, cuts, n, b, n), IT.least_cut(n, cuts, n, 1n)), full) : Maybe<&2, Nat>}
   iw.left(IT.or_else(IT.fit_spec(xs, cuts, n, b, n), IT.least_cut(n, cuts, n, 1n)), full)

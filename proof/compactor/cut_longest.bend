@@ -11,7 +11,7 @@ import ../base/nat.bend as LNat
 def ccl.go(p: List<&2, C.W>, +q: List<&2, C.W>, room: Nat, fit: {Nat.is_le(Compactor.bytes(p), room) == True{} : Bool}) -> {Nat.is_le(List.length(&2, C.W, p), List.length(&2, C.W, C.cut(List.append(&2, C.W, p, q), room))) == True{} : Bool}:
   match p:
     case Nil{}:
-      LNat.compactor.pc.le_zero(List.length(&2, C.W, C.cut(q, room)))
+      LNat.zero_le(List.length(&2, C.W, C.cut(q, room)))
     case c <> more:
       match c room:
         case C.W1{} 0n:

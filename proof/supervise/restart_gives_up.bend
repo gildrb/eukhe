@@ -72,16 +72,16 @@ def ps.young(+x: Nat, A: List<&2, Nat>) -> Nat:
 def ps.put_ge(b: Bool, +r: Nat) -> {Nat.is_le(r, ps.young.put(b, r)) == True{} : Bool}:
   match b:
     case True{}:
-      LNat.supervisor.ps.le_succ(r)
+      LNat.le_succ(r)
     case False{}:
-      LNat.supervisor.ps.le_refl(r)
+      LNat.le_refl(r)
 
 def ps.young_len.put(b: Bool, +r: Nat, +l: Nat, h: {Nat.is_le(r, l) == True{} : Bool}) -> {Nat.is_le(ps.young.put(b, r), 1n+l) == True{} : Bool}:
   match b:
     case True{}:
       h
     case False{}:
-      LNat.supervisor.ps.le_trans(r, l, 1n+l, h, LNat.supervisor.ps.le_succ(l))
+      LNat.le_trans(r, l, 1n+l, h, LNat.le_succ(l))
 
 def ps.young_len(+x: Nat, A: List<&2, Nat>) -> {Nat.is_le(ps.young(x, A), List.length(&2, Nat, A)) == True{} : Bool}:
   match A:
@@ -100,7 +100,7 @@ def ps.keep.at(b1: Bool, +a: Nat, +x: Nat, +g: Nat, +w: Nat, e1: {Nat.is_le(a, x
     case True{} False{}:
       LLogicLogic.absurd_true({Nat.is_le(1n+y, ps.young(Nat.add(g, x), k)) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_lt(Nat.add(g, a), w), False{}, Equal.sym(Bool, Nat.is_lt(Nat.add(g, a), w), True{}, ps.le_lt(Nat.add(g, a), Nat.add(g, x), w, LNat.ps.le_mono(g, a, x, e1), lt)), e2))
     case False{} True{}:
-      LNat.supervisor.ps.le_trans(y, ps.young(Nat.add(g, x), k), ps.young.put(Nat.is_le(Nat.add(g, a), Nat.add(g, x)), ps.young(Nat.add(g, x), k)), ih, ps.put_ge(Nat.is_le(Nat.add(g, a), Nat.add(g, x)), ps.young(Nat.add(g, x), k)))
+      LNat.le_trans(y, ps.young(Nat.add(g, x), k), ps.young.put(Nat.is_le(Nat.add(g, a), Nat.add(g, x)), ps.young(Nat.add(g, x), k)), ih, ps.put_ge(Nat.is_le(Nat.add(g, a), Nat.add(g, x)), ps.young(Nat.add(g, x), k)))
     case False{} False{}:
       ih
 
@@ -117,13 +117,13 @@ def ps.keep(+w: Nat, +g: Nat, +x: Nat, A: List<&2, Nat>, +lt: {Nat.is_lt(Nat.add
 def ps.span_ge(gs: List<&2, Nat>, +c: Nat) -> {Nat.is_le(c, Su.span.go(gs, c)) == True{} : Bool}:
   match gs:
     case Nil{}:
-      LNat.supervisor.ps.le_refl(c)
+      LNat.le_refl(c)
     case +g <> +rest:
-      LNat.supervisor.ps.le_trans(c, Nat.add(g, c), Su.span.go(rest, Nat.add(g, c)), LNat.supervisor.ps.le_add_l(g, c), ps.span_ge(rest, Nat.add(g, c)))
+      LNat.le_trans(c, Nat.add(g, c), Su.span.go(rest, Nat.add(g, c)), LNat.le_add_left(g, c), ps.span_ge(rest, Nat.add(g, c)))
 
 # a new failure is young
 def ps.young_new(+z: Nat, +k: List<&2, Nat>) -> {ps.young(z, 0n <> k) == 1n+ps.young(z, k) : Nat}:
-  %Equal.sym(Bool, Nat.is_le(0n, z), True{}, LNat.ps.le_zero(z)) : {ps.young.put(_, ps.young(z, k)) == 1n+ps.young(z, k) : Nat}
+  %Equal.sym(Bool, Nat.is_le(0n, z), True{}, LNat.zero_le(z)) : {ps.young.put(_, ps.young(z, k)) == 1n+ps.young(z, k) : Nat}
   {==}
 
 def ps.block.yo(+z: Nat, +k: List<&2, Nat>, +m: Nat, kept: {Nat.is_le(m, ps.young(z, k)) == True{} : Bool}) -> {Nat.is_le(1n+m, ps.young(z, 0n <> k)) == True{} : Bool}:
@@ -147,9 +147,9 @@ def ps.block(+c: Su.Cfg, gs: List<&2, Nat>, s: Su.St, +x: Nat, +m: Nat,
           +z = Nat.add(g, x)
           +k = Su.kept(c, g, a)
           +lt = ps.le_lt(z, Su.span.go(rest, z), w, ps.span_ge(rest, z), sp)
-          +kept = LNat.supervisor.ps.le_trans(m, ps.young(x, a), ps.young(z, k), yo, ps.keep(w, g, x, a, lt))
+          +kept = LNat.le_trans(m, ps.young(x, a), ps.young(z, k), yo, ps.keep(w, g, x, a, lt))
           +yo2 = ps.block.yo(z, k, m, kept)
-          +nm2 = LNat.supervisor.ps.le_trans(m, ps.young(z, k), List.length(&2, Nat, k), kept, ps.young_len(z, k))
+          +nm2 = LNat.le_trans(m, ps.young(z, k), List.length(&2, Nat, k), kept, ps.young_len(z, k))
           %ps.add_succ_r(List.length(&2, Nat, rest), m) : {Nat.is_le(_, Su.St.n(Su.go(c, rest, Su.St{0n <> k, 1n+List.length(&2, Nat, k)}))) == True{} : Bool}
           ps.block(c, rest, Su.St{0n <> k, 1n+List.length(&2, Nat, k)}, z, 1n+m, yo2, nm2, sp)
 
@@ -157,13 +157,13 @@ def ps.block(+c: Su.Cfg, gs: List<&2, Nat>, s: Su.St, +x: Nat, +m: Nat,
 def ps.first_young(+c: Su.Cfg, s: Su.St, +g: Nat) -> {Nat.is_le(1n, ps.young(0n, Su.St.ages(Su.step(c, s, g)))) == True{} : Bool}:
   match s:
     case Su.St{a, n}:
-      LNat.ps.le_zero(ps.young(0n, Su.kept(c, g, a)))
+      LNat.zero_le(ps.young(0n, Su.kept(c, g, a)))
 
 # and counted
 def ps.first_n(+c: Su.Cfg, s: Su.St, +g: Nat) -> {Nat.is_le(1n, Su.St.n(Su.step(c, s, g))) == True{} : Bool}:
   match s:
     case Su.St{a, n}:
-      LNat.ps.le_zero(List.length(&2, Nat, Su.kept(c, g, a)))
+      LNat.zero_le(List.length(&2, Nat, Su.kept(c, g, a)))
 
 def ps.go_append(+c: Su.Cfg, xs: List<&2, Nat>, +ys: List<&2, Nat>, s: Su.St) -> {Su.go(c, List.append(&2, Nat, xs, ys), s) == Su.go(c, ys, Su.go(c, xs, s)) : Su.St}:
   match xs:

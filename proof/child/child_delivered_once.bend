@@ -167,7 +167,7 @@ def pc.soon_owe.at(same: Bool, +kr: Ch.Report, +n: Nat, +m: Nat, f: Ch.Fate, +re
         case Ch.Queued{}:
           pc.fs_new(Nat.is_eq(m, n), Ch.fate(rest, n), eb)
         case Ch.Withdrawn{}:
-          %LA.pc.old_none(rest, m, 1n+n, kin, LNat.pc.le_succ(m, n, LA.pc.le_of_eq(m, n, eb))) : {pc.fs(Maybe.or(&2, Ch.Fate, Ch.fate.here(Nat.is_eq(m, 1n+n), Ch.Withdrawn{}), _)) == True{} : Bool}
+          %LA.pc.old_none(rest, m, 1n+n, kin, LNat.le_step(m, n, LA.pc.le_of_eq(m, n, eb))) : {pc.fs(Maybe.or(&2, Ch.Fate, Ch.fate.here(Nat.is_eq(m, 1n+n), Ch.Withdrawn{}), _)) == True{} : Bool}
           pc.fs_off(Nat.is_eq(m, 1n+n), Ch.Withdrawn{}, pc.eq_next(m, n, eb))
         case Ch.Placed{}:
           %LA.pc.old_placed(rest, m, kin) : {Nat.is_eq(Nat.add(Nat.add(1n, _), Ch.reads(rest)), 1n) == True{} : Bool}
@@ -179,12 +179,12 @@ def pc.soon_owe.at(same: Bool, +kr: Ch.Report, +n: Nat, +m: Nat, f: Ch.Fate, +re
           {==}
     case False{}:
       %LA.pc.old_none(rest, m, n, kin, LA.pc.le_pred(m, n, LA.pc.le_of_eq(1n+m, n, LA.pc.and_l(Nat.is_eq(1n+m, n), LA.pc.isW(f), kph)))) : {pc.soon(Ch.owe(_, kr, n, True{}, Ch.Sub{m, f} <> rest)) == True{} : Bool}
-      pc.fs_new(Nat.is_eq(n, n), Ch.fate(Ch.Sub{m, f} <> rest, n), LNat.child.pc.eq_refl(n))
+      pc.fs_new(Nat.is_eq(n, n), Ch.fate(Ch.Sub{m, f} <> rest, n), LNat.eq_refl(n))
 
 def pc.soon_owe(inbox: List<&2, Ch.Sub>, +kr: Ch.Report, +n: Nat, kph: {LA.pc.Kowe(inbox, n) == True{} : Bool}, kin: {LA.pc.Kin(inbox) == True{} : Bool}) -> {pc.soon(Ch.owe(Ch.fate(inbox, n), kr, n, True{}, inbox)) == True{} : Bool}:
   match inbox:
     case Nil{}:
-      pc.fs_new(Nat.is_eq(n, n), None{}, LNat.child.pc.eq_refl(n))
+      pc.fs_new(Nat.is_eq(n, n), None{}, LNat.eq_refl(n))
     case s <> rest:
       match s:
         case Ch.Sub{+m, f}:
@@ -194,7 +194,7 @@ def pc.soon_owe(inbox: List<&2, Ch.Sub>, +kr: Ch.Report, +n: Nat, kph: {LA.pc.Ko
 def pc.ready_owe(x: Maybe<&2, Ch.Fate>, +kr: Ch.Report, +n: Nat, +inbox: List<&2, Ch.Sub>, ex: {Ch.fate(inbox, n) == x : Maybe<&2, Ch.Fate>}, sn: {pc.fs(x) == True{} : Bool}) -> {pc.ready(Ch.owe(x, kr, n, True{}, inbox)) == True{} : Bool}:
   match x:
     case None{}:
-      pc.fq_new(Nat.is_eq(n, n), Ch.fate(inbox, n), LNat.child.pc.eq_refl(n))
+      pc.fq_new(Nat.is_eq(n, n), Ch.fate(inbox, n), LNat.eq_refl(n))
     case Some{y}:
       match y:
         case Ch.Queued{}:

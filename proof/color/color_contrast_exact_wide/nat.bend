@@ -103,7 +103,7 @@ def cw.go_lt(n: Nat, +m: Nat, +d: Nat, +r: Nat, +k: Nat, h: {Nat.add(m, r) == k 
   match n:
     case 0n:
       %h : {Nat.is_lt(r, 1n+_) == True{} : Bool}
-      cw.lt_of_le(r, Nat.add(m, r), LNat.compactor.pc.le_add(m, r))
+      cw.lt_of_le(r, Nat.add(m, r), LNat.le_add_left(m, r))
     case 1n+np:
       match m:
         case 0n:

@@ -35,11 +35,11 @@ def pj.lt_le(t: Nat, n: Nat, h: {Nat.is_lt(t, n) == True{} : Bool}) -> {Nat.is_l
 def pj.sub_le_of_lt(a: Nat, t: Nat, +n: Nat, h: {Nat.is_lt(t, Nat.add(a, n)) == True{} : Bool}) -> {Nat.is_le(Nat.sub(t, a), n) == True{} : Bool}:
   match a t:
     case 0n 0n:
-      LNat.pj.le0(n)
+      LNat.zero_le(n)
     case 0n 1n+tp:
       pj.lt_le(1n+tp, n, h)
     case 1n+ap 0n:
-      LNat.pj.le0(n)
+      LNat.zero_le(n)
     case 1n+ap 1n+tp:
       pj.sub_le_of_lt(ap, tp, n, h)
 

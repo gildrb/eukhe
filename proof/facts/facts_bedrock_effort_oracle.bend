@@ -34,7 +34,7 @@ def eo.xhigh(+xh: Maybe<&2, Maybe<&2, Nat>>, +ok: {Facts.effort_old.five(xh) == 
         case None{}:
           LLogicLogic.absurd({Fx.effort.of(Some{None{}}, Fx.EXhigh{}) == 5n : Nat}, ok)
         case Some{v}:
-          LLogicNat.pq.eq_true(v, 5n, ok)
+          LLogicNat.eq_of_is_eq(v, 5n, ok)
 
 # off the id list: the map's entry with the old default at every level
 def eo.off(+m: Fx.EMap, +l: Fx.ELv) -> {Fx.effort(m, l) == Facts.effort_old(False{}, Facts.effort_spec.at(m, l), l) : Nat}:

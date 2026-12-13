@@ -42,8 +42,8 @@ def fb.le_rw_r(-x: Nat, -y: Nat, -z: Nat, e: {y == z : Nat}, h: {Nat.is_le(x, y)
 
 # a + d <= b + d gives a <= b
 def fb.le_cancel_r(+a: Nat, +b: Nat, +d: Nat, +h: {Nat.is_le(Nat.add(a, d), Nat.add(b, d)) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
-  +h1 = fb.le_rw_l(Nat.add(a, d), Nat.add(d, a), Nat.add(b, d), LNat.pa.add_comm(a, d), h)
-  +h2 = fb.le_rw_r(Nat.add(d, a), Nat.add(b, d), Nat.add(d, b), LNat.pa.add_comm(b, d), h1)
+  +h1 = fb.le_rw_l(Nat.add(a, d), Nat.add(d, a), Nat.add(b, d), LNat.add_comm(a, d), h)
+  +h2 = fb.le_rw_r(Nat.add(d, a), Nat.add(b, d), Nat.add(d, b), LNat.add_comm(b, d), h1)
   LA.pu.le_add_cancel_l(d, a, b, h2)
 
 # The share test
@@ -75,7 +75,7 @@ def fb.kq(+k: Nat, +dp: Nat) -> {Nat.is_le(k, Nat.mul(Nat.div(Nat.add(k, dp), 1n
 def fb.qk(+k: Nat, +dp: Nat) -> {Nat.is_le(Nat.mul(Nat.div(Nat.add(k, dp), 1n+dp), 1n+dp), Nat.add(k, dp)) == True{} : Bool}:
   +x = Nat.add(k, dp)
   +qd = Nat.mul(Nat.div(x, 1n+dp), 1n+dp)
-  fb.le_rw_r(qd, Nat.add(qd, Nat.mod(x, 1n+dp)), x, LA.pu.div_eq(x, dp), LNat.pu.le_add_r(qd, Nat.mod(x, 1n+dp)))
+  fb.le_rw_r(qd, Nat.add(qd, Nat.mod(x, 1n+dp)), x, LA.pu.div_eq(x, dp), LNat.le_add_right(qd, Nat.mod(x, 1n+dp)))
 
 # need * D = P + Q * D
 def fb.nd(+a: Nat, +qq: Nat, +dp: Nat) -> {Nat.mul(Nat.add(a, qq), 1n+dp) == Nat.add(Nat.mul(a, 1n+dp), Nat.mul(qq, 1n+dp)) : Nat}:
@@ -90,7 +90,7 @@ def fb.le_case(+num: Nat, +dp: Nat, +t: Nat, +w: Nat, +h: {Nat.is_le(FTC.need(nu
   +p = Nat.mul(a, d)
   +qd = Nat.mul(qq, d)
   +h1 = fb.le_rw_l(Nat.mul(Nat.add(a, qq), d), Nat.add(p, qd), Nat.mul(t, d), fb.nd(a, qq, dp), LA.pu.mul_le_mono_l(Nat.add(a, qq), t, d, h))
-  +h2 = LNat.pu.le_trans(Nat.add(p, k), Nat.add(p, qd), Nat.mul(t, d), LA.pu.le_add_l(p, k, qd, fb.kq(k, dp)), h1)
+  +h2 = LNat.le_trans(Nat.add(p, k), Nat.add(p, qd), Nat.mul(t, d), LA.pu.le_add_l(p, k, qd, fb.kq(k, dp)), h1)
   %Equal.sym(Nat, Nat.mul(w, num), Nat.add(p, k), fb.wn(num, dp, w)) : {Nat.is_le(_, Nat.mul(t, d)) == True{} : Bool}
   h2
 
@@ -106,9 +106,9 @@ def fb.gt_case(+num: Nat, +dp: Nat, +t: Nat, +w: Nat, +h: {Nat.is_le(FTC.need(nu
   +pk = Nat.add(p, k)
   +s1 = LA.pu.le_succ_of_lt(t, Nat.add(a, qq), LA.pu.not_le_lt(Nat.add(a, qq), t, h))
   +s2 = fb.le_rw_r(Nat.add(d, m), Nat.mul(Nat.add(a, qq), d), Nat.add(p, qd), fb.nd(a, qq, dp), LA.pu.mul_le_mono_l(1n+t, Nat.add(a, qq), d, s1))
-  +s3 = LNat.pu.le_trans(Nat.add(d, m), Nat.add(p, qd), Nat.add(p, Nat.add(k, dp)), s2, LA.pu.le_add_l(p, qd, Nat.add(k, dp), fb.qk(k, dp)))
+  +s3 = LNat.le_trans(Nat.add(d, m), Nat.add(p, qd), Nat.add(p, Nat.add(k, dp)), s2, LA.pu.le_add_l(p, qd, Nat.add(k, dp), fb.qk(k, dp)))
   +s4 = fb.le_rw_r(Nat.add(d, m), Nat.add(p, Nat.add(k, dp)), Nat.add(pk, dp), Equal.sym(Nat, Nat.add(pk, dp), Nat.add(p, Nat.add(k, dp)), LA.pu.add_assoc(p, k, dp)), s3)
-  +s5 = fb.le_rw_l(Nat.add(d, m), Nat.add(1n+m, dp), Nat.add(pk, dp), Equal.trans(Nat, Nat.add(d, m), Nat.add(m, d), Nat.add(1n+m, dp), LNat.pa.add_comm(d, m), LNat.pa.add_succ(m, dp)), s4)
+  +s5 = fb.le_rw_l(Nat.add(d, m), Nat.add(1n+m, dp), Nat.add(pk, dp), Equal.trans(Nat, Nat.add(d, m), Nat.add(m, d), Nat.add(1n+m, dp), LNat.add_comm(d, m), LNat.add_succ(m, dp)), s4)
   +s6 = fb.le_cancel_r(1n+m, pk, dp, s5)
   %Equal.sym(Nat, Nat.mul(w, num), pk, fb.wn(num, dp, w)) : {Nat.is_le(_, m) == False{} : Bool}
   LA.pu.lt_not_le(m, pk, LA.pu.lt_of_le_succ(m, pk, s6))

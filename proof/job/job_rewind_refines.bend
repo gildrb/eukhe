@@ -36,7 +36,7 @@ def pr.ne(+x: Nat, +j: Nat, lt: {Nat.is_lt(x, j) == True{} : Bool}) -> {False{} 
   Equal.sym(Bool, Nat.is_eq(x, j), False{}, LNat.pt.lt_ne(x, j, lt))
 
 def pr.ne_r(+x: Nat, +j: Nat, lt: {Nat.is_lt(x, j) == True{} : Bool}) -> {False{} == Nat.is_eq(j, x) : Bool}:
-  Equal.sym(Bool, Nat.is_eq(j, x), False{}, LNat.pt.lt_ne_r(x, j, lt))
+  Equal.sym(Bool, Nat.is_eq(j, x), False{}, LNat.lt_ne_r(x, j, lt))
 
 def pr.refl(i: Nat) -> {True{} == Nat.is_eq(i, i) : Bool}:
   match i:
@@ -122,9 +122,9 @@ def pr.refine(js: List<&2, Jb.Seen>, +t: Maybe<&2, Nat>, +i: Nat) -> {Job.rw_sto
             case True{}:
               +K = Job.rw_held_ids(rest, t, 1n+i)
               %pr.held(t, a) : {Job.rw_stop_if(Bool.not(Jb.held(t, a)), Jb.Slot{i, True{}}) <> Job.rw_stopped(Job.rw_slots(rest, 1n+i), Jb.kills(rest, t)) == Jb.stop.at(Jb.elem(Job.rw_put_if(_, i, K), i), Jb.Slot{i, True{}}) <> Jb.rewind(Job.rw_slots(rest, 1n+i), Job.rw_put_if(_, i, K)) : List<&2, Jb.Slot>}
-              pr.step_run(Jb.held(t, a), i, Job.rw_slots(rest, 1n+i), Jb.kills(rest, t), K, pr.refine(rest, t, 1n+i), pr.drop(rest, 1n+i, i, K, LNat.rp.lt_self(i)), pr.not_held(rest, t, 1n+i, i, LNat.rp.lt_self(i)), pr.refl(i))
+              pr.step_run(Jb.held(t, a), i, Job.rw_slots(rest, 1n+i), Jb.kills(rest, t), K, pr.refine(rest, t, 1n+i), pr.drop(rest, 1n+i, i, K, LNat.lt_succ(i)), pr.not_held(rest, t, 1n+i, i, LNat.lt_succ(i)), pr.refl(i))
             case False{}:
-              pr.step_ended(Job.rw_held_spec(t, a), i, Job.rw_slots(rest, 1n+i), Jb.kills(rest, t), Job.rw_held_ids(rest, t, 1n+i), pr.refine(rest, t, 1n+i), pr.drop(rest, 1n+i, i, Job.rw_held_ids(rest, t, 1n+i), LNat.rp.lt_self(i)), pr.not_held(rest, t, 1n+i, i, LNat.rp.lt_self(i)), pr.refl(i))
+              pr.step_ended(Job.rw_held_spec(t, a), i, Job.rw_slots(rest, 1n+i), Jb.kills(rest, t), Job.rw_held_ids(rest, t, 1n+i), pr.refine(rest, t, 1n+i), pr.drop(rest, 1n+i, i, Job.rw_held_ids(rest, t, 1n+i), LNat.lt_succ(i)), pr.not_held(rest, t, 1n+i, i, LNat.lt_succ(i)), pr.refl(i))
 
 def Job.job_rewind_refines(js, target):
   pr.refine(js, target, 0n)

@@ -65,11 +65,11 @@ def pa.len_app1(xs: List<&2, ONode.Node>, -y: ONode.Node) -> {List.length(&2, ON
 def pa.size_app(xs: List<&2, ONode.Node>, +ys: List<&2, ONode.Node>) -> {LLLogic.pa.vs(List.append(&2, ONode.Node, xs, ys)) == Nat.add(LLLogic.pa.vs(ys), List.length(&2, ONode.Node, xs)) : Nat}:
   match xs:
     case Nil{}:
-      Equal.sym(Nat, Nat.add(LLLogic.pa.vs(ys), 0n), LLLogic.pa.vs(ys), LNat.pa.add_zero(LLLogic.pa.vs(ys)))
+      Equal.sym(Nat, Nat.add(LLLogic.pa.vs(ys), 0n), LLLogic.pa.vs(ys), LNat.add_zero(LLLogic.pa.vs(ys)))
     case h <> +t:
       Equal.trans(Nat, 1n+LLLogic.pa.vs(List.append(&2, ONode.Node, t, ys)), 1n+Nat.add(LLLogic.pa.vs(ys), List.length(&2, ONode.Node, t)), Nat.add(LLLogic.pa.vs(ys), 1n+List.length(&2, ONode.Node, t)),
         LLogicNat.pa.succ(LLLogic.pa.vs(List.append(&2, ONode.Node, t, ys)), Nat.add(LLLogic.pa.vs(ys), List.length(&2, ONode.Node, t)), pa.size_app(t, ys)),
-        Equal.sym(Nat, Nat.add(LLLogic.pa.vs(ys), 1n+List.length(&2, ONode.Node, t)), 1n+Nat.add(LLLogic.pa.vs(ys), List.length(&2, ONode.Node, t)), LNat.pa.add_succ(LLLogic.pa.vs(ys), List.length(&2, ONode.Node, t))))
+        Equal.sym(Nat, Nat.add(LLLogic.pa.vs(ys), 1n+List.length(&2, ONode.Node, t)), 1n+Nat.add(LLLogic.pa.vs(ys), List.length(&2, ONode.Node, t)), LNat.add_succ(LLLogic.pa.vs(ys), List.length(&2, ONode.Node, t))))
 
 def pa.app_ab(xs: List<&2, ONode.Node>, +a: ONode.Node, +b: ONode.Node) -> {List.append(&2, ONode.Node, List.append(&2, ONode.Node, xs, [a]), [b]) == List.append(&2, ONode.Node, xs, [a, b]) : List<&2, ONode.Node>}:
   match xs:

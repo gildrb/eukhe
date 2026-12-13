@@ -211,16 +211,16 @@ def dab.append_nil(s: String) -> {String.append(s, SNil{}) == s : String}:
 # acc is at most 10 acc + d
 def dab.le10(+acc: Nat, +d: Nat) -> {Nat.is_le(acc, Nat.add(Nat.mul(10n, acc), d)) == True{} : Bool}:
   %Equal.sym(Nat, Nat.add(Nat.add(acc, Nat.mul(9n, acc)), d), Nat.add(acc, Nat.add(Nat.mul(9n, acc), d)), LNat.add_assoc(acc, Nat.mul(9n, acc), d)) : {Nat.is_le(acc, _) == True{} : Bool}
-  LNat.pu.le_add_r(acc, Nat.add(Nat.mul(9n, acc), d))
+  LNat.le_add_right(acc, Nat.add(Nat.mul(9n, acc), d))
 
 # the value after acc is at least acc
 def dab.mono.go(s: String, +acc: Nat) -> {Nat.is_le(acc, DashAccess.sp_value(acc, s)) == True{} : Bool}:
   match s:
     case SNil{}:
-      LNat.pu.le_refl(acc)
+      LNat.le_refl(acc)
     case SCon{+c, +t}:
       +x = Nat.add(Nat.mul(10n, acc), Ac.digit(c))
-      LNat.pu.le_trans(acc, x, DashAccess.sp_value(x, t), dab.le10(acc, Ac.digit(c)), dab.mono.go(t, x))
+      LNat.le_trans(acc, x, DashAccess.sp_value(x, t), dab.le10(acc, Ac.digit(c)), dab.mono.go(t, x))
 
 def dab.mono(+acc: Nat, s: String) -> {Nat.is_le(acc, DashAccess.sp_value(acc, s)) == True{} : Bool}:
   dab.mono.go(s, acc)
@@ -232,7 +232,7 @@ def dab.cap_id(+x: Nat, +h: {Nat.is_le(x, 65535n) == True{} : Bool}) -> {Ac.cap(
 def dab.cap_le.at(b: Bool, +x: Nat, +e: {Nat.is_le(x, 65535n) == b : Bool}) -> {Nat.is_le(Ac.cap.at(b, x), 65536n) == True{} : Bool}:
   match b:
     case True{}:
-      LNat.pu.le_succ_r(x, 65535n, e)
+      LNat.le_step(x, 65535n, e)
     case False{}:
       {==}
 
@@ -292,7 +292,7 @@ def dab.digits(s: String, +acc: Nat, +hd: {DashAccess.sp_all_digits(s) == True{}
     case SCon{+c, +t}:
       +x = Nat.add(Nat.mul(10n, acc), Ac.digit(c))
       +hd2 = hd
-      +hx = LNat.pu.le_trans(x, DashAccess.sp_value(x, t), 65535n, dab.mono(x, t), hv)
+      +hx = LNat.le_trans(x, DashAccess.sp_value(x, t), 65535n, dab.mono(x, t), hv)
       %Equal.sym(Bool, Char.is_digit(c), True{}, dab.and_l(Char.is_digit(c), DashAccess.sp_all_digits(t), hd2)) : {Ac.digits.keep(_, Ac.digits(t, Ac.cap(x))) == Some{DashAccess.sp_value(x, t)} : Maybe<&2, Nat>}
       %Equal.sym(Nat, Ac.cap(x), x, dab.cap_id(x, hx)) : {Ac.digits(t, _) == Some{DashAccess.sp_value(x, t)} : Maybe<&2, Nat>}
       dab.digits(t, x, dab.and_r(Char.is_digit(c), DashAccess.sp_all_digits(t), hd2), hv)
@@ -461,7 +461,7 @@ def dab.dg.cap(kx: Bool, +x: Nat, -t: String, +w: Nat, +ex: {Nat.is_le(x, 65535n
 def dab.dg.some3(+c: Char, -t: String, +acc: Nat, +hacc: {Nat.is_le(acc, 65536n) == True{} : Bool}, +hc: {Char.is_digit(c) == True{} : Bool}, +w: Nat, ht: {DashAccess.sp_all_digits(t) == True{} : Bool}, ok: {Bool.or(Nat.is_lt(65535n, w), Nat.is_eq(DashAccess.sp_value(Ac.cap(Nat.add(Nat.mul(10n, acc), Ac.digit(c))), t), w)) == True{} : Bool}, +lw: {Nat.is_le(Ac.cap(Nat.add(Nat.mul(10n, acc), Ac.digit(c))), w) == True{} : Bool}) -> dab.DgP(SCon{c, t}, acc, Some{w}):
   +x = Nat.add(Nat.mul(10n, acc), Ac.digit(c))
   +a1 = Equal.trans(Bool, Bool.and(Char.is_digit(c), DashAccess.sp_all_digits(t)), Bool.and(True{}, DashAccess.sp_all_digits(t)), True{}, Equal.cong(Bool, Bool, z => Bool.and(z, DashAccess.sp_all_digits(t)), Char.is_digit(c), True{}, hc), ht)
-  +le = LNat.pu.le_trans(acc, Ac.cap(x), w, dab.cap_ge(acc, x, dab.le10(acc, Ac.digit(c)), hacc), lw)
+  +le = LNat.le_trans(acc, Ac.cap(x), w, dab.cap_ge(acc, x, dab.le10(acc, Ac.digit(c)), hacc), lw)
   (a1, (dab.dg.cap(Nat.is_le(x, 65535n), x, t, w, {==}, ok, lw), le))
 
 def dab.dg.some(+c: Char, -t: String, +acc: Nat, +hacc: {Nat.is_le(acc, 65536n) == True{} : Bool}, +hc: {Char.is_digit(c) == True{} : Bool}, m: Maybe<&2, Nat>, ih: dab.DgP(t, Ac.cap(Nat.add(Nat.mul(10n, acc), Ac.digit(c))), m)) -> dab.DgP(SCon{c, t}, acc, m):
@@ -482,7 +482,7 @@ def dab.dg.step(+c: Char, -t: String, +acc: Nat, +hacc: {Nat.is_le(acc, 65536n) 
 def dab.dig_inv(s: String, +acc: Nat, +hacc: {Nat.is_le(acc, 65536n) == True{} : Bool}) -> dab.DgP(s, acc, Ac.digits(s, acc)):
   match s:
     case SNil{}:
-      ({==}, (dab.or_true_r_eq(Nat.is_lt(65535n, acc), Nat.is_eq(acc, acc), dab.eq_refl(acc)), LNat.pu.le_refl(acc)))
+      ({==}, (dab.or_true_r_eq(Nat.is_lt(65535n, acc), Nat.is_eq(acc, acc), dab.eq_refl(acc)), LNat.le_refl(acc)))
     case SCon{+c, +t}:
       +x = Nat.add(Nat.mul(10n, acc), Ac.digit(c))
       dab.dg.step(c, t, acc, hacc, Char.is_digit(c), {==}, Ac.digits(t, Ac.cap(x)), dab.dig_inv(t, Ac.cap(x), dab.cap_le(x)))
@@ -498,7 +498,7 @@ def dab.NP(s: String, m: Maybe<&2, Nat>) -> Type:
 def dab.np.val(+v: Nat, +w: Nat, kl: Bool, +ekl: {Nat.is_lt(65535n, w) == kl : Bool}, +lw: {Nat.is_le(w, 65535n) == True{} : Bool}, +ok: {Bool.or(kl, Nat.is_eq(v, w)) == True{} : Bool}) -> {Nat.is_le(v, 65535n) == True{} : Bool}:
   match kl:
     case True{}:
-      dab.absurdF({Nat.is_le(v, 65535n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_le(w, 65535n), True{}, Equal.sym(Bool, Nat.is_le(w, 65535n), False{}, LNat.pc.lt_not_le(65535n, w, ekl)), lw))
+      dab.absurdF({Nat.is_le(v, 65535n) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_le(w, 65535n), True{}, Equal.sym(Bool, Nat.is_le(w, 65535n), False{}, LNat.lt_not_le(65535n, w, ekl)), lw))
     case False{}:
       %Equal.sym(Nat, v, w, dab.eq_sound(v, w, ok)) : {Nat.is_le(_, 65535n) == True{} : Bool}
       lw

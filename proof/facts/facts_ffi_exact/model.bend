@@ -63,7 +63,7 @@ def fem.min_le_l(+x: Nat, +y: Nat) -> {Nat.is_le(Nat.min(x, y), x) == True{} : B
 def fem.lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a b:
     case 0n b:
-      LNat.pq.le0(b)
+      LNat.zero_le(b)
     case 1n+p 0n:
       LLogicLogic.absurd({False{} == True{} : Bool}, h)
     case 1n+p 1n+q:

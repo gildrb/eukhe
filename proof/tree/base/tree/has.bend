@@ -50,7 +50,7 @@ def pt.has_below(X: List<&2, Tr.Ent>, +y: Nat, +al: {Tr.above(y, X) == True{} : 
     case Nil{}:
       {==}
     case +h <> +r:
-      Equal.trans(Bool, Tr.has(h <> r, y), Tr.has(r, y), False{}, pt.has_miss(h, r, y, LNat.pt.lt_ne_r(y, Tr.Ent.k(h), al)), pt.has_below(r, y, LATreeAbove.pt.above_tail(y, h, r, al, st), LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)))
+      Equal.trans(Bool, Tr.has(h <> r, y), Tr.has(r, y), False{}, pt.has_miss(h, r, y, LNat.lt_ne_r(y, Tr.Ent.k(h), al)), pt.has_below(r, y, LATreeAbove.pt.above_tail(y, h, r, al, st), LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)))
 
 # A put
 # -----
