@@ -23,11 +23,45 @@ pub(crate) struct ParsedRange {
     pub(crate) end: Anchor,
 }
 
+impl ParsedRange {
+    pub(super) fn deletes(self, line_num: u32) -> impl Iterator<Item = Edit> {
+        (self.start.line..=self.end.line).map(move |line| Edit::Delete {
+            anchor: Anchor { line },
+            line_num,
+        })
+    }
+}
+
 /// Where a paste lands: an insertion gap, or a span it replaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PasteTarget {
     Gap { cursor: Cursor },
     Span { range: ParsedRange },
+}
+
+impl PasteTarget {
+    /// Literal and clipboard PUTs insert in payload order, then delete the
+    /// replaced span. A gap consumes no source lines.
+    pub(super) fn expand(
+        self,
+        rows: impl IntoIterator<Item = String>,
+        line_num: u32,
+    ) -> impl Iterator<Item = Edit> {
+        let (cursor, span) = match self {
+            Self::Gap { cursor } => (cursor, None),
+            Self::Span { range } => (Cursor::BeforeAnchor(range.start), Some(range)),
+        };
+        let inserts = rows.into_iter().map(move |text| Edit::Insert {
+            cursor,
+            text,
+            line_num,
+            replacement: span.is_some(),
+        });
+        inserts.chain(
+            span.into_iter()
+                .flat_map(move |range| range.deletes(line_num)),
+        )
+    }
 }
 
 /// One low-level edit produced by the parser and consumed by the applier.
@@ -67,6 +101,33 @@ pub(crate) enum Edit {
         anchor: Anchor,
         line_num: u32,
     },
+}
+
+/// Concrete source lines in edit order. A gap at either file boundary
+/// has no anchor; a clipboard span targets every line in its range.
+pub(super) fn anchor_lines(edits: &[Edit]) -> impl Iterator<Item = u32> + '_ {
+    edits
+        .iter()
+        .filter_map(|edit| {
+            let anchor = match edit {
+                Edit::Delete { anchor, .. } | Edit::Block { anchor, .. } => anchor,
+                Edit::Cut { range, .. }
+                | Edit::Paste {
+                    at: PasteTarget::Span { range },
+                    ..
+                } => return Some(range.start.line..=range.end.line),
+                Edit::Paste {
+                    at: PasteTarget::Gap { cursor },
+                    ..
+                }
+                | Edit::Insert { cursor, .. } => match cursor {
+                    Cursor::BeforeAnchor(anchor) | Cursor::AfterAnchor(anchor) => anchor,
+                    Cursor::Bof | Cursor::Eof => return None,
+                },
+            };
+            Some(anchor.line..=anchor.line)
+        })
+        .flatten()
 }
 
 impl Edit {

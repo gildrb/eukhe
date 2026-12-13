@@ -3,7 +3,7 @@
 //! rows, `-` bullets, empty `PUT`, bare ranges, pasted read rows), each with a
 //! one-line warning naming the canonical form.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use super::{
     input::{Parsed, UNIFIED_HUNK_RE},
@@ -16,7 +16,7 @@ use super::{
     parse_error::{Fault, HashlineParseError, ParseFailure},
     prefixes::{is_read_metadata_line, strip_one_leading_hashline_prefix},
     tokenizer::{is_hunk_header_text, tokenize, BlockTarget, Token},
-    types::{Anchor, Cursor, Edit, FileOp, ParsedRange, PasteTarget},
+    types::{Anchor, Edit, FileOp, ParsedRange, PasteTarget},
 };
 
 const MAX_EXPANDED_RANGE_LINES: u32 = 100_000;
@@ -52,10 +52,18 @@ impl Pending {
     }
 }
 
+/// One contiguous source range in payload order, before expansion to edits.
+struct SpanHunk {
+    range: ParsedRange,
+    line_num: u32,
+    clipboard: bool,
+}
+
 /// Token-to-edit executor for one section body.
 #[derive(Default)]
 struct Executor {
     edits: Vec<Edit>,
+    spans: Vec<SpanHunk>,
     warnings: Vec<String>,
     pending: Option<Pending>,
     file_op: Option<FileOp>,
@@ -124,6 +132,11 @@ impl Executor {
                 self.skippable_comments.clear();
                 if let BlockTarget::Span { op, range } = target {
                     validate_range(range, line_num, op, register.as_deref())?;
+                    self.spans.push(SpanHunk {
+                        range,
+                        line_num,
+                        clipboard: op == AbsoluteRangeOp::Cut || register.is_some(),
+                    });
                 }
                 if had_colon && target.is_cut() {
                     self.warn_once(CUT_COLON_IGNORED_WARNING);
@@ -242,8 +255,13 @@ impl Executor {
                 start: Anchor { line },
                 end: Anchor { line },
             };
-            self.push_insert(Cursor::BeforeAnchor(Anchor { line }), value, line_num, true);
-            self.push_delete_range(range, line_num);
+            self.spans.push(SpanHunk {
+                range,
+                line_num,
+                clipboard: false,
+            });
+            self.edits
+                .extend(PasteTarget::Span { range }.expand([value], line_num));
             self.warn_once(SNAPSHOT_ROWS_AUTO_PUT_WARNING);
             return Ok(());
         }
@@ -291,194 +309,103 @@ impl Executor {
             }
             self.warn_once(EMPTY_PUT_AUTO_CUT_WARNING);
         }
-        match pending.target {
+        if empty_body
+            && pending.had_colon
+            && matches!(
+                pending.target,
+                BlockTarget::Gap(_) | BlockTarget::GapBlock(_)
+            )
+        {
+            return fail_at(line, Fault::EmptyInsert);
+        }
+        let at = match pending.target {
             BlockTarget::Span {
                 op: AbsoluteRangeOp::Cut,
                 range,
-            } => self.push_cut(range, register, line),
+            } => {
+                self.edits.push(Edit::Cut {
+                    range,
+                    register,
+                    line_num: line,
+                });
+                self.edits.extend(range.deletes(line));
+                return Ok(());
+            }
+            BlockTarget::Block { anchor, .. } | BlockTarget::GapBlock(anchor) => {
+                self.edits.push(Edit::Block {
+                    anchor,
+                    line_num: line,
+                });
+                return Ok(());
+            }
             BlockTarget::Span {
                 op: AbsoluteRangeOp::Replace,
                 range,
-            } => {
-                if register.is_some() {
-                    self.push_paste(PasteTarget::Span { range }, register, line);
-                } else {
-                    for row in pending.payloads {
-                        self.push_insert(Cursor::BeforeAnchor(range.start), row.text, line, true);
-                    }
-                    self.push_delete_range(range, line);
-                }
-            }
-            BlockTarget::Block { anchor, .. } => self.push_block(anchor, line),
-            BlockTarget::GapBlock(anchor) => {
-                if empty_body && pending.had_colon {
-                    return fail_at(line, Fault::EmptyInsert);
-                }
-                self.push_block(anchor, line);
-            }
-            // A register or colonless header pastes, a colon header inserts its body rows.
-            BlockTarget::Gap(cursor) => {
-                if !pending.had_colon {
-                    self.push_paste(PasteTarget::Gap { cursor }, register, line);
-                } else if empty_body {
-                    return fail_at(line, Fault::EmptyInsert);
-                } else {
-                    for row in pending.payloads {
-                        self.push_insert(cursor, row.text, line, false);
-                    }
-                }
-            }
+            } => PasteTarget::Span { range },
+            BlockTarget::Gap(cursor) => PasteTarget::Gap { cursor },
+        };
+        // A register or colonless header pastes, a colon header inserts its body rows.
+        if pending.had_colon {
+            self.edits
+                .extend(at.expand(pending.payloads.into_iter().map(|row| row.text), line));
+        } else {
+            self.edits.push(Edit::Paste {
+                at,
+                register,
+                line_num: line,
+            });
         }
         Ok(())
     }
 
     fn resolve_minus_rows(&mut self, rows: &mut Vec<PayloadRow>) -> Result<(), ParseFailure> {
-        let minus: Vec<_> = rows.iter().filter(|row| row.minus).collect();
-        if minus.is_empty() {
+        let mut minus = rows.iter().filter(|row| row.minus).peekable();
+        let Some(first) = minus.peek().map(|row| row.line_num) else {
             return Ok(());
-        }
-        let all_bullets = minus.iter().all(|row| markdown_bullet(&row.text));
-        let explicit: Vec<_> = rows.iter().filter(|row| !row.bare).collect();
-        if all_bullets
-            && (explicit.is_empty() || explicit.iter().any(|row| markdown_bullet(&row.text)))
-        {
+        };
+        let all_bullets = minus.all(|row| markdown_bullet(&row.text));
+        let mut explicit = rows.iter().filter(|row| !row.bare).peekable();
+        let has_explicit = explicit.peek().is_some();
+        if all_bullets && (!has_explicit || explicit.any(|row| markdown_bullet(&row.text))) {
             self.warn_once(MINUS_BULLET_AUTO_PIPED_WARNING);
             return Ok(());
         }
-        if !explicit.is_empty() && !all_bullets {
+        if has_explicit && !all_bullets {
             rows.retain(|row| !row.minus);
             self.warn_once(DIFF_OLD_ROWS_IGNORED_WARNING);
             return Ok(());
         }
-        fail_at(minus[0].line_num, Fault::MinusRow)
-    }
-
-    fn push_insert(&mut self, cursor: Cursor, text: String, line_num: u32, replacement: bool) {
-        self.edits.push(Edit::Insert {
-            cursor,
-            text,
-            line_num,
-            replacement,
-        });
-    }
-
-    fn push_delete(&mut self, anchor: Anchor, line_num: u32) {
-        self.edits.push(Edit::Delete { anchor, line_num });
-    }
-
-    fn push_delete_range(&mut self, range: ParsedRange, line_num: u32) {
-        for line in range.start.line..=range.end.line {
-            self.push_delete(Anchor { line }, line_num);
-        }
-    }
-
-    fn push_cut(&mut self, range: ParsedRange, register: Option<String>, line_num: u32) {
-        self.edits.push(Edit::Cut {
-            range,
-            register,
-            line_num,
-        });
-        self.push_delete_range(range, line_num);
-    }
-
-    fn push_paste(&mut self, at: PasteTarget, register: Option<String>, line_num: u32) {
-        self.edits.push(Edit::Paste {
-            at,
-            register,
-            line_num,
-        });
-    }
-
-    fn push_block(&mut self, anchor: Anchor, line_num: u32) {
-        self.edits.push(Edit::Block { anchor, line_num });
+        fail_at(first, Fault::MinusRow)
     }
 
     fn normalize_overlaps(&mut self) -> Result<(), ParseFailure> {
-        #[derive(Default)]
-        struct Hunk {
-            lines: BTreeSet<u32>,
-            clipboard: bool,
-        }
-        let mut hunks: BTreeMap<u32, Hunk> = BTreeMap::new();
-        for edit in &self.edits {
-            match edit {
-                Edit::Cut { line_num, .. } => hunks.entry(*line_num).or_default().clipboard = true,
-                Edit::Paste {
-                    at: PasteTarget::Span { range },
-                    line_num,
-                    ..
-                } => {
-                    let hunk = hunks.entry(*line_num).or_default();
-                    hunk.clipboard = true;
-                    hunk.lines.extend(range.start.line..=range.end.line);
-                }
-                Edit::Delete {
-                    anchor, line_num, ..
-                } => {
-                    hunks
-                        .entry(*line_num)
-                        .or_default()
-                        .lines
-                        .insert(anchor.line);
-                }
-                Edit::Paste {
-                    at: PasteTarget::Gap { .. },
-                    ..
-                }
-                | Edit::Insert { .. }
-                | Edit::Block { .. } => {}
-            }
-        }
-        let mut owner: HashMap<u32, u32> = HashMap::new();
+        // Delay overlap diagnostics until all syntax and file ops have passed.
+        // Accepted spans are disjoint, so sorting by end also sorts by start.
+        let mut by_end = BTreeMap::<u32, &SpanHunk>::new();
         let mut dropped = HashSet::new();
-        for (&line_num, hunk) in &hunks {
-            if hunk.lines.is_empty() {
-                continue;
-            }
-            let overlaps: BTreeSet<u32> = hunk
-                .lines
-                .iter()
-                .filter_map(|line| owner.get(line).copied())
-                .collect();
-            if overlaps.is_empty() {
-                for line in &hunk.lines {
-                    owner.insert(*line, line_num);
+        for hunk in &self.spans {
+            let start = hunk.range.start.line;
+            let end = hunk.range.end.line;
+            let mut overlaps = by_end
+                .range(start..)
+                .map(|(_, &old)| old)
+                .take_while(|old| old.range.start.line <= end);
+            if let Some(old) = overlaps.next() {
+                if old.clipboard || old.range != hunk.range {
+                    return fail_at(
+                        hunk.line_num,
+                        Fault::Overlap {
+                            first: start.max(old.range.start.line),
+                            prior: overlaps.next().is_none().then_some(old.line_num),
+                        },
+                    );
                 }
-                continue;
+                dropped.insert(old.line_num);
             }
-            let previous = (overlaps.len() == 1).then(|| *overlaps.first().expect("one"));
-            let exact = previous
-                .and_then(|prev| {
-                    hunks
-                        .get(&prev)
-                        .map(|old| !old.clipboard && old.lines == hunk.lines)
-                })
-                .unwrap_or(false);
-            if exact {
-                let prev = previous.expect("exact");
-                dropped.insert(prev);
-                owner.retain(|_, value| *value != prev);
-                for line in &hunk.lines {
-                    owner.insert(*line, line_num);
-                }
-                self.warn_once(REPLACE_PAIR_COALESCED_WARNING);
-                continue;
-            }
-            let first = hunk
-                .lines
-                .iter()
-                .find(|line| owner.contains_key(line))
-                .copied()
-                .unwrap_or(0);
-            return fail_at(
-                line_num,
-                Fault::Overlap {
-                    first,
-                    prior: previous,
-                },
-            );
+            by_end.insert(end, hunk);
         }
         if !dropped.is_empty() {
+            self.warn_once(REPLACE_PAIR_COALESCED_WARNING);
             self.edits
                 .retain(|edit| !dropped.contains(&edit.line_num()));
         }
@@ -604,20 +531,18 @@ fn contamination_fault(text: &str) -> Option<Fault> {
     None
 }
 fn strip_uniform_bare_prefixes(rows: &mut [PayloadRow]) {
-    let mut saw = false;
     let mut all_literal = true;
     for row in rows
         .iter()
         .filter(|row| row.bare && !row.text.trim().is_empty())
     {
-        saw = true;
         let stripped = strip_one_leading_hashline_prefix(&row.text);
         if stripped == row.text {
             return;
         }
         all_literal &= literal_value(&stripped);
     }
-    if !saw || all_literal {
+    if all_literal {
         return;
     }
     for row in rows

@@ -70,26 +70,21 @@ fn opens_doc_block(rest: &[u8]) -> bool {
     rest.starts_with(b"/**") && !rest.starts_with(b"/***") && !rest.starts_with(b"/**/")
 }
 
-/// The UTF-8 width of the char whose first byte is `lead`.
-const fn utf8_width(lead: u8) -> usize {
-    match lead {
-        0xF0..=0xFF => 4,
-        0xE0..=0xEF => 3,
-        0xC0..=0xDF => 2,
-        0x00..=0xBF => 1,
-    }
-}
-
 /// The bytes a char literal at the start of `rest` (its opening `'`)
 /// spans, or `None` for a lifetime.
-fn char_literal(rest: &[u8]) -> Option<usize> {
-    let lead = *rest.get(1)?;
-    if lead == b'\\' {
-        let close = rest.get(3..)?.iter().position(|byte| *byte == b'\'')?;
+fn char_literal(rest: &str) -> Option<usize> {
+    let rest = &rest[1..];
+    let lead = rest.chars().next()?;
+    if lead == '\\' {
+        let close = rest
+            .as_bytes()
+            .get(2..)?
+            .iter()
+            .position(|byte| *byte == b'\'')?;
         return Some(close + 4);
     }
-    let width = utf8_width(lead);
-    (rest.get(1 + width) == Some(&b'\'')).then_some(width + 2)
+    let width = lead.len_utf8();
+    rest[width..].starts_with('\'').then_some(width + 2)
 }
 
 /// The prefix length of a raw string opener at the start of `rest`
@@ -134,7 +129,7 @@ fn scan(line: &str, lex: Lex) -> (Lex, Option<usize>) {
                 match rest[0] {
                     b'"' => mode = Mode::Str,
                     b'\'' => {
-                        if let Some(width) = char_literal(rest) {
+                        if let Some(width) = char_literal(&line[at..]) {
                             at += width;
                             continue;
                         }
@@ -203,51 +198,34 @@ fn code_after(line: &str, closed: Option<usize>) -> bool {
 }
 
 /// The class of `line` given the state at its start, and the state after it.
-fn classify_line(line: &str, lex: Lex) -> (Class, Lex) {
-    match lex.mode {
-        Mode::Str | Mode::Raw(_) => (Class::Code, scan(line, lex).0),
-        Mode::Block { doc, .. } => {
-            let class = if doc { Class::Doc } else { Class::Gap };
-            (class, scan(line, lex).0)
-        }
+fn classify_line(line: &str, mut lex: Lex) -> (Class, Lex) {
+    let text = line.trim_start();
+    if lex.mode == Mode::Code && text.starts_with("#[") {
+        lex.attr.get_or_insert(0);
+    }
+    let (after, closed) = scan(line, lex);
+    let class = match lex.mode {
+        Mode::Str | Mode::Raw(_) => Class::Code,
+        Mode::Block { doc: true, .. } => Class::Doc,
+        Mode::Block { doc: false, .. } => Class::Gap,
         Mode::Code if lex.attr.is_some() => {
-            let (after, closed) = scan(line, lex);
-            let class = if code_after(line, closed) {
+            if code_after(line, closed) {
                 Class::Code
             } else {
                 Class::Attr
-            };
-            (class, after)
+            }
         }
         Mode::Code => {
-            let text = line.trim_start();
-            if text.starts_with("#[") {
-                let (after, closed) = scan(
-                    line,
-                    Lex {
-                        mode: Mode::Code,
-                        attr: Some(0),
-                    },
-                );
-                let class = if code_after(line, closed) {
-                    Class::Code
-                } else {
-                    Class::Attr
-                };
-                return (class, after);
-            }
-            let class = if text.is_empty() || text.starts_with("//") && !is_outer_doc(text) {
-                Class::Gap
-            } else if is_outer_doc(text) || opens_doc_block(text.as_bytes()) {
+            if is_outer_doc(text) || opens_doc_block(text.as_bytes()) {
                 Class::Doc
-            } else if text.starts_with("/*") {
+            } else if text.is_empty() || text.starts_with("//") || text.starts_with("/*") {
                 Class::Gap
             } else {
                 Class::Code
-            };
-            (class, scan(line, lex).0)
+            }
         }
-    }
+    };
+    (class, after)
 }
 
 fn is_outer_doc(text: &str) -> bool {
@@ -514,11 +492,10 @@ fn breaches(old: &str, new: &str, origins: &[Option<usize>]) -> Vec<Breach> {
         };
         let now = target(&new_code, index);
         let new_line = |line: usize| origins.get(line).copied().flatten();
-        let holds = now.is_some_and(|line| match new_line(line) {
-            Some(from) => from == item,
-            None => same(key(new_lines[line]).as_ref(), key(old_lines[item]).as_ref()),
-        });
-        let survives = kept[item] || !written(item).is_empty();
+        let replacements = written(item);
+        let holds =
+            now.is_some_and(|line| new_line(line) == Some(item) || replacements.contains(&line));
+        let survives = kept[item] || !replacements.is_empty();
         let renamed = !survives && now.is_some_and(|line| new_line(line).is_none());
         // The origins of a line diff (a rebased section) may pair a head
         // line with an equal line of another head: a line whose text the
@@ -527,7 +504,7 @@ fn breaches(old: &str, new: &str, origins: &[Option<usize>]) -> Vec<Breach> {
         let text = old_lines[origin];
         let echoed = place[item]
             .into_iter()
-            .chain(written(item))
+            .chain(replacements)
             .any(|line| head_text(&new_classes, &new_lines, line).contains(&text));
         let paired = now.and_then(new_line).is_some_and(|from| {
             from != item && head_text(&old_classes, &old_lines, from).contains(&text)

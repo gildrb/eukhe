@@ -17,9 +17,9 @@ use super::{
     messages::{
         after_insert_landing_shift_warning, ambiguous_boundary_echo_message,
         textual_boundary_echo_warning, BoundarySide, REPLACEMENT_INDENT_AUTO_SHIFT_WARNING,
-        UNRESOLVED_BLOCK_INTERNAL, UNRESOLVED_CLIPBOARD_INTERNAL,
+        UNRESOLVED_BLOCK_INTERNAL,
     },
-    types::{Anchor, ApplyResult, Cursor, Edit, Landing},
+    types::{anchor_lines, Anchor, ApplyResult, Cursor, Edit, Landing},
 };
 use crate::{diff::line_runs, error::EditError, store::Clipboard};
 
@@ -42,41 +42,22 @@ pub(crate) fn diff_origins(old: &str, new: &str) -> Vec<Option<usize>> {
 pub(crate) static STRUCTURAL_CLOSER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*[)\]}]+[;,]?\s*$").expect("valid structural-closer regex"));
 
-fn anchor(edit: &Edit) -> Option<Anchor> {
-    match edit {
-        Edit::Delete { anchor, .. }
-        | Edit::Insert {
-            cursor: Cursor::BeforeAnchor(anchor) | Cursor::AfterAnchor(anchor),
-            ..
-        } => Some(*anchor),
-        Edit::Insert {
-            cursor: Cursor::Bof | Cursor::Eof,
-            ..
-        }
-        | Edit::Cut { .. }
-        | Edit::Paste { .. }
-        | Edit::Block { .. } => None,
-    }
-}
-
 fn phantom_line(lines: &[&str]) -> Option<u32> {
     (lines.len() > 1 && lines.last().is_some_and(|line| line.is_empty()))
         .then_some(lines.len() as u32)
 }
 
-fn validate_bounds(edits: &[Edit], lines: &[&str]) -> Result<(), EditError> {
-    for edit in edits {
-        if let Some(anchor) = anchor(edit) {
-            if anchor.line < 1 || anchor.line as usize > lines.len() {
-                return Err(EditError::apply(format!(
-                    "Line {} does not exist (file has {} lines)",
-                    anchor.line,
-                    lines.len()
-                )));
-            }
+fn targeted_lines(edits: &[Edit], line_count: usize) -> Result<HashSet<u32>, EditError> {
+    let mut targeted = HashSet::new();
+    for line in anchor_lines(edits) {
+        if line < 1 || line as usize > line_count {
+            return Err(EditError::apply(format!(
+                "Line {line} does not exist (file has {line_count} lines)"
+            )));
         }
+        targeted.insert(line);
     }
-    Ok(())
+    Ok(targeted)
 }
 
 struct ReplacementGroup<'a> {
@@ -307,12 +288,7 @@ fn body_indent<'a>(rows: impl Iterator<Item = &'a str>) -> Option<&'a str> {
 
 /// Slide a `PUT >N:` body indented shallower than its anchor past the
 /// closing lines that follow, so it lands at its own depth.
-fn repair_landings(edits: &mut [Edit], lines: &[&str]) -> Vec<String> {
-    let targeted: HashSet<u32> = edits
-        .iter()
-        .filter_map(anchor)
-        .map(|anchor| anchor.line)
-        .collect();
+fn repair_landings(edits: &mut [Edit], lines: &[&str], targeted: &HashSet<u32>) -> Vec<String> {
     let mut groups: Vec<InsertGroup<'_>> = Vec::new();
     for edit in edits {
         if let Edit::Insert {
@@ -498,22 +474,16 @@ pub(crate) fn apply_edits(
     let mut target = resolve_clipboard_edits(edits, &lines, clipboard, &mut |warning| {
         warnings.push(warning);
     })?;
-    for edit in &target {
-        match edit {
-            Edit::Block { .. } => return Err(EditError::apply(UNRESOLVED_BLOCK_INTERNAL)),
-            Edit::Cut { .. } | Edit::Paste { .. } => {
-                return Err(EditError::apply(UNRESOLVED_CLIPBOARD_INTERNAL));
-            }
-            Edit::Insert { .. } | Edit::Delete { .. } => {}
-        }
+    if super::block::first_block(&target).is_some() {
+        return Err(EditError::apply(UNRESOLVED_BLOCK_INTERNAL));
     }
     if let Some(phantom) = phantom_line(&lines) {
         target
             .retain(|edit| !matches!(edit, Edit::Delete { anchor, .. } if anchor.line == phantom));
     }
-    validate_bounds(&target, &lines)?;
+    let targeted = targeted_lines(&target, lines.len())?;
     warnings.extend(repair_indentation(&mut target, &lines));
-    warnings.extend(repair_landings(&mut target, &lines));
+    warnings.extend(repair_landings(&mut target, &lines, &targeted));
     let (normalized, echo_warnings) = normalize_echoes(&target, &lines)?;
     warnings.extend(echo_warnings);
     let (text, first_changed_line, origins) = materialize(&lines, &normalized);

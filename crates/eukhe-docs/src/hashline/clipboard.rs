@@ -6,7 +6,7 @@ use super::{
         ambiguous_anonymous_paste_message, empty_register_paste_warning,
         empty_register_span_paste_message, EMPTY_PASTE,
     },
-    types::{Anchor, Cursor, Edit, ParsedRange, PasteTarget},
+    types::{Edit, ParsedRange, PasteTarget},
 };
 use crate::{error::EditError, store::Clipboard};
 
@@ -44,20 +44,20 @@ fn known_registers(clipboard: &Clipboard) -> Vec<&str> {
 /// The lines a paste reads. A named gap paste of an empty register pastes
 /// nothing and warns; a named span paste of one, or an anonymous paste with
 /// no single pending cut, is rejected.
-fn read_register(
+fn read_register<'a>(
     register: Option<&str>,
     target: PasteTarget,
-    clipboard: &mut Clipboard,
+    clipboard: &'a mut Clipboard,
     line_num: u32,
     on_warning: &mut dyn FnMut(String),
-) -> Result<Vec<String>, EditError> {
+) -> Result<&'a [String], EditError> {
     if let Some(register) = register {
         if let Some(lines) = clipboard
             .named
             .as_ref()
             .and_then(|named| named.get(register))
         {
-            return Ok(lines.clone());
+            return Ok(lines);
         }
         let known = known_registers(clipboard);
         return match target {
@@ -70,7 +70,7 @@ fn read_register(
                     "line {line_num}: {}",
                     empty_register_paste_warning(register, &known)
                 ));
-                Ok(Vec::new())
+                Ok(&[])
             }
         };
     }
@@ -83,7 +83,7 @@ fn read_register(
             ambiguous_anonymous_paste_message(&pending)
         )));
     }
-    let Some(lines) = clipboard.lines.clone() else {
+    let Some(lines) = clipboard.lines.as_deref() else {
         return Err(EditError::apply(format!("line {line_num}: {EMPTY_PASTE}")));
     };
     clipboard.pending_anon_cuts = Some(Vec::new());
@@ -167,38 +167,21 @@ pub(crate) fn resolve_clipboard_edits(
             } => {
                 let lines =
                     read_register(register.as_deref(), *at, clipboard, *line_num, on_warning)?;
-                let (cursor, span) = match at {
-                    PasteTarget::Gap { cursor } => (*cursor, None),
-                    PasteTarget::Span { range } => {
-                        if range.start.line == 0 || range.end.line as usize > file_lines.len() {
-                            let register = register
-                                .as_ref()
-                                .map_or_else(String::new, |value| format!(" @{value}"));
-                            return Err(EditError::apply(format!(
-                                "line {line_num}: `PUT {}.={}{}` is out of range (file has {} lines).",
-                                range.start.line,
-                                range.end.line,
-                                register,
-                                file_lines.len()
-                            )));
-                        }
-                        (Cursor::BeforeAnchor(range.start), Some(range))
+                if let PasteTarget::Span { range } = at {
+                    if range.start.line == 0 || range.end.line as usize > file_lines.len() {
+                        let register = register
+                            .as_ref()
+                            .map_or_else(String::new, |value| format!(" @{value}"));
+                        return Err(EditError::apply(format!(
+                            "line {line_num}: `PUT {}.={}{}` is out of range (file has {} lines).",
+                            range.start.line,
+                            range.end.line,
+                            register,
+                            file_lines.len()
+                        )));
                     }
-                };
-                resolved.extend(lines.into_iter().map(|text| Edit::Insert {
-                    cursor,
-                    text,
-                    line_num: *line_num,
-                    replacement: span.is_some(),
-                }));
-                if let Some(range) = span {
-                    resolved.extend(
-                        (range.start.line..=range.end.line).map(|line| Edit::Delete {
-                            anchor: Anchor { line },
-                            line_num: *line_num,
-                        }),
-                    );
                 }
+                resolved.extend(at.expand(lines.iter().cloned(), *line_num));
             }
             Edit::Insert { .. } | Edit::Delete { .. } | Edit::Block { .. } => {
                 resolved.push(edit.clone());

@@ -124,14 +124,14 @@ fn range_op(
     locator: impl std::fmt::Display,
     register: Option<&str>,
 ) -> String {
-    let keyword = match op {
-        AbsoluteRangeOp::Replace => HL_PUT_KEYWORD,
-        AbsoluteRangeOp::Cut => HL_CUT_KEYWORD,
+    let (keyword, suffix) = match op {
+        AbsoluteRangeOp::Replace => (HL_PUT_KEYWORD, ":"),
+        AbsoluteRangeOp::Cut => (HL_CUT_KEYWORD, ""),
     };
-    match register {
-        Some(name) => format!("{keyword} {locator} @{name}"),
-        None if op == AbsoluteRangeOp::Replace => format!("{keyword} {locator}:"),
-        None => format!("{keyword} {locator}"),
+    if let Some(name) = register {
+        format!("{keyword} {locator} @{name}")
+    } else {
+        format!("{keyword} {locator}{suffix}")
     }
 }
 
@@ -334,11 +334,6 @@ pub(crate) fn textual_boundary_echo_warning(
 /// `resolveBlockEdits` must run first.
 pub(crate) const UNRESOLVED_BLOCK_INTERNAL: &str =
     "internal error: unresolved block edit reached the applier (resolveBlockEdits was not run).";
-
-/// Internal invariant: clipboard edits must be concrete before application.
-pub(crate) const UNRESOLVED_CLIPBOARD_INTERNAL: &str = "internal error: unresolved clipboard edit \
-                                                 reached the applier (resolveClipboardEdits was \
-                                                 not run).";
 
 /// `REM` deletes the whole file and takes no body rows or line ops. Issue it
 /// alone under the header.

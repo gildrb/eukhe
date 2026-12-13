@@ -16,7 +16,7 @@ use super::{
     messages::{
         RECOVERY_EXTERNAL_WARNING, RECOVERY_LINE_REMAP_WARNING, RECOVERY_SESSION_CHAIN_WARNING,
     },
-    types::{ApplyResult, Cursor, Edit, PasteTarget},
+    types::{anchor_lines, ApplyResult, Cursor, Edit, PasteTarget},
 };
 use crate::store::{Clipboard, EditStore};
 
@@ -29,29 +29,7 @@ pub(super) struct AnchoredEdits<'a> {
 
 impl<'a> AnchoredEdits<'a> {
     pub(super) fn new(edits: &'a [Edit]) -> Self {
-        let mut lines = Vec::new();
-        for edit in edits {
-            match edit {
-                Edit::Delete { anchor, .. } | Edit::Block { anchor, .. } => lines.push(anchor.line),
-                Edit::Cut { range, .. }
-                | Edit::Paste {
-                    at: PasteTarget::Span { range },
-                    ..
-                } => {
-                    lines.extend(range.start.line..=range.end.line);
-                }
-                Edit::Paste {
-                    at: PasteTarget::Gap { cursor },
-                    ..
-                }
-                | Edit::Insert { cursor, .. } => match cursor {
-                    Cursor::BeforeAnchor(anchor) | Cursor::AfterAnchor(anchor) => {
-                        lines.push(anchor.line);
-                    }
-                    Cursor::Bof | Cursor::Eof => {}
-                },
-            }
-        }
+        let mut lines: Vec<_> = anchor_lines(edits).collect();
         lines.sort_unstable();
         lines.dedup();
         Self { edits, lines }
