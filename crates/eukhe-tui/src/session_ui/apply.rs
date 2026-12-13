@@ -91,6 +91,13 @@ impl SessionModel {
 }
 
 impl SessionUi {
+    /// Whether a daemon frame or background outcome belongs to the session
+    /// this UI shows: every other session's frames touch nothing here, and
+    /// a `/switch` or `/new` leaves the old ones stale.
+    fn is_active_session(&self, active_session_id: &str) -> bool {
+        active_session_id == self.active_session_id
+    }
+
     /// The session's model (the tray's; its catalog entry names the wire).
     fn session_model(&self, view: &AgentView) -> SessionModel {
         SessionModel {
@@ -247,15 +254,31 @@ impl SessionUi {
         note: CompactionAbortNote,
         view: &mut AgentView,
     ) {
-        if note.active_session_id != self.active_session_id
+        if !self.is_active_session(&note.active_session_id)
             || note.compaction_generation != view.compaction_generation
         {
             return;
         }
         let error = note.error;
         self.note(&format!("the compaction abort failed: {error:#}"), view);
+        self.end_compaction(view);
+    }
+
+    /// A compaction settled -- its run ended, or its abort could not reach
+    /// the daemon: the row goes, and the loader re-settles around it.
+    fn end_compaction(&mut self, view: &mut AgentView) {
         view.compaction = None;
         self.settle_compaction_loader(view);
+    }
+
+    /// A view with no turn left keeps no retry countdown, and its loader
+    /// goes too unless a compaction still runs (that one's own
+    /// `compaction_end` settles it).
+    fn settle_idle_surface(view: &mut AgentView) {
+        view.retry = None;
+        if !compaction_runs(view) {
+            Self::stop_loader(view);
+        }
     }
 
     /// Apply one background interrupt note: a failed abort request's
@@ -270,7 +293,7 @@ impl SessionUi {
                 active_session_id,
                 texts,
             } => {
-                if active_session_id != self.active_session_id {
+                if !self.is_active_session(&active_session_id) {
                     return;
                 }
                 let draft = view.editor.get_text();
@@ -295,10 +318,7 @@ impl SessionUi {
                     && self.turn_ends_seen >= self.last_prompt_turn_end
                 {
                     self.turn_active = false;
-                    view.retry = None;
-                    if !compaction_runs(view) {
-                        Self::stop_loader(view);
-                    }
+                    Self::settle_idle_surface(view);
                 }
                 self.dirty = true;
             }
@@ -424,7 +444,7 @@ impl SessionUi {
                     self.dirty = true;
                     return;
                 }
-                if active_session_id != self.active_session_id {
+                if !self.is_active_session(&active_session_id) {
                     return;
                 }
                 // The live event-sequence tracker (`view::handoff`): the
@@ -452,7 +472,7 @@ impl SessionUi {
                 active_session_id,
                 error,
             } => {
-                if active_session_id == self.active_session_id {
+                if self.is_active_session(&active_session_id) {
                     self.error_row(
                         &format!("A session event could not be decoded: {error}"),
                         view,
@@ -463,7 +483,7 @@ impl SessionUi {
                 active_session_id,
                 event,
             } => {
-                if active_session_id == self.active_session_id {
+                if self.is_active_session(&active_session_id) {
                     self.apply_side_question_event(&event, view);
                 }
             }
@@ -471,7 +491,7 @@ impl SessionUi {
                 active_session_id,
                 reason,
             } => {
-                if active_session_id == self.active_session_id {
+                if self.is_active_session(&active_session_id) {
                     // Whether a turn of this view was running when the
                     // session closed: its end must say so.
                     let working = self.turn_active
@@ -525,7 +545,7 @@ impl SessionUi {
                 // re-attaches through the supervisor. Only the active
                 // session arms the loop; a replaced link (session switch)
                 // reports its old session and is ignored here.
-                if active_session_id == self.active_session_id {
+                if self.is_active_session(&active_session_id) {
                     self.transport_lost = Some(active_session_id);
                     // The turn's frames stop until the re-attach: the
                     // loader says so instead of a stale phase.
@@ -583,6 +603,21 @@ impl SessionUi {
             | DaemonClientEvent::SessionListProgress { .. }
             | DaemonClientEvent::StateTreeUpdate { .. } => {}
         }
+    }
+
+    /// Push a row the turn itself shows: an error row counts as the turn's
+    /// visible failure, so the turn's end adds no second one.
+    fn push_turn_row(&mut self, entry: ChatEntry, view: &mut AgentView) {
+        if matches!(
+            entry,
+            ChatEntry::Status {
+                kind: StatusKind::Error,
+                ..
+            }
+        ) {
+            self.turn_error_shown = true;
+        }
+        view.push_entry(entry);
     }
 
     fn apply_update(&mut self, update: TurnUpdate, view: &mut AgentView) {
@@ -674,16 +709,7 @@ impl SessionUi {
                 // A row that shows an error (the supervisor's notice of a
                 // turn it ended) is the turn's failure row: the turn's end
                 // adds no second one.
-                if matches!(
-                    entry,
-                    ChatEntry::Status {
-                        kind: StatusKind::Error,
-                        ..
-                    }
-                ) {
-                    self.turn_error_shown = true;
-                }
-                view.push_entry(entry);
+                self.push_turn_row(entry, view);
             }
             TurnUpdate::RetryOutcomeRow(entry) => {
                 // The episode's ONE line replaces the failed attempts' rows
@@ -705,16 +731,7 @@ impl SessionUi {
                         }
                     }
                 }
-                if matches!(
-                    entry,
-                    ChatEntry::Status {
-                        kind: StatusKind::Error,
-                        ..
-                    }
-                ) {
-                    self.turn_error_shown = true;
-                }
-                view.push_entry(entry);
+                self.push_turn_row(entry, view);
             }
             TurnUpdate::AssistantMessage {
                 message,
@@ -982,8 +999,7 @@ impl SessionUi {
                 error_message,
                 error_severity,
             } => {
-                view.compaction = None;
-                self.settle_compaction_loader(view);
+                self.end_compaction(view);
                 if let Some(result) = result {
                     // A succeeded compaction rebuilt the durable transcript
                     // (it now starts at the compaction summary): show the
@@ -1074,12 +1090,7 @@ impl SessionUi {
                     self.turn_active = false;
                 }
                 if !self.turn_active {
-                    view.retry = None;
-                    // A compaction still running keeps its loader; its
-                    // `compaction_end` settles it.
-                    if !compaction_runs(view) {
-                        Self::stop_loader(view);
-                    }
+                    Self::settle_idle_surface(view);
                     if ran {
                         self.record_run_end(stop, view);
                     }

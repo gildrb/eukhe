@@ -263,15 +263,16 @@ impl SessionUi {
                 self.note(&format!("Usage: /{name}"), view);
             }
             name @ ("pause" | "session" | "system-prompt" | "logs" | "changelog") if has_args => {
-                view.editor.set_text(text);
-                self.error_row(&format!("Usage: /{name}"), view);
+                self.usage_error(text, &format!("/{name}"), view);
             }
             name @ ("copy" | "accounts" | "hotkeys" | "settings" | "reload" | "heartbeats")
                 if has_args =>
             {
-                view.editor
-                    .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
-                self.error_row(&format!("Usage: /{name}"), view);
+                self.usage_error(
+                    &format!("/{} {}", resolved.original_name, resolved.args),
+                    &format!("/{name}"),
+                    view,
+                );
             }
             // `/clear` stays the no-argument compatibility alias of `/new`
             // (TS refuses arguments to it).
@@ -287,12 +288,11 @@ impl SessionUi {
                 if let Some(request) = parse_new_args(&resolved.args) {
                     self.new_session_request = Some(request);
                 } else {
-                    view.editor.set_text(text);
                     let usage = SlashCommandRegistry::builtin()
                         .get("new")
                         .and_then(|command| command.argument_hint)
                         .unwrap_or_default();
-                    self.error_row(&format!("Usage: /new {usage}"), view);
+                    self.usage_error(text, &format!("/new {usage}"), view);
                 }
             }
             // TS `/quit` shuts the client down; this build's exit detaches
@@ -383,10 +383,10 @@ impl SessionUi {
                     }
                 } else {
                     let roles: Vec<&str> = ModelRole::ALL.iter().map(|role| role.id()).collect();
-                    view.editor.set_text(text);
-                    self.error_row(
+                    self.usage_error(
+                        text,
                         &format!(
-                            "Usage: /model [{}|{MODEL_ALL_ROLES_SUBCOMMAND} [provider/model]]",
+                            "/model [{}|{MODEL_ALL_ROLES_SUBCOMMAND} [provider/model]]",
                             roles.join("|")
                         ),
                         view,
@@ -479,8 +479,7 @@ impl SessionUi {
                         }
                     }
                 } else {
-                    view.editor.set_text(text);
-                    self.error_row("Usage: /workflows [size [small|medium|large]]", view);
+                    self.usage_error(text, "/workflows [size [small|medium|large]]", view);
                 }
             }
             // `/tree` (TS `showTreeSelector`): the session-tree navigator.
@@ -507,9 +506,11 @@ impl SessionUi {
                     self.open_provider_auth(AuthSelectorKind::Login, view)
                         .await?;
                 } else if resolved.args.contains(char::is_whitespace) {
-                    view.editor
-                        .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
-                    self.error_row("Usage: /login [provider]", view);
+                    self.usage_error(
+                        &format!("/{} {}", resolved.original_name, resolved.args),
+                        "/login [provider]",
+                        view,
+                    );
                 } else {
                     self.login_provider(&resolved.args, view).await;
                 }
@@ -720,8 +721,7 @@ impl SessionUi {
                     "" => info_commands::ContextTreeScope::Collapsed,
                     "all" => info_commands::ContextTreeScope::EveryAgent,
                     _ => {
-                        view.editor.set_text(text);
-                        self.error_row("Usage: /context [all]", view);
+                        self.usage_error(text, "/context [all]", view);
                         return Ok(());
                     }
                 };
@@ -776,8 +776,7 @@ impl SessionUi {
                         self.open_model_hub(view, Some(HubTarget::Role(ModelRole::Memory)))
                             .await?;
                     } else {
-                        view.editor.set_text(text);
-                        self.error_row("Usage: /memory model", view);
+                        self.usage_error(text, "/memory model", view);
                     }
                 } else {
                     self.handle_memory_command(&resolved.args, text, view);
@@ -1078,6 +1077,16 @@ impl SessionUi {
                 None
             }
         }
+    }
+
+    /// A rejected submission: the typed text goes back into the editor and
+    /// the usage line reports it (TS's error rows keep the draft, so a
+    /// usage mistake is one edit from fixed). `kept` is what returns --
+    /// the submission, or the normalized `/name args` form a typed alias
+    /// resolves to -- and `usage` the line after `Usage: `.
+    fn usage_error(&mut self, kept: &str, usage: &str, view: &mut AgentView) {
+        view.editor.set_text(kept);
+        self.error_row(&format!("Usage: {usage}"), view);
     }
 
     /// Rename the attached session (`/name <name>`, `/new --name`): the

@@ -102,6 +102,18 @@ impl SessionUi {
         let _ = view.editor.handle_paste(text);
     }
 
+    /// Leave a queue browse before a key that edits the editor: the
+    /// stashed draft comes back. A browse always holds one -- entering it
+    /// stashes the editor text, and only the browse's own reset clears
+    /// both -- so the browse is the whole question and its reset the one
+    /// place the draft comes from. `None` when no browse is open.
+    fn leave_queue_browse(&mut self) -> Option<String> {
+        if !self.queue_selection.is_browsing() {
+            return None;
+        }
+        Some(self.queue_selection.reset())
+    }
+
     pub(crate) async fn handle_key(
         &mut self,
         key: KeyEvent,
@@ -428,8 +440,7 @@ impl SessionUi {
             // Leaving browse mode restores the stashed draft instead of
             // arming an accidental empty-submit delete of the selected
             // queued message (TS `clearInputBar`).
-            if self.queue_selection.has_draft() {
-                let draft = self.queue_selection.reset();
+            if let Some(draft) = self.leave_queue_browse() {
                 view.editor.set_text(&draft);
                 self.sync_queue_selection(view);
                 self.dirty = true;
@@ -669,12 +680,8 @@ impl SessionUi {
             // acts on the user's own draft, the parked message keeps its
             // text, and the disarmed browse cannot turn the next Enter
             // into an empty-edit delete of the parked message.
-            if self.queue_selection.has_draft() {
-                let draft = self.queue_selection.reset();
+            if let Some(draft) = self.leave_queue_browse() {
                 view.editor.set_text(&draft);
-                self.dirty = true;
-            } else if self.queue_selection.is_browsing() {
-                self.queue_selection.reset();
                 self.dirty = true;
             }
             self.sync_queue_selection(view);
@@ -799,12 +806,9 @@ impl SessionUi {
                 // the editor never strands the browsed message's text and
                 // a failed menu open loses nothing: the draft returns.
                 if command == "mcp" {
-                    if self.queue_selection.has_draft() {
-                        let draft = self.queue_selection.reset();
+                    if let Some(draft) = self.leave_queue_browse() {
                         view.editor.set_text(&draft);
                         self.picker_restored_draft = true;
-                    } else {
-                        self.queue_selection.reset();
                     }
                     self.sync_queue_selection(view);
                     self.open_mcp_view("/mcp", view, partial.trim()).await?;

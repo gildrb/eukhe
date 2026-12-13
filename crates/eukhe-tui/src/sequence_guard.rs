@@ -347,9 +347,10 @@ fn classify_key(bytes: &[u8], first: Option<&Event>) -> Option<Event> {
     }
 }
 
-/// SS3 (`ESC O <fin>`): arrows, Home/End, F1-F4.
-fn ss3_key(fin: u8) -> Option<Event> {
-    let code = match fin {
+/// The key a CSI/SS3 final byte names: the arrows, Home/End, and the first
+/// four function keys. `None` for every other byte.
+fn final_key_code(fin: u8) -> Option<KeyCode> {
+    Some(match fin {
         b'A' => KeyCode::Up,
         b'B' => KeyCode::Down,
         b'C' => KeyCode::Right,
@@ -361,7 +362,12 @@ fn ss3_key(fin: u8) -> Option<Event> {
         b'R' => KeyCode::F(3),
         b'S' => KeyCode::F(4),
         _ => return None,
-    };
+    })
+}
+
+/// SS3 (`ESC O <fin>`): arrows, Home/End, F1-F4.
+fn ss3_key(fin: u8) -> Option<Event> {
+    let code = final_key_code(fin)?;
     Some(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 
@@ -373,24 +379,10 @@ fn csi_key(payload: &[u8]) -> Option<Event> {
     let final_byte = *payload.last()?;
     let body = &payload[..payload.len() - 1];
     match final_byte {
-        b'A'..=b'D' | b'H' | b'F' => {
-            let code = match final_byte {
-                b'A' => KeyCode::Up,
-                b'B' => KeyCode::Down,
-                b'C' => KeyCode::Right,
-                b'D' => KeyCode::Left,
-                b'H' => KeyCode::Home,
-                _ => KeyCode::End,
-            };
-            let (modifiers, kind) = modifier_params(body);
-            Some(Event::Key(KeyEvent::new_with_kind(code, modifiers, kind)))
-        }
-        b'P' | b'Q' | b'S' => {
-            let code = match final_byte {
-                b'P' => KeyCode::F(1),
-                b'Q' => KeyCode::F(2),
-                _ => KeyCode::F(4),
-            };
+        // `R` is a cursor-position report here, never F3: it stays out of
+        // this arm and falls to the consumed tail.
+        b'A'..=b'D' | b'H' | b'F' | b'P' | b'Q' | b'S' => {
+            let code = final_key_code(final_byte)?;
             let (modifiers, kind) = modifier_params(body);
             Some(Event::Key(KeyEvent::new_with_kind(code, modifiers, kind)))
         }
@@ -439,6 +431,26 @@ fn modifier_params(body: &[u8]) -> (KeyModifiers, KeyEventKind) {
         .and_then(|k| k.parse::<u8>().ok())
         .map_or(KeyEventKind::Press, parse_kind);
     (parse_modifiers(mask), kind)
+}
+
+/// A `mods(:kind)` parameter field (the kitty form): the modifiers, the
+/// event kind, and the raw one-based mask for the lock bits. An absent or
+/// unparsable mask is the no-modifier `1` (crossterm's omitted form), and
+/// an absent kind is a press.
+fn modifier_field(field: &str) -> (KeyModifiers, KeyEventKind, u8) {
+    let mut parts = field.split(':');
+    let mask = parts.next().unwrap_or_default().parse::<u8>().unwrap_or(1);
+    let kind = parts
+        .next()
+        .and_then(|k| k.parse::<u8>().ok())
+        .map_or(KeyEventKind::Press, parse_kind);
+    (parse_modifiers(mask), kind, mask)
+}
+
+/// The optional `mods(:kind)` tail of a CSI parameter list: an absent one
+/// is the no-modifier `1` -- no modifiers, a press, no lock bits.
+fn modifier_tail(field: Option<&str>) -> (KeyModifiers, KeyEventKind, u8) {
+    field.map_or((KeyModifiers::NONE, KeyEventKind::Press, 1), modifier_field)
 }
 
 /// crossterm's `parse_modifiers`: the mask is one-based (bit 1 = shift).
@@ -498,18 +510,7 @@ fn tilde_key(body: &[u8]) -> Option<Event> {
         };
         return Some(Event::Key(KeyEvent::new(code, modifiers)));
     }
-    let (modifiers, kind) = match fields.next() {
-        Some(mods_field) => {
-            let mut parts = mods_field.split(':');
-            let mask = parts.next().unwrap_or_default().parse::<u8>().unwrap_or(1);
-            let kind = parts
-                .next()
-                .and_then(|k| k.parse::<u8>().ok())
-                .map_or(KeyEventKind::Press, parse_kind);
-            (parse_modifiers(mask), kind)
-        }
-        None => (KeyModifiers::NONE, KeyEventKind::Press),
-    };
+    let (modifiers, kind, _) = modifier_tail(fields.next());
     let code = match first {
         1 | 7 => KeyCode::Home,
         2 => KeyCode::Insert,
@@ -539,22 +540,8 @@ fn csi_u_key(body: &[u8]) -> Option<Event> {
     let mut fields = text.split(';');
     let mut codepoints = fields.next()?.split(':');
     let codepoint: u32 = codepoints.next()?.parse().ok()?;
-    let (mut modifiers, kind, lock_state) = match fields.next() {
-        Some(mods_field) => {
-            let mut parts = mods_field.split(':');
-            let mask = parts.next().unwrap_or_default().parse::<u8>().unwrap_or(1);
-            let kind = parts
-                .next()
-                .and_then(|k| k.parse::<u8>().ok())
-                .map_or(KeyEventKind::Press, parse_kind);
-            (parse_modifiers(mask), kind, lock_state(mask))
-        }
-        None => (
-            KeyModifiers::NONE,
-            KeyEventKind::Press,
-            KeyEventState::empty(),
-        ),
-    };
+    let (mut modifiers, kind, mask) = modifier_tail(fields.next());
+    let lock_state = lock_state(mask);
     let bare_char_state = if body.iter().all(u8::is_ascii_digit) {
         KeyEventState::BARE_CSI_U
     } else {

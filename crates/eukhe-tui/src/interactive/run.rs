@@ -71,6 +71,13 @@ fn scroll_view(view: &mut AgentView, request: crate::view::ScrollRequest) {
     view.scroll_viewport(request);
 }
 
+/// The run leaves for another surface in-process (the agents view, a
+/// `/resume` selection) instead of exiting: the terminal changes owner, so
+/// no final chat frame is painted and no process-exit deadline is armed.
+fn handing_off(session: &SessionUi) -> bool {
+    session.open_agents_view || session.pending_selection.is_some()
+}
+
 fn drain_events(
     events: &mut mpsc::UnboundedReceiver<DaemonClientEvent>,
     session: &mut SessionUi,
@@ -1034,7 +1041,7 @@ async fn run_interactive_surface(
             // the length of the create and attach.
             let new_session = session.take_new_session_request();
             if !headless && (pending.is_empty() || new_session.is_some()) {
-                if !session.open_agents_view && session.pending_selection.is_none() {
+                if !handing_off(&session) {
                     // The inline paint must reflect tray state the
                     // handled key just armed (the Ctrl+C exit hint:
                     // TS `showCtrlCExitHint` requestRender's on the
@@ -1082,10 +1089,7 @@ async fn run_interactive_surface(
             // paints the final chat frame the exit's main-screen flush
             // shows. Headless runs keep the tail pass so captured
             // frames stay identical.
-            if !headless
-                && session.exit_requested
-                && (session.open_agents_view || session.pending_selection.is_some())
-            {
+            if !headless && session.exit_requested && handing_off(&session) {
                 break 'run;
             }
             // Headless input keeps the one-step-per-iteration order the
@@ -1772,8 +1776,8 @@ async fn run_interactive_surface(
     // Agents-back, `/resume`, and `/resume <selector>` hand the terminal to
     // the next surface in-process: the live area clears for it. Every
     // other exit leaves the live area as the final output.
-    let handing_off = session.open_agents_view || session.pending_selection.is_some();
-    let (surface_exit, leave) = if handing_off {
+    let handoff = handing_off(&session);
+    let (surface_exit, leave) = if handoff {
         (SurfaceExit::Handoff, crate::terminal_status::Leave::Handoff)
     } else {
         let last_run = session.last_run_end();
@@ -1783,7 +1787,7 @@ async fn run_interactive_surface(
         )
     };
     let status_reports = status.leave(leave)?;
-    if !headless && !handing_off {
+    if !headless && !handoff {
         exit_guard.arm_for_exit();
     }
     // TS `returnToAgentsView` -> `stashDraftForAgentsView` + the
@@ -1791,7 +1795,7 @@ async fn run_interactive_surface(
     // `/resume <selector>` chain -- this build's switch surfaces) stashes
     // the live draft for the session being left; every exit releases the
     // run's binding (a held draft stays in the store for the next view).
-    if handing_off {
+    if handoff {
         session.stash_draft_for_agents_view(&view);
     }
     session.release_prompt_stash_session();
@@ -1803,7 +1807,7 @@ async fn run_interactive_surface(
     // surface is another view, not a process exit), so the round-trip is
     // dead work on that path.
     // `/restart` starts this session again at once: no hint either.
-    let resume_hint = if handing_off || session.restart_target.is_some() {
+    let resume_hint = if handoff || session.restart_target.is_some() {
         None
     } else {
         session.exit_resume_hint(&view.theme).await
@@ -1845,7 +1849,7 @@ async fn run_interactive_surface(
     // running, and `/restart` replaces it: retire the watchdog. Every
     // other completion is a process exit, where the deadline dies with the
     // process -- or fires when the exit wedged, which is the point.
-    if handing_off || outcome.restart.is_some() {
+    if handoff || outcome.restart.is_some() {
         exit_guard.cancel();
     }
     Ok(outcome)
