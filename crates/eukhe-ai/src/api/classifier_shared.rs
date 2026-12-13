@@ -13,10 +13,10 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::models::calculate_cost;
 use crate::types::{ClassifierOptions, FetchFunction};
-use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
-use crate::utils::error_body::{format_provider_error, normalize_provider_error};
+use crate::utils::diagnostics::{type_error, ErrorObject, SdkValue, Thrown};
+use crate::utils::error_body::provider_error_display;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::js::{array_index_key, json_stringify, number_to_js_string};
+use crate::utils::js::{json_stringify, number_to_js_string};
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::sleep::timer_duration;
 
@@ -29,7 +29,7 @@ pub(crate) fn error(message: impl Into<String>) -> Thrown {
 pub(crate) fn join_url(base: &str, relative: &str) -> Result<url::Url, Thrown> {
     url::Url::parse(base)
         .and_then(|base| base.join(relative))
-        .map_err(|_| ErrorObject::named("TypeError", "Invalid URL").thrown())
+        .map_err(|_| type_error("Invalid URL"))
 }
 
 /// TS `baseUrl.replace(/\/+$/u, "")`.
@@ -76,7 +76,7 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
 #[allow(clippy::needless_pass_by_value)] // used as `map_err(network_error)`
 fn network_error(error: reqwest::Error) -> Thrown {
-    ErrorObject::named("TypeError", format!("fetch failed: {error}")).thrown()
+    type_error(format!("fetch failed: {error}"))
 }
 
 /// `options.fetch ?? globalThis.fetch`.
@@ -108,12 +108,10 @@ pub(crate) fn json_request(
 ) -> Result<reqwest::Request, Thrown> {
     let mut request = reqwest::Request::new(method, url);
     for (name, value) in headers {
-        let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
-            ErrorObject::named("TypeError", format!("Invalid header name: \"{name}\"")).thrown()
-        })?;
-        let value = HeaderValue::from_str(value).map_err(|_| {
-            ErrorObject::named("TypeError", format!("Invalid header value: \"{value}\"")).thrown()
-        })?;
+        let name = HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| type_error(format!("Invalid header name: \"{name}\"")))?;
+        let value = HeaderValue::from_str(value)
+            .map_err(|_| type_error(format!("Invalid header value: \"{value}\"")))?;
         request.headers_mut().insert(name, value);
     }
     *request.body_mut() = body.map(Into::into);
@@ -161,8 +159,7 @@ pub(crate) async fn fetch_json(
     timeout_ms: Option<f64>,
 ) -> Result<JsonResponse, Thrown> {
     let exchange = async {
-        let parsed_url = url::Url::parse(url)
-            .map_err(|_| ErrorObject::named("TypeError", "Invalid URL").thrown())?;
+        let parsed_url = url::Url::parse(url).map_err(|_| type_error("Invalid URL"))?;
         let request = json_request(method, parsed_url, headers, body)?;
         let response = send(fetch, request).await?;
         let status = response.status().as_u16();
@@ -206,25 +203,6 @@ pub(crate) async fn fetch_json(
 /// TS `isRecord`.
 pub(crate) fn as_record(value: &JsonValue) -> Option<&JsonObject> {
     value.as_object()
-}
-
-/// `Object.entries` order of a string-keyed map: array-index keys first,
-/// ascending, then the rest in insertion order.
-pub(crate) fn js_entries<V>(map: &IndexMap<String, V>) -> Vec<(&String, &V)> {
-    let mut indexed: Vec<(u32, &String, &V)> = Vec::new();
-    let mut named: Vec<(&String, &V)> = Vec::new();
-    for (key, value) in map {
-        match array_index_key(key) {
-            Some(index) => indexed.push((index, key, value)),
-            None => named.push((key, value)),
-        }
-    }
-    indexed.sort_by_key(|(index, _, _)| *index);
-    indexed
-        .into_iter()
-        .map(|(_, key, value)| (key, value))
-        .chain(named)
-        .collect()
 }
 
 /// `model.headers` as a header source.
@@ -273,12 +251,7 @@ fn request_headers(
 
 /// The retry options of a classifier request (`maxRetries` defaults to 2).
 pub(crate) fn retry_options(options: &ClassifierOptions) -> ProviderRetryOptions {
-    ProviderRetryOptions {
-        max_retries: Some(options.request.max_retries.unwrap_or(2)),
-        max_retry_delay_ms: options.request.max_retry_delay_ms,
-        signal: options.request.signal.clone(),
-        no_retry_statuses: Vec::new(),
-    }
+    ProviderRetryOptions::of(&options.request, Some(2))
 }
 
 /// Posts one JSON classifier request with bearer auth, `onPayload`/
@@ -296,10 +269,7 @@ pub(crate) async fn post_classifier_request(
 ) -> Result<JsonValue, Thrown> {
     let request = &options.request;
     let Some(api_key) = request.api_key.as_deref().filter(|key| !key.is_empty()) else {
-        return Err(error(format!(
-            "No API key for provider: {}",
-            model.provider
-        )));
+        return Err(error(super::no_api_key_message(&model.provider)));
     };
     let payload = request.apply_payload(model, body).await?;
     let headers = request_headers(model, api_key, request.headers.as_ref());
@@ -397,8 +367,5 @@ pub(crate) fn fail(
     } else {
         ClassifierStopReason::Error
     };
-    output.error_message = Some(format_provider_error(
-        &normalize_provider_error(error),
-        Some(prefix),
-    ));
+    output.error_message = Some(provider_error_display(error, Some(prefix)));
 }

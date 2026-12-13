@@ -10,9 +10,9 @@ use eukhe_types::pi_ai::{JsonValue, Model, ProviderHeaders};
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
-use super::{type_error, MistralFailure, MistralOptions};
+use super::{MistralFailure, MistralOptions};
 use crate::auth::errors::js_error;
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::{is_js_whitespace, js_trim, json_stringify, number_to_js_string};
 use crate::utils::json_parse::js_json_parse;
 use crate::utils::pi_user_agent::get_pi_user_agent;
@@ -33,7 +33,7 @@ fn default_fetch(
         CLIENT
             .execute(request)
             .await
-            .map_err(|error| type_error(&format!("fetch failed: {error}")))
+            .map_err(|error| type_error(format!("fetch failed: {error}")))
     })
 }
 
@@ -108,7 +108,7 @@ pub(super) async fn request_mistral_stream(
         let body = response
             .text()
             .await
-            .map_err(|error| MistralFailure::Thrown(type_error(&format!("terminated: {error}"))))?;
+            .map_err(|error| MistralFailure::Thrown(type_error(format!("terminated: {error}"))))?;
         return Err(MistralFailure::Http {
             status: status.as_u16(),
             body,
@@ -132,7 +132,7 @@ fn chat_completions_url(base_url: &str) -> Result<reqwest::Url, MistralFailure> 
 
 fn header_name(name: &str) -> Result<HeaderName, MistralFailure> {
     HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
-        MistralFailure::Thrown(type_error(&format!(
+        MistralFailure::Thrown(type_error(format!(
             "Headers.set: \"{name}\" is an invalid header name."
         )))
     })
@@ -144,7 +144,7 @@ fn set_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<(), Mi
     // HTTP whitespace.
     let trimmed = value.trim_matches([' ', '\t', '\n', '\r']);
     let value = HeaderValue::from_str(trimmed).map_err(|_| {
-        MistralFailure::Thrown(type_error(&format!(
+        MistralFailure::Thrown(type_error(format!(
             "Headers.set: \"{trimmed}\" is an invalid header value."
         )))
     })?;
@@ -307,7 +307,7 @@ impl MistralEventReader {
             let chunk = tokio::select! {
                 reason = aborted => return Err(reason),
                 chunk = self.response.chunk() => chunk
-                    .map_err(|error| type_error(&format!("terminated: {error}")))?,
+                    .map_err(|error| type_error(format!("terminated: {error}")))?,
             };
             if let Some(signal) = &self.signal {
                 signal.throw_if_aborted()?;

@@ -37,7 +37,7 @@ mod tests;
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue, ToolSchema};
 
-use crate::utils::js::js_number_value;
+use crate::utils::js::{js_number_value, js_ordered_object};
 
 /// `TypeBox` schema options (`{ description, default, minLength, ... }`):
 /// JSON values, or schemas for the options that hold one
@@ -86,7 +86,7 @@ impl Options {
 
     /// The options as serialized, in JS object key order.
     fn json(&self) -> JsonObject {
-        algebra::js_ordered(
+        js_ordered_object(
             self.entries
                 .iter()
                 .map(|(key, value)| {
@@ -102,7 +102,7 @@ impl Options {
 
     /// The options with schema values' markers.
     fn view(&self) -> JsonObject {
-        algebra::js_ordered(
+        js_ordered_object(
             self.entries
                 .iter()
                 .map(|(key, value)| {
@@ -247,7 +247,7 @@ impl From<i32> for EnumValue {
 /// JS object literal key order at every level of a JSON value.
 fn js_ordered_deep(value: &JsonValue) -> JsonValue {
     match value {
-        JsonValue::Object(map) => JsonValue::Object(algebra::js_ordered(
+        JsonValue::Object(map) => JsonValue::Object(js_ordered_object(
             map.iter()
                 .map(|(key, value)| (key.clone(), js_ordered_deep(value)))
                 .collect(),
@@ -275,7 +275,7 @@ impl Part {
             Self::Schemas(schemas) => {
                 JsonValue::Array(schemas.iter().map(|schema| schema.json.clone()).collect())
             }
-            Self::Properties(properties) => JsonValue::Object(algebra::js_ordered(
+            Self::Properties(properties) => JsonValue::Object(js_ordered_object(
                 properties
                     .iter()
                     .map(|(key, schema)| (key.clone(), schema.json.clone()))
@@ -291,7 +291,7 @@ impl Part {
             Self::Schemas(schemas) => {
                 JsonValue::Array(schemas.iter().map(|schema| schema.view.clone()).collect())
             }
-            Self::Properties(properties) => JsonValue::Object(algebra::js_ordered(
+            Self::Properties(properties) => JsonValue::Object(js_ordered_object(
                 properties
                     .iter()
                     .map(|(key, schema)| (key.clone(), schema.view.clone()))
@@ -441,7 +441,7 @@ impl Type {
             .into_iter()
             .map(|(key, schema)| (key.into(), schema))
             .collect();
-        let ordered = algebra::js_ordered(
+        let ordered = js_ordered_object(
             properties
                 .iter()
                 .map(|(key, schema)| (key.clone(), schema.view.clone()))

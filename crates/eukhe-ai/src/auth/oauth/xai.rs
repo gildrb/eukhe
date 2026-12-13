@@ -10,10 +10,10 @@ use super::device_code::{
     poll_oauth_device_code_flow, OAuthDeviceCodePollOptions, OAuthDeviceCodePollResult,
 };
 use super::http::{fetch, FetchRequest};
-use super::{api_key_auth, shared};
+use super::shared;
 use crate::auth::errors::{date_now, js_error};
 use crate::auth::types::{
-    AuthEvent, LoginOptions, ModelAuth, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
+    AuthEvent, LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
 use crate::utils::provider_env::get_provider_env_value;
@@ -321,13 +321,6 @@ impl OAuthAuth for XaiOAuth {
         signal: AbortSignal,
     ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
         Box::pin(async move { refresh_xai_token(&credential.refresh, &signal).await })
-    }
-
-    fn to_auth<'a>(
-        &'a self,
-        credential: &'a OAuthCredential,
-    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
-        Box::pin(async move { Ok(api_key_auth(&credential.access)) })
     }
 }
 

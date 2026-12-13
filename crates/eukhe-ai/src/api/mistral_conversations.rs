@@ -71,11 +71,6 @@ impl MistralOptions {
     }
 }
 
-/// A thrown JS `TypeError`.
-fn type_error(message: &str) -> Thrown {
-    ErrorObject::named("TypeError", message).thrown()
-}
-
 /// A failure of one Mistral request.
 enum MistralFailure {
     /// TS `MistralHttpError`: a non-2xx response.
@@ -232,10 +227,7 @@ async fn run_stream(
         .as_deref()
         .filter(|key| !key.is_empty())
     else {
-        return Err(error(format!(
-            "No API key for provider: {}",
-            model.provider
-        )));
+        return Err(error(super::no_api_key_message(&model.provider)));
     };
     let transformed_messages = {
         let normalizer = RefCell::new(ToolCallIdNormalizer::default());
@@ -332,11 +324,8 @@ pub fn stream_simple(
     else {
         // TS throws synchronously; the lazy API wrapper turns that into an
         // error stream, as here.
-        let message = format!("No API key for provider: {}", model.provider);
-        return lazy_stream(
-            model,
-            async move { Err(ErrorObject::new(message).thrown()) },
-        );
+        let error = super::no_api_key_error(&model.provider);
+        return lazy_stream(model, async move { Err(error) });
     };
 
     let base = build_base_options(model, context, Some(&options), Some(&api_key));

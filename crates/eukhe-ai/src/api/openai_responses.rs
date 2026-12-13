@@ -27,8 +27,8 @@ use crate::types::{
     ModelThinkingLevel, ProviderHeaders, ProviderStreamOptions, SessionAffinityFormat,
     SimpleStreamOptions, ThinkingFormat, ThinkingLevel, Tool, TranscriptContext,
 };
-use crate::utils::diagnostics::{ErrorObject, Thrown};
-use crate::utils::error_body::{format_provider_error, normalize_provider_error};
+use crate::utils::diagnostics::Thrown;
+use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::transcript::{get_declared_tools, resolve_transcript, resolve_transcript_tools};
 
@@ -67,7 +67,7 @@ pub(crate) fn get_client_api_key(
     if has_header(headers, "authorization") || has_header(headers, "cf-aig-authorization") {
         return Ok("unused".to_owned());
     }
-    Err(ErrorObject::new(format!("No API key for provider: {provider}")).thrown())
+    Err(super::no_api_key_error(provider))
 }
 
 #[derive(Clone, Copy)]
@@ -620,8 +620,7 @@ pub fn stream(
             } else {
                 format!("{} API error", model.provider)
             };
-            let error_message =
-                format_provider_error(&normalize_provider_error(&error), Some(&prefix));
+            let error_message = provider_error_display(&error, Some(&prefix));
             // Sign in with ChatGPT shares the subscription's usage limit with other apps.
             let error_message =
                 if error_message.contains("subscription_sharing_usage_limit_exceeded") {

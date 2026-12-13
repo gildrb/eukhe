@@ -21,14 +21,14 @@ use eukhe_types::pi_ai::{
 use serde_json::json;
 
 use super::classifier_shared::{
-    aborted, as_record, empty_result, error, http_error_status, join_url, js_entries,
-    parse_classifier_usage, post_classifier_request, required_number, trim_trailing_slashes,
+    aborted, as_record, empty_result, error, http_error_status, join_url, parse_classifier_usage,
+    post_classifier_request, required_number, trim_trailing_slashes,
 };
 use super::ProviderClassifier;
 use crate::types::ClassifierOptions;
 use crate::utils::diagnostics::Thrown;
-use crate::utils::error_body::{format_provider_error, normalize_provider_error};
-use crate::utils::js::json_stringify;
+use crate::utils::error_body::provider_error_display;
+use crate::utils::js::{js_order, json_stringify};
 use crate::utils::wire_type::parse_tag;
 
 const LABEL: &str = "OpenAI Decisions";
@@ -57,7 +57,7 @@ fn wire_question(name: &str, question: &ClassifierQuestion) -> JsonValue {
             instructions,
             criteria,
         } => {
-            let choices: Vec<JsonValue> = js_entries(criteria)
+            let choices: Vec<JsonValue> = js_order(criteria)
                 .into_iter()
                 .map(|(value, description)| {
                     if description.is_empty() {
@@ -241,7 +241,7 @@ fn parse_answers(
         }
     }
     let mut parsed = IndexMap::new();
-    for (id, question) in js_entries(&context.questions) {
+    for (id, question) in js_order(&context.questions) {
         let Some(answer) = by_name.get(id.as_str()) else {
             return Err(error(format!("{LABEL} did not return an answer for {id}")));
         };
@@ -262,10 +262,7 @@ fn error_message(error: &Thrown) -> String {
             "{LABEL} error (504): the request timed out at the gateway. Very large inputs (above roughly 600K tokens) currently exceed its time limit."
         );
     }
-    format_provider_error(
-        &normalize_provider_error(error),
-        Some(&format!("{LABEL} error")),
-    )
+    provider_error_display(error, Some(&format!("{LABEL} error")))
 }
 
 /// Classification through `OpenAI`'s Decisions API.
@@ -300,7 +297,7 @@ async fn run(
         &format!("{}/", trim_trailing_slashes(&model.base_url)),
         "decisions",
     )?;
-    let questions: Vec<JsonValue> = js_entries(&context.questions)
+    let questions: Vec<JsonValue> = js_order(&context.questions)
         .into_iter()
         .map(|(id, question)| wire_question(id, question))
         .collect();

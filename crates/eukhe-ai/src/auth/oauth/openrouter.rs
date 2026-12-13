@@ -18,10 +18,10 @@ use super::callback_server::{
 };
 use super::http::{fetch, form_urlencode, FetchRequest};
 use super::pkce::generate_pkce;
-use super::{api_key_auth, first_param, query_pairs, shared};
+use super::{first_param, query_pairs, shared};
 use crate::auth::errors::{js_error, timeout_signal};
 use crate::auth::types::{
-    AuthEvent, LoginOptions, ModelAuth, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
+    AuthEvent, LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
 use crate::utils::provider_env::get_provider_env_value;
@@ -220,13 +220,6 @@ impl OAuthAuth for OpenRouterOAuth {
         _signal: AbortSignal,
     ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
         Box::pin(async move { Ok(credential) })
-    }
-
-    fn to_auth<'a>(
-        &'a self,
-        credential: &'a OAuthCredential,
-    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
-        Box::pin(async move { Ok(api_key_auth(&credential.access)) })
     }
 }
 

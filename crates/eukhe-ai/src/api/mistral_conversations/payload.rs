@@ -14,9 +14,9 @@ use crate::api::constrained_sampling::{
 };
 use crate::api::simple_options::{clamps_output_to_model_max, openai_output_cap};
 use crate::quirks::Quirks;
-use crate::utils::diagnostics::{thrown, Thrown};
+use crate::utils::diagnostics::{thrown, type_error, Thrown};
 
-use super::{type_error, MistralOptions};
+use super::MistralOptions;
 use crate::utils::js::{js_number_value, js_trim, js_truthy, json_stringify};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::text::{get_system_message_text, render_system_message_update};
@@ -381,7 +381,7 @@ fn spread(value: &JsonValue) -> JsonObject {
 
 fn property_read_error(value: &JsonValue, property: &str) -> Option<Thrown> {
     value.is_null().then(|| {
-        type_error(&format!(
+        type_error(format!(
             "Cannot read properties of null (reading '{property}')"
         ))
     })

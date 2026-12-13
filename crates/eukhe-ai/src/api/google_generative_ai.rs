@@ -17,7 +17,7 @@ use super::google_shared::{
 use super::lazy::lazy_stream;
 use super::ProviderStreams;
 use crate::types::{ProviderStreamOptions, SimpleStreamOptions};
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
 
 /// The module's stream contract.
@@ -52,9 +52,7 @@ fn stream_with(
             .api_key
             .clone()
             .filter(|key| !key.is_empty())
-            .ok_or_else(|| {
-                ErrorObject::new(format!("No API key for provider: {}", model.provider)).thrown()
-            })?;
+            .ok_or_else(|| super::no_api_key_error(&model.provider))?;
         create_client(model, api_key, options.stream.request.headers.as_ref())
     })
 }
@@ -75,8 +73,7 @@ pub fn stream_simple(
         .clone()
         .filter(|key| !key.is_empty());
     let Some(api_key) = api_key else {
-        let error =
-            ErrorObject::new(format!("No API key for provider: {}", model.provider)).thrown();
+        let error = super::no_api_key_error(&model.provider);
         return lazy_stream(model, async move { Err(error) });
     };
     match simple_request_options(model, context, options, Some(&api_key)) {

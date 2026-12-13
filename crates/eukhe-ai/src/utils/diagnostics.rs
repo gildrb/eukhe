@@ -98,6 +98,13 @@ impl ErrorObject {
     }
 }
 
+/// A thrown JS `TypeError` (TS `new TypeError(message)`); the name is
+/// spelled once here.
+#[must_use]
+pub fn type_error(message: impl Into<String>) -> Thrown {
+    ErrorObject::named("TypeError", message).thrown()
+}
+
 /// A thrown value that is not an `Error` (a string, number, plain object,
 /// ...); displays as JS `String(value)`.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -233,10 +240,7 @@ mod tests {
             format_thrown_value(&ErrorObject::new("boom").thrown()),
             "boom"
         );
-        assert_eq!(
-            format_thrown_value(&ErrorObject::named("TypeError", "").thrown()),
-            "TypeError"
-        );
+        assert_eq!(format_thrown_value(&type_error("")), "TypeError");
         assert_eq!(
             format_thrown_value(&ThrownValue::string("text").thrown()),
             "text"

@@ -25,7 +25,7 @@ use eukhe_types::pi_ai::{IndexMap, JsonValue};
 use serde_json::json;
 
 use crate::env_api_keys::{GEMINI_API_KEY_ENV, GOOGLE_API_KEY_ENV};
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 
 pub(crate) use auth::GoogleAuthOptions;
 use auth::NodeAuth;
@@ -399,8 +399,7 @@ impl GoogleGenAi {
             elements.push(path.to_owned());
         }
         let joined = elements.join("/");
-        url::Url::parse(&joined)
-            .map_err(|_| ErrorObject::named("TypeError", "Invalid URL").thrown())
+        url::Url::parse(&joined).map_err(|_| type_error("Invalid URL"))
     }
 
     /// `shouldPrependVertexProjectPath` for a POST request.

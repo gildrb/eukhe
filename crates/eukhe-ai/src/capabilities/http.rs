@@ -60,8 +60,7 @@ pub(crate) fn api_key<'a>(
     model: &Model,
     options: &'a ProviderRequestOptions,
 ) -> Result<&'a str, Thrown> {
-    configured_key(options)
-        .ok_or_else(|| error(format!("No API key for provider: {}", model.provider)))
+    configured_key(options).ok_or_else(|| error(crate::api::no_api_key_message(&model.provider)))
 }
 
 fn bearer(key: &str) -> ProviderHeaders {
@@ -128,12 +127,7 @@ pub(crate) async fn send(
         options.headers.as_ref(),
     ])
     .unwrap_or_default();
-    let retry = ProviderRetryOptions {
-        max_retries: Some(options.max_retries.unwrap_or(2)),
-        max_retry_delay_ms: options.max_retry_delay_ms,
-        signal: options.signal.clone(),
-        no_retry_statuses: Vec::new(),
-    };
+    let retry = ProviderRetryOptions::of(options, Some(2));
     let response = retry_provider_request(
         || {
             fetch_json(

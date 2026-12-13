@@ -548,11 +548,15 @@ pub trait OAuthAuth: Send + Sync {
     ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>>;
 
     /// Side-effect-free derivation of request auth from a valid credential.
-    /// Covers per-credential baseUrl (`GitHub` Copilot).
+    /// Default: the access token as the request's api key. A flow whose
+    /// requests carry more than that overrides it (Kimi's bearer header,
+    /// `GitHub` Copilot's per-credential baseUrl).
     fn to_auth<'a>(
         &'a self,
         credential: &'a OAuthCredential,
-    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>>;
+    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
+        Box::pin(async move { Ok(crate::auth::oauth::api_key_auth(&credential.access)) })
+    }
 }
 
 /// Provider auth. At least one of `api_key`/`oauth` must be present.

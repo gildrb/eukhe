@@ -1,6 +1,7 @@
 //! The HTTP `retry-after` parsing family: the header lookup, the
 //! seconds-vs-HTTP-date forms, and the civil-date math behind the date form.
 use super::now_ms;
+use crate::utils::js::days_from_civil;
 
 pub(super) fn header_value<S: std::hash::BuildHasher>(
     headers: &std::collections::HashMap<String, String, S>,
@@ -82,14 +83,4 @@ fn parse_http_date(raw: &str) -> Option<i64> {
     );
     let days = days_from_civil(year, month, day);
     Some((days * 86_400 + h * 3600 + m * 60 + s) * 1000)
-}
-
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }

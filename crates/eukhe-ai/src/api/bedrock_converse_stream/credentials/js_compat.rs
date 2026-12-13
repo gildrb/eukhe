@@ -10,7 +10,7 @@ use eukhe_types::pi_ai::JsonValue;
 
 use super::super::sigv4::civil_from_unix;
 use crate::utils::diagnostics::{error_name, ErrorObject, Thrown};
-use crate::utils::js::is_js_whitespace;
+use crate::utils::js::{days_from_civil, is_js_whitespace};
 
 /// `Date.now()`: milliseconds since the Unix epoch.
 pub(crate) fn now_ms() -> f64 {
@@ -52,18 +52,6 @@ pub(crate) fn js_parse_int(text: &str, radix: Option<u32>) -> f64 {
         Some(value) => value,
         None => f64::NAN,
     }
-}
-
-/// Days since the Unix epoch of a proleptic Gregorian civil date (Howard
-/// Hinnant's `days_from_civil`).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month_index = (month + 9) % 12;
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
 }
 
 fn is_leap_year(year: i64) -> bool {

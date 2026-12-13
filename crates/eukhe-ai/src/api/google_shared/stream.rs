@@ -22,8 +22,8 @@ use super::{
 };
 use crate::api::constrained_sampling::{StrictPlan, StrictSupport};
 use crate::models::calculate_cost;
-use crate::utils::diagnostics::{ErrorObject, Thrown};
-use crate::utils::error_body::{format_provider_error, normalize_provider_error};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
+use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 use crate::utils::now_ms;
@@ -192,7 +192,7 @@ pub(crate) fn run_google_stream(
             let thrown = match &error {
                 StreamError::Thrown(error) | StreamError::FinishReason { error, .. } => error,
             };
-            let message = format_provider_error(&normalize_provider_error(thrown), None);
+            let message = provider_error_display(thrown, None);
             crate::api::RequestFailure::new(aborted, message, |_| match error {
                 StreamError::Thrown(error) => provider_error_for(&error),
                 StreamError::FinishReason { raw, .. } => ProviderError::StreamFailure(
@@ -347,9 +347,7 @@ fn handle_chunk(
         .filter(|parts| js_truthy(parts));
     if let Some(parts) = parts {
         let Some(parts) = parts.as_array() else {
-            return Err(
-                ErrorObject::named("TypeError", "candidate.content.parts is not iterable").thrown(),
-            );
+            return Err(type_error("candidate.content.parts is not iterable"));
         };
         for part in parts {
             handle_part(kind, part, output, stream);

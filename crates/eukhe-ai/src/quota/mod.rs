@@ -155,6 +155,28 @@ impl QuotaBoard {
     }
 }
 
+/// Keep `reading` on the board for `credential`; a parse that found no
+/// metered window keeps nothing.
+pub(super) fn record_reading(credential: &CredentialId, reading: Option<PlanQuota>) {
+    if let Some(reading) = reading {
+        QuotaBoard::record(credential, reading);
+    }
+}
+
+/// Keep the reading `parse` makes of a response's rate-limit headers on the
+/// board for the credential whose token is `token`.
+pub(super) fn record_headers(
+    provider: &str,
+    token: &str,
+    headers: &reqwest::header::HeaderMap,
+    parse: fn(&str, &reqwest::header::HeaderMap, u64) -> Option<PlanQuota>,
+) {
+    record_reading(
+        &CredentialId::of(token),
+        parse(provider, headers, crate::utils::now_ms()),
+    );
+}
+
 /// The request and response dialect of one plan usage endpoint.
 struct UsageEndpoint {
     request: FetchRequest,

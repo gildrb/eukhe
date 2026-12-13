@@ -37,7 +37,7 @@ use crate::types::{
     ThinkingLevel, ToolChoice, TranscriptContext,
 };
 use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
-use crate::utils::error_body::{format_provider_error, normalize_provider_error};
+use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_to_string, js_truthy};
 use crate::utils::stream_failure::{
@@ -232,7 +232,7 @@ fn classify_failure(
 ) -> super::RequestFailure {
     let error = &run_error.error;
     let aborted = options.stream.request.aborted();
-    let mut message = format_provider_error(&normalize_provider_error(error), None);
+    let mut message = provider_error_display(error, None);
     // Some providers via OpenRouter give additional information in this
     // field; append it only when the normalized message lacks it.
     if let Some(raw) = raw_error_metadata(error) {

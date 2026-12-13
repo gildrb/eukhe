@@ -9,8 +9,8 @@
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
-use super::js_json::{self, js_object_order};
-use crate::utils::js::js_trim;
+use super::js_json;
+use crate::utils::js::{js_ordered_object, js_trim};
 
 /// Why a partial parse failed (`PartialJSON`, `MalformedJSON`, a nested
 /// `SyntaxError`, or an empty input).
@@ -156,7 +156,7 @@ impl Parser<'_> {
         let mut object = JsonObject::new();
         // Every failure inside returns the object built so far (`Allow.OBJ`).
         let _ = self.parse_obj_members(&mut object);
-        JsonValue::Object(js_object_order(object))
+        JsonValue::Object(js_ordered_object(object))
     }
 
     /// The member loop of `parseObj`. `Ok(())` after the closing brace;

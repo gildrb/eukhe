@@ -7,13 +7,13 @@ use futures::FutureExt;
 
 use super::super::client_config::AwsCredentials;
 use super::js_compat::{js_parse_int, now_ms};
-use super::shared_ini::{js_key_order, parse_known_files, IniFile, IniSection};
+use super::shared_ini::{parse_known_files, IniFile, IniSection};
 use super::sts::{assume_role, from_token_file, AssumeRoleParams, TokenFileInit};
 use super::{
     container, from_env, imds, login, process, sso, ProviderFailure, ProviderResult, Resolution,
 };
 use crate::utils::diagnostics::ErrorObject;
-use crate::utils::js::number_to_js_string;
+use crate::utils::js::{js_key_order, number_to_js_string};
 
 /// `isStaticCredsProfile`.
 fn is_static_creds_profile(data: Option<&IniSection>) -> bool {

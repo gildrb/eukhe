@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use crate::types::FetchFunction;
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, Thrown};
 
 /// The Workers AI binding (`env.AI`), described structurally.
 ///
@@ -51,11 +51,9 @@ pub const CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL: &str = "cloudflare-gateway-b
 pub fn create_ai_binding_fetch(binding: &dyn AiBinding) -> Result<FetchFunction, Thrown> {
     // Bound eagerly, as TS binds `binding.fetch` at construction.
     let Some(binding_fetch) = binding.fetch() else {
-        return Err(ErrorObject::named(
-            "TypeError",
+        return Err(type_error(
             "createAiBindingFetch: the AI binding does not expose fetch()",
-        )
-        .thrown());
+        ));
     };
     Ok(Arc::new(move |request| binding_fetch(request)))
 }

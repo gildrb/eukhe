@@ -50,7 +50,7 @@ use crate::utils::diagnostics::{
     append_assistant_message_diagnostic, create_assistant_message_diagnostic, thrown, ErrorObject,
     Thrown,
 };
-use crate::utils::error_body::{format_provider_error, normalize_provider_error};
+use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::transcript::{get_declared_tools, resolve_transcript};
 use crate::utils::uuid::uuidv7;
@@ -245,7 +245,7 @@ pub fn stream(
         .map_err(|error| {
             super::RequestFailure::new(
                 options.aborted(),
-                format_provider_error(&normalize_provider_error(&error), None),
+                provider_error_display(&error, None),
                 |_| to_provider_error(&error),
             )
         });
@@ -274,9 +274,7 @@ async fn run(
         .api_key
         .clone()
         .filter(|key| !key.is_empty())
-        .ok_or_else(|| {
-            ErrorObject::new(format!("No API key for provider: {}", model.provider)).thrown()
-        })?;
+        .ok_or_else(|| super::no_api_key_error(&model.provider))?;
 
     let account_id = extract_account_id(&api_key)?;
     let compat = responses_compat(model);
@@ -459,8 +457,7 @@ pub fn stream_simple(
     let Some(api_key) = api_key else {
         // TS throws synchronously; through the lazy API wrapper that becomes
         // the setup error event.
-        let error =
-            ErrorObject::new(format!("No API key for provider: {}", model.provider)).thrown();
+        let error = super::no_api_key_error(&model.provider);
         return lazy_stream(model, async move { Err(error) });
     };
 

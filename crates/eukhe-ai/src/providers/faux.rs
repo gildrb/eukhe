@@ -499,26 +499,13 @@ fn base_message(
     model_id: &str,
     stop_reason: StopReason,
 ) -> AssistantMessage {
-    AssistantMessage {
-        content: Vec::new(),
-        api: Api::parse(api),
-        provider: ProviderId::parse(provider),
-        model: Arc::from(model_id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
+    crate::api::empty_message(
+        Api::parse(api),
+        ProviderId::parse(provider),
+        Arc::from(model_id),
         stop_reason,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    }
+        now_ms(),
+    )
 }
 
 fn create_deferred_message(model: &Model, handle: &DeferredHandle) -> AssistantMessage {

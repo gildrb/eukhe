@@ -6,7 +6,7 @@ use reqwest::header::HeaderMap;
 use serde_json::Value;
 
 use super::parse::{epoch_ms, header_number, minutes, number, permille, reading, window_label};
-use super::{CredentialId, PlanCredential, PlanQuota, QuotaBoard, QuotaError, UsageEndpoint};
+use super::{CredentialId, PlanCredential, PlanQuota, QuotaError, UsageEndpoint};
 use super::{QuotaSource, QuotaWindow};
 use crate::api::openai_codex_responses::extract_account_id;
 use crate::api::openai_responses_shared::tags::EventType;
@@ -24,17 +24,16 @@ const SLOTS: [(&str, &str); 2] = [
 
 /// Record the rate-limit headers of a response to `provider`'s request.
 pub(crate) fn record_headers(provider: &str, token: &str, headers: &HeaderMap) {
-    if let Some(reading) = parse_headers(provider, headers, crate::utils::now_ms()) {
-        QuotaBoard::record(&CredentialId::of(token), reading);
-    }
+    super::record_headers(provider, token, headers, parse_headers);
 }
 
 /// Record a stream event of `provider`'s response when it is a
 /// `codex.rate_limits` frame.
 pub(crate) fn record_frame(provider: &str, credential: &CredentialId, event: &Value) {
-    if let Some(reading) = parse_frame(provider, event, crate::utils::now_ms()) {
-        QuotaBoard::record(credential, reading);
-    }
+    super::record_reading(
+        credential,
+        parse_frame(provider, event, crate::utils::now_ms()),
+    );
 }
 
 /// The rate-limit headers as a reading; `None` without any.

@@ -15,7 +15,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use super::federation::FederationAuth;
 use crate::types::FetchFunction;
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 
 /// The pinned SDK version (TS `VERSION`).
@@ -330,15 +330,15 @@ impl SdkClient {
         headers: &HeaderBag,
         body: &JsonValue,
     ) -> Result<reqwest::Request, Thrown> {
-        let url = reqwest::Url::parse(&self.messages_url())
-            .map_err(|_| ErrorObject::named("TypeError", "Invalid URL").thrown())?;
+        let url =
+            reqwest::Url::parse(&self.messages_url()).map_err(|_| type_error("Invalid URL"))?;
         let mut request = reqwest::Request::new(reqwest::Method::POST, url);
         let map = request.headers_mut();
         for (name, value) in headers.values() {
             let name = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|error| ErrorObject::named("TypeError", error.to_string()).thrown())?;
-            let value = HeaderValue::from_str(value)
-                .map_err(|error| ErrorObject::named("TypeError", error.to_string()).thrown())?;
+                .map_err(|error| type_error(error.to_string()))?;
+            let value =
+                HeaderValue::from_str(value).map_err(|error| type_error(error.to_string()))?;
             map.insert(name, value);
         }
         let mut body = json_stringify(body).into_bytes();

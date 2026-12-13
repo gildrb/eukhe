@@ -139,6 +139,14 @@ pub fn format_provider_error(norm: &NormalizedProviderError, prefix: Option<&str
     })
 }
 
+/// The display string of a provider error: [`normalize_provider_error`],
+/// then [`format_provider_error`]. Every caller that shows a failed request
+/// goes through here, so the normalize/show pairing is decided once.
+#[must_use]
+pub fn provider_error_display(error: &Thrown, prefix: Option<&str>) -> String {
+    format_provider_error(&normalize_provider_error(error), prefix)
+}
+
 /// Truncate `text` to `max_chars` UTF-16 code units with a marker.
 #[must_use]
 pub fn truncate_error_text(text: &str, max_chars: usize) -> String {

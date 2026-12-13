@@ -208,6 +208,20 @@ pub(crate) fn js_to_string(value: &JsonValue) -> String {
     }
 }
 
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`): the calendar arithmetic behind every `Date.parse`
+/// and HTTP-date reader in the crate.
+#[must_use]
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let month_index = (month + 9) % 12;
+    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
 /// The array index a JS property key denotes: a canonical decimal below
 /// 2^32 - 1. JS objects enumerate such keys first, in ascending order.
 #[must_use]
@@ -221,14 +235,14 @@ pub(crate) fn array_index_key(key: &str) -> Option<u32> {
     key.parse::<u32>().ok().filter(|index| *index != u32::MAX)
 }
 
-/// An object's entries in JS enumeration order: array-index keys first
-/// (ascending), then the rest in insertion order.
+/// `entries` in JS own-key order: array-index keys first (ascending), then
+/// the rest in insertion order.
 #[must_use]
-pub(crate) fn js_object_entries(map: &JsonObject) -> Vec<(&String, &JsonValue)> {
-    let mut indexed: Vec<(u32, &String, &JsonValue)> = Vec::new();
-    let mut named: Vec<(&String, &JsonValue)> = Vec::new();
-    for (key, value) in map {
-        match array_index_key(key) {
+pub(crate) fn js_order<K: AsRef<str>, V>(entries: impl IntoIterator<Item = (K, V)>) -> Vec<(K, V)> {
+    let mut indexed: Vec<(u32, K, V)> = Vec::new();
+    let mut named: Vec<(K, V)> = Vec::new();
+    for (key, value) in entries {
+        match array_index_key(key.as_ref()) {
             Some(index) => indexed.push((index, key, value)),
             None => named.push((key, value)),
         }
@@ -239,6 +253,31 @@ pub(crate) fn js_object_entries(map: &JsonObject) -> Vec<(&String, &JsonValue)> 
         .map(|(_, key, value)| (key, value))
         .chain(named)
         .collect()
+}
+
+/// Keys in JS own-key order.
+#[must_use]
+pub(crate) fn js_key_order<K: AsRef<str>>(keys: impl IntoIterator<Item = K>) -> Vec<K> {
+    js_order(keys.into_iter().map(|key| (key, ())))
+        .into_iter()
+        .map(|(key, ())| key)
+        .collect()
+}
+
+/// An object in JS own-key order; the object itself when it has no
+/// array-index key, which is already that order.
+#[must_use]
+pub(crate) fn js_ordered_object(map: JsonObject) -> JsonObject {
+    if !map.keys().any(|key| array_index_key(key).is_some()) {
+        return map;
+    }
+    js_order(map).into_iter().collect()
+}
+
+/// An object's entries in JS enumeration order.
+#[must_use]
+pub(crate) fn js_object_entries(map: &JsonObject) -> Vec<(&String, &JsonValue)> {
+    js_order(map)
 }
 
 /// JS `JSON.stringify(value)`.

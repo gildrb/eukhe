@@ -7,12 +7,12 @@ use eukhe_types::pi_ai::{
 };
 
 use super::classifier_shared::{
-    as_record, empty_result, error, fail, js_entries, parse_classifier_usage,
-    post_classifier_request, required_number,
+    as_record, empty_result, error, fail, parse_classifier_usage, post_classifier_request,
+    required_number,
 };
 use crate::types::ClassifierOptions;
 use crate::utils::diagnostics::Thrown;
-use crate::utils::js::js_object_entries;
+use crate::utils::js::{js_object_entries, js_order};
 use crate::utils::wire_type::parse_tag;
 
 /// An answer object's `type` (`noul`: the bool answer).
@@ -72,7 +72,7 @@ fn parse_answers(
         return Err(error(format!("{label} returned an unexpected response")));
     };
     let mut answers = IndexMap::new();
-    for (id, question) in js_entries(&context.questions) {
+    for (id, question) in js_order(&context.questions) {
         let Some(answer) = value.get(id).and_then(as_record) else {
             return Err(error(format!("{label} did not return an answer for {id}")));
         };
@@ -137,7 +137,7 @@ fn parse_answers(
 /// `{ state, questions }`.
 fn wire_request(context: &ClassifierContext) -> JsonObject {
     let mut questions = JsonObject::new();
-    for (id, question) in js_entries(&context.questions) {
+    for (id, question) in js_order(&context.questions) {
         let mut value = serde_json::to_value(question).unwrap_or(JsonValue::Null);
         if matches!(question, ClassifierQuestion::Bool { .. }) {
             if let Some(object) = value.as_object_mut() {

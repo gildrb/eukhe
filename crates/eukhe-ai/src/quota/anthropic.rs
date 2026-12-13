@@ -6,7 +6,7 @@ use reqwest::header::HeaderMap;
 use serde_json::Value;
 
 use super::parse::{epoch_ms, header_number, iso_ms, number, permille, reading};
-use super::{CredentialId, PlanCredential, PlanQuota, QuotaBoard, UsageEndpoint};
+use super::{PlanCredential, PlanQuota, UsageEndpoint};
 use super::{QuotaSource, QuotaWindow};
 use crate::api::anthropic_messages::client_version::PINNED;
 use crate::auth::oauth::http::FetchRequest;
@@ -25,9 +25,7 @@ const HEADER_WINDOWS: [(&str, &str, u64); 3] = [
 /// Record the unified rate-limit headers of a response to a plan login's
 /// request of `provider` on the board.
 pub(crate) fn record_headers(provider: &str, token: &str, headers: &HeaderMap) {
-    if let Some(reading) = parse_headers(provider, headers, crate::utils::now_ms()) {
-        QuotaBoard::record(&CredentialId::of(token), reading);
-    }
+    super::record_headers(provider, token, headers, parse_headers);
 }
 
 /// The unified rate-limit headers as a reading; `None` without any.

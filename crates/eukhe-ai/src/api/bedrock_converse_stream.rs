@@ -50,10 +50,10 @@ use super::simple_options::{adjust_max_tokens_for_thinking, build_base_options, 
 use super::ProviderStreams;
 use crate::types::{ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
 use crate::utils::diagnostics::{
-    append_assistant_message_diagnostic, error_name, AssistantMessageDiagnostic, ErrorObject,
-    Thrown, ThrownValue,
+    append_assistant_message_diagnostic, error_name, type_error, AssistantMessageDiagnostic,
+    ErrorObject, Thrown, ThrownValue,
 };
-use crate::utils::error_body::{format_provider_error, normalize_provider_error};
+use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::js::{js_to_string, js_trim, js_truthy, json_stringify, utf16_len};
@@ -169,13 +169,9 @@ fn extra_option<T: for<'de> Deserialize<'de>>(
 ) -> Result<Option<T>, Thrown> {
     match extra.remove(key) {
         None | Some(JsonValue::Null) => Ok(None),
-        Some(value) => serde_json::from_value(value).map(Some).map_err(|error| {
-            ErrorObject::named(
-                "TypeError",
-                format!("Invalid Bedrock option \"{key}\": {error}"),
-            )
-            .thrown()
-        }),
+        Some(value) => serde_json::from_value(value)
+            .map(Some)
+            .map_err(|error| type_error(format!("Invalid Bedrock option \"{key}\": {error}"))),
     }
 }
 
@@ -188,11 +184,7 @@ impl BedrockOptions {
             None | Some("") => None,
             Some(level) => Some(
                 serde_json::from_value(JsonValue::String(level.to_owned())).map_err(|error| {
-                    ErrorObject::named(
-                        "TypeError",
-                        format!("Invalid Bedrock option \"reasoning\": {error}"),
-                    )
-                    .thrown()
+                    type_error(format!("Invalid Bedrock option \"reasoning\": {error}"))
                 })?,
             ),
         };
@@ -250,14 +242,14 @@ const MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS: usize = 200;
 
 /// TS `formatBedrockError`.
 fn format_bedrock_error(failure: &BedrockFailure) -> String {
-    let (norm, service_exception) = match failure {
+    let (error, service_exception) = match failure {
         BedrockFailure::Sdk(error) => (
-            normalize_provider_error(&error.to_error_object().thrown()),
+            error.to_error_object().thrown(),
             error.service_exception.then_some(error.name.as_str()),
         ),
-        BedrockFailure::Thrown(thrown) => (normalize_provider_error(thrown), None),
+        BedrockFailure::Thrown(thrown) => (thrown.clone(), None),
     };
-    let core = format_provider_error(&norm, None);
+    let core = provider_error_display(&error, None);
     let data_retention_hint = if core.to_lowercase().contains("data retention mode") {
         format!(" See {BEDROCK_DATA_RETENTION_DOCS_URL} for supported data retention modes.")
     } else {

@@ -7,7 +7,7 @@ use std::sync::PoisonError;
 
 use super::js_compat::node_path_join;
 use super::CredentialEnv;
-use crate::utils::js::{array_index_key, is_js_whitespace, js_trim};
+use crate::utils::js::{is_js_whitespace, js_key_order, js_trim};
 
 /// `IniSectionType` values.
 const SECTION_TYPES: [&str; 3] = ["profile", "sso-session", "services"];
@@ -56,24 +56,6 @@ impl IniSection {
         }
         section
     }
-}
-
-/// JS own-key enumeration order of `keys` (insertion order otherwise).
-pub(crate) fn js_key_order<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
-    let mut indexed = Vec::new();
-    let mut named = Vec::new();
-    for key in keys {
-        match array_index_key(key) {
-            Some(index) => indexed.push((index, key)),
-            None => named.push(key),
-        }
-    }
-    indexed.sort_by_key(|(index, _)| *index);
-    indexed
-        .into_iter()
-        .map(|(_, key)| key)
-        .chain(named)
-        .collect()
 }
 
 /// A parsed file: sections by name, a JS object in insertion order.

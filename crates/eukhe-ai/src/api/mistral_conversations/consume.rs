@@ -7,11 +7,11 @@ use eukhe_types::pi_ai::{
     JsonValue, Model, Partial, StopReason, TextContent, ThinkingContent, ToolCall,
 };
 
+use super::derive_mistral_tool_call_id;
 use super::transport::MistralEventReader;
-use super::{derive_mistral_tool_call_id, type_error};
 use crate::models::calculate_cost;
 use crate::types::OnProviderStreamEvent;
-use crate::utils::diagnostics::Thrown;
+use crate::utils::diagnostics::{type_error, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_arguments};

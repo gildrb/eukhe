@@ -10,7 +10,8 @@ use futures::StreamExt;
 use reqwest::header::HeaderMap;
 
 use crate::types::FetchFunction;
-use crate::utils::diagnostics::{thrown, ErrorObject, Thrown, ThrownValue};
+use crate::utils::abort::abort_wait;
+use crate::utils::diagnostics::{thrown, type_error, ErrorObject, Thrown, ThrownValue};
 use crate::utils::js::number_to_js_string;
 use crate::utils::node_http_proxy::reqwest_proxy_for_target;
 use crate::utils::sleep::timer_duration;
@@ -86,13 +87,6 @@ fn fetch_error(error: &reqwest::Error) -> Thrown {
         profile: ConnectionErrorProfile::RawFetch,
         cause,
     }))
-}
-
-async fn abort_wait(signal: Option<&AbortSignal>) {
-    match signal {
-        Some(signal) => signal.cancellation_token().cancelled_owned().await,
-        None => std::future::pending().await,
-    }
 }
 
 /// TS `sleep(ms, signal)`: rejects with `Request was aborted`.
@@ -217,8 +211,7 @@ async fn send_attempt(
     let signal = options.stream.request.signal.as_ref();
     let mut request = reqwest::Request::new(
         reqwest::Method::POST,
-        reqwest::Url::parse(url)
-            .map_err(|error| ErrorObject::named("TypeError", error.to_string()).thrown())?,
+        reqwest::Url::parse(url).map_err(|error| type_error(error.to_string()))?,
     );
     *request.headers_mut() = headers.clone();
     *request.body_mut() = Some(reqwest::Body::from(body.to_vec()));

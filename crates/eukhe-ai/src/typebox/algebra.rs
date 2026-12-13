@@ -11,7 +11,7 @@
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
-use crate::utils::js::{array_index_key, number_to_js_string};
+use crate::utils::js::{js_ordered_object, number_to_js_string};
 use crate::utils::validation::js_value::{JsError, JsErrorKind};
 
 /// The non-enumerable `TypeBox` markers (never serialized).
@@ -21,25 +21,6 @@ pub(crate) const HIDDEN_KEYS: [&str; 5] =
 /// `Guard.IsUnsafePropertyKey`.
 fn is_unsafe_key(key: &str) -> bool {
     matches!(key, "__proto__" | "constructor" | "prototype")
-}
-
-/// A JS object literal's key order: array-index keys ascending, then the
-/// rest in insertion order.
-pub(crate) fn js_ordered(map: JsonObject) -> JsonObject {
-    let mut indexed: Vec<(u32, String, JsonValue)> = Vec::new();
-    let mut named: Vec<(String, JsonValue)> = Vec::new();
-    for (key, value) in map {
-        match array_index_key(&key) {
-            Some(index) => indexed.push((index, key, value)),
-            None => named.push((key, value)),
-        }
-    }
-    indexed.sort_by_key(|(index, _, _)| *index);
-    indexed
-        .into_iter()
-        .map(|(_, key, value)| (key, value))
-        .chain(named)
-        .collect()
 }
 
 // ------------------------------------------------------------------
@@ -94,7 +75,7 @@ fn array_field<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
 /// `Guard.Keys(object)` entries of a properties-like map, in JS order.
 fn entries(value: Option<&JsonValue>) -> Vec<(String, JsonValue)> {
     match value {
-        Some(JsonValue::Object(map)) => js_ordered(map.clone()).into_iter().collect(),
+        Some(JsonValue::Object(map)) => js_ordered_object(map.clone()).into_iter().collect(),
         _ => Vec::new(),
     }
 }
@@ -135,7 +116,7 @@ pub(crate) fn merge_options(enumerable: JsonObject, options: &JsonObject) -> Jso
     for (key, value) in options {
         define(&mut merged, key, value.clone());
     }
-    js_ordered(merged)
+    js_ordered_object(merged)
 }
 
 /// `Memory.Create({ '~kind': kind }, enumerable, options)` as a view.
@@ -160,7 +141,7 @@ pub(crate) fn update(
     for (key, value) in enumerable {
         define(&mut map, key, value.clone());
     }
-    JsonValue::Object(js_ordered(map))
+    JsonValue::Object(js_ordered_object(map))
 }
 
 /// `Memory.Discard(type, keys)`.
@@ -200,7 +181,7 @@ pub(crate) fn add_readonly(value: &JsonValue) -> JsonValue {
 }
 
 fn remove_marker(value: &JsonValue, marker: &str) -> JsonValue {
-    JsonValue::Object(js_ordered(discard(value, &[marker])))
+    JsonValue::Object(js_ordered_object(discard(value, &[marker])))
 }
 
 // ------------------------------------------------------------------
@@ -241,7 +222,7 @@ fn unknown() -> JsonValue {
 
 /// `Type.Object(properties, options)`: `required` lists the non-optional keys.
 pub(crate) fn object(properties: JsonObject, options: &JsonObject) -> JsonValue {
-    let properties = js_ordered(properties);
+    let properties = js_ordered_object(properties);
     let required: Vec<JsonValue> = properties
         .iter()
         .filter(|(_, property)| !is_optional(property))

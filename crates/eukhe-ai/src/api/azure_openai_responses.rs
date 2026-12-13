@@ -23,16 +23,13 @@ use crate::types::{
     SimpleStreamOptions, TranscriptContext,
 };
 use crate::utils::diagnostics::{thrown, ErrorObject, Thrown};
-use crate::utils::error_body::{format_provider_error, normalize_provider_error};
+use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::transcript::{get_declared_tools, resolve_transcript};
 
 fn format_azure_openai_error(error: &Thrown) -> String {
-    format_provider_error(
-        &normalize_provider_error(error),
-        Some("Azure OpenAI API error"),
-    )
+    provider_error_display(error, Some("Azure OpenAI API error"))
 }
 
 fn create_client(
@@ -83,9 +80,7 @@ async fn run(
     let api = OpenAIResponsesOptions::from_extra(&options.extra);
     let azure = AzureEndpointOptions::from_extra(&options.extra);
     let Some(api_key) = request.api_key.as_deref().filter(|key| !key.is_empty()) else {
-        return Err(
-            ErrorObject::new(format!("No API key for provider: {}", model.provider)).thrown(),
-        );
+        return Err(super::no_api_key_error(&model.provider));
     };
     let client = create_client(model, api_key, options, &azure)?;
     let compat = get_compat(model);
@@ -189,8 +184,7 @@ pub fn stream_simple(
         .is_none_or(str::is_empty)
     {
         // TS throws synchronously; the stream contract encodes it.
-        let error =
-            ErrorObject::new(format!("No API key for provider: {}", model.provider)).thrown();
+        let error = super::no_api_key_error(&model.provider);
         return lazy_stream(model, async move { Err(error) });
     }
     stream(model, context, simple_options(model, context, &options))

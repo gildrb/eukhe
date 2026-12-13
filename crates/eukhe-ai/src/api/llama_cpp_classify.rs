@@ -29,13 +29,13 @@ use futures::future::{try_join, try_join_all, BoxFuture, FutureExt, Shared};
 use serde_json::json;
 
 use super::classifier_shared::{
-    as_record, empty_result, error, fail, js_entries, model_headers, post_json, retry_options,
+    as_record, empty_result, error, fail, model_headers, post_json, retry_options,
 };
 use super::ProviderClassifier;
 use crate::types::ClassifierOptions;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::js::{json_stringify, json_stringify_indent, number_to_js_string};
+use crate::utils::js::{js_order, json_stringify, json_stringify_indent, number_to_js_string};
 use crate::utils::provider_retry::retry_provider_request;
 use crate::utils::text::join_with;
 
@@ -91,7 +91,7 @@ fn chars(labels: &str, count: usize) -> Vec<String> {
 fn question_labels(question: &ClassifierQuestion) -> Result<(Vec<String>, Vec<String>), Thrown> {
     match question {
         ClassifierQuestion::Choice { criteria, .. } => {
-            let keys: Vec<String> = js_entries(criteria)
+            let keys: Vec<String> = js_order(criteria)
                 .into_iter()
                 .map(|(key, _)| key.clone())
                 .collect();
@@ -132,7 +132,7 @@ fn render_task(question: &ClassifierQuestion, labels: Option<&[String]>) -> Stri
             instructions,
             criteria,
         } => {
-            let lines: Vec<String> = js_entries(criteria)
+            let lines: Vec<String> = js_order(criteria)
                 .into_iter()
                 .enumerate()
                 .map(|(index, (key, description))| {
@@ -194,7 +194,7 @@ fn answer_instruction(question: &ClassifierQuestion) -> &'static str {
 
 /// Every question of the request, without answer labels.
 fn render_overview(context: &ClassifierContext) -> String {
-    let questions = js_entries(&context.questions);
+    let questions = js_order(&context.questions);
     let intro = if questions.len() == 1 {
         "Task: answer the following question about the state."
     } else {
@@ -690,7 +690,7 @@ async fn run(
         )));
     }
     // Validate every question before the first request.
-    for (id, _) in js_entries(&context.questions) {
+    for (id, _) in js_order(&context.questions) {
         render_question(context, id)?;
     }
     let root = llama_server_root(&model.base_url);
@@ -702,7 +702,7 @@ async fn run(
     let mut answers = IndexMap::new();
     // One question at a time: each prompt starts with the same text up to its final
     // question, which the server's prompt cache then evaluates only once.
-    for (id, question) in js_entries(&context.questions) {
+    for (id, question) in js_order(&context.questions) {
         let answer = classify_question(&request, context, id, question, temperature).await?;
         answers.insert(id.clone(), answer);
     }

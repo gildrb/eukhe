@@ -30,7 +30,7 @@ use crate::types::OnResponse;
 use crate::utils::diagnostics::{
     DiagnosticCode, ErrorObject, SdkResponse, SdkValue, Thrown, ThrownValue,
 };
-use crate::utils::js::js_to_string;
+use crate::utils::js::{days_from_civil, js_to_string};
 use crate::utils::json_parse::json_parse;
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::wire_type::parse_tag;
@@ -367,14 +367,7 @@ fn parse_http_date(value: &str) -> Option<i64> {
     else {
         return None;
     };
-    // Days from civil (Howard Hinnant).
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
+    let days = days_from_civil(year, month, day);
     Some(((days * 86_400) + hour * 3600 + minute * 60 + second) * 1000)
 }
 

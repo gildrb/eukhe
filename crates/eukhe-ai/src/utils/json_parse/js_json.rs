@@ -17,7 +17,7 @@
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
-use crate::utils::js::{array_index_key, js_number_value, utf16_len};
+use crate::utils::js::{js_number_value, js_ordered_object, utf16_len};
 
 /// A `SyntaxError` from `JSON.parse`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -40,27 +40,6 @@ pub(crate) fn parse(text: &str) -> Result<JsonValue, JsonSyntaxError> {
         return Err(parser.located("Unexpected non-whitespace character after JSON"));
     }
     Ok(value)
-}
-
-/// Reorder an object's keys like a JS object: array-index keys first, ascending.
-pub(crate) fn js_object_order(map: JsonObject) -> JsonObject {
-    if !map.keys().any(|key| array_index_key(key).is_some()) {
-        return map;
-    }
-    let mut indexed: Vec<(u32, String, JsonValue)> = Vec::new();
-    let mut named: Vec<(String, JsonValue)> = Vec::new();
-    for (key, value) in map {
-        match array_index_key(&key) {
-            Some(index) => indexed.push((index, key, value)),
-            None => named.push((key, value)),
-        }
-    }
-    indexed.sort_by_key(|(index, _, _)| *index);
-    indexed
-        .into_iter()
-        .map(|(_, key, value)| (key, value))
-        .chain(named)
-        .collect()
 }
 
 /// Context characters V8 shows on each side of an unexpected token.
@@ -377,7 +356,7 @@ impl Parser<'_> {
                 Some(b',') => self.pos += 1,
                 Some(b'}') => {
                     self.pos += 1;
-                    return Ok(JsonValue::Object(js_object_order(map)));
+                    return Ok(JsonValue::Object(js_ordered_object(map)));
                 }
                 _ => return Err(self.error_at("Expected ',' or '}' after property value")),
             }

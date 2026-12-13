@@ -14,6 +14,7 @@ use reqwest::header::HeaderMap;
 use tokio::sync::mpsc;
 
 use crate::api::openai_responses_shared::tags::EventType;
+use crate::utils::abort::abort_wait;
 use crate::utils::diagnostics::{format_thrown_value, ErrorObject, Thrown};
 use crate::utils::headers::headers_to_record;
 use crate::utils::js::number_to_js_string;
@@ -165,13 +166,6 @@ pub(crate) fn is_websocket_reusable(socket: &dyn WebSocketLike) -> bool {
     socket
         .ready_state()
         .is_none_or(|state| state == READY_STATE_OPEN)
-}
-
-async fn abort_wait(signal: Option<&AbortSignal>) {
-    match signal {
-        Some(signal) => signal.cancellation_token().cancelled_owned().await,
-        None => std::future::pending().await,
-    }
 }
 
 async fn timeout_wait(ms: f64) {

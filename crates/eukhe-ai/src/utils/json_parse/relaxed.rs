@@ -22,8 +22,7 @@
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
-use super::js_json::js_object_order;
-use crate::utils::js::js_number_value;
+use crate::utils::js::{js_number_value, js_ordered_object};
 use crate::utils::validation::js_value::string_to_number;
 
 /// Keyword literals: JSON's and Python's (`json-lexer.ts:85-92`).
@@ -281,7 +280,7 @@ impl Parser<'_> {
             let key = match *self.bytes.get(self.pos)? {
                 b'}' => {
                     self.pos += 1;
-                    return Some(JsonValue::Object(js_object_order(map)));
+                    return Some(JsonValue::Object(js_ordered_object(map)));
                 }
                 b',' => {
                     self.pos += 1;

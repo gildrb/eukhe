@@ -16,12 +16,11 @@ use super::device_code::{
 use super::http::{fetch, form_urlencode, FetchRequest, FetchResponse};
 use super::pkce::{generate_pkce, random_bytes};
 use super::{
-    api_key_auth, decode_jwt_payload, js_number_from_string, parse_authorization_input, shared,
-    truthy_str,
+    decode_jwt_payload, js_number_from_string, parse_authorization_input, shared, truthy_str,
 };
 use crate::auth::errors::{date_now, js_error};
 use crate::auth::types::{
-    AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, ModelAuth, OAuthAuth,
+    AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, OAuthAuth,
     OAuthCredential, ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
@@ -521,13 +520,6 @@ impl OAuthAuth for OpenAICodexOAuth {
         signal: AbortSignal,
     ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
         Box::pin(async move { refresh_openai_codex_token(&credential.refresh, &signal).await })
-    }
-
-    fn to_auth<'a>(
-        &'a self,
-        credential: &'a OAuthCredential,
-    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
-        Box::pin(async move { Ok(api_key_auth(&credential.access)) })
     }
 }
 

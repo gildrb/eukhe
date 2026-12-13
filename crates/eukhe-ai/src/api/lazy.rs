@@ -4,9 +4,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use eukhe_types::pi_ai::{
-    AssistantMessage, AssistantMessageEvent, ErrorReason, Model, StopReason, Usage,
-};
+use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, ErrorReason, Model, StopReason};
 use futures::future::BoxFuture;
 use futures::StreamExt;
 
@@ -20,24 +18,14 @@ use crate::utils::stream_repeat::StreamRepeat;
 
 fn create_error_message(model: &Model, error_message: String, timestamp: u64) -> AssistantMessage {
     AssistantMessage {
-        content: Vec::new(),
-        api: model.api.clone(),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Error,
-        deferred: None,
         error_message: Some(error_message),
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp,
-        duration_ms: None,
-        timing: None,
+        ..crate::api::empty_message(
+            model.api.clone(),
+            model.provider.clone(),
+            Arc::clone(&model.id),
+            StopReason::Error,
+            timestamp,
+        )
     }
 }
 

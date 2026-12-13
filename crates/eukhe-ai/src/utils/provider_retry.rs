@@ -9,7 +9,7 @@ use eukhe_chord::context::AbortSignal;
 use reqwest::header::HeaderMap;
 
 use super::diagnostics::{ErrorObject, Thrown};
-use super::js::js_parse_float;
+use super::js::{days_from_civil, js_parse_float};
 use super::now_ms;
 use super::retry::RetryWait;
 use super::sleep::timer_duration;
@@ -27,6 +27,25 @@ pub struct ProviderRetryOptions {
     pub signal: Option<AbortSignal>,
     /// HTTP statuses that fail at once although the default policy would retry them.
     pub no_retry_statuses: Vec<u16>,
+}
+
+impl ProviderRetryOptions {
+    /// The retry policy of one provider request: its abort signal, its retry
+    /// budget and delay cap. `default_max_retries` fills a request that sets
+    /// none (the classifier and capability dialects retry twice); no status
+    /// is exempt unless the caller adds it.
+    #[must_use]
+    pub fn of<M>(
+        request: &crate::types::ProviderRequestOptions<M>,
+        default_max_retries: Option<u32>,
+    ) -> Self {
+        Self {
+            max_retries: request.max_retries.or(default_max_retries),
+            max_retry_delay_ms: request.max_retry_delay_ms,
+            signal: request.signal.clone(),
+            no_retry_statuses: Vec::new(),
+        }
+    }
 }
 
 /// A provider SDK error (`status` and `headers` properties present, `status`
@@ -194,17 +213,6 @@ pub(crate) fn parse_http_date(text: &str) -> Option<f64> {
     // Millisecond timestamps of real dates are far below 2^53.
     #[allow(clippy::cast_precision_loss)]
     Some(millis as f64)
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month_index = (month + 9) % 12;
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
 }
 
 fn create_abort_error() -> Thrown {

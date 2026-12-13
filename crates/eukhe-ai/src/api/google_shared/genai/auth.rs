@@ -24,7 +24,7 @@ use serde_json::json;
 
 use super::{append_header, has_header, HTTP_CLIENT};
 use crate::env_api_keys::GOOGLE_APPLICATION_CREDENTIALS_ENV;
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::json_stringify;
 use crate::utils::json_parse::json_parse;
 
@@ -388,12 +388,12 @@ async fn send_buffered(
         let response = request
             .send()
             .await
-            .map_err(|_| ErrorObject::named("TypeError", "fetch failed").thrown())?;
+            .map_err(|_| type_error("fetch failed"))?;
         let status = response.status().as_u16();
         let text = response
             .text()
             .await
-            .map_err(|_| ErrorObject::named("TypeError", "terminated").thrown())?;
+            .map_err(|_| type_error("terminated"))?;
         Ok((status, text))
     };
     match signal {

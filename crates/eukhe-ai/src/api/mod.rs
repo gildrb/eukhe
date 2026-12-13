@@ -154,6 +154,16 @@ impl<M> ProviderRequestOptions<M> {
     }
 }
 
+/// The message of a request that has no API key for its provider.
+pub(crate) fn no_api_key_message(provider: impl std::fmt::Display) -> String {
+    format!("No API key for provider: {provider}")
+}
+
+/// The failure of a request that has no API key for its provider.
+pub(crate) fn no_api_key_error(provider: impl std::fmt::Display) -> Thrown {
+    ErrorObject::new(no_api_key_message(provider)).thrown()
+}
+
 /// TS `resolveCacheRetention`: defaults to short; `PI_CACHE_RETENTION=long`
 /// for backward compatibility.
 fn resolve_cache_retention(
@@ -169,27 +179,47 @@ fn resolve_cache_retention(
     CacheRetention::Short
 }
 
-fn pending_message(model: &Model, api: Api) -> AssistantMessage {
+/// The assistant message of a request that has produced no content yet: the
+/// one shape every adapter starts a response from, with only the fields a
+/// particular outcome sets overridden.
+pub(crate) fn empty_message(
+    api: Api,
+    provider: eukhe_types::pi_ai::ProviderId,
+    model: Arc<str>,
+    stop_reason: StopReason,
+    timestamp: u64,
+) -> AssistantMessage {
     AssistantMessage {
         content: Vec::new(),
         api,
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
+        provider,
+        model,
         response_model: None,
         response_id: None,
         provider_thinking_level: None,
         thinking_level: None,
         diagnostics: None,
         usage: Usage::default(),
-        stop_reason: StopReason::Pending,
+        stop_reason,
         deferred: None,
         error_message: None,
         raw_stop_reason: None,
         end_turn: None,
-        timestamp: crate::utils::now_ms(),
+        timestamp,
         duration_ms: None,
         timing: None,
     }
+}
+
+/// [`empty_message`] for `model`, still pending its first event.
+fn pending_message(model: &Model, api: Api) -> AssistantMessage {
+    empty_message(
+        api,
+        model.provider.clone(),
+        Arc::clone(&model.id),
+        StopReason::Pending,
+        crate::utils::now_ms(),
+    )
 }
 
 /// Adapters that also pass a final result to `end` can resolve a stream

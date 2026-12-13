@@ -20,7 +20,7 @@ use crate::types::{
     FetchFunction, JsonValue, Model, ProviderHeaders, ProviderRequestOptions,
     SessionAffinityFormat, TranscriptContext,
 };
-use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, SdkValue, Thrown};
 use crate::utils::js::{js_truthy, json_stringify, number_to_js_string};
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
@@ -223,13 +223,10 @@ impl HeaderBuilder {
     fn into_header_map(self) -> Result<HeaderMap, Thrown> {
         let mut map = HeaderMap::new();
         for (name, value) in self.entries {
-            let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
-                ErrorObject::named("TypeError", format!("Invalid header name: \"{name}\"")).thrown()
-            })?;
-            let header_value = HeaderValue::from_str(&value).map_err(|_| {
-                ErrorObject::named("TypeError", format!("Invalid header value for \"{name}\""))
-                    .thrown()
-            })?;
+            let header_name = HeaderName::from_bytes(name.as_bytes())
+                .map_err(|_| type_error(format!("Invalid header name: \"{name}\"")))?;
+            let header_value = HeaderValue::from_str(&value)
+                .map_err(|_| type_error(format!("Invalid header value for \"{name}\"")))?;
             map.append(header_name, header_value);
         }
         Ok(map)
@@ -329,12 +326,7 @@ impl ChatEndpoint {
         };
         retry_provider_request(
             || client.post_stream(path, &params, &options),
-            &ProviderRetryOptions {
-                max_retries: request.max_retries,
-                max_retry_delay_ms: request.max_retry_delay_ms,
-                signal: request.signal.clone(),
-                no_retry_statuses: Vec::new(),
-            },
+            &ProviderRetryOptions::of(request, None),
         )
         .await
     }
@@ -358,8 +350,7 @@ impl OpenAiClient {
         } else {
             format!("{base}{path}")
         };
-        let mut url = url::Url::parse(&joined)
-            .map_err(|_| ErrorObject::named("TypeError", "Invalid URL").thrown())?;
+        let mut url = url::Url::parse(&joined).map_err(|_| type_error("Invalid URL"))?;
         if !self.config.default_query.is_empty() {
             let mut query: Vec<(String, String)> = url
                 .query_pairs()

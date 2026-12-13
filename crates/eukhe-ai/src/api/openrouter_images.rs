@@ -15,8 +15,8 @@ use serde_json::json;
 use super::openai_sdk::{OpenAiClient, OpenAiClientConfig, OpenAiClientKind, OpenAiRequestOptions};
 use super::ProviderImages;
 use crate::types::{FetchFunction, ImagesOptions};
-use crate::utils::diagnostics::{ErrorObject, Thrown};
-use crate::utils::error_body::{format_provider_error, normalize_provider_error};
+use crate::utils::diagnostics::Thrown;
+use crate::utils::error_body::provider_error_display;
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
@@ -45,10 +45,7 @@ pub async fn generate_images(
         } else {
             ImagesStopReason::Error
         };
-        output.error_message = Some(format_provider_error(
-            &normalize_provider_error(&error),
-            None,
-        ));
+        output.error_message = Some(provider_error_display(&error, None));
     }
     output
 }
@@ -61,9 +58,7 @@ async fn run(
 ) -> Result<(), Thrown> {
     let request = &options.request;
     let Some(api_key) = request.api_key.as_deref().filter(|key| !key.is_empty()) else {
-        return Err(
-            ErrorObject::new(format!("No API key for provider: {}", model.provider)).thrown(),
-        );
+        return Err(super::no_api_key_error(&model.provider));
     };
     let client = create_client(
         model,
@@ -80,12 +75,7 @@ async fn run(
     };
     let response = retry_provider_request(
         || client.post_json("/chat/completions", &params, &request_options),
-        &ProviderRetryOptions {
-            max_retries: request.max_retries,
-            max_retry_delay_ms: request.max_retry_delay_ms,
-            signal: request.signal.clone(),
-            no_retry_statuses: Vec::new(),
-        },
+        &ProviderRetryOptions::of(request, None),
     )
     .await?;
     request

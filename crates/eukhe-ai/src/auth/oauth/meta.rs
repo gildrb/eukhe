@@ -19,10 +19,10 @@ use super::device_code::{
     poll_oauth_device_code_flow, OAuthDeviceCodePollOptions, OAuthDeviceCodePollResult,
 };
 use super::http::{fetch, FetchRequest, FetchResponse};
-use super::{api_key_auth, positive_number, shared, trusted_http_url};
+use super::{positive_number, shared, trusted_http_url};
 use crate::auth::errors::{date_now, js_error, timeout_signal};
 use crate::auth::types::{
-    AuthEvent, LoginOptions, ModelAuth, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
+    AuthEvent, LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
 
@@ -265,13 +265,6 @@ impl OAuthAuth for MetaOAuth {
         signal: AbortSignal,
     ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
         Box::pin(async move { mint_api_key(&credential.refresh, &signal).await })
-    }
-
-    fn to_auth<'a>(
-        &'a self,
-        credential: &'a OAuthCredential,
-    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
-        Box::pin(async move { Ok(api_key_auth(&credential.access)) })
     }
 }
 

@@ -6,7 +6,7 @@ use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{JsonObject, JsonValue, Model};
 
 use crate::auth::OAuthCredential;
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::{js_trim, utf16_len, utf16_prefix};
 
 /// Default Radius gateway.
@@ -127,7 +127,7 @@ fn error(message: String) -> Thrown {
 async fn fetch_config(gateway: &str, api_key: Option<&str>) -> Result<RadiusGatewayConfig, Thrown> {
     let url = url::Url::parse(gateway)
         .and_then(|base| base.join("/v1/config"))
-        .map_err(|_| ErrorObject::named("TypeError", "Invalid URL").thrown())?;
+        .map_err(|_| type_error("Invalid URL"))?;
     let mut request = reqwest::Client::new()
         .get(url)
         .header("accept", "application/json");
@@ -137,13 +137,13 @@ async fn fetch_config(gateway: &str, api_key: Option<&str>) -> Result<RadiusGate
     let response = request
         .send()
         .await
-        .map_err(|error| ErrorObject::named("TypeError", error.to_string()).thrown())?;
+        .map_err(|error| type_error(error.to_string()))?;
     let status = response.status();
     if !status.is_success() {
         let body = response
             .text()
             .await
-            .map_err(|error| ErrorObject::named("TypeError", error.to_string()).thrown())?;
+            .map_err(|error| type_error(error.to_string()))?;
         return Err(error(format!(
             "Could not load Radius config from {gateway}: {}: {}",
             status.as_u16(),

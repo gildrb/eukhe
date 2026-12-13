@@ -14,7 +14,7 @@ use reqwest::header::HeaderMap;
 
 use super::api_error;
 use crate::types::JsonValue;
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 
 /// Parsed SSE JSON payloads; errors are the SDK's thrown errors.
 pub(crate) type SseEventStream = BoxStream<'static, Result<JsonValue, Thrown>>;
@@ -228,7 +228,7 @@ impl SseState {
                 Some(Err(_)) => {
                     // undici's error for a body that breaks off mid-stream.
                     self.finished = true;
-                    return Some(Err(ErrorObject::named("TypeError", "terminated").thrown()));
+                    return Some(Err(type_error("terminated")));
                 }
                 None => {
                     if self.aborted() {

@@ -21,6 +21,7 @@ use crate::auth::types::{
 };
 use crate::providers::github_copilot_models::GITHUB_COPILOT_MODELS;
 use crate::utils::diagnostics::Thrown;
+use crate::utils::js::days_from_civil;
 use crate::utils::sleep::sleep;
 
 static CLIENT_ID: LazyLock<String> = LazyLock::new(|| {
@@ -264,14 +265,8 @@ fn parse_http_date_ms(value: &str) -> f64 {
     let [hour, minute, second] = clock.as_slice() else {
         return f64::NAN;
     };
-    // Days from civil (Howard Hinnant's algorithm).
     let month = i64::try_from(month).unwrap_or_default() + 1;
-    let shifted_year = if month <= 2 { year - 1 } else { year };
-    let era = shifted_year.div_euclid(400);
-    let year_of_era = shifted_year - era * 400;
-    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = era * 146_097 + day_of_era - 719_468;
+    let days = days_from_civil(year, month, day);
     let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
     // Realistic dates stay far below 2^53 milliseconds.
     #[allow(clippy::cast_precision_loss)] // see comment above

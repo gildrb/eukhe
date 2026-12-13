@@ -5,7 +5,7 @@ use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::JsonValue;
 
 use super::tags::EventType;
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::json_parse::parse_json_with_repair;
 use crate::utils::wire_type::{parse_tag, wire_type};
 
@@ -193,9 +193,7 @@ impl AnthropicEvents {
             match chunk {
                 Ok(Some(bytes)) => self.pending.extend(self.decoder.push(&bytes)),
                 Err(error) => {
-                    return Err(EventStreamError::Thrown(
-                        ErrorObject::named("TypeError", error.to_string()).thrown(),
-                    ));
+                    return Err(EventStreamError::Thrown(type_error(error.to_string())));
                 }
                 Ok(None) => {
                     self.finished = true;

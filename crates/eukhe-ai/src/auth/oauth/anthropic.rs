@@ -13,10 +13,10 @@ use super::callback_server::{
 };
 use super::http::{fetch, FetchRequest};
 use super::pkce::{base64url_encode, generate_pkce, random_bytes};
-use super::{api_key_auth, error_name, parse_authorization_input, shared};
+use super::{error_name, parse_authorization_input, shared};
 use crate::auth::errors::{date_now, js_error, timeout_signal};
 use crate::auth::types::{
-    AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, ModelAuth, OAuthAuth,
+    AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, OAuthAuth,
     OAuthCredential, ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
@@ -418,13 +418,6 @@ impl OAuthAuth for AnthropicOAuth {
         signal: AbortSignal,
     ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
         Box::pin(async move { refresh_anthropic_token(&credential.refresh, &signal).await })
-    }
-
-    fn to_auth<'a>(
-        &'a self,
-        credential: &'a OAuthCredential,
-    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
-        Box::pin(async move { Ok(api_key_auth(&credential.access)) })
     }
 }
 

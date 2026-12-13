@@ -13,6 +13,16 @@ fn abort_reason(signal: &AbortSignal) -> Thrown {
         .unwrap_or_else(|| ErrorObject::named("AbortError", "The operation was aborted").thrown())
 }
 
+/// A future that resolves only when `signal` aborts; it never resolves
+/// without one. The losing branch of a `select!` against a wait that must be
+/// cancelled by an abort.
+pub async fn abort_wait(signal: Option<&AbortSignal>) {
+    match signal {
+        Some(signal) => signal.cancellation_token().cancelled_owned().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Create an operation-local signal for public APIs whose signal is optional.
 #[must_use]
 pub fn operation_signal(signal: Option<AbortSignal>) -> AbortSignal {

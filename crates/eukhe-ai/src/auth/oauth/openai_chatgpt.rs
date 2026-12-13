@@ -16,10 +16,10 @@ use tokio_util::sync::CancellationToken;
 use super::callback_server::{query_param, read_request_head, send_html, ClosableListener};
 use super::http::{fetch, form_urlencode, FetchRequest};
 use super::pkce::{base64url_encode, generate_pkce, random_bytes};
-use super::{api_key_auth, shared};
+use super::shared;
 use crate::auth::errors::{date_now, js_error};
 use crate::auth::types::{
-    AuthEvent, AuthPrompt, AuthPromptKind, LoginOptions, ModelAuth, OAuthAuth, OAuthCredential,
+    AuthEvent, AuthPrompt, AuthPromptKind, LoginOptions, OAuthAuth, OAuthCredential,
     ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
@@ -511,13 +511,6 @@ impl OAuthAuth for OpenAIChatGPTOAuth {
         signal: AbortSignal,
     ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
         Box::pin(async move { refresh_access_token(&credential, &signal).await })
-    }
-
-    fn to_auth<'a>(
-        &'a self,
-        credential: &'a OAuthCredential,
-    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
-        Box::pin(async move { Ok(api_key_auth(&credential.access)) })
     }
 }
 

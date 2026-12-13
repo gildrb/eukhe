@@ -29,8 +29,8 @@ use serde::Deserialize;
 use super::ProviderStreams;
 use crate::types::{ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
 use crate::utils::diagnostics::{
-    append_assistant_message_diagnostic, create_assistant_message_diagnostic, thrown, ErrorObject,
-    Thrown,
+    append_assistant_message_diagnostic, create_assistant_message_diagnostic, thrown, type_error,
+    ErrorObject, Thrown,
 };
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::provider_headers_to_record;
@@ -152,11 +152,6 @@ impl From<Thrown> for PiMessagesFailure {
 /// TS `new Error(message)`.
 fn error(message: impl Into<String>) -> PiMessagesFailure {
     PiMessagesFailure::Thrown(ErrorObject::new(message).thrown())
-}
-
-/// A thrown JS `TypeError`.
-fn type_error(message: impl Into<String>) -> Thrown {
-    ErrorObject::named("TypeError", message).thrown()
 }
 
 /// TS `parsePiMessagesErrorBody`: the parsed body when it is an object whose

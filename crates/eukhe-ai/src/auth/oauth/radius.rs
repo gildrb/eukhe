@@ -17,10 +17,10 @@ use super::device_code::{
 };
 use super::http::{fetch, form_urlencode, FetchRequest, FetchResponse};
 use super::pkce::generate_pkce;
-use super::{api_key_auth, string_field};
+use super::string_field;
 use crate::auth::errors::{date_now, js_error, named_error};
 use crate::auth::types::{
-    AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, ModelAuth, OAuthAuth,
+    AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, OAuthAuth,
     OAuthCredential, ProviderAuthInteraction,
 };
 use crate::providers::radius_config::normalize_radius_gateway_url;
@@ -433,13 +433,6 @@ impl OAuthAuth for RadiusOAuth {
             )
             .await
         })
-    }
-
-    fn to_auth<'a>(
-        &'a self,
-        credential: &'a OAuthCredential,
-    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
-        Box::pin(async move { Ok(api_key_auth(&credential.access)) })
     }
 }
 

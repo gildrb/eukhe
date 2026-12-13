@@ -14,7 +14,7 @@ use reqwest::header::CONTENT_TYPE;
 use serde_json::json;
 
 use super::transform::{as_object, copy};
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::headers::headers_to_record;
 use crate::utils::js::{js_trim, json_stringify};
 use crate::utils::json_parse::json_parse;
@@ -28,12 +28,12 @@ fn abort_error() -> Thrown {
 
 /// Node `fetch` network failure.
 fn fetch_failed() -> Thrown {
-    ErrorObject::named("TypeError", "fetch failed").thrown()
+    type_error("fetch failed")
 }
 
 /// Node `fetch` body failure after the response started.
 fn terminated() -> Thrown {
-    ErrorObject::named("TypeError", "terminated").thrown()
+    type_error("terminated")
 }
 
 /// SDK `ApiError`: `name` `ApiError` with a numeric `status`.

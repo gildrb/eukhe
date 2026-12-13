@@ -16,7 +16,7 @@ use serde_json::json;
 use crate::api::openai_responses::{get_compat, reasoning_off_effort, request_input, InputFormat};
 use crate::capabilities::chatgpt::CLIENT_VERSION;
 use crate::models::thinking_level_map;
-use crate::utils::diagnostics::{ErrorObject, Thrown};
+use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::{js_to_string, js_truthy};
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::text::get_system_message_text;
@@ -180,9 +180,8 @@ pub(crate) fn resolve_codex_url(base_url: Option<&str>) -> String {
 
 /// TS `resolveCodexWebSocketUrl`.
 pub(crate) fn resolve_codex_websocket_url(base_url: Option<&str>) -> Result<String, Thrown> {
-    let mut url = url::Url::parse(&resolve_codex_url(base_url)).map_err(|error| {
-        ErrorObject::named("TypeError", format!("Invalid URL: {error}")).thrown()
-    })?;
+    let mut url = url::Url::parse(&resolve_codex_url(base_url))
+        .map_err(|error| type_error(format!("Invalid URL: {error}")))?;
     let scheme = match url.scheme() {
         "https" => Some("wss"),
         "http" => Some("ws"),
@@ -232,15 +231,13 @@ pub(crate) fn extract_account_id(token: &str) -> Result<String, Thrown> {
 }
 
 fn header_name(name: &str) -> Result<HeaderName, Thrown> {
-    HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
-        ErrorObject::named("TypeError", format!("Invalid header name: \"{name}\"")).thrown()
-    })
+    HeaderName::from_bytes(name.as_bytes())
+        .map_err(|_| type_error(format!("Invalid header name: \"{name}\"")))
 }
 
 fn header_value(value: &str) -> Result<HeaderValue, Thrown> {
-    HeaderValue::from_str(value).map_err(|_| {
-        ErrorObject::named("TypeError", format!("Invalid header value: \"{value}\"")).thrown()
-    })
+    HeaderValue::from_str(value)
+        .map_err(|_| type_error(format!("Invalid header value: \"{value}\"")))
 }
 
 /// `headers.set(name, value)`.

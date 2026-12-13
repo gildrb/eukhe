@@ -759,10 +759,7 @@ fn stream_simple_sharing(
     .is_none()
         && !has_request_auth(request.api_key.as_deref(), request.headers.as_ref())
     {
-        return error_stream(
-            model,
-            format!("No API key for provider: {}", model.provider),
-        );
+        return error_stream(model, super::no_api_key_message(&model.provider));
     }
 
     let base = build_base_options(model, context, Some(options), request.api_key.as_deref());
