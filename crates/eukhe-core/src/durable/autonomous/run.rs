@@ -140,7 +140,7 @@ pub(crate) enum AutonomousYield {
 
 /// How a final answer ended, for the rule; `None` for the reasons a
 /// final answer never carries.
-fn answer_of(stop_reason: StopReason) -> Option<Answer> {
+pub(super) fn answer_of(stop_reason: StopReason) -> Option<Answer> {
     match stop_reason {
         StopReason::Stop | StopReason::Length | StopReason::ToolUse => Some(Answer::Settled),
         StopReason::Error | StopReason::Aborted => Some(Answer::Broken),

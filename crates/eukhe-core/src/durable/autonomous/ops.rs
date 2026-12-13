@@ -4,13 +4,15 @@
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
-use eukhe_durable::harness::{Conversation, Harness, InboxItem, InboxState, INBOX_DOC};
+use eukhe_durable::harness::{Conversation, Harness, InboxItem, InboxState, INBOX_DOC, LIVE_DOC};
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{ConversationId, DocumentReader};
+use eukhe_durable::types::{ConversationId, DocumentReader, SubmissionId};
 use eukhe_types::budget::BudgetReport;
 
 use super::docs::read_doc;
 use crate::durable::budget::BudgetGate;
+use crate::durable::children::has_unsettled_children;
+use crate::durable::workflow::unsettled_runs;
 
 /// The session budget's report (`None`: no budget), read on a blocking
 /// thread.
@@ -61,4 +63,28 @@ pub(crate) async fn user_input_queued(
         InboxItem::Steer { .. } | InboxItem::FollowUp { .. } => true,
         InboxItem::Write { .. } => false,
     }))
+}
+
+/// Queued input owns the next boundary; children and workflow runs hold it
+/// until their report. Stop reading as soon as the boundary is taken.
+pub(crate) async fn continuation_held(
+    reader: &impl DocumentReader,
+    conversation_id: ConversationId,
+    cx: &Context,
+) -> SessionResult<bool> {
+    Ok(user_input_queued(reader, conversation_id, cx).await?
+        || has_unsettled_children(reader, conversation_id, cx).await?
+        || unsettled_runs(reader, conversation_id, cx).await?.count > 0)
+}
+
+/// The first input identifies a run for both Director progress checks.
+pub(crate) async fn run_input(
+    reader: &impl DocumentReader,
+    conversation_id: ConversationId,
+    cx: &Context,
+) -> SessionResult<Option<SubmissionId>> {
+    Ok(read_doc(reader, &LIVE_DOC, conversation_id, cx)
+        .await?
+        .and_then(|live| live.run)
+        .and_then(|run| run.inputs.first().copied()))
 }

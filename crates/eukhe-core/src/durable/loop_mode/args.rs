@@ -3,6 +3,8 @@
 //! spellings that are not flags of a loop: `/loop --stop` (end the loop,
 //! never start one) and `/loop --status`.
 
+use std::borrow::Cow;
+
 use eukhe_bend::rules::loop_mode::{classify, ConditionText};
 use eukhe_bend::wire::NAT_MAX;
 use eukhe_types::loop_mode::{LoopCondition, LoopEnd, LoopEvidence, LoopLimit, LoopPhase};
@@ -96,19 +98,12 @@ pub(crate) fn parse_loop_command(args: &str) -> Result<LoopCommand, String> {
         "--status" => return Ok(LoopCommand::Status),
         _ => {}
     }
-    if trimmed.is_empty() {
-        return Ok(LoopCommand::Enter {
-            limit: None,
-            condition: None,
-            prompt: None,
-        });
-    }
     let (limit, rest) = take_limit(trimmed)?;
-    let (condition, rest) = take_condition(&rest)?;
+    let (condition, rest) = take_condition(rest)?;
     Ok(LoopCommand::Enter {
         limit,
         condition,
-        prompt: (!rest.is_empty()).then_some(rest),
+        prompt: (!rest.is_empty()).then(|| rest.to_owned()),
     })
 }
 
@@ -142,9 +137,9 @@ fn duration(digits: &str, unit: u64) -> Result<u64, String> {
         .ok_or_else(|| "Loop duration must be positive.".to_owned())
 }
 
-/// A compact duration (`10m`, `1h30m`); `None` when the token is not
-/// duration-shaped.
-fn compound_duration(token: &str) -> Option<Result<LoopLimit, String>> {
+/// A compact duration (`10m`, `1h30m`). Validate the entire shape before
+/// the amounts: `10x10` gets usage, not an unknown-unit error.
+fn compound_duration(token: &str) -> Result<LoopLimit, String> {
     let mut segments = Vec::new();
     let mut rest = token;
     while !rest.is_empty() {
@@ -155,51 +150,31 @@ fn compound_duration(token: &str) -> Option<Result<LoopLimit, String>> {
                 .trim_start_matches(|c: char| c.is_ascii_lowercase())
                 .len();
         if digits == 0 || letters == 0 {
-            return None;
+            return Err(LOOP_USAGE.to_owned());
         }
         segments.push((&rest[..digits], &after[..letters]));
         rest = &after[letters..];
     }
-    if segments.is_empty() {
-        return None;
-    }
     let mut total: u64 = 0;
     for (digits, unit) in segments {
-        let Some(unit) = unit_ms(unit) else {
-            return Some(Err(
-                "Loop duration unit must be seconds, minutes, or hours.".to_owned(),
-            ));
-        };
-        let ms = match duration(digits, unit) {
-            Ok(ms) => ms,
-            Err(error) => return Some(Err(error)),
-        };
-        total = match total.checked_add(ms).filter(|sum| *sum <= NAT_MAX) {
-            Some(sum) => sum,
-            None => return Some(Err("Loop duration must be positive.".to_owned())),
-        };
+        let unit = unit_ms(unit)
+            .ok_or_else(|| "Loop duration unit must be seconds, minutes, or hours.".to_owned())?;
+        total = total
+            .checked_add(duration(digits, unit)?)
+            .filter(|sum| *sum <= NAT_MAX)
+            .ok_or_else(|| "Loop duration must be positive.".to_owned())?;
     }
-    Some(Ok(LoopLimit::Duration { duration_ms: total }))
+    Ok(LoopLimit::Duration { duration_ms: total })
 }
 
 /// Split an optional leading limit token off `input`.
-fn take_limit(input: &str) -> Result<(Option<LoopLimit>, String), String> {
-    let (first, rest) = match input.find(char::is_whitespace) {
-        Some(at) => {
-            let space = input[at..].chars().next().map_or(1, char::len_utf8);
-            (&input[..at], input[at + space..].trim())
-        }
-        None => (input, ""),
-    };
+fn take_limit(input: &str) -> Result<(Option<LoopLimit>, &str), String> {
+    let (first, rest) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
+    let rest = rest.trim();
     let token = first.to_lowercase();
-    let mut chars = token.chars();
-    let limit_shaped = match chars.next() {
-        Some('+' | '-') => chars.next().is_some_and(|c| c.is_ascii_digit()),
-        Some(c) => c.is_ascii_digit(),
-        None => false,
-    };
-    if !limit_shaped {
-        return Ok((None, input.to_owned()));
+    let unsigned = token.strip_prefix(['+', '-']).unwrap_or(&token);
+    if !unsigned.starts_with(|c: char| c.is_ascii_digit()) {
+        return Ok((None, input));
     }
     if token.chars().all(|c| c.is_ascii_digit()) {
         let unit_token = rest.split(char::is_whitespace).next().unwrap_or("");
@@ -207,15 +182,12 @@ fn take_limit(input: &str) -> Result<(Option<LoopLimit>, String), String> {
             let duration_ms = duration(&token, unit)?;
             return Ok((
                 Some(LoopLimit::Duration { duration_ms }),
-                rest[unit_token.len()..].trim().to_owned(),
+                rest[unit_token.len()..].trim(),
             ));
         }
-        return Ok((Some(iterations(&token)?), rest.to_owned()));
+        return Ok((Some(iterations(&token)?), rest));
     }
-    match compound_duration(&token) {
-        Some(limit) => Ok((Some(limit?), rest.to_owned())),
-        None => Err(LOOP_USAGE.to_owned()),
-    }
+    Ok((Some(compound_duration(&token)?), rest))
 }
 
 fn is_shell_space(c: char) -> bool {
@@ -225,80 +197,55 @@ fn is_shell_space(c: char) -> bool {
 /// One shell word from the start of `text`: quoted and unquoted runs
 /// concatenate; no escapes in single quotes; `\"`, `\\`, `\$`, `` \` `` in
 /// double quotes; a backslash escapes the next char
-/// unquoted; the word ends at unquoted whitespace. `Ok(None)`: no word.
+/// unquoted; the word ends at unquoted whitespace.
 /// Answers the word, the text after it, and whether any part of the word
 /// was quoted or escaped.
 ///
 /// # Errors
 ///
 /// An unclosed quote.
-fn read_shell_word(text: &str) -> Result<Option<(String, String, bool)>, ()> {
+fn read_shell_word(text: &str) -> Result<(String, &str, bool), ()> {
     let text = text.trim_start_matches(is_shell_space);
-    if text.is_empty() {
-        return Ok(None);
-    }
     let mut value = String::new();
-    let mut single = false;
-    let mut double = false;
+    let mut quote = None;
     let mut quoted = false;
     let mut chars = text.char_indices().peekable();
     let mut end = text.len();
     while let Some((at, c)) = chars.next() {
-        if single {
-            if c == '\'' {
-                single = false;
-            } else {
-                value.push(c);
+        match (quote, c) {
+            (Some(open), close) if open == close => quote = None,
+            (Some('"'), '\\') => {
+                let escaped = chars.next_if(|(_, next)| matches!(next, '"' | '\\' | '$' | '`'));
+                value.push(escaped.map_or(c, |(_, next)| next));
             }
-            continue;
-        }
-        if double {
-            if c == '\\' {
-                if let Some((_, next)) = chars.peek().copied() {
-                    if matches!(next, '"' | '\\' | '$' | '`') {
-                        value.push(next);
-                        chars.next();
-                        continue;
-                    }
-                }
-            }
-            if c == '"' {
-                double = false;
-            } else {
-                value.push(c);
-            }
-            continue;
-        }
-        match c {
-            '\'' => (single, quoted) = (true, true),
-            '"' => (double, quoted) = (true, true),
-            '\\' => {
+            (None, '\'' | '"') => {
+                quote = Some(c);
                 quoted = true;
-                match chars.next() {
-                    Some((_, next)) => value.push(next),
-                    None => value.push(c),
-                }
             }
-            c if is_shell_space(c) => {
+            (None, '\\') => {
+                quoted = true;
+                value.push(chars.next().map_or(c, |(_, next)| next));
+            }
+            (None, c) if is_shell_space(c) => {
                 end = at;
                 break;
             }
-            c => value.push(c),
+            (Some(_) | None, _) => value.push(c),
         }
     }
-    if single || double {
+    if quote.is_some() {
         return Err(());
     }
-    Ok(Some((value, text[end..].trim().to_owned(), quoted)))
+    Ok((value, text[end..].trim(), quoted))
 }
 
 /// The first word of `text` as written, up to whitespace: a word with an
 /// apostrophe or an unpaired quote inside it (`don't`) is prose, never
 /// shell syntax.
-fn plain_word(text: &str) -> (String, String) {
+fn plain_word(text: &str) -> (String, &str) {
     let text = text.trim_start_matches(is_shell_space);
     let end = text.find(is_shell_space).unwrap_or(text.len());
-    (text[..end].to_owned(), text[end..].trim().to_owned())
+    (text[..end].to_owned(), text[end..].trim())
 }
 
 /// The flag name at the start of `rest`: `--` then a lowercase letter then
@@ -323,20 +270,17 @@ fn flag_name(rest: &str) -> Option<&str> {
 /// Split an optional leading `--while` / `--until` flag off `input`: the
 /// text after it, its first word, and the text after that word (the
 /// prompt of a command condition).
-fn take_condition(input: &str) -> Result<(Option<ConditionArg>, String), String> {
-    let mut rest = input.trim().to_owned();
+fn take_condition(input: &str) -> Result<(Option<ConditionArg>, &str), String> {
+    let mut rest = input.trim();
     let mut condition: Option<ConditionArg> = None;
     while rest.starts_with("--") {
-        let name = flag_name(&rest);
-        let until = match name {
-            Some("--until") => true,
-            Some("--while") => false,
-            Some(_) | None => {
+        let name = match flag_name(rest) {
+            Some(name @ ("--until" | "--while")) => name,
+            name => {
                 let shown = name.unwrap_or_else(|| rest.split_whitespace().next().unwrap_or(""));
                 return Err(format!("Unknown /loop flag {shown}. {LOOP_USAGE}"));
             }
         };
-        let name = if until { "--until" } else { "--while" };
         if condition.is_some() {
             return Err("Use only one of --while or --until.".to_owned());
         }
@@ -350,24 +294,21 @@ fn take_condition(input: &str) -> Result<(Option<ConditionArg>, String), String>
         let raw = value_text.trim();
         // A quote that opens the text starts a command; one inside the
         // first word (an apostrophe) is prose.
-        let word = match read_shell_word(value_text) {
+        let (value, left, quoted) = match read_shell_word(value_text) {
             Ok(word) => word,
             Err(()) if raw.starts_with(['\'', '"']) => {
                 return Err(format!("{name} has an unterminated quote."));
             }
             Err(()) => {
                 let (word, left) = plain_word(value_text);
-                Some((word, left, false))
+                (word, left, false)
             }
-        };
-        let Some((value, left, quoted)) = word else {
-            return Err(needs());
         };
         if value.trim().is_empty() || raw.starts_with('-') {
             return Err(needs());
         }
         condition = Some(ConditionArg {
-            until,
+            until: name == "--until",
             word: value.trim().to_owned(),
             raw: raw.to_owned(),
             quoted,
@@ -423,10 +364,18 @@ pub(crate) fn preview(text: &str) -> String {
     }
 }
 
+fn polarity(condition: &LoopCondition) -> &'static str {
+    if condition.until {
+        "until"
+    } else {
+        "while"
+    }
+}
+
 /// The condition as a status line reads it: `until|while '<command>'
 /// succeeds`, or for a stated condition `until|while (judged): <text>`.
 pub(crate) fn describe_condition(condition: &LoopCondition) -> String {
-    let polarity = if condition.until { "until" } else { "while" };
+    let polarity = polarity(condition);
     if condition.stated {
         format!("{polarity} (judged): {}", preview(&condition.command))
     } else {
@@ -452,7 +401,7 @@ pub(crate) fn enabled_message(doc: &LoopDoc) -> String {
     if let Some(condition) = doc.state.condition.as_ref().filter(|c| c.stated) {
         return format!(
             "Loop on: repeats after each turn {} a model judge finds this met: \"{}\".{limit} {keys}",
-            if condition.until { "until" } else { "while" },
+            polarity(condition),
             preview(&condition.command)
         );
     }
@@ -545,6 +494,46 @@ pub(crate) fn end_message(doc: &LoopDoc, end: LoopEnd) -> String {
     }
 }
 
+/// The same check appears as a short label in `/loop --status` and as
+/// a sentence in the next iteration's prompt.
+pub(super) enum EvidenceView {
+    Status,
+    Prompt,
+}
+
+impl EvidenceView {
+    pub(super) fn describe(&self, evidence: LoopEvidence) -> Cow<'static, str> {
+        let phrase = |status: &'static str, prompt: &'static str| match self {
+            Self::Status => status,
+            Self::Prompt => prompt,
+        };
+        let text = match evidence {
+            LoopEvidence::Exited { code } => {
+                let prefix = phrase("exit", "the command exited");
+                return Cow::Owned(format!("{prefix} {code}"));
+            }
+            LoopEvidence::NoStatus => {
+                phrase("no exit status", "the command ended with no exit status")
+            }
+            LoopEvidence::TimedOut => phrase("timed out", "the check timed out"),
+            LoopEvidence::SpawnFailed => phrase("could not run", "the command could not start"),
+            LoopEvidence::Cancelled => phrase("cancelled", "the check was cancelled"),
+            LoopEvidence::Ruled { met: true } => phrase(
+                "a model judge found it met",
+                "the judge ruled the condition holds",
+            ),
+            LoopEvidence::Ruled { met: false } => phrase(
+                "a model judge found it not met",
+                "the judge ruled the condition does not hold yet",
+            ),
+            LoopEvidence::Unruled => {
+                phrase("the judge could not decide", "the judge could not rule")
+            }
+        };
+        Cow::Borrowed(text)
+    }
+}
+
 /// `/loop --status`: where the loop is and why.
 pub(crate) fn status_message(doc: &LoopDoc, now_ms: u64) -> String {
     let state = &doc.state;
@@ -580,16 +569,7 @@ pub(crate) fn status_message(doc: &LoopDoc, now_ms: u64) -> String {
         parts.push(describe_condition(condition));
     }
     if let Some(check) = state.last_check {
-        let evidence = match check.evidence {
-            LoopEvidence::Exited { code } => format!("exit {code}"),
-            LoopEvidence::NoStatus => "no exit status".to_owned(),
-            LoopEvidence::TimedOut => "timed out".to_owned(),
-            LoopEvidence::SpawnFailed => "could not run".to_owned(),
-            LoopEvidence::Cancelled => "cancelled".to_owned(),
-            LoopEvidence::Ruled { met: true } => "a model judge found it met".to_owned(),
-            LoopEvidence::Ruled { met: false } => "a model judge found it not met".to_owned(),
-            LoopEvidence::Unruled => "the judge could not decide".to_owned(),
-        };
+        let evidence = EvidenceView::Status.describe(check.evidence);
         parts.push(format!(
             "last check after iteration {}: {evidence}",
             check.iteration

@@ -39,7 +39,7 @@ use eukhe_durable::harness::define::hook;
 use eukhe_durable::harness::types::{
     GenerationHooks, HookApi, HookRegistration, RequestMessages, YieldContinuation,
 };
-use eukhe_durable::harness::{Conversation, ForcedToolError, GENERATION_TASK, LIVE_DOC};
+use eukhe_durable::harness::{Conversation, ForcedToolError, GENERATION_TASK};
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{EntryDraft, EntryId, SubmissionId, TaskId};
 use eukhe_types::custom_type::OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE;
@@ -51,18 +51,16 @@ use super::docs::{
     open_doc, read_doc, write_doc, RunProgress, YieldOutcome, YieldRecord, AUTONOMOUS_DOC, LOOP_DOC,
 };
 use super::host::AutonomousHost;
-use super::ops::{budget_report, user_input_queued};
-use super::run::{decide, AutonomousDocState, AutonomousYield};
+use super::ops::{budget_report, continuation_held, run_input};
+use super::run::{answer_of, decide, AutonomousDocState, AutonomousYield};
 use crate::autonomous::{no_progress_reason, now_millis, AutonomousStop, SessionBudget};
 use crate::durable::acceptance::{checks_at, AnswerChecks};
-use crate::durable::children::has_unsettled_children;
 use crate::durable::directors::{
     compared, found_left, judge_answer, left_continuation, left_notice, newest_input, read_work,
     stall_check, DirectorLimits, DirectorState, End, Last, Layer, LayerKind, Loop, RunLoop, Stall,
     Verdict, DIRECTORS_DOC, DIRECTOR_NOTICE_CUSTOM_TYPE,
 };
 use crate::durable::entries::custom_entry_draft;
-use crate::durable::workflow::unsettled_runs;
 
 /// The autonomous extension's hook registration on `pi.generation`.
 pub(crate) fn generation_hooks(host: &AutonomousHost) -> HookRegistration {
@@ -71,8 +69,6 @@ pub(crate) fn generation_hooks(host: &AutonomousHost) -> HookRegistration {
     hook(
         &*GENERATION_TASK,
         GenerationHooks {
-            before_prepare: None,
-            monitor_response: None,
             before_request: Some(Arc::new(move |request, api, cx| {
                 let request = request.clone();
                 let api = api.clone();
@@ -121,10 +117,18 @@ pub(crate) fn generation_hooks(host: &AutonomousHost) -> HookRegistration {
                 );
                 async move { Ok(Some(row?)) }.boxed()
             })),
-            after_tools: None,
-            pending_work: None,
+            ..GenerationHooks::default()
         },
     )
+}
+
+impl YieldRecord {
+    fn into_continuation(self) -> Option<(String, InputOrigin)> {
+        match self.outcome {
+            YieldOutcome::Continue { text, origin } => Some((text, origin)),
+            YieldOutcome::End => None,
+        }
+    }
 }
 
 impl AutonomousHost {
@@ -146,37 +150,19 @@ impl AutonomousHost {
             .yield_record
             .filter(|record| record.task_id == task_id);
         if let Some(record) = recorded {
-            return Ok(match record.outcome {
-                YieldOutcome::Continue { text, origin } => Some((text, origin)),
-                YieldOutcome::End => None,
-            });
+            return Ok(record.into_continuation());
         }
-        // Queued user input owns the boundary; unsettled children and
-        // workflow runs hold the continuation until their report run.
-        if user_input_queued(api, conversation_id, cx).await?
-            || has_unsettled_children(api, conversation_id, cx).await?
-            || unsettled_runs(api, conversation_id, cx).await?.count > 0
-        {
+        if continuation_held(api, conversation_id, cx).await? {
             return Ok(None);
         }
-        let input = read_doc(api, &LIVE_DOC, conversation_id, cx)
-            .await?
-            .and_then(|live| live.run)
-            .and_then(|run| run.inputs.first().copied());
+        let input = run_input(api, conversation_id, cx).await?;
         let autonomous = read_doc(api, &AUTONOMOUS_DOC, conversation_id, cx).await?;
-        let mut state = read_doc(api, &DIRECTORS_DOC, conversation_id, cx)
+        let state = read_doc(api, &DIRECTORS_DOC, conversation_id, cx)
             .await?
             .unwrap_or_default();
         let limits = (self.limits)();
-        begin(
-            &mut state,
-            input,
-            &autonomous
-                .clone()
-                .unwrap_or_else(AutonomousDocState::initial),
-            limits,
-        );
-        if state.stack.is_empty() {
+        // Only an enabled autonomous run can add a layer in `begin`.
+        if state.stack.is_empty() && !autonomous.as_ref().is_some_and(|run| run.enabled) {
             // No Director: the loop hands back, and nothing is written.
             return Ok(None);
         }
@@ -200,7 +186,7 @@ impl AutonomousHost {
             StepInput {
                 task_id,
                 input,
-                seen: Seen { autonomous },
+                autonomous,
                 answer: AnswerAt {
                     stop_reason: answer.stop_reason,
                     checks,
@@ -272,12 +258,8 @@ impl AutonomousHost {
         api: &HookApi,
         cx: &Context,
     ) -> SessionResult<()> {
-        match message.stop_reason {
-            StopReason::Stop | StopReason::Length | StopReason::ToolUse => {}
-            StopReason::Pending
-            | StopReason::Error
-            | StopReason::Aborted
-            | StopReason::Deferred => return Ok(()),
+        if answer_of(message.stop_reason) != Some(eukhe_bend::rules::autonomous::Answer::Settled) {
+            return Ok(());
         }
         let conversation_id = api.conversation_id();
         let forced = read_doc(api, &DIRECTORS_DOC, conversation_id, cx)
@@ -299,49 +281,42 @@ impl AutonomousHost {
             .commit(
                 move |tx| async move {
                     let (draft, mut state) = open_doc(&tx, &DIRECTORS_DOC, conversation_id).await?;
-                    let Some(index) = state.stack.iter().rposition(|layer| {
-                        matches!(layer.kind, LayerKind::ForceTool { called: false, .. })
-                    }) else {
-                        return Ok(());
-                    };
-                    let failed = match &mut state.stack[index].kind {
-                        LayerKind::ForceTool {
+                    for index in (0..state.stack.len()).rev() {
+                        let LayerKind::ForceTool {
                             tool,
                             tries,
                             called,
                             missed,
-                        } => {
-                            if calls.contains(tool) {
-                                *called = true;
-                                None
-                            } else {
-                                *missed += 1;
-                                (*missed > *tries).then(|| ForcedToolError::NotCalled {
-                                    tool: tool.clone(),
-                                    attempts: *missed,
-                                })
-                            }
+                        } = &mut state.stack[index].kind
+                        else {
+                            continue;
+                        };
+                        if *called {
+                            continue;
                         }
-                        LayerKind::Autonomous | LayerKind::Reminder { .. } => None,
-                    };
-                    if let Some(error) = failed {
-                        state.stack.remove(index);
-                        tx.append_entry(conversation_id, forced_call_failure(&error)?)
-                            .await?;
+                        let failed = if calls.contains(tool) {
+                            *called = true;
+                            None
+                        } else {
+                            *missed += 1;
+                            (*missed > *tries).then(|| ForcedToolError::NotCalled {
+                                tool: tool.clone(),
+                                attempts: *missed,
+                            })
+                        };
+                        if let Some(error) = failed {
+                            state.stack.remove(index);
+                            tx.append_entry(conversation_id, forced_call_failure(&error)?)
+                                .await?;
+                        }
+                        return write_doc(&draft, &state);
                     }
-                    write_doc(&draft, &state)
+                    Ok(())
                 },
                 cx,
             )
             .await
     }
-}
-
-/// The autonomous document as the step read it before its commit
-/// (`None`: absent; the commit does not create it).
-#[derive(Debug, Clone)]
-struct Seen {
-    autonomous: Option<AutonomousDocState>,
 }
 
 /// The session's budget as a step sees it: what it admits.
@@ -373,7 +348,7 @@ struct Pass {
     stall: Option<Stall>,
     /// Written whatever the loop does: the display row of a run the
     /// progress check ended.
-    notice: Option<EntryDraft>,
+    notice: Option<(String, EntryDraft)>,
 }
 
 /// The run's progress check at a step: its verdict, and the count of
@@ -405,35 +380,18 @@ fn run_check(
     }
 }
 
-/// What the model reads after an autonomous continuation the progress
-/// check let go on with stalls: the count, and at the cap the request to
-/// change approach; nothing without a stall.
-fn stall_note(check: RunCheck) -> Option<String> {
-    let end = check.cap.saturating_mul(2);
-    match check.stall {
-        Stall::Go { stalls: 0 } | Stall::Stop { .. } => None,
-        Stall::Go { stalls } => Some(format!(
-            "[autonomous: no progress] {stalls} autonomous continuations in a row made no tool call with a new result. Take one concrete step that changes something now. At {end} in a row the run ends, not done."
-        )),
-        Stall::Steer { stalls } => Some(format!(
-            "[autonomous: change approach] {stalls} autonomous continuations in a row made no tool call with a new result: the current approach is not working. Change it: try another method, use a read-only helper to investigate, or re-plan the remaining work, then keep going. At {end} continuations in a row with no progress the run ends, not done."
-        )),
-    }
-}
-
 /// The display row of a run the progress check ended after `stalls`
 /// continuations in a row with no new work.
-fn no_progress_notice(stalls: u64, now: u64) -> SessionResult<EntryDraft> {
-    Ok(custom_entry_draft(
+fn no_progress_notice(stalls: u64, now: u64) -> SessionResult<(String, EntryDraft)> {
+    let reason = no_progress_reason(stalls);
+    let row = custom_entry_draft(
         DIRECTOR_NOTICE_CUSTOM_TYPE,
-        UserContent::Text(format!(
-            "The autonomous run ended, not done: {}.",
-            no_progress_reason(stalls)
-        )),
+        UserContent::Text(format!("The autonomous run ended, not done: {reason}.")),
         true,
         Some(serde_json::json!({ "stop": "noProgress", "stalls": stalls })),
         now,
-    )?)
+    )?;
+    Ok((reason, row))
 }
 
 /// What the step knows of the final answer: how it ended, what the checks
@@ -457,46 +415,40 @@ struct AnswerAt {
 /// `directors.stackCap` caps the pushed layers only, and the stack keeps
 /// its place ([`DirectorLimits::bound`]).
 fn begin(
-    state: &mut DirectorState,
+    mut stack: Vec<Layer>,
+    previous: Option<RunLoop>,
     input: Option<SubmissionId>,
     autonomous: &AutonomousDocState,
     limits: DirectorLimits,
-) {
-    let fresh = state
-        .run
-        .as_ref()
-        .is_none_or(|run| run.input != input || run.end.is_some());
-    if fresh {
-        state.run = Some(RunLoop {
-            input,
-            left: limits.max_steps,
-            end: None,
-        });
-        for layer in &mut state.stack {
-            match layer.kind {
-                LayerKind::Autonomous => layer.budget = limits.max_steps,
-                LayerKind::Reminder { .. } | LayerKind::ForceTool { .. } => {}
+) -> Loop {
+    let left = if let Some(run) = previous.filter(|run| run.input == input && run.end.is_none()) {
+        run.left
+    } else {
+        for layer in &mut stack {
+            if layer.kind == LayerKind::Autonomous {
+                layer.budget = limits.max_steps;
             }
         }
-    }
+        limits.max_steps
+    };
     if autonomous.enabled
-        && !state
-            .stack
+        && !stack
             .iter()
             .any(|layer| layer.kind == LayerKind::Autonomous)
     {
-        let below_pushed = state
-            .stack
-            .iter()
-            .position(|layer| layer.kind.is_pushed())
-            .unwrap_or(state.stack.len());
-        state.stack.insert(
-            below_pushed,
+        // No autonomous layer: all remaining layers are pushed.
+        stack.insert(
+            0,
             Layer {
                 kind: LayerKind::Autonomous,
                 budget: limits.max_steps,
             },
         );
+    }
+    Loop {
+        left,
+        stack,
+        end: None,
     }
 }
 
@@ -605,27 +557,29 @@ fn autonomous_verdict(
         ),
     };
     pass.stall = Some(check.stall);
-    Ok(match check.stall {
+    // The model reads why the next continuations count.
+    let end = check.cap.saturating_mul(2);
+    let text = match check.stall {
         Stall::Stop { stalls } => {
             pass.autonomous_stopped = Some(AutonomousDocState {
                 last_stop: Some(AutonomousStop::NoProgress { stalls }),
                 ..autonomous.clone()
             });
             pass.notice = Some(no_progress_notice(stalls, now)?);
-            Verdict::Yield
+            return Ok(Verdict::Yield);
         }
-        Stall::Go { .. } | Stall::Steer { .. } => {
-            // The model reads why the next continuations count.
-            let text = match stall_note(check) {
-                Some(note) => format!("{text}\n\n{note}"),
-                None => text,
-            };
-            pass.continuation = Some((text, origin));
-            pass.autonomous_continued = Some(next);
-            pass.left_row = left_row;
-            Verdict::Again
-        }
-    })
+        Stall::Go { stalls: 0 } => text,
+        Stall::Go { stalls } => format!(
+            "{text}\n\n[autonomous: no progress] {stalls} autonomous continuations in a row made no tool call with a new result. Take one concrete step that changes something now. At {end} in a row the run ends, not done."
+        ),
+        Stall::Steer { stalls } => format!(
+            "{text}\n\n[autonomous: change approach] {stalls} autonomous continuations in a row made no tool call with a new result: the current approach is not working. Change it: try another method, use a read-only helper to investigate, or re-plan the remaining work, then keep going. At {end} continuations in a row with no progress the run ends, not done."
+        ),
+    };
+    pass.continuation = Some((text, origin));
+    pass.autonomous_continued = Some(next);
+    pass.left_row = left_row;
+    Ok(Verdict::Again)
 }
 
 /// What a step's commit works on.
@@ -633,7 +587,9 @@ fn autonomous_verdict(
 struct StepInput {
     task_id: TaskId,
     input: Option<SubmissionId>,
-    seen: Seen,
+    /// What the step read before its commit (`None`: absent; the commit
+    /// does not create the document).
+    autonomous: Option<AutonomousDocState>,
     answer: AnswerAt,
     limits: DirectorLimits,
     /// The session's work now (`WorkLedger::count`).
@@ -670,7 +626,7 @@ async fn commit_step(
                 let StepInput {
                     task_id,
                     input,
-                    seen,
+                    autonomous,
                     answer,
                     limits,
                     work,
@@ -680,36 +636,24 @@ async fn commit_step(
                 let now = now_millis();
                 let (loop_draft, mut loop_state) =
                     open_doc(&tx, &LOOP_DOC, conversation_id).await?;
-                let autonomous = match seen.autonomous {
-                    Some(_) => Some(open_doc(&tx, &AUTONOMOUS_DOC, conversation_id).await?),
-                    None => None,
+                let (autonomous_draft, autonomous_state) = match autonomous {
+                    Some(_) => {
+                        let (draft, state) =
+                            open_doc(&tx, &AUTONOMOUS_DOC, conversation_id).await?;
+                        (Some(draft), state)
+                    }
+                    None => (None, AutonomousDocState::initial()),
                 };
                 let (directors_draft, mut state) =
                     open_doc(&tx, &DIRECTORS_DOC, conversation_id).await?;
-                let autonomous_state = autonomous
-                    .as_ref()
-                    .map_or_else(AutonomousDocState::initial, |(_, state)| state.clone());
-                begin(&mut state, input, &autonomous_state, limits);
+                let run = begin(state.stack, state.run, input, &autonomous_state, limits);
                 let check = run_check(
                     loop_state.progress.as_ref(),
                     input,
                     work,
                     limits.stall_steps,
                 );
-                let pass = judge(
-                    &state.stack,
-                    &autonomous_state,
-                    &answer,
-                    check,
-                    session,
-                    now,
-                )?;
-                let left = state.run.as_ref().map_or(limits.max_steps, |run| run.left);
-                let run = Loop {
-                    left,
-                    stack: std::mem::take(&mut state.stack),
-                    end: None,
-                };
+                let pass = judge(&run.stack, &autonomous_state, &answer, check, session, now)?;
                 // A reminder leaves only with the continuation it leads
                 // (`Verdict::Lead`): when the step ends the loop, it stays.
                 let ticked = run.tick(&pass.verdicts, limits.bound());
@@ -721,10 +665,7 @@ async fn commit_step(
                 });
                 // What the run found left: the work the judge read in its
                 // answer, or why the progress check ended it.
-                let no_progress = match pass.stall {
-                    Some(Stall::Stop { stalls }) => Some(no_progress_reason(stalls)),
-                    Some(Stall::Go { .. } | Stall::Steer { .. }) | None => None,
-                };
+                let (no_progress, notice) = pass.notice.unzip();
                 state.found_left = found_left(
                     state.found_left.as_ref(),
                     input,
@@ -734,9 +675,6 @@ async fn commit_step(
                     newest_input,
                 );
                 write_doc(&directors_draft, &state)?;
-                if let (Some(stopped), Some((draft, _))) = (pass.autonomous_stopped, &autonomous) {
-                    write_doc(draft, &stopped)?;
-                }
                 if let Some(stall) = pass.stall {
                     loop_state.progress = Some(RunProgress {
                         input,
@@ -744,34 +682,30 @@ async fn commit_step(
                         stalls: stall.stalls(),
                     });
                 }
-                let mut left_row = None;
-                let outcome = match (ticked.end, pass.continuation) {
+                let (outcome, next, left_row) = match (ticked.end, pass.continuation) {
                     (None, Some((text, origin))) => {
-                        if let (Some(continued), Some((draft, _))) =
-                            (pass.autonomous_continued, &autonomous)
-                        {
-                            write_doc(draft, &continued)?;
-                        }
-                        left_row = pass.left_row;
-                        let text = pass
-                            .reminders
-                            .into_iter()
-                            .chain(std::iter::once(text))
-                            .collect::<Vec<_>>()
-                            .join("\n\n");
-                        YieldOutcome::Continue { text, origin }
+                        let mut parts = pass.reminders;
+                        parts.push(text);
+                        let text = parts.join("\n\n");
+                        (
+                            YieldOutcome::Continue { text, origin },
+                            pass.autonomous_continued,
+                            pass.left_row,
+                        )
                     }
-                    (None, None) | (Some(End::Hand | End::Failed), _) => YieldOutcome::End,
+                    (None, None) | (Some(End::Hand | End::Failed), _) => {
+                        (YieldOutcome::End, pass.autonomous_stopped, None)
+                    }
                 };
-                loop_state.yield_record = Some(YieldRecord {
-                    task_id,
-                    outcome: outcome.clone(),
-                });
+                if let (Some(next), Some(draft)) = (next, autonomous_draft) {
+                    write_doc(&draft, &next)?;
+                }
+                loop_state.yield_record = Some(YieldRecord { task_id, outcome });
                 write_doc(&loop_draft, &loop_state)?;
                 if let Some(left_row) = left_row {
                     tx.append_entry(conversation_id, left_row).await?;
                 }
-                if let Some(notice) = pass.notice {
+                if let Some(notice) = notice {
                     tx.append_entry(conversation_id, notice).await?;
                 }
                 let abort = pass.abort.filter(|_| ticked.end == Some(End::Failed));
@@ -780,10 +714,9 @@ async fn commit_step(
                         .await?;
                 }
                 Ok(Step {
-                    continuation: match outcome {
-                        YieldOutcome::Continue { text, origin } => Some((text, origin)),
-                        YieldOutcome::End => None,
-                    },
+                    continuation: loop_state
+                        .yield_record
+                        .and_then(YieldRecord::into_continuation),
                     abort,
                 })
             },

@@ -4,7 +4,7 @@
 
 use eukhe_durable::documents::{ConversationDoc, DocDefinition};
 use eukhe_durable::types::{LatestFork, SubmissionId, TaskId};
-use eukhe_types::loop_mode::{LoopLimit, LoopState};
+use eukhe_types::loop_mode::{LoopLimit, LoopPhase, LoopState};
 use serde::{Deserialize, Serialize};
 
 /// The loop of one conversation; a fork starts with no loop.
@@ -70,6 +70,16 @@ pub struct LoopDoc {
     /// lines, or the judge's reason (its error, when it could not rule).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_output: Option<String>,
+}
+
+impl LoopDoc {
+    pub(super) fn waiting_for_prompt(&self) -> bool {
+        matches!(self.state.phase, LoopPhase::Armed | LoopPhase::Paused)
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        matches!(self.state.phase, LoopPhase::Turn | LoopPhase::Judging)
+    }
 }
 
 /// One continuation a final answer made.

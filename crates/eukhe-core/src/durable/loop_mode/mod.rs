@@ -34,7 +34,7 @@ use eukhe_durable::harness::{Conversation, Harness, InboxItem, InboxState, INBOX
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, DocumentReader};
 use eukhe_types::input_origin::InputOrigin;
-use eukhe_types::loop_mode::{LoopPhase, LoopStatus};
+use eukhe_types::loop_mode::LoopStatus;
 
 pub use self::docs::{LoopDoc, LOOP_MODE_DOC};
 pub use self::watch::{watch_loop_updates, LoopUpdates};
@@ -224,8 +224,11 @@ pub(crate) async fn execute_loop_command(
         .facts(&harness, conversation.id(), Mode::Idle, cx)
         .await?;
     let (doc, act) = decide(conversation, input, facts, Mode::Idle, false, cx).await?;
-    let rested = act == LoopAct::Rest;
     match act {
+        // A stop that found no loop changed nothing.
+        LoopAct::Rest if !doc.state.phase.is_on() => {
+            return Ok("Loop mode is not enabled.".to_owned());
+        }
         LoopAct::Submit { iteration, text } => {
             // A loop that starts is one run: its limits fill for the
             // whole loop.
@@ -250,13 +253,20 @@ pub(crate) async fn execute_loop_command(
         | LoopAct::Resume { .. }
         | LoopAct::Defer => {}
     }
-    // A stop that found no loop changed nothing.
-    if rested && !doc.state.phase.is_on() {
-        return Ok("Loop mode is not enabled.".to_owned());
-    }
     Ok(doc
         .message
         .unwrap_or_else(|| "Loop mode disabled.".to_owned()))
+}
+
+/// Only a turn or its check can be interrupted, held or taken up.
+async fn pending_loop(
+    harness: &Harness,
+    conversation_id: ConversationId,
+    cx: &Context,
+) -> SessionResult<Option<LoopDoc>> {
+    Ok(read_doc(harness, &LOOP_MODE_DOC, conversation_id, cx)
+        .await?
+        .filter(LoopDoc::pending))
 }
 
 /// The user's interrupt (Esc, the abort command), before it aborts the
@@ -274,10 +284,10 @@ pub async fn interrupt_loop(
     conversation: &Conversation,
     cx: &Context,
 ) -> SessionResult<()> {
-    let pending = read_doc(harness, &LOOP_MODE_DOC, conversation.id(), cx)
+    if pending_loop(harness, conversation.id(), cx)
         .await?
-        .is_some_and(|doc| matches!(doc.state.phase, LoopPhase::Turn | LoopPhase::Judging));
-    if pending {
+        .is_some()
+    {
         let facts = Facts {
             blocked: false,
             funded: true,
@@ -300,17 +310,14 @@ pub async fn hold_loop_for_compaction(
     cx: &Context,
 ) -> SessionResult<bool> {
     let conversation_id = conversation.id();
-    let pending = read_doc(harness, &LOOP_MODE_DOC, conversation_id, cx)
-        .await?
-        .is_some_and(|doc| matches!(doc.state.phase, LoopPhase::Turn | LoopPhase::Judging));
-    if !pending {
+    if pending_loop(harness, conversation_id, cx).await?.is_none() {
         return Ok(false);
     }
     conversation
         .commit(
             move |tx| async move {
                 let (draft, mut doc) = open_doc(&tx, &LOOP_MODE_DOC, conversation_id).await?;
-                let held = matches!(doc.state.phase, LoopPhase::Turn | LoopPhase::Judging);
+                let held = doc.pending();
                 if held && !doc.held {
                     doc.held = true;
                     write_doc(&draft, &doc)?;

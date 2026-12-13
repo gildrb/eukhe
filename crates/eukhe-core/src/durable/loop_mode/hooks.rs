@@ -23,7 +23,6 @@ use eukhe_durable::harness::types::{
 use eukhe_durable::harness::GENERATION_TASK;
 use eukhe_durable::session::SessionResult;
 use eukhe_types::input_origin::InputOrigin;
-use eukhe_types::loop_mode::LoopPhase;
 use eukhe_types::pi_ai::{AssistantMessage, UserContent};
 use futures::FutureExt;
 
@@ -38,8 +37,6 @@ pub(crate) fn generation_hooks(host: &LoopHost) -> HookRegistration {
     hook(
         &*GENERATION_TASK,
         GenerationHooks {
-            before_prepare: None,
-            monitor_response: None,
             before_request: Some(Arc::new(move |_request, api, cx| {
                 let host = before.clone();
                 let api = api.clone();
@@ -50,7 +47,6 @@ pub(crate) fn generation_hooks(host: &LoopHost) -> HookRegistration {
                 }
                 .boxed()
             })),
-            after_response: None,
             on_yield: Some(Arc::new(move |message, api, cx| {
                 let host = yielded.clone();
                 let message = message.clone();
@@ -67,9 +63,7 @@ pub(crate) fn generation_hooks(host: &LoopHost) -> HookRegistration {
                 }
                 .boxed()
             })),
-            on_truncated: None,
-            after_tools: None,
-            pending_work: None,
+            ..GenerationHooks::default()
         },
     )
 }
@@ -79,10 +73,11 @@ impl LoopHost {
     /// sent after it started waiting.
     async fn adopt(&self, api: &HookApi, cx: &Context) -> SessionResult<()> {
         let conversation_id = api.conversation_id();
-        let Some(doc) = read_doc(api, &LOOP_MODE_DOC, conversation_id, cx).await? else {
-            return Ok(());
-        };
-        if !matches!(doc.state.phase, LoopPhase::Armed | LoopPhase::Paused) {
+        if !read_doc(api, &LOOP_MODE_DOC, conversation_id, cx)
+            .await?
+            .as_ref()
+            .is_some_and(super::LoopDoc::waiting_for_prompt)
+        {
             return Ok(());
         }
         let conversation = self.conversation(conversation_id, cx).await?;
@@ -115,12 +110,12 @@ impl LoopHost {
     ) -> SessionResult<Option<(String, InputOrigin)>> {
         let conversation_id = api.conversation_id();
         let task_id = api.task_id();
-        let Some(doc) = read_doc(api, &LOOP_MODE_DOC, conversation_id, cx).await? else {
+        let Some(doc) = read_doc(api, &LOOP_MODE_DOC, conversation_id, cx)
+            .await?
+            .filter(|doc| doc.state.phase.is_on())
+        else {
             return Ok(None);
         };
-        if !doc.state.phase.is_on() {
-            return Ok(None);
-        }
         // A rerun of the generation that already continued into an
         // iteration: the core names the turn in flight, and it is this
         // one. The continuation is repeated, nothing is decided again.
@@ -131,10 +126,7 @@ impl LoopHost {
                 LoopAct::Resume { iteration, text } if iteration == record.iteration => {
                     // The frame the original continuation carried: a rerun
                     // repeats it byte for byte, nothing is decided again.
-                    Some((
-                        iteration_prompt(&doc.state, doc.check_output.as_deref(), iteration, &text),
-                        InputOrigin::Loop { iteration },
-                    ))
+                    Some(iteration_prompt(&doc, iteration, &text))
                 }
                 LoopAct::Resume { .. }
                 | LoopAct::Rest

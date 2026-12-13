@@ -79,24 +79,14 @@ pub const DEFAULT_STALL_STEPS: u64 = 3;
 /// migration drops it, and the rest of the stack and the loop stay.
 fn migrate_directors(value: &JsonObject, _from: u64) -> Result<DirectorState, CallbackError> {
     let mut value = value.clone();
-    let kept: Option<Vec<JsonValue>> = match value.get("stack") {
-        Some(JsonValue::Array(stack)) => Some(
-            stack
-                .iter()
-                .filter(|layer| {
-                    layer
-                        .get("kind")
-                        .and_then(|kind| kind.get("type"))
-                        .and_then(JsonValue::as_str)
-                        != Some("goal")
-                })
-                .cloned()
-                .collect(),
-        ),
-        _ => None,
-    };
-    if let Some(kept) = kept {
-        value.insert("stack", JsonValue::Array(Arc::new(kept)));
+    if let Some(JsonValue::Array(stack)) = value.get_mut("stack") {
+        Arc::make_mut(stack).retain(|layer| {
+            layer
+                .get("kind")
+                .and_then(|kind| kind.get("type"))
+                .and_then(JsonValue::as_str)
+                != Some("goal")
+        });
     }
     Ok(from_json(&JsonValue::Object(Arc::new(value)))?)
 }

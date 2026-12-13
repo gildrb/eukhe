@@ -105,17 +105,13 @@ fn check(cap: u64, prior: Option<Prior>, work: u64) -> Result<Stall, eukhe_bend:
     request.nat(work.min(NAT_MAX));
     let reply = eukhe_bend::call(Entry::Progress, &request.finish()?)?;
     let mut reply = Reader::reply(&reply)?;
-    let stall = match reply.tag_of(3, "a run check")? {
-        0 => Stall::Go {
-            stalls: reply.nat()?,
-        },
-        1 => Stall::Stop {
-            stalls: reply.nat()?,
-        },
+    let tag = reply.tag_of(3, "a run check")?;
+    let stalls = reply.nat()?;
+    let stall = match tag {
+        0 => Stall::Go { stalls },
+        1 => Stall::Stop { stalls },
         // `tag_of` answers a tag below 3: this is 2.
-        _ => Stall::Steer {
-            stalls: reply.nat()?,
-        },
+        _ => Stall::Steer { stalls },
     };
     reply.end()?;
     Ok(stall)

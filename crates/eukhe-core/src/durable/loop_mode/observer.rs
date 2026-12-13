@@ -29,11 +29,11 @@ use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_durable::harness::{Harness, LIVE_DOC};
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{CommitChange, CommitPublication, ConversationId};
-use eukhe_types::loop_mode::LoopPhase;
 use futures::FutureExt;
 
-use super::docs::{LoopDoc, LOOP_MODE_DOC};
+use super::docs::LoopDoc;
 use super::drive::{turn_request_id, Input, LoopHost, Mode};
+use super::pending_loop;
 use crate::durable::autonomous::read_doc;
 use crate::durable::deps::SessionClosing;
 use crate::durable::{HostDeps, OpenedSession, ServiceStop};
@@ -140,12 +140,9 @@ async fn stranded(
     conversation_id: ConversationId,
     cx: &Context,
 ) -> SessionResult<Option<LoopDoc>> {
-    let Some(doc) = read_doc(harness, &LOOP_MODE_DOC, conversation_id, cx).await? else {
+    let Some(doc) = pending_loop(harness, conversation_id, cx).await? else {
         return Ok(None);
     };
-    if !matches!(doc.state.phase, LoopPhase::Turn | LoopPhase::Judging) {
-        return Ok(None);
-    }
     let running = read_doc(harness, &LIVE_DOC, conversation_id, cx)
         .await?
         .is_some_and(|live| live.run.is_some());

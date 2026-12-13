@@ -30,11 +30,11 @@ use eukhe_durable::harness::define::{define_extension, hook};
 use eukhe_durable::harness::types::{
     Extension, GenerationHooks, HookApi, HookRegistration, YieldContinuation,
 };
-use eukhe_durable::harness::{
-    Conversation, ConversationEntryQuery, Harness, GENERATION_TASK, LIVE_DOC,
-};
+use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness, GENERATION_TASK};
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{ConversationId, EntryData, EntryId, ScanOrder, SubmissionId, TaskId};
+use eukhe_durable::types::{
+    ConversationId, EntryData, EntryId, EntryRecord, ScanOrder, SubmissionId, TaskId,
+};
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::{AssistantMessage, Message, ToolResultMessage, UserContent};
 use futures::FutureExt;
@@ -48,14 +48,13 @@ use super::{
 use crate::autonomous::{now_millis, SessionBudget};
 use crate::durable::acceptance::{read_work_left, AnswerReading, Judge};
 use crate::durable::autonomous::{
-    budget_report, conversation_of, open_doc, read_doc, user_input_queued, write_doc,
+    budget_report, continuation_held, conversation_of, open_doc, read_doc, run_input, write_doc,
     AUTONOMOUS_DOC,
 };
 use crate::durable::budget::BudgetGate;
-use crate::durable::children::{has_unsettled_children, WorkLedger};
+use crate::durable::children::WorkLedger;
 use crate::durable::entries::custom_entry_draft;
 use crate::durable::loop_mode::LOOP_MODE_DOC;
-use crate::durable::workflow::unsettled_runs;
 use crate::durable::{HarnessCell, HostDeps};
 
 /// The extension's name.
@@ -117,11 +116,11 @@ pub enum WorkLeftOutcome {
     Yield,
 }
 
-impl WorkLeftOutcome {
-    fn continuation(&self) -> Option<String> {
-        match self {
-            Self::Continue { text } => Some(text.clone()),
-            Self::Yield => None,
+impl WorkLeftRecord {
+    fn into_continuation(self) -> Option<String> {
+        match self.outcome {
+            WorkLeftOutcome::Continue { text } => Some(text),
+            WorkLeftOutcome::Yield => None,
         }
     }
 }
@@ -187,12 +186,13 @@ pub(crate) fn work_left_hook(host: WorkLeftHost) -> HookRegistration {
 }
 
 /// The facts the step reads, with the progress check's count and the
-/// work it compared.
-#[derive(Debug, Clone, Copy)]
+/// work it compared, and the reason it stopped, if any.
+#[derive(Debug)]
 struct Gathered {
     facts: Facts,
     work: u64,
     stalls: u64,
+    no_progress: Option<String>,
 }
 
 impl WorkLeftHost {
@@ -207,16 +207,13 @@ impl WorkLeftHost {
     ) -> SessionResult<Option<String>> {
         let conversation_id = api.conversation_id();
         let task_id = api.task_id();
-        let state: DirectorState = read_doc(api, &DIRECTORS_DOC, conversation_id, cx)
+        let mut state: DirectorState = read_doc(api, &DIRECTORS_DOC, conversation_id, cx)
             .await?
             .unwrap_or_default();
-        if let Some(record) = recorded(&state, task_id) {
-            return Ok(record.outcome.continuation());
+        if let Some(record) = state.work_left.take_if(|record| record.task_id == task_id) {
+            return Ok(record.into_continuation());
         }
-        let input = read_doc(api, &LIVE_DOC, conversation_id, cx)
-            .await?
-            .and_then(|live| live.run)
-            .and_then(|run| run.inputs.first().copied());
+        let input = run_input(api, conversation_id, cx).await?;
         let conversation = conversation_of(&self.harness.require()?, conversation_id, cx).await?;
         let gathered = self.gather(api, &conversation, &state, input, cx).await?;
         let (step, reading, items) =
@@ -233,19 +230,15 @@ impl WorkLeftHost {
                 }
                 step @ (Step::Continue { .. } | Step::Yield) => (step, Reading::Unread, Vec::new()),
             };
-        let no_progress = match gathered.facts.progress {
-            Progress::Stop { stalls } => Some(format!(
-                "no progress: {stalls} continuations in a row made no tool call with a new result"
-            )),
-            Progress::Go { .. } => None,
-        };
         let newest_input = newest_input(&conversation, cx).await?;
         conversation
             .commit(
                 move |tx| async move {
                     let (draft, mut state) = open_doc(&tx, &DIRECTORS_DOC, conversation_id).await?;
-                    if let Some(record) = recorded(&state, task_id) {
-                        return Ok(record.outcome.continuation());
+                    if let Some(record) =
+                        state.work_left.take_if(|record| record.task_id == task_id)
+                    {
+                        return Ok(record.into_continuation());
                     }
                     let outcome = match step {
                         Step::Continue { left } => {
@@ -270,18 +263,18 @@ impl WorkLeftHost {
                         input,
                         work: gathered.work,
                         stalls: gathered.stalls,
-                        outcome: outcome.clone(),
+                        outcome,
                     });
                     state.found_left = found_left(
                         state.found_left.as_ref(),
                         input,
-                        no_progress,
+                        gathered.no_progress,
                         reading,
                         &items,
                         newest_input,
                     );
                     write_doc(&draft, &state)?;
-                    Ok(outcome.continuation())
+                    Ok(state.work_left.and_then(WorkLeftRecord::into_continuation))
                 },
                 cx,
             )
@@ -306,9 +299,7 @@ impl WorkLeftHost {
         let looping = read_doc(api, &LOOP_MODE_DOC, conversation_id, cx)
             .await?
             .is_some_and(|doc| doc.state.phase.is_on());
-        let queued = user_input_queued(api, conversation_id, cx).await?
-            || has_unsettled_children(api, conversation_id, cx).await?
-            || unsettled_runs(api, conversation_id, cx).await?.count > 0;
+        let queued = continuation_held(api, conversation_id, cx).await?;
         let acted = acted_since_user(conversation, cx).await?;
         let funded = match SessionBudget::of(budget_report(&self.budget).await?.as_ref()) {
             SessionBudget::Working => true,
@@ -320,11 +311,15 @@ impl WorkLeftHost {
             stalls: record.stalls,
             work: record.work,
         });
-        let (progress, stalls) = match stall_check(limits.stall_steps, compared(last), work) {
-            Stall::Go { stalls } => (Progress::Go { stalls }, stalls),
+        let check = stall_check(limits.stall_steps, compared(last), work);
+        let (progress, no_progress) = match check {
+            Stall::Go { stalls } => (Progress::Go { stalls }, None),
             // The chain stops at the cap, where the autonomous run is
             // steered: the work-left Director has no other approach to ask.
-            Stall::Stop { stalls } | Stall::Steer { stalls } => (Progress::Stop { stalls }, stalls),
+            Stall::Stop { stalls } | Stall::Steer { stalls } => (
+                Progress::Stop { stalls },
+                Some(format!("no progress: {stalls} continuations in a row made no tool call with a new result")),
+            ),
         };
         let left = state
             .run
@@ -342,17 +337,10 @@ impl WorkLeftHost {
                 reading: Reading::Unread,
             },
             work,
-            stalls,
+            stalls: check.stalls(),
+            no_progress,
         })
     }
-}
-
-/// The decision recorded for the generation `task_id`.
-fn recorded(state: &DirectorState, task_id: TaskId) -> Option<&WorkLeftRecord> {
-    state
-        .work_left
-        .as_ref()
-        .filter(|record| record.task_id == task_id)
 }
 
 /// The work-left judge's reading of `answer`, the final answer of
@@ -407,17 +395,28 @@ pub(crate) async fn newest_input(
     conversation: &Conversation,
     cx: &Context,
 ) -> SessionResult<Option<EntryId>> {
+    newest_match(conversation, cx, |entry| {
+        Ok((entry.kind == USER_ENTRY.kind()).then_some(entry.id))
+    })
+    .await
+}
+
+/// Search newest first, stopping before reading any older entries or pages
+/// once a decision is available.
+async fn newest_match<T>(
+    conversation: &Conversation,
+    cx: &Context,
+    inspect: impl Fn(&EntryRecord) -> SessionResult<Option<T>>,
+) -> SessionResult<Option<T>> {
     let mut cursor = None;
     loop {
         let page = conversation
             .entries(ConversationEntryQuery::default(), PAGE, cursor, cx)
             .await?;
-        if let Some(entry) = page
-            .items
-            .iter()
-            .find(|entry| entry.kind == USER_ENTRY.kind())
-        {
-            return Ok(Some(entry.id));
+        for entry in &page.items {
+            if let Some(found) = inspect(entry)? {
+                return Ok(Some(found));
+            }
         }
         match page.next {
             Some(next) => cursor = Some(next),
@@ -544,35 +543,23 @@ pub(crate) async fn read_work(
 /// Whether the run made a tool call with an effect since the user's last
 /// message (the newest user entry of the user's own words).
 async fn acted_since_user(conversation: &Conversation, cx: &Context) -> SessionResult<bool> {
-    let mut cursor = None;
-    loop {
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), PAGE, cursor, cx)
-            .await?;
-        for entry in page.items {
-            if entry.kind == USER_ENTRY.kind() {
-                let origin = UserData::decode(entry.data.as_ref())
-                    .map_err(|error| {
-                        SessionError::error(format!("a user entry's origin: {error}"))
-                    })?
-                    .origin;
-                if origin == InputOrigin::User {
-                    return Ok(false);
-                }
-            }
-            let acted = entry.model.iter().flatten().any(|message| match message {
-                Message::ToolResult(result) => tool_acted(result),
-                Message::System(_) | Message::User(_) | Message::Assistant(_) => false,
-            });
-            if acted {
-                return Ok(true);
+    let acted = newest_match(conversation, cx, |entry| {
+        if entry.kind == USER_ENTRY.kind() {
+            let origin = UserData::decode(entry.data.as_ref())
+                .map_err(|error| SessionError::error(format!("a user entry's origin: {error}")))?
+                .origin;
+            if origin == InputOrigin::User {
+                return Ok(Some(false));
             }
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(false),
-        }
-    }
+        let acted = entry.model.iter().flatten().any(|message| match message {
+            Message::ToolResult(result) => tool_acted(result),
+            Message::System(_) | Message::User(_) | Message::Assistant(_) => false,
+        });
+        Ok(acted.then_some(true))
+    })
+    .await?;
+    Ok(acted.unwrap_or(false))
 }
 
 /// Whether the call behind `result` had an effect: every tool but the

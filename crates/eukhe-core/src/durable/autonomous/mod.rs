@@ -27,7 +27,7 @@ use eukhe_durable::harness::types::{Extension, HookRegistration};
 pub use docs::AUTONOMOUS_DOC;
 pub(crate) use docs::{open_doc, read_doc, write_doc};
 pub use ops::budget_report;
-pub(crate) use ops::{conversation_of, user_input_queued};
+pub(crate) use ops::{continuation_held, conversation_of, run_input, user_input_queued};
 pub(crate) use run::set_internal_autonomous;
 pub use run::{
     autonomous_state, configure_autonomous, set_autonomous, set_run_limits, AutonomousChange,

@@ -27,13 +27,11 @@ use eukhe_durable::harness::{
 use eukhe_durable::session::{SessionError, SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, SubmissionId, SubmissionStatus, TaskId};
 use eukhe_types::input_origin::InputOrigin;
-use eukhe_types::loop_mode::{
-    LoopCondition, LoopEnd, LoopEvidence, LoopLimit, LoopPhase, LoopState,
-};
+use eukhe_types::loop_mode::{LoopCondition, LoopEnd, LoopEvidence, LoopLimit, LoopPhase};
 use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason, UserContent};
 use serde_json::json;
 
-use super::args::{enabled_message, end_message, CONDITION_TIMEOUT_MS};
+use super::args::{enabled_message, end_message, EvidenceView, CONDITION_TIMEOUT_MS};
 use super::docs::{LoopDoc, LoopYield, LOOP_MODE_DOC};
 use super::LOOP_NOTICE_CUSTOM_TYPE;
 use crate::autonomous::{now_millis, GateCommandRunner};
@@ -41,11 +39,9 @@ use crate::durable::acceptance::{
     read_answer, workspace_files, Judge, JudgeQuestion, JudgeReply, JudgeRequest,
 };
 use crate::durable::autonomous::{
-    conversation_of, open_doc, read_doc, user_input_queued, write_doc,
+    continuation_held, conversation_of, open_doc, read_doc, write_doc,
 };
-use crate::durable::children::has_unsettled_children;
 use crate::durable::entries::custom_entry_draft;
-use crate::durable::workflow::unsettled_runs;
 use crate::durable::HarnessCell;
 
 /// How long the shell's lookup of a condition's first word may take.
@@ -107,6 +103,13 @@ pub(crate) enum Mode {
     Idle,
 }
 
+/// A fresh send settles through the run-end observer. Only a resumed
+/// submission takes its outcome from the stored status.
+enum Delivery {
+    Fresh,
+    Resume,
+}
+
 /// What happened, before the facts the commit adds (the clock, the
 /// iteration the state names).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,7 +159,7 @@ async fn prompt_to_adopt(
     task_id: TaskId,
     doc: &LoopDoc,
 ) -> SessionResult<Option<String>> {
-    if !matches!(doc.state.phase, LoopPhase::Armed | LoopPhase::Paused) {
+    if !doc.waiting_for_prompt() {
         return Ok(None);
     }
     let (_, live) = open_doc(tx, &LIVE_DOC, conversation_id).await?;
@@ -219,12 +222,12 @@ pub(crate) const LOOP_FRAME_END: &str = "[/loop]";
 /// [`LOOP_FRAME_END`] closes it. Pure presentation at the boundary: the
 /// compiled core's `Submit` text is carried unchanged inside the frame.
 #[must_use]
-pub(crate) fn iteration_prompt(
-    state: &LoopState,
-    check_output: Option<&str>,
+pub(super) fn iteration_prompt(
+    doc: &LoopDoc,
     iteration: u64,
     prompt: &str,
-) -> String {
+) -> (String, InputOrigin) {
+    let state = &doc.state;
     let left = state
         .remaining
         .map_or_default(|left| format!(", {left} turns left"));
@@ -246,21 +249,12 @@ pub(crate) fn iteration_prompt(
     };
     let last = match state.last_check {
         Some(check) => {
-            let shown = match check.evidence {
-                LoopEvidence::Exited { code } => format!("the command exited {code}"),
-                LoopEvidence::NoStatus => "the command ended with no exit status".to_owned(),
-                LoopEvidence::TimedOut => "the check timed out".to_owned(),
-                LoopEvidence::SpawnFailed => "the command could not start".to_owned(),
-                LoopEvidence::Cancelled => "the check was cancelled".to_owned(),
-                LoopEvidence::Ruled { met: true } => {
-                    "the judge ruled the condition holds".to_owned()
-                }
-                LoopEvidence::Ruled { met: false } => {
-                    "the judge ruled the condition does not hold yet".to_owned()
-                }
-                LoopEvidence::Unruled => "the judge could not rule".to_owned(),
-            };
-            match check_output.filter(|output| !output.trim().is_empty()) {
+            let shown = EvidenceView::Prompt.describe(check.evidence);
+            match doc
+                .check_output
+                .as_deref()
+                .filter(|output| !output.trim().is_empty())
+            {
                 Some(output) => {
                     format!(
                         "Last check at iteration {}: {shown}: {output}\n",
@@ -272,11 +266,12 @@ pub(crate) fn iteration_prompt(
         }
         None => String::new(),
     };
-    format!(
+    let text = format!(
         "[loop iteration {iteration}{left}{condition}]\n{last}This repetition is the loop, \
          never a new message from the user: work toward the state that ends the loop, and end \
          the reply by saying plainly whether the condition holds now.\n{LOOP_FRAME_END}\n{prompt}"
-    )
+    );
+    (text, InputOrigin::Loop { iteration })
 }
 
 /// The display row of a loop's end.
@@ -318,21 +313,17 @@ pub(crate) async fn decide(
                 let now = now_millis();
                 let (draft, before) = open_doc(&tx, &LOOP_MODE_DOC, conversation_id).await?;
                 let mut doc = before.clone();
-                let mut started = None;
                 let event = match input {
                     Input::Enter {
                         limit,
                         condition,
                         prompt,
-                    } => {
-                        started = Some(limit);
-                        LoopEvent::Enter {
-                            limit,
-                            condition,
-                            prompt,
-                            now_ms: now,
-                        }
-                    }
+                    } => LoopEvent::Enter {
+                        limit,
+                        condition,
+                        prompt,
+                        now_ms: now,
+                    },
                     Input::Stop => LoopEvent::Stop,
                     Input::Abort => LoopEvent::Abort,
                     Input::Prompt { task_id } => {
@@ -377,7 +368,8 @@ pub(crate) async fn decide(
                 };
                 let (next, act) = step(&before.state, &event).map_err(|e| core_error(&e))?;
                 doc.state = next;
-                if let (Some(limit), false) = (started, before.state.phase.is_on()) {
+                if let (LoopEvent::Enter { limit, .. }, false) = (event, before.state.phase.is_on())
+                {
                     // A new loop: nothing of the last one stays.
                     doc = LoopDoc {
                         state: doc.state,
@@ -388,8 +380,7 @@ pub(crate) async fn decide(
                     };
                     doc.message = Some(enabled_message(&doc));
                 }
-                let waits = matches!(doc.state.phase, LoopPhase::Armed | LoopPhase::Paused);
-                if waits && doc.state.phase != before.state.phase {
+                if doc.waiting_for_prompt() && doc.state.phase != before.state.phase {
                     doc.waiting_after = waiting_after(&tx, conversation_id).await?;
                     doc.waiting_since_ms = None;
                 }
@@ -451,9 +442,7 @@ impl LoopHost {
         mode: Mode,
         cx: &Context,
     ) -> SessionResult<Facts> {
-        let mut blocked = user_input_queued(harness, conversation_id, cx).await?
-            || has_unsettled_children(harness, conversation_id, cx).await?
-            || unsettled_runs(harness, conversation_id, cx).await?.count > 0;
+        let mut blocked = continuation_held(harness, conversation_id, cx).await?;
         if mode == Mode::Idle && !blocked {
             blocked = read_doc(harness, &LIVE_DOC, conversation_id, cx)
                 .await?
@@ -612,41 +601,47 @@ impl LoopHost {
         })
     }
 
-    /// Send iteration `iteration` as a submission of `doc`'s loop: the
-    /// request id names it, so a second send queues nothing. Returns how
-    /// that submission's turn settled when it already did, as its record
-    /// says: answered, it ran; unanswered, it failed.
+    /// Send an iteration with a stable request id: a second send queues
+    /// nothing. A refused submission is a failed turn, never a pause.
     async fn send(
-        &self,
+        delivery: Delivery,
         conversation: &Conversation,
         doc: &LoopDoc,
         iteration: u64,
-        text: String,
+        text: &str,
         cx: &Context,
-    ) -> SessionResult<Option<TurnOutcome>> {
+    ) -> Option<TurnOutcome> {
         let request_id = turn_request_id(doc, iteration, doc.resends);
-        let submission = conversation
-            .submit(
-                InputSubmissionDraft {
-                    request_id: Some(request_id),
-                    content: UserContent::Text(iteration_prompt(
-                        &doc.state,
-                        doc.check_output.as_deref(),
-                        iteration,
-                        &text,
-                    )),
-                    when_busy: Some(WhenBusy::FollowUp),
-                    origin: InputOrigin::Loop { iteration },
-                    entry: None,
-                },
-                cx,
-            )
-            .await?;
-        Ok(match submission.status(cx).await?.state.status() {
-            SubmissionStatus::Queued | SubmissionStatus::Placed => None,
-            SubmissionStatus::Done => Some(TurnOutcome::Ran),
-            SubmissionStatus::Unanswered => Some(TurnOutcome::Errored),
-        })
+        let (text, origin) = iteration_prompt(doc, iteration, text);
+        let sent = async {
+            let submission = conversation
+                .submit(
+                    InputSubmissionDraft {
+                        request_id: Some(request_id),
+                        content: UserContent::Text(text),
+                        when_busy: Some(WhenBusy::FollowUp),
+                        origin,
+                        entry: None,
+                    },
+                    cx,
+                )
+                .await?;
+            Ok::<_, SessionError>(submission.status(cx).await?.state.status())
+        }
+        .await;
+        match (delivery, sent) {
+            (_, Err(error)) => {
+                tracing::warn!(
+                    target: "eukhe.loop",
+                    "the session refused iteration {iteration}'s submission, a failed turn: {error}"
+                );
+                Some(TurnOutcome::Errored)
+            }
+            (Delivery::Fresh, Ok(_))
+            | (Delivery::Resume, Ok(SubmissionStatus::Queued | SubmissionStatus::Placed)) => None,
+            (Delivery::Resume, Ok(SubmissionStatus::Done)) => Some(TurnOutcome::Ran),
+            (Delivery::Resume, Ok(SubmissionStatus::Unanswered)) => Some(TurnOutcome::Errored),
+        }
     }
 
     /// Decide on `input`, then carry out every act it leads to: check the
@@ -671,8 +666,8 @@ impl LoopHost {
         loop {
             let facts = self.facts(&harness, conversation.id(), mode, cx).await?;
             let (doc, act) = decide(conversation, input, facts, mode, true, cx).await?;
-            match act {
-                LoopAct::Judge { iteration } => {
+            let settled = match (act, mode) {
+                (LoopAct::Judge { iteration }, _) => {
                     let (evidence, output) = match &doc.state.condition {
                         Some(condition) if condition.stated => {
                             self.rule(conversation, condition, answer, cx).await?
@@ -685,45 +680,36 @@ impl LoopHost {
                         evidence,
                         output,
                     };
+                    continue;
                 }
-                LoopAct::Submit { iteration, text } => match mode {
-                    Mode::Yield(_) => {
-                        return Ok(Some((
-                            iteration_prompt(
-                                &doc.state,
-                                doc.check_output.as_deref(),
-                                iteration,
-                                &text,
-                            ),
-                            InputOrigin::Loop { iteration },
-                        )))
-                    }
-                    Mode::Idle => match self.send(conversation, &doc, iteration, text, cx).await {
-                        // A fresh submission that settles tells the loop
-                        // through the run-end observer.
-                        Ok(_) => return Ok(None),
-                        Err(error) => {
-                            refused(iteration, &error);
-                            input = Input::TurnSettled(TurnOutcome::Errored);
-                        }
-                    },
-                },
-                LoopAct::Resume { iteration, text } => match mode {
-                    Mode::Yield(_) => return Ok(None),
-                    Mode::Idle => {
-                        match self
-                            .take_up_turn(conversation, &doc, iteration, text, cx)
-                            .await?
-                        {
-                            Some(outcome) => input = Input::TurnSettled(outcome),
-                            None => return Ok(None),
-                        }
-                    }
-                },
-                LoopAct::Rest | LoopAct::Adopt { .. } | LoopAct::Report(_) | LoopAct::Defer => {
-                    return Ok(None);
+                (LoopAct::Submit { iteration, text }, Mode::Yield(_)) => {
+                    return Ok(Some(iteration_prompt(&doc, iteration, &text)));
                 }
-            }
+                (LoopAct::Submit { iteration, text }, Mode::Idle) => {
+                    Self::send(Delivery::Fresh, conversation, &doc, iteration, &text, cx).await
+                }
+                (LoopAct::Resume { iteration, text }, Mode::Idle) => {
+                    // An adopted prompt or a continuation is already in
+                    // the transcript. Only a submission needs a resend.
+                    let continued = doc
+                        .yield_record
+                        .is_some_and(|record| record.iteration == iteration);
+                    if continued || doc.adopted == Some(iteration) {
+                        Some(recorded_outcome(conversation, cx).await?)
+                    } else {
+                        Self::send(Delivery::Resume, conversation, &doc, iteration, &text, cx).await
+                    }
+                }
+                (LoopAct::Resume { .. }, Mode::Yield(_))
+                | (
+                    LoopAct::Rest | LoopAct::Adopt { .. } | LoopAct::Report(_) | LoopAct::Defer,
+                    _,
+                ) => None,
+            };
+            let Some(outcome) = settled else {
+                return Ok(None);
+            };
+            input = Input::TurnSettled(outcome);
         }
     }
 
@@ -739,52 +725,20 @@ impl LoopHost {
         text: String,
         cx: &Context,
     ) -> SessionResult<()> {
-        if let Err(error) = self.send(conversation, doc, iteration, text, cx).await {
-            refused(iteration, &error);
-            let failed = Input::TurnSettled(TurnOutcome::Errored);
-            self.drive(conversation, failed, Mode::Idle, None, cx)
-                .await?;
+        if let Some(outcome) =
+            Self::send(Delivery::Fresh, conversation, doc, iteration, &text, cx).await
+        {
+            self.drive(
+                conversation,
+                Input::TurnSettled(outcome),
+                Mode::Idle,
+                None,
+                cx,
+            )
+            .await?;
         }
         Ok(())
     }
-
-    /// Take up iteration `iteration`'s turn while nothing runs: a prompt
-    /// that never was sent is sent, and the turn runs (`None`). A turn
-    /// whose prompt was sent (the user's own, a final answer's
-    /// continuation, or a submission that already settled) is over
-    /// without the loop being told: the record says how it settled. A
-    /// submission the session refuses is a failed turn.
-    async fn take_up_turn(
-        &self,
-        conversation: &Conversation,
-        doc: &LoopDoc,
-        iteration: u64,
-        text: String,
-        cx: &Context,
-    ) -> SessionResult<Option<TurnOutcome>> {
-        let continued = doc
-            .yield_record
-            .is_some_and(|record| record.iteration == iteration);
-        if continued || doc.adopted == Some(iteration) {
-            return recorded_outcome(conversation, cx).await.map(Some);
-        }
-        match self.send(conversation, doc, iteration, text, cx).await {
-            Ok(settled) => Ok(settled),
-            Err(error) => {
-                refused(iteration, &error);
-                Ok(Some(TurnOutcome::Errored))
-            }
-        }
-    }
-}
-
-/// A submission of iteration `iteration` the session refused: logged, and
-/// counted as a failed turn by the caller.
-fn refused(iteration: u64, error: &SessionError) {
-    tracing::warn!(
-        target: "eukhe.loop",
-        "the session refused iteration {iteration}'s submission, a failed turn: {error}"
-    );
 }
 
 /// How a turn whose prompt is in the transcript settled, as the
