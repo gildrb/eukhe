@@ -2,18 +2,15 @@
 //! response processing. Section of the port of
 //! `api/openai-codex-responses.ts`.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use eukhe_chord::context::AbortSignal;
-use eukhe_types::pi_ai::IndexMap;
 use eukhe_types::pi_ai::{AssistantMessage, Model, ProviderEnv};
 use futures::StreamExt;
 use reqwest::header::HeaderMap;
 
-use crate::api::openai_responses_shared::process_responses_stream;
 use crate::types::FetchFunction;
 use crate::utils::diagnostics::{thrown, ErrorObject, Thrown, ThrownValue};
-use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::number_to_js_string;
 use crate::utils::node_http_proxy::reqwest_proxy_for_target;
 use crate::utils::sleep::timer_duration;
@@ -25,9 +22,9 @@ use super::errors::{
     aborted_error, get_retry_after_delay_ms, is_abort_error, is_retryable_error,
     parse_error_response, validate_retry_delay_ms, CodexHttpError, RetryDelayExceededError,
 };
-use super::events::{map_codex_events, parse_sse, OutputEffects, StartEmitter};
+use super::events::{parse_sse, CodexStream};
 use super::request::{resolve_codex_url, set_header};
-use super::{responses_stream_options, CodexOptions};
+use super::CodexOptions;
 
 const DEFAULT_MAX_RETRIES: u32 = 0;
 const BASE_DELAY_MS: f64 = 1000.0;
@@ -111,12 +108,9 @@ async fn sleep(ms: f64, signal: Option<&AbortSignal>) -> Result<(), Thrown> {
 
 /// One SSE request (TS: the fetch-with-retry block of `stream`).
 pub(crate) struct SseRequest<'a> {
-    pub model: &'a Model,
     pub headers: HeaderMap,
     pub body_json: &'a str,
     pub http_timeout_ms: Option<f64>,
-    pub grammar_tool_input_properties: &'a IndexMap<String, String>,
-    pub options: &'a CodexOptions,
 }
 
 enum Attempt {
@@ -128,17 +122,15 @@ enum Attempt {
 pub(crate) async fn process_sse(
     request: SseRequest<'_>,
     output: &mut AssistantMessage,
-    stream: &AssistantMessageEventStream,
-    start: &StartEmitter,
+    stream: &mut CodexStream<'_>,
 ) -> Result<(), Thrown> {
     let SseRequest {
-        model,
         mut headers,
         body_json,
         http_timeout_ms,
-        grammar_tool_input_properties,
-        options,
     } = request;
+    let model = stream.model;
+    let options = stream.options;
     // Compress the request body once for the SSE path. The Codex backend
     // decodes Content-Encoding: zstd; the WebSocket transport sends the
     // uncompressed JSON frame, matching the official Codex client.
@@ -155,10 +147,8 @@ pub(crate) async fn process_sse(
         .request
         .max_retries
         .unwrap_or(DEFAULT_MAX_RETRIES);
-    let mut response: Option<reqwest::Response> = None;
-    let mut last_error: Option<Thrown> = None;
-
-    for attempt in 0..=max_retries {
+    let mut attempt = 0;
+    let response = loop {
         if signal.is_some_and(AbortSignal::aborted) {
             return Err(aborted_error());
         }
@@ -175,10 +165,7 @@ pub(crate) async fn process_sse(
         )
         .await;
         match outcome {
-            Ok(Attempt::Done(ok)) => {
-                response = Some(ok);
-                break;
-            }
+            Ok(Attempt::Done(response)) => break response,
             Ok(Attempt::Retry) => {}
             Err(error) => {
                 if is_abort_error(&error) {
@@ -193,29 +180,26 @@ pub(crate) async fn process_sse(
                     && !error.is::<RetryDelayExceededError>()
                     && !error.to_string().contains("usage limit")
                 {
-                    last_error = Some(error);
                     sleep(BASE_DELAY_MS * 2f64.powf(f64::from(attempt)), signal).await?;
-                    continue;
+                } else {
+                    return Err(error);
                 }
-                return Err(error);
             }
         }
-    }
-
-    let Some(response) = response else {
-        return Err(last_error.unwrap_or_else(|| ErrorObject::new("Failed after retries").thrown()));
+        // Both HTTP and network retry paths require attempt < max_retries.
+        attempt += 1;
     };
-
-    start.emit(output);
-    process_stream(
-        response,
-        output,
-        stream,
-        model,
-        grammar_tool_input_properties,
-        options,
-    )
-    .await
+    stream.emit_start(output);
+    let body = response
+        .bytes_stream()
+        .map(|chunk| chunk.map_err(|error| fetch_error(&error)));
+    stream
+        .process(
+            parse_sse(body, signal.cloned()),
+            output,
+            /*websocket_started*/ None,
+        )
+        .await
 }
 
 /// The `try` block of one retry-loop iteration.
@@ -305,42 +289,4 @@ async fn send_attempt(
         code: info.code,
         retry_after_ms: get_retry_after_delay_ms(&response_headers),
     }))
-}
-
-/// TS `processStream`.
-async fn process_stream(
-    response: reqwest::Response,
-    output: &mut AssistantMessage,
-    stream: &AssistantMessageEventStream,
-    model: &Model,
-    grammar_tool_input_properties: &IndexMap<String, String>,
-    options: &CodexOptions,
-) -> Result<(), Thrown> {
-    let signal = options.stream.request.signal.clone();
-    let body = response
-        .bytes_stream()
-        .map(|chunk| chunk.map_err(|error| fetch_error(&error)));
-    let effects = Arc::new(OutputEffects::default());
-    let events = map_codex_events(
-        parse_sse(body, signal),
-        model,
-        options.stream.on_provider_stream_event.clone(),
-        options
-            .stream
-            .request
-            .api_key
-            .as_deref()
-            .map(crate::quota::CredentialId::of),
-        Arc::clone(&effects),
-    );
-    let result = process_responses_stream(
-        events,
-        output,
-        stream,
-        model,
-        &responses_stream_options(options, grammar_tool_input_properties),
-    )
-    .await;
-    effects.apply(output);
-    result
 }

@@ -29,23 +29,22 @@ mod websocket;
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::IndexMap;
 use eukhe_types::pi_ai::{
     Api, AssistantMessage, DiagnosticKind, DoneReason, JsonObject, JsonValue, Model,
-    ModelThinkingLevel, OpenAIResponsesCompat, TranscriptContext, Transport,
+    OpenAIResponsesCompat, TranscriptContext, Transport,
 };
 
 use crate::api::constrained_sampling::create_grammar_tool_input_properties;
 use crate::api::lazy::lazy_stream;
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
-use crate::api::openai_responses_shared::{responses_tool_choice, OpenAIResponsesStreamOptions};
+use crate::api::openai_responses::simple_extra;
+use crate::api::openai_responses_shared::OpenAIResponsesStreamOptions;
 use crate::api::simple_options::build_base_options;
 use crate::api::ProviderStreams;
-use crate::models::clamp_thinking_level;
 use crate::types::{ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
 use crate::utils::diagnostics::{
     append_assistant_message_diagnostic, create_assistant_message_diagnostic, thrown, ErrorObject,
@@ -66,7 +65,7 @@ use errors::{
     is_codex_non_transport_error, is_previous_response_not_found_error,
     is_websocket_connection_limit_reached_error, to_provider_error,
 };
-use events::StartEmitter;
+use events::CodexStream;
 pub(crate) use request::extract_account_id;
 use request::{
     build_request_body, build_sse_headers, build_websocket_headers, resolve_codex_service_tier,
@@ -324,7 +323,13 @@ async fn run(
     let websocket_connect_timeout_ms =
         normalize_timeout_ms(options.stream.websocket_connect_timeout_ms)?;
     let transport = options.stream.transport.unwrap_or(Transport::Auto);
-    let start = StartEmitter::new(stream.clone());
+    let mut response_stream = CodexStream {
+        model,
+        options,
+        grammar: &grammar_tool_input_properties,
+        stream,
+        started: false,
+    };
     let cache_session_id = cache_session_id.as_deref();
     let websocket_disabled_for_session =
         transport != Transport::Sse && is_websocket_sse_fallback_active(cache_session_id);
@@ -337,24 +342,19 @@ async fn run(
         let mut retried_websocket_connection_limit = false;
         let mut retried_missing_websocket_continuation = false;
         loop {
-            let websocket_started = Arc::new(AtomicBool::new(false));
-            let started = Arc::clone(&websocket_started);
+            let mut websocket_started = false;
             let result = process_websocket_stream(
                 &WebSocketRequest {
                     url: &url,
                     body: &body,
                     headers: &websocket_headers,
-                    model,
                     connect_timeout_ms: websocket_connect_timeout_ms,
                     cache_session_id,
                     account_id: &account_id,
-                    grammar_tool_input_properties: &grammar_tool_input_properties,
-                    options,
                 },
                 output,
-                stream,
-                &start,
-                move || started.store(true, Ordering::SeqCst),
+                &mut response_stream,
+                &mut websocket_started,
             )
             .await
             .and_then(|()| {
@@ -368,7 +368,6 @@ async fn run(
                 Ok(reason) => return Ok(reason),
                 Err(error) => error,
             };
-            let websocket_started = websocket_started.load(Ordering::SeqCst);
             let aborted = options.aborted();
             let connection_limit_before_start =
                 !websocket_started && is_websocket_connection_limit_reached_error(&error);
@@ -427,16 +426,12 @@ async fn run(
 
     process_sse(
         SseRequest {
-            model,
             headers: sse_headers,
             body_json: &body_json,
             http_timeout_ms,
-            grammar_tool_input_properties: &grammar_tool_input_properties,
-            options,
         },
         output,
-        stream,
-        &start,
+        &mut response_stream,
     )
     .await?;
 
@@ -470,24 +465,7 @@ pub fn stream_simple(
     };
 
     let base = build_base_options(model, context, Some(&options), Some(&api_key));
-    let mut extra = JsonObject::new();
-    if let Some(tool_choice) = &options.tool_choice {
-        extra.insert("toolChoice".into(), responses_tool_choice(tool_choice));
-    }
-    let clamped_reasoning = options
-        .reasoning
-        .map(|reasoning| clamp_thinking_level(model, ModelThinkingLevel::from(reasoning)));
-    if let Some(reasoning_effort) =
-        clamped_reasoning.filter(|level| *level != ModelThinkingLevel::Off)
-    {
-        extra.insert(
-            "reasoningEffort".into(),
-            JsonValue::String(reasoning_effort.as_str().to_owned()),
-        );
-    }
-    if options.disable_reasoning {
-        extra.insert("disableReasoning".into(), JsonValue::Bool(true));
-    }
+    let extra = simple_extra(model, &options);
 
     stream(
         model,

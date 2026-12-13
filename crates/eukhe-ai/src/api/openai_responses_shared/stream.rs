@@ -85,32 +85,22 @@ fn template(value: Option<&JsonValue>) -> String {
     value.map_or_else(|| "undefined".to_owned(), js_to_string)
 }
 
-/// `array?.map((x) => x[key]).join(sep)`: `undefined`/`null` join as "".
-fn join_field(value: Option<&JsonValue>, key: &str, separator: &str) -> String {
+/// `array?.map(...).join(sep)`: `undefined`/`null` join as "".
+fn join_parts(
+    value: Option<&JsonValue>,
+    separator: &str,
+    field: impl Fn(&JsonValue) -> &'static str,
+) -> String {
     let Some(JsonValue::Array(items)) = value else {
         return String::new();
     };
     join_with(
         separator,
-        items.iter().map(|item| match item.get(key) {
+        items.iter().map(|item| match item.get(field(item)) {
             None | Some(JsonValue::Null) => String::new(),
             Some(value) => js_to_string(value),
         }),
     )
-}
-
-/// The output slot kinds of TS `ResponsesOutputSlot`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SlotKind {
-    Thinking,
-    Text,
-    ToolCall,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Slot {
-    kind: SlotKind,
-    content_index: usize,
 }
 
 /// TS `customInput` scratch of a grammar tool call.
@@ -120,11 +110,39 @@ struct CustomInput {
     json_buffer: GrammarToolInputJsonBuffer,
 }
 
-/// The TS streaming scratch of one tool-call block.
-#[derive(Debug, Clone, Default)]
-struct ToolScratch {
-    partial_json: Option<String>,
-    custom_input: Option<CustomInput>,
+impl CustomInput {
+    fn current<'a>(&self, block: &'a ToolCall) -> &'a str {
+        block
+            .arguments
+            .get(&self.property)
+            .and_then(JsonValue::as_str)
+            .unwrap_or_default()
+    }
+
+    fn append(
+        &mut self,
+        block: &mut ToolCall,
+        input: String,
+        close: GrammarInputClose,
+    ) -> Result<Option<String>, Thrown> {
+        let delta = append_grammar_tool_input_json_delta(
+            &mut self.json_buffer,
+            &self.property,
+            &input,
+            close,
+        )?;
+        block
+            .arguments
+            .insert(self.property.clone(), JsonValue::String(input));
+        Ok(delta)
+    }
+}
+
+/// One buffer per unfinished tool call, even when a later item reuses
+/// its output index. Only the matching kind of event can update it.
+enum ToolScratch {
+    Function(String),
+    Custom(CustomInput),
 }
 
 /// A JS `Map` key for `event.output_index` (which may be absent).
@@ -147,166 +165,114 @@ fn encode_text_signature(id: Option<&JsonValue>, phase: Option<&JsonValue>) -> S
     json_stringify(&JsonValue::Object(payload))
 }
 
-struct Processor<'a> {
-    output: &'a mut AssistantMessage,
+pub(in crate::api) struct Processor<'a> {
+    pub(in crate::api) output: &'a mut AssistantMessage,
     stream: &'a AssistantMessageEventStream,
     model: &'a Model,
     options: &'a OpenAIResponsesStreamOptions,
     saw_terminal_response_event: bool,
-    output_slots: HashMap<String, Slot>,
+    output_slots: HashMap<String, usize>,
     reasoning_blocks_by_id: HashMap<String, usize>,
     scratch: HashMap<usize, ToolScratch>,
 }
 
-impl Processor<'_> {
+impl<'a> Processor<'a> {
+    pub(in crate::api) fn new(
+        output: &'a mut AssistantMessage,
+        stream: &'a AssistantMessageEventStream,
+        model: &'a Model,
+        options: &'a OpenAIResponsesStreamOptions,
+    ) -> Self {
+        Self {
+            output,
+            stream,
+            model,
+            options,
+            saw_terminal_response_event: false,
+            output_slots: HashMap::new(),
+            reasoning_blocks_by_id: HashMap::new(),
+            scratch: HashMap::new(),
+        }
+    }
+
     /// Push the non-terminal event built around the live partial.
     fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
         self.stream.push_partial(self.output, event);
     }
 
-    fn apply_message_phase_stop_reason(&mut self, item: &JsonValue) {
-        if wire_type(item) == Some(ItemType::Message)
-            && wire_tag(item, "phase") == Some(TextSignaturePhase::FinalAnswer)
-        {
-            self.output.stop_reason = StopReason::Stop;
-        }
+    fn start_block(
+        &mut self,
+        block: AssistantContentBlock,
+        start: impl FnOnce(Partial) -> AssistantMessageEvent,
+    ) {
+        self.output.content.push(block);
+        self.emit(start);
     }
 
-    fn get_slot(&self, key: &str, kind: SlotKind) -> Option<Slot> {
-        self.output_slots
-            .get(key)
-            .copied()
-            .filter(|slot| slot.kind == kind)
-    }
-
-    fn push_tool_call_delta(&self, slot: Slot, delta: Option<String>) {
+    fn push_tool_call_delta(&self, content_index: usize, delta: Option<String>) {
         if let Some(delta) = delta {
             self.emit(|partial| AssistantMessageEvent::ToolCallDelta {
-                content_index: slot.content_index,
+                content_index,
                 delta,
                 partial,
             });
         }
     }
 
-    fn thinking_mut(&mut self, index: usize) -> Option<&mut ThinkingContent> {
-        match self.output.content.get_mut(index) {
-            Some(AssistantContentBlock::Thinking(block)) => Some(block),
-            _ => None,
-        }
-    }
-
-    fn text_mut(&mut self, index: usize) -> Option<&mut TextContent> {
-        match self.output.content.get_mut(index) {
-            Some(AssistantContentBlock::Text(block)) => Some(block),
-            _ => None,
-        }
-    }
-
-    fn tool_call_mut(&mut self, index: usize) -> Option<&mut ToolCall> {
-        match self.output.content.get_mut(index) {
-            Some(AssistantContentBlock::ToolCall(block)) => Some(block),
-            _ => None,
-        }
-    }
-
-    fn tool_call(&self, index: usize) -> Option<&ToolCall> {
-        match self.output.content.get(index) {
-            Some(AssistantContentBlock::ToolCall(block)) => Some(block),
-            _ => None,
-        }
-    }
-
-    fn push_block(&mut self, key: String, kind: SlotKind, block: AssistantContentBlock) -> Slot {
-        self.output.content.push(block);
-        let slot = Slot {
-            kind,
-            content_index: self.output.content.len() - 1,
+    fn tool_input(&mut self, key: &str) -> Option<(usize, &mut ToolCall, &mut ToolScratch)> {
+        let index = *self.output_slots.get(key)?;
+        let AssistantContentBlock::ToolCall(block) = &mut self.output.content[index] else {
+            return None;
         };
-        self.output_slots.insert(key, slot);
-        slot
+        Some((index, block, self.scratch.get_mut(&index)?))
     }
 
-    #[allow(clippy::too_many_lines)] // One TS closure; arms mirror the TS item types.
-    fn create_slot(&mut self, key: String, item: &JsonValue) -> Option<Slot> {
-        match wire_type(item) {
-            Some(ItemType::Reasoning) => {
-                let slot = self.push_block(
-                    key,
-                    SlotKind::Thinking,
-                    AssistantContentBlock::Thinking(ThinkingContent::default()),
-                );
-                self.emit(|partial| AssistantMessageEvent::ThinkingStart {
-                    content_index: slot.content_index,
+    fn create_slot(&mut self, key: String, kind: ItemType, item: &JsonValue) -> Option<usize> {
+        let content_index = self.output.content.len();
+        match kind {
+            ItemType::Reasoning => self.start_block(
+                AssistantContentBlock::Thinking(ThinkingContent::default()),
+                |partial| AssistantMessageEvent::ThinkingStart {
+                    content_index,
                     partial,
-                });
-                Some(slot)
-            }
-            Some(ItemType::Message) => {
-                self.apply_message_phase_stop_reason(item);
-                let slot = self.push_block(
-                    key,
-                    SlotKind::Text,
-                    AssistantContentBlock::Text(TextContent::new("")),
-                );
-                self.emit(|partial| AssistantMessageEvent::TextStart {
-                    content_index: slot.content_index,
+                },
+            ),
+            ItemType::Message => self.start_block(
+                AssistantContentBlock::Text(TextContent::new("")),
+                |partial| AssistantMessageEvent::TextStart {
+                    content_index,
                     partial,
-                });
-                Some(slot)
-            }
-            Some(ItemType::FunctionCall) => {
-                let partial_json = match item.get("arguments") {
-                    Some(value) if js_truthy(value) => js_to_string(value),
-                    _ => String::new(),
-                };
-                let block = ToolCall {
-                    id: format!(
-                        "{}|{}",
-                        template(item.get("call_id")),
-                        template(item.get("id"))
-                    ),
-                    name: template(item.get("name")),
-                    arguments: JsonObject::new(),
-                    thought_signature: None,
-                    namespace: item
-                        .get("namespace")
-                        .and_then(JsonValue::as_str)
-                        .map(str::to_owned),
-                };
-                let slot = self.push_block(
-                    key,
-                    SlotKind::ToolCall,
-                    AssistantContentBlock::ToolCall(block),
-                );
-                self.scratch.insert(
-                    slot.content_index,
-                    ToolScratch {
-                        partial_json: Some(partial_json),
-                        custom_input: None,
-                    },
-                );
-                self.emit(|partial| AssistantMessageEvent::ToolCallStart {
-                    content_index: slot.content_index,
-                    partial,
-                });
-                Some(slot)
-            }
-            Some(ItemType::CustomToolCall) => {
+                },
+            ),
+            ItemType::FunctionCall | ItemType::CustomToolCall => {
                 let name = template(item.get("name"));
-                let input_property = self
-                    .options
-                    .grammar_tool_input_properties
-                    .as_ref()
-                    .and_then(|grammar| grammar.get(&name))
-                    .cloned()
-                    .unwrap_or_else(|| "input".to_owned());
-                let input = match item.get("input") {
-                    Some(value) if js_truthy(value) => value.clone(),
-                    _ => json!(""),
-                };
                 let mut arguments = JsonObject::new();
-                arguments.insert(input_property.clone(), input);
+                let scratch = if kind == ItemType::CustomToolCall {
+                    let property = self
+                        .options
+                        .grammar_tool_input_properties
+                        .as_ref()
+                        .and_then(|grammar| grammar.get(&name))
+                        .cloned()
+                        .unwrap_or_else(|| "input".to_owned());
+                    let input = item
+                        .get("input")
+                        .filter(|input| js_truthy(input))
+                        .cloned()
+                        .unwrap_or_else(|| json!(""));
+                    arguments.insert(property.clone(), input);
+                    ToolScratch::Custom(CustomInput {
+                        property,
+                        json_buffer: GrammarToolInputJsonBuffer::default(),
+                    })
+                } else {
+                    let partial = item
+                        .get("arguments")
+                        .filter(|value| js_truthy(value))
+                        .map_or_default(js_to_string);
+                    ToolScratch::Function(partial)
+                };
+                self.scratch.insert(content_index, scratch);
                 let block = ToolCall {
                     id: format!(
                         "{}|{}",
@@ -321,95 +287,17 @@ impl Processor<'_> {
                         .and_then(JsonValue::as_str)
                         .map(str::to_owned),
                 };
-                let slot = self.push_block(
-                    key,
-                    SlotKind::ToolCall,
-                    AssistantContentBlock::ToolCall(block),
-                );
-                self.scratch.insert(
-                    slot.content_index,
-                    ToolScratch {
-                        partial_json: None,
-                        custom_input: Some(CustomInput {
-                            property: input_property,
-                            json_buffer: GrammarToolInputJsonBuffer::default(),
-                        }),
-                    },
-                );
-                self.emit(|partial| AssistantMessageEvent::ToolCallStart {
-                    content_index: slot.content_index,
-                    partial,
+                self.start_block(AssistantContentBlock::ToolCall(block), |partial| {
+                    AssistantMessageEvent::ToolCallStart {
+                        content_index,
+                        partial,
+                    }
                 });
-                Some(slot)
             }
-            Some(ItemType::FunctionCallOutput | ItemType::CustomToolCallOutput) | None => None,
+            ItemType::FunctionCallOutput | ItemType::CustomToolCallOutput => return None,
         }
-    }
-
-    /// TS `getCustomToolCallInput`.
-    fn custom_tool_call_input(&self, index: usize) -> String {
-        let Some(property) = self
-            .scratch
-            .get(&index)
-            .and_then(|scratch| scratch.custom_input.as_ref())
-            .map(|custom| custom.property.clone())
-        else {
-            return String::new();
-        };
-        match self
-            .tool_call(index)
-            .and_then(|block| block.arguments.get(&property))
-        {
-            Some(JsonValue::String(text)) => text.clone(),
-            _ => String::new(),
-        }
-    }
-
-    /// TS `appendCustomToolCallInput`.
-    fn append_custom_tool_call_input(
-        &mut self,
-        index: usize,
-        next_input: &str,
-        close: GrammarInputClose,
-    ) -> Result<Option<String>, Thrown> {
-        let Some(custom) = self
-            .scratch
-            .get_mut(&index)
-            .and_then(|scratch| scratch.custom_input.as_mut())
-        else {
-            return Ok(None);
-        };
-        let delta = append_grammar_tool_input_json_delta(
-            &mut custom.json_buffer,
-            &custom.property,
-            next_input,
-            close,
-        )?;
-        let property = custom.property.clone();
-        if let Some(block) = self.tool_call_mut(index) {
-            let mut arguments = JsonObject::new();
-            arguments.insert(property, JsonValue::String(next_input.to_owned()));
-            block.arguments = arguments;
-        }
-        Ok(delta)
-    }
-
-    fn has_custom_input(&self, index: usize) -> bool {
-        self.scratch
-            .get(&index)
-            .is_some_and(|scratch| scratch.custom_input.is_some())
-    }
-
-    fn partial_json(&self, index: usize) -> Option<&String> {
-        self.scratch
-            .get(&index)
-            .and_then(|scratch| scratch.partial_json.as_ref())
-    }
-
-    fn partial_json_mut(&mut self, index: usize) -> Option<&mut String> {
-        self.scratch
-            .get_mut(&index)
-            .and_then(|scratch| scratch.partial_json.as_mut())
+        self.output_slots.insert(key, content_index);
+        Some(content_index)
     }
 
     /// TS `backfillReasoningSignatures`.
@@ -423,14 +311,11 @@ impl Processor<'_> {
             {
                 continue;
             }
-            let Some(index) = self
+            let Some(AssistantContentBlock::Thinking(block)) = self
                 .reasoning_blocks_by_id
                 .get(&template(item.get("id")))
-                .copied()
+                .and_then(|&index| self.output.content.get_mut(index))
             else {
-                continue;
-            };
-            let Some(block) = self.thinking_mut(index) else {
                 continue;
             };
             let Some(signature) = block
@@ -475,11 +360,9 @@ impl Processor<'_> {
             )
             .thrown());
         };
-        let response_output = match response.get("output") {
-            Some(JsonValue::Array(items)) => items.clone(),
-            _ => Vec::new(),
-        };
-        self.backfill_reasoning_signatures(&response_output)?;
+        if let Some(JsonValue::Array(items)) = response.get("output") {
+            self.backfill_reasoning_signatures(items)?;
+        }
         if let Some(id) = response.get("id").filter(|id| js_truthy(id)) {
             self.output.response_id = Some(js_to_string(id));
         }
@@ -527,17 +410,13 @@ impl Processor<'_> {
         let incomplete_reason = response
             .get("incomplete_details")
             .and_then(|details| details.get("reason"))
-            .and_then(JsonValue::as_str);
-        self.output.raw_stop_reason = match (status, incomplete_reason) {
-            (_, Some(reason)) if !reason.is_empty() => {
-                Some(format!("{}.{reason}", status.unwrap_or("undefined")))
-            }
-            (status, _) => status.map(str::to_owned),
+            .and_then(JsonValue::as_str)
+            .filter(|reason| !reason.is_empty());
+        self.output.raw_stop_reason = match incomplete_reason {
+            Some(reason) => Some(format!("{}.{reason}", status.unwrap_or("undefined"))),
+            None => status.map(str::to_owned),
         };
-        let mapped = map_stop_reason(
-            status,
-            incomplete_reason.filter(|reason| !reason.is_empty()),
-        )?;
+        let mapped = map_stop_reason(status, incomplete_reason)?;
         self.output.stop_reason = mapped.stop_reason;
         self.output.error_message = mapped.error_message;
         if self.output.stop_reason == StopReason::Stop
@@ -552,133 +431,119 @@ impl Processor<'_> {
         Ok(())
     }
 
-    fn push_thinking_delta(&mut self, key: &str, delta: String) {
-        let Some(slot) = self.get_slot(key, SlotKind::Thinking) else {
-            return;
-        };
-        if let Some(block) = self.thinking_mut(slot.content_index) {
-            block.thinking = format!("{}{delta}", block.thinking).into();
-        }
-        self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
-            content_index: slot.content_index,
-            delta,
-            partial,
-        });
+    fn block(&mut self, key: &str) -> Option<(usize, &mut AssistantContentBlock)> {
+        let index = *self.output_slots.get(key)?;
+        Some((index, &mut self.output.content[index]))
     }
 
-    fn push_text_delta(&mut self, key: &str, delta: String) {
-        let Some(slot) = self.get_slot(key, SlotKind::Text) else {
-            return;
-        };
-        if let Some(block) = self.text_mut(slot.content_index) {
-            block.text = format!("{}{delta}", block.text).into();
-        }
-        self.emit(|partial| AssistantMessageEvent::TextDelta {
-            content_index: slot.content_index,
-            delta,
-            partial,
-        });
-    }
-
-    #[allow(clippy::too_many_lines)] // One TS event dispatch; arms mirror the TS branches.
-    fn handle_event(&mut self, event: &JsonValue) -> Result<(), Thrown> {
-        let key = slot_key(event);
-        match wire_type(event) {
+    #[allow(clippy::too_many_lines)] // Central dispatch of the Responses event types.
+    pub(in crate::api) fn handle_event(
+        &mut self,
+        event_type: Option<EventType>,
+        event: &JsonValue,
+    ) -> Result<(), Thrown> {
+        match event_type {
             Some(EventType::Created) => {
                 let id = event
                     .get("response")
                     .and_then(|response| response.get("id"));
                 self.output.response_id = id.map(js_to_string);
             }
-            Some(EventType::OutputItemAdded) => {
-                self.create_slot(key, event.get("item").unwrap_or(&JsonValue::Null));
-            }
-            Some(EventType::ReasoningSummaryTextDelta | EventType::ReasoningTextDelta) => {
-                self.push_thinking_delta(&key, template(event.get("delta")));
-            }
-            Some(EventType::ReasoningSummaryPartDone) => {
-                self.push_thinking_delta(&key, "\n\n".to_owned());
-            }
-            Some(EventType::OutputTextDelta | EventType::RefusalDelta) => {
-                self.push_text_delta(&key, template(event.get("delta")));
-            }
-            Some(EventType::FunctionCallArgumentsDelta) => {
-                let Some(slot) = self.get_slot(&key, SlotKind::ToolCall) else {
+            Some(EventType::OutputItemAdded | EventType::OutputItemDone) => {
+                let item = event.get("item").unwrap_or(&JsonValue::Null);
+                let Some(kind) = wire_type(item) else {
                     return Ok(());
                 };
-                let Some(partial_json) = self.partial_json_mut(slot.content_index) else {
+                if kind == ItemType::Message
+                    && wire_tag(item, "phase") == Some(TextSignaturePhase::FinalAnswer)
+                {
+                    self.output.stop_reason = StopReason::Stop;
+                }
+                let key = slot_key(event);
+                if event_type == Some(EventType::OutputItemAdded) {
+                    self.create_slot(key, kind, item);
+                } else {
+                    self.handle_output_item_done(&key, kind, item)?;
+                }
+            }
+            Some(
+                EventType::ReasoningSummaryTextDelta
+                | EventType::ReasoningTextDelta
+                | EventType::ReasoningSummaryPartDone,
+            ) => {
+                let Some((content_index, AssistantContentBlock::Thinking(block))) =
+                    self.block(&slot_key(event))
+                else {
+                    return Ok(());
+                };
+                let delta = if event_type == Some(EventType::ReasoningSummaryPartDone) {
+                    "\n\n".to_owned()
+                } else {
+                    template(event.get("delta"))
+                };
+                block.thinking = format!("{}{delta}", block.thinking).into();
+                self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
+                    content_index,
+                    delta,
+                    partial,
+                });
+            }
+            Some(EventType::OutputTextDelta | EventType::RefusalDelta) => {
+                let Some((content_index, AssistantContentBlock::Text(block))) =
+                    self.block(&slot_key(event))
+                else {
                     return Ok(());
                 };
                 let delta = template(event.get("delta"));
-                partial_json.push_str(&delta);
-                let arguments = parse_streaming_json_object(Some(partial_json));
-                if let Some(block) = self.tool_call_mut(slot.content_index) {
-                    block.arguments = arguments;
-                }
-                self.push_tool_call_delta(slot, Some(delta));
+                block.text = format!("{}{delta}", block.text).into();
+                self.emit(|partial| AssistantMessageEvent::TextDelta {
+                    content_index,
+                    delta,
+                    partial,
+                });
             }
-            Some(EventType::FunctionCallArgumentsDone) => {
-                let Some(slot) = self.get_slot(&key, SlotKind::ToolCall) else {
+            Some(EventType::FunctionCallArgumentsDelta | EventType::FunctionCallArgumentsDone) => {
+                let Some((index, block, ToolScratch::Function(partial))) =
+                    self.tool_input(&slot_key(event))
+                else {
                     return Ok(());
                 };
-                let Some(partial_json) = self.partial_json_mut(slot.content_index) else {
-                    return Ok(());
-                };
-                let arguments_text = template(event.get("arguments"));
-                let arguments = parse_tool_call_arguments(Some(&arguments_text));
-                let previous_partial_json = std::mem::replace(partial_json, arguments_text);
-                let rewritten = !partial_json.starts_with(previous_partial_json.as_str());
-                let delta = partial_json
-                    .strip_prefix(previous_partial_json.as_str())
-                    .filter(|delta| !delta.is_empty())
-                    .map(str::to_owned);
-                if let Some(block) = self.tool_call_mut(slot.content_index) {
-                    block.arguments = arguments;
-                }
-                match delta {
-                    Some(delta) => self.push_tool_call_delta(slot, Some(delta)),
-                    // Rewritten arguments have no delta event: the live
-                    // partial still takes them.
-                    None if rewritten => self.stream.publish_partial(self.output),
-                    None => {}
+                if event_type == Some(EventType::FunctionCallArgumentsDelta) {
+                    let delta = template(event.get("delta"));
+                    partial.push_str(&delta);
+                    block.arguments = parse_streaming_json_object(Some(partial));
+                    self.push_tool_call_delta(index, Some(delta));
+                } else {
+                    let arguments = template(event.get("arguments"));
+                    block.arguments = parse_tool_call_arguments(Some(&arguments));
+                    let previous = std::mem::replace(partial, arguments);
+                    match partial.strip_prefix(&previous) {
+                        Some("") => {}
+                        Some(delta) => {
+                            let delta = delta.to_owned();
+                            self.push_tool_call_delta(index, Some(delta));
+                        }
+                        // Rewritten arguments have no delta event: the live partial still takes them.
+                        None => self.stream.publish_partial(self.output),
+                    }
                 }
             }
-            Some(EventType::CustomToolCallInputDelta) => {
-                let Some(slot) = self.get_slot(&key, SlotKind::ToolCall) else {
+            Some(EventType::CustomToolCallInputDelta | EventType::CustomToolCallInputDone) => {
+                let Some((index, block, ToolScratch::Custom(custom))) =
+                    self.tool_input(&slot_key(event))
+                else {
                     return Ok(());
                 };
-                if !self.has_custom_input(slot.content_index) {
-                    return Ok(());
-                }
-                let next_input = format!(
-                    "{}{}",
-                    self.custom_tool_call_input(slot.content_index),
-                    template(event.get("delta"))
-                );
-                let delta = self.append_custom_tool_call_input(
-                    slot.content_index,
-                    &next_input,
-                    GrammarInputClose::KeepOpen,
-                )?;
-                self.push_tool_call_delta(slot, delta);
-            }
-            Some(EventType::CustomToolCallInputDone) => {
-                let Some(slot) = self.get_slot(&key, SlotKind::ToolCall) else {
-                    return Ok(());
+                let (input, close) = if event_type == Some(EventType::CustomToolCallInputDelta) {
+                    (
+                        format!("{}{}", custom.current(block), template(event.get("delta"))),
+                        GrammarInputClose::KeepOpen,
+                    )
+                } else {
+                    (template(event.get("input")), GrammarInputClose::Close)
                 };
-                if !self.has_custom_input(slot.content_index) {
-                    return Ok(());
-                }
-                let input = template(event.get("input"));
-                let delta = self.append_custom_tool_call_input(
-                    slot.content_index,
-                    &input,
-                    GrammarInputClose::Close,
-                )?;
-                self.push_tool_call_delta(slot, delta);
-            }
-            Some(EventType::OutputItemDone) => {
-                self.handle_output_item_done(&key, event.get("item").unwrap_or(&JsonValue::Null))?;
+                let delta = custom.append(block, input, close)?;
+                self.push_tool_call_delta(index, delta);
             }
             Some(EventType::Completed | EventType::Incomplete) => {
                 self.finalize_response(event.get("response"))?;
@@ -722,132 +587,132 @@ impl Processor<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)] // One TS branch; arms mirror the TS item types.
-    fn handle_output_item_done(&mut self, key: &str, item: &JsonValue) -> Result<(), Thrown> {
-        self.apply_message_phase_stop_reason(item);
-        let slot = match self.output_slots.get(key).copied() {
-            Some(slot) => Some(slot),
-            None => self.create_slot(key.to_owned(), item),
+    fn handle_output_item_done(
+        &mut self,
+        key: &str,
+        kind: ItemType,
+        item: &JsonValue,
+    ) -> Result<(), Thrown> {
+        let Some(content_index) = self
+            .output_slots
+            .get(key)
+            .copied()
+            .or_else(|| self.create_slot(key.to_owned(), kind, item))
+        else {
+            return Ok(());
         };
-        match (wire_type(item), slot) {
-            (Some(ItemType::Reasoning), Some(slot)) if slot.kind == SlotKind::Thinking => {
-                let summary_text = join_field(item.get("summary"), "text", "\n\n");
-                let content_text = join_field(item.get("content"), "text", "\n\n");
-                let signature = json_stringify(item);
-                let thinking = {
-                    let Some(block) = self.thinking_mut(slot.content_index) else {
-                        return Ok(());
-                    };
-                    if !summary_text.is_empty() {
-                        block.thinking = summary_text.into();
-                    } else if !content_text.is_empty() {
-                        block.thinking = content_text.into();
-                    }
-                    block.thinking_signature = Some(signature);
-                    block.thinking.clone()
+        match (kind, &mut self.output.content[content_index]) {
+            (ItemType::Reasoning, AssistantContentBlock::Thinking(block)) => {
+                let summary = join_parts(item.get("summary"), "\n\n", |_| "text");
+                let text = if summary.is_empty() {
+                    join_parts(item.get("content"), "\n\n", |_| "text")
+                } else {
+                    summary
                 };
+                if !text.is_empty() {
+                    block.thinking = text.into();
+                }
+                block.thinking_signature = Some(json_stringify(item));
+                let content = block.thinking.to_string();
                 self.reasoning_blocks_by_id
-                    .insert(template(item.get("id")), slot.content_index);
+                    .insert(template(item.get("id")), content_index);
                 self.emit(|partial| AssistantMessageEvent::ThinkingEnd {
-                    content_index: slot.content_index,
-                    content: thinking.to_string(),
+                    content_index,
+                    content,
                     partial,
                 });
-                self.output_slots.remove(key);
             }
-            (Some(ItemType::Message), Some(slot)) if slot.kind == SlotKind::Text => {
-                let text = match item.get("content") {
-                    Some(JsonValue::Array(parts)) => parts
-                        .iter()
-                        .map(|part| {
-                            let field = if wire_type(part) == Some(PartType::OutputText) {
-                                "text"
-                            } else {
-                                "refusal"
-                            };
-                            match part.get(field) {
-                                None | Some(JsonValue::Null) => String::new(),
-                                Some(value) => js_to_string(value),
-                            }
-                        })
-                        .collect::<String>(),
-                    _ => String::new(),
-                };
-                let phase = item.get("phase").filter(|phase| !phase.is_null());
-                let signature = encode_text_signature(item.get("id"), phase);
-                let Some(block) = self.text_mut(slot.content_index) else {
-                    return Ok(());
-                };
-                block.text.clone_from(&Arc::from(text.as_str()));
-                block.text_signature = Some(signature);
+            (ItemType::Message, AssistantContentBlock::Text(block)) => {
+                let content = join_parts(item.get("content"), "", |part| {
+                    if wire_type(part) == Some(PartType::OutputText) {
+                        "text"
+                    } else {
+                        "refusal"
+                    }
+                });
+                block.text = Arc::from(content.as_str());
+                block.text_signature =
+                    Some(encode_text_signature(item.get("id"), item.get("phase")));
                 self.emit(|partial| AssistantMessageEvent::TextEnd {
-                    content_index: slot.content_index,
-                    content: text,
+                    content_index,
+                    content,
                     partial,
                 });
-                self.output_slots.remove(key);
             }
-            (Some(ItemType::FunctionCall), Some(slot))
-                if slot.kind == SlotKind::ToolCall
-                    && self.partial_json(slot.content_index).is_some() =>
-            {
-                let source = match item.get("arguments") {
-                    Some(value) if js_truthy(value) => js_to_string(value),
-                    _ => match self.partial_json(slot.content_index) {
-                        Some(partial) if !partial.is_empty() => partial.clone(),
-                        _ => "{}".to_owned(),
-                    },
-                };
-                let arguments = parse_tool_call_arguments(Some(&source));
-                let namespace = item.get("namespace").and_then(JsonValue::as_str);
-                // Finalize in place and strip the scratch buffer so replay
-                // only carries parsed arguments.
-                self.scratch.remove(&slot.content_index);
-                let Some(block) = self.tool_call_mut(slot.content_index) else {
+            (
+                ItemType::FunctionCall | ItemType::CustomToolCall,
+                AssistantContentBlock::ToolCall(block),
+            ) => {
+                match (kind, self.scratch.get_mut(&content_index)) {
+                    (ItemType::FunctionCall, Some(ToolScratch::Function(partial))) => {
+                        let source = item
+                            .get("arguments")
+                            .filter(|value| js_truthy(value))
+                            .map(js_to_string);
+                        let arguments = source.as_deref().unwrap_or_else(|| {
+                            if partial.is_empty() {
+                                "{}"
+                            } else {
+                                partial
+                            }
+                        });
+                        block.arguments = parse_tool_call_arguments(Some(arguments));
+                    }
+                    (ItemType::CustomToolCall, Some(ToolScratch::Custom(custom))) => {
+                        let input = item
+                            .get("input")
+                            .filter(|input| !input.is_null())
+                            .map_or_else(|| custom.current(block).to_owned(), js_to_string);
+                        let delta = custom.append(block, input, GrammarInputClose::Close)?;
+                        self.push_tool_call_delta(content_index, delta);
+                    }
+                    _ => return Ok(()),
+                }
+                // Emit a custom tool's closing delta before applying its final namespace.
+                self.scratch.remove(&content_index);
+                let AssistantContentBlock::ToolCall(block) =
+                    &mut self.output.content[content_index]
+                else {
                     return Ok(());
                 };
-                block.arguments = arguments;
-                if let Some(namespace) = namespace {
+                if let Some(namespace) = item.get("namespace").and_then(JsonValue::as_str) {
                     block.namespace = Some(namespace.to_owned());
                 }
                 let tool_call = block.clone();
                 self.emit(|partial| AssistantMessageEvent::ToolCallEnd {
-                    content_index: slot.content_index,
+                    content_index,
                     tool_call,
                     partial,
                 });
-                self.output_slots.remove(key);
             }
-            (Some(ItemType::CustomToolCall), Some(slot))
-                if slot.kind == SlotKind::ToolCall && self.has_custom_input(slot.content_index) =>
-            {
-                let input = match item.get("input") {
-                    None | Some(JsonValue::Null) => self.custom_tool_call_input(slot.content_index),
-                    Some(value) => js_to_string(value),
+            _ => return Ok(()),
+        }
+        self.output_slots.remove(key);
+        Ok(())
+    }
+
+    pub(in crate::api) fn finish(self) -> Result<(), Thrown> {
+        if !self.saw_terminal_response_event {
+            return Err(error(
+                "OpenAI Responses stream ended before a terminal response event",
+            ));
+        }
+        // The agent runs every tool call in the final message. Refuse to hand over
+        // calls whose output_item.done never arrived: their arguments may be cut
+        // off or mixed up, e.g. when a non-compliant server omits output_index.
+        // Finished calls have their scratch buffers removed.
+        if self.output.stop_reason == StopReason::ToolUse {
+            for (index, block) in self.output.content.iter().enumerate() {
+                let AssistantContentBlock::ToolCall(tool_call) = block else {
+                    continue;
                 };
-                let delta = self.append_custom_tool_call_input(
-                    slot.content_index,
-                    &input,
-                    GrammarInputClose::Close,
-                )?;
-                self.push_tool_call_delta(slot, delta);
-                let namespace = item.get("namespace").and_then(JsonValue::as_str);
-                self.scratch.remove(&slot.content_index);
-                let Some(block) = self.tool_call_mut(slot.content_index) else {
-                    return Ok(());
-                };
-                if let Some(namespace) = namespace {
-                    block.namespace = Some(namespace.to_owned());
+                if self.scratch.contains_key(&index) {
+                    return Err(error(format!(
+                        "OpenAI Responses stream completed with an unfinished tool call: {} ({})",
+                        tool_call.name, tool_call.id
+                    )));
                 }
-                let tool_call = block.clone();
-                self.emit(|partial| AssistantMessageEvent::ToolCallEnd {
-                    content_index: slot.content_index,
-                    tool_call,
-                    partial,
-                });
-                self.output_slots.remove(key);
             }
-            _ => {}
         }
         Ok(())
     }
@@ -918,45 +783,14 @@ pub async fn process_responses_stream<S>(
 where
     S: Stream<Item = Result<JsonValue, Thrown>> + Send,
 {
-    let mut processor = Processor {
-        output,
-        stream,
-        model,
-        options,
-        saw_terminal_response_event: false,
-        output_slots: HashMap::new(),
-        reasoning_blocks_by_id: HashMap::new(),
-        scratch: HashMap::new(),
-    };
+    let mut processor = Processor::new(output, stream, model, options);
     let mut events = std::pin::pin!(events);
     while let Some(event) = events.next().await {
         let event = event?;
         if let Some(observer) = &options.on_provider_stream_event {
             observer(&event, model).await?;
         }
-        processor.handle_event(&event)?;
+        processor.handle_event(wire_type(&event), &event)?;
     }
-    if !processor.saw_terminal_response_event {
-        return Err(error(
-            "OpenAI Responses stream ended before a terminal response event",
-        ));
-    }
-    // The agent runs every tool call in the final message. Refuse to hand over
-    // calls whose output_item.done never arrived: their arguments may be cut
-    // off or mixed up, e.g. when a non-compliant server omits output_index.
-    // Finished calls have their scratch buffers removed.
-    if processor.output.stop_reason == StopReason::ToolUse {
-        for (index, block) in processor.output.content.iter().enumerate() {
-            let AssistantContentBlock::ToolCall(tool_call) = block else {
-                continue;
-            };
-            if processor.scratch.contains_key(&index) {
-                return Err(error(format!(
-                    "OpenAI Responses stream completed with an unfinished tool call: {} ({})",
-                    tool_call.name, tool_call.id
-                )));
-            }
-        }
-    }
-    Ok(())
+    processor.finish()
 }

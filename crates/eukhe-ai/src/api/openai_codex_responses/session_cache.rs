@@ -20,21 +20,20 @@ use serde_json::json;
 
 use crate::api::openai_responses_shared::tags::ItemType;
 use crate::api::openai_responses_shared::{
-    convert_responses_messages, process_responses_stream, ConvertResponsesMessagesOptions,
+    convert_responses_messages, ConvertResponsesMessagesOptions,
 };
 use crate::session_resources::register_session_resource_cleanup;
 use crate::utils::diagnostics::{format_thrown_value, Thrown};
-use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::json_stringify;
 use crate::utils::transcript::normalize_context;
 use crate::utils::wire_type::wire_type;
 
-use super::events::{map_codex_events, start_output_on_first_event, OutputEffects, StartEmitter};
+use super::clock_ms;
+use super::events::{CodexStream, EventSource};
 use super::websocket::{
     close_websocket_silently, connect_websocket, is_websocket_reusable, parse_websocket,
     WebSocketLike,
 };
-use super::{clock_ms, responses_stream_options, CodexOptions};
 
 const SESSION_WEBSOCKET_CACHE_TTL_MS: f64 = 5.0 * 60.0 * 1000.0;
 const SESSION_WEBSOCKET_MAX_AGE_MS: f64 = 55.0 * 60.0 * 1000.0;
@@ -499,24 +498,20 @@ pub(crate) struct WebSocketRequest<'a> {
     pub url: &'a str,
     pub body: &'a JsonValue,
     pub headers: &'a HeaderMap,
-    pub model: &'a Model,
     pub connect_timeout_ms: Option<f64>,
     pub cache_session_id: Option<&'a str>,
     pub account_id: &'a str,
-    pub grammar_tool_input_properties: &'a IndexMap<String, String>,
-    pub options: &'a CodexOptions,
 }
 
-/// TS `processWebSocketStream`. `on_start` runs when the first event is
-/// handed to the Responses processor (TS `startWebSocketOutputOnFirstEvent`).
+/// TS `processWebSocketStream`. A WebSocket attempt starts at the first
+/// event handed to the Responses processor.
 pub(crate) async fn process_websocket_stream(
     request: &WebSocketRequest<'_>,
     output: &mut AssistantMessage,
-    stream: &AssistantMessageEventStream,
-    start: &StartEmitter,
-    on_start: impl FnOnce() + Send + 'static,
+    stream: &mut CodexStream<'_>,
+    websocket_started: &mut bool,
 ) -> Result<(), Thrown> {
-    let options = request.options;
+    let options = stream.options;
     let signal = options.stream.request.signal.as_ref();
     let acquired = acquire_websocket(
         &ConnectParams {
@@ -578,23 +573,21 @@ pub(crate) async fn process_websocket_stream(
         });
     }
 
-    let mut result = run_websocket_request(
-        request,
-        &acquired,
-        &request_body,
-        output,
-        stream,
-        start,
-        on_start,
-    )
-    .await;
+    let mut result = match websocket_events(&acquired, &request_body, signal.cloned()) {
+        Ok(events) => {
+            stream
+                .process(events, output, Some(websocket_started))
+                .await
+        }
+        Err(error) => Err(error),
+    };
     if result.is_ok() && !signal.is_some_and(AbortSignal::aborted) {
         if let (Some(entry), true, Some(response_id)) = (
             &acquired.entry,
             use_cached_context,
             output.response_id.clone().filter(|id| !id.is_empty()),
         ) {
-            match response_items(request.model, output, request.grammar_tool_input_properties) {
+            match response_items(stream.model, output, stream.grammar) {
                 Ok(response_items) => {
                     entry.state().continuation = Some(ContinuationState {
                         last_request_body: full_body.clone(),
@@ -618,17 +611,11 @@ pub(crate) async fn process_websocket_stream(
     result
 }
 
-async fn run_websocket_request(
-    request: &WebSocketRequest<'_>,
+fn websocket_events(
     acquired: &AcquiredWebSocket,
     request_body: &JsonValue,
-    output: &mut AssistantMessage,
-    stream: &AssistantMessageEventStream,
-    start: &StartEmitter,
-    on_start: impl FnOnce() + Send + 'static,
-) -> Result<(), Thrown> {
-    let options = request.options;
-    let signal = options.stream.request.signal.clone();
+    signal: Option<AbortSignal>,
+) -> Result<EventSource, Thrown> {
     let mut frame = serde_json::Map::new();
     frame.insert("type".into(), json!("response.create"));
     if let Some(body) = request_body.as_object() {
@@ -640,38 +627,7 @@ async fn run_websocket_request(
     acquired
         .socket
         .send(json_stringify(&JsonValue::Object(frame)))?;
-
-    let effects = Arc::new(OutputEffects::default());
-    let snapshot = output.clone();
-    let start = start.clone();
-    let events = start_output_on_first_event(
-        map_codex_events(
-            events,
-            request.model,
-            options.stream.on_provider_stream_event.clone(),
-            options
-                .stream
-                .request
-                .api_key
-                .as_deref()
-                .map(crate::quota::CredentialId::of),
-            Arc::clone(&effects),
-        ),
-        move || {
-            on_start();
-            start.emit(&snapshot);
-        },
-    );
-    let result = process_responses_stream(
-        events,
-        output,
-        stream,
-        request.model,
-        &responses_stream_options(options, request.grammar_tool_input_properties),
-    )
-    .await;
-    effects.apply(output);
-    result
+    Ok(events)
 }
 
 /// The assistant output as Responses input items for the continuation

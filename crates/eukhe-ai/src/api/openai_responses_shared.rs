@@ -4,7 +4,7 @@
 //!
 //! Input items and tools are the exact wire objects as [`JsonValue`]s.
 
-mod stream;
+pub(super) mod stream;
 pub(crate) mod tags;
 
 use crate::utils::text::MessageContent;
@@ -70,19 +70,20 @@ fn parse_text_signature(signature: Option<&str>) -> Option<ParsedTextSignature> 
 
 fn convert_tool_result_output(model: &Model, content: &[UserContentBlock]) -> JsonValue {
     let text_result = content.content_text("\n").into_owned();
-    let images: Vec<_> = content
+    let mut images = content
         .iter()
         .filter_map(|block| match block {
             UserContentBlock::Image(image) => Some(image),
             UserContentBlock::Text(_) => None,
         })
-        .collect();
+        .peekable();
     let has_text = !text_result.is_empty();
 
-    if images.is_empty() || !model.input.contains(&Modality::Image) {
+    let has_images = images.peek().is_some();
+    if !has_images || !model.input.contains(&Modality::Image) {
         let text = if has_text {
             text_result.as_str()
-        } else if images.is_empty() {
+        } else if !has_images {
             "(no tool output)"
         } else {
             "(see attached image)"
@@ -95,13 +96,17 @@ fn convert_tool_result_output(model: &Model, content: &[UserContentBlock]) -> Js
         output.push(json!({ "type": "input_text", "text": sanitize_surrogates(&text_result) }));
     }
     for image in images {
-        output.push(json!({
-            "type": "input_image",
-            "detail": "auto",
-            "image_url": format!("data:{};base64,{}", image.mime_type, image.data),
-        }));
+        output.push(input_image(&image.mime_type, &image.data));
     }
     JsonValue::Array(output)
+}
+
+fn input_image(mime_type: &str, data: &str) -> JsonValue {
+    json!({
+        "type": "input_image",
+        "detail": "auto",
+        "image_url": format!("data:{mime_type};base64,{data}"),
+    })
 }
 
 /// TS `ConvertResponsesMessagesOptions`.
@@ -278,23 +283,20 @@ pub fn convert_responses_messages(
                                         message: &SystemMessage,
                                         seed: &str|
      -> Result<(), Thrown> {
-        let tools: &[Tool] = if transcript_tools.anchors_additions {
-            message.tools_added.as_deref().unwrap_or_default()
-        } else {
-            &[]
-        };
-        if tools.is_empty() {
+        // Anchoring requires at least one of additional_tools and tool search.
+        let Some(tools) = message
+            .tools_added
+            .as_deref()
+            .filter(|tools| transcript_tools.anchors_additions && !tools.is_empty())
+        else {
             return Ok(());
-        }
+        };
         if supports_additional_tools {
             messages.push(json!({
                 "type": "additional_tools",
                 "role": "developer",
                 "tools": convert_responses_tools(tools, &tool_options)?,
             }));
-            return Ok(());
-        }
-        if !supports_tool_search {
             return Ok(());
         }
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
@@ -340,25 +342,24 @@ pub fn convert_responses_messages(
         let is_leading_system_message = source_index == 0 && matches!(msg, Message::System(_));
         match msg {
             Message::System(system) => {
-                if !is_leading_system_message {
+                let text = if is_leading_system_message {
+                    if !include_initial_system_message {
+                        continue;
+                    }
+                    get_system_message_text(system)
+                } else {
                     append_system_tool_additions(
                         &mut messages,
                         system,
                         &format!("system:{msg_index}"),
                     )?;
-                }
-                if !is_leading_system_message || include_initial_system_message {
-                    let text = if is_leading_system_message {
-                        get_system_message_text(system)
-                    } else {
-                        render_system_message_update(system)
-                    };
-                    if !text.is_empty() {
-                        messages.push(json!({
-                            "role": instruction_role,
-                            "content": sanitize_surrogates(&text),
-                        }));
-                    }
+                    render_system_message_update(system)
+                };
+                if !text.is_empty() {
+                    messages.push(json!({
+                        "role": instruction_role,
+                        "content": sanitize_surrogates(&text),
+                    }));
                 }
             }
             Message::User(user) => match &user.content {
@@ -375,11 +376,9 @@ pub fn convert_responses_messages(
                                     "type": "input_text",
                                     "text": sanitize_surrogates(&text.text),
                                 }),
-                                UserContentBlock::Image(image) => json!({
-                                    "type": "input_image",
-                                    "detail": "auto",
-                                    "image_url": format!("data:{};base64,{}", image.mime_type, image.data),
-                                }),
+                                UserContentBlock::Image(image) => {
+                                    input_image(&image.mime_type, &image.data)
+                                }
                             };
                             // eukhe addition: a marked block ends a cacheable prefix.
                             if explicit_breakpoints && has_cache_breakpoint(item) {
@@ -436,8 +435,7 @@ fn convert_assistant_message(
     let is_same_provider_and_api =
         assistant.provider == model.provider && assistant.api == model.api;
     let is_same_model = is_same_provider_and_api && assistant.model.as_ref() == model.id.as_ref();
-    let is_different_model =
-        is_same_provider_and_api && assistant.model.as_ref() != model.id.as_ref();
+    let is_different_model = is_same_provider_and_api && !is_same_model;
     let mut text_block_index: usize = 0;
 
     for block in &assistant.content {
@@ -456,18 +454,14 @@ fn convert_assistant_message(
             }
             AssistantContentBlock::Text(text) => {
                 let parsed_signature = parse_text_signature(text.text_signature.as_deref());
-                let fallback_message_id = if text_block_index == 0 {
-                    format!("msg_pi_{msg_index}")
-                } else {
-                    format!("msg_pi_{msg_index}_{text_block_index}")
-                };
-                text_block_index += 1;
                 // OpenAI requires id to be max 64 characters
                 let msg_id = match parsed_signature.as_ref().map(|parsed| parsed.id.as_str()) {
-                    None | Some("") => fallback_message_id,
+                    None | Some("") if text_block_index == 0 => format!("msg_pi_{msg_index}"),
+                    None | Some("") => format!("msg_pi_{msg_index}_{text_block_index}"),
                     Some(id) if utf16_len(id) > 64 => format!("msg_{}", short_hash(id)),
                     Some(id) => id.to_owned(),
                 };
+                text_block_index += 1;
                 let mut item = json!({
                     "type": "message",
                     "role": "assistant",
@@ -492,32 +486,26 @@ fn convert_assistant_message(
                 // rs_xxx reasoning items). Also drop ids that do not match the
                 // replayed item type: function_call ids must be fc_* and
                 // custom_tool_call ids must be ctc_*.
-                let item_id_prefix = if custom_input_property.is_none() {
-                    "fc_"
+                let (kind, item_id_prefix) = if custom_input_property.is_none() {
+                    ("function_call", "fc_")
                 } else {
-                    "ctc_"
+                    ("custom_tool_call", "ctc_")
                 };
                 let item_id = item_id_raw
                     .filter(|item_id| !is_different_model && item_id.starts_with(item_id_prefix));
 
                 let mut item = JsonObject::new();
+                item.insert("type".to_owned(), json!(kind));
+                if let Some(item_id) = item_id {
+                    item.insert("id".to_owned(), json!(item_id));
+                }
+                item.insert("call_id".to_owned(), json!(call_id));
+                item.insert("name".to_owned(), json!(tool_call.name));
                 if let Some(property) = custom_input_property {
-                    item.insert("type".to_owned(), json!("custom_tool_call"));
-                    if let Some(item_id) = item_id {
-                        item.insert("id".to_owned(), json!(item_id));
-                    }
-                    item.insert("call_id".to_owned(), json!(call_id));
-                    item.insert("name".to_owned(), json!(tool_call.name));
                     let input =
                         get_grammar_tool_input(&tool_call.name, &tool_call.arguments, property)?;
                     item.insert("input".to_owned(), json!(sanitize_surrogates(input)));
                 } else {
-                    item.insert("type".to_owned(), json!("function_call"));
-                    if let Some(item_id) = item_id {
-                        item.insert("id".to_owned(), json!(item_id));
-                    }
-                    item.insert("call_id".to_owned(), json!(call_id));
-                    item.insert("name".to_owned(), json!(tool_call.name));
                     item.insert(
                         "arguments".to_owned(),
                         json!(json_stringify(&JsonValue::Object(

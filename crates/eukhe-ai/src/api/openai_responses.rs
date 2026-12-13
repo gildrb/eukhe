@@ -25,7 +25,7 @@ use crate::quirks::Quirks;
 use crate::types::{
     AssistantMessage, AssistantMessageEvent, CacheRetention, JsonObject, JsonValue, Model,
     ModelThinkingLevel, ProviderHeaders, ProviderStreamOptions, SessionAffinityFormat,
-    SimpleStreamOptions, ThinkingFormat, ThinkingLevel, TranscriptContext,
+    SimpleStreamOptions, ThinkingFormat, ThinkingLevel, Tool, TranscriptContext,
 };
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
@@ -126,29 +126,24 @@ pub(crate) fn get_compat(model: &Model) -> ResolvedCompat {
     }
 }
 
-fn get_prompt_cache_retention(
+/// Both retention encodings are mutually exclusive. Azure always uses
+/// short retention (a session key without either field).
+fn prompt_cache_field(
     compat: &ResolvedCompat,
     cache_retention: CacheRetention,
-) -> Option<&'static str> {
-    (cache_retention == CacheRetention::Long
-        && compat.supports_long_cache_retention
-        && !compat.supports_explicit_prompt_cache_mode)
-        .then_some("24h")
-}
-
-fn get_prompt_cache_options(
-    compat: &ResolvedCompat,
-    cache_retention: CacheRetention,
-) -> Option<JsonValue> {
-    if !compat.supports_explicit_prompt_cache_mode {
-        return None;
-    }
-    match cache_retention {
-        CacheRetention::None => Some(json!({ "mode": "explicit" })),
-        CacheRetention::Long if compat.supports_long_cache_retention => {
-            Some(json!({ "ttl": "30m" }))
+) -> Option<(&'static str, JsonValue)> {
+    match (cache_retention, compat.supports_explicit_prompt_cache_mode) {
+        (CacheRetention::None, true) => {
+            Some(("prompt_cache_options", json!({ "mode": "explicit" })))
         }
-        CacheRetention::Long | CacheRetention::Short => None,
+        (CacheRetention::Long, explicit) if compat.supports_long_cache_retention => {
+            if explicit {
+                Some(("prompt_cache_options", json!({ "ttl": "30m" })))
+            } else {
+                Some(("prompt_cache_retention", json!("24h")))
+            }
+        }
+        (CacheRetention::None | CacheRetention::Short | CacheRetention::Long, _) => None,
     }
 }
 
@@ -210,22 +205,46 @@ fn effective_service_tier(
     })
 }
 
-#[allow(clippy::too_many_lines)] // Preserve SDK insertion order across both Responses endpoints.
-pub(super) fn build_params(
+#[derive(Clone, Copy)]
+pub(super) enum InputFormat {
+    InlineSystem,
+    SeparateInstructions,
+}
+
+pub(super) struct RequestTools {
+    tools: Vec<Tool>,
+    options: ConvertResponsesToolsOptions,
+}
+
+impl RequestTools {
+    pub(super) fn insert_into(&self, params: &mut JsonObject) -> Result<(), Thrown> {
+        if !self.tools.is_empty() {
+            let tools = convert_responses_tools(&self.tools, &self.options)?;
+            params.insert("tools".to_owned(), JsonValue::Array(tools));
+        }
+        Ok(())
+    }
+}
+
+/// One tool configuration for the input items and the top-level tools.
+/// Convert tools at their wire position, after replaying messages.
+pub(super) fn request_input(
     model: &Model,
     context: &TranscriptContext,
-    options: &ProviderStreamOptions,
-    api: &OpenAIResponsesOptions,
     compat: &ResolvedCompat,
     grammar: &GrammarToolInputProperties,
-    target: ResponsesTarget<'_>,
-) -> Result<JsonValue, Thrown> {
+    format: InputFormat,
+) -> Result<(Vec<JsonValue>, RequestTools), Thrown> {
+    let (include_system_prompt, strict) = match format {
+        InputFormat::InlineSystem => (true, None),
+        InputFormat::SeparateInstructions => (false, Some(None)),
+    };
     let transcript_tools = resolve_transcript_tools(
         context.messages(),
         compat.supports_additional_tools || compat.supports_tool_search,
     );
     let tool_options = ConvertResponsesToolsOptions {
-        strict: None,
+        strict,
         supports_strict_mode: Some(compat.supports_strict_mode),
         supports_openai_grammar_tools: Some(compat.supports_openai_grammar_tools),
         tool_search_result: None,
@@ -235,15 +254,36 @@ pub(super) fn build_params(
         model,
         context,
         &ConvertResponsesMessagesOptions {
-            include_system_prompt: None,
+            include_system_prompt: Some(include_system_prompt),
             grammar_tool_input_properties: Some(grammar.clone()),
             supports_mid_convo_system_messages: Some(compat.supports_mid_convo_system_messages),
             supports_additional_tools: Some(compat.supports_additional_tools),
             supports_tool_search: Some(compat.supports_tool_search),
             tool_options: Some(tool_options),
-            explicit_cache_breakpoints: true,
+            // The separate-instructions backend's acceptance of prompt_cache_breakpoint is unverified.
+            explicit_cache_breakpoints: include_system_prompt,
         },
     )?;
+    Ok((
+        messages,
+        RequestTools {
+            tools: transcript_tools.request_tools,
+            options: tool_options,
+        },
+    ))
+}
+
+pub(super) fn build_params(
+    model: &Model,
+    context: &TranscriptContext,
+    options: &ProviderStreamOptions,
+    api: &OpenAIResponsesOptions,
+    compat: &ResolvedCompat,
+    grammar: &GrammarToolInputProperties,
+    target: ResponsesTarget<'_>,
+) -> Result<JsonValue, Thrown> {
+    let (messages, tools) =
+        request_input(model, context, compat, grammar, InputFormat::InlineSystem)?;
 
     let stream_options = &options.stream;
     let (name, cache_retention, omit_unsupported_fields) = match target {
@@ -269,12 +309,9 @@ pub(super) fn build_params(
             params.insert("prompt_cache_key".to_owned(), json!(key));
         }
     }
-    if openai && !omit_unsupported_fields {
-        if let Some(retention) = get_prompt_cache_retention(compat, cache_retention) {
-            params.insert("prompt_cache_retention".to_owned(), json!(retention));
-        }
-        if let Some(cache_options) = get_prompt_cache_options(compat, cache_retention) {
-            params.insert("prompt_cache_options".to_owned(), cache_options);
+    if !omit_unsupported_fields {
+        if let Some((field, value)) = prompt_cache_field(compat, cache_retention) {
+            params.insert(field.to_owned(), value);
         }
     }
     params.insert("store".to_owned(), json!(false));
@@ -303,15 +340,7 @@ pub(super) fn build_params(
             params.insert("service_tier".to_owned(), service_tier);
         }
     }
-    if !transcript_tools.request_tools.is_empty() {
-        params.insert(
-            "tools".to_owned(),
-            JsonValue::Array(convert_responses_tools(
-                &transcript_tools.request_tools,
-                &tool_options,
-            )?),
-        );
-    }
+    tools.insert_into(&mut params)?;
     if let Some(tool_choice) = &api.tool_choice {
         params.insert("tool_choice".to_owned(), tool_choice.clone());
     }
@@ -649,6 +678,13 @@ pub(super) fn simple_options(
         Some(options),
         options.stream.request.api_key.as_deref(),
     );
+    ProviderStreamOptions {
+        stream: base,
+        extra: simple_extra(model, options),
+    }
+}
+
+pub(super) fn simple_extra(model: &Model, options: &SimpleStreamOptions) -> JsonObject {
     let mut extra = JsonObject::new();
     if let Some(tool_choice) = &options.tool_choice {
         extra.insert("toolChoice".to_owned(), responses_tool_choice(tool_choice));
@@ -662,10 +698,7 @@ pub(super) fn simple_options(
     if options.disable_reasoning {
         extra.insert("disableReasoning".to_owned(), json!(true));
     }
-    ProviderStreamOptions {
-        stream: base,
-        extra,
-    }
+    extra
 }
 
 /// The `openai-responses` module: TS exports `stream` and `streamSimple`.

@@ -13,20 +13,16 @@ use eukhe_types::pi_ai::{
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::json;
 
-use crate::api::openai_responses::reasoning_off_effort;
-use crate::api::openai_responses_shared::{
-    convert_responses_messages, convert_responses_tools, ConvertResponsesMessagesOptions,
-    ConvertResponsesToolsOptions,
-};
+use crate::api::openai_responses::{get_compat, reasoning_off_effort, request_input, InputFormat};
 use crate::capabilities::chatgpt::CLIENT_VERSION;
 use crate::models::thinking_level_map;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
-use crate::utils::js::js_to_string;
+use crate::utils::js::{js_to_string, js_truthy};
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::text::get_system_message_text;
-use crate::utils::transcript::{get_initial_system_message, resolve_transcript_tools};
+use crate::utils::transcript::get_initial_system_message;
 
-use super::{responses_compat, CodexOptions};
+use super::CodexOptions;
 
 const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
 const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
@@ -34,7 +30,6 @@ const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
 pub(crate) const OPENAI_BETA_RESPONSES_WEBSOCKETS: &str = "responses_websockets=2026-02-06";
 
 /// TS `buildRequestBody`.
-#[allow(clippy::too_many_lines)] // One TS function; its field order is the wire order.
 pub(crate) fn build_request_body(
     model: &Model,
     context: &TranscriptContext,
@@ -42,52 +37,12 @@ pub(crate) fn build_request_body(
     cache_session_id: Option<&str>,
     grammar_tool_input_properties: &IndexMap<String, String>,
 ) -> Result<JsonValue, Thrown> {
-    let compat = responses_compat(model);
-    let supports_strict_mode = compat
-        .and_then(|compat| compat.supports_strict_mode)
-        .unwrap_or_else(|| {
-            crate::quirks::Quirks::of(model)
-                .strict_tools()
-                .unwrap_or(false)
-        });
-    let supports_openai_grammar_tools = compat
-        .and_then(|compat| compat.supports_openai_grammar_tools)
-        .unwrap_or(false);
-    let supports_additional_tools = compat
-        .and_then(|compat| compat.supports_additional_tools)
-        .unwrap_or(false);
-    let supports_tool_search = compat
-        .and_then(|compat| compat.supports_tool_search)
-        .unwrap_or(false);
-    let transcript_tools = resolve_transcript_tools(
-        context.messages(),
-        supports_additional_tools || supports_tool_search,
-    );
-    let tool_options = ConvertResponsesToolsOptions {
-        strict: Some(None),
-        supports_strict_mode: Some(supports_strict_mode),
-        supports_openai_grammar_tools: Some(supports_openai_grammar_tools),
-        strict_cap: crate::quirks::Quirks::of(model).strict_cap(),
-        ..ConvertResponsesToolsOptions::default()
-    };
-    let messages = convert_responses_messages(
+    let (messages, tools) = request_input(
         model,
         context,
-        &ConvertResponsesMessagesOptions {
-            include_system_prompt: Some(false),
-            grammar_tool_input_properties: Some(grammar_tool_input_properties.clone()),
-            supports_mid_convo_system_messages: Some(
-                compat
-                    .and_then(|compat| compat.supports_mid_convo_system_messages)
-                    .unwrap_or(false),
-            ),
-            supports_additional_tools: Some(supports_additional_tools),
-            supports_tool_search: Some(supports_tool_search),
-            tool_options: Some(tool_options),
-            // Like the old eukhe port: the ChatGPT backend's acceptance of
-            // `prompt_cache_breakpoint` is unverified, so marks are not sent.
-            explicit_cache_breakpoints: false,
-        },
+        &get_compat(model),
+        grammar_tool_input_properties,
+        InputFormat::SeparateInstructions,
     )?;
 
     let instructions =
@@ -130,15 +85,7 @@ pub(crate) fn build_request_body(
         body.insert("service_tier".into(), service_tier.clone());
     }
 
-    if !transcript_tools.request_tools.is_empty() {
-        body.insert(
-            "tools".into(),
-            JsonValue::Array(convert_responses_tools(
-                &transcript_tools.request_tools,
-                &tool_options,
-            )?),
-        );
-    }
+    tools.insert_into(&mut body)?;
 
     let off_mapping = thinking_level_map(model).and_then(|map| map.get(&ModelThinkingLevel::Off));
     if let Some(reasoning_effort) = &options.reasoning_effort {
@@ -189,15 +136,10 @@ pub(crate) fn build_request_body(
 
 /// `value || fallback` for an option that may be any JSON value.
 fn or_default(value: Option<&JsonValue>, fallback: &str) -> JsonValue {
-    match value {
-        Some(JsonValue::String(text)) if !text.is_empty() => JsonValue::String(text.clone()),
-        Some(value @ (JsonValue::Array(_) | JsonValue::Object(_))) => value.clone(),
-        Some(JsonValue::Bool(true)) => JsonValue::Bool(true),
-        Some(JsonValue::Number(number)) if number.as_f64().is_some_and(|n| n != 0.0) => {
-            JsonValue::Number(number.clone())
-        }
-        Some(_) | None => json!(fallback),
-    }
+    value
+        .filter(|value| js_truthy(value))
+        .cloned()
+        .unwrap_or_else(|| json!(fallback))
 }
 
 /// `value ?? fallback` (JSON `null` counts as nullish).
