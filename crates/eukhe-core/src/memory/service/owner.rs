@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use eukhe_types::daemon::MemoryUpdate;
 use eukhe_types::platform::transport::{TransportListener, TransportStream};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::BufReader;
 use tokio::sync::oneshot;
 
 use super::actor::{Actor, MemoryCommitError};
-use super::client::write_lines;
+use super::client::{read_frame, send_frame, write_lines};
 use super::{ClientFrame, Outcome, Reply, ReplyFrame, Request, Summarizer};
 use crate::memory::view::Part;
 
@@ -129,13 +129,10 @@ impl OwnerHandle {
         self.commands
             .send(Command::Request { request, reply })
             .map_err(|_| anyhow::anyhow!("the chat memory actor has stopped"))?;
-        match receiver
+        receiver
             .await
             .map_err(|_| anyhow::anyhow!("the chat memory actor stopped before replying"))?
-        {
-            Outcome::Ok(reply) => Ok(reply),
-            Outcome::Error(error) => Err(anyhow::anyhow!(error)),
-        }
+            .reply()
     }
 
     /// Every update from now on, in this process.
@@ -184,13 +181,7 @@ async fn serve_connection(stream: Box<dyn TransportStream>, commands: mpsc::Send
     loop {
         while tasks.try_join_next().is_some() {}
         waits.retain(|_, wait| !wait.is_finished());
-        line.clear();
-        match reader.read_line(&mut line).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) if read > MAX_LINE_BYTES => break,
-            Ok(_) => {}
-        }
-        let Ok(frame) = serde_json::from_str::<ClientFrame>(line.trim_end()) else {
+        let Some(frame) = read_frame(&mut reader, &mut line, MAX_LINE_BYTES).await else {
             // Not a chat client: close the connection at once so a foreign
             // prober never waits on it.
             break;
@@ -221,11 +212,7 @@ async fn serve_connection(stream: Box<dyn TransportStream>, commands: mpsc::Send
                             id,
                             outcome: Outcome::Ok(reply),
                         };
-                        let Ok(mut line) = serde_json::to_string(&frame) else {
-                            return;
-                        };
-                        line.push('\n');
-                        if replies.send(line).is_err() {
+                        if send_frame(&replies, &frame).is_err() {
                             return;
                         }
                         let Some(update) = updates.recv().await else {
@@ -248,12 +235,8 @@ async fn serve_connection(stream: Box<dyn TransportStream>, commands: mpsc::Send
                     let outcome = receiver.await.unwrap_or_else(|_| {
                         Outcome::Error("the chat memory actor stopped before replying".to_string())
                     });
-                    let Ok(mut reply) = serde_json::to_string(&ReplyFrame { id, outcome }) else {
-                        return;
-                    };
-                    reply.push('\n');
                     // A client that went away loses only its own reply.
-                    let _ = replies.send(reply);
+                    let _ = send_frame(&replies, &ReplyFrame { id, outcome });
                 });
                 waits.insert(id, wait);
             }

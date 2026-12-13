@@ -60,13 +60,11 @@ pub(crate) fn level(
 /// One line of the tree: its span's dates, its kinds (most frequent
 /// first, ties by name) and its summary when built.
 fn tree_node(chat: &Chat, part: Part) -> MemoryTreeNode {
-    let end = part.end().min(chat.total());
-    let date = |id: u64| chat.message(id).map(|meta| meta.date.clone());
+    let (first_date, last_date) = chat.dates(part);
     let mut kinds: BTreeMap<&'static str, u64> = BTreeMap::new();
-    for id in part.start()..end {
-        if let Some(meta) = chat.message(id) {
-            *kinds.entry(meta.kind.as_str()).or_default() += 1;
-        }
+    // Both the folded view and Part::at contain only complete nodes.
+    for meta in &chat.messages()[part.start() as usize..part.end() as usize] {
+        *kinds.entry(meta.kind.as_str()).or_default() += 1;
     }
     let mut kinds: Vec<MemoryKindCount> = kinds
         .into_iter()
@@ -80,8 +78,8 @@ fn tree_node(chat: &Chat, part: Part) -> MemoryTreeNode {
     MemoryTreeNode {
         id: part.start(),
         count: part.count(),
-        first_date: date(part.start()).unwrap_or_default(),
-        last_date: date(end.saturating_sub(1)).unwrap_or_default(),
+        first_date: first_date.to_string(),
+        last_date: last_date.to_string(),
         kinds,
         summary: chat.nodes().node_text(part).map(str::to_string),
     }

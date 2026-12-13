@@ -11,6 +11,7 @@ use std::path::Path;
 
 use eukhe_types::pi_ai::ImageContent;
 
+use super::store::optional;
 use super::view::Part;
 
 /// The saved view.
@@ -24,14 +25,8 @@ pub(crate) const IMAGES_DIR: &str = "images";
 ///
 /// Returns an error when the file exists but cannot be read or parsed.
 pub(crate) fn load_view(dir: &Path) -> io::Result<Option<Vec<Part>>> {
-    let Some(bytes) = read_optional(&dir.join(VIEW_FILE))? else {
-        return Ok(None);
-    };
-    let pairs: Vec<(u32, u64)> = serde_json::from_slice(&bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    Ok(Some(
-        pairs.into_iter().map(|(l, i)| Part { l, i }).collect(),
-    ))
+    let pairs: Option<Vec<(u32, u64)>> = read_json(&dir.join(VIEW_FILE))?;
+    Ok(pairs.map(|pairs| pairs.into_iter().map(|(l, i)| Part { l, i }).collect()))
 }
 
 /// Replace the saved view.
@@ -41,8 +36,7 @@ pub(crate) fn load_view(dir: &Path) -> io::Result<Option<Vec<Part>>> {
 /// Returns an error when the file cannot be written, synced or renamed.
 pub(crate) fn save_view(dir: &Path, parts: &[Part]) -> io::Result<()> {
     let pairs: Vec<(u32, u64)> = parts.iter().map(|part| (part.l, part.i)).collect();
-    let bytes = serde_json::to_vec(&pairs).map_err(io::Error::other)?;
-    write_atomic(dir, VIEW_FILE, &bytes)
+    write_atomic(dir, VIEW_FILE, &pairs)
 }
 
 /// Save the images of message `id`, before its line is written. A crash
@@ -57,18 +51,16 @@ pub(crate) fn save_images(dir: &Path, id: u64, images: &[ImageContent]) -> io::R
     let images_dir = dir.join(IMAGES_DIR);
     let name = format!("{id}.json");
     if images.is_empty() {
-        return match fs::remove_file(images_dir.join(&name)) {
-            Ok(()) => File::open(&images_dir)?.sync_all(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        };
+        if optional(fs::remove_file(images_dir.join(&name)))?.is_some() {
+            File::open(&images_dir)?.sync_all()?;
+        }
+        return Ok(());
     }
     if !images_dir.is_dir() {
         fs::create_dir_all(&images_dir)?;
         File::open(dir)?.sync_all()?;
     }
-    let bytes = serde_json::to_vec(images).map_err(io::Error::other)?;
-    write_atomic(&images_dir, &name, &bytes)
+    write_atomic(&images_dir, &name, images)
 }
 
 /// The images of message `id`: none when it carried none (every message
@@ -78,27 +70,25 @@ pub(crate) fn save_images(dir: &Path, id: u64, images: &[ImageContent]) -> io::R
 ///
 /// Returns an error when the file exists but cannot be read or parsed.
 pub(crate) fn load_images(dir: &Path, id: u64) -> io::Result<Vec<ImageContent>> {
-    let Some(bytes) = read_optional(&dir.join(IMAGES_DIR).join(format!("{id}.json")))? else {
-        return Ok(Vec::new());
-    };
-    serde_json::from_slice(&bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    Ok(read_json(&dir.join(IMAGES_DIR).join(format!("{id}.json")))?.unwrap_or_default())
 }
 
-fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    let Some(bytes) = optional(fs::read(path))? else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 /// Temp file + fsync + rename + directory fsync: a crash leaves the old
 /// file or the new one, never half of either.
-fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+fn write_atomic<T: serde::Serialize + ?Sized>(dir: &Path, name: &str, value: &T) -> io::Result<()> {
+    let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
     let temp = dir.join(format!(".{name}.tmp"));
     let mut file = File::create(&temp)?;
-    file.write_all(bytes)?;
+    file.write_all(&bytes)?;
     file.sync_all()?;
     drop(file);
     fs::rename(&temp, dir.join(name))?;

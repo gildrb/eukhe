@@ -27,6 +27,12 @@ pub(crate) struct MessageRecord {
     pub key: Option<AppendKey>,
 }
 
+impl MessageRecord {
+    pub(crate) fn labeled_size(kind: Kind, text: &str) -> usize {
+        kind.as_str().len() + ": ".len() + text.len()
+    }
+}
+
 /// The newest keyed message of one append scope: a keyed append at or
 /// below `seq` is already in the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +143,7 @@ struct Appender {
 #[derive(Debug)]
 struct OpenDay {
     day: String,
+    path: PathBuf,
     file: File,
     len: u64,
     /// The file's index in [`Store::files`] (messages only).
@@ -159,35 +166,29 @@ impl Store {
             crate::platform::restrict_dir(root)?;
         }
         let mut loaded = Loaded::default();
-        let mut files = Vec::new();
+        let files = day_files(&main_dir)?;
         let mut messages: Vec<(u64, MessageMeta)> = Vec::new();
-        for path in day_files(&main_dir)? {
-            let index = files.len();
-            files.push(path.clone());
-            for (offset, line) in read_lines(&path, mode, &mut loaded.problems)? {
-                match serde_json::from_slice::<MessageRecord>(&line) {
-                    Ok(record) => {
-                        if let Some(key) = &record.key {
-                            note_scope(&mut loaded.scopes, key, record.i);
-                        }
-                        messages.push((
-                            record.i,
-                            MessageMeta {
-                                kind: record.kind,
-                                size: super::labeled(record.kind, &record.text).len(),
-                                date: record.date,
-                                file: index,
-                                offset,
-                                len: line.len(),
-                            },
-                        ));
-                    }
-                    Err(error) => loaded.problems.push(format!(
-                        "{}: skipped a torn message line at byte {offset}: {error}",
-                        path.display()
-                    )),
-                }
-            }
+        for (file, path) in files.iter().enumerate() {
+            read_records(
+                path,
+                mode,
+                "message",
+                &mut loaded.problems,
+                |record: MessageRecord, offset, len| {
+                    note_scope(&mut loaded.scopes, record.key, record.i);
+                    messages.push((
+                        record.i,
+                        MessageMeta {
+                            kind: record.kind,
+                            size: MessageRecord::labeled_size(record.kind, &record.text),
+                            date: record.date,
+                            file,
+                            offset,
+                            len,
+                        },
+                    ));
+                },
+            )?;
         }
         messages.sort_by_key(|(i, _)| *i);
         for (position, (i, _)) in messages.iter().enumerate() {
@@ -203,16 +204,16 @@ impl Store {
         }
         loaded.messages = messages.into_iter().map(|(_, meta)| meta).collect();
         for path in day_files(&tree_dir)? {
-            for (offset, line) in read_lines(&path, mode, &mut loaded.problems)? {
-                match serde_json::from_slice::<TreeLine>(&line) {
-                    Ok(TreeLine::Node(record)) => loaded.nodes.push(record),
-                    Ok(TreeLine::Merge(record)) => loaded.merges.push(record),
-                    Err(error) => loaded.problems.push(format!(
-                        "{}: skipped a torn tree line at byte {offset}: {error}",
-                        path.display()
-                    )),
-                }
-            }
+            read_records(
+                &path,
+                mode,
+                "tree",
+                &mut loaded.problems,
+                |record, _, _| match record {
+                    TreeLine::Node(node) => loaded.nodes.push(node),
+                    TreeLine::Merge(batch) => loaded.merges.push(batch),
+                },
+            )?;
         }
         Ok((
             Store {
@@ -240,34 +241,22 @@ impl Store {
         record: &MessageRecord,
         day: &str,
     ) -> io::Result<MessageMeta> {
-        let line = json_line(record)?;
-        let offset = self.main.append(&line, day)?;
-        let open = self
-            .main
-            .open
-            .as_mut()
-            .ok_or_else(|| io::Error::other("day file is not open"))?;
-        let file = if let Some(index) = open.index {
-            index
-        } else {
-            let path = self.main.dir.join(format!("{day}.jsonl"));
+        let (open, offset, len) = self.main.append(record, day)?;
+        let file = *open.index.get_or_insert_with(|| {
             // A reopened day keeps the index its file got at load.
-            let index = if let Some(index) = self.files.iter().position(|known| *known == path) {
-                index
-            } else {
-                self.files.push(path);
-                self.files.len() - 1
-            };
-            open.index = Some(index);
-            index
-        };
+            if let Some(index) = self.files.iter().position(|known| *known == open.path) {
+                return index;
+            }
+            self.files.push(open.path.clone());
+            self.files.len() - 1
+        });
         Ok(MessageMeta {
             kind: record.kind,
             size: record.size,
             date: record.date.clone(),
             file,
             offset,
-            len: line.len() - 1,
+            len,
         })
     }
 
@@ -277,8 +266,7 @@ impl Store {
     ///
     /// Returns an error when the record cannot be written and synced.
     pub(crate) fn append_node(&mut self, record: &NodeRecord, day: &str) -> io::Result<()> {
-        let line = json_line(record)?;
-        self.tree.append(&line, day).map(|_| ())
+        self.tree.append(record, day).map(|_| ())
     }
 
     /// Append one merge batch (write + fsync) to the tree file of `day`.
@@ -287,8 +275,7 @@ impl Store {
     ///
     /// Returns an error when the record cannot be written and synced.
     pub(crate) fn append_merge(&mut self, record: &MergeRecord, day: &str) -> io::Result<()> {
-        let line = json_line(record)?;
-        self.tree.append(&line, day).map(|_| ())
+        self.tree.append(record, day).map(|_| ())
     }
 
     /// Read one message back from its line.
@@ -310,10 +297,13 @@ impl Store {
 }
 
 /// Record that message `id` carries `key`: its scope's mark moves up to it.
-pub(crate) fn note_scope(scopes: &mut HashMap<String, ScopeMark>, key: &AppendKey, id: u64) {
+pub(crate) fn note_scope(scopes: &mut HashMap<String, ScopeMark>, key: Option<AppendKey>, id: u64) {
+    let Some(key) = key else {
+        return;
+    };
     let mark = ScopeMark { seq: key.seq, id };
     scopes
-        .entry(key.scope.clone())
+        .entry(key.scope)
         .and_modify(|current| {
             if current.seq < key.seq {
                 *current = mark;
@@ -323,9 +313,15 @@ pub(crate) fn note_scope(scopes: &mut HashMap<String, ScopeMark>, key: &AppendKe
 }
 
 impl Appender {
-    /// Write `line` to the day file (created on first use), then fsync it.
-    /// Returns the line's offset.
-    fn append(&mut self, line: &[u8], day: &str) -> io::Result<u64> {
+    /// Append and sync one JSON line. Return the open file and the byte
+    /// range of the record, excluding the newline.
+    fn append(
+        &mut self,
+        record: &impl serde::Serialize,
+        day: &str,
+    ) -> io::Result<(&mut OpenDay, u64, usize)> {
+        let mut line = serde_json::to_vec(record).map_err(io::Error::other)?;
+        line.push(b'\n');
         let reopen = self.open.as_ref().is_none_or(|open| open.day != day);
         if reopen {
             let path = self.dir.join(format!("{day}.jsonl"));
@@ -341,6 +337,7 @@ impl Appender {
             let len = file.metadata()?.len();
             self.open = Some(OpenDay {
                 day: day.to_string(),
+                path,
                 file,
                 len,
                 index: None,
@@ -351,26 +348,26 @@ impl Appender {
             .as_mut()
             .ok_or_else(|| io::Error::other("day file is not open"))?;
         let offset = open.len;
-        open.file.write_all(line)?;
+        open.file.write_all(&line)?;
         open.file.sync_all()?;
         open.len += line.len() as u64;
-        Ok(offset)
+        Ok((open, offset, line.len() - 1))
     }
 }
 
-/// A record as one JSON line, newline included.
-fn json_line<T: serde::Serialize>(record: &T) -> io::Result<Vec<u8>> {
-    let mut line = serde_json::to_vec(record).map_err(io::Error::other)?;
-    line.push(b'\n');
-    Ok(line)
+/// Only a missing file or directory counts as absence.
+pub(super) fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// The `*.jsonl` files of a stream directory, sorted by name (day).
 fn day_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
+    let Some(entries) = optional(fs::read_dir(dir))? else {
+        return Ok(Vec::new());
     };
     let mut files = Vec::new();
     for entry in entries {
@@ -387,38 +384,39 @@ fn day_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// The non-empty lines of a file with their byte offsets. In repair mode a
-/// file whose last line has no newline gets one (fsynced), so the next
-/// write starts on its own line.
-fn read_lines(
+/// Repair the last line before reporting any torn records. Parse in
+/// place so a day's messages need no second copy of the file.
+fn read_records<T: serde::de::DeserializeOwned>(
     path: &Path,
     mode: LoadMode,
+    stream: &str,
     problems: &mut Vec<String>,
-) -> io::Result<Vec<(u64, Vec<u8>)>> {
+    mut accept: impl FnMut(T, u64, usize),
+) -> io::Result<()> {
     let bytes = fs::read(path)?;
-    let mut lines = Vec::new();
-    let mut start = 0;
-    for (at, byte) in bytes.iter().enumerate() {
-        if *byte == b'\n' {
-            if at > start {
-                lines.push((start as u64, bytes[start..at].to_vec()));
+    if mode == LoadMode::Repair && !bytes.is_empty() && !bytes.ends_with(b"\n") {
+        problems.push(format!(
+            "{}: the last line had no newline; one was appended",
+            path.display()
+        ));
+        let mut file = OpenOptions::new().append(true).open(path)?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+    }
+    let mut offset = 0;
+    for line in bytes.split(|byte| *byte == b'\n') {
+        if !line.is_empty() {
+            match serde_json::from_slice(line) {
+                Ok(record) => accept(record, offset, line.len()),
+                Err(error) => problems.push(format!(
+                    "{}: skipped a torn {stream} line at byte {offset}: {error}",
+                    path.display()
+                )),
             }
-            start = at + 1;
         }
+        offset += line.len() as u64 + 1;
     }
-    if start < bytes.len() {
-        lines.push((start as u64, bytes[start..].to_vec()));
-        if mode == LoadMode::Repair {
-            problems.push(format!(
-                "{}: the last line had no newline; one was appended",
-                path.display()
-            ));
-            let mut file = OpenOptions::new().append(true).open(path)?;
-            file.write_all(b"\n")?;
-            file.sync_all()?;
-        }
-    }
-    Ok(lines)
+    Ok(())
 }
 
 #[cfg(test)]

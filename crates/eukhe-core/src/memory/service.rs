@@ -227,6 +227,15 @@ enum Reply {
     },
 }
 
+impl Reply {
+    fn rendered(self) -> anyhow::Result<RenderedView> {
+        match self {
+            Reply::Rendered { view } => Ok(view),
+            other => Err(unexpected(&other)),
+        }
+    }
+}
+
 /// One line a client sends.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "frame", rename_all = "snake_case")]
@@ -247,6 +256,24 @@ enum ClientFrame {
 enum Outcome {
     Ok(Reply),
     Error(String),
+}
+
+impl From<anyhow::Result<Reply>> for Outcome {
+    fn from(result: anyhow::Result<Reply>) -> Self {
+        match result {
+            Ok(reply) => Self::Ok(reply),
+            Err(error) => Self::Error(format!("{error:#}")),
+        }
+    }
+}
+
+impl Outcome {
+    fn reply(self) -> anyhow::Result<Reply> {
+        match self {
+            Self::Ok(reply) => Ok(reply),
+            Self::Error(error) => Err(anyhow::anyhow!(error)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -407,16 +434,12 @@ impl Memory {
         verbatim: u64,
     ) -> anyhow::Result<RenderedView> {
         let within_ms = u64::try_from(within.as_millis()).unwrap_or(u64::MAX);
-        match self
-            .request(Request::SettledRender {
-                within_ms,
-                verbatim,
-            })
-            .await?
-        {
-            Reply::Rendered { view } => Ok(view),
-            other => Err(unexpected(&other)),
-        }
+        self.request(Request::SettledRender {
+            within_ms,
+            verbatim,
+        })
+        .await?
+        .rendered()
     }
 
     /// The view as it is now: a line not summarized yet shows the
@@ -426,10 +449,7 @@ impl Memory {
     ///
     /// Returns an error when the owner cannot be reached.
     pub async fn render(&self) -> anyhow::Result<RenderedView> {
-        match self.request(Request::Render).await? {
-            Reply::Rendered { view } => Ok(view),
-            other => Err(unexpected(&other)),
-        }
+        self.request(Request::Render).await?.rendered()
     }
 
     /// `zoom(id, n)`: the two lines under `id+n`, or message `id` whole
@@ -564,35 +584,33 @@ impl Memory {
     async fn request(&self, mut request: Request) -> anyhow::Result<Reply> {
         let deadline = Some(request.reply_deadline());
         for _ in 0..4 {
-            match self.link().await? {
+            let client = match self.link().await? {
                 Link::Owner(owner) => return owner.request(request).await,
-                Link::Client(client) => match answered(deadline, client.request(&request)).await? {
-                    Ok(Outcome::Ok(reply)) => return Ok(reply),
-                    Ok(Outcome::Error(error)) => return Err(anyhow::anyhow!(error)),
-                    Err(Disconnected) => {
-                        self.forget(&client).await;
-                        match &mut request {
-                            Request::Append { dedupe, .. } => *dedupe = true,
-                            Request::Import { .. } => anyhow::bail!(
-                                "the chat owner went away during an import; nothing after the last \
+                Link::Client(client) => client,
+            };
+            if let Ok(outcome) = answered(deadline, client.request(&request)).await? {
+                return outcome.reply();
+            }
+            self.forget(&client).await;
+            match &mut request {
+                Request::Append { dedupe, .. } => *dedupe = true,
+                Request::Import { .. } => anyhow::bail!(
+                    "the chat owner went away during an import; nothing after the last \
                                  reply is certain: check `chat status` before importing again"
-                            ),
-                            // A subscription has its own connection.
-                            Request::Subscribe => anyhow::bail!(
-                                "the chat owner went away during a subscription request"
-                            ),
-                            Request::SettledRender { .. }
-                            | Request::Render
-                            | Request::Zoom { .. }
-                            | Request::Date { .. }
-                            | Request::Tree { .. }
-                            | Request::Status
-                            | Request::Persist
-                            | Request::Close { .. }
-                            | Request::Parts => {}
-                        }
-                    }
-                },
+                ),
+                // A subscription has its own connection.
+                Request::Subscribe => {
+                    anyhow::bail!("the chat owner went away during a subscription request")
+                }
+                Request::SettledRender { .. }
+                | Request::Render
+                | Request::Zoom { .. }
+                | Request::Date { .. }
+                | Request::Tree { .. }
+                | Request::Status
+                | Request::Persist
+                | Request::Close { .. }
+                | Request::Parts => {}
             }
         }
         anyhow::bail!(

@@ -144,9 +144,7 @@ impl Chat {
         let mut nodes = Nodes::default();
         for NodeRecord { l, i, text, .. } in loaded.nodes {
             let part = Part { l, i };
-            // `(i+1)·2^l <= T` without overflow: `i < T >> l`.
-            let fits = l < 64 && i < total >> l;
-            if !fits {
+            if !part.fits(total) {
                 problems.push(format!(
                     "skipped node {l}/{i}: it lies past the {total} messages"
                 ));
@@ -233,6 +231,17 @@ impl Chat {
         usize::try_from(id)
             .ok()
             .and_then(|at| self.messages.get(at))
+    }
+
+    /// The log is contiguous: a message's position is its id.
+    pub(crate) fn messages(&self) -> &[MessageMeta] {
+        &self.messages
+    }
+
+    pub(crate) fn dates(&self, part: Part) -> (&str, &str) {
+        let date = |id| self.message(id).map_or("", |meta| meta.date.as_str());
+        let last = part.end().min(self.total()).saturating_sub(1);
+        (date(part.start()), date(last))
     }
 
     pub(crate) fn nodes(&self) -> &Nodes {

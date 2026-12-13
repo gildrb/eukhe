@@ -12,7 +12,7 @@ use super::chat::{Budgets, Chat};
 use super::labeled;
 use super::saved::load_view;
 use super::store::{LoadMode, Store};
-use super::view::{line_text, NodeTexts, Part, View};
+use super::view::{line_text, Part, View};
 
 /// What the written page holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,19 +33,22 @@ pub struct BrowseSummary {
 pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseSummary> {
     let (store, chat, problems, live) = load(dir).await?;
     let parts = live.as_ref().unwrap_or_else(|| chat.view()).parts();
-    let date_of = |id: u64| chat.message(id).map_or("", |meta| meta.date.as_str());
-    let span = |part: Part| {
-        let first = date_of(part.start());
-        let last = date_of(
-            part.end()
-                .saturating_sub(1)
-                .min(chat.total().saturating_sub(1)),
-        );
-        if first == last {
+    let row = |html: &mut String, part: Part, text: &str| {
+        let (first, last) = chat.dates(part);
+        let span = if first == last {
             first.to_string()
         } else {
             format!("{first} -> {last}")
-        }
+        };
+        let _ = write!(
+            html,
+            "<tr><td class=m>{}+{}</td><td class=m>{}</td><td class=m>{}</td><td><pre>{}</pre></td></tr>",
+            part.start(),
+            part.count(),
+            escape(&span),
+            text.len(),
+            escape(text)
+        );
     };
 
     let mut html = String::new();
@@ -78,26 +81,14 @@ pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseS
         "<h2>View</h2><table><tr><th>line</th><th>time span</th><th>bytes</th><th>text</th></tr>",
     );
     for part in parts {
-        let text = line_text(*part, chat.nodes());
-        let _ = write!(
-            html,
-            "<tr><td class=m>{}+{}</td><td class=m>{}</td><td class=m>{}</td><td><pre>{}</pre></td></tr>",
-            part.start(),
-            part.count(),
-            escape(&span(*part)),
-            text.len(),
-            escape(text)
-        );
+        row(&mut html, *part, line_text(*part, chat.nodes()));
     }
     html.push_str("</table>");
 
     html.push_str(
         "<h2>ROOT</h2><table><tr><th>id</th><th>date</th><th>bytes</th><th>message</th></tr>",
     );
-    for id in 0..chat.total() {
-        let Some(meta) = chat.message(id) else {
-            continue;
-        };
+    for (id, meta) in chat.messages().iter().enumerate() {
         let record = store.read_message(meta)?;
         let whole = labeled(record.kind, &record.text);
         let first_line = whole.lines().next().unwrap_or("");
@@ -112,36 +103,25 @@ pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseS
     }
     html.push_str("</table>");
 
-    let mut levels: BTreeMap<u32, Vec<Part>> = BTreeMap::new();
-    for (part, _) in chat.nodes().iter() {
-        levels.entry(part.l).or_default().push(part);
+    let mut levels: BTreeMap<u32, Vec<(Part, &str)>> = BTreeMap::new();
+    for (part, text) in chat.nodes().iter() {
+        levels.entry(part.l).or_default().push((part, text));
     }
     for (level, mut level_parts) in levels {
-        level_parts.sort_by_key(|part| part.i);
+        level_parts.sort_by_key(|(part, _)| part.i);
         let _ = write!(
             html,
             "<h2>Level {level} ({} messages per line)</h2><table><tr><th>line</th><th>time span</th><th>bytes</th><th>text</th></tr>",
             1u64 << level
         );
-        for part in level_parts {
-            let text = chat.nodes().node_text(part).unwrap_or("");
-            let _ = write!(
-                html,
-                "<tr><td class=m>{}+{}</td><td class=m>{}</td><td class=m>{}</td><td><pre>{}</pre></td></tr>",
-                part.start(),
-                part.count(),
-                escape(&span(part)),
-                text.len(),
-                escape(text)
-            );
+        for (part, text) in level_parts {
+            row(&mut html, part, text);
         }
         html.push_str("</table>");
     }
     html.push_str("</body></html>\n");
-    if let Some(parent) = out.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = out.parent().filter(|path| !path.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
     }
     std::fs::write(out, html)?;
     Ok(BrowseSummary {

@@ -19,6 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::sync::oneshot;
 
 use super::{ClientFrame, Outcome, Reply, ReplyFrame, Request};
+use crate::memory::store::optional;
 
 /// How long a claimer waits for another claimer's takeover lock.
 const CLAIM_LOCK_WAIT: Duration = Duration::from_secs(10);
@@ -80,7 +81,7 @@ async fn claim_locked(lock: &Path) -> anyhow::Result<Claim> {
         {
             return Ok(Claim::Held(stream));
         }
-        remove_if_present(lock)?;
+        optional(std::fs::remove_file(lock))?;
     }
     match crate::platform::endpoint::bind_endpoint(lock).await {
         Ok(listener) => return Ok(Claim::Owned(listener)),
@@ -94,7 +95,7 @@ async fn claim_locked(lock: &Path) -> anyhow::Result<Claim> {
         Ok(stream) => Ok(Claim::Held(stream)),
         Err(connect_error) => match io_kind(&connect_error) {
             Some(std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
-                remove_if_present(lock)?;
+                optional(std::fs::remove_file(lock))?;
                 Ok(Claim::Owned(
                     crate::platform::endpoint::bind_endpoint(lock).await?,
                 ))
@@ -109,14 +110,6 @@ async fn claim_locked(lock: &Path) -> anyhow::Result<Claim> {
 /// the short endpoint a `lock` too long to name one links to.
 pub(super) async fn connect_lock(lock: &Path) -> anyhow::Result<Box<dyn TransportStream>> {
     connect_transport(lock, eukhe_bend::rules::server_peer::PEER_RULES).await
-}
-
-fn remove_if_present(path: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
 }
 
 fn io_kind(error: &anyhow::Error) -> Option<std::io::ErrorKind> {
@@ -176,17 +169,11 @@ impl Client {
             async move {
                 let mut reader = BufReader::new(read_half);
                 let mut line = String::new();
-                loop {
-                    line.clear();
-                    match reader.read_line(&mut line).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {}
-                    }
-                    let Ok(frame) = serde_json::from_str::<ReplyFrame>(line.trim_end()) else {
-                        // A malformed reply means the peer is not a chat
-                        // owner of this version: drop the connection.
-                        break;
-                    };
+                // A malformed reply means the peer is not a chat
+                // owner of this version: drop the connection.
+                while let Some(frame) =
+                    read_frame::<ReplyFrame>(&mut reader, &mut line, usize::MAX).await
+                {
                     let waiter = pending
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -221,13 +208,6 @@ impl Client {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// Queue one frame for the writer task.
-    fn send(&self, frame: &ClientFrame) -> Result<(), Disconnected> {
-        let mut line = serde_json::to_string(frame).map_err(|_| Disconnected)?;
-        line.push('\n');
-        self.outgoing.send(line).map_err(|_| Disconnected)
-    }
-
     /// Send `request` and wait for its outcome. Dropping the future tells
     /// the owner to drop the wait.
     pub(super) async fn request(&self, request: &Request) -> Result<Outcome, Disconnected> {
@@ -240,10 +220,13 @@ impl Client {
         let sent = if self.is_closed() {
             Err(Disconnected)
         } else {
-            self.send(&ClientFrame::Request {
-                id,
-                request: request.clone(),
-            })
+            send_frame(
+                &self.outgoing,
+                &ClientFrame::Request {
+                    id,
+                    request: request.clone(),
+                },
+            )
         };
         if let Err(error) = sent {
             self.pending
@@ -281,8 +264,32 @@ impl Drop for CancelOnDrop<'_> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&id);
         // A closed connection has no waits left at the owner.
-        let _ = self.client.send(&ClientFrame::Cancel { id });
+        let _ = send_frame(&self.client.outgoing, &ClientFrame::Cancel { id });
     }
+}
+
+/// EOF, a failed read or a foreign frame all close the connection.
+pub(super) async fn read_frame<T: serde::de::DeserializeOwned>(
+    reader: &mut BufReader<Box<dyn AsyncReadHalf>>,
+    line: &mut String,
+    max_bytes: usize,
+) -> Option<T> {
+    line.clear();
+    let read = reader.read_line(line).await.ok()?;
+    if read == 0 || read > max_bytes {
+        return None;
+    }
+    serde_json::from_str(line.trim_end()).ok()
+}
+
+/// Queue one frame for the writer task.
+pub(super) fn send_frame(
+    outgoing: &tokio::sync::mpsc::UnboundedSender<String>,
+    frame: &impl serde::Serialize,
+) -> Result<(), Disconnected> {
+    let mut line = serde_json::to_string(frame).map_err(|_| Disconnected)?;
+    line.push('\n');
+    outgoing.send(line).map_err(|_| Disconnected)
 }
 
 /// Write queued lines in order until the queue closes or the peer goes

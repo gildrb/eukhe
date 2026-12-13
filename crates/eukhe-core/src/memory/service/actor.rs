@@ -19,7 +19,9 @@ use crate::memory::chat::{Batch, Budgets, Chat, Step};
 use crate::memory::compactor::{build_line, NodeRequest, ResponseStarted};
 use crate::memory::prompts::{compress_task, merge_task};
 use crate::memory::saved;
-use crate::memory::store::{note_scope, LoadMode, MessageRecord, NodeRecord, ScopeMark, Store};
+use crate::memory::store::{
+    note_scope, optional, LoadMode, MessageRecord, NodeRecord, ScopeMark, Store,
+};
 use crate::memory::view::{render_with, write_line, Part};
 use crate::memory::{cut, labeled, AppendKey, Kind, FAILURES, NODE, RETRY, VIEW_CEILING};
 
@@ -335,10 +337,7 @@ impl Actor {
             )),
         };
         // The requester may have stopped waiting; the work is done either way.
-        let _ = reply.send(match outcome {
-            Ok(reply) => Outcome::Ok(reply),
-            Err(error) => Outcome::Error(format!("{error:#}")),
-        });
+        let _ = reply.send(outcome.into());
     }
 
     fn append(
@@ -351,23 +350,24 @@ impl Actor {
         key: Option<AppendKey>,
     ) -> anyhow::Result<u64> {
         if dedupe {
-            let total = self.chat.total();
-            for id in (total.saturating_sub(DEDUPE_WINDOW as u64)..total).rev() {
-                let Some(meta) = self.chat.message(id) else {
-                    continue;
-                };
+            for (id, meta) in self
+                .chat
+                .messages()
+                .iter()
+                .enumerate()
+                .rev()
+                .take(DEDUPE_WINDOW)
+            {
                 if meta.kind == kind && meta.date == date {
                     let record = self.store.read_message(meta)?;
                     if record.text == text {
-                        return Ok(id);
+                        return Ok(id as u64);
                     }
                 }
             }
         }
         let id = self.write_message(kind, text, images, date, key)?;
-        self.save_view();
-        self.retry_failed();
-        self.pump();
+        self.after_append();
         Ok(id)
     }
 
@@ -387,15 +387,13 @@ impl Actor {
         let record = MessageRecord {
             i,
             kind,
-            size: kind.as_str().len() + 2 + text.len(),
+            size: MessageRecord::labeled_size(kind, &text),
             text,
             date,
             key,
         };
         let meta = self.store.append_message(&record, &day)?;
-        if let Some(key) = &record.key {
-            note_scope(&mut self.scopes, key, i);
-        }
+        note_scope(&mut self.scopes, record.key, i);
         let (id, batch) = self.chat.push_message(meta);
         if let Some(batch) = batch {
             // Logged even when it merged nothing: a restart reads whether
@@ -414,10 +412,14 @@ impl Actor {
         for item in items {
             self.write_message(item.kind, item.text, &[], item.date, None)?;
         }
+        self.after_append();
+        Ok(Reply::Imported { first, count })
+    }
+
+    fn after_append(&mut self) {
         self.save_view();
         self.retry_failed();
         self.pump();
-        Ok(Reply::Imported { first, count })
     }
 
     /// Save the view after a change (§3.2). A failure is reported in the
@@ -559,7 +561,7 @@ impl Actor {
             };
             for part in parts {
                 match self.prepare(part) {
-                    Ok(Prepared::Free(text)) => match self.save_node(part, &text) {
+                    Ok(Prepared::Free(text)) => match self.save_node(part, text) {
                         Ok(()) => built = true,
                         Err(error) => self.failed(part, &error, Lost::Disk),
                     },
@@ -657,23 +659,21 @@ impl Actor {
         }))
     }
 
-    fn save_node(&mut self, part: Part, text: &str) -> anyhow::Result<()> {
+    fn save_node(&mut self, part: Part, text: String) -> anyhow::Result<()> {
         let day = crate::platform::local_time(SystemTime::now())?.date();
-        self.store.append_node(
-            &NodeRecord {
-                l: part.l,
-                i: part.i,
-                text: text.to_string(),
-                size: text.len(),
-            },
-            &day,
-        )?;
-        self.chat.insert_node(part, text);
+        let record = NodeRecord {
+            l: part.l,
+            i: part.i,
+            size: text.len(),
+            text,
+        };
+        self.store.append_node(&record, &day)?;
+        self.chat.insert_node(part, &record.text);
         self.failures.remove(&part);
         self.built_lines.push(MemoryLine {
             id: part.start(),
             count: part.count(),
-            text: text.to_string(),
+            text: record.text,
         });
         Ok(())
     }
@@ -685,7 +685,7 @@ impl Actor {
         }
         match result {
             Ok(text) => {
-                if let Err(error) = self.save_node(part, &text) {
+                if let Err(error) = self.save_node(part, text) {
                     self.failed(part, &error, Lost::Disk);
                 }
             }
@@ -717,7 +717,7 @@ impl Actor {
             Lost::Call { mut input } => match pend.after(compactor::Outcome::Failed) {
                 Pend::Made => {
                     input.truncate(cut(&input).len());
-                    match self.save_node(part, &input) {
+                    match self.save_node(part, input) {
                         Ok(()) => {
                             tracing::warn!(
                                 target: "chat_memory",
@@ -849,10 +849,11 @@ impl Actor {
         if !self.turn_waits() {
             return false;
         }
+        let first_unbuilt = self.chat.first();
         let settled: Vec<(Instant, u64)> = self
             .view_waiters
             .iter()
-            .filter(|(_, waiter)| self.chat.settled(waiter.end))
+            .filter(|(_, waiter)| waiter.end <= first_unbuilt)
             .map(|(key, _)| *key)
             .collect();
         for key in &settled {
@@ -881,22 +882,20 @@ impl Actor {
     /// only for selected cues that have no built summary (H2.3).
     fn history(&self, end: u64) -> Outcome {
         let text = if end == 0 {
-            String::new()
+            Ok(String::new())
         } else {
             let parts = self.chat.view().kept(end);
-            match render_with(parts, self.chat.nodes(), VIEW_CEILING, |id| {
+            render_with(parts, self.chat.nodes(), VIEW_CEILING, |id| {
                 self.excerpt(id)
-            }) {
-                Ok(text) => text,
-                Err(error) => return Outcome::Error(format!("{error:#}")),
-            }
+            })
         };
-        Outcome::Ok(Reply::Rendered {
+        text.map(|text| Reply::Rendered {
             view: RenderedView {
                 messages: end,
                 text,
             },
         })
+        .into()
     }
 
     /// Commit the chat with git off the actor thread; a request that comes
@@ -998,42 +997,38 @@ pub(super) enum MemoryCommitError {
 /// runtime file existed gets its line); hooks and signing are off so a
 /// global configuration cannot block or prompt in the background.
 pub(super) fn commit(dir: &Path, git_dir: &Path) -> Result<(), MemoryCommitError> {
-    let git = |args: &[&str]| -> Result<std::process::Output, MemoryCommitError> {
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args([
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map_err(MemoryCommitError::Spawn)
-    };
-    let check = |output: std::process::Output,
-                 what: &'static str|
-     -> Result<std::process::Output, MemoryCommitError> {
-        if output.status.success() {
-            Ok(output)
-        } else {
-            Err(MemoryCommitError::Git {
-                what,
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            })
-        }
-    };
+    let git =
+        |what: &'static str, args: &[&str]| -> Result<std::process::Output, MemoryCommitError> {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args([
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .arg(what)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .map_err(MemoryCommitError::Spawn)?;
+            if output.status.success() {
+                Ok(output)
+            } else {
+                Err(MemoryCommitError::Git {
+                    what,
+                    stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                })
+            }
+        };
     if !git_dir.exists() {
-        check(git(&["init", "-q"])?, "init")?;
+        git("init", &["-q"])?;
     }
     let ignore = dir.join(".gitignore");
-    let mut ignored = match std::fs::read_to_string(&ignore) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(MemoryCommitError::ReadIgnore(error)),
-    };
+    let mut ignored = optional(std::fs::read_to_string(&ignore))
+        .map_err(MemoryCommitError::ReadIgnore)?
+        .unwrap_or_default();
     let missing: Vec<&str> = IGNORED
         .into_iter()
         .filter(|entry| !ignored.lines().any(|line| line == *entry))
@@ -1049,23 +1044,16 @@ pub(super) fn commit(dir: &Path, git_dir: &Path) -> Result<(), MemoryCommitError
         std::fs::write(&ignore, ignored).map_err(MemoryCommitError::WriteIgnore)?;
     }
     // A chat committed before the view was a cache tracks it: untrack it.
-    check(
-        git(&[
-            "rm",
-            "-q",
-            "--cached",
-            "--ignore-unmatch",
-            "--",
-            saved::VIEW_FILE,
-        ])?,
+    git(
         "rm",
+        &["-q", "--cached", "--ignore-unmatch", "--", saved::VIEW_FILE],
     )?;
-    check(git(&["add", "-A"])?, "add")?;
-    let status = check(git(&["status", "--porcelain"])?, "status")?;
+    git("add", &["-A"])?;
+    let status = git("status", &["--porcelain"])?;
     if status.stdout.is_empty() {
         return Ok(());
     }
-    check(git(&["commit", "-q", "-m", "chat"])?, "commit").map(|_| ())
+    git("commit", &["-q", "-m", "chat"]).map(|_| ())
 }
 
 /// A stored ISO date as the local date and time `date(id)` answers:

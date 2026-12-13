@@ -28,6 +28,11 @@ impl Part {
             })
     }
 
+    /// `(i+1)·2^l <= total`, without overflow.
+    pub(crate) fn fits(self, total: u64) -> bool {
+        self.l < 64 && self.i < total >> self.l
+    }
+
     pub(crate) fn children(self) -> [Self; 2] {
         let l = self.l - 1;
         let i = self.i * 2;
@@ -97,7 +102,7 @@ impl View {
         let mut by_start: BTreeMap<u64, Part> = (0..total).map(|i| (i, Part { l: 0, i })).collect();
         let mut skipped = Vec::new();
         for parent in merges {
-            if parent.l == 0 || parent.l >= 64 || parent.i >= total >> parent.l {
+            if parent.l == 0 || !parent.fits(total) {
                 skipped.push(parent);
                 continue;
             }
@@ -124,11 +129,11 @@ impl View {
         &self.parts
     }
 
-    /// Whether `part` is a line of the view (the lines are in order).
-    pub(crate) fn contains(&self, part: Part) -> bool {
-        self.parts
+    /// Whether `part` is one of these ordered view lines.
+    fn contains(parts: &[Part], part: Part) -> bool {
+        parts
             .binary_search_by_key(&part.start(), |known| known.start())
-            .is_ok_and(|at| self.parts[at] == part)
+            .is_ok_and(|at| parts[at] == part)
     }
 
     /// Bytes of line text, placeholders included.
@@ -146,7 +151,7 @@ impl View {
     /// A level-0 part in the view was built: its line now counts its
     /// summary instead of the placeholder.
     pub(crate) fn part_built(&mut self, part: Part, tree: &impl NodeTexts) {
-        if part.l == 0 && self.contains(part) {
+        if part.l == 0 && Self::contains(&self.parts, part) {
             self.size = self.size - PLACEHOLDER.len() + line_text(part, tree).len();
         }
     }
@@ -228,11 +233,11 @@ pub(crate) fn render_with<S: AsRef<str>, E>(
         struct Visible<'a, T>(&'a [Part], &'a T);
         impl<T: NodeTexts> NodeTexts for Visible<'_, T> {
             fn node_text(&self, part: Part) -> Option<&str> {
-                let at = self
-                    .0
-                    .binary_search_by_key(&part.start(), |p| p.start())
-                    .ok()?;
-                self.0[at].eq(&part).then(|| self.1.node_text(part))?
+                if View::contains(self.0, part) {
+                    self.1.node_text(part)
+                } else {
+                    None
+                }
             }
         }
         let visible = Visible(old, tree);
@@ -312,12 +317,10 @@ pub(crate) fn write_line<S: AsRef<str>, E>(
 pub(crate) fn tiled_end(parts: &[Part], total: u64) -> Option<u64> {
     let mut end = 0u64;
     for part in parts {
-        let count = 1u64.checked_shl(part.l).filter(|_| part.l < 63)?;
-        let start = part.i.checked_mul(count)?;
-        if start != end {
+        if part.l >= 63 || !part.fits(total) || part.start() != end {
             return None;
         }
-        end = start.checked_add(count).filter(|end| *end <= total)?;
+        end = part.end();
     }
     Some(end)
 }
