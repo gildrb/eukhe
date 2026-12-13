@@ -20,7 +20,6 @@ use eukhe_bend::rules::tool_call::{
     self as effect, AbortCause, Attempt, Begin, CallJournal, Enter, Intent, Recover, Replay, Stop,
 };
 use eukhe_chord::context::Context;
-use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_types::pi_ai::{
     AssistantContentBlock, JsonObject as PiJsonObject, JsonValue as PiJsonValue, Message,
@@ -231,12 +230,8 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
     // its tokens back before the entry commits, `privacy.anonymizeRemote`):
     // the arguments are the real strings already, and a second restore
     // would rewrite a literal that reads as a token.
-    let call = read_call(&runtime, &input, &cx).await?;
-    let tool = match &call {
-        Some(call) => offered(resolve_tool(&runtime, &input, &call.name, &cx).await?),
-        None => None,
-    };
-    let (call, tool) = match effect::enter(call, tool) {
+    let (call, tool) = resolve_call(&runtime, &input, &cx).await?;
+    let (call, tool) = match effect::enter(call, offered(tool)) {
         Enter::Run { call, tool } => (call, tool),
         Enter::Unavailable(call) => {
             let agent = runtime.agent(&cx).await?;
@@ -279,8 +274,6 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
         Ok(args) => args,
         Err(error) => return complete(&runtime, &input, &call, invalid(&error), &cx).await,
     };
-    let conversation_id = runtime.conversation_id();
-    let task_id = runtime.task_id().erase();
     let intent = ToolTaskCheckpoint::Execute {
         arguments: args.clone(),
         repairs: repairs.clone(),
@@ -299,19 +292,7 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
         .transpose()?,
         ToolTaskInput::Model { .. } => None,
     };
-    let (journal, begin) = CallJournal::open(Attempt::First);
-    runtime
-        .commit(
-            move |tx, _current| async move {
-                let live = tx.doc(&LIVE_DOC, conversation_id).await?;
-                if let Some(slot) = tool_slot(&live, task_id)? {
-                    begin_slot(&slot, begin, changed)?;
-                }
-                Ok(Some(NextTaskState::Running { checkpoint: intent }))
-            },
-            &cx,
-        )
-        .await?;
+    let journal = begin_call(&runtime, Attempt::First, changed, |_| Some(intent), &cx).await?;
     kill_point(effect_of(&tool).name(), "intended");
     run(&runtime, &input, &call, &tool, args, repairs, journal, &cx).await
 }
@@ -320,19 +301,40 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
 /// start marks it running (a nested slot also shows the arguments the call
 /// runs with, `changed` when they differ from its input's); a rerun's clear
 /// drops what the interrupted attempt published.
-fn begin_slot(slot: &Draft, begin: Begin, changed: Option<JsonValue>) -> SessionResult<()> {
-    match begin {
-        Begin::Start => {
-            slot.set("status", "running")?;
-            if let Some(arguments) = changed {
-                if is_nested_slot(slot)? {
-                    slot.set("arguments", arguments)?;
+async fn begin_call(
+    runtime: &Runtime,
+    attempt: Attempt,
+    changed: Option<JsonValue>,
+    checkpoint: impl FnOnce(ToolTaskCheckpoint) -> Option<ToolTaskCheckpoint> + Send + 'static,
+    cx: &Context,
+) -> SessionResult<CallJournal> {
+    let conversation_id = runtime.conversation_id();
+    let task_id = runtime.task_id().erase();
+    let (journal, begin) = CallJournal::open(attempt);
+    runtime
+        .commit(
+            move |tx, current| async move {
+                let live = tx.doc(&LIVE_DOC, conversation_id).await?;
+                if let Some(slot) = tool_slot(&live, task_id)? {
+                    match begin {
+                        Begin::Start => {
+                            slot.set("status", "running")?;
+                            if let Some(arguments) = changed {
+                                if is_nested_slot(&slot)? {
+                                    slot.set("arguments", arguments)?;
+                                }
+                            }
+                        }
+                        Begin::Clear => clear_progress(&slot)?,
+                    }
                 }
-            }
-        }
-        Begin::Clear => clear_progress(slot)?,
-    }
-    Ok(())
+                Ok(checkpoint(current.checkpoint)
+                    .map(|checkpoint| NextTaskState::Running { checkpoint }))
+            },
+            cx,
+        )
+        .await?;
+    Ok(journal)
 }
 
 /// Recovery after intent, in the order of spec O13. A call of a probed
@@ -356,71 +358,51 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
         ));
     };
     let input = task.input;
-    let call = read_call(&runtime, &input, &cx).await?;
-    let tool = match &call {
-        Some(call) => offered(resolve_tool(&runtime, &input, &call.name, &cx).await?),
-        None => None,
-    };
+    let (call, tool) = resolve_call(&runtime, &input, &cx).await?;
+    let tool = offered(tool);
     let probe = tool.as_ref().and_then(|(tool, _)| tool.probe.clone());
-    let (call, tool) = match (call, tool, probe) {
+    let recovery = match (call, tool, probe) {
         (Some(call), Some((tool, now)), Some(probe)) => {
             let policy = repeat_policy(policy(replay), now);
             match probed(&probe, record, Mode::Resume, policy).await {
-                Verdict::Launch => (call, tool),
+                Verdict::Launch => Recover::Rerun { call, tool },
                 Verdict::Adopt => {
                     let result = landed(&call);
                     return complete(&runtime, &input, &call, result, &cx).await;
                 }
-                Verdict::Interrupt => {
-                    return interrupt(&runtime, &input, &call, Some(&tool), &cx).await
-                }
+                Verdict::Interrupt => Recover::Interrupted {
+                    call,
+                    tool: Some(tool),
+                },
                 Verdict::Abandon | Verdict::Skip | Verdict::Settled => {
                     return Err(inconsistent_verdict())
                 }
             }
         }
-        (call, tool, _unprobed) => match effect::recover(call, policy(replay), tool) {
-            Recover::Rerun { call, tool } => (call, tool),
-            Recover::Interrupted { call, tool } => {
-                return interrupt(&runtime, &input, &call, tool.as_deref(), &cx).await
-            }
-            Recover::Missing => return Err(missing(&input)),
-        },
+        (call, tool, _unprobed) => effect::recover(call, policy(replay), tool),
+    };
+    let (call, tool) = match recovery {
+        Recover::Rerun { call, tool } => (call, tool),
+        Recover::Interrupted { call, tool } => {
+            return interrupt(&runtime, &input, &call, tool.as_deref(), &cx).await
+        }
+        Recover::Missing => return Err(missing(&input)),
     };
     // The rerun reports from scratch; its journal clears what the interrupted attempt published.
-    let conversation_id = runtime.conversation_id();
-    let task_id = runtime.task_id().erase();
-    let (journal, begin) = CallJournal::open(Attempt::Rerun);
-    runtime
-        .commit(
-            move |tx, current| async move {
-                let live = tx.doc(&LIVE_DOC, conversation_id).await?;
-                if let Some(slot) = tool_slot(&live, task_id)? {
-                    begin_slot(&slot, begin, None)?;
-                }
-                // The rerun records its own probe: the last attempt's change never landed.
-                Ok(match current.checkpoint {
-                    ToolTaskCheckpoint::Execute {
-                        arguments,
-                        repairs,
-                        replay,
-                        probe: Some(_),
-                    } => Some(NextTaskState::Running {
-                        checkpoint: ToolTaskCheckpoint::Execute {
-                            arguments,
-                            repairs,
-                            replay,
-                            probe: None,
-                        },
-                    }),
-                    ToolTaskCheckpoint::Execute { probe: None, .. } | ToolTaskCheckpoint::Call => {
-                        None
-                    }
-                })
-            },
-            &cx,
-        )
-        .await?;
+    // The rerun records its own probe: the last attempt's change never landed.
+    let journal = begin_call(
+        &runtime,
+        Attempt::Rerun,
+        /*changed*/ None,
+        |mut checkpoint| {
+            let ToolTaskCheckpoint::Execute { probe, .. } = &mut checkpoint else {
+                return None;
+            };
+            probe.take().map(|_| checkpoint)
+        },
+        &cx,
+    )
+    .await?;
     run(
         &runtime, &input, &call, &tool, arguments, repairs, journal, &cx,
     )
@@ -433,11 +415,7 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
 /// with it: adopt a change that landed, report not started one that never
 /// will, else report it interrupted.
 async fn abort(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()> {
-    let call = read_call(&runtime, &task.input, &cx).await?;
-    let tool = match &call {
-        Some(call) => resolve_tool(&runtime, &task.input, &call.name, &cx).await?,
-        None => None,
-    };
+    let (call, tool) = resolve_call(&runtime, &task.input, &cx).await?;
     let retain = retain_of(tool.as_deref());
     // Abandoned after a restart (`TaskOptions.abandon_on_restart`): say whether the call may have run.
     let cause = match task.abort_reason {
@@ -682,65 +660,62 @@ fn retain_of(tool: Option<&ToolRegistration>) -> OutputRetain {
     }
 }
 
-/// The called tool: among the tools the model is offered for a model-issued
-/// call, else among those tools may call.
-async fn resolve_tool(
-    runtime: &Runtime,
-    input: &ToolTaskInput,
-    name: &str,
-    cx: &Context,
-) -> SessionResult<Option<Arc<ToolRegistration>>> {
-    let agent = runtime.agent(cx).await?;
-    let tools = match input {
-        ToolTaskInput::Model { .. } => &agent.tools,
-        ToolTaskInput::Nested { .. } => &agent.callable,
-    };
-    Ok(tools.iter().find(|tool| tool.name == name).cloned())
-}
-
 /// The call: from the input for a nested call, which hooks see with its
 /// parent, else the tool call `call_id` of the committed assistant entry;
 /// `None` when no committed entry holds it.
-async fn read_call(
+async fn resolve_call(
     runtime: &Runtime,
     input: &ToolTaskInput,
     cx: &Context,
-) -> SessionResult<Option<ToolHookCall>> {
-    let (assistant, call_id) = match input {
+) -> SessionResult<(Option<ToolHookCall>, Option<Arc<ToolRegistration>>)> {
+    let call = match input {
         ToolTaskInput::Nested {
             parent,
             parent_call_id,
             call,
             ..
-        } => {
-            return Ok(Some(ToolHookCall {
-                call: call.clone(),
-                parent: Some(ToolCallParent {
-                    task_id: *parent,
-                    call_id: parent_call_id.clone(),
-                }),
-            }))
-        }
-        ToolTaskInput::Model { assistant, call_id } => (*assistant, call_id),
-    };
-    let entry = runtime.typed_entry(&ASSISTANT_ENTRY, assistant, cx).await?;
-    let call = entry.and_then(
-        |entry| match entry.into_entry().model?.into_iter().next()? {
-            Message::Assistant(message) => {
+        } => Some(ToolHookCall {
+            call: call.clone(),
+            parent: Some(ToolCallParent {
+                task_id: *parent,
+                call_id: parent_call_id.clone(),
+            }),
+        }),
+        ToolTaskInput::Model { assistant, call_id } => {
+            let entry = runtime
+                .typed_entry(&ASSISTANT_ENTRY, *assistant, cx)
+                .await?;
+            entry.and_then(|entry| {
+                let Message::Assistant(message) = entry.into_entry().model?.into_iter().next()?
+                else {
+                    return None;
+                };
                 message
                     .content
                     .into_iter()
                     .find_map(|content| match content {
-                        AssistantContentBlock::ToolCall(call) if call.id == *call_id => Some(call),
+                        AssistantContentBlock::ToolCall(call) if call.id == *call_id => {
+                            Some(ToolHookCall { call, parent: None })
+                        }
                         AssistantContentBlock::ToolCall(_)
                         | AssistantContentBlock::Text(_)
                         | AssistantContentBlock::Thinking(_) => None,
                     })
-            }
-            Message::System(_) | Message::User(_) | Message::ToolResult(_) => None,
-        },
-    );
-    Ok(call.map(|call| ToolHookCall { call, parent: None }))
+            })
+        }
+    };
+    let Some(call) = call else {
+        return Ok((None, None));
+    };
+    // The called tool: among the tools the model is offered for a model-issued
+    // call, else among those tools may call.
+    let agent = runtime.agent(cx).await?;
+    let tools = match input {
+        ToolTaskInput::Model { .. } => &agent.tools,
+        ToolTaskInput::Nested { .. } => &agent.callable,
+    };
+    let tool = tools.iter().find(|tool| tool.name == call.name).cloned();
+    Ok((Some(call), tool))
 }
 
 /// Why a call's arguments are invalid; its Display is the
@@ -834,7 +809,7 @@ async fn before_tool(
     args: PiJsonObject,
     cx: &Context,
 ) -> SessionResult<(PiJsonObject, Option<String>)> {
-    let state = Arc::new(Mutex::new((args, None::<String>)));
+    let state = Mutex::new((args, None::<String>));
     let hook_api = runtime.hook_api();
     let signal = runtime.signal();
     runtime
@@ -842,20 +817,20 @@ async fn before_tool(
         .each(
             |hooks: &ToolHooks| hooks.before_tool.clone(),
             |hook| {
-                let state = Arc::clone(&state);
-                let hook_api = hook_api.clone();
-                let signal = signal.clone();
-                let mut probe = call.clone();
-                let cx = cx.clone();
+                let state = &state;
+                let hook_api = &hook_api;
+                let signal = &signal;
                 async move {
-                    {
+                    let probe = {
                         let current = state.lock().unwrap_or_else(PoisonError::into_inner);
                         if current.1.is_some() {
                             return Ok(());
                         }
-                        probe.call.arguments = current.0.clone();
-                    }
-                    let decision = hook(&probe, &hook_api, &cx).await;
+                        let mut probe = call.clone();
+                        probe.call.arguments.clone_from(&current.0);
+                        probe
+                    };
+                    let decision = hook(&probe, hook_api, cx).await;
                     let mut current = state.lock().unwrap_or_else(PoisonError::into_inner);
                     match decision {
                         Ok(Some(decision)) => {
@@ -866,39 +841,15 @@ async fn before_tool(
                             }
                         }
                         Ok(None) => {}
-                        Err(error) => {
-                            if signal.aborted() {
-                                return Err(error);
-                            }
-                            current.1 = Some(error.to_string());
-                        }
+                        Err(error) if signal.aborted() => return Err(error),
+                        Err(error) => current.1 = Some(error.to_string()),
                     }
                     Ok(())
                 }
             },
         )
         .await?;
-    let (args, block) = std::mem::take(&mut *state.lock().unwrap_or_else(PoisonError::into_inner));
-    Ok((args, block))
-}
-
-/// Abort every nested call the call `task_id` owns and answer their ids,
-/// lowest first.
-async fn abort_nested_calls(
-    runtime: &Runtime,
-    task_id: TaskId,
-    cx: &Context,
-) -> SessionResult<Vec<TaskId>> {
-    // A crash in between leaves the call in `execute`: a safe rerun reattaches to the calls, an interruption ends here.
-    let index = match runtime.snapshot(&NESTED_CALLS_DOC, task_id, cx).await? {
-        Some(index) => from_json::<NestedCalls>(&JsonValue::Object(index))?,
-        None => NestedCalls::default(),
-    };
-    let mut nested_ids: Vec<TaskId> = index.calls.into_values().collect();
-    nested_ids.sort_unstable();
-    // Mark them all before waiting for any: one may run until a sibling is cancelled.
-    futures::future::try_join_all(nested_ids.iter().map(|id| runtime.abort_owned(*id, cx))).await?;
-    Ok(nested_ids)
+    Ok(state.into_inner().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Commit the tool's terminal state and mark its slot done. A model-issued
@@ -933,7 +884,16 @@ where
 {
     let conversation_id = runtime.conversation_id();
     let task_id = runtime.task_id().erase();
-    let nested_ids = abort_nested_calls(runtime, task_id, cx).await?;
+    // Abort every nested call this call owns, lowest id first.
+    // A crash in between leaves the call in `execute`: a safe rerun reattaches to the calls, an interruption ends here.
+    let index = match runtime.snapshot(&NESTED_CALLS_DOC, task_id, cx).await? {
+        Some(index) => from_json::<NestedCalls>(&JsonValue::Object(index))?,
+        None => NestedCalls::default(),
+    };
+    let mut nested_ids: Vec<TaskId> = index.calls.into_values().collect();
+    nested_ids.sort_unstable();
+    // Mark them all before waiting for any: one may run until a sibling is cancelled.
+    futures::future::try_join_all(nested_ids.iter().map(|id| runtime.abort_owned(*id, cx))).await?;
     let input = input.clone();
     let call = call.clone();
     let clock = runtime.clone();
@@ -979,16 +939,14 @@ where
                                 call.id
                             )));
                         }
-                        let stored = NestedResultState {
-                            result: nested.clone(),
-                        };
+                        let stored = NestedResultState { result: nested };
                         tx.doc_member(&NESTED_RESULT_DOC, (*parent, &task_id.to_string()), &stored)
                             .await?;
                         if let Some(slot) = &slot {
                             if is_nested_slot(slot)? {
                                 finish_slot(slot)?;
                                 let output = result.output.as_deref().unwrap_or_default();
-                                slot.set("summary", to_json(&summary_of(&nested, output))?)?;
+                                slot.set("summary", to_json(&summary_of(&stored.result, output))?)?;
                             }
                         }
                         ToolTaskResult::Nested
@@ -1007,7 +965,7 @@ where
                             }
                         }
                         let control = match ending {
-                            ToolEnding::Completed => result.control.clone(),
+                            ToolEnding::Completed => result.control,
                             ToolEnding::Aborted | ToolEnding::Failed { .. } => None,
                         };
                         ToolTaskResult::Model {
