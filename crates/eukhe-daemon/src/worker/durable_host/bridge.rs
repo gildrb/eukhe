@@ -11,7 +11,7 @@
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eukhe_chord::context::{with_cancel, CancelContext, Context, BACKGROUND_CONTEXT};
@@ -39,6 +39,7 @@ use futures::FutureExt as _;
 use serde_json::{json, Value};
 use tokio::task::JoinHandle;
 
+use super::lock;
 use super::suspended::resubmit_request;
 use super::translator::{CoalesceMode, EventTranslator, RetryPolicySource};
 use crate::worker::{EventPump, SessionCore};
@@ -49,10 +50,6 @@ pub(crate) const UPDATE_FLUSH_INTERVAL: Duration = Duration::from_millis(50);
 /// Bridges are numbered so a stopped bridge's late callbacks never touch
 /// its successor's view.
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How a queued input waits in the inbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -395,10 +392,8 @@ fn apply_batch(
                     crate::worker::emit_event_locked(&mut core, &sink.events, *frame);
                 }
                 Step::Inbox => {
-                    if let Some(inbox) = inbox.take() {
-                        if let Some(view) = core.view.as_mut() {
-                            view.inbox = inbox;
-                        }
+                    if let (Some(view), Some(inbox)) = (&mut core.view, inbox.take()) {
+                        view.inbox = inbox;
                     }
                 }
                 Step::Project(active) => {
@@ -519,11 +514,6 @@ fn step_active(
     let Some(active) = active.as_mut() else {
         return false;
     };
-    let phase_rank = |phase: &str| match phase {
-        "running" => 2,
-        "committing" => 1,
-        _ => 0,
-    };
     let phase = match frame.message() {
         Some(AgentMessage::User(_)) => "committing",
         Some(AgentMessage::Assistant(_)) => "running",
@@ -536,10 +526,10 @@ fn step_active(
         )
         | None => return false,
     };
-    if phase_rank(phase) <= phase_rank(&active.phase) {
+    if active.phase == "running" || active.phase == phase {
         return false;
     }
-    active.phase = phase.to_string();
+    phase.clone_into(&mut active.phase);
     true
 }
 
@@ -845,36 +835,31 @@ pub async fn inbox_previews(
     Ok(state
         .items
         .into_iter()
-        .filter_map(|item| match item {
-            InboxItem::Steer {
+        .filter_map(|item| {
+            let (mode, id, content, entry, origin) = match item {
+                InboxItem::Steer {
+                    id,
+                    content,
+                    entry,
+                    origin,
+                } => (QueuedMode::Steer, id, content, entry, origin),
+                InboxItem::FollowUp {
+                    id,
+                    content,
+                    entry,
+                    origin,
+                } => (QueuedMode::FollowUp, id, content, entry, origin),
+                InboxItem::Write { .. } => return None,
+            };
+            Some(QueuedInput {
                 id,
-                content,
-                entry,
-                origin,
-            } => Some(QueuedInput {
-                id,
-                mode: QueuedMode::Steer,
+                mode,
                 text: content_preview(&content),
                 content,
                 entry,
                 origin,
                 request: Some(resubmit_request(id)),
-            }),
-            InboxItem::FollowUp {
-                id,
-                content,
-                entry,
-                origin,
-            } => Some(QueuedInput {
-                id,
-                mode: QueuedMode::FollowUp,
-                text: content_preview(&content),
-                content,
-                entry,
-                origin,
-                request: Some(resubmit_request(id)),
-            }),
-            InboxItem::Write { .. } => None,
+            })
         })
         .collect())
 }
