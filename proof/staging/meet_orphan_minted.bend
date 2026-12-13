@@ -18,7 +18,7 @@ def om.fin(+x: String, -s: String, +all: List<&2, Sg.Seen>, ms: LA.mi.MS(x), eb:
     Equal.cong(String, Bool, z => LawsBase.text_has_name(z, all), Staging.sp_mint(t, l, id), x, Equal.sym(String, x, Staging.sp_mint(t, l, id), ex)), eb)
   (t, (l, (id, (eq, (ht, (hid, hn))))))
 
-def om.lock(a: Bool, b: Bool, +x: String, -s: String, +all: List<&2, Sg.Seen>, ea: {LA.sp_swept(x) == a : Bool}, eb: {LawsBase.text_has_name(x, all) == b : Bool}, us: {s == String.append(x, ".lock") : String}, r: {LA.rr.m.lock(a, b) == Sg.MOrphan{} : Sg.Met}) -> om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}, all):
+def om.lock(a: Bool, b: Bool, +x: String, -s: String, +all: List<&2, Sg.Seen>, ea: {Staging.sp_swept(x) == a : Bool}, eb: {LawsBase.text_has_name(x, all) == b : Bool}, us: {s == String.append(x, ".lock") : String}, r: {Staging.sp_met.lock(a, b) == Sg.MOrphan{} : Sg.Met}) -> om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}, all):
   match a b:
     case True{} True{}:
       LA.mi.absurd_o(om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}, all), Sg.MKeep{}, r, Unit{})
@@ -29,23 +29,23 @@ def om.lock(a: Bool, b: Bool, +x: String, -s: String, +all: List<&2, Sg.Seen>, e
     case False{} False{}:
       LA.mi.absurd_o(om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}, all), Sg.MKeep{}, r, Unit{})
 
-def om.file(m: Maybe<&2, String>, -s: String, +all: List<&2, Sg.Seen>, us: LA.mi.US(".lock", s, m), r: {LA.rr.m.file(m, all) == Sg.MOrphan{} : Sg.Met}) -> om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}, all):
+def om.file(m: Maybe<&2, String>, -s: String, +all: List<&2, Sg.Seen>, us: LA.mi.US(".lock", s, m), r: {Staging.sp_met.file(m, all) == Sg.MOrphan{} : Sg.Met}) -> om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}, all):
   match m:
     case None{}:
       LA.mi.absurd_o(om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}, all), Sg.MKeep{}, r, Unit{})
     case Some{+x}:
-      om.lock(LA.sp_swept(x), LawsBase.text_has_name(x, all), x, s, all, {==}, {==}, us, r)
+      om.lock(Staging.sp_swept(x), LawsBase.text_has_name(x, all), x, s, all, {==}, {==}, us, r)
 
 # an entry the real rule judges as a lock file is the lock file of a
 # minted name whose directory is not in the listing
-def om.m(e: Sg.Seen, +all: List<&2, Sg.Seen>, r: {LA.rr.m(e, all) == Sg.MOrphan{} : Sg.Met}) -> om.G(Some{e}, all):
+def om.m(e: Sg.Seen, +all: List<&2, Sg.Seen>, r: {Staging.sp_met(e, all) == Sg.MOrphan{} : Sg.Met}) -> om.G(Some{e}, all):
   match e:
     case Sg.Seen{n, k}:
       match n:
         case Sg.Utf{+s}:
           match k:
             case Sg.KDir{+main}:
-              LA.mi.absurd_o(om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}, all), LA.rr.m.dir(LA.sp_swept(s), main), r, LA.mi.dir_o(om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}, all), LA.sp_swept(s), main))
+              LA.mi.absurd_o(om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}, all), Staging.sp_met.dir(Staging.sp_swept(s), main), r, LA.mi.dir_o(om.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}, all), Staging.sp_swept(s), main))
             case Sg.KFile{}:
               om.file(LawsBase.text_unsuffix(".lock", s), s, all, LA.mi.uns(".lock", s), r)
             case Sg.KOther{}:
@@ -53,7 +53,7 @@ def om.m(e: Sg.Seen, +all: List<&2, Sg.Seen>, r: {LA.rr.m(e, all) == Sg.MOrphan{
         case Sg.Raw{}:
           match k:
             case Sg.KDir{+main}:
-              LA.mi.absurd_o(om.G(Some{Sg.Seen{Sg.Raw{}, Sg.KDir{main}}}, all), LA.rr.m.dir(False{}, main), r, LA.mi.dir_o(om.G(Some{Sg.Seen{Sg.Raw{}, Sg.KDir{main}}}, all), False{}, main))
+              LA.mi.absurd_o(om.G(Some{Sg.Seen{Sg.Raw{}, Sg.KDir{main}}}, all), Staging.sp_met.dir(False{}, main), r, LA.mi.dir_o(om.G(Some{Sg.Seen{Sg.Raw{}, Sg.KDir{main}}}, all), False{}, main))
             case Sg.KFile{}:
               LA.mi.absurd_o(om.G(Some{Sg.Seen{Sg.Raw{}, Sg.KFile{}}}, all), Sg.MKeep{}, r, Unit{})
             case Sg.KOther{}:
@@ -68,7 +68,7 @@ def om.at(es: List<&2, Sg.Seen>, k: Nat, +all: List<&2, Sg.Seen>, h: {List.get(&
       match k:
         case 0n:
           +hm = Equal.cong(Maybe<&2, Sg.Met>, Sg.Met, z => LA.mi.val(z), Some{Sg.met(e, all)}, Some{Sg.MOrphan{}}, h)
-          om.m(e, all, Equal.trans(Sg.Met, LA.rr.m(e, all), Sg.met(e, all), Sg.MOrphan{}, Equal.sym(Sg.Met, Sg.met(e, all), LA.rr.m(e, all), LA.rr.met(e, all)), hm))
+          om.m(e, all, Equal.trans(Sg.Met, Staging.sp_met(e, all), Sg.met(e, all), Sg.MOrphan{}, Equal.sym(Sg.Met, Sg.met(e, all), Staging.sp_met(e, all), LA.rr.met(e, all)), hm))
         case 1n+j:
           om.at(rest, j, all, h)
 

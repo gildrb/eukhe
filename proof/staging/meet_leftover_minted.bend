@@ -14,30 +14,30 @@ def ml.fin(-s: String, +main: Bool, ms: LA.mi.MS(s)) -> ml.G(Some{Sg.Seen{Sg.Utf
   (+t, (+l, (+id, (es, (ht, hid))))) = ms
   (t, (l, (id, (main, (Equal.cong(String, Maybe<&2, Sg.Seen>, z => Some{Sg.Seen{Sg.Utf{z}, Sg.KDir{main}}}, s, Staging.sp_mint(t, l, id), es), (ht, hid))))))
 
-def ml.dir(sw: Bool, +s: String, +main: Bool, esw: {LA.sp_swept(s) == sw : Bool}, r: {LA.rr.m.dir(sw, main) == Sg.MLeftover{} : Sg.Met}) -> ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}):
+def ml.dir(sw: Bool, +s: String, +main: Bool, esw: {Staging.sp_swept(s) == sw : Bool}, r: {Staging.sp_met.dir(sw, main) == Sg.MLeftover{} : Sg.Met}) -> ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}):
   match sw:
     case True{}:
       ml.fin(s, main, LA.mi.swept(s, esw))
     case False{}:
-      LA.mi.absurd_l(ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}), LA.rr.m.dir(False{}, main), r, LA.mi.dirf_l(ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}), main))
+      LA.mi.absurd_l(ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}), Staging.sp_met.dir(False{}, main), r, LA.mi.dirf_l(ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}}), main))
 
 # an entry the real rule judges as a directory is a directory with a minted name
-def ml.m(e: Sg.Seen, +all: List<&2, Sg.Seen>, r: {LA.rr.m(e, all) == Sg.MLeftover{} : Sg.Met}) -> ml.G(Some{e}):
+def ml.m(e: Sg.Seen, +all: List<&2, Sg.Seen>, r: {Staging.sp_met(e, all) == Sg.MLeftover{} : Sg.Met}) -> ml.G(Some{e}):
   match e:
     case Sg.Seen{n, k}:
       match n:
         case Sg.Utf{+s}:
           match k:
             case Sg.KDir{+main}:
-              ml.dir(LA.sp_swept(s), s, main, {==}, r)
+              ml.dir(Staging.sp_swept(s), s, main, {==}, r)
             case Sg.KFile{}:
-              LA.mi.absurd_l(ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}), LA.rr.m.file(LawsBase.text_unsuffix(".lock", s), all), r, LA.mi.file_l(ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}), LawsBase.text_unsuffix(".lock", s), all))
+              LA.mi.absurd_l(ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}), Staging.sp_met.file(LawsBase.text_unsuffix(".lock", s), all), r, LA.mi.file_l(ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KFile{}}}), LawsBase.text_unsuffix(".lock", s), all))
             case Sg.KOther{}:
               LA.mi.absurd_l(ml.G(Some{Sg.Seen{Sg.Utf{s}, Sg.KOther{}}}), Sg.MKeep{}, r, Unit{})
         case Sg.Raw{}:
           match k:
             case Sg.KDir{+main}:
-              LA.mi.absurd_l(ml.G(Some{Sg.Seen{Sg.Raw{}, Sg.KDir{main}}}), LA.rr.m.dir(False{}, main), r, LA.mi.dirf_l(ml.G(Some{Sg.Seen{Sg.Raw{}, Sg.KDir{main}}}), main))
+              LA.mi.absurd_l(ml.G(Some{Sg.Seen{Sg.Raw{}, Sg.KDir{main}}}), Staging.sp_met.dir(False{}, main), r, LA.mi.dirf_l(ml.G(Some{Sg.Seen{Sg.Raw{}, Sg.KDir{main}}}), main))
             case Sg.KFile{}:
               LA.mi.absurd_l(ml.G(Some{Sg.Seen{Sg.Raw{}, Sg.KFile{}}}), Sg.MKeep{}, r, Unit{})
             case Sg.KOther{}:
@@ -52,7 +52,7 @@ def ml.at(es: List<&2, Sg.Seen>, k: Nat, +all: List<&2, Sg.Seen>, h: {List.get(&
       match k:
         case 0n:
           +hm = Equal.cong(Maybe<&2, Sg.Met>, Sg.Met, z => LA.mi.val(z), Some{Sg.met(e, all)}, Some{Sg.MLeftover{}}, h)
-          ml.m(e, all, Equal.trans(Sg.Met, LA.rr.m(e, all), Sg.met(e, all), Sg.MLeftover{}, Equal.sym(Sg.Met, Sg.met(e, all), LA.rr.m(e, all), LA.rr.met(e, all)), hm))
+          ml.m(e, all, Equal.trans(Sg.Met, Staging.sp_met(e, all), Sg.met(e, all), Sg.MLeftover{}, Equal.sym(Sg.Met, Sg.met(e, all), Staging.sp_met(e, all), LA.rr.met(e, all)), hm))
         case 1n+j:
           ml.at(rest, j, all, h)
 
