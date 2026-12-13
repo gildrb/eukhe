@@ -11,17 +11,11 @@
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
-use crate::utils::js::{js_ordered_object, number_to_js_string};
-use crate::utils::validation::js_value::{JsError, JsErrorKind};
+use crate::utils::js::{js_object_entries, js_ordered_object, number_to_js_string};
+use crate::utils::validation::js_value::{is_unsafe_property_key, JsError, JsErrorKind};
 
 /// The non-enumerable `TypeBox` markers (never serialized).
-pub(crate) const HIDDEN_KEYS: [&str; 5] =
-    ["~kind", "~optional", "~readonly", "~immutable", "~unsafe"];
-
-/// `Guard.IsUnsafePropertyKey`.
-fn is_unsafe_key(key: &str) -> bool {
-    matches!(key, "__proto__" | "constructor" | "prototype")
-}
+const HIDDEN_KEYS: [&str; 5] = ["~kind", "~optional", "~readonly", "~immutable", "~unsafe"];
 
 // ------------------------------------------------------------------
 // Guards
@@ -90,7 +84,7 @@ pub(crate) fn memory_clone(value: &JsonValue) -> JsonValue {
         JsonValue::Array(items) => JsonValue::Array(items.iter().map(memory_clone).collect()),
         JsonValue::Object(map) => JsonValue::Object(
             map.iter()
-                .filter(|(key, _)| !is_unsafe_key(key))
+                .filter(|(key, _)| !is_unsafe_property_key(key))
                 .map(|(key, value)| (key.clone(), memory_clone(value)))
                 .collect(),
         ),
@@ -164,7 +158,7 @@ fn options_of(value: &JsonValue, keys: &[&str]) -> JsonObject {
         .collect()
 }
 
-pub(crate) fn add_optional(value: &JsonValue) -> JsonValue {
+fn add_optional(value: &JsonValue) -> JsonValue {
     update(
         value,
         &[("~optional", JsonValue::Bool(true))],
@@ -172,12 +166,27 @@ pub(crate) fn add_optional(value: &JsonValue) -> JsonValue {
     )
 }
 
-pub(crate) fn add_readonly(value: &JsonValue) -> JsonValue {
+fn add_readonly(value: &JsonValue) -> JsonValue {
     update(
         value,
         &[("~readonly", JsonValue::Bool(true))],
         &JsonObject::new(),
     )
+}
+
+/// Re-applies the optional and readonly modifiers, optional first: the order
+/// `Memory.Update` writes them in.
+fn with_modifiers(value: JsonValue, optional: bool, readonly: bool) -> JsonValue {
+    let value = if optional {
+        add_optional(&value)
+    } else {
+        value
+    };
+    if readonly {
+        add_readonly(&value)
+    } else {
+        value
+    }
 }
 
 fn remove_marker(value: &JsonValue, marker: &str) -> JsonValue {
@@ -188,26 +197,29 @@ fn remove_marker(value: &JsonValue, marker: &str) -> JsonValue {
 // Constructors
 // ------------------------------------------------------------------
 
-/// `Type.Literal(value)`: `Invalid Literal value` for non-literal values.
-pub(crate) fn literal(value: &JsonValue) -> Result<JsonValue, JsError> {
-    let type_name = match value {
-        JsonValue::Bool(_) => "boolean",
-        JsonValue::Number(_) => "number",
-        JsonValue::String(_) => "string",
-        JsonValue::Null | JsonValue::Array(_) | JsonValue::Object(_) => {
-            return Err(JsError::new(JsErrorKind::Error, "Invalid Literal value"));
-        }
-    };
-    let mut enumerable = JsonObject::new();
-    enumerable.insert("type".to_owned(), JsonValue::String(type_name.to_owned()));
-    enumerable.insert("const".to_owned(), value.clone());
-    Ok(create("Literal", enumerable, &JsonObject::new()))
+/// The `~kind` a literal constant names: `None` for a value no literal
+/// holds.
+fn literal_kind(constant: &JsonValue) -> Option<&'static str> {
+    match constant {
+        JsonValue::Bool(_) => Some("Boolean"),
+        JsonValue::Number(_) => Some("Number"),
+        JsonValue::String(_) => Some("String"),
+        JsonValue::Null | JsonValue::Array(_) | JsonValue::Object(_) => None,
+    }
 }
 
-pub(crate) fn union(types: Vec<JsonValue>) -> JsonValue {
+/// `Type.Literal(value)`: `Invalid Literal value` for non-literal values.
+pub(crate) fn literal(value: &JsonValue) -> Result<JsonValue, JsError> {
+    let Some(kind) = literal_kind(value) else {
+        return Err(JsError::new(JsErrorKind::Error, "Invalid Literal value"));
+    };
     let mut enumerable = JsonObject::new();
-    enumerable.insert("anyOf".to_owned(), JsonValue::Array(types));
-    create("Union", enumerable, &JsonObject::new())
+    enumerable.insert(
+        "type".to_owned(),
+        JsonValue::String(kind.to_ascii_lowercase()),
+    );
+    enumerable.insert("const".to_owned(), value.clone());
+    Ok(create("Literal", enumerable, &JsonObject::new()))
 }
 
 pub(crate) fn never() -> JsonValue {
@@ -279,20 +291,13 @@ pub(crate) fn record(pattern: &str, value: JsonValue) -> JsonValue {
     create("Record", enumerable, &JsonObject::new())
 }
 
-/// `RecordPattern(type)`: the first `patternProperties` key.
-pub(crate) fn record_pattern(value: &JsonValue) -> Option<String> {
-    entries(field(value, "patternProperties"))
+/// `RecordPattern(type)` and `RecordValue(type)`: the first
+/// `patternProperties` entry.
+fn record_entry(value: &JsonValue) -> Option<(String, JsonValue)> {
+    let (key, value) = js_object_entries(field(value, "patternProperties")?.as_object()?)
         .into_iter()
-        .next()
-        .map(|(key, _)| key)
-}
-
-/// `RecordValue(type)`.
-pub(crate) fn record_value(value: &JsonValue) -> Option<JsonValue> {
-    entries(field(value, "patternProperties"))
-        .into_iter()
-        .next()
-        .map(|(_, value)| value)
+        .next()?;
+    Some((key.clone(), value.clone()))
 }
 
 // ------------------------------------------------------------------
@@ -322,9 +327,9 @@ pub(crate) fn instantiate(value: &JsonValue) -> JsonValue {
                 .collect(),
             &options_of(value, &["~kind", "type", "properties", "required"]),
         ),
-        Some("Record") => match (record_pattern(value), record_value(value)) {
-            (Some(pattern), Some(property)) => record(&pattern, instantiate(&property)),
-            _ => value.clone(),
+        Some("Record") => match record_entry(value) {
+            Some((pattern, property)) => record(&pattern, instantiate(&property)),
+            None => value.clone(),
         },
         Some("Tuple") => tuple(
             array_field(value, "items")
@@ -345,16 +350,7 @@ pub(crate) fn instantiate(value: &JsonValue) -> JsonValue {
         ),
         _ => value.clone(),
     };
-    let with_optional = if is_optional(value) {
-        add_optional(&instantiated)
-    } else {
-        instantiated
-    };
-    if is_readonly(value) {
-        add_readonly(&with_optional)
-    } else {
-        with_optional
-    }
+    with_modifiers(instantiated, is_optional(value), is_readonly(value))
 }
 
 // ------------------------------------------------------------------
@@ -388,7 +384,7 @@ pub(crate) fn evaluate_union(types: &[JsonValue]) -> Result<JsonValue, JsError> 
     Ok(match broadened.len() {
         0 => never(),
         1 => broadened.remove(0),
-        _ => union(broadened),
+        _ => union_with(broadened, &JsonObject::new()),
     })
 }
 
@@ -545,12 +541,7 @@ fn composite_property(left: &JsonValue, right: &JsonValue) -> Result<JsonValue, 
     let optional = is_optional(left) && is_optional(right);
     let evaluated = evaluate_intersect(&[left.clone(), right.clone()])?;
     let property = remove_marker(&remove_marker(&evaluated, "~optional"), "~readonly");
-    Ok(match (readonly, optional) {
-        (true, true) => add_readonly(&add_optional(&property)),
-        (true, false) => add_readonly(&property),
-        (false, true) => add_optional(&property),
-        (false, false) => property,
-    })
+    Ok(with_modifiers(property, optional, readonly))
 }
 
 // ------------------------------------------------------------------
@@ -627,12 +618,7 @@ fn extends_left(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
                 }
                 Ok(true)
             } else {
-                for member in left_types {
-                    if !extends_left(member, right)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
+                all_extend(left_types, right)
             }
         }
         Some("Unknown") => Ok(matches!(kind(right), Some("Any" | "Unknown"))),
@@ -649,6 +635,16 @@ fn some_extends(left: &JsonValue, types: &[JsonValue]) -> Result<bool, JsError> 
     Ok(false)
 }
 
+/// Every one of `types` extends `right`.
+fn all_extend(types: &[JsonValue], right: &JsonValue) -> Result<bool, JsError> {
+    for member in types {
+        if !extends_left(member, right)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn primitive(left: &JsonValue, right: &JsonValue, accepted: &[&str]) -> Result<bool, JsError> {
     if kind(right).is_some_and(|name| accepted.contains(&name)) {
         return Ok(true);
@@ -661,14 +657,7 @@ fn extends_right(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
     match kind(right) {
         Some("Any" | "Unknown") => Ok(true),
         Some("Enum") => extends_left(left, &evaluate_enum(array_field(right, "enum"))?),
-        Some("Intersect") => {
-            for member in array_field(right, "allOf") {
-                if !extends_left(left, member)? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
+        Some("Intersect") => all_extend(array_field(right, "allOf"), left),
         Some("Union") => some_extends(left, array_field(right, "anyOf")),
         _ => Ok(false),
     }
@@ -676,13 +665,8 @@ fn extends_right(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
 
 fn extends_literal(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
     let constant = field(left, "const").unwrap_or(&JsonValue::Null);
-    let base = match constant {
-        JsonValue::Bool(_) => "Boolean",
-        JsonValue::Number(_) => "Number",
-        JsonValue::String(_) => "String",
-        JsonValue::Null | JsonValue::Array(_) | JsonValue::Object(_) => {
-            return Err(JsError::new(JsErrorKind::Error, "Unreachable"))
-        }
+    let Some(base) = literal_kind(constant) else {
+        return Err(JsError::new(JsErrorKind::Error, "Unreachable"));
     };
     if is_kind(right, "Literal") {
         return Ok(field(right, "const").is_some_and(|other| literal_equals(constant, other)));
@@ -713,7 +697,7 @@ fn extends_property(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError
 fn extends_object(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
     let left_properties = entries(field(left, "properties"));
     if is_kind(right, "Record") {
-        let Some(value) = record_value(right) else {
+        let Some((_, value)) = record_entry(right) else {
             return Ok(false);
         };
         for (_, property) in &left_properties {
@@ -740,8 +724,8 @@ fn extends_object(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> 
 
 fn extends_record(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
     match kind(right) {
-        Some("Record") => match (record_value(left), record_value(right)) {
-            (Some(left), Some(right)) => extends_left(&left, &right),
+        Some("Record") => match (record_entry(left), record_entry(right)) {
+            (Some((_, left)), Some((_, right))) => extends_left(&left, &right),
             _ => Ok(false),
         },
         Some("Object") => Ok(entries(field(right, "properties")).is_empty()),

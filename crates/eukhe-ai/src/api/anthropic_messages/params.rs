@@ -14,8 +14,8 @@ use serde_json::json;
 
 use super::tags::{BlockType, Role, ThinkingType};
 use super::{
-    adaptive_only_thinking, billing, get_anthropic_compat, model_compat, AnthropicOptions,
-    AnthropicToolChoice, ADAPTIVE_TAG_EFFORT, CLAUDE_CODE_SYSTEM_PROMPT,
+    adaptive_only_thinking, billing, get_anthropic_compat, model_compat, supports_mid_convo_effort,
+    AnthropicOptions, AnthropicToolChoice, ADAPTIVE_TAG_EFFORT, CLAUDE_CODE_SYSTEM_PROMPT,
 };
 use crate::api::cache_breakpoints::{
     has_assistant_cache_breakpoint, has_cache_breakpoint, placed_marks,
@@ -82,6 +82,24 @@ pub(crate) fn from_claude_code_name(name: &str, tools: &[Tool]) -> String {
         .map_or_else(|| name.to_owned(), |tool| tool.name.clone())
 }
 
+/// The tool name a request sends: [CC]'s canonical casing for an OAuth
+/// token, the name as written otherwise.
+fn wire_tool_name(name: &str, is_oauth_token: bool) -> String {
+    if is_oauth_token {
+        to_claude_code_name(name)
+    } else {
+        name.to_owned()
+    }
+}
+
+/// The effort a request may send: an empty effort sends none.
+fn requested_effort(options: &AnthropicOptions) -> Option<&str> {
+    options
+        .effort
+        .as_deref()
+        .filter(|effort| !effort.is_empty())
+}
+
 /// TS `getCacheControl(...).cacheControl`.
 fn get_cache_control(
     model: &Model,
@@ -132,6 +150,14 @@ fn image_block(data: &str, mime_type: &str) -> JsonValue {
         "type": "image",
         "source": { "type": "base64", "media_type": mime_type, "data": data },
     })
+}
+
+/// Attaches the request's `cache_control` mark to `block` when the request
+/// marks it: a block carries the mark exactly when `marked`.
+fn mark_cache_control(block: &mut JsonValue, cache_control: Option<&JsonValue>, marked: bool) {
+    if let Some(cache_control) = cache_control.filter(|_| marked) {
+        block["cache_control"] = cache_control.clone();
+    }
 }
 
 /// TS `convertContentBlocks`.
@@ -257,11 +283,7 @@ fn convert_messages(
                         if redefined.contains(tool.name.as_str()) {
                             continue;
                         }
-                        let name = if settings.is_oauth_token {
-                            to_claude_code_name(&tool.name)
-                        } else {
-                            tool.name.clone()
-                        };
+                        let name = wire_tool_name(&tool.name, settings.is_oauth_token);
                         blocks.push(json!({
                             "type": "tool_removal",
                             "tool": { "type": "tool_reference", "name": name },
@@ -302,11 +324,11 @@ fn convert_messages(
                             UserContentBlock::Text(text) => {
                                 let mut block =
                                     json!({ "type": "text", "text": sanitize_surrogates(&text.text) });
-                                if let Some(cache_control) =
-                                    settings.cache_control.filter(|_| has_cache_breakpoint(item))
-                                {
-                                    block["cache_control"] = cache_control.clone();
-                                }
+                                mark_cache_control(
+                                    &mut block,
+                                    settings.cache_control,
+                                    has_cache_breakpoint(item),
+                                );
                                 block
                             }
                             UserContentBlock::Image(image) => {
@@ -330,12 +352,11 @@ fn convert_messages(
                             }
                             let mut text_block =
                                 json!({ "type": "text", "text": sanitize_surrogates(&text.text) });
-                            if let Some(cache_control) = settings
-                                .cache_control
-                                .filter(|_| has_assistant_cache_breakpoint(block))
-                            {
-                                text_block["cache_control"] = cache_control.clone();
-                            }
+                            mark_cache_control(
+                                &mut text_block,
+                                settings.cache_control,
+                                has_assistant_cache_breakpoint(block),
+                            );
                             blocks.push(text_block);
                         }
                         AssistantContentBlock::Thinking(thinking) => {
@@ -368,11 +389,7 @@ fn convert_messages(
                             });
                         }
                         AssistantContentBlock::ToolCall(call) => {
-                            let name = if settings.is_oauth_token {
-                                to_claude_code_name(&call.name)
-                            } else {
-                                call.name.clone()
-                            };
+                            let name = wire_tool_name(&call.name, settings.is_oauth_token);
                             blocks.push(json!({
                                 "type": "tool_use",
                                 "id": call.id,
@@ -421,7 +438,7 @@ fn convert_messages(
             match last.get_mut("content") {
                 Some(JsonValue::Array(blocks)) => {
                     if let Some(block) = blocks.last_mut() {
-                        if matches!(
+                        let marked = matches!(
                             wire_type(block),
                             Some(
                                 BlockType::Text
@@ -430,9 +447,8 @@ fn convert_messages(
                                     | BlockType::ToolAddition
                                     | BlockType::ToolRemoval
                             )
-                        ) {
-                            block["cache_control"] = cache_control.clone();
-                        }
+                        );
+                        mark_cache_control(block, Some(cache_control), marked);
                     }
                 }
                 Some(JsonValue::String(text)) => {
@@ -547,6 +563,15 @@ fn is_tool_results(message: &JsonValue) -> bool {
         })
 }
 
+/// Whether an effort exceeds `high` (`xhigh` or `max`): the levels that
+/// refuse `disabled` thinking and turn `between_tools` into a 400.
+fn effort_above_high(effort: Option<&str>) -> bool {
+    matches!(
+        effort.and_then(ThinkingLevel::parse),
+        Some(ThinkingLevel::Xhigh | ThinkingLevel::Max)
+    )
+}
+
 /// Whether the history forbids `disabled` thinking: Anthropic rejects a
 /// per-message effort control with thinking off, and `disabled` above
 /// `high` effort; both outlive a thinking toggle.
@@ -555,11 +580,7 @@ fn effort_controls_block_disabled_thinking(
     records: &[EffortRecord],
 ) -> bool {
     let plan = plan_effort_controls(messages, records, None);
-    !plan.inserts.is_empty()
-        || matches!(
-            plan.top_level.and_then(ThinkingLevel::parse),
-            Some(ThinkingLevel::Xhigh | ThinkingLevel::Max)
-        )
+    !plan.inserts.is_empty() || effort_above_high(plan.top_level)
 }
 
 /// The wire messages with the planned effort controls spliced in.
@@ -596,7 +617,7 @@ fn per_message_effort_thinking(
     match options.thinking_enabled {
         Some(true) => (
             Some(json!({ "type": "adaptive", "display": display })),
-            options.effort.clone().filter(|effort| !effort.is_empty()),
+            requested_effort(options).map(str::to_owned),
         ),
         Some(false) => match disabled_thinking {
             Some(AnthropicDisabledThinking::Disabled)
@@ -642,6 +663,17 @@ const ANTHROPIC_STRICT_STRING_FORMATS: [&str; 10] = [
     "uuid",
 ];
 
+/// The models Anthropic accepts in `fallbacks`; `None` when the model
+/// declares none.
+fn allowed_fallbacks(
+    model: &Model,
+) -> Option<&[eukhe_types::pi_ai::AnthropicAllowedFallbackModel]> {
+    model_compat(model)?
+        .allowed_fallback_models
+        .as_deref()
+        .filter(|models| !models.is_empty())
+}
+
 /// TS `isAnthropicStrictUnsupportedKeyword`.
 fn is_anthropic_strict_unsupported_keyword(key: &str, value: &JsonValue) -> bool {
     if ANTHROPIC_STRICT_UNSUPPORTED_KEYWORDS.contains(&key) {
@@ -659,6 +691,14 @@ fn is_anthropic_strict_unsupported_keyword(key: &str, value: &JsonValue) -> bool
             .is_some_and(|format| ANTHROPIC_STRICT_STRING_FORMATS.contains(&format));
     }
     false
+}
+
+/// A tool's schema field: absent or `null` reads as `empty`.
+fn schema_field(parameters: &JsonValue, key: &str, empty: JsonValue) -> JsonValue {
+    match parameters.get(key) {
+        None | Some(JsonValue::Null) => empty,
+        Some(value) => value.clone(),
+    }
 }
 
 /// TS `convertTools`.
@@ -684,14 +724,8 @@ pub(crate) fn convert_tools(
                     StrictToolParameters::AsDeclared
                 },
             )?;
-            let properties = match parameters.get("properties") {
-                None | Some(JsonValue::Null) => json!({}),
-                Some(value) => value.clone(),
-            };
-            let required = match parameters.get("required") {
-                None | Some(JsonValue::Null) => json!([]),
-                Some(value) => value.clone(),
-            };
+            let properties = schema_field(&parameters, "properties", json!({}));
+            let required = schema_field(&parameters, "required", json!([]));
             let input_schema = if strict == Some(true) {
                 let mut schema = match &parameters {
                     JsonValue::Object(object) => object.clone(),
@@ -705,12 +739,10 @@ pub(crate) fn convert_tools(
                 json!({ "type": "object", "properties": properties, "required": required })
             };
             let mut converted = JsonObject::new();
-            let name = if is_oauth_token {
-                to_claude_code_name(&tool.name)
-            } else {
-                tool.name.clone()
-            };
-            converted.insert("name".into(), name.into());
+            converted.insert(
+                "name".into(),
+                wire_tool_name(&tool.name, is_oauth_token).into(),
+            );
             converted.insert("description".into(), tool.description.clone().into());
             if supports_eager_tool_input_streaming {
                 converted.insert("eager_input_streaming".into(), true.into());
@@ -777,7 +809,6 @@ fn get_beta_features(
         }
         None => {}
     }
-    let compat = model_compat(model);
     let mut features: Vec<String> = Vec::new();
     if is_oauth_token {
         features.push("claude-code-20250219".into());
@@ -795,13 +826,10 @@ fn get_beta_features(
     {
         features.push(INTERLEAVED_THINKING_BETA.into());
     }
-    if compat
-        .and_then(|compat| compat.allowed_fallback_models.as_ref())
-        .is_some_and(|models| !models.is_empty())
-    {
+    if allowed_fallbacks(model).is_some() {
         features.push(SERVER_SIDE_FALLBACK_BETA.into());
     }
-    if compat.and_then(|compat| compat.supports_mid_convo_effort) == Some(true) {
+    if supports_mid_convo_effort(model) {
         features.push(MID_CONVERSATION_OUTPUT_CONFIG_BETA.into());
     }
     // The binding beta follows the body's `thinking.block_binding`.
@@ -840,8 +868,7 @@ pub(crate) fn build_params(
     );
     let compat = get_anthropic_compat(model);
     let model_compat = model_compat(model);
-    let mid_convo_effort =
-        model_compat.and_then(|compat| compat.supports_mid_convo_effort) == Some(true);
+    let mid_convo_effort = supports_mid_convo_effort(model);
     let initial_system = get_initial_system_message(messages);
     // eukhe addition: the shared prefix of the prompt and the session's tail
     // go as blocks of their own, so the prefix's mark is the same in every
@@ -934,10 +961,7 @@ pub(crate) fn build_params(
         if thinking
             .as_ref()
             .is_some_and(|thinking| wire_type(thinking) == Some(ThinkingType::BetweenTools))
-            && matches!(
-                plan.top_level.and_then(ThinkingLevel::parse),
-                Some(ThinkingLevel::Xhigh | ThinkingLevel::Max)
-            )
+            && effort_above_high(plan.top_level)
         {
             thinking = None;
         }
@@ -985,9 +1009,7 @@ pub(crate) fn build_params(
 
     let system_block = |text: &str, marked: bool| {
         let mut block = json!({ "type": "text", "text": text });
-        if let Some(cache_control) = cache_control.as_ref().filter(|_| marked) {
-            block["cache_control"] = cache_control.clone();
-        }
+        mark_cache_control(&mut block, cache_control.as_ref(), marked);
         block
     };
     let mut system = Vec::new();
@@ -1141,10 +1163,7 @@ pub(crate) fn build_params(
         );
     }
 
-    if let Some(models) = model_compat
-        .and_then(|compat| compat.allowed_fallback_models.as_ref())
-        .filter(|models| !models.is_empty())
-    {
+    if let Some(models) = allowed_fallbacks(model) {
         params.insert(
             "fallbacks".into(),
             JsonValue::Array(

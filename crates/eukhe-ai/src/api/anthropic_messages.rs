@@ -287,7 +287,9 @@ pub(crate) fn get_anthropic_compat(model: &Model) -> ResolvedCompat {
     }
 }
 
-fn supports_mid_convo_effort(model: &Model) -> bool {
+/// Whether the model takes per-message effort controls
+/// (`supportsMidConvoEffort`).
+pub(crate) fn supports_mid_convo_effort(model: &Model) -> bool {
     model_compat(model).and_then(|compat| compat.supports_mid_convo_effort) == Some(true)
 }
 
