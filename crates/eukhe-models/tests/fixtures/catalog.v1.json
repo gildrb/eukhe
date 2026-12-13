@@ -4190,9 +4190,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.78,
-        "output": 2.34,
-        "cacheRead": 0.025038,
+        "input": 0.8,
+        "output": 2.4,
+        "cacheRead": 0.02504,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -4289,7 +4289,7 @@
       ],
       "cost": {
         "input": 0.12,
-        "output": 0.5,
+        "output": 0.52,
         "cacheRead": 0.03,
         "cacheWrite": 0
       },
@@ -4494,9 +4494,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.3,
-        "output": 0.27,
-        "cacheRead": 0.04,
+        "input": 0.14,
+        "output": 0.28,
+        "cacheRead": 0.0028,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -7742,9 +7742,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.039,
-        "output": 0.29,
-        "cacheRead": 0.002925,
+        "input": 0.029,
+        "output": 0.175,
+        "cacheRead": 0.00145,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -8298,13 +8298,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.2403,
-        "output": 8.1523,
-        "cacheRead": 0.2,
+        "input": 0.253,
+        "output": 8.1,
+        "cacheRead": 0.18,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 943718,
+      "maxTokens": 693000,
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
