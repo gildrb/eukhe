@@ -607,10 +607,7 @@ mod tests {
 
     use super::*;
     use crate::election::{probe, Met};
-    use crate::protocol::{
-        Audio, ChatMessage, ChatReply, ChatRequest, ChatRole, SpeakRequest, StopReason,
-        TranscribeRequest, Transcript,
-    };
+    use crate::protocol::{ChatMessage, ChatReply, ChatRequest, ChatRole, StopReason};
     use crate::testing::{Echo, ECHO};
 
     fn words(line: &str) -> Vec<String> {
@@ -695,21 +692,6 @@ mod tests {
             Ok(ChatReply {
                 text: "slow".to_owned(),
                 stop: StopReason::Eos,
-            })
-        }
-
-        fn transcribe(
-            &mut self,
-            _request: &TranscribeRequest,
-        ) -> Result<Transcript, WorkerFailure> {
-            Err(WorkerFailure::Unsupported {
-                op: "transcribe".to_owned(),
-            })
-        }
-
-        fn speak(&mut self, _request: &SpeakRequest) -> Result<Audio, WorkerFailure> {
-            Err(WorkerFailure::Unsupported {
-                op: "speak".to_owned(),
             })
         }
     }

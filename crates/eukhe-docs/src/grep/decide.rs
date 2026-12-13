@@ -8,7 +8,7 @@
 //! (no count of files, matches or lines reaches it).
 
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
-use eukhe_bend::{expect_core, Entry, Stepper};
+use eukhe_bend::{decide, expect_core, Entry, Stepper};
 
 use crate::read::selector::LineRange;
 
@@ -27,20 +27,21 @@ fn size(n: u64) -> usize {
 
 fn spell(nats: &[u64]) -> Result<String, WireError> {
     let mut request = Writer::new();
+    put_nats(&mut request, nats);
+    request.finish()
+}
+
+/// A list of Nats: its length, then its numbers.
+fn put_nats(request: &mut Writer, nats: &[u64]) {
     request.count(nats.len());
     for &n in nats {
         request.nat(n);
     }
-    request.finish()
 }
 
-fn read_nats(reply: &str) -> Result<Vec<u64>, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    let nats = (0..reader.count()?)
-        .map(|_| reader.nat())
-        .collect::<Result<Vec<_>, _>>()?;
-    reader.end()?;
-    Ok(nats)
+/// The list a reply holds.
+fn read_nats(reader: &mut Reader<'_>) -> Result<Vec<u64>, WireError> {
+    (0..reader.count()?).map(|_| reader.nat()).collect()
 }
 
 fn malformed(expected: &'static str) -> WireError {
@@ -56,15 +57,15 @@ fn bit(n: u64) -> Result<bool, WireError> {
     }
 }
 
-/// One call of the entry.
-fn call(nats: &[u64]) -> Vec<u64> {
-    let reply = (|| -> Result<Vec<u64>, eukhe_bend::Error> {
-        Ok(read_nats(&eukhe_bend::call(
-            Entry::DocSearch,
-            &spell(nats)?,
-        )?)?)
-    })();
-    expect_core(Entry::DocSearch, reply)
+/// One call of the entry: the list of Nats `nats` in, `read` over its list
+/// out (a reply whose list does not read as `read` expects is an
+/// inconsistent build).
+fn call<T>(nats: &[u64], read: impl FnOnce(&[u64]) -> Result<T, WireError>) -> T {
+    decide(
+        Entry::DocSearch,
+        |request| put_nats(request, nats),
+        |reader| read(&read_nats(reader)?),
+    )
 }
 
 /// The scope of a search (model `scope`).
@@ -84,19 +85,20 @@ pub(super) struct Scope {
 /// the skip and the match limit the request asks.
 pub(super) fn scope(roots: usize, dirs: usize, skip: u64, limit: Option<usize>) -> Scope {
     let limit = limit.map_or(0, |limit| nat_of(limit).saturating_add(1).min(NAT_MAX));
-    let reply = call(&[2, nat_of(roots), nat_of(dirs), nat(skip), limit]);
-    let read = (|| -> Result<Scope, WireError> {
-        let [multi, per_file, skip, window] = reply[..] else {
-            return Err(malformed("a scope: multi, p, s, k"));
-        };
-        Ok(Scope {
-            multi: bit(multi)?,
-            per_file,
-            skip,
-            window,
-        })
-    })();
-    expect_core(Entry::DocSearch, read)
+    call(
+        &[2, nat_of(roots), nat_of(dirs), nat(skip), limit],
+        |reply| {
+            let [multi, per_file, skip, window] = reply else {
+                return Err(malformed("a scope: multi, p, s, k"));
+            };
+            Ok(Scope {
+                multi: bit(*multi)?,
+                per_file: *per_file,
+                skip: *skip,
+                window: *window,
+            })
+        },
+    )
 }
 
 /// The page of `total` matching files (model `grep.next`, `grep.past`,
@@ -112,24 +114,25 @@ pub(super) struct Page {
 }
 
 pub(super) fn page(scope: Scope, total: usize) -> Page {
-    let reply = call(&[
-        0,
-        nat_of(total),
-        scope.skip,
-        scope.window,
-        u64::from(scope.multi),
-    ]);
-    let read = (|| -> Result<Page, WireError> {
-        let [next, past, ref files @ ..] = reply[..] else {
-            return Err(malformed("a page: next, past, files"));
-        };
-        Ok(Page {
-            next: next.checked_sub(1),
-            past: bit(past)?,
-            files: files.iter().map(|&at| size(at)).collect(),
-        })
-    })();
-    expect_core(Entry::DocSearch, read)
+    call(
+        &[
+            0,
+            nat_of(total),
+            scope.skip,
+            scope.window,
+            u64::from(scope.multi),
+        ],
+        |reply| {
+            let [next, past, files @ ..] = reply else {
+                return Err(malformed("a page: next, past, files"));
+            };
+            Ok(Page {
+                next: next.checked_sub(1),
+                past: bit(*past)?,
+                files: files.iter().map(|&at| size(at)).collect(),
+            })
+        },
+    )
 }
 
 /// The match limit over the page's files of `matches` matches each (model
@@ -137,17 +140,15 @@ pub(super) fn page(scope: Scope, total: usize) -> Page {
 pub(super) fn limit(limit: usize, matches: &[usize]) -> (bool, Vec<usize>) {
     let mut request = vec![1, nat_of(limit)];
     request.extend(matches.iter().map(|&n| nat_of(n)));
-    let reply = call(&request);
-    let read = (|| -> Result<(bool, Vec<usize>), WireError> {
-        let [cut, ref kept @ ..] = reply[..] else {
+    call(&request, |reply| {
+        let [cut, kept @ ..] = reply else {
             return Err(malformed("a limit: cut, kept"));
         };
         if kept.len() != matches.len() {
             return Err(malformed("one kept count per file"));
         }
-        Ok((bit(cut)?, kept.iter().map(|&n| size(n)).collect()))
-    })();
-    expect_core(Entry::DocSearch, read)
+        Ok((bit(*cut)?, kept.iter().map(|&n| size(n)).collect()))
+    })
 }
 
 /// The next file of a walk: not searched (with the files left, none of them
@@ -248,10 +249,14 @@ impl Walk {
     }
 
     fn step(&mut self, event: &[u64]) -> Vec<u64> {
-        let reply = (|| -> Result<Vec<u64>, eukhe_bend::Error> {
-            Ok(read_nats(&self.core.step(&spell(event)?)?)?)
-        })();
-        expect_core(Entry::DocSearch, reply)
+        let mut stepped = || -> Result<Vec<u64>, eukhe_bend::Error> {
+            let reply = self.core.step(&spell(event)?)?;
+            let mut reader = Reader::reply(&reply)?;
+            let nats = read_nats(&mut reader)?;
+            reader.end()?;
+            Ok(nats)
+        };
+        expect_core(Entry::DocSearch, stepped())
     }
 
     /// The next file, whose roots select `ranges` (none: every line).

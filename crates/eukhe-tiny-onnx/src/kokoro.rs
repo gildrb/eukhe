@@ -9,10 +9,7 @@ mod numbers;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use eukhe_tiny::{
-    Audio, ChatReply, ChatRequest, Engine, SpeakRequest, TranscribeRequest, Transcript,
-    WorkerFailure,
-};
+use eukhe_tiny::{Audio, Engine, SpeakRequest, WorkerFailure};
 use ort::session::Session;
 use ort::value::TensorRef;
 use serde::Deserialize;
@@ -83,18 +80,6 @@ impl Kokoro {
 impl Engine for LazyModel<Kokoro> {
     fn load(&mut self) -> Result<(), WorkerFailure> {
         self.get_or_load(Kokoro::load).map(|_| ())
-    }
-
-    fn chat(&mut self, _request: &ChatRequest) -> Result<ChatReply, WorkerFailure> {
-        Err(WorkerFailure::Unsupported {
-            op: "chat".to_owned(),
-        })
-    }
-
-    fn transcribe(&mut self, _request: &TranscribeRequest) -> Result<Transcript, WorkerFailure> {
-        Err(WorkerFailure::Unsupported {
-            op: "transcribe".to_owned(),
-        })
     }
 
     fn speak(&mut self, request: &SpeakRequest) -> Result<Audio, WorkerFailure> {

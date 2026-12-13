@@ -7,7 +7,7 @@
 //! rows of those spans.
 
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
-use eukhe_bend::{expect_core, Entry};
+use eukhe_bend::{decide, Entry};
 
 use super::selector::{LineRange, Selector};
 use crate::text::Projection;
@@ -54,12 +54,6 @@ pub(super) struct View {
     pub(super) tag: bool,
 }
 
-/// One call of `bend/ffi_doc_rows.bend`.
-fn call(request: &mut Writer) -> String {
-    let request = expect_core(Entry::DocRows, request.finish());
-    expect_core(Entry::DocRows, eukhe_bend::call(Entry::DocRows, &request))
-}
-
 /// What a read knows of the bytes before it shows them.
 #[expect(
     clippy::struct_excessive_bools,
@@ -79,26 +73,26 @@ pub(super) struct Facts {
 
 /// Whether a read goes on.
 pub(super) fn gate(facts: Facts) -> Gate {
-    let mut request = Writer::new();
-    request
-        .tag(0)
-        .bool(facts.raw)
-        .bool(facts.utf8)
-        .bool(facts.utf16)
-        .bool(facts.nul);
-    let reply = call(&mut request);
-    expect_core(Entry::DocRows, read_gate(&reply))
+    decide(
+        Entry::DocRows,
+        |request| {
+            request
+                .tag(0)
+                .bool(facts.raw)
+                .bool(facts.utf8)
+                .bool(facts.utf16)
+                .bool(facts.nul);
+        },
+        read_gate,
+    )
 }
 
-fn read_gate(reply: &str) -> Result<Gate, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    let gate = match reader.tag_of(3, "a read gate")? {
+fn read_gate(reader: &mut Reader<'_>) -> Result<Gate, WireError> {
+    Ok(match reader.tag_of(3, "a read gate")? {
         0 => Gate::Go,
         1 => Gate::NotUtf8,
         _ => Gate::Binary,
-    };
-    reader.end()?;
-    Ok(gate)
+    })
 }
 
 /// A line number on the wire: past the wire's bound no file has the line,
@@ -114,27 +108,30 @@ fn put_range(request: &mut Writer, range: &LineRange) {
 /// What a read of the text `lines` shows: `utf8` the bytes are UTF-8,
 /// `over` the file is over the size limit of a tag.
 pub(super) fn view(selector: &Selector, utf8: bool, over: bool, lines: &Projection<'_>) -> View {
-    let mut request = Writer::new();
-    request.tag(1);
-    match selector {
-        Selector::Whole => {
-            request.tag(0);
-        }
-        Selector::Raw => {
+    decide(
+        Entry::DocRows,
+        |request| {
             request.tag(1);
-        }
-        Selector::Lines { ranges, raw } => {
-            request.tag(2).count(ranges.len());
-            for range in ranges {
-                put_range(&mut request, range);
+            match selector {
+                Selector::Whole => {
+                    request.tag(0);
+                }
+                Selector::Raw => {
+                    request.tag(1);
+                }
+                Selector::Lines { ranges, raw } => {
+                    request.tag(2).count(ranges.len());
+                    for range in ranges {
+                        put_range(request, range);
+                    }
+                    request.bool(*raw);
+                }
             }
-            request.bool(*raw);
-        }
-    }
-    request.bool(utf8).bool(over);
-    lines.put(&mut request);
-    let reply = call(&mut request);
-    expect_core(Entry::DocRows, read_view(&reply))
+            request.bool(utf8).bool(over);
+            lines.put(request);
+        },
+        read_view,
+    )
 }
 
 fn read_note(reader: &mut Reader<'_>) -> Result<Note, WireError> {
@@ -158,8 +155,7 @@ fn read_note(reader: &mut Reader<'_>) -> Result<Note, WireError> {
     })
 }
 
-fn read_view(reply: &str) -> Result<View, WireError> {
-    let mut reader = Reader::reply(reply)?;
+fn read_view(reader: &mut Reader<'_>) -> Result<View, WireError> {
     let total = reader.count()?;
     let raw = reader.bool()?;
     let spans = (0..reader.count()?)
@@ -172,10 +168,9 @@ fn read_view(reply: &str) -> Result<View, WireError> {
         })
         .collect::<Result<Vec<_>, WireError>>()?;
     let notes = (0..reader.count()?)
-        .map(|_| read_note(&mut reader))
+        .map(|_| read_note(reader))
         .collect::<Result<Vec<_>, WireError>>()?;
     let tag = reader.bool()?;
-    reader.end()?;
     Ok(View {
         total,
         raw,

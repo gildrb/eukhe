@@ -25,7 +25,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use eukhe_bend::wire::{Reader, WireError, Writer, STR_MAX};
-use eukhe_bend::{call, expect_core, Entry, Error, Stepper};
+use eukhe_bend::{decide, expect_core, Entry, Error, Stepper};
 use subtle::ConstantTimeEq;
 
 /// The bytes of a token.
@@ -98,14 +98,18 @@ pub fn pairing_token(path: &Path, rotation: Rotation) -> anyhow::Result<PairingT
             .mode(),
         Disk::Missing | Disk::Unreadable(_) => 0,
     };
-    let mut writer = Writer::new();
-    writer.tag(2).tag(match rotation {
-        Rotation::Keep => 0,
-        Rotation::Rotate => 1,
-    });
-    disk.spell(&mut writer);
-    writer.nat(u64::from(mode));
-    let keep = ask(&mut writer, |reader| reader.tag_of(5, "a start choice"));
+    let keep = decide(
+        Entry::Dash,
+        |writer| {
+            writer.tag(2).tag(match rotation {
+                Rotation::Keep => 0,
+                Rotation::Rotate => 1,
+            });
+            disk.spell(writer);
+            writer.nat(u64::from(mode));
+        },
+        |reader| reader.tag_of(5, "a start choice"),
+    );
     match (keep, disk) {
         (0, _) => store_fresh(path),
         (1 | 2, disk) => {
@@ -259,18 +263,6 @@ fn inconsistent<T>(expected: &'static str) -> T {
     )
 }
 
-/// The compiled core's answer to the request in `writer`, read by `read`.
-fn ask<T>(writer: &mut Writer, read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>) -> T {
-    let answer = || -> Result<T, Error> {
-        let reply = call(Entry::Dash, &writer.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let value = read(&mut reader)?;
-        reader.end()?;
-        Ok(value)
-    };
-    expect_core(Entry::Dash, answer())
-}
-
 /// A token in a reply: tag 0 and its bytes, or another of `tags` tags.
 fn read_token(reader: &mut Reader<'_>, tags: u32) -> Result<Option<PairingToken>, WireError> {
     let bad = WireError::Malformed {
@@ -294,18 +286,26 @@ fn read_token(reader: &mut Reader<'_>, tags: u32) -> Result<Option<PairingToken>
 
 /// The token a presented text spells, if any.
 fn presented(text: &str) -> Option<PairingToken> {
-    let mut writer = Writer::new();
-    writer.tag(0);
-    said(&mut writer, text);
-    ask(&mut writer, |reader| read_token(reader, 3))
+    decide(
+        Entry::Dash,
+        |writer| {
+            writer.tag(0);
+            said(writer, text);
+        },
+        |reader| read_token(reader, 3),
+    )
 }
 
 /// The token the file holds, if any.
 fn stored(disk: &Disk) -> Option<PairingToken> {
-    let mut writer = Writer::new();
-    writer.tag(1);
-    disk.spell(&mut writer);
-    ask(&mut writer, |reader| read_token(reader, 2))
+    decide(
+        Entry::Dash,
+        |writer| {
+            writer.tag(1);
+            disk.spell(writer);
+        },
+        |reader| read_token(reader, 2),
+    )
 }
 
 /// Both tokens exist and are equal (in constant time).

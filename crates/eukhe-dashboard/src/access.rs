@@ -17,36 +17,39 @@
 //! Every text here is an HTTP header value or a host name from the command
 //! line: hyper bounds a request's headers far below the wire's `STR_MAX`.
 
-use eukhe_bend::wire::{Reader, Writer};
-use eukhe_bend::{call, expect_core, Entry, Error};
+use eukhe_bend::wire::{Reader, WireError};
+use eukhe_bend::{decide, Entry};
 
-/// The core's verdict on the request in `writer`.
-fn ask(writer: &mut Writer) -> bool {
-    let mut answer = || -> Result<bool, Error> {
-        let reply = call(Entry::DashAccess, &writer.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let verdict = reader.bool()?;
-        reader.end()?;
-        Ok(verdict)
-    };
-    expect_core(Entry::DashAccess, answer())
+/// The core's yes or no.
+fn read_bool(reader: &mut Reader<'_>) -> Result<bool, WireError> {
+    reader.bool()
 }
 
 /// Whether a request's `Host` names a host the dashboard serves.
 pub(crate) fn host_allowed(host: &str, allowed_hosts: &[String]) -> bool {
-    let mut writer = Writer::new();
-    writer.tag(0).str(host).count(allowed_hosts.len());
-    for allowed in allowed_hosts {
-        writer.str(allowed);
-    }
-    ask(&mut writer)
+    decide(
+        Entry::DashAccess,
+        |writer| {
+            writer.tag(0).str(host).count(allowed_hosts.len());
+            for allowed in allowed_hosts {
+                writer.str(allowed);
+            }
+        },
+        read_bool,
+    )
 }
 
 /// Whether `origin` (the `Origin` header) is the origin of a page served
 /// under `host` (the request's `Host`): same host, and the same port once
 /// the scheme's default port fills in a missing one.
 pub(crate) fn same_origin(origin: &str, host: &str) -> bool {
-    ask(Writer::new().tag(1).str(origin).str(host))
+    decide(
+        Entry::DashAccess,
+        |writer| {
+            writer.tag(1).str(origin).str(host);
+        },
+        read_bool,
+    )
 }
 
 #[cfg(test)]

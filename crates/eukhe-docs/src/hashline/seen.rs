@@ -7,8 +7,8 @@
 
 use std::collections::BTreeSet;
 
-use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
-use eukhe_bend::{expect_core, Entry};
+use eukhe_bend::wire::{Reader, WireError, NAT_MAX};
+use eukhe_bend::{decide, Entry};
 
 /// A run of seen lines, `lo` to `hi` included (model `Iv`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,29 +48,30 @@ pub(crate) struct Verdict {
 /// the wire's largest Nat is sent as [`NAT_MAX`]: the guard only compares
 /// it with 512.
 pub(crate) fn check(seen: &[Run], anchors: &[Anchor]) -> Verdict {
-    let mut request = Writer::new();
-    request.count(seen.len());
-    for run in seen {
-        request.u32(run.lo).u32(run.hi);
-    }
-    request.count(anchors.len());
-    for anchor in anchors {
-        request.u32(anchor.line);
-        match anchor.width {
-            Some(width) => request
-                .some()
-                .nat(u64::try_from(width).map_or(NAT_MAX, |width| width.min(NAT_MAX))),
-            None => request.none(),
-        };
-    }
-    let request = expect_core(Entry::DocSeen, request.finish());
-    let reply = expect_core(Entry::DocSeen, eukhe_bend::call(Entry::DocSeen, &request));
-    expect_core(Entry::DocSeen, verdict(&reply))
+    decide(
+        Entry::DocSeen,
+        |request| {
+            request.count(seen.len());
+            for run in seen {
+                request.u32(run.lo).u32(run.hi);
+            }
+            request.count(anchors.len());
+            for anchor in anchors {
+                request.u32(anchor.line);
+                match anchor.width {
+                    Some(width) => request
+                        .some()
+                        .nat(u64::try_from(width).map_or(NAT_MAX, |width| width.min(NAT_MAX))),
+                    None => request.none(),
+                };
+            }
+        },
+        verdict,
+    )
 }
 
 /// The reply of `bend/ffi_doc_seen.bend`.
-fn verdict(reply: &str) -> Result<Verdict, WireError> {
-    let mut reader = Reader::reply(reply)?;
+fn verdict(reader: &mut Reader<'_>) -> Result<Verdict, WireError> {
     let unseen = (0..reader.count()?)
         .map(|_| reader.u32())
         .collect::<Result<Vec<_>, _>>()?;
@@ -86,7 +87,6 @@ fn verdict(reply: &str) -> Result<Verdict, WireError> {
         })
         .collect::<Result<Vec<_>, WireError>>()?;
     let whole = reader.bool()?;
-    reader.end()?;
     Ok(Verdict {
         unseen,
         shown,

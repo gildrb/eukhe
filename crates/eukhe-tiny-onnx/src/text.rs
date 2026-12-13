@@ -5,8 +5,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use eukhe_tiny::{
-    Audio, ChatReply, ChatRequest, ChatRole, ChatTemplate, Engine, SpeakRequest, StopReason,
-    TranscribeRequest, Transcript, WorkerFailure,
+    ChatReply, ChatRequest, ChatRole, ChatTemplate, Engine, StopReason, WorkerFailure,
 };
 use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor, TensorElementType, ValueType};
@@ -46,18 +45,6 @@ impl Engine for TextEngine {
     fn chat(&mut self, request: &ChatRequest) -> Result<ChatReply, WorkerFailure> {
         let prompt = render(self.template, request);
         self.model()?.generate(&prompt, request)
-    }
-
-    fn transcribe(&mut self, _request: &TranscribeRequest) -> Result<Transcript, WorkerFailure> {
-        Err(WorkerFailure::Unsupported {
-            op: "transcribe".to_owned(),
-        })
-    }
-
-    fn speak(&mut self, _request: &SpeakRequest) -> Result<Audio, WorkerFailure> {
-        Err(WorkerFailure::Unsupported {
-            op: "speak".to_owned(),
-        })
     }
 }
 

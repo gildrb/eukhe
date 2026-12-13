@@ -4,10 +4,7 @@
 
 use crate::catalog::{CatalogModel, ChatTemplate, ModelKind};
 use crate::engine::Engine;
-use crate::protocol::{
-    Audio, ChatReply, ChatRequest, SpeakRequest, StopReason, TranscribeRequest, Transcript,
-    WorkerFailure,
-};
+use crate::protocol::{ChatReply, ChatRequest, StopReason, WorkerFailure};
 
 /// A text model with no files: installed once its dir exists.
 pub static ECHO: CatalogModel = CatalogModel {
@@ -44,18 +41,6 @@ impl Engine for Echo {
         Ok(ChatReply {
             text,
             stop: StopReason::Eos,
-        })
-    }
-
-    fn transcribe(&mut self, _request: &TranscribeRequest) -> Result<Transcript, WorkerFailure> {
-        Err(WorkerFailure::Unsupported {
-            op: "transcribe".to_owned(),
-        })
-    }
-
-    fn speak(&mut self, _request: &SpeakRequest) -> Result<Audio, WorkerFailure> {
-        Err(WorkerFailure::Unsupported {
-            op: "speak".to_owned(),
         })
     }
 }

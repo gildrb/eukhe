@@ -5,8 +5,7 @@
 //! id); catalog commands (saved sessions, schedules) go with no session id;
 //! everything else is refused, a command the core does not list included.
 
-use eukhe_bend::wire::{Reader, Writer};
-use eukhe_bend::{call, expect_core, Entry, Error};
+use eukhe_bend::{decide, Entry};
 use eukhe_types::daemon::DaemonCommand;
 
 /// Whether, and how, the dashboard runs one command for a tab.
@@ -22,18 +21,19 @@ pub(crate) enum Verdict {
 /// The verdict on `command`.
 pub(crate) fn verdict(command: &DaemonCommand) -> Verdict {
     let kind = command.wire_name();
-    let answer = || -> Result<Verdict, Error> {
-        let reply = call(Entry::DashPolicy, &Writer::new().str(kind).finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let verdict = match reader.tag_of(3, "a command verdict")? {
-            0 => Verdict::Bound,
-            1 => Verdict::Catalog,
-            2.. => Verdict::Refused,
-        };
-        reader.end()?;
-        Ok(verdict)
-    };
-    expect_core(Entry::DashPolicy, answer())
+    decide(
+        Entry::DashPolicy,
+        |writer| {
+            writer.str(kind);
+        },
+        |reader| {
+            Ok(match reader.tag_of(3, "a command verdict")? {
+                0 => Verdict::Bound,
+                1 => Verdict::Catalog,
+                2.. => Verdict::Refused,
+            })
+        },
+    )
 }
 
 #[cfg(test)]

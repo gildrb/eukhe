@@ -10,10 +10,7 @@ mod round_trip_tests;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use eukhe_tiny::{
-    Audio, ChatReply, ChatRequest, Engine, SpeakRequest, TranscribeRequest, Transcript,
-    WorkerFailure,
-};
+use eukhe_tiny::{Engine, TranscribeRequest, Transcript, WorkerFailure};
 use ort::session::Session;
 use ort::value::{DynValue, TensorRef};
 use serde::Deserialize;
@@ -99,12 +96,6 @@ impl Engine for LazyModel<Whisper> {
         self.get_or_load(Whisper::load).map(|_| ())
     }
 
-    fn chat(&mut self, _request: &ChatRequest) -> Result<ChatReply, WorkerFailure> {
-        Err(WorkerFailure::Unsupported {
-            op: "chat".to_owned(),
-        })
-    }
-
     fn transcribe(&mut self, request: &TranscribeRequest) -> Result<Transcript, WorkerFailure> {
         let model = self.get_or_load(Whisper::load)?;
         let mut language = if request.language.is_empty() {
@@ -141,12 +132,6 @@ impl Engine for LazyModel<Whisper> {
         Ok(Transcript {
             text: texts.join(" "),
             language: language.map_or_else(Default::default, |(code, _)| code),
-        })
-    }
-
-    fn speak(&mut self, _request: &SpeakRequest) -> Result<Audio, WorkerFailure> {
-        Err(WorkerFailure::Unsupported {
-            op: "speak".to_owned(),
         })
     }
 }

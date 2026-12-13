@@ -60,6 +60,12 @@ pub struct EngineOptions {
     pub runtime_library: PathBuf,
 }
 
+/// The failure of a request of a kind the model does not do (`op` as the
+/// wire names it).
+fn unsupported(op: &'static str) -> WorkerFailure {
+    WorkerFailure::Unsupported { op: op.to_owned() }
+}
+
 /// One model loaded (or loadable) in a worker process. The worker calls it
 /// from one thread at a time, one request at a time.
 ///
@@ -67,7 +73,9 @@ pub struct EngineOptions {
 /// first inference load them; later calls reuse them. A request of a kind
 /// the model does not do fails with [`WorkerFailure::Unsupported`]; any
 /// other failure is [`WorkerFailure::Load`] or
-/// [`WorkerFailure::Inference`], never a panic.
+/// [`WorkerFailure::Inference`], never a panic. An implementation overrides
+/// the requests it serves; each it leaves out answers
+/// [`WorkerFailure::Unsupported`] naming that request.
 pub trait Engine: Send + 'static {
     /// Loads the model's files now.
     ///
@@ -81,21 +89,27 @@ pub trait Engine: Send + 'static {
     /// # Errors
     ///
     /// See the trait.
-    fn chat(&mut self, request: &ChatRequest) -> Result<ChatReply, WorkerFailure>;
+    fn chat(&mut self, _request: &ChatRequest) -> Result<ChatReply, WorkerFailure> {
+        Err(unsupported("chat"))
+    }
 
     /// Speech to text.
     ///
     /// # Errors
     ///
     /// See the trait.
-    fn transcribe(&mut self, request: &TranscribeRequest) -> Result<Transcript, WorkerFailure>;
+    fn transcribe(&mut self, _request: &TranscribeRequest) -> Result<Transcript, WorkerFailure> {
+        Err(unsupported("transcribe"))
+    }
 
     /// Text to speech.
     ///
     /// # Errors
     ///
     /// See the trait.
-    fn speak(&mut self, request: &SpeakRequest) -> Result<Audio, WorkerFailure>;
+    fn speak(&mut self, _request: &SpeakRequest) -> Result<Audio, WorkerFailure> {
+        Err(unsupported("speak"))
+    }
 }
 
 /// Opens the engine of one installed model: its catalog entry and the

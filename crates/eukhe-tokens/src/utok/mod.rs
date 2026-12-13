@@ -145,6 +145,8 @@ mod tests {
     mod qwen;
     #[path = "rank_table.rs"]
     mod rank_table;
+    #[path = "support.rs"]
+    pub(crate) mod support;
     #[path = "throughput.rs"]
     mod throughput;
 }

@@ -7,7 +7,7 @@
 //! `FileRead::persist` (`patcher.rs`) builds the runs and writes the bytes.
 
 use eukhe_bend::wire::{Reader, WireError, Writer};
-use eukhe_bend::{expect_core, Entry};
+use eukhe_bend::{decide, Entry};
 
 use crate::text::LineEnding;
 
@@ -29,31 +29,30 @@ pub(crate) struct SepRun {
 /// The separators of the runs, with `carry` before the first line (model
 /// `plan`, through `bend/ffi_doc_lines.bend`).
 pub(crate) fn plan(runs: &[EndRun], carry: LineEnding) -> Vec<SepRun> {
-    let mut request = Writer::new();
-    request.count(runs.len());
-    for run in runs {
-        request.optional(run.end.map(LineEnding::tag), Writer::tag);
-        request.count(run.n);
-    }
-    request.tag(carry.tag());
-    let request = expect_core(Entry::DocLines, request.finish());
-    let reply = expect_core(Entry::DocLines, eukhe_bend::call(Entry::DocLines, &request));
-    expect_core(Entry::DocLines, seps(&reply))
+    decide(
+        Entry::DocLines,
+        |request| {
+            request.count(runs.len());
+            for run in runs {
+                request.optional(run.end.map(LineEnding::tag), Writer::tag);
+                request.count(run.n);
+            }
+            request.tag(carry.tag());
+        },
+        seps,
+    )
 }
 
 /// The reply of `bend/ffi_doc_lines.bend`.
-fn seps(reply: &str) -> Result<Vec<SepRun>, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    let seps = (0..reader.count()?)
+fn seps(reader: &mut Reader<'_>) -> Result<Vec<SepRun>, WireError> {
+    (0..reader.count()?)
         .map(|_| {
             Ok(SepRun {
-                end: LineEnding::read(&mut reader)?,
+                end: LineEnding::read(reader)?,
                 n: reader.count()?,
             })
         })
-        .collect::<Result<Vec<_>, WireError>>()?;
-    reader.end()?;
-    Ok(seps)
+        .collect()
 }
 
 /// The values as runs of equal neighbours.
