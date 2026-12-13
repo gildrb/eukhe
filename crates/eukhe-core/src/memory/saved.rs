@@ -6,25 +6,54 @@
 //! renamed over the old one, and the directory fsynced.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 
 use eukhe_types::pi_ai::ImageContent;
 
-use super::store::optional;
+use super::store::{optional, write_synced, LoadMode, Loaded, Store};
 use super::view::Part;
+use crate::platform::fs::sync_directory;
 
 /// The saved view.
 pub(crate) const VIEW_FILE: &str = "view.json";
 /// The directory of the messages' images.
 pub(crate) const IMAGES_DIR: &str = "images";
 
+/// Read the cache after both streams. A browser can ignore any cache
+/// failure; the owner must not replace a file it could not read.
+pub(super) fn open(
+    dir: &Path,
+    mode: LoadMode,
+) -> anyhow::Result<(Store, Loaded, Option<Vec<Part>>)> {
+    let (store, mut loaded) = Store::open(dir, mode)?;
+    let view = match load_view(dir) {
+        Ok(view) => view,
+        Err(error) => {
+            let file = match mode {
+                LoadMode::ReadOnly => "saved view",
+                LoadMode::Repair if error.kind() == io::ErrorKind::InvalidData => VIEW_FILE,
+                LoadMode::Repair => {
+                    return Err(
+                        anyhow::Error::new(error).context(format!("cannot read {VIEW_FILE}"))
+                    );
+                }
+            };
+            loaded
+                .problems
+                .push(format!("ignored a damaged {file}: {error}"));
+            None
+        }
+    };
+    Ok((store, loaded, view))
+}
+
 /// The saved view's parts, `None` when the chat has never saved one.
 ///
 /// # Errors
 ///
 /// Returns an error when the file exists but cannot be read or parsed.
-pub(crate) fn load_view(dir: &Path) -> io::Result<Option<Vec<Part>>> {
+fn load_view(dir: &Path) -> io::Result<Option<Vec<Part>>> {
     let pairs: Option<Vec<(u32, u64)>> = read_json(&dir.join(VIEW_FILE))?;
     Ok(pairs.map(|pairs| pairs.into_iter().map(|(l, i)| Part { l, i }).collect()))
 }
@@ -52,13 +81,13 @@ pub(crate) fn save_images(dir: &Path, id: u64, images: &[ImageContent]) -> io::R
     let name = format!("{id}.json");
     if images.is_empty() {
         if optional(fs::remove_file(images_dir.join(&name)))?.is_some() {
-            File::open(&images_dir)?.sync_all()?;
+            sync_directory(&images_dir)?;
         }
         return Ok(());
     }
     if !images_dir.is_dir() {
         fs::create_dir_all(&images_dir)?;
-        File::open(dir)?.sync_all()?;
+        sync_directory(dir)?;
     }
     write_atomic(&images_dir, &name, images)
 }
@@ -88,11 +117,10 @@ fn write_atomic<T: serde::Serialize + ?Sized>(dir: &Path, name: &str, value: &T)
     let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
     let temp = dir.join(format!(".{name}.tmp"));
     let mut file = File::create(&temp)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
+    write_synced(&mut file, &bytes)?;
     drop(file);
     fs::rename(&temp, dir.join(name))?;
-    File::open(dir)?.sync_all()
+    sync_directory(dir)
 }
 
 #[cfg(test)]

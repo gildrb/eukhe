@@ -9,6 +9,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use super::chat::Chat;
 use super::view::Part;
 use super::{AppendKey, Kind};
 
@@ -166,30 +167,27 @@ impl Store {
             crate::platform::restrict_dir(root)?;
         }
         let mut loaded = Loaded::default();
-        let files = day_files(&main_dir)?;
-        let mut messages: Vec<(u64, MessageMeta)> = Vec::new();
-        for (file, path) in files.iter().enumerate() {
-            read_records(
-                path,
-                mode,
-                "message",
-                &mut loaded.problems,
-                |record: MessageRecord, offset, len| {
-                    note_scope(&mut loaded.scopes, record.key, record.i);
-                    messages.push((
-                        record.i,
-                        MessageMeta {
-                            kind: record.kind,
-                            size: MessageRecord::labeled_size(record.kind, &record.text),
-                            date: record.date,
-                            file,
-                            offset,
-                            len,
-                        },
-                    ));
-                },
-            )?;
-        }
+        let mut messages = Vec::new();
+        let files = read_stream(
+            &main_dir,
+            mode,
+            "message",
+            &mut loaded.problems,
+            |record: MessageRecord, file, offset, len| {
+                note_scope(&mut loaded.scopes, record.key, record.i);
+                messages.push((
+                    record.i,
+                    MessageMeta {
+                        kind: record.kind,
+                        size: MessageRecord::labeled_size(record.kind, &record.text),
+                        date: record.date,
+                        file,
+                        offset,
+                        len,
+                    },
+                ));
+            },
+        )?;
         messages.sort_by_key(|(i, _)| *i);
         for (position, (i, _)) in messages.iter().enumerate() {
             if *i != position as u64 {
@@ -203,18 +201,16 @@ impl Store {
             }
         }
         loaded.messages = messages.into_iter().map(|(_, meta)| meta).collect();
-        for path in day_files(&tree_dir)? {
-            read_records(
-                &path,
-                mode,
-                "tree",
-                &mut loaded.problems,
-                |record, _, _| match record {
-                    TreeLine::Node(node) => loaded.nodes.push(node),
-                    TreeLine::Merge(batch) => loaded.merges.push(batch),
-                },
-            )?;
-        }
+        read_stream(
+            &tree_dir,
+            mode,
+            "tree",
+            &mut loaded.problems,
+            |record, _, _, _| match record {
+                TreeLine::Node(node) => loaded.nodes.push(node),
+                TreeLine::Merge(batch) => loaded.merges.push(batch),
+            },
+        )?;
         Ok((
             Store {
                 files,
@@ -278,6 +274,19 @@ impl Store {
         self.tree.append(record, day).map(|_| ())
     }
 
+    /// Resolve an id once. Readers use the indexed date even when they
+    /// need the original text from disk.
+    pub(super) fn read_indexed<'a>(
+        &self,
+        chat: &'a Chat,
+        id: u64,
+    ) -> anyhow::Result<(&'a MessageMeta, MessageRecord)> {
+        let meta = chat
+            .message(id)
+            .ok_or_else(|| anyhow::anyhow!("message {id} is not indexed"))?;
+        Ok((meta, self.read_message(meta)?))
+    }
+
     /// Read one message back from its line.
     ///
     /// # Errors
@@ -332,7 +341,7 @@ impl Appender {
             let file = options.open(&path)?;
             if !existed {
                 // The new name must survive a crash too.
-                File::open(&self.dir)?.sync_all()?;
+                crate::platform::fs::sync_directory(&self.dir)?;
             }
             let len = file.metadata()?.len();
             self.open = Some(OpenDay {
@@ -348,11 +357,15 @@ impl Appender {
             .as_mut()
             .ok_or_else(|| io::Error::other("day file is not open"))?;
         let offset = open.len;
-        open.file.write_all(&line)?;
-        open.file.sync_all()?;
+        write_synced(&mut open.file, &line)?;
         open.len += line.len() as u64;
         Ok((open, offset, line.len() - 1))
     }
+}
+
+pub(super) fn write_synced(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Only a missing file or directory counts as absence.
@@ -384,39 +397,42 @@ fn day_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Repair the last line before reporting any torn records. Parse in
-/// place so a day's messages need no second copy of the file.
-fn read_records<T: serde::de::DeserializeOwned>(
-    path: &Path,
+/// Read a stream in day order, passing each record's file index and byte
+/// range alongside it. Repair the last line before reporting any torn
+/// records. Parse in place so a day's messages need no second copy.
+fn read_stream<T: serde::de::DeserializeOwned>(
+    dir: &Path,
     mode: LoadMode,
     stream: &str,
     problems: &mut Vec<String>,
-    mut accept: impl FnMut(T, u64, usize),
-) -> io::Result<()> {
-    let bytes = fs::read(path)?;
-    if mode == LoadMode::Repair && !bytes.is_empty() && !bytes.ends_with(b"\n") {
-        problems.push(format!(
-            "{}: the last line had no newline; one was appended",
-            path.display()
-        ));
-        let mut file = OpenOptions::new().append(true).open(path)?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-    }
-    let mut offset = 0;
-    for line in bytes.split(|byte| *byte == b'\n') {
-        if !line.is_empty() {
-            match serde_json::from_slice(line) {
-                Ok(record) => accept(record, offset, line.len()),
-                Err(error) => problems.push(format!(
-                    "{}: skipped a torn {stream} line at byte {offset}: {error}",
-                    path.display()
-                )),
-            }
+    mut accept: impl FnMut(T, usize, u64, usize),
+) -> io::Result<Vec<PathBuf>> {
+    let files = day_files(dir)?;
+    for (file, path) in files.iter().enumerate() {
+        let bytes = fs::read(path)?;
+        if mode == LoadMode::Repair && !bytes.is_empty() && !bytes.ends_with(b"\n") {
+            problems.push(format!(
+                "{}: the last line had no newline; one was appended",
+                path.display()
+            ));
+            let mut writer = OpenOptions::new().append(true).open(path)?;
+            write_synced(&mut writer, b"\n")?;
         }
-        offset += line.len() as u64 + 1;
+        let mut offset = 0;
+        for line in bytes.split(|byte| *byte == b'\n') {
+            if !line.is_empty() {
+                match serde_json::from_slice(line) {
+                    Ok(record) => accept(record, file, offset, line.len()),
+                    Err(error) => problems.push(format!(
+                        "{}: skipped a torn {stream} line at byte {offset}: {error}",
+                        path.display()
+                    )),
+                }
+            }
+            offset += line.len() as u64 + 1;
+        }
     }
-    Ok(())
+    Ok(files)
 }
 
 #[cfg(test)]

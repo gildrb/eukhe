@@ -165,11 +165,10 @@ impl Chat {
             .iter()
             .flat_map(|record| record.merge.iter().map(|&(l, i)| Part { l, i }))
             .peekable();
-        let last = loaded.merges.last();
-        let last_batch = match last {
-            Some(record) if record.open && record.t < Some(total) => LastBatch::Missed,
-            Some(record) if record.open => LastBatch::Shrinking,
-            Some(_) | None => LastBatch::Settled,
+        let last_batch = match loaded.merges.last().filter(|record| record.open) {
+            Some(record) if record.t < Some(total) => LastBatch::Missed,
+            Some(_) => LastBatch::Shrinking,
+            None => LastBatch::Settled,
         };
         let mut unlogged = Vec::new();
         let mut imported = Vec::new();

@@ -39,10 +39,7 @@ pub(crate) fn level(
         return Ok(MemoryTreeLevel::NoLine);
     };
     if count == 1 {
-        let meta = chat
-            .message(id)
-            .ok_or_else(|| anyhow::anyhow!("message {id} is not indexed"))?;
-        let record = store.read_message(meta)?;
+        let (meta, record) = store.read_indexed(chat, id)?;
         return Ok(MemoryTreeLevel::Message {
             message: MemoryTreeMessage {
                 id,

@@ -10,7 +10,6 @@ use std::path::Path;
 
 use super::chat::{Budgets, Chat};
 use super::labeled;
-use super::saved::load_view;
 use super::store::{LoadMode, Store};
 use super::view::{line_text, Part, View};
 
@@ -173,15 +172,8 @@ pub async fn read_view(dir: &Path) -> anyhow::Result<ReadView> {
 /// logged imports its saved view in memory; the owner logs it).
 async fn load(dir: &Path) -> anyhow::Result<(Store, Chat, Vec<String>, Option<View>)> {
     let live = super::service::live_parts(dir).await;
-    let (store, mut loaded) = Store::open(dir, LoadMode::ReadOnly)?;
+    let (store, mut loaded, saved) = super::saved::open(dir, LoadMode::ReadOnly)?;
     let mut problems = std::mem::take(&mut loaded.problems);
-    let saved = match load_view(dir) {
-        Ok(saved) => saved,
-        Err(error) => {
-            problems.push(format!("ignored a damaged saved view: {error}"));
-            None
-        }
-    };
     let (chat, _unlogged) = Chat::from_loaded(Budgets::default(), loaded, saved, &mut problems);
     let live = live.map(|parts| {
         let parts = parts.into_iter().map(|(l, i)| Part { l, i }).collect();

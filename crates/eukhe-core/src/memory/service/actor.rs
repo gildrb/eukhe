@@ -126,7 +126,7 @@ enum Lost {
 }
 
 enum Prepared {
-    Free(String),
+    Built,
     Model(NodeRequest),
 }
 
@@ -137,10 +137,9 @@ impl Actor {
         runtime: tokio::runtime::Handle,
         commands: mpsc::Sender<Command>,
     ) -> anyhow::Result<Actor> {
-        let (mut store, mut loaded) = Store::open(dir, LoadMode::Repair)?;
+        let (mut store, mut loaded, saved_view) = saved::open(dir, LoadMode::Repair)?;
         let mut problems = std::mem::take(&mut loaded.problems);
         let scopes = std::mem::take(&mut loaded.scopes);
-        let saved_view = readable(saved::load_view(dir), saved::VIEW_FILE, &mut problems)?;
         let (chat, unlogged) = Chat::from_loaded(
             Budgets::default(),
             loaded,
@@ -455,7 +454,7 @@ impl Actor {
         match Part::at(id, count, self.chat.total()) {
             None => text = format!("No line {id}+{count}."),
             Some(Part { l: 0, .. }) => {
-                let record = self.message(id)?;
+                let (_, record) = self.store.read_indexed(&self.chat, id)?;
                 return Ok(Zoomed {
                     text: format!("{id}+0|{}: {}", record.kind, record.text),
                     images: saved::load_images(&self.dir, id)?,
@@ -476,16 +475,8 @@ impl Actor {
         })
     }
 
-    fn message(&self, id: u64) -> anyhow::Result<MessageRecord> {
-        let meta = self
-            .chat
-            .message(id)
-            .ok_or_else(|| anyhow::anyhow!("message {id} is not indexed"))?;
-        Ok(self.store.read_message(meta)?)
-    }
-
     fn excerpt(&self, id: u64) -> anyhow::Result<String> {
-        let record = self.message(id)?;
+        let (_, record) = self.store.read_indexed(&self.chat, id)?;
         Ok(labeled(record.kind, cut(&record.text)))
     }
 
@@ -561,10 +552,7 @@ impl Actor {
             };
             for part in parts {
                 match self.prepare(part) {
-                    Ok(Prepared::Free(text)) => match self.save_node(part, text) {
-                        Ok(()) => built = true,
-                        Err(error) => self.failed(part, &error, Lost::Disk),
-                    },
+                    Ok(Prepared::Built) => built = true,
                     Ok(Prepared::Model(request)) => {
                         self.chat.mark_busy(part);
                         let key = prefix_key(&request);
@@ -633,11 +621,13 @@ impl Actor {
             anyhow::anyhow!("node {}+{} has no sources", part.start(), part.count())
         })?;
         let input = step.input(|id| {
-            let record = self.message(id)?;
-            Ok((record.kind, record.text))
+            self.store
+                .read_indexed(&self.chat, id)
+                .map(|(_, record)| (record.kind, record.text))
         })?;
         if input.len() <= NODE {
-            return Ok(Prepared::Free(input));
+            self.save_node(part, input)?;
+            return Ok(Prepared::Built);
         }
         let task = match &step {
             Step::Compress { message } => compress_task(*message, &input),
@@ -947,23 +937,6 @@ fn deadline(within: Duration) -> Instant {
     let now = Instant::now();
     now.checked_add(within)
         .unwrap_or_else(|| now + Duration::from_secs(u64::from(u32::MAX)))
-}
-
-/// A saved file's content; a damaged one is a load problem (the chat
-/// works without it), any other read error fails the load.
-fn readable<T>(
-    loaded: std::io::Result<Option<T>>,
-    file: &str,
-    problems: &mut Vec<String>,
-) -> anyhow::Result<Option<T>> {
-    match loaded {
-        Ok(value) => Ok(value),
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-            problems.push(format!("ignored a damaged {file}: {error}"));
-            Ok(None)
-        }
-        Err(error) => Err(anyhow::Error::new(error).context(format!("cannot read {file}"))),
-    }
 }
 
 /// The chat directory's runtime files, never committed: the lock socket,
