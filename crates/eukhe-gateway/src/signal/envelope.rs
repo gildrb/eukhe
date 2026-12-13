@@ -91,6 +91,17 @@ fn same_id(id: Option<&str>, other: &str) -> bool {
     id.is_some_and(|id| id.eq_ignore_ascii_case(other))
 }
 
+pub(super) fn attachment_note(text: &mut String, content_type: &str, reason: &str) {
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str("[attachment ");
+    text.push_str(content_type);
+    text.push(' ');
+    text.push_str(reason);
+    text.push(']');
+}
+
 impl ReceiveParams {
     /// The message this envelope carries for the gateway: a direct message
     /// of an allowed sender, or a Note to Self from one of the account's own
@@ -108,14 +119,12 @@ impl ReceiveParams {
                     tracing::debug!("dropped a group message");
                     return None;
                 }
-                if same_id(source_number, account) || same_id(source_uuid, account) {
+                let from = |id: &str| same_id(source_number, id) || same_id(source_uuid, id);
+                if from(account) {
                     tracing::debug!("dropped a message the account sent itself");
                     return None;
                 }
-                let Some(entry) = allow
-                    .iter()
-                    .find(|entry| same_id(source_number, entry) || same_id(source_uuid, entry))
-                else {
+                let Some(entry) = allow.iter().find(|entry| from(entry)) else {
                     tracing::warn!(
                         sender = source_number.or(source_uuid).unwrap_or("unknown"),
                         "dropped a message from a sender that is not allowed"
@@ -160,7 +169,7 @@ impl ReceiveParams {
         }
         let mut images = Vec::new();
         for attachment in data.attachments {
-            let note = match (
+            let reason = match (
                 matches!(
                     attachment.content_type.as_str(),
                     "image/jpeg" | "image/png" | "image/webp" | "image/gif"
@@ -174,19 +183,11 @@ impl ReceiveParams {
                     });
                     continue;
                 }
-                (true, Some(_)) => format!(
-                    "[attachment {} skipped: at most {MAX_IMAGES} images per message]",
-                    attachment.content_type
-                ),
-                (true, None) => format!("[attachment {} not downloaded]", attachment.content_type),
-                (false, Some(_) | None) => {
-                    format!("[attachment {} not supported]", attachment.content_type)
-                }
+                (true, Some(_)) => &format!("skipped: at most {MAX_IMAGES} images per message"),
+                (true, None) => "not downloaded",
+                (false, Some(_) | None) => "not supported",
             };
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&note);
+            attachment_note(&mut text, &attachment.content_type, reason);
         }
         Some(Draft {
             peer,

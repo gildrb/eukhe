@@ -287,13 +287,12 @@ impl Rendered {
                 let window = &rest[..limit];
                 let floor = limit / 2;
                 let late = |at: &usize| *at >= floor;
-                if let Some(blank) = window.rfind("\n\n").filter(late) {
-                    let after =
-                        blank + rest[blank..].len() - rest[blank..].trim_start_matches('\n').len();
-                    (window[..blank].trim_end_matches('\n').len(), after)
-                } else if let Some(at) = window
-                    .rfind('\n')
+                // Both trimming the chunk and skipping the next leading
+                // newlines already handle the rest of a blank-line run.
+                if let Some(at) = window
+                    .rfind("\n\n")
                     .filter(late)
+                    .or_else(|| window.rfind('\n').filter(late))
                     .or_else(|| window.rfind(' ').filter(late))
                 {
                     (at, at + 1)
@@ -402,16 +401,13 @@ fn run_length(bytes: &[u8], from: usize, byte: u8) -> usize {
 /// The start of the backtick run of exactly `length` that closes a code span.
 fn code_close(bytes: &[u8], from: usize, length: usize) -> Option<usize> {
     let mut index = from;
-    while index < bytes.len() {
-        if bytes[index] == b'`' {
-            let run = run_length(bytes, index, b'`');
-            if run == length {
-                return Some(index);
-            }
-            index += run;
-        } else {
-            index += 1;
+    while let Some(offset) = bytes[index..].iter().position(|&byte| byte == b'`') {
+        index += offset;
+        let run = run_length(bytes, index, b'`');
+        if run == length {
+            return Some(index);
         }
+        index += run;
     }
     None
 }
@@ -480,34 +476,30 @@ fn inline(text: &str, out: &mut Rendered) {
     let mut plain = 0;
     let mut index = 0;
     while index < bytes.len() {
-        match bytes[index] {
+        // Only a consumed span advances `plain`; unclosed markers stay literal.
+        index = match bytes[index] {
             b'\\' if bytes.get(index + 1).is_some_and(u8::is_ascii_punctuation) => {
                 out.push(&text[plain..index]);
                 out.push(&text[index + 1..index + 2]);
-                index += 2;
-                plain = index;
+                index + 2
             }
             b'`' => {
                 let run = run_length(bytes, index, b'`');
-                match code_close(bytes, index + run, run) {
-                    Some(close) => {
-                        out.push(&text[plain..index]);
-                        let code = &text[index + run..close];
-                        let code = match code
-                            .strip_prefix(' ')
-                            .and_then(|inner| inner.strip_suffix(' '))
-                        {
-                            Some(inner) if !code.trim().is_empty() => inner,
-                            Some(_) | None => code,
-                        };
-                        let start = out.units;
-                        out.push(code);
-                        out.style_from(start, Style::Monospace);
-                        index = close + run;
-                        plain = index;
-                    }
-                    None => index += run,
-                }
+                let Some(close) = code_close(bytes, index + run, run) else {
+                    index += run;
+                    continue;
+                };
+                out.push(&text[plain..index]);
+                let code = &text[index + run..close];
+                let code = code
+                    .strip_prefix(' ')
+                    .and_then(|inner| inner.strip_suffix(' '))
+                    .filter(|inner| !inner.trim().is_empty())
+                    .unwrap_or(code);
+                let start = out.units;
+                out.push(code);
+                out.style_from(start, Style::Monospace);
+                close + run
             }
             marker @ (b'*' | b'_' | b'~') => {
                 let run = run_length(bytes, index, marker);
@@ -524,41 +516,44 @@ fn inline(text: &str, out: &mut Rendered) {
                         .is_some_and(|after| !after.is_whitespace())
                         && (marker != b'_' || !text[..index].ends_with(char::is_alphanumeric))
                 };
-                match emphasis
+                let Some((length, style, close)) = emphasis
                     .filter(|&(length, _)| opens(length))
                     .and_then(|(length, style)| {
                         emphasis_close(text, index + length, marker, length)
                             .map(|close| (length, style, close))
-                    }) {
-                    Some((length, style, close)) => {
-                        out.push(&text[plain..index]);
-                        let start = out.units;
-                        inline(&text[index + length..close], out);
-                        out.style_from(start, style);
-                        index = close + length;
-                        plain = index;
-                    }
-                    None => index += run,
-                }
+                    })
+                else {
+                    index += run;
+                    continue;
+                };
+                out.push(&text[plain..index]);
+                let start = out.units;
+                inline(&text[index + length..close], out);
+                out.style_from(start, style);
+                close + length
             }
-            b'[' | b'!' | b'<' => match link_at(text, index) {
-                Some(link) => {
-                    out.push(&text[plain..index]);
-                    if link.label == link.target || link.label.is_empty() {
-                        out.push(link.target);
-                    } else {
-                        inline(link.label, out);
-                        out.push(" (");
-                        out.push(link.target);
-                        out.push(")");
-                    }
-                    index = link.end;
-                    plain = index;
+            b'[' | b'!' | b'<' => {
+                let Some(link) = link_at(text, index) else {
+                    index += 1;
+                    continue;
+                };
+                out.push(&text[plain..index]);
+                if link.label == link.target || link.label.is_empty() {
+                    out.push(link.target);
+                } else {
+                    inline(link.label, out);
+                    out.push(" (");
+                    out.push(link.target);
+                    out.push(")");
                 }
-                None => index += 1,
-            },
-            _ => index += 1,
-        }
+                link.end
+            }
+            _ => {
+                index += 1;
+                continue;
+            }
+        };
+        plain = index;
     }
     out.push(&text[plain..]);
 }

@@ -71,6 +71,12 @@ enum ModelSwitch {
     AllRoles,
 }
 
+#[derive(Clone, Copy)]
+struct Retry {
+    at: tokio::time::Instant,
+    delay: Duration,
+}
+
 /// The daemon connection's state.
 enum DaemonState {
     Up,
@@ -78,18 +84,15 @@ enum DaemonState {
     /// launcher replacing it): when its connection ends, wait for the
     /// daemon another client starts instead of starting one.
     Closing,
-    /// The daemon stopped on request: retry a plain connect at `retry_at`.
+    /// The daemon stopped on request: retry a plain connect at the scheduled time.
     /// The next Signal message starts a daemon.
-    Waiting {
-        retry_at: tokio::time::Instant,
-        delay: Duration,
-    },
+    Waiting(Retry),
 }
 
-impl DaemonState {
-    fn waiting(delay: Duration) -> Self {
-        Self::Waiting {
-            retry_at: tokio::time::Instant::now() + delay,
+impl Retry {
+    fn after(delay: Duration) -> Self {
+        Self {
+            at: tokio::time::Instant::now() + delay,
             delay,
         }
     }
@@ -235,46 +238,40 @@ impl<L: DaemonLauncher> Gateway<L> {
             if *self.shutdown.borrow() {
                 break Ok(GatewayExit::Stopped);
             }
-            if self.link.is_dead() {
-                match self.daemon {
-                    DaemonState::Up => {
-                        self.recover().await;
-                        continue;
-                    }
-                    DaemonState::Closing => {
-                        tracing::info!(
+            let retry = match (&self.daemon, self.link.is_dead()) {
+                (DaemonState::Waiting(retry), _) => Some(*retry),
+                (DaemonState::Up | DaemonState::Closing, false) => None,
+                (DaemonState::Up, true) => {
+                    self.recover().await;
+                    continue;
+                }
+                (DaemonState::Closing, true) => {
+                    tracing::info!(
                             "the daemon stopped on request; waiting for a new daemon (the next Signal message starts one)"
                         );
-                        self.daemon = DaemonState::waiting(reconnect_delay(None));
-                        self.stop_typing().await;
-                        if self.running {
-                            self.running = false;
-                            // The failure that ends the run is its report.
-                            self.held = None;
-                            if let Some(peer) = &self.floor {
-                                self.reply(
-                                    peer,
-                                    "Error: the daemon stopped. The next message starts it."
-                                        .to_string(),
-                                )
-                                .await;
-                            }
+                    let retry = Retry::after(reconnect_delay(None));
+                    self.daemon = DaemonState::Waiting(retry);
+                    self.stop_typing().await;
+                    if self.running {
+                        self.running = false;
+                        // The failure that ends the run is its report.
+                        self.held = None;
+                        if let Some(peer) = &self.floor {
+                            self.reply(
+                                peer,
+                                "Error: the daemon stopped. The next message starts it."
+                                    .to_string(),
+                            )
+                            .await;
                         }
                     }
-                    DaemonState::Waiting { .. } => {}
+                    Some(retry)
                 }
-            }
-            let retry = match self.daemon {
-                DaemonState::Waiting { retry_at, delay } => Some((retry_at, delay)),
-                DaemonState::Up | DaemonState::Closing => None,
             };
             let connected = retry.is_none();
             tokio::select! {
-                changed = self.shutdown.changed() => {
-                    if changed.is_err() {
-                        break Ok(GatewayExit::Stopped);
-                    }
-                }
+                // The only shutdown update is a stop; a closed watch stops us too.
+                _ = self.shutdown.changed() => break Ok(GatewayExit::Stopped),
                 inbound = self.inbound.recv() => {
                     let Some(inbound) = inbound else {
                         break Err(anyhow::anyhow!("the signal-cli supervisor stopped"));
@@ -293,7 +290,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                 }
                 // The loop top handles a dead connection.
                 _ = self.link.reader_dead.changed(), if connected => {}
-                () = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |(at, _)| at)), if !connected => {
+                () = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |retry| retry.at)), if !connected => {
                     match self.link.try_reconnect().await {
                         Ok(()) => {
                             // Another client started this daemon. A daemon not older than this gateway means
@@ -306,9 +303,9 @@ impl<L: DaemonLauncher> Gateway<L> {
                             self.connected().await;
                         }
                         Err(error) => {
-                            let delay = reconnect_delay(retry.map(|(_, delay)| delay));
+                            let delay = reconnect_delay(retry.map(|retry| retry.delay));
                             tracing::debug!(error = %format!("{error:#}"), retry_ms = delay.as_millis(), "no daemon yet");
-                            self.daemon = DaemonState::waiting(delay);
+                            self.daemon = DaemonState::Waiting(Retry::after(delay));
                         }
                     }
                 }
@@ -401,21 +398,8 @@ impl<L: DaemonLauncher> Gateway<L> {
         while let Ok(event) = self.link.events.try_recv() {
             self.handle_event(event).await;
         }
-        let parsed = if inbound.images.is_empty() {
-            crate::commands::parse(&inbound.text)
-        } else {
-            Parsed::Prompt
-        };
         let peer = &inbound.peer;
-        let outcome = match parsed {
-            Parsed::Command(command) => self.run_command(peer, command).await,
-            Parsed::Answer(answer) => Ok(Done::Reply(answer)),
-            Parsed::Prompt if inbound.text.trim().is_empty() && inbound.images.is_empty() => {
-                tracing::info!("ignored an empty message");
-                Ok(Done::Quiet)
-            }
-            Parsed::Prompt => self.prompt(&inbound).await,
-        };
+        let outcome = self.dispatch(&inbound).await;
         match outcome {
             Ok(Done::Reply(reply)) => self.reply(peer, reply).await,
             Ok(Done::Quiet) => {}
@@ -431,6 +415,43 @@ impl<L: DaemonLauncher> Gateway<L> {
             }
         }
         None
+    }
+
+    /// Only text without images can be a command. An image needs no caption.
+    async fn dispatch(&mut self, inbound: &Inbound) -> anyhow::Result<Done> {
+        if inbound.images.is_empty() {
+            match crate::commands::parse(&inbound.text) {
+                Parsed::Command(command) => return self.run_command(&inbound.peer, command).await,
+                Parsed::Answer(answer) => return Ok(Done::Reply(answer)),
+                Parsed::Prompt if inbound.text.trim().is_empty() => {
+                    tracing::info!("ignored an empty message");
+                    return Ok(Done::Quiet);
+                }
+                Parsed::Prompt if inbound.text.split_whitespace().next() == Some("/rules") => {
+                    // A session command has no turn. Its ack is the result, not an
+                    // admission: never resubmit a failed command as a prompt.
+                    let active_session_id = self.prompt_session().await?;
+                    let command = prompt_command(
+                        active_session_id,
+                        inbound.text.trim().to_owned(),
+                        /*images*/ None,
+                        /*custom_message*/ None,
+                    );
+                    let result = self
+                        .link
+                        .client
+                        .request_ok_with_timeout(
+                            command,
+                            eukhe_client::daemon_client::LONG_RUNNING_REQUEST_TIMEOUT_MS,
+                        )
+                        .await?;
+                    let text = result["text"].as_str().context("missing /rules result")?;
+                    return Ok(Done::Reply(text.to_owned()));
+                }
+                Parsed::Prompt => {}
+            }
+        }
+        self.prompt(inbound).await
     }
 
     /// Run one phone command; the answer is what the phone hears.
@@ -623,7 +644,8 @@ impl<L: DaemonLauncher> Gateway<L> {
         let model = match state.get("model") {
             None => "none".to_string(),
             Some(model) => {
-                let (provider, id) = model_parts(model, "the session model")?;
+                let (provider, id) = model_parts(model)
+                    .map_err(|key| anyhow::anyhow!("the session model has no {key}"))?;
                 format!("{provider}/{id}")
             }
         };
@@ -727,13 +749,11 @@ impl<L: DaemonLauncher> Gateway<L> {
             ModelSwitch::AllRoles => ("/model all", "Send /model all N to use it for every role."),
         };
         let Some(number) = number else {
-            let current = &state["model"];
-            let mut lines = vec![
-                match (current["provider"].as_str(), current["id"].as_str()) {
-                    (Some(provider), Some(id)) => format!("Model: {provider}/{id}"),
-                    (None, _) | (Some(_), None) => "Model: none".to_string(),
-                },
-            ];
+            let current = model_parts(&state["model"]).map_or_else(
+                |_| "Model: none".to_string(),
+                |(provider, id)| format!("Model: {provider}/{id}"),
+            );
+            let mut lines = vec![current];
             if let Some(all) = self
                 .settings
                 .all_roles_model()
@@ -758,30 +778,32 @@ impl<L: DaemonLauncher> Gateway<L> {
         };
         let entry = numbered(models, &number)
             .with_context(|| format!("No model {number}. Send {list} for the list."))?;
-        let (provider, model_id) = model_parts(entry, "the model")?;
+        let (provider, model_id) =
+            model_parts(entry).map_err(|key| anyhow::anyhow!("the model has no {key}"))?;
         let selector = format!("{provider}/{model_id}");
-        let rest = match switch {
+        let set = |key: &str, value| {
+            self.set_model(
+                &binding.active_session_id,
+                provider,
+                model_id,
+                Map::from_iter([(key.to_owned(), value)]),
+            )
+        };
+        match switch {
             // The phone's model is the gateway role's: the next message
             // (and the next session) runs on it too.
-            ModelSwitch::Session => Map::from_iter([("save".to_string(), Value::from("gateway"))]),
-            ModelSwitch::AllRoles => Map::from_iter([("allRoles".to_string(), Value::Bool(true))]),
-        };
-        self.link
-            .client
-            .request_ok(DaemonCommand::SetModel {
-                id: None,
-                active_session_id: binding.active_session_id.clone(),
-                provider: provider.to_string(),
-                model_id: model_id.to_string(),
-                rest,
-            })
-            .await?;
-        Ok(match switch {
-            ModelSwitch::Session => format!("Model set to {selector}."),
-            ModelSwitch::AllRoles => {
-                all_roles_note(&selector, &self.settings.all_roles_overrides(&selector))
+            ModelSwitch::Session => {
+                set("save", Value::from("gateway")).await?;
+                Ok(format!("Model set to {selector}."))
             }
-        })
+            ModelSwitch::AllRoles => {
+                set("allRoles", Value::Bool(true)).await?;
+                Ok(all_roles_note(
+                    &selector,
+                    &self.settings.all_roles_overrides(&selector),
+                ))
+            }
+        }
     }
 
     /// The `/reasoning` reply: the current thinking level and the levels
@@ -837,10 +859,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             1 => Cow::Owned(format!("{}\n[1 image]", inbound.text)),
             count => Cow::Owned(format!("{}\n[{count} images]", inbound.text)),
         };
-        let peer_label: &str = match &inbound.peer {
-            Peer::NoteToSelf => "note-to-self",
-            Peer::Contact(contact) => contact,
-        };
+        let peer_label = inbound.peer.address("note-to-self");
         json!({
             "role": "custom",
             "customType": "signal",
@@ -850,60 +869,32 @@ impl<L: DaemonLauncher> Gateway<L> {
         })
     }
 
-    /// Only a model prompt takes the floor. `/rules` answers with its result row.
-    #[tracing::instrument(skip_all)]
-    async fn prompt(&mut self, inbound: &Inbound) -> anyhow::Result<Done> {
-        let rules =
-            inbound.images.is_empty() && inbound.text.split_whitespace().next() == Some("/rules");
-        let message = if rules {
-            inbound.text.trim().to_owned()
-        } else {
-            format!("{SIGNAL_REPLY_RULES}\n\n{}", inbound.text)
-        };
-        let command = |active_session_id: String| {
-            DaemonCommand::Prompt {
-            id: None,
-            active_session_id,
-            message: message.clone(),
-            input: PromptInput {
-                content: None,
-                images: (!inbound.images.is_empty()).then(|| {
-                    Value::Array(inbound.images.iter().map(|image| {
-                        json!({ "type": "image", "data": image.data_base64, "mimeType": image.mime_type })
-                    }).collect())
-                }),
-                streaming_behavior: Some(StreamingBehavior::FollowUp),
-                queue_if_busy: Some(true),
-                expand_prompt_templates: None,
-                source: None,
-                agent_message_id: None,
-                custom_message: (!rules).then(|| Self::signal_message(inbound)),
-                queue_key: None,
-                prefix_messages: None,
-                admission_id: Some(uuid::Uuid::new_v4().to_string()),
-                rlm_notice_nonce: None,
-                reply_to: None,
-            },
-            rest: Map::default(),
-        }
-        };
+    /// Routing and model selection precede every submission, including a retry.
+    async fn prompt_session(&mut self) -> anyhow::Result<String> {
         let (_, binding) = self.routed_binding().await?;
         let active_session_id = binding.active_session_id.clone();
         self.select_model(&active_session_id).await?;
-        if rules {
-            // A session command has no turn. Its ack is the result, not an
-            // admission: never resubmit a failed command as a prompt.
-            let result = self
-                .link
-                .client
-                .request_ok_with_timeout(
-                    command(active_session_id),
-                    eukhe_client::daemon_client::LONG_RUNNING_REQUEST_TIMEOUT_MS,
-                )
-                .await?;
-            let text = result["text"].as_str().context("missing /rules result")?;
-            return Ok(Done::Reply(text.to_owned()));
-        }
+        Ok(active_session_id)
+    }
+
+    /// Only a model prompt takes the floor.
+    #[tracing::instrument(skip_all)]
+    async fn prompt(&mut self, inbound: &Inbound) -> anyhow::Result<Done> {
+        let active_session_id = self.prompt_session().await?;
+        let message = format!("{SIGNAL_REPLY_RULES}\n\n{}", inbound.text);
+        let command = |active_session_id| {
+            let images = (!inbound.images.is_empty()).then(|| {
+                Value::Array(inbound.images.iter().map(|image| {
+                    json!({ "type": "image", "data": image.data_base64, "mimeType": image.mime_type })
+                }).collect())
+            });
+            prompt_command(
+                active_session_id,
+                message.clone(),
+                images,
+                Some(Self::signal_message(inbound)),
+            )
+        };
         if self.sent_prompts.len() == SENT_PROMPTS_KEPT {
             self.sent_prompts.pop_front();
         }
@@ -927,8 +918,27 @@ impl<L: DaemonLauncher> Gateway<L> {
             }
         }
         self.floor = Some(inbound.peer.clone());
-        self.start_typing(&inbound.peer).await;
+        self.start_typing().await;
         Ok(Done::Quiet)
+    }
+
+    async fn set_model(
+        &self,
+        active_session_id: &str,
+        provider: &str,
+        model_id: &str,
+        rest: Map<String, Value>,
+    ) -> anyhow::Result<Value> {
+        self.link
+            .client
+            .request_ok(DaemonCommand::SetModel {
+                id: None,
+                active_session_id: active_session_id.to_string(),
+                provider: provider.to_string(),
+                model_id: model_id.to_string(),
+                rest,
+            })
+            .await
     }
 
     /// Switch the session to the Signal model ([`crate::signal_model`],
@@ -947,23 +957,19 @@ impl<L: DaemonLauncher> Gateway<L> {
             return Ok(());
         };
         let state = self.connection_state(active_session_id).await?;
-        let current = &state["model"];
-        if current["provider"].as_str() == Some(&model.provider)
-            && current["id"].as_str() == Some(&model.model_id)
+        if model_parts(&state["model"]).ok()
+            == Some((model.provider.as_str(), model.model_id.as_str()))
         {
             return Ok(());
         }
-        self.link
-            .client
-            .request_ok(DaemonCommand::SetModel {
-                id: None,
-                active_session_id: active_session_id.to_string(),
-                provider: model.provider.clone(),
-                model_id: model.model_id.clone(),
-                rest: Map::from_iter([("save".to_string(), Value::from("none"))]),
-            })
-            .await
-            .with_context(|| format!("switch the session to {model} (gateway.signal.model)"))?;
+        self.set_model(
+            active_session_id,
+            &model.provider,
+            &model.model_id,
+            Map::from_iter([("save".to_string(), Value::from("none"))]),
+        )
+        .await
+        .with_context(|| format!("switch the session to {model} (gateway.signal.model)"))?;
         tracing::info!(%model, "switched the session to the Signal model");
         Ok(())
     }
@@ -982,13 +988,13 @@ impl<L: DaemonLauncher> Gateway<L> {
         }
         let (target, saved_cwd) = match &self.route {
             Route::Pinned(session) => (Some(session.clone()), None),
-            Route::Follow => {
-                let newest = self.root_sessions().await?.into_iter().next();
-                match newest {
-                    Some(saved) => (Some(SessionRef::from(&saved)), Some(saved.cwd)),
-                    None => (None, None),
-                }
-            }
+            Route::Follow => self
+                .root_sessions()
+                .await?
+                .into_iter()
+                .next()
+                .map(|SavedSession { id, path, cwd, .. }| (SessionRef { id, path }, cwd))
+                .unzip(),
             Route::Root => {
                 let sessions = self.root_sessions().await?;
                 let Some(saved) = root_session(&sessions) else {
@@ -1130,82 +1136,48 @@ impl<L: DaemonLauncher> Gateway<L> {
     /// ends.
     #[tracing::instrument(skip_all)]
     async fn relay(&mut self, active_session_id: &str, event: SessionEvent) {
-        match event {
-            SessionEvent::AgentStart => {
-                self.running = true;
-                if let Some(peer) = self.floor.clone() {
-                    self.start_typing(&peer).await;
-                }
-            }
-            SessionEvent::AgentEnd { .. } => {
-                self.running = false;
+        if let SessionEvent::AgentStart = event {
+            self.running = true;
+            self.start_typing().await;
+            return;
+        }
+        if let SessionEvent::MessageStart {
+            message: AgentMessage::User(user),
+            ..
+        } = event
+        {
+            let text = user_text(user.content);
+            if let Some(index) = self.sent_prompts.iter().position(|sent| *sent == text) {
+                self.sent_prompts.remove(index);
+            } else if self.leave_floor().is_some() {
+                tracing::info!("the CLI took the floor");
                 self.stop_typing().await;
-                if let Some(peer) = self.stop_pending.take() {
-                    // A stopped run answers `Stopped.` only.
-                    self.held = None;
-                    self.reply(&peer, "Stopped.".to_string()).await;
-                    return;
-                }
             }
-            SessionEvent::MessageStart {
-                message: AgentMessage::User(user),
-                ..
-            } => {
-                let text = user_text(&user.content);
-                if let Some(index) = self.sent_prompts.iter().position(|sent| *sent == text) {
-                    self.sent_prompts.remove(index);
-                } else if self.leave_floor().is_some() {
-                    tracing::info!("the CLI took the floor");
-                    self.stop_typing().await;
-                }
+            return;
+        }
+        let ended = matches!(event, SessionEvent::AgentEnd { .. });
+        if ended {
+            self.running = false;
+            self.stop_typing().await;
+            if let Some(peer) = self.stop_pending.take() {
+                // A stopped run answers `Stopped.` only.
+                self.held = None;
+                self.reply(&peer, "Stopped.".to_string()).await;
                 return;
             }
-            SessionEvent::RunReport { ran, unknown } => {
-                // A root run ended: the peer holding the floor hears the end-of-run
-                // message (none when nothing ran and nothing was left unknown).
-                if let Some(peer) = &self.floor {
-                    if let Some(text) = run_report_text(&RunReport { ran, unknown }) {
-                        self.reply(peer, text).await;
-                    }
-                }
-                return;
-            }
-            SessionEvent::MessageStart { .. }
-            | SessionEvent::MessageUpdate { .. }
-            | SessionEvent::MessageEnd { .. }
-            | SessionEvent::TurnStart
-            | SessionEvent::TurnEnd { .. }
-            | SessionEvent::PromptProgress { .. }
-            | SessionEvent::ToolExecutionStart { .. }
-            | SessionEvent::ToolExecutionUpdate { .. }
-            | SessionEvent::ToolExecutionEnd { .. }
-            | SessionEvent::AutoRetryStart { .. }
-            | SessionEvent::AutoRetryEnd { .. }
-            | SessionEvent::CompactionStart { .. }
-            | SessionEvent::CompactionSummaryDelta { .. }
-            | SessionEvent::CompactionEnd { .. }
-            | SessionEvent::SessionInfoChanged { .. }
-            | SessionEvent::ServiceTierChanged { .. }
-            | SessionEvent::SessionActionUpdate { .. }
-            | SessionEvent::UnknownEffectsUpdate { .. }
-            | SessionEvent::RanEffectsUpdate { .. }
-            | SessionEvent::LoopUpdate { .. }
-            | SessionEvent::BudgetUpdate { .. }
-            | SessionEvent::PlanUsage { .. }
-            | SessionEvent::CheckUpdate { .. }
-            | SessionEvent::AcceptanceUpdate { .. }
-            | SessionEvent::MemoryUpdate { .. }
-            | SessionEvent::BashStart { .. }
-            | SessionEvent::BashOutput { .. }
-            | SessionEvent::BashEnd { .. }
-            | SessionEvent::RefineComplete { .. }
-            | SessionEvent::RefineFailed { .. }
-            | SessionEvent::PythonSentAgentMessage { .. } => {}
         }
         let Some(peer) = &self.floor else {
             return;
         };
-        let end = if let SessionEvent::AgentEnd { .. } = event {
+        if let SessionEvent::RunReport { ran, unknown } = event {
+            // A root run ended: the peer holding the floor hears the end-of-run
+            // message (none when nothing ran and nothing was left unknown).
+            if let Some(text) = run_report_text(&RunReport { ran, unknown }) {
+                self.reply(peer, text).await;
+            }
+            return;
+        }
+        let end = if ended {
             self.run_end(active_session_id).await
         } else {
             End::No
@@ -1278,8 +1250,11 @@ impl<L: DaemonLauncher> Gateway<L> {
         }
     }
 
-    #[tracing::instrument(skip_all, fields(peer = ?peer))]
-    async fn start_typing(&mut self, peer: &Peer) {
+    #[tracing::instrument(skip_all, fields(peer = ?self.floor))]
+    async fn start_typing(&mut self) {
+        let Some(peer) = &self.floor else {
+            return;
+        };
         if self
             .typing
             .as_ref()
@@ -1287,12 +1262,12 @@ impl<L: DaemonLauncher> Gateway<L> {
         {
             return;
         }
+        let peer = peer.clone();
         self.stop_typing().await;
-        if let Err(error) = self.signal.typing(peer, Typing::Started).await {
-            tracing::warn!(error = %format!("{error:#}"), "typing start failed");
-        }
+        self.notify_typing(&peer, Typing::Started, "typing start failed")
+            .await;
         self.typing = Some(TypingShown {
-            peer: peer.clone(),
+            peer,
             since: Instant::now(),
         });
     }
@@ -1300,9 +1275,8 @@ impl<L: DaemonLauncher> Gateway<L> {
     #[tracing::instrument(skip_all)]
     async fn stop_typing(&mut self) {
         if let Some(shown) = self.typing.take() {
-            if let Err(error) = self.signal.typing(&shown.peer, Typing::Stopped).await {
-                tracing::warn!(error = %format!("{error:#}"), "typing stop failed");
-            }
+            self.notify_typing(&shown.peer, Typing::Stopped, "typing stop failed")
+                .await;
         }
     }
 
@@ -1317,8 +1291,13 @@ impl<L: DaemonLauncher> Gateway<L> {
             self.stop_typing().await;
             return;
         }
-        if let Err(error) = self.signal.typing(&shown.peer, Typing::Started).await {
-            tracing::warn!(error = %format!("{error:#}"), "typing refresh failed");
+        self.notify_typing(&shown.peer, Typing::Started, "typing refresh failed")
+            .await;
+    }
+
+    async fn notify_typing(&self, peer: &Peer, typing: Typing, failure: &'static str) {
+        if let Err(error) = self.signal.typing(peer, typing).await {
+            tracing::warn!(error = %format!("{error:#}"), "{failure}");
         }
     }
 
@@ -1335,6 +1314,35 @@ impl<L: DaemonLauncher> Gateway<L> {
                 .error
                 .unwrap_or_else(|| "no reason given".to_string())
         }))
+    }
+}
+
+fn prompt_command(
+    active_session_id: String,
+    message: String,
+    images: Option<Value>,
+    custom_message: Option<Value>,
+) -> DaemonCommand {
+    DaemonCommand::Prompt {
+        id: None,
+        active_session_id,
+        message,
+        input: PromptInput {
+            content: None,
+            images,
+            streaming_behavior: Some(StreamingBehavior::FollowUp),
+            queue_if_busy: Some(true),
+            expand_prompt_templates: None,
+            source: None,
+            agent_message_id: None,
+            custom_message,
+            queue_key: None,
+            prefix_messages: None,
+            admission_id: Some(uuid::Uuid::new_v4().to_string()),
+            rlm_notice_nonce: None,
+            reply_to: None,
+        },
+        rest: Map::default(),
     }
 }
 
@@ -1356,12 +1364,8 @@ fn thinking_level(state: &Value) -> &str {
     state["thinkingLevel"].as_str().unwrap_or("off")
 }
 
-fn model_parts<'a>(model: &'a Value, name: &str) -> anyhow::Result<(&'a str, &'a str)> {
-    let field = |key: &str| {
-        model[key]
-            .as_str()
-            .with_context(|| format!("{name} has no {key}"))
-    };
+fn model_parts(model: &Value) -> Result<(&str, &str), &'static str> {
+    let field = |key: &'static str| model[key].as_str().ok_or(key);
     Ok((field("provider")?, field("id")?))
 }
 
@@ -1419,9 +1423,9 @@ fn root_heartbeat(active_session_id: &str, schedule: &str) -> DaemonCommand {
 }
 
 /// The text of a user message: its text blocks, blank-line separated.
-fn user_text(content: &UserContent) -> String {
+fn user_text(content: UserContent) -> String {
     match content {
-        UserContent::Text(text) => text.clone(),
+        UserContent::Text(text) => text,
         UserContent::Blocks(blocks) => blocks
             .iter()
             .filter_map(|block| match block {

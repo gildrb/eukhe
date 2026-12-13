@@ -189,20 +189,16 @@ impl Rpc {
                 .await
                 .map_err(|_| anyhow!("signal-cli dropped the request"))?
         };
-        match tokio::time::timeout(REQUEST_TIMEOUT, exchange).await {
-            Ok(result) => {
-                let result = result.with_context(|| format!("signal-cli {method} failed"))?;
-                serde_json::from_value(result)
-                    .with_context(|| format!("signal-cli {method} returned an unexpected result"))
-            }
-            Err(_elapsed) => {
-                self.shared.take_waiter(id).await;
-                bail!(
-                    "signal-cli did not answer {method} within {} s",
-                    REQUEST_TIMEOUT.as_secs()
-                )
-            }
-        }
+        let Ok(result) = tokio::time::timeout(REQUEST_TIMEOUT, exchange).await else {
+            self.shared.take_waiter(id).await;
+            bail!(
+                "signal-cli did not answer {method} within {} s",
+                REQUEST_TIMEOUT.as_secs()
+            )
+        };
+        let result = result.with_context(|| format!("signal-cli {method} failed"))?;
+        serde_json::from_value(result)
+            .with_context(|| format!("signal-cli {method} returned an unexpected result"))
     }
 }
 
@@ -231,15 +227,11 @@ async fn launch(shared: &Shared, cli_path: &Path, account: &str) -> Result<Runni
         .context("signal-cli has no stderr pipe")?;
     tokio::spawn(async move {
         let mut lines = BufReader::new(stderr).lines();
-        loop {
-            match lines.next_line().await {
-                Ok(Some(line)) => tracing::warn!(target: "signal_cli", "{line}"),
-                Ok(None) => break,
-                Err(error) => {
-                    tracing::warn!(%error, "failed to read signal-cli stderr");
-                    break;
-                }
-            }
+        while let Some(line) = lines.next_line().await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "failed to read signal-cli stderr");
+            None
+        }) {
+            tracing::warn!(target: "signal_cli", "{line}");
         }
     });
     let (writer, mut requests) = mpsc::channel::<String>(WRITE_QUEUE);
@@ -266,6 +258,34 @@ async fn launch(shared: &Shared, cli_path: &Path, account: &str) -> Result<Runni
         stdout: BufReader::new(stdout).lines(),
         writer: writer_task,
     })
+}
+
+impl Response {
+    async fn deliver(self, shared: &Shared) {
+        let Some(id) = self.id else {
+            match self.outcome {
+                Outcome::Result(_) => {
+                    tracing::warn!("signal-cli sent a result without a request id");
+                }
+                Outcome::Error(error) => tracing::warn!(
+                    code = error.code,
+                    "signal-cli rejected a request: {}",
+                    error.message
+                ),
+            }
+            return;
+        };
+        let Some(waiter) = shared.take_waiter(id).await else {
+            tracing::debug!(id, "signal-cli answered an abandoned request");
+            return;
+        };
+        let result = match self.outcome {
+            Outcome::Result(value) => Ok(value),
+            Outcome::Error(error) => Err(anyhow!("{} (code {})", error.message, error.code)),
+        };
+        // A closed receiver is a request that already gave up.
+        let _ = waiter.send(result);
+    }
 }
 
 impl Running {
@@ -298,30 +318,7 @@ async fn supervise(
                 }
                 line = running.stdout.next_line() => match line {
                     Ok(Some(line)) => match serde_json::from_str::<Frame>(&line) {
-                        Ok(Frame::Response(Response { id: Some(id), outcome })) => {
-                            if let Some(waiter) = shared.take_waiter(id).await {
-                                let result = match outcome {
-                                    Outcome::Result(value) => Ok(value),
-                                    Outcome::Error(error) => {
-                                        Err(anyhow!("{} (code {})", error.message, error.code))
-                                    }
-                                };
-                                // A closed receiver is a request that already gave up.
-                                let _ = waiter.send(result);
-                            } else {
-                                tracing::debug!(id, "signal-cli answered an abandoned request");
-                            }
-                        }
-                        Ok(Frame::Response(Response { id: None, outcome })) => match outcome {
-                            Outcome::Result(_) => {
-                                tracing::warn!("signal-cli sent a result without a request id");
-                            }
-                            Outcome::Error(error) => tracing::warn!(
-                                code = error.code,
-                                "signal-cli rejected a request: {}",
-                                error.message
-                            ),
-                        },
+                        Ok(Frame::Response(response)) => response.deliver(&shared).await,
                         Ok(Frame::Notification(notification)) => {
                             if notifications.send(notification).is_err() {
                                 shared.go_down("the gateway stopped").await;

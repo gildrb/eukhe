@@ -82,6 +82,15 @@ async fn connect_daemon(socket_path: &Path) -> anyhow::Result<Connection> {
     Ok((client, events))
 }
 
+/// Both startup and recovery may launch a daemon; passive retries never do.
+async fn ensure_connection(
+    launcher: &impl DaemonLauncher,
+    socket_path: &Path,
+) -> anyhow::Result<Connection> {
+    launcher.ensure().await.context("start the eukhe daemon")?;
+    connect_daemon(socket_path).await
+}
+
 impl<L: DaemonLauncher> Link<L> {
     /// The first connection; the launcher starts the daemon when needed.
     ///
@@ -94,8 +103,7 @@ impl<L: DaemonLauncher> Link<L> {
         launcher: L,
         shutdown: watch::Receiver<bool>,
     ) -> anyhow::Result<Self> {
-        launcher.ensure().await.context("start the eukhe daemon")?;
-        let (client, events) = connect_daemon(&socket_path).await?;
+        let (client, events) = ensure_connection(&launcher, &socket_path).await?;
         Ok(Self {
             socket_path,
             launcher,
@@ -131,15 +139,7 @@ impl<L: DaemonLauncher> Link<L> {
             if *self.shutdown.borrow() {
                 return Reconnect::ShuttingDown;
             }
-            let attempt = async {
-                self.launcher
-                    .ensure()
-                    .await
-                    .context("start the eukhe daemon")?;
-                connect_daemon(&self.socket_path).await
-            }
-            .await;
-            match attempt {
+            match ensure_connection(&self.launcher, &self.socket_path).await {
                 Ok(connection) => {
                     self.install(connection);
                     return Reconnect::Connected;
@@ -152,11 +152,7 @@ impl<L: DaemonLauncher> Link<L> {
                     );
                     tokio::select! {
                         () = tokio::time::sleep(delay) => {}
-                        changed = self.shutdown.changed() => {
-                            if changed.is_err() {
-                                return Reconnect::ShuttingDown;
-                            }
-                        }
+                        _ = self.shutdown.changed() => return Reconnect::ShuttingDown,
                     }
                     delay = reconnect_delay(Some(delay));
                 }

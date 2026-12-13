@@ -28,6 +28,15 @@ pub(crate) enum Peer {
     Contact(String),
 }
 
+impl Peer {
+    pub(crate) fn address<'a>(&'a self, note_to_self: &'a str) -> &'a str {
+        match self {
+            Self::NoteToSelf => note_to_self,
+            Self::Contact(contact) => contact,
+        }
+    }
+}
+
 /// A message from an allowed peer.
 pub(crate) struct Inbound {
     pub(crate) peer: Peer,
@@ -171,10 +180,7 @@ impl SignalCli {
     /// `signal-cli` is down, fails, or does not answer in 30 s.
     #[tracing::instrument(skip(self))]
     pub(crate) async fn typing(&self, peer: &Peer, typing: Typing) -> Result<()> {
-        let recipient = match peer {
-            Peer::NoteToSelf => &*self.account,
-            Peer::Contact(id) => id.as_str(),
-        };
+        let recipient = peer.address(&self.account);
         let _: IgnoredAny = self
             .rpc
             .call(
@@ -222,14 +228,10 @@ async fn deliver(
     mut notifications: mpsc::UnboundedReceiver<Notification>,
     inbound: mpsc::Sender<Inbound>,
 ) {
-    loop {
-        let notification = tokio::select! {
-            () = inbound.closed() => return,
-            notification = notifications.recv() => match notification {
-                Some(notification) => notification,
-                None => return,
-            },
-        };
+    while let Some(notification) = tokio::select! {
+        () = inbound.closed() => return,
+        notification = notifications.recv() => notification,
+    } {
         if notification.method != "receive" {
             tracing::debug!(
                 method = notification.method,
@@ -267,12 +269,11 @@ async fn deliver(
                 }),
                 Err(error) => {
                     tracing::warn!("failed to fetch an image attachment: {error:#}");
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    text.push_str("[attachment ");
-                    text.push_str(&image.content_type);
-                    text.push_str(" could not be loaded]");
+                    envelope::attachment_note(
+                        &mut text,
+                        &image.content_type,
+                        "could not be loaded",
+                    );
                 }
             }
         }
