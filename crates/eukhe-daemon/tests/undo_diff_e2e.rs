@@ -9,13 +9,13 @@
 //! `Not undone (irreversible):`) and leaving the outside
 //! files; a third is refused with `nothing_to_undo`.
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
+#[path = "support/command_client.rs"]
+mod command_client;
 #[path = "support/daemon.rs"]
 mod daemon;
 #[path = "support/process.rs"]
@@ -24,73 +24,12 @@ use daemon::supervisor_command;
 use process::Daemon;
 
 /// JSONL supervisor client.
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
+type Client = command_client::Client<120, 240>;
 
 impl Client {
-    fn connect(socket: &Path) -> Self {
-        let stream =
-            eukhe_types::platform::transport::connect_std(socket).expect("connect supervisor");
-        let writer = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-        };
-        assert_eq!(client.read_line()["type"], "daemon_hello");
-        client
-    }
-
-    /// Send `command` and read until its response, which it answers.
-    fn answer(&mut self, id: &str, command: &Value) -> Value {
-        let mut line = serde_json::to_string(&json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }))
-        .expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-        let deadline = Instant::now() + Duration::from_mins(4);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-        }
-    }
-
     /// Send `command`; its response's data, which must be a success.
     fn data(&mut self, id: &str, command: &Value) -> Value {
-        let response = self.answer(id, command);
-        assert_eq!(response["success"], true, "{id} failed: {response}");
-        response["data"].clone()
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse response line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
+        self.command(id, command)["data"].take()
     }
 }
 
@@ -157,7 +96,7 @@ fn two_turns_diff_and_undo_back_to_the_start() {
         &socket,
         Duration::from_secs(15),
     );
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let created = client.data(
         "c1",
         &json!({
@@ -205,7 +144,7 @@ fn two_turns_diff_and_undo_back_to_the_start() {
         "u2",
         &json!({ "type": "undo_turn", "activeSessionId": session }),
     );
-    let third = client.answer(
+    let third = client.exchange(
         "u3",
         &json!({ "type": "undo_turn", "activeSessionId": session }),
     );

@@ -5,14 +5,13 @@
 //! by name with no `ssh` run, and a host that refuses the keys is the
 //! typed `auth` rejection.
 
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::json;
 
+#[path = "support/command_client.rs"]
+mod command_client;
 #[path = "support/daemon.rs"]
 mod daemon;
 #[path = "support/process.rs"]
@@ -21,68 +20,7 @@ use daemon::supervisor_command;
 use process::Daemon;
 
 /// JSONL supervisor client (command envelopes, id-matched responses).
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> (Self, Value) {
-        let stream =
-            eukhe_types::platform::transport::connect_std(socket).expect("connect supervisor");
-        let writer = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-        };
-        let hello = client.read_line();
-        (client, hello)
-    }
-
-    fn command(&mut self, id: &str, command: &Value) -> Value {
-        let mut line = serde_json::to_string(&json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }))
-        .expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-        let deadline = Instant::now() + Duration::from_mins(4);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                assert_eq!(line["success"], true, "{id} failed: {line}");
-                return line;
-            }
-        }
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse response line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-}
+type Client = command_client::Client<120, 240>;
 
 #[test]
 // One scenario, read top to bottom.

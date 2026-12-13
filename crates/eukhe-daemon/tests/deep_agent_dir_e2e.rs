@@ -7,14 +7,14 @@
 //! daemon.sock`, a real parent worker whose faux model drives the kernel
 //! `rlm.*` surface, and real scripted child workers.
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+#[path = "support/command_client.rs"]
+mod command_client;
 #[path = "support/daemon.rs"]
 mod daemon;
 #[path = "support/process.rs"]
@@ -130,75 +130,13 @@ impl Lane {
 
 /// Wait until the supervisor accepts connections; read its hello.
 fn connect(socket: &Path) -> Client {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        if let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) {
-            let writer = stream.try_clone().expect("clone socket");
-            let mut client = Client {
-                reader: BufReader::new(stream),
-                writer,
-            };
-            let hello = client.read_line();
-            assert_eq!(hello["type"], "daemon_hello", "{hello}");
-            return client;
-        }
-        assert!(Instant::now() < deadline, "supervisor socket never came up");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (client, hello) = Client::connect(socket);
+    assert_eq!(hello["type"], "daemon_hello", "{hello}");
+    client
 }
 
 /// JSONL supervisor client (command envelopes, id-matched responses).
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
-
-impl Client {
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse response line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// One command's successful response data.
-    fn request(&mut self, id: &str, command: &Value) -> Value {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-        let deadline = Instant::now() + Duration::from_mins(4);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                assert_eq!(line["success"], true, "{command} failed: {line}");
-                return line["data"].clone();
-            }
-        }
-    }
-}
+type Client = command_client::Client<120, 240, 60>;
 
 fn tool_call(code: &str) -> Value {
     json!({ "content": [
@@ -229,7 +167,7 @@ fn spawn_and_split_under_an_agent_dir_past_the_name_limit() {
     );
     let _daemon = lane.supervisor();
     let mut client = connect(&lane.socket());
-    let created = client.request(
+    let created = client.request_data(
         "create",
         &json!({
             "type": "create",
@@ -245,7 +183,7 @@ fn spawn_and_split_under_an_agent_dir_past_the_name_limit() {
         .as_str()
         .expect("parent active session id")
         .to_owned();
-    client.request(
+    client.request_data(
         "prompt",
         &json!({ "type": "prompt", "activeSessionId": parent, "message": "build the tree" }),
     );

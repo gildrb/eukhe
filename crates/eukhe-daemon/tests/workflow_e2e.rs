@@ -14,14 +14,14 @@
 
 #![allow(clippy::too_many_lines)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+#[path = "support/command_client.rs"]
+mod command_client;
 #[path = "support/daemon.rs"]
 mod daemon;
 #[path = "support/process.rs"]
@@ -64,96 +64,27 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
 }
 
 fn connect(socket: &Path) -> Client {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) {
-            let writer = stream.try_clone().expect("clone socket");
-            let mut client = Client {
-                reader: BufReader::new(stream),
-                writer,
-            };
-            let hello = client.read_line();
-            assert_eq!(hello["type"], "daemon_hello", "{hello}");
-            return client;
-        }
-        assert!(Instant::now() < deadline, "supervisor socket never came up");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (client, hello) = Client::connect(socket);
+    assert_eq!(hello["type"], "daemon_hello", "{hello}");
+    client
 }
 
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
+type Client = command_client::Client<120, 240, 30>;
 
 impl Client {
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse response line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn request(&mut self, id: &str, command: &Value) -> Value {
-        let line = self.try_request(id, command);
-        assert_eq!(line["success"], true, "{command} failed: {line}");
-        line["data"].clone()
-    }
-
-    /// The whole response line of `command`, success or not.
-    fn try_request(&mut self, id: &str, command: &Value) -> Value {
-        self.send_command(id, command);
-        let deadline = Instant::now() + Duration::from_mins(4);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-        }
-    }
-
     fn run_turn(&mut self, session: &str, message: &str) {
-        self.request(
+        self.request_data(
             "prompt",
             &json!({ "type": "prompt", "activeSessionId": session, "message": message }),
         );
-        self.request(
+        self.request_data(
             "idle",
             &json!({ "type": "wait_for_idle", "activeSessionId": session }),
         );
     }
 
     fn messages(&mut self, session: &str) -> Vec<Value> {
-        self.request(
+        self.request_data(
             "messages",
             &json!({ "type": "get_messages", "activeSessionId": session }),
         )["messages"]
@@ -200,7 +131,7 @@ impl Lane {
     }
 
     fn create_parent(&self, client: &mut Client, script: &Path, child_script: &Path) -> String {
-        let created = client.request(
+        let created = client.request_data(
             "create",
             &json!({
                 "type": "create",
@@ -267,7 +198,7 @@ fn returned(report: &str) -> Value {
 /// runs and their reports' turns included) settled (`request` asserts the
 /// barrier's success).
 fn wait_quiescent(client: &mut Client, id: &str, session: &str) {
-    client.request(
+    client.request_data(
         id,
         &json!({ "type": "wait_for_idle", "activeSessionId": session, "waitForRlmQuiescence": true }),
     );
@@ -336,7 +267,7 @@ fn a_workflow_fans_out_pipes_and_respects_the_budget() {
             .collect::<Vec<_>>(),
         Vec::<String>::new()
     );
-    let runs = client.request(
+    let runs = client.request_data(
         "activity",
         &json!({ "type": "workflow_activity", "activeSessionId": parent }),
     )["runs"]
@@ -439,7 +370,7 @@ fn a_run_survives_a_parent_worker_crash_and_reports_once() {
     let mut poll = 0;
     loop {
         poll += 1;
-        let runs = client.request(
+        let runs = client.request_data(
             &format!("activity{poll}"),
             &json!({ "type": "workflow_activity", "activeSessionId": parent }),
         )["runs"]
@@ -460,7 +391,7 @@ fn a_run_survives_a_parent_worker_crash_and_reports_once() {
     // The relaunched worker reads its faux script again from the start:
     // its one answer is the report's turn.
     lane.script("parent", &json!([{ "text": "workflow done" }]));
-    let state = client.request(
+    let state = client.request_data(
         "state",
         &json!({ "type": "get_state", "activeSessionId": parent }),
     );
@@ -477,7 +408,7 @@ fn a_run_survives_a_parent_worker_crash_and_reports_once() {
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let idle = client.try_request(
+        let idle = client.exchange(
             &format!("idle{attempt}"),
             &json!({ "type": "wait_for_idle", "activeSessionId": parent, "waitForRlmQuiescence": true }),
         );
@@ -492,7 +423,7 @@ fn a_run_survives_a_parent_worker_crash_and_reports_once() {
     }
 
     let messages = client.messages(&parent);
-    let runs = client.request(
+    let runs = client.request_data(
         "activity-end",
         &json!({ "type": "workflow_activity", "activeSessionId": parent }),
     )["runs"]
@@ -554,7 +485,7 @@ fn writing_agents_past_the_batch_width_run_in_waves() {
         "{}",
         reports[0]
     );
-    let runs = client.request(
+    let runs = client.request_data(
         "activity",
         &json!({ "type": "workflow_activity", "activeSessionId": parent }),
     )["runs"]

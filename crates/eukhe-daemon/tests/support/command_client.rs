@@ -84,6 +84,29 @@ impl<const LINE_SECS: u64, const RESPONSE_SECS: u64, const CONNECT_SECS: u64>
         }
     }
 
+    /// The whole response line of `command`, success or not.
+    #[allow(dead_code)] // Some suites interleave commands before reading replies.
+    pub(super) fn exchange(&mut self, id: &str, command: &Value) -> Value {
+        self.send_command(id, command);
+        self.read_response(id)
+    }
+
+    /// Send `command` and require a successful response.
+    #[allow(dead_code)] // Only suites inspecting the full successful frame use this.
+    pub(super) fn command(&mut self, id: &str, command: &Value) -> Value {
+        let line = self.exchange(id, command);
+        assert_eq!(line["success"], true, "{id} failed: {line}");
+        line
+    }
+
+    /// One command's successful response data.
+    #[allow(dead_code)] // Other suites inspect the full response or allow failures.
+    pub(super) fn request_data(&mut self, id: &str, command: &Value) -> Value {
+        let mut line = self.exchange(id, command);
+        assert_eq!(line["success"], true, "{command} failed: {line}");
+        line["data"].take()
+    }
+
     #[allow(dead_code)] // Event-recording suites use read_response_with directly.
     pub(super) fn read_response(&mut self, id: &str) -> Value {
         self.read_response_with(id, drop)

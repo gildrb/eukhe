@@ -24,14 +24,14 @@
 // scenario top to bottom.
 #![allow(clippy::too_many_lines)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+#[path = "support/command_client.rs"]
+mod command_client;
 #[path = "support/daemon.rs"]
 mod daemon;
 #[path = "support/process.rs"]
@@ -92,81 +92,17 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
 /// Wait until the supervisor accepts connections (a restarted supervisor
 /// replaces a stale socket file, so file existence is not readiness).
 fn connect(socket: &Path) -> Client {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) {
-            let writer = stream.try_clone().expect("clone socket");
-            let mut client = Client {
-                reader: BufReader::new(stream),
-                writer,
-            };
-            let hello = client.read_line();
-            assert_eq!(hello["type"], "daemon_hello", "{hello}");
-            return client;
-        }
-        assert!(Instant::now() < deadline, "supervisor socket never came up");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (client, hello) = Client::connect(socket);
+    assert_eq!(hello["type"], "daemon_hello", "{hello}");
+    client
 }
 
 /// JSONL supervisor client (command envelopes, id-matched responses).
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
+type Client = command_client::Client<120, 240, 30>;
 
 impl Client {
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse response line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// One command's successful response data.
-    fn request(&mut self, id: &str, command: &Value) -> Value {
-        self.send_command(id, command);
-        let deadline = Instant::now() + Duration::from_mins(4);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                assert_eq!(line["success"], true, "{command} failed: {line}");
-                return line["data"].clone();
-            }
-        }
-    }
-
     fn wait_idle(&mut self, session: &str) {
-        self.request(
+        self.request_data(
             "idle",
             &json!({ "type": "wait_for_idle", "activeSessionId": session }),
         );
@@ -174,7 +110,7 @@ impl Client {
 
     /// Run one prompted turn to idle.
     fn run_turn(&mut self, session: &str, message: &str) {
-        self.request(
+        self.request_data(
             "prompt",
             &json!({ "type": "prompt", "activeSessionId": session, "message": message }),
         );
@@ -182,7 +118,7 @@ impl Client {
     }
 
     fn messages(&mut self, session: &str) -> Vec<Value> {
-        self.request(
+        self.request_data(
             "messages",
             &json!({ "type": "get_messages", "activeSessionId": session }),
         )["messages"]
@@ -193,7 +129,7 @@ impl Client {
 
     /// The live supervisor roster (the `list` wire surface).
     fn roster(&mut self) -> Vec<Value> {
-        self.request("list", &json!({ "type": "list" }))["sessions"]
+        self.request_data("list", &json!({ "type": "list" }))["sessions"]
             .as_array()
             .cloned()
             .expect("sessions array")
@@ -201,7 +137,7 @@ impl Client {
 
     /// The parent's tracked-children wire surface.
     fn rlm_children(&mut self, parent: &str) -> Vec<Value> {
-        self.request(
+        self.request_data(
             "children",
             &json!({ "type": "get_rlm_children", "activeSessionId": parent }),
         )["children"]
@@ -335,7 +271,7 @@ impl Lane {
         if let Some(path) = resume {
             create["sessionPath"] = json!(path);
         }
-        let created = client.request("create", &create);
+        let created = client.request_data("create", &create);
         Parent {
             active: created["activeSessionId"]
                 .as_str()
@@ -513,7 +449,7 @@ fn spawn_message_wait_and_kill_a_subagent() {
 
     // A user's `@kid` message from the parent's session: the child's
     // answer comes back to the parent as one `agent_reply` row, no turn.
-    client.request(
+    client.request_data(
         "at-name",
         &json!({
             "type": "prompt",
@@ -625,7 +561,7 @@ fn aborting_a_parent_waiting_in_collect_cancels_the_child() {
     let mut client = connect(&lane.socket());
     let parent = lane.create_parent(&mut client, &parent_script, &child_script, None);
 
-    client.request(
+    client.request_data(
         "prompt",
         &json!({ "type": "prompt", "activeSessionId": parent.active, "message": "spawn and wait" }),
     );
@@ -634,7 +570,7 @@ fn aborting_a_parent_waiting_in_collect_cancels_the_child() {
     });
 
     // Esc on the parent while its cell waits on the kid.
-    client.request(
+    client.request_data(
         "abort",
         &json!({ "type": "abort", "activeSessionId": parent.active }),
     );
@@ -681,7 +617,7 @@ fn aborting_a_parent_waiting_in_collect_kills_the_child_s_background_job() {
     let mut client = connect(&lane.socket());
     let parent = lane.create_parent(&mut client, &parent_script, &child_script, None);
 
-    client.request(
+    client.request_data(
         "prompt",
         &json!({ "type": "prompt", "activeSessionId": parent.active, "message": "spawn and wait" }),
     );
@@ -707,7 +643,7 @@ fn aborting_a_parent_waiting_in_collect_kills_the_child_s_background_job() {
     });
     assert!(kid_sleeping(SLEEP_SECS), "the background job ended early");
 
-    client.request(
+    client.request_data(
         "abort",
         &json!({ "type": "abort", "activeSessionId": parent.active }),
     );
@@ -771,14 +707,14 @@ fn a_parent_reads_the_child_its_aborted_wait_cancelled() {
     let mut client = connect(&lane.socket());
     let parent = lane.create_parent(&mut client, &parent_script, &child_script, None);
 
-    client.request(
+    client.request_data(
         "prompt",
         &json!({ "type": "prompt", "activeSessionId": parent.active, "message": "spawn and wait" }),
     );
     wait_until(Duration::from_mins(2), "the kid's sleep", || {
         (sleeping.exists() && kid_sleeping(SLEEP_SECS)).then_some(())
     });
-    client.request(
+    client.request_data(
         "abort",
         &json!({ "type": "abort", "activeSessionId": parent.active }),
     );
@@ -884,7 +820,7 @@ fn aborting_a_later_cell_cancels_a_background_wait_s_child_too() {
     wait_until(Duration::from_mins(2), "the kid's sleep", || {
         (sleeping.exists() && kid_sleeping(SLEEP_SECS)).then_some(())
     });
-    client.request(
+    client.request_data(
         "prompt",
         &json!({ "type": "prompt", "activeSessionId": parent.active, "message": "hold" }),
     );
@@ -894,7 +830,7 @@ fn aborting_a_later_cell_cancels_a_background_wait_s_child_too() {
     // The watcher's one-second waits now start while the holding cell runs.
     std::thread::sleep(Duration::from_secs(3));
 
-    client.request(
+    client.request_data(
         "abort",
         &json!({ "type": "abort", "activeSessionId": parent.active }),
     );
@@ -975,7 +911,7 @@ fn restart_lane(restart: Restart, state: ChildAtRestart) {
     let mut daemon = lane.supervisor();
     let mut client = connect(&lane.socket());
     let parent = lane.create_parent(&mut client, &parent_script, &child_script, None);
-    client.request(
+    client.request_data(
         "prompt",
         &json!({ "type": "prompt", "activeSessionId": parent.active, "message": "spawn the kid" }),
     );
