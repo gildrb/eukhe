@@ -128,16 +128,24 @@ def _send(event: dict[str, Any]) -> None:
                 pass
 
 
-def _check_payload(event: str, data: dict[str, Any]) -> None:
-    """Fail the calling cell when a `data` payload would not fit one protocol frame.
+def _fits_frame(data: dict[str, Any]) -> bool:
+    """Whether one payload serializes within the protocol's single-frame cap.
 
     Strict-dumps validation: default allow_nan=True would let NaN/Infinity
     serialize as non-JSON text and tear the host's protocol framing (a
     non-serializable value raises TypeError here before any bytes are
-    written, so NaN is the only corruption vector). The encoded length
-    enforces the frame cap; _send re-serializes.
+    written, so NaN is the only corruption vector).
     """
-    if len(json.dumps(data, allow_nan=False)) > _PAYLOAD_CAP:
+    return len(json.dumps(data, allow_nan=False)) <= _PAYLOAD_CAP
+
+
+def _check_payload(event: str, data: dict[str, Any]) -> None:
+    """Fail the calling cell when a `data` payload would not fit one protocol frame.
+
+    Oversized payloads fail the cell instead of wedging host memory; the check
+    runs on the encoded length, and _send re-serializes.
+    """
+    if not _fits_frame(data):
         raise ValueError(f"{event} payload exceeds the {_PAYLOAD_CAP}-character frame cap")
 
 
@@ -150,6 +158,18 @@ def emit(data: dict[str, Any]) -> None:
         raise TypeError("emit() requires a non-empty dict keyed by MIME type strings")
     _check_payload("display", data)
     _send({"event": "display", "id": _current_cell.get(), "data": data})
+
+
+def _send_unanswered(data: dict[str, Any]) -> None:
+    """Ship a host request whose reply nobody reads, while the host is there.
+
+    Fire-and-forget: no pending entry, no future, and no frame at all in a
+    standalone runtime (or after teardown). The host drops a reply to an id
+    it does not know, so nothing waits on this one.
+    """
+    if not is_active():
+        return
+    _send({"event": "host_request", "id": uuid.uuid4().hex, "data": data})
 
 
 def is_active() -> bool:
@@ -173,12 +193,26 @@ def active_cell_task() -> asyncio.Task[Any] | None:
     return task if isinstance(task, asyncio.Task) and not task.done() else None
 
 
-async def host_request(data: dict[str, Any]) -> dict[str, Any]:
-    """Send one typed request to the host and await its raw reply dict."""
+# The one wording every closed-bridge failure carries: the raising path and
+# both teardown paths (awaiting and blocking callers) answer the same error.
+_HOST_CLOSED_MESSAGE = "host connection closed; host_request cannot be answered"
+
+
+def _require_bridge() -> None:
+    """Refuse a host request this process cannot get an answer to.
+
+    Both request forms share it: a request is only meaningful while the
+    serve loop runs and the host still holds the other end.
+    """
     if _loop is None:
         raise RuntimeError("repl runtime is not serving")
     if _host_closed:
-        raise RuntimeError("host connection closed; host_request cannot be answered")
+        raise RuntimeError(_HOST_CLOSED_MESSAGE)
+
+
+async def host_request(data: dict[str, Any]) -> dict[str, Any]:
+    """Send one typed request to the host and await its raw reply dict."""
+    _require_bridge()
     _check_payload("host_request", data)
     rid = uuid.uuid4().hex
     future: asyncio.Future[dict[str, Any]] = _loop.create_future()
@@ -216,7 +250,7 @@ def _fail_sync_host_requests() -> None:
     loop thread and so cannot wait for ``_fail_pending_host_requests``."""
     with _sync_lock:
         for waiter in _pending_host_sync.values():
-            waiter.fail("host connection closed; host_request cannot be answered")
+            waiter.fail(_HOST_CLOSED_MESSAGE)
 
 
 def host_request_sync(data: dict[str, Any]) -> dict[str, Any]:
@@ -226,10 +260,7 @@ def host_request_sync(data: dict[str, Any]) -> dict[str, Any]:
     ``edit``): the reply does not need the event loop, so a cell may call it
     without ``await``.
     """
-    if _loop is None:
-        raise RuntimeError("repl runtime is not serving")
-    if _host_closed:
-        raise RuntimeError("host connection closed; host_request cannot be answered")
+    _require_bridge()
     _check_payload("host_request", data)
     rid = uuid.uuid4().hex
     waiter = _SyncWaiter()
@@ -254,7 +285,7 @@ def _fail_pending_host_requests() -> None:
     _host_closed = True
     for future in _pending_host.values():
         if not future.done():
-            future.set_exception(RuntimeError("host connection closed; host_request cannot be answered"))
+            future.set_exception(RuntimeError(_HOST_CLOSED_MESSAGE))
 
 
 # The host's reply to a host request whose id it saw before (`frames.rs`
@@ -1250,41 +1281,64 @@ def _restore_state(
     return result
 
 
+# The byte caps a snapshot request carries, and each one's default: the
+# aggregate payload and one variable's blob.
+_CAP_DEFAULTS = {
+    "max_bytes": DEFAULT_SNAPSHOT_MAX_BYTES,
+    "max_variable_bytes": DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES,
+}
+
+
+def _snapshot_caps(req: dict[str, Any]) -> dict[str, int]:
+    """A snapshot or restore request's caps, each defaulted when absent."""
+    return {field: req.get(field, default) for field, default in _CAP_DEFAULTS.items()}
+
+
+def _check_caps(req: dict[str, Any]) -> str | None:
+    """The snapshot request's cap error, or None when both caps are usable.
+
+    A present cap must be a non-negative int: a JSON null is not a valid way
+    to ask for the default, and a negative cap would prune every user
+    variable from the namespace.
+    """
+    for field in _CAP_DEFAULTS:
+        if field in req and (isinstance(req[field], bool) or not isinstance(req[field], int) or req[field] < 0):
+            return f"{field} must be a non-negative integer"
+    return None
+
+
 async def _handle_state(req: dict[str, Any], ns: dict[str, Any]) -> None:
     """Run snapshot/restore as an interruptible task and reply in the done event."""
     rid = req["id"]
     committed: list[dict[str, Any]] = []
 
     async def run() -> dict[str, Any]:
-        if req["type"] == "snapshot":
-            prune = req.get("prune_oversized", False)
-            if not isinstance(prune, bool):
-                return {"error": "prune_oversized must be a boolean"}
-            for field in ("max_bytes", "max_variable_bytes"):
-                # Any present value must be a non-negative int; a JSON null is not a valid way to ask
-                # for the default, and a negative cap would prune every user variable from ns.
-                if field in req and (
-                    isinstance(req[field], bool) or not isinstance(req[field], int) or req[field] < 0
-                ):
-                    return {"error": f"{field} must be a non-negative integer"}
-            # realpath resolves symlinks, so aliased paths cannot silently clobber the payload.
-            if os.path.realpath(req["path"]) == os.path.realpath(req["manifest_path"]):
-                return {"error": "path and manifest_path must differ"}
-            return _snapshot_state(
+        caps = _snapshot_caps(req)
+        if req["type"] != "snapshot":
+            return _restore_state(
                 ns,
                 req["path"],
-                req["manifest_path"],
-                req.get("max_bytes", DEFAULT_SNAPSHOT_MAX_BYTES),
-                req.get("max_variable_bytes", DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES),
-                prune,
                 committed,
+                caps["max_bytes"],
+                caps["max_variable_bytes"],
             )
-        return _restore_state(
+        prune = req.get("prune_oversized", False)
+        if not isinstance(prune, bool):
+            return {"error": "prune_oversized must be a boolean"}
+        error = _check_caps(req)
+        if error is not None:
+            return {"error": error}
+        # realpath resolves symlinks, so aliased paths cannot silently clobber the payload.
+        if os.path.realpath(req["path"]) == os.path.realpath(req["manifest_path"]):
+            return {"error": "path and manifest_path must differ"}
+        return _snapshot_state(
             ns,
             req["path"],
+            req["manifest_path"],
+            caps["max_bytes"],
+            caps["max_variable_bytes"],
+            prune,
             committed,
-            req.get("max_bytes", DEFAULT_SNAPSHOT_MAX_BYTES),
-            req.get("max_variable_bytes", DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES),
         )
 
     assert _loop is not None
@@ -1334,8 +1388,7 @@ async def _handle_state(req: dict[str, Any], ns: dict[str, Any]) -> None:
         _last_snapshot_target = {
             "path": req["path"],
             "manifest_path": req["manifest_path"],
-            "max_bytes": req.get("max_bytes", DEFAULT_SNAPSHOT_MAX_BYTES),
-            "max_variable_bytes": req.get("max_variable_bytes", DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES),
+            "caps": _snapshot_caps(req),
         }
     _send({"event": "done", "id": rid, "status": "ok", **result})
 
@@ -1354,12 +1407,13 @@ def _flush_final_snapshot(ns: dict[str, Any]) -> None:
     if target is None:
         return
     try:
+        caps = target["caps"]
         _snapshot_state(
             ns,
             target["path"],
             target["manifest_path"],
-            target["max_bytes"],
-            target["max_variable_bytes"],
+            caps["max_bytes"],
+            caps["max_variable_bytes"],
             False,
             None,
         )
@@ -1387,6 +1441,17 @@ def _list_names(ns: dict[str, Any]) -> list[str]:
     )
 
 
+def _positive_ms(value: Any, message: str) -> int | float:
+    """A request's ``timeout_ms``; ``message`` names the field it refused.
+
+    A JSON bool is not a number here, and neither is zero or a negative value:
+    both would mean "no wait", which only an explicit timeout expresses.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise ValueError(message)
+    return value
+
+
 async def _handle_list_names(req: dict[str, Any], ns: dict[str, Any]) -> None:
     _send({"event": "done", "id": req["id"], "status": "ok", "names": _list_names(ns)})
 
@@ -1397,9 +1462,7 @@ async def _handle_mcp_status(req: dict[str, Any], ns: dict[str, Any]) -> None:
     servers = req.get("servers")
     if not isinstance(servers, list) or not all(isinstance(name, str) for name in servers):
         raise ValueError("mcp_status requires a list of server names")
-    timeout_ms = req.get("timeout_ms", 10_000)
-    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or timeout_ms <= 0:
-        raise ValueError("mcp_status timeout_ms must be a positive number")
+    timeout_ms = _positive_ms(req.get("timeout_ms", 10_000), "mcp_status timeout_ms must be a positive number")
     connections = await mcp_mod.status(servers, float(timeout_ms))
     _send({"event": "done", "id": req["id"], "status": "ok", "connections": connections})
 
@@ -1414,9 +1477,7 @@ async def _handle_mcp_call(req: dict[str, Any], ns: dict[str, Any]) -> None:
     arguments = req.get("arguments")
     if arguments is not None and not isinstance(arguments, dict):
         raise ValueError("mcp_call arguments must be an object or null")
-    timeout_ms = req.get("timeout_ms", 60_000)
-    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or timeout_ms <= 0:
-        raise ValueError("mcp_call timeout_ms must be a positive number")
+    timeout_ms = _positive_ms(req.get("timeout_ms", 60_000), "mcp_call timeout_ms must be a positive number")
     result = await asyncio.wait_for(mcp_mod.call_tool(server, tool, arguments), timeout_ms / 1000)
     _send({"event": "done", "id": req["id"], "status": "ok", "result": json.loads(json.dumps(result, default=str))})
 
@@ -1430,13 +1491,10 @@ async def _handle_mcp_resource(req: dict[str, Any], ns: dict[str, Any]) -> None:
     uri = req.get("uri")
     if uri is not None and (not isinstance(uri, str) or not uri):
         raise ValueError("mcp_resource uri must be a non-empty string or absent")
-    timeout_ms = req.get("timeout_ms", 60_000)
-    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or timeout_ms <= 0:
-        raise ValueError("mcp_resource timeout_ms must be a positive number")
+    timeout_ms = _positive_ms(req.get("timeout_ms", 60_000), "mcp_resource timeout_ms must be a positive number")
     work = mcp_mod.list_resources(server) if uri is None else mcp_mod.read_resource(server, uri)
     result = await asyncio.wait_for(work, timeout_ms / 1000)
     _send({"event": "done", "id": req["id"], "status": "ok", "result": result})
-
 
 
 def _run_on_daemon_thread(function: Callable[..., Any], name: str, kwargs: dict[str, Any]) -> "asyncio.Future[Any]":
@@ -1497,9 +1555,10 @@ async def _handle_call(req: dict[str, Any], ns: dict[str, Any]) -> None:
     if not isinstance(args, dict):
         fail("raised", "TypeError: call args must be an object")
         return
-    timeout_ms = req.get("timeout_ms", 60_000)
-    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or timeout_ms <= 0:
-        fail("raised", "ValueError: call timeout_ms must be a positive number")
+    try:
+        timeout_ms = _positive_ms(req.get("timeout_ms", 60_000), "call timeout_ms must be a positive number")
+    except ValueError as exc:
+        fail("raised", f"ValueError: {exc}")
         return
     function = lookup(module, name)
     if function is None:
@@ -1526,7 +1585,7 @@ async def _handle_call(req: dict[str, Any], ns: dict[str, Any]) -> None:
     except ValueError as exc:
         fail("unencodable", _cap_text(f"{name} returned a value JSON cannot carry: {_safe_str(exc)}"))
         return
-    if len(json.dumps(result)) > _PAYLOAD_CAP:
+    if not _fits_frame(result):
         fail("oversize", f"{name} returned more than the {_PAYLOAD_CAP}-character frame cap")
         return
     _send({"event": "done", "id": rid, "status": "ok", "result": result})

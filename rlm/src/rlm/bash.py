@@ -19,7 +19,6 @@ import sys
 import termios
 import threading
 import time
-import uuid
 from collections import deque
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
@@ -731,15 +730,7 @@ class BashHandle:
         """
         from . import repl
 
-        if not repl.is_active():
-            return
-        repl._send(
-            {
-                "event": "host_request",
-                "id": uuid.uuid4().hex,
-                "data": {"type": "bash.consumed", "pid": self._pid, "command": command},
-            }
-        )
+        repl._send_unanswered({"type": "bash.consumed", "pid": self._pid, "command": command})
 
     async def _wait_reaped(self) -> None:
         loop = asyncio.get_running_loop()

@@ -74,6 +74,11 @@ def _call(name: str, positional: tuple[str, ...], args: tuple[Any, ...], kwargs:
     return reply
 
 
+def _header(path: str, tag: str) -> str:
+    """The ``[path#TAG]`` an edit section starts with."""
+    return f"[{path}#{tag}]"
+
+
 def _with_warnings(rendered: str, warnings: list[str]) -> str:
     if not warnings:
         return rendered
@@ -108,7 +113,7 @@ class Doc:
 
     @property
     def header(self) -> str | None:
-        return None if self.tag is None else f"[{self.path}#{self.tag}]"
+        return None if self.tag is None else _header(self.path, self.tag)
 
     def __str__(self) -> str:
         return _with_warnings(self.rendered, self.warnings)
@@ -131,7 +136,7 @@ class WriteResult:
 
     @property
     def header(self) -> str | None:
-        return None if self.tag is None else f"[{self.path}#{self.tag}]"
+        return None if self.tag is None else _header(self.path, self.tag)
 
     def __str__(self) -> str:
         return _with_warnings(self.rendered, self.warnings)
@@ -152,7 +157,7 @@ class EditResult:
 
     @property
     def headers(self) -> list[str]:
-        return [f"[{file['path']}#{file['tag']}]" for file in self.files if file.get("tag")]
+        return [_header(file["path"], file["tag"]) for file in self.files if file.get("tag")]
 
     def __str__(self) -> str:
         return _with_warnings(self.rendered, self.warnings)

@@ -312,6 +312,20 @@ def _require_optional_record(kind: str, entry_name: str, field: str, value: Any)
         )
 
 
+def _require_name(kind: str, id: Any, title: Any) -> None:
+    """Reject an entry whose title, or given id, is not a non-empty string.
+
+    Runs before the id slug and the dict lookup: a non-string title or id
+    (falsy ids included, which the slug fallback would silently collapse) must
+    fail with a clear rejection, not an AttributeError inside slug
+    normalization or a TypeError from the lookup.
+    """
+    entry_name = _describe_entry(id, title)
+    _require_text(kind, entry_name, "title", title)
+    if id is not None:
+        _require_text(kind, entry_name, "id", id)
+
+
 def _factory_spec_argument(
     dag: Any, machine: Any
 ) -> "tuple[Any, Literal['dag', 'machine']]":
@@ -468,6 +482,12 @@ class HarnessState:
     def _ensure_local_writable(self) -> None:
         if self._local_write_error is not None:
             raise RuntimeError(self._local_write_error)
+
+    def _kind_entries(self, kind: str) -> dict[str, HarnessEntry]:
+        """One kind's records; an unknown kind is a rejection naming the kinds."""
+        if kind not in self.entries:
+            raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
+        return self.entries[kind]
 
     def _disk_mtime(self) -> int | None:
         if self.file_path is None:
@@ -786,18 +806,12 @@ class HarnessState:
         # once and then call this directly so their existence check and the write are
         # not separated by a second reload (which could turn create-or-fail into a
         # silent update).
-        if kind not in self.entries:
-            raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
-
-        # Guard before the id slug and the dict lookup: a non-string title or a
-        # non-string id (falsy ids included, which the slug fallback would
-        # silently collapse) must fail with a clear rejection, not an
-        # AttributeError inside slug normalization or a TypeError from the lookup.
-        _require_text(kind, _describe_entry(id, title), "title", title)
-        if id is not None:
-            _require_text(kind, _describe_entry(id, title), "id", id)
+        # The name guard runs before the id slug and the dict lookup (see
+        # _require_name); the caller synced from disk already.
+        records = self._kind_entries(kind)
+        _require_name(kind, id, title)
         entry_id = id or _slug(title, kind)
-        existing = self.entries[kind].get(entry_id)
+        existing = records.get(entry_id)
         _validate_entry_shape(
             kind,
             entry_id,
@@ -845,7 +859,7 @@ class HarnessState:
                 metadata=dict(metadata or {}),
                 source=source,
             )
-            self.entries[kind][entry_id] = entry
+            records[entry_id] = entry
         self.save()
         return entry
 
@@ -855,9 +869,7 @@ class HarnessState:
         if target := self._global_target(global_, kwargs):
             return target.get(kind, id)
         self._sync_from_disk()
-        if kind not in self.entries:
-            raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
-        return self.entries[kind].get(id)
+        return self._kind_entries(kind).get(id)
 
     def delete(self, kind: HarnessKind, id: str, *, global_: bool = False, **kwargs: Any) -> bool:
         _require_held_kind(kind)
@@ -866,11 +878,10 @@ class HarnessState:
             return target.delete(kind, id)
         self._ensure_local_writable()
         with self._locked():
-            if kind not in self.entries:
-                raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
-            if id not in self.entries[kind]:
+            records = self._kind_entries(kind)
+            if id not in records:
                 return False
-            del self.entries[kind][id]
+            del records[id]
             self.save()
             return True
 
@@ -882,9 +893,7 @@ class HarnessState:
         kinds = [kind] if kind else list(_held_kinds())
         records: list[HarnessEntry] = []
         for current_kind in kinds:
-            if current_kind not in self.entries:
-                raise ValueError(f"unknown harness kind {current_kind!r}; expected one of {_KINDS}")
-            records.extend(self.entries[current_kind].values())
+            records.extend(self._kind_entries(current_kind).values())
         return sorted(records, key=lambda entry: (entry.kind, entry.path, entry.title, entry.id))
 
     def create(
@@ -918,13 +927,10 @@ class HarnessState:
             )
         self._ensure_local_writable()
         with self._locked():
-            if kind not in self.entries:
-                raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
-            _require_text(kind, _describe_entry(id, title), "title", title)
-            if id is not None:
-                _require_text(kind, _describe_entry(id, title), "id", id)
+            records = self._kind_entries(kind)
+            _require_name(kind, id, title)
             entry_id = id or _slug(title, kind)
-            if entry_id in self.entries[kind]:
+            if entry_id in records:
                 raise ValueError(f"{kind} entry {entry_id!r} already exists")
             return self._upsert(
                 kind,
@@ -969,10 +975,9 @@ class HarnessState:
             )
         self._ensure_local_writable()
         with self._locked():
-            if kind not in self.entries:
-                raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
+            records = self._kind_entries(kind)
             _require_text(kind, _describe_entry(id, title), "id", id)
-            if id not in self.entries[kind]:
+            if id not in records:
                 raise ValueError(f"{kind} entry {id!r} does not exist")
             return self._upsert(
                 kind,

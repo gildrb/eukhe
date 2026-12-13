@@ -90,6 +90,11 @@ def _job_from_payload(payload: Any, request_type: str) -> Job:
     return Job(id=job_id, kind=kind, state=state, elapsed_ms=elapsed_ms, output=output)
 
 
+def _child_job(child_id: str, status: str, duration_ms: int | None, output: str | None = None) -> Job:
+    """One child's row as the job it is: ``status`` decides the job state."""
+    return Job(id=child_id, kind="child", state=_CHILD_STATES[status], elapsed_ms=duration_ms or 0, output=output)
+
+
 def _bash_job(handle: Any) -> Job:
     result = handle._result
     if result is None:
@@ -128,15 +133,7 @@ def _send_wait_event(data: dict[str, Any]) -> None:
     never needed (unknown reply ids are dropped)."""
     from . import repl
 
-    if not repl.is_active():
-        return
-    repl._send(
-        {
-            "event": "host_request",
-            "id": uuid.uuid4().hex,
-            "data": {**data, "type": "jobs.wait_event"},
-        }
-    )
+    repl._send_unanswered({**data, "type": "jobs.wait_event"})
 
 
 def _timeout_s(timeout_s: Any) -> int | None:
@@ -164,15 +161,7 @@ class _JobsNamespace:
             handles = list(_activity_handles.values())
         found.extend(_bash_job(handle) for handle in handles)
         for child in await list_subagents():
-            found.append(
-                Job(
-                    id=child.rlm_child_id,
-                    kind="child",
-                    state=_CHILD_STATES[child.status],
-                    elapsed_ms=child.duration_ms or 0,
-                    output=child.answer_preview,
-                )
-            )
+            found.append(_child_job(child.rlm_child_id, child.status, child.duration_ms, child.answer_preview))
         return found
 
     async def wait(self, targets: Any = None, *, timeout_s: float | None = None) -> Job | None:
@@ -225,7 +214,7 @@ class _JobsNamespace:
             return _bash_job(target)
         if _is_child(target):
             row = await delete_subagent(target)
-            return Job(id=row.rlm_child_id, kind="child", state="aborted", elapsed_ms=row.duration_ms or 0)
+            return _child_job(row.rlm_child_id, "cancelled", row.duration_ms)
         payload = await host_request("jobs.cancel", {"job": _job_id(target)})
         return _job_from_payload(payload, "jobs.cancel")
 
@@ -305,12 +294,11 @@ async def _wait_children(children: list[Any], seconds: int | None) -> Job | None
     # settled before it is the fallback.
     for result in sorted(results, key=lambda result: result.rlm_child_id not in arrived):
         if result.settled:
-            return Job(
-                id=result.rlm_child_id,
-                kind="child",
-                state=_CHILD_STATES[result.status],
-                elapsed_ms=result.duration_ms or 0,
-                output=result.answer_preview if result.error is None else result.error,
+            return _child_job(
+                result.rlm_child_id,
+                result.status,
+                result.duration_ms,
+                result.answer_preview if result.error is None else result.error,
             )
     return None
 

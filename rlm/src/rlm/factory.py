@@ -50,7 +50,6 @@ import hashlib
 import heapq
 import json
 import math
-import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -4132,12 +4131,6 @@ def render_machine_file(machine: MachineFile) -> str:
     return "\n".join(sections) + "\n"
 
 
-def _machine_env_dir(name: str) -> str | None:
-    # Set-but-empty env values behave as unset (mirrors harness._env_dir).
-    value = (os.environ.get(name) or "").strip()
-    return value or None
-
-
 def repo_machines_dir() -> Path:
     """The bundled machine library shipped inside the runtime package.
 
@@ -4149,7 +4142,11 @@ def repo_machines_dir() -> Path:
     seeds a checkout does, with no source-tree walk-up that could pick up
     a stray directory above an installed venv.
     """
-    override = _machine_env_dir("EUKHE_MACHINES_DIR")
+    # One rule for every Eukhe env directory: harness owns it (set-but-empty
+    # values behave as unset).
+    from .harness import _env_dir
+
+    override = _env_dir("EUKHE_MACHINES_DIR")
     if override:
         return Path(override).expanduser().resolve()
     return Path(__file__).resolve().parent / MACHINES_DIR_NAME
@@ -4157,8 +4154,9 @@ def repo_machines_dir() -> Path:
 
 def user_machines_dir() -> Path:
     """The personal machines directory (``<agent dir>/machines``)."""
-    raw = _machine_env_dir("EUKHE_CODING_AGENT_DIR") or str(Path.home() / ".eukhe")
-    return Path(raw).expanduser().resolve() / MACHINES_DIR_NAME
+    from .harness import _agent_dir
+
+    return _agent_dir() / MACHINES_DIR_NAME
 
 
 def machine_library_dirs(
