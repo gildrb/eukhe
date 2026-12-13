@@ -4,7 +4,9 @@ use eukhe_ai::providers::faux_script::{
     create_faux_script_models, parse_faux_script, FauxScriptProvider,
 };
 use eukhe_chord::context::BACKGROUND_CONTEXT;
-use eukhe_core::durable::{open_session, ModelRequest, SessionConfig, SessionStorage};
+use eukhe_core::durable::{
+    open_session, EukheSession, ModelRequest, SessionConfig, SessionStorage,
+};
 
 use super::*;
 use crate::headless_terminal::HeadlessPrimary;

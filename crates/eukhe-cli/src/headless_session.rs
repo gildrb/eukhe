@@ -24,6 +24,7 @@ use eukhe_core::session::discovery::SessionSelectorError;
 use eukhe_daemon::hold_refusal::{refusal_message, HoldIdentity};
 use eukhe_daemon::job_notices::HeadlessWakes;
 use eukhe_daemon::lease::{SessionAlreadyActiveError, SessionLease};
+use eukhe_daemon::rpc::session::RpcEngineRequest;
 use eukhe_durable::harness::types::{AgentChange, FieldChange};
 use eukhe_durable::session::SessionError;
 use eukhe_tui::session_open_error::{already_active_error, SessionHolder};
@@ -177,23 +178,6 @@ pub(crate) struct HeadlessSession {
     pub reports: RunReports,
 }
 
-/// Which session to open.
-pub(crate) enum HeadlessTarget {
-    /// The CLI session flags (`--no-session` -> `--fork` -> `--resume` ->
-    /// `--continue` -> fresh; TS `createSessionManager`'s order).
-    Selected,
-    /// A fresh session (the RPC `new_session` replacement), at `cwd` when
-    /// given, else the CLI cwd.
-    New { cwd: Option<PathBuf> },
-    /// An existing session (a durable storage dir or a legacy `.jsonl`
-    /// file); `reuse_lease` skips the open guard (the caller already holds
-    /// the lease of this very session).
-    Open {
-        location: PathBuf,
-        reuse_lease: bool,
-    },
-}
-
 /// The sessions directory (the `--session-dir` flag, else the agent dir's
 /// `sessions`).
 pub(crate) fn sessions_dir(options: &RunOptions) -> Cow<'_, Path> {
@@ -256,89 +240,60 @@ pub(crate) struct SessionCwd {
 /// `Error:` text the CLI prints.
 pub(crate) async fn open_headless_session(
     options: &RunOptions,
-    target: HeadlessTarget,
+    target: RpcEngineRequest,
     cx: &Context,
 ) -> Result<HeadlessSession, HeadlessSessionError> {
     // The `--budget-*` limits are for the session the command line names
     // or starts; a session an RPC client switches to keeps its own.
-    let budget = match &target {
-        HeadlessTarget::Selected | HeadlessTarget::New { .. } => options.config.budget,
-        HeadlessTarget::Open { .. } => None,
-    };
-    let selection = match target {
-        HeadlessTarget::Selected => select(options, cx).await?,
-        HeadlessTarget::New { cwd } => Selection::Fresh {
-            cwd: cwd.unwrap_or_else(|| options.config.cwd.clone()),
-        },
-        HeadlessTarget::Open {
-            location,
+    let config = &options.config;
+    let (selection, budget) = match target {
+        RpcEngineRequest::Startup => (select(options, cx).await?, config.budget),
+        RpcEngineRequest::New { cwd } => (
+            Selection::Fresh {
+                cwd: cwd.unwrap_or_else(|| config.cwd.clone()),
+            },
+            config.budget,
+        ),
+        RpcEngineRequest::Open {
+            session_path,
             reuse_lease,
-        } => Selection::Open {
-            location: SessionLocation::from_path(location),
-            reuse_lease,
-            cwd_override: None,
-        },
+        } => (
+            Selection::Open {
+                location: SessionLocation::from_path(session_path),
+                reuse_lease,
+                cwd_override: None,
+            },
+            None,
+        ),
     };
-    let sessions_dir = sessions_dir(options);
-    let agent_dir = &options.config.agent_dir;
     let opened = match selection {
         Selection::Memory => {
-            let session_id = new_session_id();
-            let (session, wakes, reports) = open(
+            open(
                 options,
-                &options.config.cwd,
-                &session_id,
+                config.cwd.clone(),
+                new_session_id(),
                 SessionStorage::Memory,
+                /*lease*/ None,
                 cx,
             )
-            .await?;
-            HeadlessSession {
-                session,
-                lease: None,
-                session_id,
-                cwd: options.config.cwd.clone(),
-                parent_session: None,
-                notice: None,
-                wakes,
-                reports,
-            }
+            .await?
         }
         Selection::Fresh { cwd } => {
             let session_id = new_session_id();
-            let dir = sessions_dir.join(&session_id);
-            let lease = lease_fresh(&dir, agent_dir)?;
-            let (session, wakes, reports) =
-                open(options, &cwd, &session_id, jsonl(&dir), cx).await?;
-            HeadlessSession {
-                session,
-                lease: Some(lease),
-                session_id,
-                cwd,
-                parent_session: None,
-                notice: None,
-                wakes,
-                reports,
-            }
+            let dir = sessions_dir(options).join(&session_id);
+            let lease = lease_fresh(&dir, &config.agent_dir)?;
+            open(options, cwd, session_id, jsonl(dir), Some(lease), cx).await?
         }
         Selection::Fork {
             source,
             other_project,
         } => {
-            let cwd = options.config.cwd.clone();
+            let cwd = config.cwd.clone();
             let (session_id, dir, lease) = fork_into_fresh(options, &source, &cwd, cx).await?;
-            let (session, wakes, reports) =
-                open(options, &cwd, &session_id, jsonl(&dir), cx).await?;
-            let notice = other_project.map(|other| other.forked_as(session_id.clone()));
-            HeadlessSession {
-                session,
-                lease: Some(lease),
-                session_id,
-                cwd,
-                parent_session: Some(source.path().to_path_buf()),
-                notice,
-                wakes,
-                reports,
-            }
+            let mut opened = open(options, cwd, session_id, jsonl(dir), Some(lease), cx).await?;
+            opened.parent_session = Some(source.path().to_path_buf());
+            opened.notice = other_project.map(|other| other.forked_as(opened.session_id.clone()));
+            opened
         }
         Selection::Open {
             location,
@@ -352,7 +307,7 @@ pub(crate) async fn open_headless_session(
                 .file_name()
                 .map_or_default(|name| name.to_string_lossy().into_owned());
             let SessionCwd { cwd, notice } =
-                stored_cwd(&location, &options.config.cwd, cwd_override.as_deref(), cx).await;
+                stored_cwd(&location, &config.cwd, cwd_override.as_deref(), cx).await;
             // A failed open's early return drops the lease (released).
             let lease = if reuse_lease {
                 None
@@ -369,22 +324,13 @@ pub(crate) async fn open_headless_session(
                         })?;
                 }
             }
-            let (session, wakes, reports) =
-                open(options, &cwd, &session_id, jsonl(&dir), cx).await?;
+            let mut opened = open(options, cwd, session_id, jsonl(dir), lease, cx).await?;
             if cwd_override.is_some() || notice.is_some() {
-                set_main_cwd(&session, &cwd, cx).await?;
+                set_main_cwd(&opened.session, &opened.cwd, cx).await?;
             }
-            apply_flag_model(options, &session, cx).await?;
-            HeadlessSession {
-                session,
-                lease,
-                session_id,
-                cwd,
-                parent_session: None,
-                notice,
-                wakes,
-                reports,
-            }
+            apply_flag_model(options, &opened.session, cx).await?;
+            opened.notice = notice;
+            opened
         }
     };
     // The `--budget-*` flags are what the principal sets for every run of
@@ -479,7 +425,6 @@ pub(crate) async fn select(
         return Ok(Selection::Memory);
     }
     let cwd = &options.config.cwd;
-    let sessions_dir = sessions_dir(options);
     // Every resolution shape forks -- a GLOBAL session is exactly what
     // --fork is for (another project's session copied into this cwd).
     if let Some(selector) = &options.session.fork {
@@ -489,22 +434,21 @@ pub(crate) async fn select(
             other_project: None,
         });
     }
-    let cwd_override = options.session.cwd_from_flag.then(|| cwd.clone());
+    let sessions_dir = sessions_dir(options);
+    let reopen = |location| {
+        Ok(Selection::Open {
+            location: absolute_location(location)?,
+            reuse_lease: false,
+            cwd_override: options.session.cwd_from_flag.then(|| cwd.clone()),
+        })
+    };
     if let Some(selector) = &options.session.resume {
         let resolved = resolve_session(selector, cwd, &sessions_dir, cx)
             .await
             .map_err(HeadlessSessionError::Selector)?;
         return match resolved {
-            ResolvedListing::Path(location) => Ok(Selection::Open {
-                location: absolute_location(location)?,
-                reuse_lease: false,
-                cwd_override,
-            }),
-            ResolvedListing::Local(listing) => Ok(Selection::Open {
-                location: absolute_location(listing.location)?,
-                reuse_lease: false,
-                cwd_override,
-            }),
+            ResolvedListing::Path(location) => reopen(location),
+            ResolvedListing::Local(listing) => reopen(listing.location),
             // Another project's session forks into this one: the run goes
             // on here, and the source stays that project's.
             ResolvedListing::Global(listing) => Ok(Selection::Fork {
@@ -518,11 +462,7 @@ pub(crate) async fn select(
     }
     if options.session.continue_recent {
         if let Some(listing) = most_recent_session_for_cwd(&sessions_dir, cwd, cx).await {
-            return Ok(Selection::Open {
-                location: absolute_location(listing.location)?,
-                reuse_lease: false,
-                cwd_override,
-            });
+            return reopen(listing.location);
         }
     }
     Ok(Selection::Fresh { cwd: cwd.clone() })
@@ -573,11 +513,8 @@ fn new_session_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
-fn jsonl(dir: &Path) -> SessionStorage {
-    SessionStorage::Jsonl {
-        dir: dir.to_path_buf(),
-        fsync: true,
-    }
+fn jsonl(dir: PathBuf) -> SessionStorage {
+    SessionStorage::Jsonl { dir, fsync: true }
 }
 
 /// The end-of-run reports of a headless session's root runs, in order,
@@ -612,21 +549,22 @@ impl RunReports {
 /// starts on the first spawn).
 async fn open(
     options: &RunOptions,
-    cwd: &Path,
-    session_id: &str,
+    cwd: PathBuf,
+    session_id: String,
     storage: SessionStorage,
+    lease: Option<SessionLease>,
     cx: &Context,
-) -> Result<(Arc<EukheSession>, HeadlessWakes, RunReports), HeadlessSessionError> {
-    let session_file = match &storage {
-        SessionStorage::Jsonl { dir, .. } => Some(dir.clone()),
+) -> Result<HeadlessSession, HeadlessSessionError> {
+    let mut config = session_config(options, &cwd, &session_id, storage).await?;
+    let session_file = match &config.storage {
+        SessionStorage::Jsonl { dir, .. } => Some(dir.as_path()),
         SessionStorage::Memory => None,
     };
-    let mut config = session_config(options, cwd, session_id, storage).await?;
     let children = crate::headless_children::HeadlessChildren::new(
         options,
-        session_id,
-        cwd,
-        session_file.as_deref(),
+        &session_id,
+        &cwd,
+        session_file,
         config.role.rlm_depth,
         config.role.rlm_max_depth,
     );
@@ -642,7 +580,16 @@ async fn open(
         .map_err(HeadlessSessionError::Open)?;
     wakes.bind(&session);
     children.bind(&session);
-    Ok((session, wakes, reports))
+    Ok(HeadlessSession {
+        session,
+        lease,
+        session_id,
+        cwd,
+        parent_session: None,
+        notice: None,
+        wakes,
+        reports,
+    })
 }
 
 /// The guideline of a headless print or json run's root (`eukhe -p`): the
@@ -897,9 +844,11 @@ pub(crate) async fn session_open_guard(
             let target = eukhe_daemon::lease::canonical_session_path(session_path);
             for row in list
                 .data
-                .and_then(|data| data.get("sessions").cloned())
-                .and_then(|sessions| sessions.as_array().cloned())
-                .unwrap_or_default()
+                .as_ref()
+                .and_then(|data| data.get("sessions"))
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
             {
                 let Some(file) = row.get("sessionFile").and_then(serde_json::Value::as_str) else {
                     continue;
@@ -914,7 +863,7 @@ pub(crate) async fn session_open_guard(
                     .unwrap_or_default();
                 return Err(
                     match eukhe_tui::session_open_error::holder_from_roster(
-                        std::slice::from_ref(&row),
+                        std::slice::from_ref(row),
                         &target,
                     ) {
                         Some(holder) => HeadlessSessionError::HeldByDaemonSession {
@@ -934,16 +883,15 @@ pub(crate) async fn session_open_guard(
     // is the cross-process ownership record. Acquire (not probe) so no
     // window opens between the check and the open.
     let agent_dir = crate::config::get_agent_dir();
-    match eukhe_daemon::lease::acquire_runtime_session_lease(session_path, &agent_dir) {
-        Ok(lease) => Ok(lease),
-        Err(error) => match error.downcast::<SessionAlreadyActiveError>() {
-            Ok(source) => Err(HeadlessSessionError::Held {
+    eukhe_daemon::lease::acquire_runtime_session_lease(session_path, &agent_dir).map_err(|error| {
+        match error.downcast::<SessionAlreadyActiveError>() {
+            Ok(source) => HeadlessSessionError::Held {
                 source,
                 session_path: session_path.to_path_buf(),
-            }),
-            Err(error) => Err(HeadlessSessionError::LeaseCheck(error)),
-        },
-    }
+            },
+            Err(error) => HeadlessSessionError::LeaseCheck(error),
+        }
+    })
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ async fn saved_session(dir: &Path, cwd: &Path) -> String {
     options.config.cwd = cwd.to_path_buf();
     let opened = open_headless_session(
         &options,
-        HeadlessTarget::New {
+        RpcEngineRequest::New {
             cwd: Some(cwd.to_path_buf()),
         },
         &BACKGROUND_CONTEXT,
@@ -69,7 +69,7 @@ async fn resuming_another_projects_session_forks_it_here() {
     options.config.cwd = here.clone();
     options.session.resume = Some(source[..8].to_owned());
 
-    let opened = open_headless_session(&options, HeadlessTarget::Selected, &BACKGROUND_CONTEXT)
+    let opened = open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT)
         .await
         .expect("the run goes on");
 
@@ -106,7 +106,7 @@ async fn a_session_whose_cwd_is_gone_continues_here() {
     options.config.cwd = here.clone();
     options.session.resume = Some(sessions_dir(&options).join(&id).display().to_string());
 
-    let opened = open_headless_session(&options, HeadlessTarget::Selected, &BACKGROUND_CONTEXT)
+    let opened = open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT)
         .await
         .expect("the run goes on");
     let agent = opened
@@ -148,7 +148,7 @@ async fn fresh_session_without_a_lease_fails_closed() {
 
     let Err(error) = open_headless_session(
         &options,
-        HeadlessTarget::New { cwd: None },
+        RpcEngineRequest::New { cwd: None },
         &BACKGROUND_CONTEXT,
     )
     .await
@@ -196,7 +196,7 @@ async fn the_started_session_gets_the_budget_of_the_flags() {
     options.config.provider = Some("battery".to_owned());
     options.config.model = Some("think-a".to_owned());
 
-    let opened = open_headless_session(&options, HeadlessTarget::Selected, &BACKGROUND_CONTEXT)
+    let opened = open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT)
         .await
         .expect("the session opens");
     let gate = opened.session.budget();
@@ -230,7 +230,7 @@ async fn a_flagged_model_keeps_the_continued_sessions_thinking_level() {
     options.config.provider = Some("battery".to_owned());
     options.config.model = Some("think-a".to_owned());
     options.config.thinking = Some(eukhe_types::ai::ModelThinkingLevel::Low);
-    let opened = open_headless_session(&options, HeadlessTarget::Selected, &BACKGROUND_CONTEXT)
+    let opened = open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT)
         .await
         .expect("the session opens");
 

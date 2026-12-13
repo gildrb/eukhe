@@ -20,11 +20,9 @@ use eukhe_core::durable::acceptance::{
 };
 use eukhe_core::durable::autonomous::{autonomous_state, configure_autonomous, AutonomousDocState};
 use eukhe_core::durable::pending::PendingWork;
-use eukhe_core::durable::{
-    classify_session_command, execute_session_command, EukheSession, SessionCommandError,
-};
+use eukhe_core::durable::{classify_session_command, execute_session_command, SessionCommandError};
 use eukhe_daemon::rpc::error::RpcModeError;
-use eukhe_daemon::rpc::session::RpcEngineError;
+use eukhe_daemon::rpc::session::{RpcEngineError, RpcEngineRequest};
 use eukhe_daemon::worker::durable_host::{CoalesceMode, EventTranslator};
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};
 use eukhe_durable::harness::{watch_events, AgentEventStream, Conversation};
@@ -39,8 +37,7 @@ use futures::FutureExt;
 
 use crate::headless_autonomous::autonomous_runtime_config;
 use crate::headless_session::{
-    open_headless_session, sessions_dir, HeadlessSession, HeadlessSessionError, HeadlessTarget,
-    Selection,
+    open_headless_session, sessions_dir, HeadlessSession, HeadlessSessionError, Selection,
 };
 use crate::headless_terminal::{select_terminal_result, RunFailure};
 use crate::headless_wait::{
@@ -239,13 +236,19 @@ async fn daemon_acp_options(
     let mut create_config = serde_json::json!({
         "sessionDir": sessions_dir(options).display().to_string(),
     });
-    for (key, value) in [("provider", &config.provider), ("model", &config.model)] {
+    for (key, value) in [
+        ("provider", config.provider.as_deref()),
+        ("model", config.model.as_deref()),
+        (
+            "thinking",
+            config
+                .thinking
+                .map(eukhe_types::pi_ai::ModelThinkingLevel::wire_name),
+        ),
+    ] {
         if let Some(value) = value {
             create_config[key] = serde_json::json!(value);
         }
-    }
-    if let Some(thinking) = config.thinking {
-        create_config["thinking"] = serde_json::json!(thinking.wire_name());
     }
     // A string is prompt text; `{"file": "<path>"}` is a file to read.
     if let Some(system_prompt) = &config.system_prompt {
@@ -317,23 +320,11 @@ async fn rpc_mode_main(options: &RunOptions) -> Result<i32, HeadlessModeError> {
 /// replacements (TS `runtimeHost` replacement flows): eukhe-cli owns the
 /// assembly, the mode owns the swap.
 fn rpc_engine_factory(options: &RunOptions) -> eukhe_daemon::rpc::session::RpcEngineFactory {
-    let options = options.clone();
+    let options = Arc::new(options.clone());
     Arc::new(move |request| {
-        let options = options.clone();
+        let options = Arc::clone(&options);
         async move {
-            use eukhe_daemon::rpc::session::RpcEngineRequest;
-            let target = match request {
-                RpcEngineRequest::Startup => HeadlessTarget::Selected,
-                RpcEngineRequest::New { cwd } => HeadlessTarget::New { cwd },
-                RpcEngineRequest::Open {
-                    session_path,
-                    reuse_lease,
-                } => HeadlessTarget::Open {
-                    location: session_path,
-                    reuse_lease,
-                },
-            };
-            let opened = open_headless_session(&options, target, &BACKGROUND_CONTEXT)
+            let opened = open_headless_session(&options, request, &BACKGROUND_CONTEXT)
                 .await
                 .map_err(RpcEngineError::new)?;
             Ok(eukhe_daemon::rpc::session::RpcEngineHandle {
@@ -377,7 +368,7 @@ async fn print_mode_main(
     lease: &mut Option<eukhe_daemon::lease::SessionLease>,
 ) -> Result<i32, HeadlessModeError> {
     let cx = &*BACKGROUND_CONTEXT;
-    let mut opened = open_headless_session(options, HeadlessTarget::Selected, cx).await?;
+    let mut opened = open_headless_session(options, RpcEngineRequest::Startup, cx).await?;
     *lease = opened.lease.take();
     if options.app_mode == AppMode::Print {
         if let Some(notice) = opened.session.deps().kernel_unavailable_notice() {
@@ -458,26 +449,7 @@ async fn run_prompts(
         return Err(HeadlessModeError::NoModel);
     }
     let harness = session.harness();
-    // json mode prints every event on stdout; text mode with stderr on a
-    // terminal traces the run there (stdout keeps the bare answer).
-    let sink = if json_mode {
-        let header = header_for(
-            &opened.session_id,
-            &opened.cwd,
-            opened.parent_session.as_deref(),
-            opened.notice.as_ref(),
-        );
-        println!("{header}");
-        Some(EventSink::Json)
-    } else if std::io::stderr().is_terminal() {
-        Some(EventSink::Progress(Box::new(PrintTrace::for_terminal())))
-    } else {
-        None
-    };
-    let events = match sink {
-        Some(sink) => Some(RunEvents::start(session, &conversation, sink, cx).await?),
-        None => None,
-    };
+    let events = RunEvents::start(opened, &conversation, json_mode, cx).await?;
     // The run's entries are the ones after this: whether it acted.
     let since = activity::newest_entry(&conversation, cx).await?;
     // The autonomous run as the session held it before: a stop this run
@@ -496,7 +468,7 @@ async fn run_prompts(
     }
     print_run_reports(opened.reports.take(), json_mode);
     let exit = run_exit(opened, &conversation, watch, ended?, options, cx).await?;
-    let exit = task_exit(opened, &conversation, exit, since, json_mode, cx).await?;
+    let exit = task_exit(opened, &conversation, exit, since, options.app_mode, cx).await?;
     // "Done" is a claim: with acceptance checks the run exits 0 only when
     // each is confirmed on the final state (`laws/verify.bend`) and done is
     // certified (`laws/strength.bend`, `laws/attack.bend`): a run whose
@@ -507,28 +479,34 @@ async fn run_prompts(
     if !acceptance.checks.is_empty() {
         eprintln!("{}", format_acceptance_status(&acceptance)?);
     }
-    let code = acceptance_exit_code(harness, conversation.id(), u64::from(exit.code), cx).await?;
+    let mut code =
+        acceptance_exit_code(harness, conversation.id(), u64::from(exit.code), cx).await?;
     if acceptance.label == AcceptanceLabel::ChecksPassedNotCertified
         && code == u64::from(UNJUDGED_CODE)
     {
-        eprintln!(
-            "eukhe: {} (exit {UNJUDGED_CODE})",
-            uncertified_line(&acceptance)
+        report_task(
+            options.app_mode,
+            format_args!(
+                "eukhe: {} (exit {UNJUDGED_CODE})",
+                uncertified_line(&acceptance)
+            ),
+            || serde_json::json!({ "type": "task_uncertified" }),
         );
-        if json_mode {
-            println!("{}", serde_json::json!({ "type": "task_uncertified" }));
-        }
     }
     // An autonomous run that ended for want of progress ended not done:
     // the end-of-run report says so, and the run never exits 0.
     let autonomous_after = autonomous_state(harness, conversation.id(), cx).await?;
-    let code = match no_progress_end(&autonomous_before, &autonomous_after) {
-        Some(stalls) => {
-            report_no_progress(stalls, json_mode);
-            code.max(1)
-        }
-        None => code,
-    };
+    if let Some(stalls) = no_progress_end(&autonomous_before, &autonomous_after) {
+        let reason = eukhe_core::autonomous::no_progress_reason(stalls);
+        report_task(
+            options.app_mode,
+            format_args!(
+                "eukhe: the task is incomplete: the autonomous run ended, not done: {reason}"
+            ),
+            || serde_json::json!({ "type": "task_incomplete", "reason": reason, "remaining": [] }),
+        );
+        code = code.max(1);
+    }
     Ok(i32::try_from(code).unwrap_or(1))
 }
 
@@ -561,17 +539,16 @@ fn no_progress_end(before: &AutonomousDocState, after: &AutonomousDocState) -> O
     }
 }
 
-/// The end-of-run report of an autonomous run that ended for want of
-/// progress: stderr in both modes, and in json mode the stream's last
-/// record.
-fn report_no_progress(stalls: u64, json_mode: bool) {
-    let reason = eukhe_core::autonomous::no_progress_reason(stalls);
-    eprintln!("eukhe: the task is incomplete: the autonomous run ended, not done: {reason}");
-    if json_mode {
-        println!(
-            "{}",
-            serde_json::json!({ "type": "task_incomplete", "reason": reason, "remaining": [] })
-        );
+/// Task notices always go to stderr first. Only the JSON stream also
+/// needs the structured record.
+fn report_task(
+    mode: AppMode,
+    message: impl std::fmt::Display,
+    record: impl FnOnce() -> serde_json::Value,
+) {
+    eprintln!("{message}");
+    if mode == AppMode::Json {
+        println!("{}", record());
     }
 }
 
@@ -706,13 +683,10 @@ async fn run_exit(
                 budget: Some(report),
             };
             if let Some(state) = state {
-                match serde_json::to_value(&event) {
-                    Ok(mut line) => {
-                        line["state"] = state.into();
-                        println!("{line}");
-                    }
-                    Err(error) => eprintln!("a session event does not serialize: {error}"),
-                }
+                print_event_line(serde_json::to_value(&event).map(|mut line| {
+                    line["state"] = state.into();
+                    line
+                }));
             } else {
                 print_event(&event);
             }
@@ -767,7 +741,7 @@ async fn task_exit(
     conversation: &Conversation,
     exit: Exit,
     since: Option<eukhe_durable::types::EntryId>,
-    json_mode: bool,
+    mode: AppMode,
     cx: &Context,
 ) -> Result<TaskExit, HeadlessModeError> {
     let activity = activity::run_activity(conversation, since, cx).await?;
@@ -800,13 +774,11 @@ async fn task_exit(
         // stderr, and in json mode they are the stream's last record.
         Task::Incomplete => {
             let remaining = remaining_items(reading.as_ref());
-            eprintln!("{}", incomplete_text(&remaining));
-            if json_mode {
-                println!(
-                    "{}",
-                    serde_json::json!({ "type": "task_incomplete", "remaining": remaining })
-                );
-            }
+            report_task(
+                mode,
+                incomplete_text(&remaining),
+                || serde_json::json!({ "type": "task_incomplete", "remaining": remaining }),
+            );
         }
         // The judge could not read the answer: the run never counts as
         // done, and its code says so.
@@ -815,15 +787,13 @@ async fn task_exit(
                 Some(AnswerReading::Unjudged(reason)) => crate::sanitize::text(reason),
                 Some(AnswerReading::Done | AnswerReading::Left(_)) | None => String::new(),
             };
-            eprintln!(
-                "eukhe: the final answer could not be judged ({reason}): exit {UNJUDGED_CODE}, the run counts as not done"
+            report_task(
+                mode,
+                format_args!(
+                    "eukhe: the final answer could not be judged ({reason}): exit {UNJUDGED_CODE}, the run counts as not done"
+                ),
+                || serde_json::json!({ "type": "task_unjudged", "reason": reason }),
             );
-            if json_mode {
-                println!(
-                    "{}",
-                    serde_json::json!({ "type": "task_unjudged", "reason": reason })
-                );
-            }
         }
     }
     Ok(task)
@@ -1139,12 +1109,28 @@ impl EventSink {
 
 impl RunEvents {
     async fn start(
-        session: &EukheSession,
+        opened: &HeadlessSession,
         conversation: &Conversation,
-        sink: EventSink,
+        json_mode: bool,
         cx: &Context,
-    ) -> Result<Self, SessionError> {
-        let stream = watch_events(session.harness(), conversation.id(), cx).await?;
+    ) -> Result<Option<Self>, SessionError> {
+        // JSON streams every event to stdout. Text mode traces only on
+        // a terminal stderr, leaving stdout for the bare answer.
+        let sink = if json_mode {
+            let header = header_for(
+                &opened.session_id,
+                &opened.cwd,
+                opened.parent_session.as_deref(),
+                opened.notice.as_ref(),
+            );
+            println!("{header}");
+            EventSink::Json
+        } else if std::io::stderr().is_terminal() {
+            EventSink::Progress(Box::new(PrintTrace::for_terminal()))
+        } else {
+            return Ok(None);
+        };
+        let stream = watch_events(opened.session.harness(), conversation.id(), cx).await?;
         let printer = Arc::new(Mutex::new((
             EventTranslator::new(stream.snapshot(), CoalesceMode::Immediate),
             sink,
@@ -1160,7 +1146,7 @@ impl RunEvents {
             }
             futures::future::ready(Ok(())).boxed()
         }))?;
-        Ok(Self { stream, printer })
+        Ok(Some(Self { stream, printer }))
     }
 
     /// Let every committed batch reach the listener, print the translator's
@@ -1179,7 +1165,11 @@ impl RunEvents {
 
 /// Print one session event as its JSON line.
 fn print_event(event: &SessionEvent) {
-    match json_line(event) {
+    print_event_line(json_line(event));
+}
+
+fn print_event_line(line: serde_json::Result<impl std::fmt::Display>) {
+    match line {
         Ok(line) => println!("{line}"),
         Err(error) => eprintln!("a session event does not serialize: {error}"),
     }

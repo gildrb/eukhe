@@ -51,7 +51,7 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
         // `eukhe agents` and bare `--resume` open the agents view
         // (TS `agentsViewRequested`); the view then opens sessions, and a
         // session exits back into the view until the user exits it.
-        if should_open_agents_view(options) {
+        let (session, notice) = if should_open_agents_view(options) {
             // A kept daemon of another build is the view's status line.
             let daemon_notice = ensure_daemon_running(
                 &tui_options.socket_path,
@@ -67,7 +67,7 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
                 (Some(notice), Some(_)) => Some(format!("{notice} -- {BUDGET_VIEW_NOTICE}")),
                 (None, Some(_)) => Some(BUDGET_VIEW_NOTICE.to_string()),
             };
-            run_agents_view_flow(tui_options, None, None, notice).await
+            (None, notice)
         } else {
             // The session view paints and takes typing while the daemon
             // starts; it shows the start's lines (an older daemon it waits
@@ -95,44 +95,15 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
                     lines,
                 }
             };
-            let mut outcome = eukhe_tui::interactive::run_interactive_with(
+            let outcome = eukhe_tui::interactive::run_interactive_with(
                 tui_options.clone(),
                 UiMode::Terminal,
                 starting,
             )
             .await?;
-            // TS `main.ts`: a direct session run closes into the agents view
-            // when the exit came through agents-back or `/resume`
-            // (`launchAgentsView` anchored on the session just left), and
-            // `/resume <selector>` switches to that session in place; every
-            // other exit (ctrl+c/ctrl+d, `/quit`) ends the process.
-            loop {
-                match after_session(&mut outcome) {
-                    AfterSession::Open(selection) => {
-                        outcome = run_selected_session(&tui_options, selection).await?;
-                    }
-                    AfterSession::AgentsView => {
-                        // A startup attach that fell back to the view has no
-                        // session identity to anchor on; its notice seeds the
-                        // view's status line instead.
-                        let return_chat = return_chat_of(&outcome);
-                        let anchor = (!outcome.session_id.is_empty()).then_some(outcome.session_id);
-                        return run_agents_view_flow(
-                            tui_options,
-                            anchor,
-                            return_chat,
-                            outcome.agents_view_notice,
-                        )
-                        .await;
-                    }
-                    AfterSession::Exit => {
-                        print_resume_hint(outcome.resume_hint.as_deref());
-                        return Ok(None);
-                    }
-                    AfterSession::Restart(relaunch) => return Ok(Some(relaunch)),
-                }
-            }
-        }
+            (Some(outcome), None)
+        };
+        run_interactive_flow(tui_options, session, notice).await
     })?;
     if let Some(relaunch) = relaunch {
         // The runtime's threads end with the process image.
@@ -167,8 +138,8 @@ fn print_resume_hint(hint: Option<&str>) {
     eukhe_tui::exit_guard::note_exit_progress();
 }
 
-/// The agents-view loop: open the view, run the session it opens, and return
-/// to the view when the session detaches through agents-back or bare
+/// Run a direct chat or start in the agents view. Return to the view
+/// when a session detaches through agents-back or bare
 /// `/resume` (TS `InteractiveMode.run` returning `agents_view`). Every other
 /// session exit -- ctrl+c/ctrl+d, `/quit`, `/exit` -- ends the whole app (TS
 /// `shutdown()` exits the process instead of reopening the view). A
@@ -177,14 +148,14 @@ fn print_resume_hint(hint: Option<&str>) {
 /// from: escape on the empty global view returns to it (a startup launch
 /// straight into the view has none, and escape there exits). A session's
 /// `/restart` ends the loop with the start it asked for.
-async fn run_agents_view_flow(
+async fn run_interactive_flow(
     base: InteractiveOptions,
-    anchor: Option<String>,
-    return_chat: Option<String>,
+    mut session: Option<eukhe_tui::interactive::InteractiveOutcome>,
     notice: Option<String>,
 ) -> Result<Option<Relaunch>> {
-    let mut anchor = anchor;
-    let mut return_chat = return_chat;
+    let mut anchor = None;
+    let mut return_chat = None;
+    let mut entered_view = false;
     // The flow's roster connection (TS `AgentsViewPersistentState.rosterClient`):
     // every view run in this loop reuses it, and a chat run hands it back,
     // so a switch back from a chat skips the connect + hello handshake.
@@ -206,7 +177,43 @@ async fn run_agents_view_flow(
     let mut selected_row_identity: Option<String> = None;
     let mut selected_key: Option<eukhe_tui::agents_view::AgentsViewSelectionKey> = None;
     let mut status_message: Option<String> = notice;
-    loop {
+    let relaunch = 'flow: loop {
+        while let Some(mut outcome) = session.take() {
+            match after_session(&mut outcome) {
+                AfterSession::Open(selection) => {
+                    session = Some(run_selected_session(&base, selection).await?);
+                    // A direct launch anchors on the last chat only. Once the
+                    // view has opened, each switch carries its anchor and notice.
+                    if !entered_view {
+                        continue;
+                    }
+                }
+                AfterSession::AgentsView => {
+                    return_chat = return_chat_of(&outcome);
+                    // A scoped return from a view's chat pushes the subtree
+                    // and clears the query. A direct launch starts unscoped.
+                    if let Some(scope) = outcome.agents_view_scope.filter(|_| entered_view) {
+                        frames.retain(|(frame, _)| frame.session_id != scope.session_id);
+                        frames.push((
+                            scope,
+                            Some(SessionSelection::Attach(outcome.active_session_id)),
+                        ));
+                        query = None;
+                    }
+                }
+                AfterSession::Exit => {
+                    print_resume_hint(outcome.resume_hint.as_deref());
+                    break 'flow None;
+                }
+                AfterSession::Restart(relaunch) => break 'flow Some(relaunch),
+            }
+            // A startup attach that fell back to the view has no identity
+            // to anchor on; its notice seeds the status line instead.
+            if !outcome.session_id.is_empty() {
+                anchor = Some(outcome.session_id);
+            }
+            status_message = outcome.agents_view_notice.or(status_message);
+        }
         // The live settings theme (a chat's `/settings` switch carries
         // back), re-read per view run; its warnings join the view's notice.
         let theme_name = base
@@ -305,52 +312,14 @@ async fn run_agents_view_flow(
         if let Some(cwd) = view.opened_cwd {
             session_options.cwd = cwd;
         }
-        let mut outcome =
-            eukhe_tui::interactive::run_interactive(session_options, UiMode::Terminal).await?;
-        // `/resume <selector>` routes straight to that session; the view
-        // reopens once a session run returns to it.
-        loop {
-            if !outcome.session_id.is_empty() {
-                anchor = Some(outcome.session_id.clone());
-            }
-            return_chat = return_chat_of(&outcome);
-            if let Some(notice) = outcome.agents_view_notice.take() {
-                status_message = Some(notice);
-            }
-            match after_session(&mut outcome) {
-                AfterSession::Open(selection) => {
-                    outcome = run_selected_session(&base, selection).await?;
-                }
-                AfterSession::AgentsView => break,
-                AfterSession::Exit => {
-                    print_resume_hint(outcome.resume_hint.as_deref());
-                    if let Some(link) = roster_link.take() {
-                        link.close();
-                    }
-                    return Ok(None);
-                }
-                AfterSession::Restart(relaunch) => {
-                    if let Some(link) = roster_link.take() {
-                        link.close();
-                    }
-                    return Ok(Some(relaunch));
-                }
-            }
-        }
-        if let Some(scope) = outcome.agents_view_scope {
-            // The session's subagent summary line opened the agents view
-            // scoped to its subtree: push a frame with the session as the
-            // return chat (TS `transitionAgentsViewScope` push arm) and
-            // clear the query -- the scope already narrows the list, and a
-            // filter typed to find the session would hide the subtree.
-            frames.retain(|(frame, _)| frame.session_id != scope.session_id);
-            frames.push((
-                scope,
-                Some(SessionSelection::Attach(outcome.active_session_id)),
-            ));
-            query = None;
-        }
+        session =
+            Some(eukhe_tui::interactive::run_interactive(session_options, UiMode::Terminal).await?);
+        entered_view = true;
+    };
+    if let Some(link) = roster_link {
+        link.close();
     }
+    Ok(relaunch)
 }
 
 /// Where a session run's exit leads.
@@ -488,11 +457,7 @@ fn build_tui_options(
     prompt_stash: std::sync::Arc<std::sync::Mutex<eukhe_tui::prompt_stash::PromptStashStore>>,
 ) -> Result<InteractiveOptions> {
     let config = &options.config;
-    let session_dir = options
-        .session
-        .session_dir
-        .clone()
-        .or_else(|| Some(config.agent_dir.join("sessions")));
+    let session_dir = crate::headless_session::sessions_dir(options).into_owned();
     // The user's `<agentDir>/binds.cfg` (a legacy `keybindings.json` is
     // imported into it once) over the shipped default binds drives the TUI.
     let keybindings = eukhe_tui::keybindings::KeybindingsManager::create(&config.agent_dir);
@@ -505,10 +470,8 @@ fn build_tui_options(
     // create `sessionPath` (TS `getInteractiveDaemonSessionPath`).
     let session = match &options.session.fork {
         Some(selector) => fork_startup_selection(options, selector)?,
-        None => match continue_startup_selection(options)? {
-            Some(selection) => selection,
-            None => session_selection(&options.session, session_dir.as_deref()),
-        },
+        None => continue_startup_selection(options)?
+            .unwrap_or_else(|| session_selection(&options.session, &session_dir)),
     };
     // The chat markdown code-block indent reads the effective settings on
     // startup (TS `getCodeBlockIndent` -> `getMarkdownThemeWithSettings`).
@@ -575,7 +538,7 @@ fn build_tui_options(
         default_thinking_level,
         socket_path,
         cwd: config.cwd.clone(),
-        session_dir,
+        session_dir: Some(session_dir),
         script_path,
         // Explicit CLI model flags ride every create request (TS
         // runtime-config propagation): the daemon worker must treat them as
@@ -667,12 +630,10 @@ fn build_tui_options(
 /// resolves before this ([`continue_startup_selection`]).
 fn session_selection(
     session: &crate::mode::SessionOptions,
-    session_dir: Option<&Path>,
+    session_dir: &Path,
 ) -> SessionSelection {
     if let Some(selector) = &session.resume {
-        let default_dir = config::get_agent_dir().join("sessions");
-        let dir = session_dir.unwrap_or(&default_dir);
-        return resolve_resume_selector(selector, dir);
+        return resolve_resume_selector(selector, session_dir);
     }
     SessionSelection::New
 }
