@@ -6,8 +6,8 @@
 
 use std::sync::Arc;
 
-use eukhe_core::durable::budget::BudgetGate;
-use eukhe_types::budget::{BudgetAmounts, RunLimits};
+use eukhe_core::durable::budget::{BudgetGate, RunError};
+use eukhe_types::budget::{BudgetAmounts, BudgetReport, RunLimits};
 use eukhe_types::daemon::{BudgetAudit, BudgetAuditReply, BudgetReply};
 use serde_json::Value;
 
@@ -42,18 +42,7 @@ pub(crate) async fn set_budget(
     payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
     let limits: RunLimits = field("set_budget", payload, "limits")?;
-    let live = run_live(state).await?;
-    reply(state, move |gate| {
-        let report = if live {
-            gate.set(limits).map_err(RpcCommandError::from)
-        } else {
-            gate.set_next(limits).map_err(RpcCommandError::from)
-        };
-        report.map(|report| BudgetReply {
-            budget: Some(report),
-        })
-    })
-    .await
+    change_budget(state, limits, BudgetGate::set, BudgetGate::set_next).await
 }
 
 /// `add_budget { amounts }`: more budget (`timeMs` moves the deadline) for
@@ -68,26 +57,30 @@ pub(crate) async fn add_budget(
     payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
     let amounts: BudgetAmounts = field("add_budget", payload, "amounts")?;
-    let live = run_live(state).await?;
+    change_budget(state, amounts, BudgetGate::add, BudgetGate::add_next).await
+}
+
+type BudgetChange<T> = fn(&BudgetGate, T) -> Result<BudgetReport, RunError>;
+
+/// A change targets the running run if one is live, otherwise the next run.
+async fn change_budget<T: Send + 'static>(
+    state: &Arc<RpcState>,
+    value: T,
+    current: BudgetChange<T>,
+    next: BudgetChange<T>,
+) -> Result<ResponseData, RpcCommandError> {
+    let live = {
+        let handle = state.session.handle().await;
+        let session = &handle.session;
+        is_busy(session.harness(), session.main().id(), &rpc_context()).await?
+    };
+    let change = if live { current } else { next };
     reply(state, move |gate| {
-        let report = if live {
-            gate.add(amounts).map_err(RpcCommandError::from)
-        } else {
-            gate.add_next(amounts).map_err(RpcCommandError::from)
-        };
-        report.map(|report| BudgetReply {
+        change(gate, value).map(|report| BudgetReply {
             budget: Some(report),
         })
     })
     .await
-}
-
-/// Whether a run is live on the session's main conversation: limits set
-/// or added meanwhile are its own, else the next run's.
-async fn run_live(state: &Arc<RpcState>) -> Result<bool, RpcCommandError> {
-    let handle = state.session.handle().await;
-    let session = &handle.session;
-    Ok(is_busy(session.harness(), session.main().id(), &rpc_context()).await?)
 }
 
 /// `audit_budget`: the ledger replayed record by record, and its settled
@@ -122,7 +115,7 @@ where
 {
     let gate = state.session.session().await.budget();
     let reply = tokio::task::spawn_blocking(move || call(&gate)).await??;
-    Ok(ResponseData::Present(serde_json::to_value(reply)?))
+    ResponseData::serialized(reply)
 }
 
 /// The field `key` of the budget command `command`.

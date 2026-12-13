@@ -7,7 +7,6 @@
 
 use crate::types::{message_role, BlockKind, MessageRole};
 use eukhe_ai::utils::text::MessageContent;
-use std::path::Path;
 use std::sync::Arc;
 
 use eukhe_core::durable::acceptance::{acceptance_state, set_acceptance};
@@ -31,7 +30,7 @@ use super::reads::{
 use super::session::RpcEngineRequest;
 use crate::acceptance_commands::AcceptanceRequest;
 use crate::session_export::durable::export_html as export_session_html;
-use crate::state_getters::{context_usage, ContextMeter};
+use crate::state_getters::{connection_commands, context_usage, ContextMeter};
 use crate::worker::durable_host::meta::set_session_name as persist_session_name;
 use crate::worker::durable_host::wire_messages::transcript_messages_of;
 
@@ -113,7 +112,7 @@ async fn switch_session(
             reuse_lease: false,
         })
         .await?;
-    Ok(ResponseData::Present(json!({ "cancelled": false })))
+    Ok(ResponseData::session_changed())
 }
 
 /// The entry id of a fork command: the string form `get_fork_messages`
@@ -184,7 +183,7 @@ async fn clone(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
     }
     fork_at(state, ForkPoint::Latest).await?;
     drop(lease);
-    Ok(ResponseData::Present(json!({ "cancelled": false })))
+    Ok(ResponseData::session_changed())
 }
 
 /// The shared fork tail (the caller holds the replacement lease): settle
@@ -253,7 +252,7 @@ async fn get_fork_messages(state: &Arc<RpcState>) -> Result<ResponseData, RpcCom
             Some(json!({ "entryId": entry.id.to_string(), "text": text }))
         })
         .collect();
-    Ok(ResponseData::Present(json!({ "messages": messages })))
+    Ok(ResponseData::list("messages", messages))
 }
 
 /// `get_last_assistant_text` (TS `getLastAssistantText`): the last
@@ -316,7 +315,7 @@ async fn set_acceptance_checks(
         &rpc_context(),
     )
     .await?;
-    Ok(ResponseData::Present(serde_json::to_value(acceptance)?))
+    ResponseData::serialized(acceptance)
 }
 
 /// `get_acceptance`: the main conversation's `AcceptanceState`.
@@ -324,14 +323,14 @@ async fn read_acceptance(state: &Arc<RpcState>) -> Result<ResponseData, RpcComma
     let session = state.session.session().await;
     let acceptance =
         acceptance_state(session.harness(), session.main().id(), &rpc_context()).await?;
-    Ok(ResponseData::Present(serde_json::to_value(acceptance)?))
+    ResponseData::serialized(acceptance)
 }
 
 /// `get_messages` (TS `session.state.messages`): the main conversation's
 /// active context.
 async fn get_messages(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
     let messages = context_messages(&state.session.session().await.main(), &rpc_context()).await?;
-    Ok(ResponseData::Present(json!({ "messages": messages })))
+    Ok(ResponseData::list("messages", messages))
 }
 
 /// `export_html` (TS `session.exportToHtml`): the standalone viewer file
@@ -348,14 +347,7 @@ async fn export_html(
     if deps.storage_dir.is_none() {
         return Err(RpcCommandError::ExportInMemory);
     }
-    let output_path = output_path.map(|path| {
-        let path = Path::new(path);
-        if path.is_absolute() {
-            path.display().to_string()
-        } else {
-            deps.cwd.join(path).display().to_string()
-        }
-    });
+    let output_path = output_path.map(|path| deps.cwd.join(path).display().to_string());
     let path = export_session_html(
         deps,
         &session.main(),
@@ -465,34 +457,8 @@ async fn get_session_stats(state: &Arc<RpcState>) -> Result<ResponseData, RpcCom
 /// templates, then skills.
 async fn get_commands(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
     let session = state.session.session().await;
-    let resources = &session.deps().resources;
-    let mut commands: Vec<Value> = Vec::new();
-    for template in &resources.prompts {
-        let mut entry = json!({
-            "name": template.name,
-            "source": "prompt",
-            "sourceInfo": template.source_info,
-        });
-        if let Some(hint) = &template.argument_hint {
-            entry["argumentHint"] = json!(hint);
-        }
-        if !template.description.is_empty() {
-            entry["description"] = json!(template.description);
-        }
-        commands.push(entry);
-    }
-    for skill in &resources.skills {
-        let mut entry = json!({
-            "name": format!("skill:{}", skill.name),
-            "source": "skill",
-            "sourceInfo": skill.source_info,
-        });
-        if !skill.description.is_empty() {
-            entry["description"] = json!(skill.description);
-        }
-        commands.push(entry);
-    }
-    Ok(ResponseData::Present(json!({ "commands": commands })))
+    let commands = connection_commands(&session.deps().resources);
+    Ok(ResponseData::list("commands", commands))
 }
 
 #[cfg(test)]

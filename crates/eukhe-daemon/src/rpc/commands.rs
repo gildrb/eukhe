@@ -16,9 +16,8 @@ use eukhe_core::durable::loop_mode::{
 use eukhe_core::durable::rlm::{refine_now, RefineRequest};
 use eukhe_core::durable::EukheSession;
 use eukhe_core::settings::cvar::{table, Decl};
-use eukhe_core::settings::QueueModeSetting;
 use eukhe_core::settings::SettingsManager;
-use eukhe_durable::harness::{Conversation, InboxItem};
+use eukhe_durable::harness::{Conversation, InboxItem, INBOX_DOC, LIVE_DOC};
 use eukhe_types::cvar::Command;
 use eukhe_types::daemon::{CompactionReason, SessionEvent};
 use serde_json::{json, Value};
@@ -29,7 +28,7 @@ use super::model_commands;
 use super::prompt_commands;
 use super::protocol::{self, ResponseData};
 use super::reads::{
-    agent_model, content_preview, context_messages, inbox_state, is_busy, live_state, main_agent,
+    agent_model, content_preview, context_messages, conversation_state, is_busy, main_agent,
     rpc_context,
 };
 use super::session::{RpcEngineRequest, RpcSession};
@@ -67,8 +66,7 @@ pub(crate) fn settings_for(session: &EukheSession) -> SettingsManager {
     SettingsManager::create(&deps.cwd, &deps.agent_dir)
 }
 
-/// Dispatch one command to its handler; the unknown-type error answers
-/// with no id (TS `handleCommand`'s default arm).
+/// Dispatch one command to its handler and echo its id on either outcome.
 pub async fn handle_command(state: &Arc<RpcState>, command: protocol::RpcCommand) -> Value {
     let protocol::RpcCommand {
         id,
@@ -97,8 +95,10 @@ pub async fn handle_command(state: &Arc<RpcState>, command: protocol::RpcCommand
         }
         "compact" => compact(state, &payload).await,
         "refine" => refine(state, &payload).await,
-        "set_auto_compaction" => set_auto_compaction(state, &payload).await,
-        "set_auto_retry" => set_auto_retry(state, &payload).await,
+        "set_auto_compaction" => {
+            set_enabled(state, &payload, name, &table::COMPACTION_ENABLED).await
+        }
+        "set_auto_retry" => set_enabled(state, &payload, name, &table::RETRY_ENABLED).await,
         "get_budget" => budget_commands::get_budget(state).await,
         "set_budget" => budget_commands::set_budget(state, &payload).await,
         "add_budget" => budget_commands::add_budget(state, &payload).await,
@@ -133,15 +133,7 @@ async fn new_session(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandEr
         .await;
     drop(lease);
     outcome?;
-    Ok(ResponseData::Present(json!({ "cancelled": false })))
-}
-
-/// The wire name of a queue mode setting (TS `"all"`/`"one-at-a-time"`).
-pub(crate) fn queue_mode_wire_name(mode: QueueModeSetting) -> &'static str {
-    match mode {
-        QueueModeSetting::All => "all",
-        QueueModeSetting::OneAtATime => "one-at-a-time",
-    }
+    Ok(ResponseData::session_changed())
 }
 
 /// `get_state` (TS `RpcSessionState`) over the main conversation.
@@ -153,8 +145,8 @@ async fn get_state(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandErro
     let cx = rpc_context();
     let main = session.main();
     let agent = main_agent(session, &cx).await?;
-    let live = live_state(harness, main.id(), &cx).await?;
-    let inbox = inbox_state(harness, main.id(), &cx).await?;
+    let live = conversation_state(harness, &LIVE_DOC, main.id(), &cx).await?;
+    let inbox = conversation_state(harness, &INBOX_DOC, main.id(), &cx).await?;
     let messages = context_messages(&main, &cx).await?;
     let meta = read_session_meta(harness, &cx).await?;
     let loop_mode = loop_status(harness, main.id(), &cx).await?;
@@ -180,11 +172,11 @@ async fn get_state(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandErro
     );
     object.insert(
         "steeringMode".to_string(),
-        json!(queue_mode_wire_name(settings.get_steering_mode())),
+        json!(settings.get_steering_mode()),
     );
     object.insert(
         "followUpMode".to_string(),
-        json!(queue_mode_wire_name(settings.get_follow_up_mode())),
+        json!(settings.get_follow_up_mode()),
     );
     if let Some(dir) = &deps.storage_dir {
         object.insert("sessionFile".to_string(), json!(dir.display().to_string()));
@@ -299,7 +291,7 @@ async fn compact(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData,
         submit_auto_continue(&main, &cx).await?;
     }
     match outcome {
-        Ok(result) => Ok(ResponseData::Present(serde_json::to_value(result)?)),
+        Ok(result) => ResponseData::serialized(result),
         Err(skipped @ ManualCompactionError::Skipped(_)) => {
             state.session.outputs().write_events([
                 SessionEvent::CompactionStart {
@@ -354,33 +346,22 @@ async fn refine(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, 
     let result = refine_now(session.deps(), &session.main(), request, &rpc_context())
         .await
         .map_err(|source| RpcCommandError::Refine { source })?;
-    Ok(ResponseData::Present(serde_json::to_value(result)?))
+    ResponseData::serialized(result)
 }
 
-/// `set_auto_compaction` (TS `session.setAutoCompactionEnabled`): the
-/// session's own `compaction.enabled`, which its compaction policy reads.
-async fn set_auto_compaction(
+/// `set_auto_compaction` and `set_auto_retry` toggle the session's own
+/// `compaction.enabled` and `retry.enabled`, which their policies read.
+async fn set_enabled(
     state: &Arc<RpcState>,
     payload: &Value,
+    name: &str,
+    decl: &Decl,
 ) -> Result<ResponseData, RpcCommandError> {
     let enabled = payload
         .get("enabled")
         .and_then(Value::as_bool)
-        .ok_or_else(|| RpcCommandError::missing("set_auto_compaction", "enabled"))?;
-    set_session_cvar(state, &table::COMPACTION_ENABLED, &enabled.to_string()).await
-}
-
-/// `set_auto_retry` (TS `session.setAutoRetryEnabled`): the session's own
-/// `retry.enabled`, which its retry policy reads.
-async fn set_auto_retry(
-    state: &Arc<RpcState>,
-    payload: &Value,
-) -> Result<ResponseData, RpcCommandError> {
-    let enabled = payload
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| RpcCommandError::missing("set_auto_retry", "enabled"))?;
-    set_session_cvar(state, &table::RETRY_ENABLED, &enabled.to_string()).await
+        .ok_or_else(|| RpcCommandError::missing(name, "enabled"))?;
+    set_session_cvar(state, decl, &enabled.to_string()).await
 }
 
 /// Set `decl` to `value` in the session's own cvar layer (committed with

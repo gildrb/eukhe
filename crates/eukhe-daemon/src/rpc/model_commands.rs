@@ -60,7 +60,7 @@ pub(crate) async fn set_model(
             model_id: model_id.to_string(),
         })?;
     apply_model_selection(session, &model, &rpc_context()).await?;
-    Ok(ResponseData::Present(serde_json::to_value(&model)?))
+    ResponseData::serialized(&model)
 }
 
 /// Apply one model selection (the shared `set_model`/`cycle_model`
@@ -73,12 +73,7 @@ async fn apply_model_selection(
     cx: &Context,
 ) -> Result<(), RpcCommandError> {
     let agent = main_agent(session, cx).await?;
-    let current = agent.model.as_ref().and_then(|current| {
-        session
-            .deps()
-            .models
-            .get_model(&current.provider, &current.model_id)
-    });
+    let current = agent_model(session, &agent);
     let carried = carried_thinking_level(current.as_ref(), agent.thinking_level, || {
         default_thinking_level(&settings_for(session))
     });
@@ -132,8 +127,8 @@ pub(crate) async fn cycle_model(state: &Arc<RpcState>) -> Result<ResponseData, R
             })
         })
         .map_or(0, |index| (index + 1) % available.len());
-    let next = available[index].clone();
-    apply_model_selection(session, &next, &cx).await?;
+    let next = &available[index];
+    apply_model_selection(session, next, &cx).await?;
     let level = main_agent(session, &cx).await?.thinking_level;
     Ok(ResponseData::Present(json!({
         "model": next,

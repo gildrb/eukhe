@@ -551,6 +551,7 @@ pub(crate) use usage::{
 };
 
 mod resources;
+pub(crate) use resources::connection_commands;
 
 #[cfg(test)]
 mod state_getters_tests;

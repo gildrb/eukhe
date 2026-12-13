@@ -14,6 +14,8 @@ use eukhe_durable::harness::types::WhenBusy;
 use eukhe_types::pi_ai::{ImageContent, TextContent, UserContent, UserContentBlock};
 use serde_json::{json, Map, Value};
 
+use super::error::RpcCommandError;
+
 /// The RPC response data channel: absent (key omitted) or present
 /// (possibly JSON null).
 #[derive(Debug, Clone, PartialEq)]
@@ -22,10 +24,38 @@ pub enum ResponseData {
     Present(Value),
 }
 
+impl ResponseData {
+    /// Encode a typed reply without losing a serialization error or a JSON null.
+    pub(super) fn serialized(reply: impl serde::Serialize) -> Result<Self, RpcCommandError> {
+        Ok(Self::Present(serde_json::to_value(reply)?))
+    }
+
+    /// Wrap an already projected list without serializing its rows again.
+    pub(super) fn list(key: &str, rows: Vec<Value>) -> Self {
+        let mut object = Map::new();
+        object.insert(key.to_owned(), Value::Array(rows));
+        Self::Present(Value::Object(object))
+    }
+
+    pub(super) fn session_changed() -> Self {
+        Self::Present(json!({ "cancelled": false }))
+    }
+}
+
 impl From<Value> for ResponseData {
     fn from(value: Value) -> Self {
         ResponseData::Present(value)
     }
+}
+
+fn response_header(id: Option<&Value>, command: &str) -> Map<String, Value> {
+    let mut object = Map::new();
+    if let Some(id) = id {
+        object.insert("id".to_string(), id.clone());
+    }
+    object.insert("type".to_string(), json!("response"));
+    object.insert("command".to_string(), json!(command));
+    object
 }
 
 /// A success response in the TS key order (`id`, `type`, `command`,
@@ -33,12 +63,7 @@ impl From<Value> for ResponseData {
 /// like the TS object literals under `JSON.stringify`.
 #[must_use]
 pub fn success(id: Option<&Value>, command: &str, data: ResponseData) -> Value {
-    let mut object = Map::new();
-    if let Some(id) = id {
-        object.insert("id".to_string(), id.clone());
-    }
-    object.insert("type".to_string(), json!("response"));
-    object.insert("command".to_string(), json!(command));
+    let mut object = response_header(id, command);
     object.insert("success".to_string(), json!(true));
     if let ResponseData::Present(data) = data {
         object.insert("data".to_string(), data);
@@ -50,12 +75,7 @@ pub fn success(id: Option<&Value>, command: &str, data: ResponseData) -> Value {
 /// TS error text under `error`.
 #[must_use]
 pub fn error(id: Option<&Value>, command: &str, message: &str) -> Value {
-    let mut object = Map::new();
-    if let Some(id) = id {
-        object.insert("id".to_string(), id.clone());
-    }
-    object.insert("type".to_string(), json!("response"));
-    object.insert("command".to_string(), json!(command));
+    let mut object = response_header(id, command);
     object.insert("success".to_string(), json!(false));
     object.insert("error".to_string(), json!(message));
     Value::Object(object)
@@ -94,27 +114,17 @@ pub fn parse_line(line: &str) -> ParsedLine {
             ));
         }
     };
-    let Value::Object(object) = parsed else {
+    let Some(Value::String(command)) = parsed.get("type") else {
         return ParsedLine::ParseError(error(
             None,
             "parse",
             "Invalid command: expected an object with a string type",
         ));
     };
-    let command = match object.get("type") {
-        Some(Value::String(command)) => command.clone(),
-        _ => {
-            return ParsedLine::ParseError(error(
-                None,
-                "parse",
-                "Invalid command: expected an object with a string type",
-            ));
-        }
-    };
     ParsedLine::Command(RpcCommand {
-        id: object.get("id").cloned().filter(|id| !id.is_null()),
-        command,
-        payload: Value::Object(object),
+        id: parsed.get("id").filter(|id| !id.is_null()).cloned(),
+        command: command.clone(),
+        payload: parsed,
     })
 }
 

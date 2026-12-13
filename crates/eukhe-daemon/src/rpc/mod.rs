@@ -280,19 +280,24 @@ async fn serve_stdin(state: Arc<commands::RpcState>) -> i32 {
             ParsedLine::ParseError(response) => state.writer.write(response),
             ParsedLine::Command(command) => {
                 let state = Arc::clone(&state);
-                let is_prompt = command.command == "prompt";
-                let previous = if is_prompt { prompt_tail.take() } else { None };
-                let (done_tx, done_rx) = tokio::sync::oneshot::channel();
-                if is_prompt {
-                    prompt_tail = Some(done_rx);
+                if command.command != "prompt" {
+                    pending.spawn(async move { dispatch_one(&state, command).await });
+                    continue;
                 }
+                let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+                let previous = prompt_tail.replace(done_rx);
                 pending.spawn(async move {
                     if let Some(previous) = previous {
                         // A dropped predecessor (its task panicked) still
                         // releases the chain.
                         let _ = previous.await;
                     }
-                    dispatch_one(state, command).await;
+                    let outputs = state.session.outputs();
+                    outputs.arm();
+                    dispatch_one(&state, command).await;
+                    // The response precedes all buffered events; flush
+                    // disarms and emits them in arrival order.
+                    outputs.flush();
                     // The successor may already be gone (EOF dropped it).
                     let _ = done_tx.send(());
                 });
@@ -307,22 +312,9 @@ async fn serve_stdin(state: Arc<commands::RpcState>) -> i32 {
     0
 }
 
-/// One command's dispatch: prompts run on the stdin-order chain (the
-/// caller hands each prompt its predecessor's completion) and buffer
-/// connection events until their response is written (TS
-/// `handleInputLine`); every other command runs unlocked.
-async fn dispatch_one(state: Arc<commands::RpcState>, command: RpcCommand) {
-    if command.command != "prompt" {
-        let response = commands::handle_command(&state, command).await;
-        state.writer.write(response);
-        return;
-    }
-    let outputs = state.session.outputs();
-    outputs.arm();
-    let response = commands::handle_command(&state, command).await;
-    // The response writes while the buffer stays armed (TS `output` of
-    // the response precedes the buffered events); the flush then
-    // disarms and emits them in arrival order.
+/// Every command writes one response directly to the ordered writer,
+/// bypassing the prompt's event buffer (TS `handleInputLine`).
+async fn dispatch_one(state: &Arc<commands::RpcState>, command: RpcCommand) {
+    let response = commands::handle_command(state, command).await;
     state.writer.write(response);
-    outputs.flush();
 }

@@ -25,7 +25,7 @@ use crate::worker::diff_scope;
 pub(crate) async fn undo_turn(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
     let session = state.session.session().await;
     let reply = undo_session_turn(&session, &rpc_context()).await?;
-    Ok(ResponseData::Present(serde_json::to_value(reply)?))
+    ResponseData::serialized(reply)
 }
 
 /// `get_turn_diff { scope }`: what changed in the workspace since the
@@ -44,5 +44,5 @@ pub(crate) async fn get_turn_diff(
         diff_scope(payload).map_err(|_| RpcCommandError::missing("get_turn_diff", "scope"))?;
     let session = state.session.session().await;
     let reply = turn_diff(&session, scope).await?;
-    Ok(ResponseData::Present(serde_json::to_value(reply)?))
+    ResponseData::serialized(reply)
 }

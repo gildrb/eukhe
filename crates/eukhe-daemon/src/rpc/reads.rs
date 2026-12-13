@@ -7,10 +7,9 @@ use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_chord::json::{from_json, JsonValue};
 use eukhe_core::durable::EukheSession;
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::harness::types::Agent;
-use eukhe_durable::harness::{
-    Conversation, ConversationEntryQuery, Harness, InboxState, LiveState, INBOX_DOC, LIVE_DOC,
-};
+use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness, LIVE_DOC};
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{ConversationId, DocumentReaderExt, EntryRecord};
 use eukhe_types::pi_ai::{Model, UserContent};
@@ -29,28 +28,20 @@ pub(crate) fn rpc_context() -> Context {
     BACKGROUND_CONTEXT.clone()
 }
 
-/// The `pi.live` document of `conversation_id` (the initial state when
-/// absent).
-pub(crate) async fn live_state(
+/// The `pi.live` and `pi.inbox` documents both start at their type's
+/// default when absent. A present document must decode successfully.
+pub(super) async fn conversation_state<T>(
     harness: &Harness,
+    document: &ConversationDoc<T>,
     conversation_id: ConversationId,
     cx: &Context,
-) -> Result<LiveState, DocReadError> {
-    match harness.snapshot(&LIVE_DOC, conversation_id, cx).await? {
+) -> Result<T, DocReadError>
+where
+    T: Default + serde::Serialize + serde::de::DeserializeOwned + 'static,
+{
+    match harness.snapshot(document, conversation_id, cx).await? {
         Some(value) => Ok(from_json(&JsonValue::Object(value))?),
-        None => Ok(LiveState::default()),
-    }
-}
-
-/// The `pi.inbox` document of `conversation_id` (empty when absent).
-pub(crate) async fn inbox_state(
-    harness: &Harness,
-    conversation_id: ConversationId,
-    cx: &Context,
-) -> Result<InboxState, DocReadError> {
-    match harness.snapshot(&INBOX_DOC, conversation_id, cx).await? {
-        Some(value) => Ok(from_json(&JsonValue::Object(value))?),
-        None => Ok(InboxState::default()),
+        None => Ok(T::default()),
     }
 }
 
@@ -60,7 +51,7 @@ pub(crate) async fn is_busy(
     conversation_id: ConversationId,
     cx: &Context,
 ) -> Result<bool, DocReadError> {
-    Ok(live_state(harness, conversation_id, cx)
+    Ok(conversation_state(harness, &LIVE_DOC, conversation_id, cx)
         .await?
         .run
         .is_some())
