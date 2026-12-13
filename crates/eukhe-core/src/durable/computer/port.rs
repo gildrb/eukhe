@@ -25,12 +25,24 @@ pub enum DesktopPort {
     Fake(Arc<FakeDesktop>),
 }
 
-/// An open desktop.
-#[derive(Clone)]
-pub(super) enum Screen {
-    System(Arc<Desktop>),
-    #[cfg(test)]
-    Fake(Arc<FakeDesktop>),
+/// An open desktop. Calls block; `cancel` must interrupt a running call
+/// from another thread.
+pub(super) trait Screen: Send + Sync {
+    fn windows(&self, filter: WindowFilter) -> Result<Vec<Window>, Error>;
+    fn window(&self, selector: WindowSelector) -> Result<Window, Error>;
+    fn observe(
+        &self,
+        selector: WindowSelector,
+        options: ObserveOptions,
+    ) -> Result<Observation, Error>;
+    fn find(&self, selector: WindowSelector, query: FindQuery) -> Result<Vec<FoundNode>, Error>;
+    fn act(
+        &self,
+        takeover: Takeover,
+        selector: WindowSelector,
+        steps: Vec<Step>,
+    ) -> Result<ActReport, Error>;
+    fn cancel(&self);
 }
 
 /// Why a desktop call has no answer.
@@ -48,7 +60,7 @@ pub(super) struct Desktops {
     port: DesktopPort,
     /// The name other sessions see while this one holds input.
     holder: String,
-    opened: OnceCell<Screen>,
+    opened: OnceCell<Arc<dyn Screen>>,
 }
 
 impl Desktops {
@@ -60,7 +72,7 @@ impl Desktops {
         }
     }
 
-    async fn screen(&self) -> Result<&Screen, PortError> {
+    async fn screen(&self) -> Result<&Arc<dyn Screen>, PortError> {
         self.opened
             .get_or_try_init(|| async {
                 match &self.port {
@@ -73,10 +85,10 @@ impl Desktops {
                             })
                         })
                         .await??;
-                        Ok(Screen::System(Arc::new(desktop)))
+                        Ok(Arc::new(desktop) as Arc<dyn Screen>)
                     }
                     #[cfg(test)]
-                    DesktopPort::Fake(fake) => Ok(Screen::Fake(Arc::clone(fake))),
+                    DesktopPort::Fake(fake) => Ok(Arc::clone(fake) as Arc<dyn Screen>),
                 }
             })
             .await
@@ -88,11 +100,11 @@ impl Desktops {
     pub(super) async fn run<T, F>(&self, cx: &Context, work: F) -> Result<T, PortError>
     where
         T: Send + 'static,
-        F: FnOnce(&Screen) -> Result<T, Error> + Send + 'static,
+        F: FnOnce(&dyn Screen) -> Result<T, Error> + Send + 'static,
     {
         let screen = self.screen().await?;
-        let owned = screen.clone();
-        let mut job = tokio::task::spawn_blocking(move || work(&owned));
+        let owned = Arc::clone(screen);
+        let mut job = tokio::task::spawn_blocking(move || work(owned.as_ref()));
         let joined = match cx.abort_signal() {
             None => job.await,
             Some(signal) => tokio::select! {
@@ -107,65 +119,37 @@ impl Desktops {
     }
 }
 
-impl Screen {
-    pub(super) fn windows(&self, filter: WindowFilter) -> Result<Vec<Window>, Error> {
-        match self {
-            Self::System(desktop) => desktop.read().windows(filter),
-            #[cfg(test)]
-            Self::Fake(fake) => Ok(fake.windows(&filter)),
-        }
+impl Screen for Desktop {
+    fn windows(&self, filter: WindowFilter) -> Result<Vec<Window>, Error> {
+        self.read().windows(filter)
     }
 
-    pub(super) fn window(&self, selector: WindowSelector) -> Result<Window, Error> {
-        match self {
-            Self::System(desktop) => desktop.read().window(selector),
-            #[cfg(test)]
-            Self::Fake(fake) => fake.window(&selector),
-        }
+    fn window(&self, selector: WindowSelector) -> Result<Window, Error> {
+        self.read().window(selector)
     }
 
-    pub(super) fn observe(
+    fn observe(
         &self,
         selector: WindowSelector,
         options: ObserveOptions,
     ) -> Result<Observation, Error> {
-        match self {
-            Self::System(desktop) => desktop.read().observe(selector, options),
-            #[cfg(test)]
-            Self::Fake(fake) => fake.observe(&selector, options),
-        }
+        self.read().observe(selector, options)
     }
 
-    pub(super) fn find(
-        &self,
-        selector: WindowSelector,
-        query: FindQuery,
-    ) -> Result<Vec<FoundNode>, Error> {
-        match self {
-            Self::System(desktop) => desktop.read().find(selector, query),
-            #[cfg(test)]
-            Self::Fake(fake) => fake.find(&selector),
-        }
+    fn find(&self, selector: WindowSelector, query: FindQuery) -> Result<Vec<FoundNode>, Error> {
+        self.read().find(selector, query)
     }
 
-    pub(super) fn act(
+    fn act(
         &self,
         takeover: Takeover,
         selector: WindowSelector,
         steps: Vec<Step>,
     ) -> Result<ActReport, Error> {
-        match self {
-            Self::System(desktop) => desktop.exec(takeover).act(selector, steps),
-            #[cfg(test)]
-            Self::Fake(fake) => fake.act(&steps),
-        }
+        self.exec(takeover).act(selector, steps)
     }
 
     fn cancel(&self) {
-        match self {
-            Self::System(desktop) => desktop.cancel(),
-            #[cfg(test)]
-            Self::Fake(fake) => fake.cancel(),
-        }
+        Desktop::cancel(self);
     }
 }

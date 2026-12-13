@@ -11,7 +11,6 @@
 mod tests;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use eukhe_ai::typebox::{Options, TSchema, Type};
@@ -24,11 +23,11 @@ use eukhe_durable::harness::types::{
     WriteSubmissionDraft,
 };
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_types::pi_ai::{IndexMap, TextContent, ToolCall, UserContent, UserContentBlock};
+use eukhe_types::pi_ai::{IndexMap, ToolCall, UserContent};
 use serde_json::{json, Value};
 
 use super::entries::custom_entry_draft;
-use super::tool_contract;
+use super::tool_contract::{self, failure, result};
 use super::HostDeps;
 use crate::kernel::ReplKernelManager;
 
@@ -140,26 +139,6 @@ impl ToolSurface {
     }
 }
 
-/// How a `dyn` call ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Outcome {
-    Done,
-    Failed,
-}
-
-/// A text result of `dyn` with `details`.
-fn text_result(text: String, details: Value, outcome: Outcome) -> ToolExecutionResult {
-    ToolExecutionResult {
-        output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
-        is_error: match outcome {
-            Outcome::Done => None,
-            Outcome::Failed => Some(true),
-        },
-        details: Some(details.into()),
-        ..ToolExecutionResult::default()
-    }
-}
-
 /// Why the calling conversation's kernel manager is unavailable
 /// ([`kernel_manager`]).
 #[derive(Debug, thiserror::Error)]
@@ -192,13 +171,12 @@ pub(crate) async fn kernel_manager(
         .get()
         .and_then(Weak::upgrade)
         .ok_or(KernelAccessError::NoKernel)?;
-    let cwd = api
-        .agent(cx)
-        .await
-        .map_err(KernelAccessError::Agent)?
-        .cwd
-        .clone()
-        .map_or_else(|| deps.cwd.clone(), PathBuf::from);
+    let cwd = deps.tool_cwd(
+        api.agent(cx)
+            .await
+            .map_err(KernelAccessError::Agent)?
+            .as_ref(),
+    );
     let kernel = pool
         .kernel(api.conversation_id(), cwd)
         .map_err(KernelAccessError::Kernel)?;
@@ -213,17 +191,13 @@ pub(crate) async fn kernel_manager(
 #[tracing::instrument(name = "dyn.call", skip_all)]
 async fn call(
     deps: Arc<HostDeps>,
-    params: Value,
+    mut params: Value,
     api: Arc<dyn ToolExecutionApi>,
     cx: Context,
 ) -> SessionResult<ToolExecutionResult> {
-    let name = params.get("name").and_then(Value::as_str);
-    let arguments = params
-        .get("arguments")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let Some(name) = name else {
+    let take_arguments = |value: &mut Value| value.as_object_mut().map_or_default(std::mem::take);
+    let mut arguments = params.get_mut("arguments").map_or_default(take_arguments);
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
         let mut lines = vec![format!("{REPORT_ISSUE}: {REPORT_ISSUE_DESCRIPTION}")];
         let mut names = vec![REPORT_ISSUE.to_owned()];
         for tool in deps.tool_surface.joined() {
@@ -263,10 +237,10 @@ async fn call(
                 Err(error) => lines.push(format!("The MCP servers are unavailable: {error}")),
             }
         }
-        return Ok(text_result(
+        return Ok(result(
             lines.join("\n"),
+            [],
             json!({ "version": DYN_VERSION, "tools": names }),
-            Outcome::Done,
         ));
     };
     let details = json!({ "version": DYN_VERSION, "name": name });
@@ -279,10 +253,9 @@ async fn call(
                 .filter(|text| !text.is_empty())
         };
         let (Some(tool), Some(description)) = (field("tool"), field("description")) else {
-            return Ok(text_result(
+            return Ok(failure(
                 format!("{REPORT_ISSUE} needs the arguments `tool` and `description`, both text."),
                 details,
-                Outcome::Failed,
             ));
         };
         let entry = custom_entry_draft(
@@ -310,10 +283,10 @@ async fn call(
                 &cx,
             )
             .await?;
-        return Ok(text_result(
+        return Ok(result(
             format!("Recorded the issue with {tool}; the user sees it in the session."),
+            [],
             details,
-            Outcome::Done,
         ));
     }
     if let Some(path) = name.strip_prefix(MCP_PREFIX) {
@@ -321,14 +294,13 @@ async fn call(
             .split_once('/')
             .filter(|(server, _)| deps.generic_mcp_servers.iter().any(|known| known == server))
         else {
-            return Ok(text_result(
+            return Ok(failure(
                 format!("No MCP server of this session has the tool {name}; call {DYN_TOOL_NAME} without a name to list them."),
                 details,
-                Outcome::Failed,
             ));
         };
         let failed = |error: &dyn std::fmt::Display, details| {
-            text_result(format!("{name} failed: {error}"), details, Outcome::Failed)
+            failure(format!("{name} failed: {error}"), details)
         };
         // An MCP tool's effect is unknown, so irreversible: the editor
         // attached through ACP has its say first (spec I12).
@@ -341,13 +313,12 @@ async fn call(
         )
         .await;
         if !allowed {
-            return Ok(text_result(
+            return Ok(failure(
                 format!(
                     "{name} did not run: {}.",
                     super::editor_permission::EDITOR_REFUSED
                 ),
                 details,
-                Outcome::Failed,
             ));
         }
         return Ok(match kernel_manager(&deps, &*api, &cx).await {
@@ -356,38 +327,35 @@ async fn call(
                 .mcp_tool_call(server, tool, &Value::Object(arguments), MCP_TIMEOUT_MS)
                 .await
             {
-                Ok(Value::String(text)) => text_result(text, details, Outcome::Done),
-                Ok(value) => text_result(value.to_string(), details, Outcome::Done),
+                Ok(Value::String(text)) => result(text, [], details),
+                Ok(value) => result(value.to_string(), [], details),
                 Err(error) => failed(&error, details),
             },
         });
     }
     let Some(tool) = deps.tool_surface.tool(name) else {
-        return Ok(text_result(
+        return Ok(failure(
             format!("No dynamic tool is named {name}; call {DYN_TOOL_NAME} without a name to list them."),
             details,
-            Outcome::Failed,
         ));
     };
     let declared = tool.tool();
-    let arguments = match &tool.prepare_arguments {
-        Some(prepare) => prepare(Value::Object(arguments))?,
-        None => Value::Object(arguments),
-    };
+    if let Some(prepare) = &tool.prepare_arguments {
+        arguments = take_arguments(&mut prepare(Value::Object(arguments))?);
+    }
     let checked = validate_tool_arguments(
         &declared,
         &ToolCall {
             name: declared.name.clone(),
-            arguments: arguments.as_object().cloned().unwrap_or_default(),
+            arguments,
             ..ToolCall::default()
         },
     );
     match checked {
         Ok(arguments) => (tool.execute)(arguments, api, cx).await,
-        Err(error) => Ok(text_result(
+        Err(error) => Ok(failure(
             format!("Invalid arguments for {name}: {error}"),
             details,
-            Outcome::Failed,
         )),
     }
 }

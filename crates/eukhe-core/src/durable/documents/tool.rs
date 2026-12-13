@@ -5,27 +5,24 @@
 //! by both. The Harness repairs the arguments by the function's declared
 //! dialect before the call; the text is bounded once by [`BoundedOutput`].
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use eukhe_chord::context::Context;
-use eukhe_chord::json::JsonValue;
 use eukhe_durable::harness::define::define_tool;
 use eukhe_durable::harness::types::{
     ToolDiagnostic, ToolExecutionApi, ToolExecutionMode, ToolExecutionResult, ToolRegistration,
     ToolReplay,
 };
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_types::pi_ai::{
-    ImageContent, JsonValue as PiJsonValue, Modality, Model, TextContent, UserContentBlock,
-};
+use eukhe_types::pi_ai::{ImageContent, JsonValue as PiJsonValue, Modality, Model};
 
 use super::contract::Function;
 use super::probe;
 use super::requests::{perform, Caller, Cut, Done, Performed, ReadImage};
 use super::DocumentsHost;
 use crate::durable::bounded_output::BoundedOutput;
+use crate::durable::tool_contract;
 use crate::durable::HostDeps;
 
 /// The text the model gets of `done`, bounded by `output`; the rows of a
@@ -35,15 +32,13 @@ pub(super) fn bounded(
     done: &Done,
     mut output: BoundedOutput,
 ) -> (String, Option<ToolDiagnostic>) {
-    output.push(done.rendered());
+    let rendered = done.rendered();
+    output.push(rendered);
     let (text, diagnostic) = output.finish();
-    let cut = match diagnostic
+    let cut = diagnostic
         .as_ref()
         .and_then(|diagnostic| diagnostic.omitted.as_ref())
-    {
-        Some(omitted) => Cut::of(done.rendered(), &text, omitted),
-        None => Cut::Whole,
-    };
+        .map_or_default(|omitted| Cut::of(rendered, &text, omitted));
     done.mark_seen(documents, &cut);
     (text, diagnostic)
 }
@@ -60,30 +55,31 @@ pub(super) fn document_tool(
 ) -> Arc<ToolRegistration> {
     let host = Arc::clone(host);
     let deps = Arc::clone(deps);
+    let identity = function.identity();
+    let (parameters, dialect) = function.arguments();
     let mut registration = ToolRegistration::new(
-        function.name(),
-        function.description(),
-        function.parameters(),
+        identity.name,
+        identity.description.trim_end(),
+        parameters,
         move |args: PiJsonValue, api: Arc<dyn ToolExecutionApi>, cx: Context| {
             let host = Arc::clone(&host);
             let deps = Arc::clone(&deps);
             async move { execute(function, host, &deps, args, api, &cx).await }
         },
     );
-    registration.dialect = function.dialect();
+    registration.dialect = dialect;
     match function {
         // A write of a known content leaves the file as one write does,
         // however often it runs: a restart that cannot tell whether it
         // landed runs it again (spec O13). An edit's change depends on the
         // bytes it finds: never repeated.
-        Function::Write => {
+        Function::Write | Function::Edit => {
             registration.execution_mode = Some(ToolExecutionMode::Sequential);
-            registration.replay = Some(ToolReplay::Safe);
-            registration.probe = Some(probe::probe());
-        }
-        Function::Edit => {
-            registration.execution_mode = Some(ToolExecutionMode::Sequential);
-            registration.replay = Some(ToolReplay::Unsafe);
+            registration.replay = Some(if function == Function::Edit {
+                ToolReplay::Unsafe
+            } else {
+                ToolReplay::Safe
+            });
             registration.probe = Some(probe::probe());
         }
         Function::Read | Function::Grep | Function::Glob => {
@@ -91,22 +87,6 @@ pub(super) fn document_tool(
         }
     }
     define_tool(registration)
-}
-
-fn text_result(
-    text: String,
-    images: Vec<ImageContent>,
-    is_error: bool,
-    details: serde_json::Value,
-) -> ToolExecutionResult {
-    let mut output = vec![UserContentBlock::Text(TextContent::new(text))];
-    output.extend(images.into_iter().map(UserContentBlock::Image));
-    ToolExecutionResult {
-        output: Some(output),
-        is_error: Some(is_error),
-        details: Some(JsonValue::from(details)),
-        ..ToolExecutionResult::default()
-    }
 }
 
 /// Relative paths resolve against the session's working directory (the
@@ -119,17 +99,14 @@ async fn execute(
     api: Arc<dyn ToolExecutionApi>,
     cx: &Context,
 ) -> SessionResult<ToolExecutionResult> {
+    let name = function.identity().name;
     let PiJsonValue::Object(args) = args else {
         return Err(SessionError::error(format!(
-            "{} arguments must be an object",
-            function.name()
+            "{name} arguments must be an object"
         )));
     };
     let agent = api.agent(cx).await?;
-    let cwd = agent
-        .cwd
-        .clone()
-        .map_or_else(|| deps.cwd.clone(), PathBuf::from);
+    let cwd = deps.tool_cwd(&agent);
     let performed = perform(
         &host,
         function,
@@ -140,53 +117,43 @@ async fn execute(
         cx,
     )
     .await
-    .map_err(|error| SessionError::error(format!("{} worker failed: {error}", function.name())))?;
+    .map_err(|error| SessionError::error(format!("{name} worker failed: {error}")))?;
     match performed {
         Ok(Performed {
             done,
             mut images,
             ran,
         }) => {
-            let output = BoundedOutput::in_session(
-                deps.storage_dir.as_deref(),
-                &api.task_id().to_string(),
-                api.truncation(),
-            );
-            let (text, bounded) = bounded(&host.documents, &done, output);
+            let output = deps.tool_output(api.as_ref());
+            let (mut text, bounded) = bounded(&host.documents, &done, output);
             let notes = crate::durable::ran_effects::tool_notes(&ran);
-            let text = if notes.is_empty() {
-                text
-            } else {
-                format!("{text}\n{notes}")
-            };
+            if !notes.is_empty() {
+                text.push('\n');
+                text.push_str(&notes);
+            }
             let details = serde_json::to_value(&done).map_err(SessionError::other)?;
-            let (text, is_error) = match done.image() {
-                None => (text, false),
-                Some(image) => {
-                    let model = agent
-                        .model
-                        .as_ref()
-                        .and_then(|model| deps.models.get_model(&model.provider, &model.model_id));
-                    match image_refusal(&image, model.as_ref()) {
-                        None => {
-                            images.push(ImageContent {
-                                data: BASE64_STANDARD.encode(image.bytes),
-                                mime_type: image.mime_type.to_string(),
-                            });
-                            (text, false)
-                        }
-                        Some(refusal) => (format!("{text}\n{refusal}"), true),
-                    }
+            let mut is_error = false;
+            if let Some(image) = done.image() {
+                if let Some(refusal) = image_refusal(&image, deps.tool_model(&agent).as_ref()) {
+                    text.push('\n');
+                    text.push_str(&refusal);
+                    is_error = true;
+                } else {
+                    images.push(ImageContent {
+                        data: BASE64_STANDARD.encode(image.bytes),
+                        mime_type: image.mime_type.to_string(),
+                    });
                 }
-            };
+            }
             Ok(ToolExecutionResult {
                 diagnostics: bounded.map(|diagnostic| vec![diagnostic]),
-                ..text_result(text, images, is_error, details)
+                is_error: Some(is_error),
+                ..tool_contract::result(text, images, details)
             })
         }
         Err(rejection) => {
             let details = serde_json::to_value(&rejection).map_err(SessionError::other)?;
-            Ok(text_result(rejection.message, Vec::new(), true, details))
+            Ok(tool_contract::failure(rejection.message, details))
         }
     }
 }

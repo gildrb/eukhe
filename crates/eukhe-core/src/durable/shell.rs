@@ -41,7 +41,6 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use eukhe_chord::context::Context;
-use eukhe_chord::json::JsonValue;
 use eukhe_durable::env::Utf8Decoder;
 use eukhe_durable::harness::define::{define_extension, define_tool};
 use eukhe_durable::harness::effects::EffectKind;
@@ -54,7 +53,7 @@ use eukhe_durable::types::ConversationId;
 use eukhe_shell::{End, Ran, Shell, Sink, StepRun, Steps, Stream};
 use eukhe_types::effects::{EffectClass, RanEffect, RanKind};
 use eukhe_types::job::{CellStatus, JobId};
-use eukhe_types::pi_ai::{JsonValue as PiJsonValue, TextContent, UserContentBlock};
+use eukhe_types::pi_ai::JsonValue as PiJsonValue;
 use eukhe_types::platform::kill_point::kill_point;
 use eukhe_types::shell::ShellEffect;
 
@@ -62,6 +61,7 @@ use super::bounded_output::BoundedOutput;
 use super::editor_permission::{self, EDITOR_REFUSED};
 use super::jobs::{self, Job, JobEvent, JobKind, JobResult, JobSpec, Wait};
 use super::rlm::{aborted, call_aborted, session_env, with_diagnostics};
+use super::tool_contract;
 use super::HostDeps;
 use crate::child_workspace::{ChildWorkspace, TreeStamp};
 use crate::kernel::manager::local_env;
@@ -348,18 +348,9 @@ async fn execute(
     };
     let budget = deps.blocking_budget();
     let deadline = tokio::time::Instant::now() + budget;
-    let cwd = api
-        .agent(cx)
-        .await?
-        .cwd
-        .clone()
-        .map_or_else(|| deps.cwd.clone(), PathBuf::from);
+    let cwd = deps.tool_cwd(api.agent(cx).await?.as_ref());
     let transcript = Arc::new(Transcript::new(
-        BoundedOutput::in_session(
-            deps.storage_dir.as_deref(),
-            &api.task_id().to_string(),
-            api.truncation(),
-        ),
+        deps.tool_output(api.as_ref()),
         Some(Arc::clone(&api)),
     ));
     // An isolated child's copy becomes a repository when a script first
@@ -447,12 +438,16 @@ async fn execute(
             let (partial, bounded) = transcript.projection();
             let sink = deps.job_settled.clone();
             let settled_id = id.clone();
-            let call_steps = Arc::clone(&call_steps);
             tokio::spawn(async move {
                 let _hold = hold;
                 let (status, event) = match running.await {
                     Ok(ran) => {
-                        let (status, code) = settle(&ran, &transcript);
+                        let code = settle(&ran, &transcript).unwrap_or(1);
+                        let status = if code == 0 {
+                            CellStatus::Ok
+                        } else {
+                            CellStatus::Error
+                        };
                         (status, JobEvent::Exited(i64::from(code)))
                     }
                     Err(error) if error.is_cancelled() => {
@@ -488,11 +483,7 @@ async fn execute(
     };
     // The script ran; its result is not durable yet.
     kill_point(EffectKind::Tool.name(), "ran");
-    let refused = matches!(
-        ran.end,
-        End::Refused { .. } | End::Rejected { .. } | End::Unclaimed { .. }
-    );
-    settle(&ran, &transcript);
+    let refused = settle(&ran, &transcript).is_none();
     transcript.push(
         &super::ran_effects::tool_notes(&call_steps.recorded()),
         true,
@@ -543,65 +534,40 @@ async fn execute(
     };
     let details = serde_json::json!({ "version": VERSION, "steps": steps, "end": end });
     Ok(ToolExecutionResult {
-        output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
         is_error: Some(refused),
-        details: Some(JsonValue::from(details)),
         diagnostics: bounded.map(|diagnostic| vec![diagnostic]),
-        ..ToolExecutionResult::default()
+        ..tool_contract::result(text, [], details)
     })
 }
 
-/// Write how the script ended to its transcript: its job status and exit
-/// code (a refused step: 1).
-fn settle(ran: &Ran, transcript: &Transcript) -> (CellStatus, i32) {
-    match &ran.end {
-        End::Finished { status } | End::Exited { status } => (
-            if *status == 0 {
-                CellStatus::Ok
-            } else {
-                CellStatus::Error
-            },
-            *status,
-        ),
+/// Record a refusal in the transcript. Only a step that ran has an exit
+/// code; a nonzero exit is not a tool refusal.
+fn settle(ran: &Ran, transcript: &Transcript) -> Option<i32> {
+    let message = match &ran.end {
+        End::Finished { status } | End::Exited { status } => return Some(*status),
         End::Refused {
             step,
             command,
             effects,
             own,
-        } => {
-            transcript.push(
-                &format!(
-                    "[stopped at step {step} ({}): `{command}` and the steps after it did not run: {own}.]\n",
-                    effects.names(),
-                ),
-                true,
-            );
-            (CellStatus::Error, 1)
-        }
+        } => format!(
+            "[stopped at step {step} ({}): `{command}` and the steps after it did not run: {own}.]\n",
+            effects.names(),
+        ),
         End::Rejected {
             step,
             command,
             effects,
-        } => {
-            transcript.push(
-                &format!(
-                    "[stopped at step {step} ({}): `{command}` and the steps after it did not run: {EDITOR_REFUSED}.]\n",
-                    effects.names(),
-                ),
-                true,
-            );
-            (CellStatus::Error, 1)
-        }
-        End::Unclaimed { step, reason } => {
-            transcript.push(
-                &format!(
-                    "[stopped before step {step}: the pipeline and later steps did not run: {reason}]\n"
-                ),
-                true,
-            );
-            (CellStatus::Error, 1)
-        }
-    }
+        } => format!(
+            "[stopped at step {step} ({}): `{command}` and the steps after it did not run: {EDITOR_REFUSED}.]\n",
+            effects.names(),
+        ),
+        End::Unclaimed { step, reason } => format!(
+            "[stopped before step {step}: the pipeline and later steps did not run: {reason}]\n"
+        ),
+    };
+    transcript.push(&message, true);
+    None
 }
 
 /// The call of a script that outlived the blocking budget: the output so
@@ -628,16 +594,15 @@ fn detached_result(
         artifact: None,
         lines: None,
     });
+    let details = serde_json::json!({
+        "version": VERSION,
+        "status": "detached",
+        "job": { "id": job.as_str(), "kind": JobKind::Shell.name() },
+        "budgetMs": budget_ms,
+    });
     ToolExecutionResult {
-        output: Some(vec![UserContentBlock::Text(TextContent::new(partial))]),
         is_error: Some(false),
-        details: Some(JsonValue::from(serde_json::json!({
-            "version": VERSION,
-            "status": "detached",
-            "job": { "id": job.as_str(), "kind": JobKind::Shell.name() },
-            "budgetMs": budget_ms,
-        }))),
         diagnostics: Some(diagnostics),
-        ..ToolExecutionResult::default()
+        ..tool_contract::result(partial, [], details)
     }
 }

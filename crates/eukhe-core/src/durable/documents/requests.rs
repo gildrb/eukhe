@@ -53,7 +53,7 @@ pub(super) struct Rejection {
 impl Rejection {
     pub(super) fn new(function: Function, reason: &'static str, error: &impl ToString) -> Self {
         Self {
-            version: function.version(),
+            version: function.identity().version,
             reason,
             message: error.to_string(),
         }
@@ -144,7 +144,7 @@ impl Done {
     pub(super) fn mark_seen(&self, documents: &Documents, cut: &Cut) {
         let kept = |rows: &[Row]| -> Vec<u32> {
             rows.iter()
-                .filter(|row| cut.keeps(row.at))
+                .filter(|row| !cut.lines.contains(&row.at))
                 .map(|row| row.line)
                 .collect()
         };
@@ -168,13 +168,10 @@ impl Done {
     }
 }
 
-/// The lines of a rendered result that an output bound left out.
-pub(super) enum Cut {
-    /// The whole result reached the model.
-    Whole,
-    /// The 0-based lines `first..=last` of the rendered result were cut,
-    /// each whole or in part.
-    Lines { first: usize, last: usize },
+/// The 0-based lines cut wholly or in part. Empty for an unbounded result.
+#[derive(Default)]
+pub(super) struct Cut {
+    lines: std::ops::Range<usize>,
 }
 
 impl Cut {
@@ -186,13 +183,15 @@ impl Cut {
     pub(super) fn of(rendered: &str, kept: &str, omitted: &OmittedOutput) -> Self {
         let count = usize::try_from(omitted.bytes).unwrap_or(usize::MAX);
         if count == 0 || kept.len() >= rendered.len() {
-            return Self::Whole;
+            return Self::default();
         }
         let (rendered, kept) = (rendered.as_bytes(), kept.as_bytes());
         let line_of = |byte: usize| rendered[..byte].split(|&b| b == b'\n').count() - 1;
-        let lines = |start: usize| Self::Lines {
-            first: line_of(start),
-            last: line_of(start.saturating_add(count).min(rendered.len()) - 1),
+        let lines = |first: usize, last: usize| {
+            let end = last.saturating_add(count).min(rendered.len());
+            Self {
+                lines: line_of(first)..line_of(end - 1) + 1,
+            }
         };
         if let OmittedAt::AfterLine(after) = omitted.at {
             let after = usize::try_from(after).unwrap_or(usize::MAX);
@@ -212,7 +211,7 @@ impl Cut {
                     && rendered[..start] == kept[..start]
                     && rendered[start + count..] == kept[start..]
             }) {
-                return lines(start);
+                return lines(start, start);
             }
         }
         let prefix = rendered
@@ -226,20 +225,9 @@ impl Cut {
             .zip(kept.iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
-        // The cut starts at some byte in `earliest..=latest`.
-        let latest = prefix.min(kept.len());
-        let earliest = kept.len().saturating_sub(suffix).min(latest);
-        Self::Lines {
-            first: line_of(earliest),
-            last: line_of(latest.saturating_add(count).min(rendered.len()) - 1),
-        }
-    }
-
-    fn keeps(&self, at: usize) -> bool {
-        match self {
-            Self::Whole => true,
-            Self::Lines { first, last } => at < *first || at > *last,
-        }
+        // The cut starts at some byte in `earliest..=prefix`.
+        let earliest = kept.len().saturating_sub(suffix).min(prefix);
+        lines(earliest, prefix)
     }
 }
 
@@ -262,7 +250,7 @@ impl ReadReply {
     /// An internal URL (`agent://`, `memory://`) read as `text`.
     pub(super) fn text(url: String, text: String) -> Self {
         Self {
-            version: Function::Read.version(),
+            version: Function::Read.identity().version,
             path: url,
             absolute: None,
             rendered: text.clone(),
@@ -421,7 +409,7 @@ pub(super) fn read_reply(view: ReadView) -> ReadReply {
         ),
     };
     ReadReply {
-        version: Function::Read.version(),
+        version: Function::Read.identity().version,
         diags: notice_lines(&view.diags),
         path: view.path,
         absolute: Some(view.absolute),
@@ -454,13 +442,10 @@ pub(super) fn url_rejection(error: &UrlError) -> &'static str {
 
 fn write_reply(outcome: WriteOutcome) -> WriteReply {
     WriteReply {
-        version: Function::Write.version(),
+        version: Function::Write.identity().version,
         path: outcome.path,
         absolute: outcome.absolute,
-        created: match outcome.disposition {
-            WriteDisposition::Created => true,
-            WriteDisposition::Overwrote => false,
-        },
+        created: outcome.disposition == WriteDisposition::Created,
         bytes: outcome.bytes,
         tag: outcome.tag,
         rendered: outcome.rendered,
@@ -479,7 +464,7 @@ fn write_rejection(error: &WriteError) -> &'static str {
 
 fn edit_reply(outcome: HashlineOutcome) -> EditReply {
     EditReply {
-        version: Function::Edit.version(),
+        version: Function::Edit.identity().version,
         rendered: outcome.text,
         files: outcome
             .files
@@ -521,7 +506,7 @@ fn edit_rejection(error: &EditError) -> &'static str {
 
 fn grep_reply(output: GrepOutput) -> GrepReply {
     GrepReply {
-        version: Function::Grep.version(),
+        version: Function::Grep.identity().version,
         rendered: output.render(),
         total_files: output.total_files,
         more_files: output.file_limit_reached,
@@ -556,7 +541,7 @@ fn grep_rejection(error: &GrepError) -> &'static str {
 
 fn glob_reply(output: GlobOutput) -> GlobReply {
     GlobReply {
-        version: Function::Glob.version(),
+        version: Function::Glob.identity().version,
         rendered: output.render(),
         truncated: output.truncated,
         skip: output.skip,
@@ -578,16 +563,22 @@ fn glob_rejection(error: &GlobError) -> &'static str {
     }
 }
 
-/// The function's typed arguments; a value the contract does not accept
-/// is an `arguments` rejection.
-fn decode<T: DeserializeOwned>(function: Function, args: JsonObject) -> Result<T, Rejection> {
-    serde_json::from_value(Value::Object(args)).map_err(|error| {
+/// Both entry points decode before touching a document. Decode failures
+/// are `arguments` rejections; operation failures carry their own reason.
+fn invoke<T: DeserializeOwned, E: ToString>(
+    function: Function,
+    args: JsonObject,
+    run: impl FnOnce(T) -> Result<Done, E>,
+    reason: fn(&E) -> &'static str,
+) -> Result<Done, Rejection> {
+    let decoded = serde_json::from_value(Value::Object(args)).map_err(|error| {
         Rejection::new(
             function,
             "arguments",
-            &format!("{}: {error}", function.name()),
+            &format!("{}: {error}", function.identity().name),
         )
-    })
+    })?;
+    run(decoded).map_err(|error| Rejection::new(function, reason(&error), &error))
 }
 
 /// Both entry points claim the full batch under the document path locks,
@@ -623,41 +614,56 @@ fn perform_blocking(
     witness: &dyn Witness,
 ) -> Result<Done, Rejection> {
     match function {
-        Function::Read => {
-            let args: ReadArgs = decode(function, args)?;
-            documents
-                .read(cwd, &args.path, gate)
-                .map(|view| Done::Read(read_reply(view)))
-                .map_err(|error| Rejection::new(function, read_rejection(&error), &error))
-        }
-        Function::Write => {
-            let args: WriteArgs = decode(function, args)?;
-            documents
-                .write(cwd, &args.path, &args.content, gate, witness)
-                .map(|outcome| Done::Write(write_reply(outcome)))
-                .map_err(|error| Rejection::new(function, write_rejection(&error), &error))
-        }
-        Function::Edit => {
-            let args: EditArgs = decode(function, args)?;
-            documents
-                .edit(cwd, &args.input, gate, witness)
-                .map(|outcome| Done::Edit(edit_reply(outcome)))
-                .map_err(|error| Rejection::new(function, edit_rejection(&error), &error))
-        }
-        Function::Grep => {
-            let args: GrepArgs = decode(function, args)?;
-            documents
-                .grep(cwd, &args.into_request(), gate)
-                .map(|output| Done::Grep(grep_reply(output)))
-                .map_err(|error| Rejection::new(function, grep_rejection(&error), &error))
-        }
-        Function::Glob => {
-            let args: GlobArgs = decode(function, args)?;
-            documents
-                .glob(cwd, &args.into_request(), gate)
-                .map(|output| Done::Glob(glob_reply(output)))
-                .map_err(|error| Rejection::new(function, glob_rejection(&error), &error))
-        }
+        Function::Read => invoke(
+            function,
+            args,
+            |args: ReadArgs| {
+                documents
+                    .read(cwd, &args.path, gate)
+                    .map(|view| Done::Read(read_reply(view)))
+            },
+            read_rejection,
+        ),
+        Function::Write => invoke(
+            function,
+            args,
+            |args: WriteArgs| {
+                documents
+                    .write(cwd, &args.path, &args.content, gate, witness)
+                    .map(|outcome| Done::Write(write_reply(outcome)))
+            },
+            write_rejection,
+        ),
+        Function::Edit => invoke(
+            function,
+            args,
+            |args: EditArgs| {
+                documents
+                    .edit(cwd, &args.input, gate, witness)
+                    .map(|outcome| Done::Edit(edit_reply(outcome)))
+            },
+            edit_rejection,
+        ),
+        Function::Grep => invoke(
+            function,
+            args,
+            |args: GrepArgs| {
+                documents
+                    .grep(cwd, &args.into_request(), gate)
+                    .map(|output| Done::Grep(grep_reply(output)))
+            },
+            grep_rejection,
+        ),
+        Function::Glob => invoke(
+            function,
+            args,
+            |args: GlobArgs| {
+                documents
+                    .glob(cwd, &args.into_request(), gate)
+                    .map(|output| Done::Glob(glob_reply(output)))
+            },
+            glob_rejection,
+        ),
     }
 }
 
@@ -677,7 +683,7 @@ pub(super) enum Caller {
 /// the rest on a blocking thread. Every path access passes the gate of the
 /// session's path policy over `workspace` (the call's agent cwd: never a
 /// cwd the model can change). The outer error is a failed worker.
-#[tracing::instrument(name = "documents.perform", skip_all, fields(function = function.name()))]
+#[tracing::instrument(name = "documents.perform", skip_all, fields(function = function.identity().name))]
 pub(super) async fn perform(
     host: &Arc<DocumentsHost>,
     function: Function,
@@ -692,12 +698,12 @@ pub(super) async fn perform(
         Caller::Kernel(api) => (api, None),
     };
     let gate = host.gate(workspace, api.as_deref(), cx).await;
-    let url = match function {
-        Function::Read => args
-            .get("path")
+    let url = if function == Function::Read {
+        args.get("path")
             .and_then(Value::as_str)
-            .and_then(Url::parse),
-        Function::Write | Function::Edit | Function::Grep | Function::Glob => None,
+            .and_then(Url::parse)
+    } else {
+        None
     };
     match url {
         Some(Ok(url)) => urls::read(host, api, cwd, url, gate, cx).await,
@@ -773,8 +779,8 @@ async fn handle(
     function: Function,
     call: HostCall,
 ) -> anyhow::Result<Value> {
-    let request_type = function.request_type();
-    let request: KernelCall = serde_json::from_value(call.data.clone())
+    let request_type = function.identity().request_type;
+    let request: KernelCall = serde_json::from_value(call.data)
         .with_context(|| format!("{request_type} request is malformed"))?;
     anyhow::ensure!(
         request.cwd.is_absolute(),
@@ -796,7 +802,7 @@ async fn handle(
         {
             Ok(performed) => {
                 // The kernel gets the whole result.
-                performed.done.mark_seen(&host.documents, &Cut::Whole);
+                performed.done.mark_seen(&host.documents, &Cut::default());
                 Reply::Done {
                     done: performed.done,
                     warnings: repaired.repairs.iter().map(ToString::to_string).collect(),
@@ -810,16 +816,10 @@ async fn handle(
 
 /// Register the `fs.*` requests over `host`.
 pub(super) fn register(registry: &HostRequestRegistry, host: &Arc<DocumentsHost>) {
-    for function in [
-        Function::Read,
-        Function::Write,
-        Function::Edit,
-        Function::Grep,
-        Function::Glob,
-    ] {
+    for function in Function::ALL {
         let host = Arc::clone(host);
         registry.register(
-            function.request_type(),
+            function.identity().request_type,
             Arc::new(move |call: HostCall| handle(Arc::clone(&host), function, call).boxed()),
         );
     }

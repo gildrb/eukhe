@@ -40,7 +40,7 @@ use crate::resources::LoadedResources;
 pub const DOCUMENTS_EXTENSION: &str = "eukhe.documents";
 
 /// The wire `edit` tool's name.
-pub const EDIT_TOOL_NAME: &str = Function::Edit.name();
+pub const EDIT_TOOL_NAME: &str = Function::Edit.identity().name;
 
 /// What the requests and the tools share.
 pub(crate) struct DocumentsHost {
@@ -129,16 +129,10 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
     });
     requests::register(&deps.host_requests, &host);
     define_extension(Extension {
-        tools: [
-            Function::Read,
-            Function::Write,
-            Function::Edit,
-            Function::Grep,
-            Function::Glob,
-        ]
-        .into_iter()
-        .map(|function| tool::document_tool(function, &host, deps))
-        .collect(),
+        tools: Function::ALL
+            .into_iter()
+            .map(|function| tool::document_tool(function, &host, deps))
+            .collect(),
         ..Extension::named(DOCUMENTS_EXTENSION)
     })
 }

@@ -10,9 +10,17 @@
 //! (strict on meaning, charitable on dialect, ADR 0020). [`build`] gives
 //! every tool of the session both, as the harness sends it.
 
+use std::path::PathBuf;
+
 use eukhe_ai::typebox::{Options, TSchema, Type};
 use eukhe_bend::rules::tool_surface::{self, Schema, INTENT as INTENT_ID};
-use eukhe_types::pi_ai::{JsonObject, JsonValue, ToolSchema};
+use eukhe_durable::harness::types::{Agent, ToolExecutionApi, ToolExecutionResult};
+use eukhe_types::pi_ai::{
+    ImageContent, JsonObject, JsonValue, Model, TextContent, ToolSchema, UserContentBlock,
+};
+
+use super::bounded_output::BoundedOutput;
+use super::HostDeps;
 
 const INTENT_DESCRIPTION: &str = "2-6 word present-participle intent.";
 
@@ -54,15 +62,13 @@ pub(crate) fn build(schema: &ToolSchema) -> ToolSchema {
         .and_then(|title| title.strip_prefix('v'))
         .and_then(|number| number.parse::<u32>().ok())
         .unwrap_or(0);
-    let properties = schema
+    // The parameters as numbers: `i` is the intent's, the others 1, 2, ...
+    // in declared order.
+    let names: Vec<&String> = schema
         .json()
         .get("properties")
         .and_then(JsonValue::as_object)
-        .cloned()
-        .unwrap_or_default();
-    // The parameters as numbers: `i` is the intent's, the others 1, 2, ...
-    // in declared order.
-    let names: Vec<&String> = properties.keys().collect();
+        .map_or_default(|properties| properties.keys().collect());
     let numbers = (1..).zip(&names).map(|(number, name)| {
         if name.as_str() == INTENT {
             INTENT_ID
@@ -78,11 +84,7 @@ pub(crate) fn build(schema: &ToolSchema) -> ToolSchema {
     let intent = intent();
     let node = |schema: &JsonValue, intent: &JsonValue| {
         let mut node = schema.as_object().cloned().unwrap_or_default();
-        let declared = node
-            .get("properties")
-            .and_then(JsonValue::as_object)
-            .cloned()
-            .unwrap_or_default();
+        let declared = node.get("properties").and_then(JsonValue::as_object);
         let mut sent = JsonObject::new();
         for &param in &built.params {
             // 0 is the intent; n > 0 the n-th declared parameter.
@@ -92,10 +94,9 @@ pub(crate) fn build(schema: &ToolSchema) -> ToolSchema {
                 .and_then(|index| names.get(index))
                 .map_or(INTENT, |name| name.as_str());
             let value = declared
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| intent.clone());
-            sent.insert(name.to_owned(), value);
+                .and_then(|properties| properties.get(name))
+                .unwrap_or(intent);
+            sent.insert(name.to_owned(), value.clone());
         }
         node.insert("properties".to_owned(), JsonValue::Object(sent));
         node.insert("title".to_owned(), title.clone());
@@ -105,5 +106,63 @@ pub(crate) fn build(schema: &ToolSchema) -> ToolSchema {
     match schema.typebox() {
         Some(view) => ToolSchema::from_typebox(json, node(view, intent.typebox())),
         None => ToolSchema::from(json),
+    }
+}
+
+impl HostDeps {
+    /// The calling agent's working directory, falling back to the session's.
+    pub(super) fn tool_cwd(&self, agent: &Agent) -> PathBuf {
+        agent
+            .cwd
+            .as_deref()
+            .map_or_else(|| self.cwd.clone(), PathBuf::from)
+    }
+
+    pub(super) fn tool_model(&self, agent: &Agent) -> Option<Model> {
+        agent
+            .model
+            .as_ref()
+            .and_then(|model| self.models.get_model(&model.provider, &model.model_id))
+    }
+
+    pub(super) fn tool_output(&self, api: &dyn ToolExecutionApi) -> BoundedOutput {
+        BoundedOutput::in_session(
+            self.storage_dir.as_deref(),
+            &api.task_id().to_string(),
+            api.truncation(),
+        )
+    }
+}
+
+/// The model sees the text first, followed by any attached images.
+pub(super) fn output(
+    text: String,
+    images: impl IntoIterator<Item = ImageContent>,
+) -> ToolExecutionResult {
+    let images = images.into_iter();
+    let mut output = Vec::with_capacity(1 + images.size_hint().0);
+    output.push(UserContentBlock::Text(TextContent::new(text)));
+    output.extend(images.map(UserContentBlock::Image));
+    ToolExecutionResult {
+        output: Some(output),
+        ..ToolExecutionResult::default()
+    }
+}
+
+pub(super) fn result(
+    text: String,
+    images: impl IntoIterator<Item = ImageContent>,
+    details: JsonValue,
+) -> ToolExecutionResult {
+    ToolExecutionResult {
+        details: Some(details.into()),
+        ..output(text, images)
+    }
+}
+
+pub(super) fn failure(text: String, details: JsonValue) -> ToolExecutionResult {
+    ToolExecutionResult {
+        is_error: Some(true),
+        ..result(text, [], details)
     }
 }

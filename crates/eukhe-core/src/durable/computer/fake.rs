@@ -5,9 +5,12 @@
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use eukhe_desktop::{
-    ActReport, Done, Effect, Error, FoundNode, Observation, ObserveOptions, Refusal, Step, Tree,
-    Truncation, Window, WindowError, WindowFilter, WindowSelector, WindowSummary,
+    ActReport, Done, Effect, Error, FindQuery, FoundNode, Observation, ObserveOptions, Refusal,
+    Step, Takeover, Tree, Truncation, Window, WindowError, WindowFilter, WindowSelector,
+    WindowSummary,
 };
+
+use super::port::Screen;
 
 /// Which call the fake holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,10 +76,6 @@ impl FakeDesktop {
         self.open(Gate::Released);
     }
 
-    pub(crate) fn cancel(&self) {
-        self.open(Gate::Cancelled);
-    }
-
     fn open(&self, gate: Gate) {
         let mut served = self.served();
         if served.gate == Gate::Closed {
@@ -106,28 +105,38 @@ impl FakeDesktop {
         }
     }
 
-    pub(crate) fn windows(&self, filter: &WindowFilter) -> Vec<Window> {
+    fn matching(&self, filter: &WindowFilter) -> Vec<Window> {
         self.windows
             .iter()
             .filter(|window| filter.matches(window))
             .cloned()
             .collect()
     }
+}
 
-    pub(crate) fn window(&self, selector: &WindowSelector) -> Result<Window, Error> {
+impl Screen for FakeDesktop {
+    fn cancel(&self) {
+        self.open(Gate::Cancelled);
+    }
+
+    fn windows(&self, filter: WindowFilter) -> Result<Vec<Window>, Error> {
+        Ok(self.matching(&filter))
+    }
+
+    fn window(&self, selector: WindowSelector) -> Result<Window, Error> {
         let refused = |error: WindowError| Error::Refused(Refusal::Window(error));
         match selector {
             WindowSelector::Id(id) => self
                 .windows
                 .iter()
-                .find(|window| window.id == *id)
+                .find(|window| window.id == id)
                 .cloned()
-                .ok_or_else(|| refused(WindowError::NotFound(id.clone()))),
+                .ok_or_else(|| refused(WindowError::NotFound(id))),
             WindowSelector::Filter(filter) => {
-                let found = self.windows(filter);
+                let found = self.matching(&filter);
                 match found.as_slice() {
                     [only] => Ok(only.clone()),
-                    [] => Err(refused(WindowError::NoMatch(filter.clone()))),
+                    [] => Err(refused(WindowError::NoMatch(filter))),
                     [..] => Err(refused(WindowError::Ambiguous {
                         candidates: found.into_iter().map(WindowSummary::from).collect(),
                     })),
@@ -136,9 +145,9 @@ impl FakeDesktop {
         }
     }
 
-    pub(crate) fn observe(
+    fn observe(
         &self,
-        selector: &WindowSelector,
+        selector: WindowSelector,
         options: ObserveOptions,
     ) -> Result<Observation, Error> {
         let window = self.window(selector)?;
@@ -156,11 +165,16 @@ impl FakeDesktop {
         })
     }
 
-    pub(crate) fn find(&self, selector: &WindowSelector) -> Result<Vec<FoundNode>, Error> {
+    fn find(&self, selector: WindowSelector, _query: FindQuery) -> Result<Vec<FoundNode>, Error> {
         self.window(selector).map(|_| Vec::new())
     }
 
-    pub(crate) fn act(&self, steps: &[Step]) -> Result<ActReport, Error> {
+    fn act(
+        &self,
+        _takeover: Takeover,
+        _selector: WindowSelector,
+        steps: Vec<Step>,
+    ) -> Result<ActReport, Error> {
         let mut served = self.served();
         served.acts += 1;
         self.pass(served, Hold::FirstAct)?;

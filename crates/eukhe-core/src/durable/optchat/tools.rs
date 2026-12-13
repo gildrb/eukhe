@@ -12,10 +12,9 @@ use std::sync::Arc;
 use eukhe_ai::typebox::{Options, Type};
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::define::define_tool;
-use eukhe_durable::harness::types::{ToolExecutionResult, ToolRegistration};
+use eukhe_durable::harness::types::ToolRegistration;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, DocumentReader};
-use eukhe_types::pi_ai::{TextContent, UserContentBlock};
 
 use super::lines::chat_text;
 use crate::durable::children::find_child;
@@ -33,27 +32,6 @@ const NO_MEMORY: &str = "This session has no chat memory: zoom on a line and dat
 
 /// The prefix a subagent's name carries in its `[Name]` reports.
 const CHILD_PREFIX: &str = "child:";
-
-/// What a `zoom` call names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Target {
-    /// The line `id+n`, or message `id` whole when `n = 1`.
-    Line { id: u64, count: u64 },
-    /// An agent's whole chat, by name.
-    Agent(String),
-}
-
-impl Target {
-    fn parse(params: &serde_json::Value) -> SessionResult<Target> {
-        match params.get("id") {
-            Some(serde_json::Value::String(name)) => Ok(Target::Agent(name.clone())),
-            Some(_) | None => Ok(Target::Line {
-                id: integer_argument(params, "id")?,
-                count: integer_argument(params, "n")?,
-            }),
-        }
-    }
-}
 
 /// `zoom(id, n)`, `zoom("Name")` and `date(id)` over the session's chat
 /// memory, `None` in a session without one.
@@ -81,23 +59,28 @@ pub(crate) fn memory_tools(memory: Option<Memory>) -> Vec<Arc<ToolRegistration>>
         move |params, api, cx| {
             let memory = zoom_memory.clone();
             async move {
-                let zoomed = match Target::parse(&params)? {
-                    Target::Line { id, count } => memory
-                        .as_ref()
-                        .ok_or_else(|| SessionError::error(NO_MEMORY))?
-                        .zoom(id, count)
-                        .await
-                        .map_err(|error| memory_error(&error))?,
-                    Target::Agent(name) => Zoomed {
-                        text: agent_chat(&*api, api.conversation_id(), &name, &cx).await?,
-                        images: Vec::new(),
-                    },
-                };
-                Ok(zoom_result(zoomed))
+                let zoomed =
+                    if let Some(name) = params.get("id").and_then(serde_json::Value::as_str) {
+                        Zoomed {
+                            text: agent_chat(&*api, api.conversation_id(), name, &cx).await?,
+                            images: Vec::new(),
+                        }
+                    } else {
+                        let id = integer_argument(&params, "id")?;
+                        let count = integer_argument(&params, "n")?;
+                        chat_memory(memory)?
+                            .zoom(id, count)
+                            .await
+                            .map_err(|error| memory_error(&error))?
+                    };
+                Ok(tool_contract::result(
+                    zoomed.text,
+                    zoomed.images,
+                    serde_json::json!({ "version": ZOOM_VERSION }),
+                ))
             }
         },
     );
-    let date_memory = memory;
     let date = ToolRegistration::new(
         "date",
         DATE_TOOL_DESCRIPTION,
@@ -106,20 +89,18 @@ pub(crate) fn memory_tools(memory: Option<Memory>) -> Vec<Arc<ToolRegistration>>
             [("id", Type::integer_with(Options::new().set("minimum", 0)))],
         ),
         move |params, _api, _cx| {
-            let memory = date_memory.clone();
+            let memory = memory.clone();
             async move {
                 let id = integer_argument(&params, "id")?;
-                let text = memory
-                    .as_ref()
-                    .ok_or_else(|| SessionError::error(NO_MEMORY))?
+                let text = chat_memory(memory)?
                     .date(id)
                     .await
                     .map_err(|error| memory_error(&error))?;
-                Ok(ToolExecutionResult {
-                    output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
-                    details: Some(serde_json::json!({ "version": DATE_VERSION }).into()),
-                    ..ToolExecutionResult::default()
-                })
+                Ok(tool_contract::result(
+                    text,
+                    [],
+                    serde_json::json!({ "version": DATE_VERSION }),
+                ))
             }
         },
     );
@@ -165,15 +146,8 @@ fn integer_argument(params: &serde_json::Value, name: &str) -> SessionResult<u64
         .ok_or_else(|| SessionError::error(format!("`{name}` must be a non-negative integer")))
 }
 
-/// The zoomed text, then the images of a message zoomed whole.
-fn zoom_result(zoomed: Zoomed) -> ToolExecutionResult {
-    let mut output = vec![UserContentBlock::Text(TextContent::new(zoomed.text))];
-    output.extend(zoomed.images.into_iter().map(UserContentBlock::Image));
-    ToolExecutionResult {
-        output: Some(output),
-        details: Some(serde_json::json!({ "version": ZOOM_VERSION }).into()),
-        ..ToolExecutionResult::default()
-    }
+fn chat_memory(memory: Option<Memory>) -> SessionResult<Memory> {
+    memory.ok_or_else(|| SessionError::error(NO_MEMORY))
 }
 
 /// A chat memory failure as the harness reports it.

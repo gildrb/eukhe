@@ -12,6 +12,8 @@ use eukhe_durable::harness::{repair_arguments, ArgDialect, ArgumentError, Repair
 use eukhe_types::pi_ai::{JsonObject, ToolSchema};
 use serde::Deserialize;
 
+use crate::durable::tool_contract::parameters;
+
 /// Lines of context omp's grep shows around each match.
 const GREP_CONTEXT_BEFORE: u32 = 1;
 const GREP_CONTEXT_AFTER: u32 = 3;
@@ -44,6 +46,14 @@ pub(super) enum Function {
     Glob,
 }
 
+/// Both entry points and the durable identity (`name@rev`) of their replies.
+pub(super) struct Identity {
+    pub(super) name: &'static str,
+    pub(super) request_type: &'static str,
+    pub(super) version: &'static str,
+    pub(super) description: &'static str,
+}
+
 fn optional_boolean() -> TSchema {
     Type::optional(Type::boolean())
 }
@@ -53,115 +63,115 @@ fn optional_integer(minimum: u32) -> TSchema {
 }
 
 impl Function {
-    pub(super) const fn name(self) -> &'static str {
+    pub(super) const ALL: [Self; 5] = [Self::Read, Self::Write, Self::Edit, Self::Grep, Self::Glob];
+
+    pub(super) const fn identity(self) -> Identity {
         match self {
-            Self::Read => "read",
-            Self::Write => "write",
-            Self::Edit => "edit",
-            Self::Grep => "grep",
-            Self::Glob => "glob",
+            Self::Read => Identity {
+                name: "read",
+                request_type: "fs.read",
+                version: "read@1",
+                description: READ_DESCRIPTION,
+            },
+            Self::Write => Identity {
+                name: "write",
+                request_type: "fs.write",
+                version: "write@1",
+                description: WRITE_DESCRIPTION,
+            },
+            Self::Edit => Identity {
+                name: "edit",
+                request_type: "fs.edit",
+                version: "edit@hl.1",
+                description: eukhe_docs::HASHLINE_DESCRIPTION,
+            },
+            Self::Grep => Identity {
+                name: "grep",
+                request_type: "fs.grep",
+                version: "grep@1",
+                description: GREP_DESCRIPTION,
+            },
+            Self::Glob => Identity {
+                name: "glob",
+                request_type: "fs.glob",
+                version: "glob@1",
+                description: GLOB_DESCRIPTION,
+            },
         }
     }
 
-    /// The durable identity's revision (`name@rev`).
-    pub(super) const fn version(self) -> &'static str {
-        match self {
-            Self::Read => "read@1",
-            Self::Write => "write@1",
-            Self::Edit => "edit@hl.1",
-            Self::Grep => "grep@1",
-            Self::Glob => "glob@1",
-        }
-    }
-
-    /// The `fs.*` kernel request type.
-    pub(super) const fn request_type(self) -> &'static str {
-        match self {
-            Self::Read => "fs.read",
-            Self::Write => "fs.write",
-            Self::Edit => "fs.edit",
-            Self::Grep => "fs.grep",
-            Self::Glob => "fs.glob",
-        }
-    }
-
-    /// The model-facing description. Relative paths resolve against the
-    /// session's cwd (the REPL functions: `os.getcwd()`); the core prompt
-    /// layer says so once for every file tool.
-    pub(super) fn description(self) -> String {
-        let body = match self {
-            Self::Read => READ_DESCRIPTION,
-            Self::Write => WRITE_DESCRIPTION,
-            Self::Edit => eukhe_docs::HASHLINE_DESCRIPTION,
-            Self::Grep => GREP_DESCRIPTION,
-            Self::Glob => GLOB_DESCRIPTION,
-        };
-        body.trim_end().to_owned()
-    }
-
-    /// The parameter schema: the shared `i`, then the function's own
-    /// arguments; closed.
-    pub(super) fn parameters(self) -> TSchema {
-        let own: Vec<(&str, TSchema)> = match self {
-            Self::Read => vec![("path", Type::string())],
-            Self::Write => vec![("path", Type::string()), ("content", Type::string())],
-            Self::Edit => vec![("input", Type::string())],
-            Self::Grep => vec![
-                ("pattern", Type::string()),
-                ("path", Type::optional(Type::string())),
-                ("case", optional_boolean()),
-                ("gitignore", optional_boolean()),
-                ("skip", optional_integer(0)),
-            ],
-            Self::Glob => vec![
-                ("path", Type::optional(Type::string())),
-                ("hidden", optional_boolean()),
-                ("gitignore", optional_boolean()),
-                ("limit", optional_integer(1)),
-                ("skip", optional_integer(0)),
-            ],
-        };
-        crate::durable::tool_contract::parameters(1, own)
-    }
-
-    /// The names models also use for these arguments, and the keys of
-    /// another dialect refused with a hint.
-    pub(super) fn dialect(self) -> ArgDialect {
+    /// The closed schema (`i` first) and the aliases and refusals applied
+    /// before validation, shared by the wire tool and the kernel.
+    pub(super) fn arguments(self) -> (TSchema, ArgDialect) {
         let dialect = ArgDialect::default();
         match self {
-            Self::Read => dialect.alias("path", PATH_ALIASES),
-            Self::Write => dialect
-                .alias("path", PATH_ALIASES)
-                .alias("content", WRITE_ALIASES),
-            Self::Edit => dialect.alias("input", EDIT_ALIASES).refuse(
-                &[
-                    "old_string",
-                    "new_string",
-                    "old_str",
-                    "new_str",
-                    "old",
-                    "new",
-                ],
-                EXACT_STRING_HINT,
+            Self::Read => (
+                parameters(1, [("path", Type::string())]),
+                dialect.alias("path", PATH_ALIASES),
             ),
-            Self::Grep => dialect
-                .alias("pattern", &["regex", "query", "pat"])
-                .alias("path", PATH_ALIASES)
-                .alias("path", &["paths", "dir", "directory"])
-                .alias("case", &["case_sensitive"]),
-            Self::Glob => dialect
-                .alias("path", PATH_ALIASES)
-                .alias("path", &["pattern", "patterns", "glob", "dir", "directory"]),
+            Self::Write => (
+                parameters(1, [("path", Type::string()), ("content", Type::string())]),
+                dialect
+                    .alias("path", PATH_ALIASES)
+                    .alias("content", WRITE_ALIASES),
+            ),
+            Self::Edit => (
+                parameters(1, [("input", Type::string())]),
+                dialect.alias("input", EDIT_ALIASES).refuse(
+                    &[
+                        "old_string",
+                        "new_string",
+                        "old_str",
+                        "new_str",
+                        "old",
+                        "new",
+                    ],
+                    EXACT_STRING_HINT,
+                ),
+            ),
+            Self::Grep => (
+                parameters(
+                    1,
+                    [
+                        ("pattern", Type::string()),
+                        ("path", Type::optional(Type::string())),
+                        ("case", optional_boolean()),
+                        ("gitignore", optional_boolean()),
+                        ("skip", optional_integer(0)),
+                    ],
+                ),
+                dialect
+                    .alias("pattern", &["regex", "query", "pat"])
+                    .alias("path", PATH_ALIASES)
+                    .alias("path", &["paths", "dir", "directory"])
+                    .alias("case", &["case_sensitive"]),
+            ),
+            Self::Glob => (
+                parameters(
+                    1,
+                    [
+                        ("path", Type::optional(Type::string())),
+                        ("hidden", optional_boolean()),
+                        ("gitignore", optional_boolean()),
+                        ("limit", optional_integer(1)),
+                        ("skip", optional_integer(0)),
+                    ],
+                ),
+                dialect
+                    .alias("path", PATH_ALIASES)
+                    .alias("path", &["pattern", "patterns", "glob", "dir", "directory"]),
+            ),
         }
     }
 
     /// `raw` in this function's dialect, the way the Harness repairs a wire
     /// call (aliases, scalar spellings, refused and unknown keys).
     pub(super) fn repair(self, raw: JsonObject) -> Result<Repaired, ArgumentError> {
+        let (parameters, dialect) = self.arguments();
         repair_arguments(
-            self.name(),
-            &ToolSchema::from(self.parameters()),
-            &self.dialect(),
+            self.identity().name,
+            &ToolSchema::from(parameters),
+            &dialect,
             raw,
         )
     }

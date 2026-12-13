@@ -13,11 +13,11 @@ use eukhe_budget::{Reserved, Use, PROGRAM_LABEL, TOOL_MIN_MS};
 use eukhe_chord::context::{with_cancel, Context};
 use eukhe_durable::harness::types::{ToolExecute, ToolExecutionResult};
 use eukhe_types::budget::BudgetAmounts;
-use eukhe_types::pi_ai::{TextContent, UserContentBlock};
 use futures::FutureExt as _;
 
 use super::notices::{self, NoticeKind};
 use super::{BudgetGate, Held};
+use crate::durable::tool_contract;
 
 /// What one tool call asks: the call, and longer than any call blocks. A
 /// call blocks its blocking budget and detaches, but an explicit wait
@@ -144,9 +144,8 @@ impl BudgetGate {
                 {
                     ToolOutcome::Ran(result) => result,
                     ToolOutcome::Refused(text) => Ok(ToolExecutionResult {
-                        output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
                         is_error: Some(true),
-                        ..ToolExecutionResult::default()
+                        ..tool_contract::output(text, [])
                     }),
                 }
             }
