@@ -15,6 +15,8 @@
 //! The known top-level keys come from the `Settings` type itself (the keys
 //! of its serialized default), not from a hand list.
 
+use std::sync::LazyLock;
+
 use eukhe_bend::rules::config::{leaves, Outcome};
 use serde::Deserialize as _;
 use serde_json::{Map, Value};
@@ -36,19 +38,19 @@ const SETTINGS_TYPE: &str = "the type of this setting";
 /// Load `document` (a migrated settings object) leaf by leaf.
 pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
     let registry = registry();
-    let known = known_fields();
+    let known = |key: &str| KNOWN_FIELDS.get(key).is_some();
     let mut rejected = Vec::new();
     let mut kept = Map::new();
     for (key, value) in document {
         if value.is_null() {
             continue;
         }
-        if !known.contains(key) {
+        if !known(key) {
             rejected.push(CvarError::Undeclared { id: key.clone() });
             kept.insert(key.clone(), value.clone());
             continue;
         }
-        if let Some(value) = typed_part(registry, key, value, &mut rejected) {
+        if let Some(value) = keep_typed(registry, &mut vec![key], value, &mut rejected) {
             kept.insert(key.clone(), value);
         }
     }
@@ -56,16 +58,16 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
     let mut round = serde_json::to_value(&settings).unwrap_or(Value::Null);
     let mut refused = Vec::new();
     for decl in registry.decls() {
-        let path: Vec<&str> = decl.id.split('.').collect();
-        if let Some(value) = lookup(&round, &path).filter(|value| !value.is_null()) {
-            if !decl.ty.admits(value) {
-                rejected.push(CvarError::BadValue {
-                    id: decl.id.to_string(),
-                    value: value_text(value),
-                    expected: decl.ty.name(),
-                });
-                refused.push(path);
-            }
+        if let Some(value) = decl
+            .in_document(&round)
+            .filter(|value| !decl.ty.admits(value))
+        {
+            rejected.push(CvarError::BadValue {
+                id: decl.id.to_string(),
+                value: value_text(value),
+                expected: decl.ty.name(),
+            });
+            refused.push(decl.id.split('.').collect::<Vec<_>>());
         }
     }
     if !refused.is_empty() {
@@ -76,23 +78,18 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
         settings = parse(round.as_object().unwrap_or(&empty));
         round = serde_json::to_value(&settings).unwrap_or(Value::Null);
     }
-    for (key, value) in &kept {
-        if known.contains(key) {
-            undeclared_leaves(registry, key, value, &round, &refused, &mut rejected);
-        }
-    }
     // The leaves: each dropped value with its diagnostic, then each
     // declared top-level key the load kept. The core says which apply
     // and which are named; a kept key it does not apply leaves.
-    let good: Vec<&String> = kept
-        .keys()
-        .filter(|key| {
-            known.contains(*key)
-                && round
-                    .get(key.as_str())
-                    .is_some_and(|value| !value.is_null())
-        })
-        .collect();
+    let mut good = Vec::new();
+    for (key, value) in &kept {
+        if known(key) {
+            undeclared_leaves(registry, key, value, &round, &refused, &mut rejected);
+            if round.get(key).is_some_and(|value| !value.is_null()) {
+                good.push(key);
+            }
+        }
+    }
     let outcomes: Vec<(u64, Outcome)> = rejected
         .iter()
         .map(|error| match error {
@@ -137,15 +134,8 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
 
 /// The top-level keys `Settings` declares: its default serializes every
 /// field (`None` as `null`) except the flattened `extra`.
-fn known_fields() -> Vec<String> {
-    match serde_json::to_value(Settings::default()) {
-        Ok(Value::Object(fields)) => fields.into_iter().map(|(key, _)| key).collect(),
-        Ok(
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_),
-        )
-        | Err(_) => Vec::new(),
-    }
-}
+static KNOWN_FIELDS: LazyLock<Value> =
+    LazyLock::new(|| serde_json::to_value(Settings::default()).unwrap_or_default());
 
 /// `Settings` from an object whose every field parses on its own.
 fn parse(object: &Map<String, Value>) -> Settings {
@@ -157,38 +147,32 @@ fn parse(object: &Map<String, Value>) -> Settings {
     }
 }
 
-/// The document `{path: value}`.
-fn nested(path: &[&str], value: Value) -> Value {
-    path.iter().rev().fold(value, |value, key| {
-        let mut object = Map::new();
-        object.insert((*key).to_string(), value);
-        Value::Object(object)
-    })
+/// The object holding one setting, with one key per path component.
+pub(super) fn single_setting<'a>(
+    mut path: impl DoubleEndedIterator<Item = &'a str>,
+    value: &Value,
+) -> Map<String, Value> {
+    let first = path.next().expect("a setting path has a top-level key");
+    let nested = path.rev().fold(value.clone(), |value, key| {
+        Value::Object(Map::from_iter([(key.to_owned(), value)]))
+    });
+    Map::from_iter([(first.to_owned(), nested)])
 }
 
 /// `Settings` holds `value` at `path` on its own: the document
 /// `{path: value}` parses and serializes back with a value at `path`.
 fn holds(path: &[&str], value: &Value) -> bool {
-    serde_json::from_value::<Settings>(nested(path, value.clone()))
+    let document = single_setting(path.iter().copied(), value);
+    serde_json::from_value::<Settings>(Value::Object(document))
         .ok()
         .and_then(|settings| serde_json::to_value(settings).ok())
         .is_some_and(|round| lookup(&round, path).is_some_and(|found| !found.is_null()))
 }
 
-/// The part of top-level `value` at `key` that the typed setting holds:
+/// The part of `value` at `path` that the typed setting holds:
 /// the whole value when it parses, else (for an object that is not a
 /// cvar's value) each child that parses alone, else nothing. Each dropped
 /// value is named.
-fn typed_part(
-    registry: &Registry,
-    key: &str,
-    value: &Value,
-    rejected: &mut Vec<CvarError>,
-) -> Option<Value> {
-    let mut path = vec![key];
-    keep_typed(registry, &mut path, value, rejected)
-}
-
 fn keep_typed<'a>(
     registry: &Registry,
     path: &mut Vec<&'a str>,
@@ -201,9 +185,10 @@ fn keep_typed<'a>(
     // The whole value of a cvar is one leaf: a map setting (such as
     // `providerMaxInFlight`) with one bad entry is dropped whole, never
     // kept without that entry.
-    let leaf = registry.find(&path.join(".")).is_some();
+    let id = path.join(".");
+    let decl = registry.find(&id);
     match value {
-        Value::Object(children) if !children.is_empty() && !leaf => {
+        Value::Object(children) if !children.is_empty() && decl.is_none() => {
             let mut kept = Map::new();
             for (child, child_value) in children {
                 if child_value.is_null() {
@@ -225,11 +210,9 @@ fn keep_typed<'a>(
         | Value::Number(_)
         | Value::String(_)
         | Value::Array(_) => {
-            let id = path.join(".");
             // A Json cvar admits any value; the typed setting names the
             // type then.
-            let expected = registry
-                .find(&id)
+            let expected = decl
                 .filter(|decl| !matches!(decl.ty, CvarType::Json))
                 .map_or_else(|| SETTINGS_TYPE.to_string(), |decl| decl.ty.name());
             rejected.push(CvarError::BadValue {
@@ -254,14 +237,13 @@ fn undeclared_leaves(
     refused: &[Vec<&str>],
     rejected: &mut Vec<CvarError>,
 ) {
-    let mut stack: Vec<(Vec<String>, &Value)> = vec![(vec![key.to_string()], value)];
+    let mut stack = vec![(vec![key], value)];
     while let Some((path, value)) = stack.pop() {
         let id = path.join(".");
-        let steps: Vec<&str> = path.iter().map(String::as_str).collect();
-        if refused.contains(&steps) {
+        if refused.contains(&path) {
             continue;
         }
-        if lookup(round, &steps).is_none_or(Value::is_null) {
+        if lookup(round, &path).is_none_or(Value::is_null) {
             if !rejected.iter().any(|error| names(error, &id)) {
                 rejected.push(CvarError::Undeclared { id });
             }
@@ -274,7 +256,7 @@ fn undeclared_leaves(
             for (child, child_value) in children {
                 if !child_value.is_null() {
                     let mut next = path.clone();
-                    next.push(child.clone());
+                    next.push(child);
                     stack.push((next, child_value));
                 }
             }

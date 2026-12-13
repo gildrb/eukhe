@@ -51,36 +51,6 @@ impl BudgetLimitsMode {
     }
 }
 
-/// The declared default of a Nat cvar or of a Json cvar whose default is
-/// a number.
-///
-/// # Panics
-///
-/// When `decl`'s default is not a number (a getter reading the wrong
-/// declaration).
-pub(super) fn default_nat(decl: &Decl) -> u64 {
-    match decl.init {
-        Init::Nat(value) => value,
-        Init::Bool(_) | Init::Text(_) | Init::EmptyList | Init::List(_) | Init::Null => {
-            panic!("cvar `{}` has no number default", decl.id)
-        }
-    }
-}
-
-/// The declared default of a Text or Choice cvar.
-///
-/// # Panics
-///
-/// When `decl`'s default is not a text.
-pub(super) fn default_text(decl: &Decl) -> &'static str {
-    match decl.init {
-        Init::Text(value) => value,
-        Init::Bool(_) | Init::Nat(_) | Init::EmptyList | Init::List(_) | Init::Null => {
-            panic!("cvar `{}` has no text default", decl.id)
-        }
-    }
-}
-
 /// `sessionShape`.
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -89,21 +59,15 @@ enum SessionShape {
     MainWorker,
 }
 
-/// A [`CvarType::NatOrOff`](super::cvar::CvarType::NatOrOff) value.
-pub(super) enum OffOrNumber {
-    Off,
-    Number(u64),
-    /// Unset (the reader takes the default); the load names a malformed
-    /// value and drops it, so it reads as unset too.
-    Malformed,
-}
-
-pub(super) fn off_or_number(value: &Value) -> OffOrNumber {
-    match value {
-        Value::String(text) if text == "off" || text == "none" => OffOrNumber::Off,
-        Value::Number(number) => OffOrNumber::Number(number.as_u64().unwrap_or(0)),
-        Value::Null | Value::Bool(_) | Value::String(_) | Value::Array(_) | Value::Object(_) => {
-            OffOrNumber::Malformed
+/// Both `Nat` and `NatOrOff` settings may use zero to request their default.
+fn zero_as_default(decl: &Decl, value: u64) -> u64 {
+    if value != 0 {
+        return value;
+    }
+    match decl.init {
+        Init::Nat(value) => value,
+        Init::Bool(_) | Init::Text(_) | Init::EmptyList | Init::List(_) | Init::Null => {
+            panic!("cvar `{}` has no number default", decl.id)
         }
     }
 }
@@ -124,9 +88,9 @@ impl SettingsManager {
     /// When an option of the declaration is not a value of `T` (the
     /// table's options and the enum's serde names disagree).
     pub(super) fn choice<T: DeserializeOwned>(&self, decl: &Decl) -> T {
-        let text = self.cvars().text(decl);
+        let text = self.cvars().text_ref(decl);
         match T::deserialize(
-            serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&text),
+            serde::de::value::StrDeserializer::<serde::de::value::Error>::new(text),
         ) {
             Ok(value) => value,
             Err(error) => panic!("cvar `{}` option `{text}` does not parse: {error}", decl.id),
@@ -140,23 +104,22 @@ impl SettingsManager {
     }
 
     /// The items of a List cvar; `None` when empty (unset).
-    fn nonempty_list(&self, decl: &Decl) -> Option<Vec<String>> {
+    pub(super) fn nonempty_list(&self, decl: &Decl) -> Option<Vec<String>> {
         let items = self.cvars().list(decl);
         (!items.is_empty()).then_some(items)
     }
 
-    /// A Json cvar holding a whole number; `None` for null or any other
-    /// value.
-    fn json_u64(&self, decl: &Decl) -> Option<u64> {
-        self.cvars().value(decl).as_u64()
-    }
-
     /// A Nat cvar where `0` takes the declared default.
     fn nonzero_nat(&self, decl: &Decl) -> u64 {
-        match self.cvars().nat(decl) {
-            0 => default_nat(decl),
-            value => value,
-        }
+        zero_as_default(decl, self.cvars().nat(decl))
+    }
+
+    /// A resolved `NatOrOff` is already a whole number or an off word:
+    /// malformed values never reach the getters.
+    fn duration_or_off(&self, decl: &Decl) -> Option<u64> {
+        self.cvars()
+            .as_u64(decl)
+            .map(|value| zero_as_default(decl, value))
     }
 
     /// `markdown.codeBlockIndent` (TS `getCodeBlockIndent`): the string the
@@ -338,10 +301,26 @@ impl SettingsManager {
     #[must_use]
     pub fn get_thinking_budgets(&self) -> Option<eukhe_types::pi_ai::ThinkingBudgets> {
         let budgets = eukhe_types::pi_ai::ThinkingBudgets {
-            minimal: self.json_u64(&table::THINKING_BUDGET_MINIMAL),
-            low: self.json_u64(&table::THINKING_BUDGET_LOW),
-            medium: self.json_u64(&table::THINKING_BUDGET_MEDIUM),
-            high: self.json_u64(&table::THINKING_BUDGET_HIGH),
+            minimal: {
+                let this = &self;
+                let decl: &Decl = &table::THINKING_BUDGET_MINIMAL;
+                this.cvars().as_u64(decl)
+            },
+            low: {
+                let this = &self;
+                let decl: &Decl = &table::THINKING_BUDGET_LOW;
+                this.cvars().as_u64(decl)
+            },
+            medium: {
+                let this = &self;
+                let decl: &Decl = &table::THINKING_BUDGET_MEDIUM;
+                this.cvars().as_u64(decl)
+            },
+            high: {
+                let this = &self;
+                let decl: &Decl = &table::THINKING_BUDGET_HIGH;
+                this.cvars().as_u64(decl)
+            },
         };
         (budgets != eukhe_types::pi_ai::ThinkingBudgets::default()).then_some(budgets)
     }
@@ -418,7 +397,11 @@ impl SettingsManager {
 
     #[must_use]
     pub fn get_rlm_max_depth(&self) -> Option<u64> {
-        self.json_u64(&table::RLM_MAX_DEPTH)
+        {
+            let this = &self;
+            let decl: &Decl = &table::RLM_MAX_DEPTH;
+            this.cvars().as_u64(decl)
+        }
     }
 
     /// `gateway.signal`: the Signal gateway's launch settings (Global: a
@@ -528,14 +511,8 @@ impl SettingsManager {
     /// or Off; `0` or a malformed value reads as the default.
     #[must_use]
     pub fn get_idle_eviction(&self) -> IdleEviction {
-        let decl = &table::IDLE_EVICTION_MINUTES;
-        match off_or_number(&self.cvars().value(decl)) {
-            OffOrNumber::Off => IdleEviction::Off,
-            OffOrNumber::Number(minutes) if minutes > 0 => IdleEviction::Minutes(minutes),
-            OffOrNumber::Number(_) | OffOrNumber::Malformed => {
-                IdleEviction::Minutes(default_nat(decl))
-            }
-        }
+        self.duration_or_off(&table::IDLE_EVICTION_MINUTES)
+            .map_or(IdleEviction::Off, IdleEviction::Minutes)
     }
 
     /// Resolved session-archiving policy: which sessions the daemon's
@@ -544,22 +521,14 @@ impl SettingsManager {
     /// field disables that rule.
     #[must_use]
     pub fn get_session_archive_policy(&self) -> SessionArchivePolicy {
-        let age = &table::SESSION_ARCHIVE_MAX_AGE_DAYS;
-        let max_age_days = match off_or_number(&self.cvars().value(age)) {
-            OffOrNumber::Off => None,
-            OffOrNumber::Number(days) if days > 0 => Some(days),
-            OffOrNumber::Number(_) | OffOrNumber::Malformed => Some(default_nat(age)),
-        };
-        let count = &table::SESSION_ARCHIVE_MAX_SESSIONS;
-        let max_sessions = match off_or_number(&self.cvars().value(count)) {
-            OffOrNumber::Off | OffOrNumber::Number(0) => None,
-            OffOrNumber::Number(sessions) => Some(sessions),
-            OffOrNumber::Malformed => Some(default_nat(count)),
-        }
-        .map(|sessions| usize::try_from(sessions).unwrap_or(usize::MAX));
         SessionArchivePolicy {
-            max_age_days,
-            max_sessions,
+            max_age_days: self.duration_or_off(&table::SESSION_ARCHIVE_MAX_AGE_DAYS),
+            // Unlike the age rule, a count of zero disables this rule.
+            max_sessions: self
+                .cvars()
+                .as_u64(&table::SESSION_ARCHIVE_MAX_SESSIONS)
+                .filter(|count| *count != 0)
+                .map(saturating_usize),
         }
     }
 
@@ -621,22 +590,34 @@ impl SettingsManager {
     /// `retry.provider.timeoutMs`; `None` is each provider's own timeout.
     #[must_use]
     pub fn get_provider_timeout_ms(&self) -> Option<u64> {
-        self.json_u64(&table::RETRY_PROVIDER_TIMEOUT_MS)
+        {
+            let this = &self;
+            let decl: &Decl = &table::RETRY_PROVIDER_TIMEOUT_MS;
+            this.cvars().as_u64(decl)
+        }
     }
 
     /// `retry.provider.streamIdleTimeoutMs` (`0` disables); `None` is the
     /// provider default.
     #[must_use]
     pub fn get_stream_idle_timeout_ms(&self) -> Option<u64> {
-        self.json_u64(&table::RETRY_PROVIDER_STREAM_IDLE_TIMEOUT_MS)
+        {
+            let this = &self;
+            let decl: &Decl = &table::RETRY_PROVIDER_STREAM_IDLE_TIMEOUT_MS;
+            this.cvars().as_u64(decl)
+        }
     }
 
     /// `retry.provider.streamRepeatLimit` (`0` takes the provider
     /// default); `None` is the provider default.
     #[must_use]
     pub fn get_stream_repeat_limit(&self) -> Option<u32> {
-        self.json_u64(&table::RETRY_PROVIDER_STREAM_REPEAT_LIMIT)
-            .map(saturating_u32)
+        {
+            let this = &self;
+            let decl: &Decl = &table::RETRY_PROVIDER_STREAM_REPEAT_LIMIT;
+            this.cvars().as_u64(decl)
+        }
+        .map(saturating_u32)
     }
 
     /// `retry.failover.enabled`.

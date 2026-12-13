@@ -9,12 +9,12 @@ use eukhe_types::cvar::{Aliases, Binds, Command};
 use serde_json::{Map, Value};
 
 use super::cfg::{
-    cfg_error, config_layer, global_list, remove_sets, replace_sets, run_script, ConfigBounds,
-    CONFIG_CFG, SETTINGS_JSON,
+    cfg_error, config_layer, global_list, read_script, remove_sets, replace_sets, run_script,
+    ConfigBounds, CONFIG_CFG, SETTINGS_JSON,
 };
 use super::cvar::{
-    document_sets, registry, table, value_text, AgentLayer, CvarError, CvarScope, CvarWriteError,
-    Cvars, Decl, LayerKind, Sets, Target,
+    document_sets, registry, table, value_text, AgentLayer, CvarScope, CvarWriteError, Cvars, Decl,
+    LayerKind, Sets, Target,
 };
 use super::getters::BudgetLimitsMode;
 use super::load::load_document;
@@ -313,7 +313,7 @@ impl SettingsManager {
         let mut aliases = self.aliases.clone();
         let mut errors = Vec::new();
         for file in files {
-            match self.storage.read_cfg(SettingsScope::Global, file) {
+            match read_script(self.storage.as_ref(), SettingsScope::Global, file) {
                 Ok(Some(text)) => errors.extend(run_script(
                     &mut agent,
                     Target::Profile,
@@ -323,10 +323,7 @@ impl SettingsManager {
                     file,
                 )),
                 Ok(None) => {}
-                Err(error) => errors.push(SettingsError {
-                    scope: SettingsScope::Global,
-                    message: format!("{file}: {error:#}"),
-                }),
+                Err(error) => errors.push(error),
             }
         }
         (agent.agent().profile.clone(), aliases, errors)
@@ -353,7 +350,7 @@ impl SettingsManager {
     pub fn run_global(&mut self, commands: &[Command]) -> Result<(), CvarWriteError> {
         let registry = registry();
         let global = serde_json::to_value(&self.global).unwrap_or(serde_json::Value::Null);
-        let mut outcome: Result<(), CvarError> = Ok(());
+        let mut failure = None;
         self.storage
             .with_cfg_lock(SettingsScope::Global, CONFIG_CFG, &mut |current| {
                 let text = current.unwrap_or_default();
@@ -369,7 +366,7 @@ impl SettingsManager {
                     CONFIG_CFG,
                 );
                 let before = layer.config().0.len();
-                outcome = match layer
+                failure = layer
                     .execute(
                         Target::Config,
                         commands,
@@ -377,17 +374,15 @@ impl SettingsManager {
                         &mut Binds::default(),
                     )
                     .into_iter()
-                    .next()
-                {
-                    Some(error) => Err(error),
-                    None => Ok(()),
-                };
-                outcome
-                    .is_ok()
-                    .then(|| replace_sets(&text, &Sets(layer.config().0[before..].to_vec())))
+                    .next();
+                failure
+                    .is_none()
+                    .then(|| replace_sets(&text, &layer.config().0[before..]))
             })
             .map_err(|error| CvarWriteError::Io(format!("{error:#}")))?;
-        outcome.map_err(CvarWriteError::Cvar)?;
+        if let Some(error) = failure {
+            return Err(CvarWriteError::Cvar(error));
+        }
         self.rebuild_cvars();
         Ok(())
     }
@@ -399,6 +394,10 @@ impl SettingsManager {
     /// default applies).
     #[must_use]
     pub fn config_scope(&self, decl: &Decl) -> Option<SettingsScope> {
+        self.config_source(decl).map(|(scope, _)| scope)
+    }
+
+    fn config_source(&self, decl: &Decl) -> Option<(SettingsScope, &'static str)> {
         let at = self
             .cvars
             .config()
@@ -406,28 +405,20 @@ impl SettingsManager {
             .iter()
             .rposition(|set| set.id == decl.id)?;
         if at >= self.bounds.global_cfg {
-            return Some(SettingsScope::Project);
+            return Some((SettingsScope::Project, CONFIG_CFG));
         }
         if at >= self.bounds.document {
-            return Some(SettingsScope::Global);
+            return Some((SettingsScope::Global, CONFIG_CFG));
         }
-        let in_project = match decl.scope {
-            CvarScope::Global => false,
-            CvarScope::Local => serde_json::to_value(&self.project)
-                .ok()
-                .as_ref()
-                .and_then(|project| {
-                    decl.id
-                        .split('.')
-                        .try_fold(project, |node, key| node.get(key))
-                })
-                .is_some_and(|value| !value.is_null()),
-        };
-        Some(if in_project {
+        let in_project = decl.scope == CvarScope::Local
+            && serde_json::to_value(&self.project)
+                .is_ok_and(|project| decl.in_document(&project).is_some());
+        let scope = if in_project {
             SettingsScope::Project
         } else {
             SettingsScope::Global
-        })
+        };
+        Some((scope, SETTINGS_JSON))
     }
 
     /// Unset cvars `decls` in the global layer: their keys leave the
@@ -446,11 +437,10 @@ impl SettingsManager {
                 .collect();
             edit_document(read, edits)
         })?;
-        let ids: Vec<&str> = decls.iter().map(|decl| decl.id).collect();
         self.storage
             .with_cfg_lock(SettingsScope::Global, CONFIG_CFG, &mut |current| {
                 let text = current?;
-                let kept = remove_sets(&text, &ids);
+                let kept = remove_sets(&text, decls);
                 (kept != text).then_some(kept)
             })
             .map_err(|error| anyhow!("Global config.cfg not saved: {error:#}"))?;
@@ -480,7 +470,7 @@ impl SettingsManager {
             .with_cfg_lock(
                 SettingsScope::Global,
                 &format!("{}/{name}.cfg", super::PROFILE_DIR),
-                &mut |current| Some(replace_sets(&current.unwrap_or_default(), sets)),
+                &mut |current| Some(replace_sets(&current.unwrap_or_default(), &sets.0)),
             )
             .map_err(|error| CvarWriteError::Io(format!("{error:#}")))
     }
@@ -533,41 +523,28 @@ impl SettingsManager {
             SettingsScope::Global => "Global",
             SettingsScope::Project => "Project",
         };
-        let mut failure: Option<WriteFailure> = None;
-        let mut written: Option<Map<String, Value>> = None;
+        let mut written = Ok(None);
         self.storage
             .with_lock(scope, &mut |current| {
-                failure = None;
-                written = None;
                 let read = match read_document(current.as_deref()) {
                     DocRead::Broken(reason) => {
                         DocRead::Broken(BrokenDocument::Unparsed(Box::new(reason)))
                     }
                     read @ (DocRead::Missing | DocRead::Parsed(_)) => read,
                 };
-                let document = match edit(read) {
-                    Ok(Some(document)) => document,
-                    Ok(None) => return None,
-                    Err(reason) => {
-                        failure = Some(WriteFailure::Edit(reason));
-                        return None;
-                    }
-                };
-                match serde_json::to_string_pretty(&document) {
-                    Ok(text) => {
-                        written = Some(document);
-                        Some(text)
-                    }
-                    Err(error) => {
-                        failure = Some(WriteFailure::Serialize(error));
-                        None
-                    }
-                }
+                let mut next = None;
+                written = edit(read).map_err(WriteFailure::Edit).and_then(|document| {
+                    next = document
+                        .as_ref()
+                        .map(serde_json::to_string_pretty)
+                        .transpose()
+                        .map_err(WriteFailure::Serialize)?;
+                    Ok(document)
+                });
+                next
             })
             .map_err(|error| anyhow!("{label} settings not saved: {error:#}"))?;
-        if let Some(reason) = failure {
-            return Err(anyhow!("{label} settings not saved: {reason}"));
-        }
+        let written = written.map_err(|reason| anyhow!("{label} settings not saved: {reason}"))?;
         if let Some(document) = &written {
             self.install_scope(scope, document);
         }
@@ -691,18 +668,7 @@ impl SettingsManager {
     /// it.
     #[must_use]
     pub fn config_file(&self, decl: &Decl) -> Option<String> {
-        let scope = self.config_scope(decl)?;
-        let at = self
-            .cvars
-            .config()
-            .0
-            .iter()
-            .rposition(|set| set.id == decl.id)?;
-        let name = if at < self.bounds.document {
-            SETTINGS_JSON
-        } else {
-            CONFIG_CFG
-        };
+        let (scope, name) = self.config_source(decl)?;
         let (dir, label) = match scope {
             SettingsScope::Global => (
                 self.storage
@@ -902,12 +868,10 @@ impl SettingsManager {
         field: &str,
         values: Vec<String>,
     ) -> Result<()> {
-        let decl = match field {
-            "skills" => &table::SKILLS,
-            "prompts" => &table::PROMPTS,
-            "themes" => &table::THEMES,
-            other => return Err(anyhow!("`{other}` is not a resource array")),
-        };
+        let decl = [&table::SKILLS, &table::PROMPTS, &table::THEMES]
+            .into_iter()
+            .find(|decl| decl.id == field)
+            .ok_or_else(|| anyhow!("`{field}` is not a resource array"))?;
         self.set_document(scope, decl, &Value::from(values))
     }
 
@@ -952,15 +916,7 @@ impl SettingsManager {
         &mut self,
         tier: eukhe_types::ai::ServiceTier,
     ) -> Result<Persisted> {
-        use eukhe_types::ai::ServiceTier;
-        let name = match tier {
-            ServiceTier::Auto => "auto",
-            ServiceTier::Default => "default",
-            ServiceTier::Flex => "flex",
-            ServiceTier::Scale => "scale",
-            ServiceTier::Priority => "priority",
-        };
-        self.set_global_cvar(&table::DEFAULT_SERVICE_TIER, &Value::from(name))
+        self.set_global_cvar(&table::DEFAULT_SERVICE_TIER, &Value::from(tier.as_str()))
     }
 }
 

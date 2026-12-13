@@ -15,9 +15,9 @@ use eukhe_types::cvar::{parse_script, render_list, Aliases, Binds, Command};
 use serde_json::Value;
 
 use super::cvar::{
-    document_sets, registry, value_text, CvarError, CvarScope, Cvars, Decl, Set, Sets, Target,
+    document_sets, registry, value_text, CvarError, CvarScope, Cvars, Decl, Set, Target,
 };
-use super::load::load_document;
+use super::load::{load_document, single_setting};
 use super::manager::SettingsError;
 use super::storage::{SettingsScope, SettingsStorage};
 use super::trust::{effective_project, TrustLevel};
@@ -61,6 +61,20 @@ pub(super) fn cfg_error(scope: SettingsScope, name: &str, error: &CvarError) -> 
     }
 }
 
+/// An absent script is skipped; an unreadable one names its file.
+pub(super) fn read_script(
+    storage: &dyn SettingsStorage,
+    scope: SettingsScope,
+    name: &str,
+) -> Result<Option<String>, SettingsError> {
+    storage
+        .read_cfg(scope, name)
+        .map_err(|error| SettingsError {
+            scope,
+            message: format!("{name}: {error:#}"),
+        })
+}
+
 /// Run the cfg script `text` into `cvars` at `target`; the failures, as
 /// settings errors of cfg file `name`.
 pub(super) fn run_script(
@@ -99,13 +113,7 @@ pub(super) fn global_list(
         registry,
         document_sets(registry, &global_value, &global_value),
     );
-    let text = storage
-        .read_cfg(SettingsScope::Global, CONFIG_CFG)
-        .map_err(|error| SettingsError {
-            scope: SettingsScope::Global,
-            message: format!("{CONFIG_CFG}: {error:#}"),
-        })?;
-    if let Some(text) = text {
+    if let Some(text) = read_script(storage, SettingsScope::Global, CONFIG_CFG)? {
         // Recorded by `config_layer`, which runs the same file.
         let _recorded_by_config_layer = run_script(
             &mut cvars,
@@ -144,11 +152,8 @@ pub(super) fn config_layer(
     // A cfg file that exists but cannot be read is a load error; its
     // writers refuse it too (`SettingsStorage::with_cfg_lock`).
     let read = |scope: SettingsScope, errors: &mut Vec<SettingsError>| {
-        storage.read_cfg(scope, CONFIG_CFG).unwrap_or_else(|error| {
-            errors.push(SettingsError {
-                scope,
-                message: format!("{CONFIG_CFG}: {error:#}"),
-            });
+        read_script(storage, scope, CONFIG_CFG).unwrap_or_else(|error| {
+            errors.push(error);
             None
         })
     };
@@ -169,20 +174,21 @@ pub(super) fn config_layer(
     // A project scope that is the global one applied above, once.
     if !storage.project_is_global() {
         if let Some(text) = read(SettingsScope::Project, &mut errors) {
-            let mut scratch = cvars.clone();
             let mut project_aliases = aliases.clone();
             errors.extend(run_script(
-                &mut scratch,
+                &mut cvars,
                 Target::Config,
                 &text,
                 &mut project_aliases,
                 SettingsScope::Project,
                 CONFIG_CFG,
             ));
-            let mut config = cvars.config().clone();
-            for set in &scratch.config().0[config.0.len()..] {
-                match project_set(set, trust) {
-                    ProjectSet::Applies => config.0.push(set.clone()),
+            // Execute the entire script before filtering: a toggle can
+            // depend on a preceding set even when that set is withheld.
+            let mut config = cvars.into_config();
+            for set in config.0.split_off(bounds.global_cfg) {
+                match project_set(&set, trust) {
+                    ProjectSet::Applies => config.0.push(set),
                     ProjectSet::Global => errors.push(SettingsError {
                         scope: SettingsScope::Project,
                         message: format!(
@@ -244,21 +250,11 @@ fn project_set(set: &Set, trust: TrustLevel) -> ProjectSet {
     let Some(decl) = registry.find(&set.id) else {
         return ProjectSet::Unfit;
     };
-    match decl.scope {
-        CvarScope::Global => return ProjectSet::Global,
-        CvarScope::Local => {}
+    if decl.scope == CvarScope::Global {
+        return ProjectSet::Global;
     }
-    let document = set.id.rsplit('.').fold(set.value.clone(), |value, key| {
-        let mut object = serde_json::Map::new();
-        object.insert(key.to_string(), value);
-        Value::Object(object)
-    });
-    let loaded = match &document {
-        Value::Object(object) => load_document(object).settings,
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
-            return ProjectSet::Unfit
-        }
-    };
+    let document = single_setting(set.id.split('.'), &set.value);
+    let loaded = load_document(&document).settings;
     let (kept, ignored) = effective_project(&loaded, trust);
     if let Some(key) = ignored.into_iter().next() {
         return ProjectSet::Withheld(key);
@@ -287,83 +283,52 @@ fn writes(command: &Command, id: &str) -> bool {
 /// other set or toggle of the id goes (a line of several commands keeps
 /// the others); a set of an id no line holds is appended. Lines that do
 /// not parse, comments, and every other command stay as they are.
-pub(super) fn replace_sets(content: &str, sets: &Sets) -> String {
-    let mut latest: Vec<&Set> = Vec::new();
-    for set in &sets.0 {
-        match latest.iter_mut().find(|known| known.id == set.id) {
-            Some(slot) => *slot = set,
-            None => latest.push(set),
+pub(super) fn replace_sets(content: &str, sets: &[Set]) -> String {
+    let mut changes: Vec<(&str, Option<&Set>)> = Vec::new();
+    for set in sets {
+        match changes.iter_mut().find(|(id, _)| *id == set.id) {
+            Some((_, pending)) => *pending = Some(set),
+            None => changes.push((&set.id, Some(set))),
         }
     }
-    let mut written = vec![false; latest.len()];
-    let mut out = String::new();
-    let emit = |out: &mut String, set: &Set| {
-        let command = Command::Set {
-            id: set.id.clone(),
-            value: value_text(&set.value),
-        };
-        // Writing to a String cannot fail.
-        let _ = writeln!(out, "{command}");
-    };
-    for line in content.lines() {
-        let (commands, parse_errors) = parse_script(line);
-        let hits: Vec<usize> = (0..latest.len())
-            .filter(|at| {
-                commands
-                    .iter()
-                    .any(|command| writes(command, &latest[*at].id))
-            })
-            .collect();
-        if !parse_errors.is_empty() || hits.is_empty() {
-            out.push_str(line);
-            out.push('\n');
-            continue;
-        }
-        let kept: Vec<Command> = commands
-            .into_iter()
-            .filter(|command| !latest.iter().any(|set| writes(command, &set.id)))
-            .collect();
-        if !kept.is_empty() {
-            let _ = writeln!(out, "{}", render_list(&kept));
-        }
-        for at in hits {
-            if !written[at] {
-                written[at] = true;
-                emit(&mut out, latest[at]);
-            }
-        }
-    }
-    for (at, set) in latest.iter().enumerate() {
-        if !written[at] {
-            emit(&mut out, set);
-        }
-    }
-    out
+    rewrite_sets(content, changes)
 }
 
-/// `content` (a cfg script) without the sets and toggles of `ids`: a line
-/// of several commands keeps the others. Lines that do not parse,
-/// comments, and every other command stay as they are.
-pub(super) fn remove_sets(content: &str, ids: &[&str]) -> String {
+pub(super) fn remove_sets(content: &str, decls: &[&Decl]) -> String {
+    rewrite_sets(content, decls.iter().map(|decl| (decl.id, None)).collect())
+}
+
+/// Remove every command writing a changed id. Its replacement, if any,
+/// is consumed on the first matching line, in change order.
+fn rewrite_sets(content: &str, mut changes: Vec<(&str, Option<&Set>)>) -> String {
     let mut out = String::new();
+    let mut replacements = Vec::new();
     for line in content.lines() {
-        let (commands, parse_errors) = parse_script(line);
-        let hit = commands
-            .iter()
-            .any(|command| ids.iter().any(|id| writes(command, id)));
-        if !parse_errors.is_empty() || !hit {
+        let (mut commands, parse_errors) = parse_script(line);
+        let original = commands.len();
+        if parse_errors.is_empty() {
+            for (id, pending) in &mut changes {
+                let before = commands.len();
+                commands.retain(|command| !writes(command, id));
+                if commands.len() < before {
+                    replacements.extend(pending.take());
+                }
+            }
+        }
+        if commands.len() == original {
             out.push_str(line);
             out.push('\n');
             continue;
         }
-        let kept: Vec<Command> = commands
-            .into_iter()
-            .filter(|command| !ids.iter().any(|id| writes(command, id)))
-            .collect();
-        if !kept.is_empty() {
-            // Writing to a String cannot fail.
-            let _ = writeln!(out, "{}", render_list(&kept));
+        if !commands.is_empty() {
+            let _ = writeln!(out, "{}", render_list(&commands));
         }
+        for set in replacements.drain(..) {
+            set.write_line(&mut out);
+        }
+    }
+    for set in changes.into_iter().filter_map(|(_, pending)| pending) {
+        set.write_line(&mut out);
     }
     out
 }

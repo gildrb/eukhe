@@ -24,7 +24,7 @@ pub fn deep_merge(base: &Settings, overrides: &Settings) -> Settings {
     let mut base_value = serde_json::to_value(base).unwrap_or_default();
     let overrides_value = serde_json::to_value(overrides).unwrap_or_default();
     if let (Value::Object(base_obj), Value::Object(overrides_obj)) =
-        (&mut base_value, &overrides_value)
+        (&mut base_value, overrides_value)
     {
         for (key, value) in overrides_obj {
             if value.is_null() {
@@ -32,35 +32,30 @@ pub fn deep_merge(base: &Settings, overrides: &Settings) -> Settings {
             }
             let entries = ENTRY_MAPS.contains(&key.as_str());
             let unit = UNITS.contains(&key.as_str());
-            match (base_obj.get_mut(key), value) {
+            match (base_obj.get_mut(&key), value) {
                 (Some(Value::Object(base_entries)), Value::Object(entries_value)) if entries => {
                     let global = std::mem::take(base_entries).into_iter().collect();
                     let project = entries_value
-                        .iter()
+                        .into_iter()
                         .filter(|(_, entry)| !entry.is_null())
-                        .map(|(name, entry)| (name.clone(), entry.clone()))
                         .collect();
                     *base_entries = config::merge(global, project)
                         .into_iter()
                         .collect::<Map<_, _>>();
                 }
-                (base_slot, _) if unit => {
+                (base_slot, value) if unit => {
                     let global = base_slot
                         .filter(|value| !value.is_null())
                         .map(|value| ((), std::mem::take(value)))
                         .into_iter()
                         .collect();
-                    if let Some(((), merged)) =
-                        config::merge(global, vec![((), value.clone())]).pop()
-                    {
-                        base_obj.insert(key.clone(), merged);
+                    if let Some(((), merged)) = config::merge(global, vec![((), value)]).pop() {
+                        base_obj.insert(key, merged);
                     }
                 }
-                (Some(existing), _) if !entries => {
-                    merge_values(existing, value);
-                }
-                (Some(_) | None, _) => {
-                    base_obj.insert(key.clone(), value.clone());
+                (Some(existing), value) => merge_values(existing, value),
+                (None, value) => {
+                    base_obj.insert(key, value);
                 }
             }
         }
@@ -68,7 +63,8 @@ pub fn deep_merge(base: &Settings, overrides: &Settings) -> Settings {
     serde_json::from_value(base_value).unwrap_or_default()
 }
 
-fn merge_values(base: &mut Value, overrides: &Value) {
+/// Both callers skip null overrides, so only two objects recurse.
+fn merge_values(base: &mut Value, overrides: Value) {
     match (base, overrides) {
         (Value::Object(base_obj), Value::Object(overrides_obj)) => {
             for (key, value) in overrides_obj {
@@ -77,21 +73,10 @@ fn merge_values(base: &mut Value, overrides: &Value) {
                 if value.is_null() {
                     continue;
                 }
-                match base_obj.get_mut(key) {
-                    Some(existing) if existing.is_object() && value.is_object() => {
-                        merge_values(existing, value);
-                    }
-                    _ => {
-                        base_obj.insert(key.clone(), value.clone());
-                    }
-                }
+                merge_values(base_obj.entry(key).or_insert(Value::Null), value);
             }
         }
-        (base_slot, value) => {
-            if !value.is_null() {
-                *base_slot = value.clone();
-            }
-        }
+        (base_slot, value) => *base_slot = value,
     }
 }
 

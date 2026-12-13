@@ -77,9 +77,7 @@ impl CvarType {
         match self {
             CvarType::Bool => value.is_boolean(),
             CvarType::Nat => value.is_u64(),
-            CvarType::NatOrOff => {
-                value.is_u64() || value.as_str().is_some_and(|text| OFF_WORDS.contains(&text))
-            }
+            CvarType::NatOrOff => value.is_u64() || CvarType::Choice(OFF_WORDS).admits(value),
             CvarType::Text => value.is_string(),
             CvarType::Choice(options) => value.as_str().is_some_and(|text| options.contains(&text)),
             CvarType::List => value
@@ -88,7 +86,7 @@ impl CvarType {
             CvarType::ChoiceList(options) => value.as_array().is_some_and(|items| {
                 items
                     .iter()
-                    .all(|item| item.as_str().is_some_and(|text| options.contains(&text)))
+                    .all(|item| CvarType::Choice(options).admits(item))
             }),
             CvarType::Json => true,
         }
@@ -108,12 +106,9 @@ impl CvarType {
                 _ => None,
             },
             CvarType::Nat => text.parse::<u64>().ok().map(Value::from),
-            CvarType::NatOrOff => match text.parse::<u64>() {
-                Ok(number) => Some(Value::from(number)),
-                Err(_) => OFF_WORDS
-                    .contains(&text)
-                    .then(|| Value::String(text.to_string())),
-            },
+            CvarType::NatOrOff => CvarType::Nat
+                .parse(text)
+                .or_else(|| CvarType::Choice(OFF_WORDS).parse(text)),
             CvarType::Text => Some(Value::String(text.to_string())),
             CvarType::Choice(options) => options
                 .contains(&text)
@@ -237,6 +232,14 @@ impl Flag {
 }
 
 impl Decl {
+    /// An absent or null key contributes no value to a document layer.
+    pub(super) fn in_document<'a>(&self, document: &'a Value) -> Option<&'a Value> {
+        self.id
+            .split('.')
+            .try_fold(document, |node, key| node.get(key))
+            .filter(|value| !value.is_null())
+    }
+
     /// This declaration as the core sees it: cvar `number`, its default
     /// the reference `default`.
     fn model(&self, number: u64, default: u64) -> cl::Decl {
@@ -255,18 +258,19 @@ impl Decl {
             local: self.scope == CvarScope::Local,
             persist: self.persist,
             replicate: self.replicate,
-            init: self.model_val(&self.init.value(), default),
+            init: self.model_val(Some(&self.init.value()), default),
         }
     }
 
     /// `value`, the reference `reference`, as the core sees it: of this
     /// cvar's type when it has it ([`CvarType::admits`]), of the other type
-    /// when not. A Bool crosses as itself.
-    fn model_val(&self, value: &Value, reference: u64) -> cl::Val {
+    /// when not. A Bool crosses as itself. A parse failure (`None`) is
+    /// invalid even for a Json cvar, which admits a literal `null`.
+    fn model_val(&self, value: Option<&Value>, reference: u64) -> cl::Val {
         match (self.ty, value) {
-            (CvarType::Bool, Value::Bool(b)) => cl::Val::Bool(*b),
+            (CvarType::Bool, Some(Value::Bool(b))) => cl::Val::Bool(*b),
             (CvarType::Bool, _) => cl::Val::Nat(reference),
-            (ty, _) if ty.admits(value) => cl::Val::Nat(reference),
+            (ty, Some(value)) if ty.admits(value) => cl::Val::Nat(reference),
             _ => cl::Val::Bool(false),
         }
     }
@@ -326,14 +330,11 @@ impl Registry {
     /// The first duplicate id or default of the wrong type.
     pub fn new(decls: &'static [Decl]) -> Result<Self, RegistryError> {
         let mut index: HashMap<&'static str, usize> = HashMap::with_capacity(decls.len());
-        let mut names = Vec::with_capacity(decls.len());
         let mut model = Vec::with_capacity(decls.len());
         for (at, decl) in decls.iter().enumerate() {
-            let next = index.len();
-            let number = *index.entry(decl.id).or_insert(next);
-            if number == next {
-                names.push(decl.id);
-            }
+            // Repeated ids share the first declaration's index, so a
+            // refusal names the offending cvar directly in `decls`.
+            let number = *index.entry(decl.id).or_insert(at);
             model.push(decl.model(number as u64, at as u64));
         }
         match cl::refusal(&model) {
@@ -343,12 +344,17 @@ impl Registry {
                 model,
             }),
             Some(cl::Refusal::Twice(n)) => Err(RegistryError::Duplicate {
-                id: names[place(n, names.len())],
+                id: decls[place(n, decls.len())].id,
             }),
             Some(cl::Refusal::BadInit(n)) => Err(RegistryError::BadDefault {
-                id: names[place(n, names.len())],
+                id: decls[place(n, decls.len())].id,
             }),
         }
+    }
+
+    /// An undeclared id crosses as the number past the table.
+    fn number(&self, id: &str) -> usize {
+        self.index.get(id).copied().unwrap_or(self.decls.len())
     }
 
     /// The declaration of `id`.
@@ -386,6 +392,18 @@ pub fn registry() -> &'static Registry {
 pub struct Set {
     pub id: String,
     pub value: Value,
+}
+
+impl Set {
+    pub(super) fn write_line(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        let command = Command::Set {
+            id: self.id.clone(),
+            value: value_text(&self.value),
+        };
+        // Writing to a String cannot fail.
+        let _ = writeln!(out, "{command}");
+    }
 }
 
 /// A layer's sets, in order: the last valid set of a cvar wins.
@@ -432,20 +450,17 @@ impl<'a> Refs<'a> {
     fn value_of(&mut self, at: usize, value: &'a Value) -> cl::Val {
         let reference = (self.registry.decls.len() + self.values.len()) as u64;
         self.values.push(value);
-        self.registry.decls[at].model_val(value, reference)
+        self.registry.decls[at].model_val(Some(value), reference)
     }
 
     fn bind(&mut self, set: &'a Set) -> cl::Bind {
-        match self.registry.index.get(set.id.as_str()) {
-            Some(&at) => cl::Bind {
-                id: at as u64,
-                val: self.value_of(at, &set.value),
-            },
-            None => cl::Bind {
-                id: self.registry.decls.len() as u64,
-                val: cl::Val::Nat(0),
-            },
-        }
+        let at = self.registry.number(&set.id);
+        let val = if at < self.registry.decls.len() {
+            self.value_of(at, &set.value)
+        } else {
+            cl::Val::Nat(0)
+        };
+        cl::Bind { id: at as u64, val }
     }
 
     fn binds(&mut self, sets: &'a Sets) -> Vec<cl::Bind> {
@@ -497,15 +512,9 @@ impl Sets {
     /// The sets as cfg lines (`set <id> <value>`), one a line.
     #[must_use]
     pub fn render(&self) -> String {
-        use std::fmt::Write as _;
         let mut out = String::new();
         for set in &self.0 {
-            let command = Command::Set {
-                id: set.id.clone(),
-                value: value_text(&set.value),
-            };
-            // Writing to a String cannot fail.
-            let _ = writeln!(out, "{command}");
+            set.write_line(&mut out);
         }
         out
     }
@@ -679,6 +688,10 @@ impl Cvars {
         &self.config
     }
 
+    pub(super) fn into_config(self) -> Sets {
+        self.config
+    }
+
     /// The family, root first.
     #[must_use]
     pub fn family(&self) -> &[AgentLayer] {
@@ -698,15 +711,13 @@ impl Cvars {
     /// The agent itself: the last of the family.
     #[must_use]
     pub fn agent(&self) -> &AgentLayer {
-        self.family.last().unwrap_or(&EMPTY_AGENT)
+        // Construction and set_family always supply at least the root.
+        &self.family[self.family.len() - 1]
     }
 
     /// The layer `target` names, to change.
     fn layer_mut(&mut self, target: Target) -> &mut Sets {
         self.resolved.take();
-        if self.family.is_empty() {
-            self.family.push(AgentLayer::default());
-        }
         let last = self.family.len() - 1;
         match target {
             Target::Config => &mut self.config,
@@ -797,8 +808,8 @@ impl Cvars {
     /// When `decl` is not a Bool cvar (a getter reading the wrong type).
     #[must_use]
     pub fn bool(&self, decl: &Decl) -> bool {
-        match self.value(decl) {
-            Value::Bool(value) => value,
+        match &self.resolved_of(decl).0 {
+            Value::Bool(value) => *value,
             other => panic!("cvar `{}` is not a bool: {other}", decl.id),
         }
     }
@@ -810,10 +821,14 @@ impl Cvars {
     /// When `decl` is not a Nat cvar.
     #[must_use]
     pub fn nat(&self, decl: &Decl) -> u64 {
-        match self.value(decl).as_u64() {
+        match self.as_u64(decl) {
             Some(value) => value,
             None => panic!("cvar `{}` is not a whole number", decl.id),
         }
+    }
+
+    pub(super) fn as_u64(&self, decl: &Decl) -> Option<u64> {
+        self.resolved_of(decl).0.as_u64()
     }
 
     /// The value of a Text or Choice cvar.
@@ -823,7 +838,11 @@ impl Cvars {
     /// When `decl` is not a Text or Choice cvar.
     #[must_use]
     pub fn text(&self, decl: &Decl) -> String {
-        match self.value(decl) {
+        self.text_ref(decl).to_string()
+    }
+
+    pub(super) fn text_ref(&self, decl: &Decl) -> &str {
+        match &self.resolved_of(decl).0 {
             Value::String(value) => value,
             other => panic!("cvar `{}` is not a text: {other}", decl.id),
         }
@@ -833,8 +852,7 @@ impl Cvars {
     /// that is unset) or only whitespace; trimmed.
     #[must_use]
     pub fn optional_text(&self, decl: &Decl) -> Option<String> {
-        let text = self.text(decl);
-        let trimmed = text.trim();
+        let trimmed = self.text_ref(decl).trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
@@ -845,17 +863,11 @@ impl Cvars {
     /// When `decl` is not a List cvar.
     #[must_use]
     pub fn list(&self, decl: &Decl) -> Vec<String> {
-        match self.value(decl) {
+        match &self.resolved_of(decl).0 {
             Value::Array(items) => items
-                .into_iter()
-                .filter_map(|item| match item {
-                    Value::String(text) => Some(text),
-                    Value::Null
-                    | Value::Bool(_)
-                    | Value::Number(_)
-                    | Value::Array(_)
-                    | Value::Object(_) => None,
-                })
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
                 .collect(),
             other => panic!("cvar `{}` is not a list: {other}", decl.id),
         }
@@ -890,37 +902,25 @@ impl Cvars {
     /// sent as undeclared or unparsed (an inconsistent build).
     pub fn check(&self, kind: LayerKind, id: &str, text: &str) -> Result<Set, CvarError> {
         document_key(id)?;
-        let found = self.registry.index.get(id).copied();
-        let parsed = found.and_then(|at| self.registry.decls[at].ty.parse(text));
-        let set = match (found, &parsed) {
-            (Some(at), Some(value)) => cl::Bind {
-                id: at as u64,
-                val: self.registry.decls[at].model_val(value, 0),
-            },
-            (Some(at), None) => cl::Bind {
-                id: at as u64,
-                val: match self.registry.decls[at].ty {
-                    CvarType::Bool => cl::Val::Nat(0),
-                    _ => cl::Val::Bool(false),
-                },
-            },
-            (None, _) => cl::Bind {
-                id: self.registry.decls.len() as u64,
-                val: cl::Val::Nat(0),
-            },
+        let at = self.registry.number(id);
+        let decl = self.registry.decls.get(at);
+        let parsed = decl.and_then(|decl| decl.ty.parse(text));
+        let set = cl::Bind {
+            id: at as u64,
+            val: decl.map_or(cl::Val::Nat(0), |decl| decl.model_val(parsed.as_ref(), 0)),
         };
         let id = id.to_string();
         match (
             cl::check(&self.registry.model, kind.model(), set),
-            found,
+            decl,
             parsed,
         ) {
             (cl::Check::Undeclared, _, _) => Err(CvarError::Undeclared { id }),
             (cl::Check::Global, _, _) => Err(CvarError::Global { id }),
-            (cl::Check::BadType, Some(at), _) => Err(CvarError::BadValue {
+            (cl::Check::BadType, Some(decl), _) => Err(CvarError::BadValue {
                 id,
                 value: text.to_string(),
-                expected: self.registry.decls[at].ty.name(),
+                expected: decl.ty.name(),
             }),
             (cl::Check::Valid, Some(_), Some(value)) => Ok(Set { id, value }),
             (verdict, _, _) => {
@@ -949,24 +949,23 @@ impl Cvars {
         let mut errors = Vec::new();
         for command in commands {
             let outcome = match command {
-                Command::Set { id, value } => self.check(kind, id, value).map(|set| vec![set]),
-                Command::Toggle { id } => self.toggled(kind, id).map(|set| vec![set]),
+                Command::Set { id, value } => self.check(kind, id, value).map(Some),
+                Command::Toggle { id } => self.toggled(kind, id).map(Some),
                 Command::Alias { name, body } => {
                     aliases.define(name.clone(), body.clone());
-                    Ok(Vec::new())
+                    Ok(None)
                 }
                 Command::Bind { key, body } => {
                     binds.push(key.clone(), body.clone());
-                    Ok(Vec::new())
+                    Ok(None)
                 }
                 Command::Action { id } => Err(CvarError::Action { id: id.clone() }),
-                Command::Run { .. } => match expand(std::slice::from_ref(command), aliases) {
-                    Ok(expanded) => {
+                Command::Run { .. } => expand(std::slice::from_ref(command), aliases)
+                    .map(|expanded| {
                         errors.extend(self.execute(target, &expanded, aliases, binds));
-                        Ok(Vec::new())
-                    }
-                    Err(error) => Err(CvarError::Expand(error)),
-                },
+                        None
+                    })
+                    .map_err(CvarError::Expand),
             };
             match outcome {
                 Ok(sets) => self.layer_mut(target).0.extend(sets),
@@ -981,11 +980,7 @@ impl Cvars {
     /// inherited values included.
     fn toggled(&self, kind: LayerKind, id: &str) -> Result<Set, CvarError> {
         document_key(id)?;
-        let number = self
-            .registry
-            .index
-            .get(id)
-            .map_or(self.registry.decls.len(), |at| *at);
+        let number = self.registry.number(id);
         let model = Model::of(self);
         let id = id.to_string();
         match cl::toggle(
@@ -1022,8 +1017,6 @@ fn document_key(id: &str) -> Result<(), CvarError> {
     Ok(())
 }
 
-static EMPTY_AGENT: LazyLock<AgentLayer> = LazyLock::new(AgentLayer::default);
-
 /// The config layer of a settings document (the merged `settings.json`):
 /// Rust finds each declared cvar's key (a `null` is no value); the
 /// compiled core keeps, in table order, the value of a Local cvar from
@@ -1035,11 +1028,7 @@ pub fn document_sets(registry: &Registry, merged: &Value, global_only: &Value) -
     let mut sets_of = |document| -> Vec<cl::Bind> {
         let mut binds = Vec::new();
         for (at, decl) in registry.decls.iter().enumerate() {
-            let found = decl
-                .id
-                .split('.')
-                .try_fold(document, |node: &Value, key| node.get(key));
-            if let Some(value) = found.filter(|value| !value.is_null()) {
+            if let Some(value) = decl.in_document(document) {
                 binds.push(cl::Bind {
                     id: at as u64,
                     val: refs.value_of(at, value),

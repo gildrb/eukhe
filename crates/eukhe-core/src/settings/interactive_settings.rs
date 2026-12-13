@@ -7,9 +7,8 @@
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
-use super::cvar::{table, CvarType};
-use super::getters::{default_nat, default_text};
-use super::manager::SettingsManager;
+use super::cvar::{table, Decl};
+use super::manager::{IdleEviction, SettingsManager};
 use super::persist::Persisted;
 
 impl SettingsManager {
@@ -208,21 +207,10 @@ impl SettingsManager {
     /// `off`; the load names a malformed value, which then reads as unset).
     #[must_use]
     pub fn get_idle_eviction_minutes(&self) -> String {
-        let decl = &table::IDLE_EVICTION_MINUTES;
-        let value = self.cvars().value(decl);
-        if let super::getters::OffOrNumber::Off = super::getters::off_or_number(&value) {
-            return "off".to_string();
-        }
-        match value.as_f64() {
-            Some(number) if number.is_finite() && number > 0.0 => {
-                let rounded = number.round();
-                if (number - rounded).abs() < f64::EPSILON {
-                    format!("{rounded:.0}")
-                } else {
-                    format!("{number}")
-                }
-            }
-            _ => default_nat(decl).to_string(),
+        match self.get_idle_eviction() {
+            IdleEviction::Off => "off".to_string(),
+            // Keep the menu's floating-point rounding for large integers.
+            IdleEviction::Minutes(minutes) => format!("{:.0}", minutes as f64),
         }
     }
 
@@ -234,35 +222,33 @@ impl SettingsManager {
     /// The value is neither `"off"` nor a positive whole number, or the
     /// global settings file cannot be read, parsed or written.
     pub fn set_idle_eviction_minutes(&mut self, value: &str) -> Result<Persisted> {
-        if value == "off" {
-            return self.set_global_cvar(&table::IDLE_EVICTION_MINUTES, &Value::from("off"));
-        }
-        match value.parse::<u64>() {
-            Ok(minutes) if minutes > 0 => {
-                self.set_global_cvar(&table::IDLE_EVICTION_MINUTES, &Value::from(minutes))
-            }
-            Ok(_) | Err(_) => Err(anyhow!(
-                "Idle eviction minutes must be a positive whole number or off"
-            )),
-        }
+        let minutes = match value {
+            "off" => Value::from("off"),
+            _ => Value::from(
+                value
+                    .parse::<std::num::NonZeroU64>()
+                    .map_err(|_| {
+                        anyhow!("Idle eviction minutes must be a positive whole number or off")
+                    })?
+                    .get(),
+            ),
+        };
+        self.set_global_cvar(&table::IDLE_EVICTION_MINUTES, &minutes)
     }
 
     /// `markdown.mermaid` (`off`, `final`, or `streaming`).
+    ///
+    /// # Panics
+    ///
+    /// If the resolver returns a value outside the declaration's choices.
     #[must_use]
     pub fn get_mermaid_rendering_mode(&self) -> &'static str {
-        let decl = &table::MARKDOWN_MERMAID;
-        let mode = self.cvars().text(decl);
-        match decl.ty {
-            CvarType::Choice(modes) => modes.iter().find(|known| **known == mode).copied(),
-            CvarType::Bool
-            | CvarType::Nat
-            | CvarType::NatOrOff
-            | CvarType::Text
-            | CvarType::List
-            | CvarType::ChoiceList(_)
-            | CvarType::Json => None,
-        }
-        .unwrap_or_else(|| default_text(decl))
+        let mode = self.cvars().text_ref(&table::MARKDOWN_MERMAID);
+        table::MERMAID_MODES
+            .iter()
+            .copied()
+            .find(|known| *known == mode)
+            .expect("a resolved mermaid mode is a declared choice")
     }
 
     /// `markdown.mermaid` setter (`off`, `final`, or `streaming`).
@@ -272,22 +258,13 @@ impl SettingsManager {
     /// Returns an error for an unknown rendering mode, or when the global
     /// settings scope cannot be saved.
     pub fn set_mermaid_rendering_mode(&mut self, mode: &str) -> Result<Persisted> {
-        let parsed = match mode {
-            "off" => super::types::MermaidRenderingMode::Off,
-            "final" => super::types::MermaidRenderingMode::Final,
-            "streaming" => super::types::MermaidRenderingMode::Streaming,
-            other => return Err(anyhow!("Unknown mermaid rendering mode: {other}")),
-        };
-        self.set_global_cvar(&table::MARKDOWN_MERMAID, &serde_json::to_value(parsed)?)
+        self.set_choice(&table::MARKDOWN_MERMAID, "mermaid rendering mode", mode)
     }
 
     /// `workflow.size`: the default size of a `/dynamic-workflow` run.
     #[must_use]
     pub fn get_workflow_size(&self) -> eukhe_types::workflow::WorkflowSize {
-        let decl = &table::WORKFLOW_SIZE;
-        eukhe_types::workflow::WorkflowSize::parse(&self.cvars().text(decl))
-            .or_else(|| eukhe_types::workflow::WorkflowSize::parse(default_text(decl)))
-            .unwrap_or(eukhe_types::workflow::WorkflowSize::Medium)
+        self.choice(&table::WORKFLOW_SIZE)
     }
 
     /// `workflow.size` setter (`small`, `medium`, or `large`).
@@ -297,9 +274,15 @@ impl SettingsManager {
     /// Returns an error for an unknown size, or when the global settings
     /// scope cannot be saved.
     pub fn set_workflow_size(&mut self, size: &str) -> Result<Persisted> {
-        let parsed = eukhe_types::workflow::WorkflowSize::parse(size)
-            .ok_or_else(|| anyhow!("Unknown workflow size: {size}"))?;
-        self.set_global_cvar(&table::WORKFLOW_SIZE, &serde_json::to_value(parsed)?)
+        self.set_choice(&table::WORKFLOW_SIZE, "workflow size", size)
+    }
+
+    fn set_choice(&mut self, decl: &Decl, label: &str, text: &str) -> Result<Persisted> {
+        let value = decl
+            .ty
+            .parse(text)
+            .ok_or_else(|| anyhow!("Unknown {label}: {text}"))?;
+        self.set_global_cvar(decl, &value)
     }
 
     /// `warnings.anthropicExtraUsage`.
@@ -371,8 +354,7 @@ impl SettingsManager {
     /// persisted model-scope patterns (`None` is no filter).
     #[must_use]
     pub fn get_enabled_models(&self) -> Option<Vec<String>> {
-        let patterns = self.cvars().list(&table::ENABLED_MODELS);
-        (!patterns.is_empty()).then_some(patterns)
+        self.nonempty_list(&table::ENABLED_MODELS)
     }
 
     /// `model.backups`: the session model's backup models

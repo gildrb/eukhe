@@ -132,12 +132,14 @@ pub struct FileSettingsStorage {
 
 /// `name` is a relative path of plain components (`config.cfg`,
 /// `agents/main.cfg`): no root, no `..`, no `.`, not empty.
-fn plain_cfg_name(name: &str) -> bool {
-    let path = Path::new(name);
-    !name.is_empty()
-        && path
+fn plain_cfg_name(name: &str) -> Result<&str> {
+    let plain = !name.is_empty()
+        && Path::new(name)
             .components()
-            .all(|component| matches!(component, std::path::Component::Normal(_)))
+            .all(|component| matches!(component, std::path::Component::Normal(_)));
+    plain
+        .then_some(name)
+        .ok_or_else(|| anyhow!("`{name}` is not a cfg file name"))
 }
 
 use crate::platform::lock_dir::LockDir as LockGuard;
@@ -166,11 +168,8 @@ impl FileSettingsStorage {
     }
 
     /// The cfg file `name` beside the scope's `settings.json`.
-    fn cfg_path(&self, scope: SettingsScope, name: &str) -> Option<PathBuf> {
-        if !plain_cfg_name(name) {
-            return None;
-        }
-        self.path(scope).parent().map(|dir| dir.join(name))
+    fn cfg_path(&self, scope: SettingsScope, name: &str) -> Result<PathBuf> {
+        Ok(self.path(scope).with_file_name(plain_cfg_name(name)?))
     }
 
     fn acquire_lock(path: &Path) -> Result<LockGuard> {
@@ -371,9 +370,7 @@ impl SettingsStorage for FileSettingsStorage {
     }
 
     fn read_cfg(&self, scope: SettingsScope, name: &str) -> Result<Option<String>> {
-        let path = self
-            .cfg_path(scope, name)
-            .ok_or_else(|| anyhow!("`{name}` is not a cfg file name"))?;
+        let path = self.cfg_path(scope, name)?;
         let _process_guard = process_lock(&path);
         read_cfg_file(&path)
     }
@@ -384,9 +381,7 @@ impl SettingsStorage for FileSettingsStorage {
         name: &str,
         update: &mut dyn FnMut(Option<String>) -> Option<String>,
     ) -> Result<()> {
-        let path = self
-            .cfg_path(scope, name)
-            .ok_or_else(|| anyhow!("`{name}` is not a cfg file name"))?;
+        let path = self.cfg_path(scope, name)?;
         let _process_guard = process_lock(&path);
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
@@ -571,9 +566,7 @@ impl SettingsStorage for InMemorySettingsStorage {
     }
 
     fn read_cfg(&self, scope: SettingsScope, name: &str) -> Result<Option<String>> {
-        if !plain_cfg_name(name) {
-            return Err(anyhow!("`{name}` is not a cfg file name"));
-        }
+        let name = plain_cfg_name(name)?;
         Ok(self
             .cfgs
             .lock()
@@ -588,9 +581,7 @@ impl SettingsStorage for InMemorySettingsStorage {
         name: &str,
         update: &mut dyn FnMut(Option<String>) -> Option<String>,
     ) -> Result<()> {
-        if !plain_cfg_name(name) {
-            return Err(anyhow!("`{name}` is not a cfg file name"));
-        }
+        let name = plain_cfg_name(name)?;
         let mut cfgs = self
             .cfgs
             .lock()
