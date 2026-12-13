@@ -2,14 +2,16 @@
 //! the harness store, apply the proposal, and record the result. Port of the
 //! planRefinement/refineHarness/reviewAutoRefine half of refinement.ts.
 
+use std::collections::BTreeMap;
+
 use super::planner::{
     apply_refinement_proposal, parse_proposal, refinement_request, rollback_proposal, ApplyOptions,
     RefinementProposal, AUTO_REFINE_REVIEW_SYSTEM_PROMPT, REFINEMENT_MAX_OUTPUT_TOKENS,
     REFINEMENT_SYSTEM_PROMPT,
 };
 use super::{
-    infer_refinement_result_scope, HarnessMemory, HarnessScope, HarnessState, RefinementKind,
-    RefinementResult, REFINEMENT_KINDS,
+    action_name, infer_refinement_result_scope, kind_from_name, kind_name, HarnessMemory,
+    HarnessScope, HarnessState, RefinementKind, RefinementResult, REFINEMENT_KINDS,
 };
 use eukhe_types::ai::AssistantMessage;
 use eukhe_types::session::AgentMessage;
@@ -46,15 +48,14 @@ pub fn generate_refinement_id() -> String {
 pub fn overview_for_prompt(state: &HarnessState, memory: HarnessMemory) -> String {
     let mut lines: Vec<String> = Vec::new();
     for kind in REFINEMENT_KINDS {
-        if !memory.holds(kind_value(kind)) {
+        let key = kind_from_name(kind);
+        if !memory.holds(key) {
             continue;
         }
-        let entries: Vec<&super::HarnessEntry> = state
-            .entries
-            .get(&kind_value(kind))
-            .map_or_default(|records| records.values().collect());
-        lines.push(format!("{kind}: {}", entries.len()));
-        for entry in entries.iter().take(40) {
+        let entries = state.entries.get(&key);
+        let count = entries.map_or(0, BTreeMap::len);
+        lines.push(format!("{kind}: {count}"));
+        for entry in entries.into_iter().flat_map(BTreeMap::values).take(40) {
             let content: String = entry
                 .content
                 .split_whitespace()
@@ -84,7 +85,7 @@ pub fn overview_for_prompt(state: &HarnessState, memory: HarnessMemory) -> Strin
                 entry.id, entry.title, entry.path, entry.version, reference_text, arguments_text
             ));
         }
-        let overflow = entries.len().saturating_sub(40);
+        let overflow = count.saturating_sub(40);
         if overflow > 0 {
             lines.push(format!("- +{overflow} more {kind} entries"));
         }
@@ -145,34 +146,6 @@ pub type RefinerFn = Box<
             Box<dyn std::future::Future<Output = anyhow::Result<AssistantMessage>> + Send>,
         > + Send,
 >;
-
-fn action_name(action: super::RefinementAction) -> &'static str {
-    match action {
-        super::RefinementAction::Create => "create",
-        super::RefinementAction::Update => "update",
-        super::RefinementAction::Delete => "delete",
-    }
-}
-
-fn kind_name(kind: RefinementKind) -> &'static str {
-    match kind {
-        RefinementKind::Prompt => "prompt",
-        RefinementKind::Memory => "memory",
-        RefinementKind::Skill => "skill",
-        RefinementKind::Subagent => "subagent",
-        RefinementKind::Factory => "factory",
-    }
-}
-
-fn kind_value(name: &str) -> RefinementKind {
-    match name {
-        "prompt" => RefinementKind::Prompt,
-        "memory" => RefinementKind::Memory,
-        "skill" => RefinementKind::Skill,
-        "factory" => RefinementKind::Factory,
-        _ => RefinementKind::Subagent,
-    }
-}
 
 /// Serialize the conversation for the refine prompt, tail-capped.
 fn conversation_text(messages: &[AgentMessage], cap: usize) -> String {
