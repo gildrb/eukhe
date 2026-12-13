@@ -12,6 +12,7 @@
 
 mod tabs;
 
+use crate::config_selector::{list_window, selection_step, wrapped_index};
 use crate::effort_picker::level_description;
 use crate::keybindings::{format_key_text, KeybindingsManager};
 use crate::search_input::SearchInput;
@@ -93,6 +94,61 @@ struct SubmenuState {
     row: usize,
     kind: SettingsSubmenu,
     selected: usize,
+}
+
+/// A submenu option is both the displayed row and the change Enter applies.
+struct Choice<'a> {
+    label: &'a str,
+    description: Option<&'static str>,
+    id: &'static str,
+    value: &'a str,
+}
+
+impl SettingsSubmenu {
+    fn header(&self) -> (&'static str, &'static str, usize) {
+        match self {
+            Self::Thinking { levels } => (
+                "Thinking Level",
+                "Select reasoning depth for thinking-capable models",
+                levels.len(),
+            ),
+            Self::Theme { themes } => ("Theme", "Select color theme", themes.len()),
+            Self::Warnings => ("Warnings", "Enable or disable individual warnings", 1),
+            Self::ServiceTier => (
+                "Default Service Tier",
+                "Service tier for new sessions; applies to the current session when the model supports it",
+                SERVICE_TIER_CHOICES.len(),
+            ),
+        }
+    }
+
+    fn choice(&self, id: &'static str, index: usize) -> Choice<'_> {
+        let (value, description) = match self {
+            Self::Thinking { levels } => (
+                levels[index].as_str(),
+                Some(level_description(&levels[index])),
+            ),
+            Self::Theme { themes } => (themes[index].as_str(), None),
+            Self::ServiceTier => {
+                let tier = SERVICE_TIER_CHOICES[index];
+                (tier, Some(service_tier_description(tier)))
+            }
+            Self::Warnings => {
+                return Choice {
+                    label: "Anthropic extra usage",
+                    description: None,
+                    id: "warnings-anthropic-extra-usage",
+                    value: "true",
+                }
+            }
+        };
+        Choice {
+            label: value,
+            description,
+            id,
+            value,
+        }
+    }
 }
 
 /// The settings menu (TS `SettingsList` with `enableSearch`, grouped into
@@ -413,21 +469,48 @@ impl SettingsMenu {
 
     /// One key id (TS `SettingsList.handleInput`, submenu first).
     pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> SettingsMenuAction {
-        if let Some(mut sub) = self.sub.take() {
-            let action = self.handle_submenu_key(&mut sub, key, kb);
-            // A value select, a theme restore, or the submenu's Esc (TS
-            // `done()` and `onCancel` both close it) closes the submenu; a
-            // plain navigation or live preview keeps it open.
-            let closed = matches!(
-                action,
-                SettingsMenuAction::Change { .. }
-                    | SettingsMenuAction::RestoreTheme { .. }
-                    | SettingsMenuAction::SubmenuClosed
-            );
-            if !closed {
-                self.sub = Some(sub);
+        if let Some(sub) = &mut self.sub {
+            let row = &mut self.rows[sub.row];
+            let (_, _, count) = sub.kind.header();
+            if let Some(step) = selection_step(kb, key) {
+                sub.selected = wrapped_index(sub.selected, step, count);
+                // Only the theme submenu previews live, even when it wraps to
+                // the same option. An empty list still consumes the key.
+                if let SettingsSubmenu::Theme { themes } = &sub.kind {
+                    if let Some(name) = themes.get(sub.selected) {
+                        return SettingsMenuAction::PreviewTheme { name: name.clone() };
+                    }
+                }
+                return SettingsMenuAction::None;
             }
-            return action;
+            if kb.matches(key, "tui.select.confirm") || key == "space" {
+                if count == 0 {
+                    return SettingsMenuAction::None;
+                }
+                // TS `done(value)` updates the parent row, keeping its selection.
+                let choice = sub.kind.choice(row.id, sub.selected);
+                let action = SettingsMenuAction::Change {
+                    id: choice.id,
+                    value: choice.value.to_string(),
+                };
+                choice.value.clone_into(&mut row.current);
+                self.sub = None;
+                return action;
+            }
+            if kb.matches(key, "tui.select.cancel") || key == "ctrl+c" {
+                // Theme: Esc restores the row's theme; every other submenu
+                // just goes back. The parent menu stays open.
+                let action = if matches!(sub.kind, SettingsSubmenu::Theme { .. }) {
+                    SettingsMenuAction::RestoreTheme {
+                        name: row.current.clone(),
+                    }
+                } else {
+                    SettingsMenuAction::SubmenuClosed
+                };
+                self.sub = None;
+                return action;
+            }
+            return SettingsMenuAction::None;
         }
         // An empty row set carries no tabs (the menu renders its empty
         // state): only the close keys act.
@@ -466,35 +549,16 @@ impl SettingsMenu {
         if key == "right" {
             return self.cycle_selected(1);
         }
-        if self.tabs[self.tab].search.value().is_empty() {
-            if let [character] = key.chars().collect::<Vec<char>>()[..] {
-                if let Some(tab) = character
-                    .to_digit(10)
-                    .filter(|digit| *digit > 0)
-                    .map(|digit| digit as usize - 1)
-                    .filter(|tab| *tab < self.tabs.len())
-                {
-                    self.switch_tab(tab);
-                    return SettingsMenuAction::None;
-                }
+        if let [digit @ b'1'..=b'9'] = *key.as_bytes() {
+            let tab = usize::from(digit - b'1');
+            if tab < self.tabs.len() && self.tabs[self.tab].search.value().is_empty() {
+                self.switch_tab(tab);
+                return SettingsMenuAction::None;
             }
         }
-        if kb.matches(key, "tui.select.up") {
+        if let Some(step) = selection_step(kb, key) {
             let tab = self.active_mut();
-            if !tab.filtered.is_empty() {
-                tab.selected = if tab.selected == 0 {
-                    tab.filtered.len() - 1
-                } else {
-                    tab.selected - 1
-                };
-            }
-            return SettingsMenuAction::None;
-        }
-        if kb.matches(key, "tui.select.down") {
-            let tab = self.active_mut();
-            if !tab.filtered.is_empty() {
-                tab.selected = (tab.selected + 1) % tab.filtered.len();
-            }
+            tab.selected = wrapped_index(tab.selected, step, tab.filtered.len());
             return SettingsMenuAction::None;
         }
         if key == "space" || kb.matches(key, "tui.select.confirm") {
@@ -506,15 +570,9 @@ impl SettingsMenu {
         // TS `SettingsList.handleInput`: Space stays the row activation
         // above; every other key id goes whole to the active tab's search
         // input.
-        let tab = self.active_mut();
-        let previous = tab.search.value().to_string();
-        tab.search.handle_key(key, kb);
-        // The filter re-runs only when the query changed (the config
-        // selector's rule): a caret-only key keeps the selection.
-        let changed = tab.search.value() != previous;
-        if changed {
-            self.apply_filter();
-        }
+        self.edit_search(|search| {
+            search.handle_key(key, kb);
+        });
         SettingsMenuAction::None
     }
 
@@ -533,22 +591,26 @@ impl SettingsMenu {
         if self.tabs.is_empty() {
             return;
         }
-        let sanitized = text.replace(' ', "");
-        let tab = self.active_mut();
+        self.edit_search(|search| search.paste(&text.replace(' ', "")));
+    }
+
+    fn edit_search(&mut self, edit: impl FnOnce(&mut SearchInput)) {
+        let tab = &mut self.tabs[self.tab];
         let previous = tab.search.value().to_string();
-        tab.search.paste(&sanitized);
-        let changed = tab.search.value() != previous;
-        if changed {
-            self.apply_filter();
+        edit(&mut tab.search);
+        // A caret-only key keeps the selection. Only a new query resets it.
+        if tab.search.value() != previous {
+            tab.filtered = crate::fuzzy::fuzzy_filter(&tab.rows, tab.search.value(), |&index| {
+                self.rows[index].label
+            });
+            tab.selected = 0;
         }
     }
 
     /// Enter/Space on the selection (TS `activateItem`): submenus open;
     /// value rows cycle to the next value.
     fn activate_selected(&mut self) -> SettingsMenuAction {
-        let Some(tab) = self.tabs.get(self.tab) else {
-            return SettingsMenuAction::None;
-        };
+        let tab = &self.tabs[self.tab];
         let Some(&row_index) = tab.filtered.get(tab.selected) else {
             return SettingsMenuAction::None;
         };
@@ -556,12 +618,13 @@ impl SettingsMenu {
         if let Some(kind) = row.submenu.clone() {
             // TS `SelectSubmenu` preselects the current value (the tier
             // submenu opens on the row's current tier).
-            let selected = match &kind {
-                SettingsSubmenu::ServiceTier => SERVICE_TIER_CHOICES
+            let selected = if kind == SettingsSubmenu::ServiceTier {
+                SERVICE_TIER_CHOICES
                     .iter()
                     .position(|tier| *tier == row.current)
-                    .unwrap_or(0),
-                _ => 0,
+                    .unwrap_or(0)
+            } else {
+                0
             };
             self.sub = Some(SubmenuState {
                 row: row_index,
@@ -570,7 +633,7 @@ impl SettingsMenu {
             });
             return SettingsMenuAction::None;
         }
-        self.cycle_selected(1)
+        Self::cycle_value(row, 1)
     }
 
     /// Cycle the selected row's value by `delta` steps (right/Enter +1,
@@ -579,140 +642,24 @@ impl SettingsMenu {
     /// cycle always used. A submenu row (no inline values) and a missing
     /// selection no-op.
     fn cycle_selected(&mut self, delta: isize) -> SettingsMenuAction {
-        let Some(tab) = self.tabs.get(self.tab) else {
-            return SettingsMenuAction::None;
-        };
+        let tab = &self.tabs[self.tab];
         let Some(&row_index) = tab.filtered.get(tab.selected) else {
             return SettingsMenuAction::None;
         };
-        let row = &mut self.rows[row_index];
+        Self::cycle_value(&mut self.rows[row_index], delta)
+    }
+
+    fn cycle_value(row: &mut SettingsMenuRow, delta: isize) -> SettingsMenuAction {
         let Some(values) = &row.values else {
             return SettingsMenuAction::None;
         };
-        let count = values.len();
         let index = values
             .iter()
             .position(|value| *value == row.current)
-            .map_or(0, |index| {
-                (index as isize + delta).rem_euclid(count as isize) as usize
-            });
+            .map_or(0, |index| wrapped_index(index, delta, values.len()));
         let value = values[index].clone();
         row.current.clone_from(&value);
         SettingsMenuAction::Change { id: row.id, value }
-    }
-
-    /// One key inside an open submenu (TS `SelectSubmenu.handleInput` --
-    /// the `SelectList` gets every key; Enter selects, Esc goes back).
-    fn handle_submenu_key(
-        &mut self,
-        sub: &mut SubmenuState,
-        key: &str,
-        kb: &KeybindingsManager,
-    ) -> SettingsMenuAction {
-        let options = match &sub.kind {
-            SettingsSubmenu::Thinking { levels } => levels.len(),
-            SettingsSubmenu::Theme { themes } => themes.len(),
-            SettingsSubmenu::Warnings => 1,
-            SettingsSubmenu::ServiceTier => SERVICE_TIER_CHOICES.len(),
-        };
-        if kb.matches(key, "tui.select.up") {
-            if options > 0 {
-                sub.selected = if sub.selected == 0 {
-                    options - 1
-                } else {
-                    sub.selected - 1
-                };
-                return Self::submenu_selection_change(sub);
-            }
-            return SettingsMenuAction::None;
-        }
-        if kb.matches(key, "tui.select.down") {
-            if options > 0 {
-                sub.selected = (sub.selected + 1) % options;
-                return Self::submenu_selection_change(sub);
-            }
-            return SettingsMenuAction::None;
-        }
-        if kb.matches(key, "tui.select.confirm") || key == "space" {
-            let row_id = self.rows[sub.row].id;
-            let value = match &sub.kind {
-                SettingsSubmenu::Thinking { levels } => {
-                    levels
-                        .get(sub.selected)
-                        .cloned()
-                        .map(|level| SettingsMenuAction::Change {
-                            id: row_id,
-                            value: level,
-                        })
-                }
-                SettingsSubmenu::Theme { themes } => {
-                    themes
-                        .get(sub.selected)
-                        .cloned()
-                        .map(|name| SettingsMenuAction::Change {
-                            id: row_id,
-                            value: name,
-                        })
-                }
-                SettingsSubmenu::Warnings => Some(SettingsMenuAction::Change {
-                    id: "warnings-anthropic-extra-usage",
-                    value: if sub.selected == 0 {
-                        "true".into()
-                    } else {
-                        "false".into()
-                    },
-                }),
-                SettingsSubmenu::ServiceTier => SERVICE_TIER_CHOICES
-                    .get(sub.selected)
-                    .copied()
-                    .map(|tier| SettingsMenuAction::Change {
-                        id: row_id,
-                        value: tier.to_string(),
-                    }),
-            };
-            // TS `done(value)` closes the submenu and updates the row's
-            // displayed value; the caller keeps its selected index (the
-            // row it was opened from).
-            if let Some(action) = value {
-                if let SettingsMenuAction::Change { value, .. } = &action {
-                    self.rows[sub.row].current.clone_from(value);
-                }
-                return action;
-            }
-            return SettingsMenuAction::None;
-        }
-        if kb.matches(key, "tui.select.cancel") || key == "ctrl+c" {
-            // Theme: Esc restores the row's theme (TS `onThemePreview` with
-            // the previous value); every submenu just goes back.
-            return self.submenu_cancel(sub);
-        }
-        SettingsMenuAction::None
-    }
-
-    /// The selection-change side effect (TS `onSelectionChange` -- only the
-    /// theme submenu previews live).
-    fn submenu_selection_change(sub: &SubmenuState) -> SettingsMenuAction {
-        match &sub.kind {
-            SettingsSubmenu::Theme { themes } => themes
-                .get(sub.selected)
-                .map_or(SettingsMenuAction::None, |name| {
-                    SettingsMenuAction::PreviewTheme { name: name.clone() }
-                }),
-            _ => SettingsMenuAction::None,
-        }
-    }
-
-    /// The submenu's Esc behavior (TS `onCancel`): the theme submenu
-    /// restores the theme the row opened with.
-    fn submenu_cancel(&self, sub: &SubmenuState) -> SettingsMenuAction {
-        match &sub.kind {
-            SettingsSubmenu::Theme { .. } => SettingsMenuAction::RestoreTheme {
-                name: self.rows[sub.row].current.clone(),
-            },
-            // Every other submenu just goes back (TS `onCancel` ->
-            // `done()`); the menu itself stays open.
-            _ => SettingsMenuAction::SubmenuClosed,
-        }
     }
 
     /// Switch to a tab: a pure focus move -- every tab keeps its own
@@ -722,34 +669,6 @@ impl SettingsMenu {
         self.tab = tab;
     }
 
-    /// Re-filter the active tab's rows (TS `applyFilter`, fuzzy over the
-    /// label): the query scopes to the tab it was typed in, and a fresh
-    /// query lands the tab's selection on its first match.
-    fn apply_filter(&mut self) {
-        let query = self.tabs[self.tab].search.value().to_string();
-        let tab = &mut self.tabs[self.tab];
-        tab.filtered = if query.is_empty() {
-            tab.rows.clone()
-        } else {
-            let candidates: Vec<SettingsMenuRow> = tab
-                .rows
-                .iter()
-                .map(|&index| self.rows[index].clone())
-                .collect();
-            crate::fuzzy::fuzzy_filter(&candidates, &query, |row| row.label)
-                .iter()
-                .map(|row| {
-                    tab.rows
-                        .iter()
-                        .find(|&index| &self.rows[*index] == row)
-                        .copied()
-                        .expect("fuzzy keeps row values")
-                })
-                .collect()
-        };
-        tab.selected = 0;
-    }
-
     /// Render (TS `render`): the shared menu panel over the settings rows
     /// -- the bordered search field, the windowed label/value rows, the
     /// scroll indicator, the selected row's description, and the hint
@@ -757,7 +676,7 @@ impl SettingsMenu {
     #[must_use]
     pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<crate::Line> {
         if let Some(sub) = &self.sub {
-            return Self::render_submenu(sub, theme, width, kb);
+            return self.render_submenu(sub, theme, width, kb);
         }
         let mut lines: Vec<crate::Line> = Vec::new();
         if self.rows.is_empty() {
@@ -797,11 +716,7 @@ impl SettingsMenu {
             lines.push(hint_row(theme, width, &hint(kb, self.tabs.len())));
             return lines;
         }
-        let start = tab
-            .selected
-            .saturating_sub(self.max_visible / 2)
-            .min(tab.filtered.len().saturating_sub(self.max_visible));
-        let end = (start + self.max_visible).min(tab.filtered.len());
+        let (start, end) = list_window(tab.selected, tab.filtered.len(), self.max_visible);
         for (position, &row_index) in tab.filtered[start..end].iter().enumerate() {
             let position = start + position;
             let row = &self.rows[row_index];
@@ -814,7 +729,7 @@ impl SettingsMenu {
                 selected,
             ));
         }
-        if start > 0 || end < tab.filtered.len() {
+        if tab.filtered.len() > self.max_visible {
             lines.push(crate::menu_panel::scroll_row(
                 theme,
                 width,
@@ -822,27 +737,25 @@ impl SettingsMenu {
                 tab.filtered.len(),
             ));
         }
-        if let Some(&row_index) = tab.filtered.get(tab.selected) {
-            let row = &self.rows[row_index];
-            if !row.description.is_empty() {
-                lines.push(Vec::new());
-                for line in wrap_text(row.description, width.saturating_sub(4)) {
-                    let plain: String = line.iter().map(|span| span.content.as_str()).collect();
-                    lines.push(crate::width::truncate_line(
-                        &vec![
-                            crate::Span::raw("  ".to_string()),
-                            crate::Span::styled(plain, theme.fg_style(ThemeColor::Dim)),
-                        ],
-                        width,
-                        "",
-                    ));
-                }
-                // The separator rule rides below the description, above
-                // the keyboard-shortcuts row (the operator's 2026-09-28
-                // directive): the same full-width border grammar the
-                // search field's rules carry, closing the detail block.
-                lines.push(crate::menu_panel::rule_row(theme, width));
+        let row = &self.rows[tab.filtered[tab.selected]];
+        if !row.description.is_empty() {
+            lines.push(Vec::new());
+            for line in wrap_text(row.description, width.saturating_sub(4)) {
+                let plain: String = line.iter().map(|span| span.content.as_str()).collect();
+                lines.push(crate::width::truncate_line(
+                    &vec![
+                        crate::Span::raw("  ".to_string()),
+                        crate::Span::styled(plain, theme.fg_style(ThemeColor::Dim)),
+                    ],
+                    width,
+                    "",
+                ));
             }
+            // The separator rule rides below the description, above
+            // the keyboard-shortcuts row (the operator's 2026-09-28
+            // directive): the same full-width border grammar the
+            // search field's rules carry, closing the detail block.
+            lines.push(crate::menu_panel::rule_row(theme, width));
         }
         lines.push(hint_row(theme, width, &hint(kb, self.tabs.len())));
         lines
@@ -852,88 +765,46 @@ impl SettingsMenu {
     /// description, the shared menu rows over the option list, and the
     /// back hint.
     fn render_submenu(
+        &self,
         sub: &SubmenuState,
         theme: &Theme,
         width: usize,
         kb: &KeybindingsManager,
     ) -> Vec<crate::Line> {
-        let (title, description, options): (&str, &str, Vec<(&str, Option<&'static str>)>) =
-            match &sub.kind {
-                SettingsSubmenu::Thinking { levels } => (
-                    "Thinking Level",
-                    "Select reasoning depth for thinking-capable models",
-                    levels
-                        .iter()
-                        .map(|level| (level.as_str(), Some(level_description(level))))
-                        .collect(),
-                ),
-                SettingsSubmenu::Theme { themes } => (
-                    "Theme",
-                    "Select color theme",
-                    themes.iter().map(|name| (name.as_str(), None)).collect(),
-                ),
-                SettingsSubmenu::Warnings => (
-                    "Warnings",
-                    "Enable or disable individual warnings",
-                    vec![("Anthropic extra usage", None)],
-                ),
-                SettingsSubmenu::ServiceTier => (
-                    "Default Service Tier",
-                    "Service tier for new sessions; applies to the current session when the model supports it",
-                    SERVICE_TIER_CHOICES
-                        .iter()
-                        .map(|tier| (*tier, Some(service_tier_description(tier))))
-                        .collect(),
-                ),
-            };
-        let mut lines: Vec<crate::Line> = Vec::new();
-        // The top bar the menu's list view opens with -- the full-width
-        // rule under the prompt-context row -- stays over the submenu too
-        // (the operator's 2026-09-28 regression pin): the settings
-        // surface keeps its bar separating it from the chat view.
-        lines.push(crate::menu_panel::rule_row(theme, width));
-        // The setting's name and description carry the list rows' own
-        // padding-x (the operator's 2026-09-28 regression pin): the
-        // detail block never loses its horizontal padding.
-        lines.push(crate::width::truncate_line(
-            &vec![
-                crate::Span::raw("  "),
-                theme.fg_span(ThemeColor::Accent, title),
-            ],
-            width,
-            "",
-        ));
-        if !description.is_empty() {
-            lines.push(Vec::new());
-            lines.push(crate::width::truncate_line(
-                &vec![
-                    crate::Span::raw("  "),
-                    theme.fg_span(ThemeColor::Muted, description),
-                ],
+        let (title, description, count) = sub.kind.header();
+        let padded = |color, text| {
+            crate::width::truncate_line(
+                &vec![crate::Span::raw("  "), theme.fg_span(color, text)],
                 width,
                 "",
-            ));
-        }
-        lines.push(Vec::new());
-        let max_visible = options.len().min(10);
-        let start = sub
-            .selected
-            .saturating_sub(max_visible / 2)
-            .min(options.len().saturating_sub(max_visible));
-        let end = (start + max_visible).min(options.len());
-        for (position, (value, description)) in options[start..end].iter().enumerate() {
-            let position = start + position;
-            let selected = position == sub.selected;
-            let trailing: Vec<crate::menu_panel::MenuSegment> =
-                description.map_or_default(|description| {
-                    vec![crate::menu_panel::MenuSegment::muted(description)]
-                });
+            )
+        };
+        let mut lines = vec![
+            // The top bar the menu's list view opens with -- the full-width
+            // rule under the prompt-context row -- stays over the submenu too
+            // (the operator's 2026-09-28 regression pin): the settings
+            // surface keeps its bar separating it from the chat view.
+            crate::menu_panel::rule_row(theme, width),
+            // The setting's name and description carry the list rows' own
+            // padding-x (the operator's 2026-09-28 regression pin): the
+            // detail block never loses its horizontal padding.
+            padded(ThemeColor::Accent, title),
+            Vec::new(),
+            padded(ThemeColor::Muted, description),
+            Vec::new(),
+        ];
+        let (start, end) = list_window(sub.selected, count, self.max_visible);
+        for position in start..end {
+            let choice = sub.kind.choice(self.rows[sub.row].id, position);
+            let trailing = choice
+                .description
+                .map(crate::menu_panel::MenuSegment::muted);
             lines.push(crate::menu_panel::menu_row(
                 theme,
                 width,
-                vec![crate::Span::raw(*value)],
-                &trailing,
-                selected,
+                vec![crate::Span::raw(choice.label)],
+                trailing.as_slice(),
+                position == sub.selected,
             ));
         }
         lines.push(Vec::new());

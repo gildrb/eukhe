@@ -5,7 +5,7 @@
 
 use eukhe_types::workflow::WorkflowSize;
 
-use crate::config_selector::{ConfigSelector, SelectorAction, SelectorKind, SelectorRow};
+use crate::config_selector::{ConfigSelector, SelectorKind, SelectorRow};
 use crate::keybindings::KeybindingsManager;
 use crate::theme::Theme;
 use crate::Line;
@@ -95,17 +95,18 @@ impl WorkflowSizePicker {
 
     /// One key id: cancel keys close; Enter/Space apply the selected size.
     pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> WorkflowSizePickerAction {
-        if key == "ctrl+c" {
-            return WorkflowSizePickerAction::Cancel;
-        }
-        match self.selector.handle_key(key, kb) {
-            Some(SelectorAction::Close | SelectorAction::Exit) => WorkflowSizePickerAction::Cancel,
-            Some(SelectorAction::Toggle { key, .. }) => WorkflowSize::parse(&key).map_or(
-                WorkflowSizePickerAction::None,
-                WorkflowSizePickerAction::Apply,
-            ),
-            None => WorkflowSizePickerAction::None,
-        }
+        self.selector.pick(
+            key,
+            kb,
+            WorkflowSizePickerAction::Cancel,
+            WorkflowSizePickerAction::None,
+            |key| {
+                WorkflowSize::parse(&key).map_or(
+                    WorkflowSizePickerAction::None,
+                    WorkflowSizePickerAction::Apply,
+                )
+            },
+        )
     }
 
     /// The picker's rendered frame.

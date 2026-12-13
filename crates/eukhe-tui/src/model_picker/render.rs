@@ -5,7 +5,6 @@
 //! primitives).
 
 use eukhe_types::ai::{Model, ModelThinkingLevel};
-use std::borrow::Cow;
 use std::fmt::Write;
 
 use super::{EffortLayout, ModelPicker};
@@ -81,25 +80,21 @@ pub(super) fn render(
 
     let (start, end) = picker.filtered_window();
     let effort_layout = picker.effort_layout(start, end);
-    let window: Vec<(usize, usize)> = (start..end)
-        .filter_map(|index| Some((index, picker.filtered_index(index)?)))
-        .filter(|(_, model_index)| picker.model_at(*model_index).is_some())
-        .collect();
-    let window_labels: Vec<&str> = window
-        .iter()
-        .map(|(_, model_index)| picker.label_at(*model_index))
-        .collect();
+    let window = (start..end).filter_map(|index| {
+        let catalog_index = picker.filtered_index(index)?;
+        Some((
+            index,
+            picker.model_at(catalog_index)?,
+            picker.label_at(catalog_index),
+        ))
+    });
+    let window_labels: Vec<_> = window.clone().map(|(_, _, label)| label).collect();
     let shared = labels::shared_prefixes(&window_labels);
-    for ((index, model_index), (label, shared)) in
-        window.iter().zip(window_labels.iter().zip(shared))
-    {
-        let Some(model) = picker.model_at(*model_index) else {
-            continue;
-        };
+    for ((index, model, label), shared) in window.zip(shared) {
         let row = Row {
             label,
             shared,
-            selected: *index == picker.selected_index(),
+            selected: index == picker.selected_index(),
         };
         let (primary, trailing_shown) =
             row_primary(picker, theme, model, &row, effort_layout, width);
@@ -131,12 +126,12 @@ pub(super) fn render(
         ));
     }
 
-    if filtered_len == 0 {
-        lines.push(no_match_row(theme, width, "No matching models"));
-    } else if let Some(model) = picker.selected_model().cloned() {
+    if let Some(model) = picker.selected_model() {
         if picker.detail_rows() > 0 {
-            lines.extend(detail_lines(theme, width, &model));
+            lines.extend(detail_lines(theme, width, model));
         }
+    } else {
+        lines.push(no_match_row(theme, width, "No matching models"));
     }
 
     lines.push(hint_line(theme, width, kb));
@@ -184,7 +179,7 @@ fn row_primary(
     let inner = width.saturating_sub(2).max(1);
     let levels = picker.selectable_levels(model);
     let effort = picker.effort_of(model);
-    let Some(effort) = effort.filter(|_| layout.show_cluster && !levels.is_empty()) else {
+    let Some(effort) = effort.filter(|_| layout.show_cluster) else {
         if label_width <= layout.name_room {
             return (vec![Span::raw(row.label.to_string())], Trailing::Shown);
         }
@@ -208,11 +203,14 @@ fn row_primary(
     let mut primary: Line = vec![Span::raw(name)];
     primary.push(Span::raw(" ".repeat(gap)));
     // Arrow slots: only the selected row shows the effort-adjustment arrows.
-    if row.selected {
-        primary.push(theme.fg_span(ThemeColor::Dim, crate::glyphs::LEFT));
-    } else {
-        primary.push(Span::raw(" "));
-    }
+    let arrow = |glyph| {
+        if row.selected {
+            theme.fg_span(ThemeColor::Dim, glyph)
+        } else {
+            Span::raw(" ")
+        }
+    };
+    primary.push(arrow(crate::glyphs::LEFT));
     primary.push(Span::raw(" "));
     primary.extend(effort_square_spans(
         theme,
@@ -222,11 +220,7 @@ fn row_primary(
         row.selected,
     ));
     primary.push(Span::raw(" "));
-    if row.selected {
-        primary.push(theme.fg_span(ThemeColor::Dim, crate::glyphs::RIGHT));
-    } else {
-        primary.push(Span::raw(" "));
-    }
+    primary.push(arrow(crate::glyphs::RIGHT));
     primary.push(Span::raw(" "));
     if show_label {
         let mut label = effort.wire_name().to_string();
@@ -239,8 +233,8 @@ fn row_primary(
 
 /// The name cell of a row with the effort cluster and what the rest of
 /// the row keeps.
-struct RowName<'a> {
-    text: Cow<'a, str>,
+struct RowName {
+    text: String,
     trailing: Trailing,
     /// The row shows the level label after the squares.
     show_label: bool,
@@ -250,22 +244,9 @@ struct RowName<'a> {
 /// past the column into the trailing segments' columns, and gives up its
 /// level label (the squares still show the level) when that lets the
 /// whole label show. Any other label is cut to the column.
-fn cluster_row_name<'a>(row: &Row<'a>, layout: EffortLayout, inner: usize) -> RowName<'a> {
-    let cut = |room: usize| labels::cut_label(row.label, row.shared, room);
+fn cluster_row_name(row: &Row<'_>, layout: EffortLayout, inner: usize) -> RowName {
+    let cut = |room| labels::cut_label(row.label, row.shared, room).into_owned();
     let label_width = str_width(row.label);
-    let in_column = |text: Cow<'a, str>| -> RowName<'a> {
-        RowName {
-            text: match text {
-                Cow::Borrowed(text) => pad_to(text, layout.name_column),
-                Cow::Owned(mut text) => {
-                    pad_owned(&mut text, layout.name_column);
-                    Cow::Owned(text)
-                }
-            },
-            trailing: Trailing::Shown,
-            show_label: layout.show_label,
-        }
-    };
     // The name's room beside the cluster, one space between them.
     let room = |with_level: bool| {
         let level = if with_level { layout.label_width } else { 0 };
@@ -279,7 +260,14 @@ fn cluster_row_name<'a>(row: &Row<'a>, layout: EffortLayout, inner: usize) -> Ro
             show_label,
         };
     }
-    in_column(cut(layout.name_column))
+    let mut text = cut(layout.name_column);
+    let pad = layout.name_column.saturating_sub(str_width(&text));
+    text.extend(std::iter::repeat_n(' ', pad));
+    RowName {
+        text,
+        trailing: Trailing::Shown,
+        show_label: layout.show_label,
+    }
 }
 
 /// The effort squares (TS `renderEffortSquares`): one slot per on-level,
@@ -293,24 +281,18 @@ fn effort_square_spans(
     square_slots: usize,
     selected: bool,
 ) -> Line {
-    let on_levels: Vec<ModelThinkingLevel> = levels
+    let mut on_levels = levels
         .iter()
-        .copied()
-        .filter(|level| *level != ModelThinkingLevel::Off)
-        .collect();
-    if on_levels.is_empty() {
+        .filter(|&&level| level != ModelThinkingLevel::Off);
+    let count = on_levels.clone().count();
+    if count == 0 {
         return Vec::new();
     }
-    let filled = if effort == ModelThinkingLevel::Off {
-        0
-    } else {
-        on_levels
-            .iter()
-            .position(|level| *level == effort)
-            .map_or(0, |position| position + 1)
-    };
-    let mut spans: Line = Vec::with_capacity(on_levels.len() + 1);
-    for (index, rung) in theme.effort_ramp(on_levels.len()).enumerate() {
+    let filled = on_levels
+        .position(|level| *level == effort)
+        .map_or(0, |position| position + 1);
+    let mut spans = Vec::with_capacity(count + 1);
+    for (index, rung) in theme.effort_ramp(count).enumerate() {
         if index < filled {
             // Filled squares: the effort ramp on the selected row, muted
             // elsewhere.
@@ -332,10 +314,7 @@ fn effort_square_spans(
 
 /// The selected model's price detail block (TS `renderInlineModelDetails`).
 fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
-    let price = |value: Option<f64>| -> String {
-        let Some(value) = value else {
-            return "--".to_string();
-        };
+    let price = |value: f64| -> String {
         if !value.is_finite() || value < 0.0 {
             return "--".to_string();
         }
@@ -349,9 +328,9 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
         format!("${rounded}")
     };
     let entries = [
-        ("Input", price(Some(model.cost.input.as_f64()))),
-        ("Cached input", price(Some(model.cost.cache_read.as_f64()))),
-        ("Output", price(Some(model.cost.output.as_f64()))),
+        ("Input", price(model.cost.input.as_f64())),
+        ("Cached input", price(model.cost.cache_read.as_f64())),
+        ("Output", price(model.cost.output.as_f64())),
     ];
     let unit = theme.fg_span(ThemeColor::Muted, PRICE_UNIT_TEXT);
     let mut lines: Vec<Line> = Vec::new();
@@ -359,26 +338,18 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
         // Shrink the columns so the unit can trail the Output column.
         let column_width = PRICE_COLUMN_MIN_WIDTH
             .max((width.saturating_sub(2 + str_width(PRICE_UNIT_TEXT) + 1)) / 3);
-        let row = |index: usize| -> String {
-            entries
-                .iter()
-                .fold(String::new(), |mut output, (label, value)| {
-                    let cell = if index == 0 {
-                        (*label).to_string()
-                    } else {
-                        value.clone()
-                    };
-                    let pad = column_width.saturating_sub(cell.chars().count());
-                    let _ = write!(output, "{cell}{}", " ".repeat(pad));
-                    output
-                })
-        };
-        let mut labels = vec![Span::raw(" "), theme.fg_span(ThemeColor::Muted, row(0))];
+        let mut headings = String::new();
+        let mut values = String::new();
+        for (label, value) in entries {
+            let _ = write!(headings, "{label:<column_width$}");
+            let _ = write!(values, "{value:<column_width$}");
+        }
+        let mut labels = vec![Span::raw(" "), theme.fg_span(ThemeColor::Muted, headings)];
         labels.push(Span::raw(" "));
         labels.push(unit);
         lines.push(vec![Span::raw(" ")]);
         lines.push(labels);
-        lines.push(vec![Span::raw(" "), Span::raw(row(1))]);
+        lines.push(vec![Span::raw(" "), Span::raw(values)]);
         lines.push(vec![Span::raw(" ")]);
     } else {
         for (position, (label, value)) in entries.iter().enumerate() {
@@ -444,24 +415,6 @@ fn hint_line(theme: &Theme, width: usize, kb: &KeybindingsManager) -> Line {
         format!("{select_key} select - {close_key} close")
     };
     hint_row(theme, width, &hint)
-}
-
-/// `text` padded with spaces to `width` columns; a text that already
-/// fills or overflows the column borrows.
-fn pad_to(text: &str, width: usize) -> Cow<'_, str> {
-    let pad = width.saturating_sub(str_width(text));
-    if pad == 0 {
-        return Cow::Borrowed(text);
-    }
-    Cow::Owned(format!("{text}{}", " ".repeat(pad)))
-}
-
-/// Pad an already-owned text with spaces to `width` columns.
-fn pad_owned(text: &mut String, width: usize) {
-    let pad = width.saturating_sub(str_width(text));
-    for _ in 0..pad {
-        text.push(' ');
-    }
 }
 
 #[cfg(test)]

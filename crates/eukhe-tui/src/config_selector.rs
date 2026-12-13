@@ -10,8 +10,9 @@ use crossterm::event::{Event, KeyEvent};
 use crossterm::terminal::{self};
 use std::time::{Duration, Instant};
 
-use crate::keybindings::{format_key_text, KeybindingsManager};
+use crate::keybindings::KeybindingsManager;
 use crate::keys::key_event_to_id;
+use crate::menu_panel::{key_hint, MenuSegment};
 use crate::search_input::SearchInput;
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
@@ -48,6 +49,33 @@ pub enum SelectorAction {
 /// The maximum rows the list shows at once (TS `maxVisible`).
 const MAX_VISIBLE: usize = 15;
 
+/// Up takes precedence when a user binds both directions to the same key.
+pub(crate) fn selection_step(kb: &KeybindingsManager, key: &str) -> Option<isize> {
+    if kb.matches(key, "tui.select.up") {
+        Some(-1)
+    } else if kb.matches(key, "tui.select.down") {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// A circular list keeps its cursor at zero while empty.
+pub(crate) fn wrapped_index(selected: usize, delta: isize, count: usize) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    (selected as isize + delta).rem_euclid(count as isize) as usize
+}
+
+/// Center the selection, keeping a full window at either edge.
+pub(crate) fn list_window(selected: usize, total: usize, visible: usize) -> (usize, usize) {
+    let start = selected
+        .saturating_sub(visible / 2)
+        .min(total.saturating_sub(visible));
+    (start, (start + visible).min(total))
+}
+
 /// The selector's frame chrome: which surface is being picked. The list,
 /// filter, and selection behavior are shared; only the frame title and its
 /// key-hint vocabulary differ.
@@ -63,22 +91,35 @@ pub enum SelectorKind {
     WorkflowSize,
 }
 
+struct SelectorFrame {
+    title: &'static str,
+    placeholder: &'static str,
+    empty: &'static str,
+    primary_hint: Option<String>,
+}
+
 impl SelectorKind {
-    /// The frame title and its `(key, action)` hint vocabulary (the
-    /// shared hint row carries it).
-    fn header(self) -> (&'static str, &'static [(&'static str, &'static str)]) {
+    fn frame(self, kb: &KeybindingsManager) -> SelectorFrame {
+        let select = || key_hint(kb, &["tui.select.confirm"], "select");
         match self {
-            SelectorKind::ResourceConfig => (
-                "Resource Configuration",
-                &[("space", "toggle"), ("escape", "close")],
-            ),
-            SelectorKind::Effort => (
-                "Thinking Level",
-                &[("enter", "select"), ("escape", "close")],
-            ),
-            SelectorKind::WorkflowSize => {
-                ("Workflow Size", &[("enter", "select"), ("escape", "close")])
-            }
+            Self::ResourceConfig => SelectorFrame {
+                title: "Resource Configuration",
+                placeholder: "Type to filter resources",
+                empty: "No resources found",
+                primary_hint: Some("Space toggle".to_string()),
+            },
+            Self::Effort => SelectorFrame {
+                title: "Thinking Level",
+                placeholder: "Type to filter levels",
+                empty: "No matching levels",
+                primary_hint: select(),
+            },
+            Self::WorkflowSize => SelectorFrame {
+                title: "Workflow Size",
+                placeholder: "Type to filter sizes",
+                empty: "No matching sizes",
+                primary_hint: select(),
+            },
         }
     }
 }
@@ -171,14 +212,7 @@ impl ConfigSelector {
     /// exactly this window).
     #[must_use]
     pub fn visible_window(&self) -> (usize, usize) {
-        if self.filtered.is_empty() {
-            return (0, 0);
-        }
-        let start = self
-            .selected
-            .saturating_sub(MAX_VISIBLE / 2)
-            .min(self.filtered.len().saturating_sub(MAX_VISIBLE));
-        (start, (start + MAX_VISIBLE).min(self.filtered.len()))
+        list_window(self.selected, self.filtered.len(), MAX_VISIBLE)
     }
 
     /// One mouse wheel notch: the selection moves three items.
@@ -188,28 +222,44 @@ impl ConfigSelector {
             crate::screen_mode::WheelDirection::Down => 1,
         };
         for _ in 0..crate::screen_mode::WHEEL_ROWS {
-            self.selected = self.find_next_item(self.selected, step);
+            self.move_item(step);
+        }
+    }
+
+    /// Inline single-select pickers always cancel on Ctrl+C; the standalone
+    /// resource selector instead follows its remappable exit binding.
+    pub(crate) fn pick<T>(
+        &mut self,
+        key: &str,
+        kb: &KeybindingsManager,
+        cancel: T,
+        idle: T,
+        apply: impl FnOnce(String) -> T,
+    ) -> T {
+        if key == "ctrl+c" {
+            return cancel;
+        }
+        match self.handle_key(key, kb) {
+            Some(SelectorAction::Close | SelectorAction::Exit) => cancel,
+            Some(SelectorAction::Toggle { key, .. }) => apply(key),
+            None => idle,
         }
     }
 
     /// One key id, TS `ResourceList.handleInput`.
     pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> Option<SelectorAction> {
-        if kb.matches(key, "tui.select.up") {
-            self.selected = self.find_next_item(self.selected, -1);
-            return None;
-        }
-        if kb.matches(key, "tui.select.down") {
-            self.selected = self.find_next_item(self.selected, 1);
+        if let Some(step) = selection_step(kb, key) {
+            self.move_item(step);
             return None;
         }
         if kb.matches(key, "tui.select.pageUp") {
             let target = self.selected.saturating_sub(MAX_VISIBLE);
-            self.selected = self.nearest_item_forward(target);
+            self.select_item(target..self.filtered.len());
             return None;
         }
         if kb.matches(key, "tui.select.pageDown") {
             let target = (self.selected + MAX_VISIBLE).min(self.filtered.len().saturating_sub(1));
-            self.selected = self.nearest_item_backward(target);
+            self.select_item((0..=target).rev());
             return None;
         }
         if kb.matches(key, "tui.select.cancel") {
@@ -234,47 +284,22 @@ impl ConfigSelector {
     /// Flip the selected item and report the caller-visible toggle.
     fn toggle_selected(&mut self) -> Option<SelectorAction> {
         let index = self.filtered.get(self.selected).copied()?;
-        let row = self.rows.get_mut(index)?;
-        if let SelectorRow::Item {
-            key,
-            label: _,
-            checked,
-            type_label: _,
-            path: _,
-        } = row
-        {
-            *checked = !*checked;
-            let enabled = *checked;
-            return Some(SelectorAction::Toggle {
-                key: key.clone(),
-                enabled,
-            });
-        }
-        None
+        let SelectorRow::Item { key, checked, .. } = &mut self.rows[index] else {
+            return None;
+        };
+        *checked = !*checked;
+        Some(SelectorAction::Toggle {
+            key: key.clone(),
+            enabled: *checked,
+        })
     }
 
-    /// The nearest item row at or after `from`.
-    fn nearest_item_forward(&self, from: usize) -> usize {
-        let mut index = from;
-        while index < self.filtered.len() {
-            if self.is_item(index) {
-                return index;
-            }
-            index += 1;
+    /// Both page jumps and single steps stop at the first item in the
+    /// requested direction, staying put when only headers remain.
+    fn select_item(&mut self, mut positions: impl Iterator<Item = usize>) {
+        if let Some(position) = positions.find(|&index| self.is_item(index)) {
+            self.selected = position;
         }
-        self.selected
-    }
-
-    /// The nearest item row at or before `from`.
-    fn nearest_item_backward(&self, from: usize) -> usize {
-        let mut index = from as isize;
-        while index >= 0 {
-            if self.is_item(index as usize) {
-                return index as usize;
-            }
-            index -= 1;
-        }
-        self.selected
     }
 
     fn is_item(&self, filtered_index: usize) -> bool {
@@ -283,89 +308,56 @@ impl ConfigSelector {
             .is_some_and(|row_index| matches!(self.rows[*row_index], SelectorRow::Item { .. }))
     }
 
-    /// Walk to the next/previous item row, skipping group headers (TS
-    /// `findNextItem`; stays put when no item lies that way).
-    fn find_next_item(&self, from: usize, direction: isize) -> usize {
-        let mut index = from as isize + direction;
-        while index >= 0 && (index as usize) < self.filtered.len() {
-            if self.is_item(index as usize) {
-                return index as usize;
-            }
-            index += direction;
+    fn move_item(&mut self, step: isize) {
+        if step < 0 {
+            self.select_item((0..self.selected).rev());
+        } else {
+            self.select_item(self.selected + 1..self.filtered.len());
         }
-        from
     }
 
     /// Select the first item row of the filtered view (TS `selectFirstItem`).
     fn select_first_item(&mut self) {
-        self.selected = self
-            .filtered
-            .iter()
-            .position(|row_index| matches!(self.rows[*row_index], SelectorRow::Item { .. }))
-            .unwrap_or(0);
+        self.selected = 0;
+        self.select_item(0..self.filtered.len());
     }
 
     /// Rebuild the filtered view: items matching the query, plus the group
     /// and subgroup rows that contain them (TS `filterItems`).
     fn apply_filter(&mut self) {
+        self.filtered.clear();
         if self.search.value().trim().is_empty() {
-            self.filtered = (0..self.rows.len()).collect();
-            self.select_first_item();
-            return;
-        }
-        let query = self.search.value().to_lowercase();
-        let item_matches = |row: &SelectorRow| match row {
-            SelectorRow::Item {
-                label,
-                type_label,
-                path,
-                ..
-            } => {
-                label.to_lowercase().contains(&query)
-                    || type_label.to_lowercase().contains(&query)
-                    || path.to_lowercase().contains(&query)
-            }
-            _ => false,
-        };
-        // Mark matching items, then the group and subgroup headers whose
-        // item region contains one.
-        let mut item_kept = vec![false; self.rows.len()];
-        for (index, row) in self.rows.iter().enumerate() {
-            item_kept[index] = item_matches(row);
-        }
-        let mut header_kept = vec![false; self.rows.len()];
-        let mut group_open = None;
-        let mut subgroup_open = false;
-        for (index, row) in self.rows.iter().enumerate() {
-            match row {
-                SelectorRow::Group(_) => {
-                    group_open = Some(index);
-                    subgroup_open = false;
-                }
-                SelectorRow::Subgroup(_) => {
-                    subgroup_open = true;
-                }
-                SelectorRow::Item { .. } => {
-                    if item_kept[index] {
-                        if let Some(group) = group_open {
-                            header_kept[group] = true;
-                        }
-                        if subgroup_open {
-                            // Mark the nearest preceding subgroup row.
-                            for back in (0..index).rev() {
-                                if matches!(self.rows[back], SelectorRow::Subgroup(_)) {
-                                    header_kept[back] = true;
-                                    break;
-                                }
-                            }
+            self.filtered.extend(0..self.rows.len());
+        } else {
+            let query = self.search.value().to_lowercase();
+            // Emit each pending header only with its first matching item.
+            let mut group = None;
+            let mut subgroup = None;
+            for (index, row) in self.rows.iter().enumerate() {
+                match row {
+                    SelectorRow::Group(_) => {
+                        group = Some(index);
+                        subgroup = None;
+                    }
+                    SelectorRow::Subgroup(_) => subgroup = Some(index),
+                    SelectorRow::Item {
+                        label,
+                        type_label,
+                        path,
+                        ..
+                    } => {
+                        if [label, type_label, path]
+                            .iter()
+                            .any(|field| field.to_lowercase().contains(&query))
+                        {
+                            self.filtered.extend(group.take());
+                            self.filtered.extend(subgroup.take());
+                            self.filtered.push(index);
                         }
                     }
                 }
             }
         }
-        self.filtered = (0..self.rows.len())
-            .filter(|index| item_kept[*index] || header_kept[*index])
-            .collect();
         self.select_first_item();
     }
 
@@ -373,14 +365,10 @@ impl ConfigSelector {
     /// through the shared menu-panel grammar: the `>` marker rows with the
     /// selection band, the group headers, the scroll indicator, the
     /// no-match row).
-    fn list_rows(&self, theme: &Theme, width: usize) -> Vec<Line> {
+    fn list_rows(&self, theme: &Theme, width: usize, empty: &str) -> Vec<Line> {
         let mut lines: Vec<Line> = Vec::new();
         if self.filtered.is_empty() {
-            lines.push(crate::menu_panel::no_match_row(
-                theme,
-                width,
-                self.no_match_text(),
-            ));
+            lines.push(crate::menu_panel::no_match_row(theme, width, empty));
             return lines;
         }
         let (start, end) = self.visible_window();
@@ -411,36 +399,32 @@ impl ConfigSelector {
                     ..
                 } => {
                     let selected = position == self.selected;
-                    let checkbox = theme.fg_span(
-                        if *checked {
-                            ThemeColor::Success
-                        } else {
-                            ThemeColor::Dim
-                        },
-                        if *checked { "[x]" } else { "[ ]" },
-                    );
-                    let primary: Line = vec![checkbox, Span::raw(" "), Span::raw(label.clone())];
-                    let trailing: Vec<crate::menu_panel::MenuSegment> = if type_label.is_empty() {
-                        Vec::new()
+                    let checkbox = if *checked {
+                        theme.fg_span(ThemeColor::Success, "[x]")
                     } else {
-                        vec![crate::menu_panel::MenuSegment::muted(type_label)]
+                        theme.fg_span(ThemeColor::Dim, "[ ]")
                     };
+                    let primary = vec![checkbox, Span::raw(" "), Span::raw(label.clone())];
+                    let trailing = (!type_label.is_empty()).then(|| MenuSegment::muted(type_label));
                     lines.push(crate::menu_panel::menu_row(
-                        theme, width, primary, &trailing, selected,
+                        theme,
+                        width,
+                        primary,
+                        trailing.as_slice(),
+                        selected,
                     ));
                 }
             }
         }
-        if start > 0 || end < self.filtered.len() {
-            let item_count = self
-                .filtered
-                .iter()
-                .filter(|row_index| matches!(self.rows[**row_index], SelectorRow::Item { .. }))
-                .count();
-            let current = self.filtered[..=self.selected.min(self.filtered.len() - 1)]
-                .iter()
-                .filter(|row_index| matches!(self.rows[**row_index], SelectorRow::Item { .. }))
-                .count();
+        if self.filtered.len() > MAX_VISIBLE {
+            let count_items = |rows: &[usize]| {
+                rows.iter()
+                    .filter(|&&index| matches!(self.rows[index], SelectorRow::Item { .. }))
+                    .count()
+            };
+            let (through_selection, remaining) = self.filtered.split_at(self.selected + 1);
+            let current = count_items(through_selection);
+            let item_count = current + count_items(remaining);
             lines.push(crate::menu_panel::scroll_row(
                 theme, width, current, item_count,
             ));
@@ -452,78 +436,31 @@ impl ConfigSelector {
     /// the grouped list, and the key hint (the shared menu-panel grammar).
     #[must_use]
     pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
-        let mut lines: Vec<Line> = vec![Vec::new(), self.header_line(theme), Vec::new()];
+        let frame = self.kind.frame(kb);
+        let title = vec![theme.fg_span(ThemeColor::Accent, frame.title)];
+        let mut lines = vec![Vec::new(), title, Vec::new()];
         lines.extend(crate::menu_panel::search_field_lines(
             theme,
             width,
             self.search.value(),
             self.search.cursor(),
             true,
-            self.search_placeholder(),
+            frame.placeholder,
         ));
-        lines.extend(self.list_rows(theme, width));
+        lines.extend(self.list_rows(theme, width, frame.empty));
         lines.push(Vec::new());
-        lines.push(crate::menu_panel::hint_row(
-            theme,
-            width,
-            &self.hint_text(kb),
-        ));
+        let hints = [
+            frame.primary_hint,
+            key_hint(kb, &["tui.select.cancel"], "close"),
+        ];
+        let hint = hints
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(crate::glyphs::SEP);
+        lines.push(crate::menu_panel::hint_row(theme, width, &hint));
         lines
     }
-
-    /// The frame title (TS `ConfigSelectorHeader.render`): the surface's
-    /// name, accent like every menu title.
-    fn header_line(&self, theme: &Theme) -> Line {
-        let (title, _) = self.kind.header();
-        vec![theme.fg_span(ThemeColor::Accent, title.to_string())]
-    }
-
-    /// The search field's placeholder (the frame's filter hint).
-    fn search_placeholder(&self) -> &'static str {
-        match self.kind {
-            SelectorKind::ResourceConfig => "Type to filter resources",
-            SelectorKind::Effort => "Type to filter levels",
-            SelectorKind::WorkflowSize => "Type to filter sizes",
-        }
-    }
-
-    /// The no-match row's message when the filter empties the list.
-    fn no_match_text(&self) -> &'static str {
-        match self.kind {
-            SelectorKind::ResourceConfig => "No resources found",
-            SelectorKind::Effort => "No matching levels",
-            SelectorKind::WorkflowSize => "No matching sizes",
-        }
-    }
-
-    /// The key hint: the shared hint-row grammar, this surface's
-    /// vocabulary (an unbound action is omitted, never advertised with a
-    /// default key).
-    fn hint_text(&self, kb: &KeybindingsManager) -> String {
-        let (_, hints) = self.kind.header();
-        hints
-            .iter()
-            .filter_map(|(key, action)| raw_key_hint(kb, key, action))
-            .collect::<Vec<String>>()
-            .join(crate::glyphs::SEP)
-    }
-}
-
-/// One hint segment (TS `rawKeyHint`): the key's label when the action is
-/// available -- the literal Space key always is -- and None when the
-/// action's binding is unconfigured.
-fn raw_key_hint(kb: &KeybindingsManager, key: &str, action: &str) -> Option<String> {
-    let label = match key {
-        "space" => "Space".to_string(),
-        "escape" => kb
-            .first_key("tui.select.cancel")
-            .map(|key| format_key_text(&key))?,
-        "enter" => kb
-            .first_key("tui.select.confirm")
-            .map(|key| format_key_text(&key))?,
-        other => format_key_text(other),
-    };
-    Some(format!("{label} {action}"))
 }
 
 /// Options for the selector's terminal loop.

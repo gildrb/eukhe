@@ -3,6 +3,7 @@
 //! the shared menu grammar (the `>` marker rows, the `(n/m)` scroll row,
 //! the key-hint status row every picker renders with).
 
+use crate::config_selector::{list_window, selection_step, wrapped_index};
 use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{hint_row, key_hint, menu_row, no_match_row, scroll_row};
 use crate::theme::{Theme, ThemeColor};
@@ -52,11 +53,8 @@ impl UserMessageSelector {
         if self.messages.is_empty() {
             return UserMessageSelectorAction::None;
         }
-        if kb.matches(id, "tui.select.up") {
-            self.selected = (self.selected + self.messages.len() - 1) % self.messages.len();
-            UserMessageSelectorAction::None
-        } else if kb.matches(id, "tui.select.down") {
-            self.selected = (self.selected + 1) % self.messages.len();
+        if let Some(step) = selection_step(kb, id) {
+            self.selected = wrapped_index(self.selected, step, self.messages.len());
             UserMessageSelectorAction::None
         } else if kb.matches(id, "tui.select.confirm") {
             let id = self.messages[self.selected].id.clone();
@@ -90,11 +88,7 @@ impl UserMessageSelector {
         if self.messages.is_empty() {
             lines.push(no_match_row(theme, width, "No user messages found"));
         } else {
-            let start = self
-                .selected
-                .saturating_sub(MAX_VISIBLE / 2)
-                .min(self.messages.len().saturating_sub(MAX_VISIBLE));
-            let end = (start + MAX_VISIBLE).min(self.messages.len());
+            let (start, end) = list_window(self.selected, self.messages.len(), MAX_VISIBLE);
             for position in start..end {
                 let normalized = self.messages[position]
                     .text
@@ -109,7 +103,7 @@ impl UserMessageSelector {
                     position == self.selected,
                 ));
             }
-            if start > 0 || end < self.messages.len() {
+            if self.messages.len() > MAX_VISIBLE {
                 lines.push(scroll_row(
                     theme,
                     width,

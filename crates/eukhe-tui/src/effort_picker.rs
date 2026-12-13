@@ -4,7 +4,7 @@
 //! the picked level through the caller; the picker itself owns only list
 //! state.
 
-use crate::config_selector::{ConfigSelector, SelectorAction, SelectorKind, SelectorRow};
+use crate::config_selector::{ConfigSelector, SelectorKind, SelectorRow};
 use crate::keybindings::KeybindingsManager;
 use crate::theme::Theme;
 use crate::Line;
@@ -128,20 +128,13 @@ impl EffortPicker {
     /// One key id. Cancel keys close without applying; Enter/Space apply
     /// the level at the selection (single-select).
     pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> EffortPickerAction {
-        if key == "ctrl+c" {
-            return EffortPickerAction::Cancel;
-        }
-        match self.selector.handle_key(key, kb) {
-            Some(SelectorAction::Close | SelectorAction::Exit) => EffortPickerAction::Cancel,
-            Some(SelectorAction::Toggle { key, .. }) => {
-                if self.levels.contains(&key) {
-                    EffortPickerAction::Apply { level: key }
-                } else {
-                    EffortPickerAction::None
-                }
-            }
-            None => EffortPickerAction::None,
-        }
+        self.selector.pick(
+            key,
+            kb,
+            EffortPickerAction::Cancel,
+            EffortPickerAction::None,
+            |level| EffortPickerAction::Apply { level },
+        )
     }
 
     /// The picker's rendered frame (the shared menu-panel grammar).

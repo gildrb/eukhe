@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use eukhe_types::ai::{AccountOffer, CatalogModel, Model, ModelThinkingLevel};
 
+use crate::config_selector::{list_window, selection_step, wrapped_index};
 use crate::keybindings::KeybindingsManager;
 use crate::search_input::SearchInput;
 use crate::theme::Theme;
@@ -198,8 +199,7 @@ impl ModelPicker {
         if picker.has_scoped_models() {
             picker.scope = ModelScope::Scoped;
         }
-        let query = picker.search.value().to_string();
-        picker.filter_models(&query);
+        picker.filter_models();
         // TS `loadModels` (:373-375): the current model re-selects inside
         // the active list (the scoped view orders by the session's
         // scope, not the catalog's sort).
@@ -235,8 +235,7 @@ impl ModelPicker {
         // the refresh brings appears (the earlier map could only run
         // against what had loaded).
         self.resolve_scope_positions();
-        let query = self.search.value().to_string();
-        self.filter_models(&query);
+        self.filter_models();
         if let Some(key) = selected_key {
             if let Some(index) = self
                 .filtered
@@ -268,8 +267,7 @@ impl ModelPicker {
                     ModelScope::All => ModelScope::Scoped,
                     ModelScope::Scoped => ModelScope::All,
                 };
-                let query = self.search.value().to_string();
-                self.filter_models(&query);
+                self.filter_models();
                 self.select_current_or_top();
             }
             return ModelPickerAction::None;
@@ -280,51 +278,27 @@ impl ModelPicker {
             for (binding, direction) in
                 [("tui.editor.cursorLeft", -1), ("tui.editor.cursorRight", 1)]
             {
-                if kb.matches(key, binding) {
-                    if let Some(model) = self.selected_model().cloned() {
-                        if self.adjust_effort(&model, direction) {
-                            return ModelPickerAction::None;
-                        }
-                    }
+                if kb.matches(key, binding) && self.adjust_effort(direction) {
+                    return ModelPickerAction::None;
                 }
             }
         }
-        if kb.matches(key, "tui.select.up") {
-            let count = self.filtered.len();
-            if count > 0 {
+        if let Some(step) = selection_step(kb, key) {
+            if !self.filtered.is_empty() {
                 self.navigated_into_list = true;
-                self.selected = if self.selected == 0 {
-                    count - 1
-                } else {
-                    self.selected - 1
-                };
+                self.selected = wrapped_index(self.selected, step, self.filtered.len());
             }
             return ModelPickerAction::None;
         }
-        if kb.matches(key, "tui.select.down") {
-            let count = self.filtered.len();
-            if count > 0 {
-                self.navigated_into_list = true;
-                self.selected = if self.selected == count - 1 {
-                    0
-                } else {
-                    self.selected + 1
-                };
-            }
-            return ModelPickerAction::None;
-        }
-        if kb.matches(key, "tui.select.pageUp") || kb.matches(key, "tui.select.pageDown") {
-            let direction = if kb.matches(key, "tui.select.pageUp") {
-                -(self.visible_items as isize)
-            } else {
-                self.visible_items as isize
-            };
+        if kb.matches(key, "tui.select.pageUp") {
             self.navigated_into_list = true;
-            let count = self.filtered.len();
-            if count > 0 {
-                let target = self.selected as isize + direction;
-                self.selected = target.clamp(0, count as isize - 1) as usize;
-            }
+            self.selected = self.selected.saturating_sub(self.visible_items);
+            return ModelPickerAction::None;
+        }
+        if kb.matches(key, "tui.select.pageDown") {
+            self.navigated_into_list = true;
+            self.selected =
+                (self.selected + self.visible_items).min(self.filtered.len().saturating_sub(1));
             return ModelPickerAction::None;
         }
         if kb.matches(key, "tui.select.confirm") {
@@ -334,13 +308,8 @@ impl ModelPicker {
             return ModelPickerAction::Cancel;
         }
         // Everything else edits the search field.
-        let previous = self.search.value().to_string();
         self.search.handle_key(key, kb);
-        if self.search.value() != previous {
-            self.navigated_into_list = false;
-            let query = self.search.value().to_string();
-            self.filter_models(&query);
-        }
+        self.refresh_search();
         ModelPickerAction::None
     }
 
@@ -415,13 +384,11 @@ impl ModelPicker {
     }
 
     pub(crate) fn filtered_window(&self) -> (usize, usize) {
-        let max_visible = self.visible_items.max(1);
-        let selected_index = self.selected.min(self.filtered.len().saturating_sub(1));
-        let start = selected_index
-            .saturating_sub(max_visible / 2)
-            .min(self.filtered.len().saturating_sub(max_visible));
-        let end = (start + max_visible).min(self.filtered.len());
-        (start, end)
+        list_window(
+            self.selected_index(),
+            self.filtered.len(),
+            self.visible_items.max(1),
+        )
     }
 
     pub(crate) fn selected_index(&self) -> usize {
@@ -477,45 +444,22 @@ impl ModelPicker {
     }
 
     fn compare(&self, a: &Model, b: &Model) -> std::cmp::Ordering {
-        use std::cmp::Ordering;
-        // Configured providers first.
-        let configured = |model: &Model| self.configured_providers.contains(&model.provider);
-        match (configured(b), configured(a)) {
-            (true, false) => return Ordering::Greater,
-            (false, true) => return Ordering::Less,
-            _ => {}
-        }
-        // The current model leads.
-        let is_current = |model: &Model| self.is_current(model);
-        match (is_current(a), is_current(b)) {
-            (true, false) => return Ordering::Less,
-            (false, true) => return Ordering::Greater,
-            _ => {}
-        }
-        // Then the recent-use rank.
+        // Configured providers first, then current model, recent-use rank,
+        // provider name, featured models and finally numeric-aware id.
         let rank = |model: &Model| {
             self.recent_rank
                 .get(&Self::model_key_provider(&model.provider, &model.id))
                 .copied()
                 .unwrap_or(usize::MAX)
         };
-        let (a_rank, b_rank) = (rank(a), rank(b));
-        if a_rank != b_rank {
-            return a_rank.cmp(&b_rank);
-        }
-        // Then the provider name.
-        if a.provider != b.provider {
-            return a.provider.cmp(&b.provider);
-        }
-        // Featured models of the same provider lead.
         let featured = |model: &Model| model.featured == Some(true);
-        match (featured(a), featured(b)) {
-            (true, false) => return Ordering::Less,
-            (false, true) => return Ordering::Greater,
-            _ => {}
-        }
-        // Finally the model id, numeric-aware.
-        natural_cmp(&a.id, &b.id)
+        self.is_configured(b)
+            .cmp(&self.is_configured(a))
+            .then_with(|| self.is_current(b).cmp(&self.is_current(a)))
+            .then_with(|| rank(a).cmp(&rank(b)))
+            .then_with(|| a.provider.cmp(&b.provider))
+            .then_with(|| featured(b).cmp(&featured(a)))
+            .then_with(|| natural_cmp(&a.id, &b.id))
     }
 
     /// Rebuild the filtered view (TS `filterModels`): a non-empty query
@@ -523,7 +467,8 @@ impl ModelPicker {
     /// match quality, score, version descending, currency, recent
     /// rank, and key. The selection resets to the top only when the query
     /// changed.
-    fn filter_models(&mut self, query: &str) {
+    fn filter_models(&mut self) {
+        let query = self.search.value();
         let query_changed = query != self.last_query;
         self.last_query = query.to_string();
         if query.trim().is_empty() {
@@ -544,43 +489,28 @@ impl ModelPicker {
                         })
                         .collect()
                 });
-            let configured = |model: &Model| self.configured_providers.contains(&model.provider);
             matches.sort_by(
                 |(a_index, a_match, a_rank, a_key), (b_index, b_match, b_rank, b_key)| {
                     use std::cmp::Ordering;
                     let a = &self.all_models[*a_index];
                     let b = &self.all_models[*b_index];
-                    match (configured(b), configured(a)) {
-                        (true, false) => return Ordering::Greater,
-                        (false, true) => return Ordering::Less,
-                        _ => {}
-                    }
-                    if a_match.quality != b_match.quality {
-                        return a_match.quality.cmp(&b_match.quality);
-                    }
-                    if a_match.score.partial_cmp(&b_match.score) != Some(Ordering::Equal) {
-                        return a_match
-                            .score
-                            .partial_cmp(&b_match.score)
-                            .unwrap_or(Ordering::Equal);
-                    }
-                    // The version tier: newer releases first. The catalog
-                    // carries no release-date metadata, so the version runs
-                    // parsed from the ids stand in for release recency.
-                    let order =
-                        version_desc(&self.version_keys[*a_index], &self.version_keys[*b_index]);
-                    if order != Ordering::Equal {
-                        return order;
-                    }
-                    match (self.is_current(b), self.is_current(a)) {
-                        (true, false) => return Ordering::Greater,
-                        (false, true) => return Ordering::Less,
-                        _ => {}
-                    }
-                    if a_rank != b_rank {
-                        return a_rank.cmp(b_rank);
-                    }
-                    natural_cmp(a_key, b_key)
+                    self.is_configured(b)
+                        .cmp(&self.is_configured(a))
+                        .then_with(|| a_match.quality.cmp(&b_match.quality))
+                        .then_with(|| {
+                            a_match
+                                .score
+                                .partial_cmp(&b_match.score)
+                                .unwrap_or(Ordering::Equal)
+                        })
+                        // The catalog has no release dates: compare version
+                        // runs in the ids, newer releases first.
+                        .then_with(|| {
+                            version_desc(&self.version_keys[*a_index], &self.version_keys[*b_index])
+                        })
+                        .then_with(|| self.is_current(b).cmp(&self.is_current(a)))
+                        .then_with(|| a_rank.cmp(b_rank))
+                        .then_with(|| natural_cmp(a_key, b_key))
                 },
             );
             self.filtered = matches.into_iter().map(|(index, ..)| index).collect();
@@ -639,23 +569,13 @@ impl ModelPicker {
             if self.effort_levels.contains_key(key) {
                 continue;
             }
-            let level = if levels.contains(&initial) {
-                initial
-            } else {
-                levels
-                    .iter()
-                    .copied()
-                    .filter(|level| *level > initial)
-                    .min()
-                    .or_else(|| {
-                        levels
-                            .iter()
-                            .copied()
-                            .filter(|level| *level < initial)
-                            .max()
-                    })
-                    .unwrap_or(ModelThinkingLevel::Off)
-            };
+            let level = levels
+                .iter()
+                .copied()
+                .filter(|level| *level >= initial)
+                .min()
+                .or_else(|| levels.iter().copied().max())
+                .unwrap_or(ModelThinkingLevel::Off);
             self.effort_levels.insert(key.clone(), level);
         }
     }
@@ -672,23 +592,22 @@ impl ModelPicker {
 
     /// Move the model's effort one level (`direction` +/-1, wrapping; TS
     /// `adjustEffort`). Returns whether the effort changed.
-    fn adjust_effort(&mut self, model: &Model, direction: isize) -> bool {
-        let levels = self.selectable_levels(model);
-        if levels.is_empty() {
+    fn adjust_effort(&mut self, direction: isize) -> bool {
+        let Some(model) = self.selected_model() else {
             return false;
-        }
+        };
         let key = Self::model_key_provider(&model.provider, &model.id);
-        let current = self.effort_of(model).unwrap_or(levels[0]);
+        let Some(levels) = self.thinking_levels.get(&key) else {
+            return false;
+        };
+        let current = self.effort_levels.get(&key).copied().unwrap_or(levels[0]);
         let index = levels
             .iter()
             .position(|level| *level == current)
             .unwrap_or(0);
-        let len = levels.len() as isize;
-        let next = (((index as isize + direction) % len) + len) % len;
-        let next_level = levels[next as usize];
-        self.effort_levels.insert(key, next_level);
-        self.edited_effort
-            .insert(Self::model_key_provider(&model.provider, &model.id));
+        let next_level = levels[wrapped_index(index, direction, levels.len())];
+        self.effort_levels.insert(key.clone(), next_level);
+        self.edited_effort.insert(key);
         true
     }
 
@@ -816,20 +735,14 @@ impl ModelPicker {
                 name_room: available,
             }
         };
-        if max_name_column + cluster_width + label_width + ARROWS_AND_GAPS <= available {
-            return place(max_name_column, true);
-        }
-        let label_name_column =
-            available.saturating_sub(cluster_width + label_width + ARROWS_AND_GAPS);
-        if label_name_column >= EFFORT_NAME_COLUMN_MIN {
-            return place(max_name_column.min(label_name_column), true);
-        }
-        if max_name_column + cluster_width + ARROWS_AND_GAPS <= available {
-            return place(max_name_column, false);
-        }
-        let cluster_name_column = available.saturating_sub(cluster_width + ARROWS_AND_GAPS);
-        if cluster_name_column >= EFFORT_NAME_COLUMN_MIN {
-            return place(max_name_column.min(cluster_name_column), false);
+        // Prefer a label, then squares alone. Each shape may shorten a
+        // long name to the same floor, but never widen a shorter one.
+        let minimum_name = max_name_column.min(EFFORT_NAME_COLUMN_MIN);
+        for (show_label, label_columns) in [(true, label_width), (false, 0)] {
+            let required = cluster_width + label_columns + ARROWS_AND_GAPS;
+            if minimum_name + required <= available {
+                return place(max_name_column.min(available - required), show_label);
+            }
         }
         empty
     }
@@ -866,12 +779,14 @@ impl ModelPicker {
     /// A bracketed paste into the search field (TS `Input.handleInput`
     /// paste branch: newlines stripped, tabs expanded).
     pub fn paste(&mut self, text: &str) {
-        let previous = self.search.value().to_string();
         self.search.paste(text);
-        if self.search.value() != previous {
+        self.refresh_search();
+    }
+
+    fn refresh_search(&mut self) {
+        if self.search.value() != self.last_query {
             self.navigated_into_list = false;
-            let query = self.search.value().to_string();
-            self.filter_models(&query);
+            self.filter_models();
         }
     }
 
@@ -880,6 +795,6 @@ impl ModelPicker {
     /// extends it.
     pub fn set_query(&mut self, query: &str) {
         self.search.prefill(query);
-        self.filter_models(query);
+        self.filter_models();
     }
 }

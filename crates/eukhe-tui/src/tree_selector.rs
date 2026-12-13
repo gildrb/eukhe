@@ -2,6 +2,7 @@
 //! its label-edit input and the post-selection "Summarize branch?" choice
 //! (TS `TreeSelectorComponent` + interactive-mode's navigate flow).
 
+use crate::config_selector::{selection_step, wrapped_index};
 use crate::keybindings::KeybindingsManager;
 use crate::search_input::SearchInput;
 use crate::theme::{Theme, ThemeColor};
@@ -194,39 +195,23 @@ impl TreeSelector {
                 selected,
             } => {
                 if kb.matches(id, "tui.select.confirm") {
-                    match *selected {
-                        0 => {
-                            let target_id = target_id.clone();
-                            self.mode = Mode::Tree;
-                            TreeSelectorAction::Navigate {
-                                target_id,
-                                summarize: false,
-                                custom_instructions: None,
-                            }
-                        }
-                        1 => {
-                            let target_id = target_id.clone();
-                            self.mode = Mode::Tree;
-                            TreeSelectorAction::Navigate {
-                                target_id,
-                                summarize: true,
-                                custom_instructions: None,
-                            }
-                        }
-                        _ => {
-                            let target_id = target_id.clone();
-                            self.mode = Mode::CustomPrompt {
-                                target_id,
-                                input: SearchInput::new(),
-                            };
-                            TreeSelectorAction::None
-                        }
+                    let target_id = target_id.clone();
+                    if *selected == 2 {
+                        self.mode = Mode::CustomPrompt {
+                            target_id,
+                            input: SearchInput::new(),
+                        };
+                        return TreeSelectorAction::None;
                     }
-                } else if kb.matches(id, "tui.select.up") {
-                    *selected = (*selected + SUMMARIZE_OPTIONS.len() - 1) % SUMMARIZE_OPTIONS.len();
-                    TreeSelectorAction::None
-                } else if kb.matches(id, "tui.select.down") {
-                    *selected = (*selected + 1) % SUMMARIZE_OPTIONS.len();
+                    let summarize = *selected == 1;
+                    self.mode = Mode::Tree;
+                    TreeSelectorAction::Navigate {
+                        target_id,
+                        summarize,
+                        custom_instructions: None,
+                    }
+                } else if let Some(step) = selection_step(kb, id) {
+                    *selected = wrapped_index(*selected, step, SUMMARIZE_OPTIONS.len());
                     TreeSelectorAction::None
                 } else if kb.matches(id, "tui.select.cancel") {
                     // Escape re-opens the tree with the same selection.
@@ -351,47 +336,30 @@ impl TreeSelector {
         lines.push(border());
         lines.push(Vec::new());
         match &self.mode {
-            Mode::Tree | Mode::Summarize { .. } | Mode::CustomPrompt { .. } => {
+            Mode::Tree => lines.extend(self.list.render(theme, width)),
+            Mode::Summarize { selected, .. } => {
                 lines.extend(self.list.render(theme, width));
-                match &self.mode {
-                    Mode::Summarize { selected, .. } => {
-                        lines.push(Vec::new());
-                        lines.extend(render_choice(theme, width, kb, *selected));
-                    }
-                    Mode::CustomPrompt { input, .. } => {
-                        lines.push(Vec::new());
-                        lines.push(truncate_line(
-                            &vec![theme.fg_span(
-                                ThemeColor::Muted,
-                                "  Custom summarization instructions".to_string(),
-                            )],
-                            width,
-                            "",
-                        ));
-                        lines.push(input_row(theme, width, input));
-                        lines.push(truncate_line(
-                            &vec![theme
-                                .fg_span(ThemeColor::Muted, input_pane_hint(kb, "save", "cancel"))],
-                            width,
-                            "",
-                        ));
-                    }
-                    _ => {}
-                }
+                lines.push(Vec::new());
+                lines.extend(render_choice(theme, width, kb, *selected));
+            }
+            Mode::CustomPrompt { input, .. } => {
+                lines.extend(self.list.render(theme, width));
+                lines.push(Vec::new());
+                lines.extend(input_pane(
+                    theme,
+                    width,
+                    kb,
+                    input,
+                    "  Custom summarization instructions",
+                ));
             }
             Mode::LabelInput { input, .. } => {
-                lines.push(truncate_line(
-                    &vec![
-                        theme.fg_span(ThemeColor::Muted, "  Label (empty to remove):".to_string())
-                    ],
+                lines.extend(input_pane(
+                    theme,
                     width,
-                    "",
-                ));
-                lines.push(input_row(theme, width, input));
-                lines.push(truncate_line(
-                    &vec![theme.fg_span(ThemeColor::Muted, input_pane_hint(kb, "save", "cancel"))],
-                    width,
-                    "",
+                    kb,
+                    input,
+                    "  Label (empty to remove):",
                 ));
             }
         }
@@ -399,6 +367,21 @@ impl TreeSelector {
         lines.push(border());
         lines
     }
+}
+
+fn input_pane(
+    theme: &Theme,
+    width: usize,
+    kb: &KeybindingsManager,
+    input: &SearchInput,
+    title: &str,
+) -> [Line; 3] {
+    let muted = |text| truncate_line(&vec![theme.fg_span(ThemeColor::Muted, text)], width, "");
+    [
+        muted(title.to_string()),
+        input_row(theme, width, input),
+        muted(input_pane_hint(kb, "save", "cancel")),
+    ]
 }
 
 /// The key pair every inner pane's bottom hint renders (the TS selector
