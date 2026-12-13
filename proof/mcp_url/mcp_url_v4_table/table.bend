@@ -1,14 +1,26 @@
 # eukhe: lemmas of the proof of LAW mcp_url_v4_table: the model's ranges
 # against R4's blocks, one arm per first octet (the second octet matters
-# for 169, 172 and 192 only: table_169, table_172, table_192)
+# for 169, 172 and 192 only: mvt.second)
 
 import Base
 import ../../../bend/mcp_url.bend as Mu
 import ../../../laws/mcp_url.bend as McpUrl
 import ../base/text.bend as LT
-import ./table_169.bend as L169
-import ./table_172.bend as L172
-import ./table_192.bend as L192
+import ./second.bend as Second
+
+def mvt.t169(+b: Nat, rows: Second.mvt.Rows(b)) -> Second.mvt.row(169n, b):
+  (link, _) = rows
+  link
+
+def mvt.t172(+b: Nat, rows: Second.mvt.Rows(b)) -> Second.mvt.row(172n, b):
+  (_, blocks) = rows
+  (block, _) = blocks
+  block
+
+def mvt.t192(+b: Nat, rows: Second.mvt.Rows(b)) -> Second.mvt.row(192n, b):
+  (_, blocks) = rows
+  (_, block) = blocks
+  block
 
 def mvt.tab(a: Nat, +b: Nat, ha: {Nat.is_le(a, 255n) == True{} : Bool}, hb: {Nat.is_le(b, 255n) == True{} : Bool}) -> {Mu.private_ab(Mu.dec(Nat.show(a), 0), Mu.dec(Nat.show(b), 0)) == McpUrl.mu_v4_reserved(a, b) : Bool}:
   match a:
@@ -351,13 +363,13 @@ def mvt.tab(a: Nat, +b: Nat, ha: {Nat.is_le(a, 255n) == True{} : Bool}, hb: {Nat
     case 168n:
       {==}
     case 169n:
-      L169.mvt.t169(b, hb)
+      mvt.t169(b, Second.mvt.second(b, hb))
     case 170n:
       {==}
     case 171n:
       {==}
     case 172n:
-      L172.mvt.t172(b, hb)
+      mvt.t172(b, Second.mvt.second(b, hb))
     case 173n:
       {==}
     case 174n:
@@ -397,7 +409,7 @@ def mvt.tab(a: Nat, +b: Nat, ha: {Nat.is_le(a, 255n) == True{} : Bool}, hb: {Nat
     case 191n:
       {==}
     case 192n:
-      L192.mvt.t192(b, hb)
+      mvt.t192(b, Second.mvt.second(b, hb))
     case 193n:
       {==}
     case 194n:

@@ -3072,9 +3072,7 @@ import ./proof/mcp_url/mcp_url_close_bracket.bend as PMcpUrlCloseBracket
 import ./proof/mcp_url/mcp_url_case.bend as PMcpUrlCase
 import ./proof/mcp_url/mcp_url_localhost.bend as PMcpUrlLocalhost
 import ./proof/mcp_url/mcp_url_v4_table/octet.bend as LMcpUrlV4Octet
-import ./proof/mcp_url/mcp_url_v4_table/table_169.bend as LMcpUrlV4Table169
-import ./proof/mcp_url/mcp_url_v4_table/table_172.bend as LMcpUrlV4Table172
-import ./proof/mcp_url/mcp_url_v4_table/table_192.bend as LMcpUrlV4Table192
+import ./proof/mcp_url/mcp_url_v4_table/second.bend as LMcpUrlV4Second
 import ./proof/mcp_url/mcp_url_v4_table/table.bend as LMcpUrlV4Table
 import ./proof/mcp_url/mcp_url_v4_table.bend as PMcpUrlV4Table
 import ./proof/mcp_url/mcp_url_v6_link_local.bend as PMcpUrlV6LinkLocal
