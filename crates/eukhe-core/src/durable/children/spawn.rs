@@ -45,7 +45,8 @@ use super::registry::{
     ChildrenState,
 };
 use super::requests::{
-    commit, conversation_of, cx, now_ms, optional_count, trimmed, watch_children,
+    commit, conversation_of, cx, list_argument, now_ms, optional_argument, optional_count, trimmed,
+    watch_children,
 };
 use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn};
 use super::tree::{self, Half, Local, Slot, SplitRequest};
@@ -76,6 +77,7 @@ const SPAWN_KEYS: [&str; 8] = [
 ];
 
 /// Validated spawn kwargs.
+#[derive(Default)]
 pub(super) struct SpawnKwargs {
     pub(super) name: Option<String>,
     pub(super) model: Option<String>,
@@ -195,6 +197,24 @@ pub(super) struct SpawnSpec {
     pub(super) items: Vec<String>,
 }
 
+impl SpawnSpec {
+    fn from_kwargs(
+        prompt: &str,
+        kwargs: &Map<String, Value>,
+        operation: &str,
+        more: &[&str],
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
+            prompt: prompt.to_owned(),
+            kwargs: spawn_kwargs(kwargs, operation, more)?,
+            details: None,
+            user_entries: Vec::new(),
+            worker: false,
+            items: item_list(kwargs.get("items"), operation)?,
+        })
+    }
+}
+
 /// What a spawn is in the tree.
 pub(super) enum Admission {
     /// One read-only help leaf of this session's crown.
@@ -211,8 +231,7 @@ pub(super) enum Admission {
 /// The children an admission places, with their carves, and the crown
 /// that holds them (`None`: this session's crown does not change).
 struct Placed {
-    trees: Vec<TreeSpawn>,
-    limits: Vec<Option<BudgetLimits>>,
+    children: Vec<(TreeSpawn, Option<BudgetLimits>)>,
     local: Option<Local>,
 }
 
@@ -255,26 +274,10 @@ impl Gathered {
     ) -> Option<BudgetLimits> {
         match (limit, local.dimension, &self.report) {
             (Lim::Value(amount), Some(dimension), Some(report)) => {
-                let time_left = match deadline {
-                    Lim::Value(at) => Some(at.saturating_sub(self.now)),
-                    Lim::Unlimited => None,
-                };
+                let time_left = Local::deadline_of(deadline).map(|at| at.saturating_sub(self.now));
                 Some(tree::child_limits(report, dimension, amount, time_left))
             }
             _ => named,
-        }
-    }
-
-    /// The amount `named` gives in the crown's dimension.
-    fn named_amount(local: &Local, named: Option<&BudgetLimits>) -> Option<u64> {
-        let dimension: BudgetDimension = local.dimension?;
-        let named = named?;
-        match dimension {
-            BudgetDimension::Cost => named.cost_micros,
-            BudgetDimension::Tokens => named.tokens,
-            BudgetDimension::Requests => named.requests,
-            BudgetDimension::ToolCalls => named.tool_calls,
-            BudgetDimension::Time => named.time_ms,
         }
     }
 
@@ -303,14 +306,14 @@ impl Gathered {
 
 /// Place the children `admission` spawns: the core's decision on this
 /// session's crown `local` (opened at the session's place when it has
-/// none yet), and each child's place and carve. `named`: each spec's own
-/// budget.
+/// none yet), and each child's place and carve. Only a single-child
+/// admission may name a budget; the core sets both limits of a split.
 fn place_children(
     admission: &Admission,
     local: Option<&Local>,
     facts: &Gathered,
     rows: &ChildrenState,
-    named: &[Option<BudgetLimits>],
+    named: Option<BudgetLimits>,
 ) -> Result<Placed, String> {
     let local = || -> Result<Local, String> {
         Ok(match local.cloned() {
@@ -321,8 +324,9 @@ fn place_children(
     match admission {
         Admission::Help => {
             let local = local()?;
-            let named_budget = named.first().copied().flatten();
-            let amount = Gathered::named_amount(&local, named_budget.as_ref())
+            let amount = named
+                .zip(local.dimension)
+                .and_then(|(limits, dimension)| limits.get(dimension))
                 .unwrap_or_else(|| local.help_amount());
             let (local, index) = local
                 .help(amount)
@@ -341,9 +345,9 @@ fn place_children(
                 scope: Vec::new(),
                 slot: Slot::Help { index },
             };
+            let limits = facts.carve(&local, help.limit, help.deadline, named);
             Ok(Placed {
-                limits: vec![facts.carve(&local, help.limit, help.deadline, named_budget)],
-                trees: vec![tree],
+                children: vec![(tree, limits)],
                 local: Some(local),
             })
         }
@@ -355,20 +359,18 @@ fn place_children(
             let (local, halves) = local
                 .split(request, worst)
                 .map_err(|refusal| refusal.text().to_owned())?;
-            let mut trees = Vec::with_capacity(2);
-            let mut limits = Vec::with_capacity(2);
+            let mut children = Vec::with_capacity(2);
             for (dir, half) in [(Dir::Left, &halves.left), (Dir::Right, &halves.right)] {
-                trees.push(TreeSpawn {
+                let tree = TreeSpawn {
                     place: facts.child_place(dir, half)?,
                     units: local.units.clone(),
                     scope: half.mask.clone(),
                     slot: Slot::side(dir),
-                });
-                limits.push(facts.carve(&local, half.limit, half.deadline, None));
+                };
+                children.push((tree, facts.carve(&local, half.limit, half.deadline, None)));
             }
             Ok(Placed {
-                trees,
-                limits,
+                children,
                 local: Some(local),
             })
         }
@@ -377,14 +379,12 @@ fn place_children(
                 return Err(root_running(&root.session_name));
             }
             Ok(Placed {
-                trees: vec![TreeSpawn::root()],
-                limits: named.to_vec(),
+                children: vec![(TreeSpawn::root(), named)],
                 local: None,
             })
         }
         Admission::External(tree) => Ok(Placed {
-            trees: vec![tree.clone()],
-            limits: named.to_vec(),
+            children: vec![(tree.clone(), named)],
             local: None,
         }),
     }
@@ -397,14 +397,14 @@ fn place_children(
 /// among the conversation's live children.
 pub(super) async fn admit_spawns(
     children: &Arc<Children>,
-    call: &HostCall,
+    api: Option<&Arc<dyn ToolExecutionApi>>,
     specs: Vec<SpawnSpec>,
     admission: Admission,
 ) -> anyhow::Result<Vec<RlmSpawnHandle>> {
     if !children.has_runtime {
         bail!("{NO_SPAWN_RUNTIME}");
     }
-    let Some(api) = call.call.clone() else {
+    let Some(api) = api else {
         bail!("rlm.spawn must run inside a tool call");
     };
     let harness = children.harness.require()?;
@@ -422,14 +422,7 @@ pub(super) async fn admit_spawns(
         keep: gate.keep(),
         now: epoch_ms(),
     };
-    // The spawn anchors to the parent's in-flight model request; the tool
-    // call id stands in when no recorder carries one.
-    let spawned_by_request_id = children
-        .services
-        .semantic_edges
-        .as_ref()
-        .and_then(|recorder| recorder.last_turn_request_id())
-        .or_else(|| Some(api.call_id().to_owned()));
+    let spawned_by_request_id = children.request_anchor(api.as_ref());
     let task = children.task.as_definition_ref();
     let parent_session_id = children.services.parent_session_id.clone();
     let started_at = now_ms();
@@ -454,22 +447,20 @@ pub(super) async fn admit_spawns(
                     }
                     batch_names.push(name);
                 }
-                let named: Vec<Option<BudgetLimits>> =
-                    specs.iter().map(|spec| spec.kwargs.budget).collect();
+                let named = specs.first().and_then(|spec| spec.kwargs.budget);
                 let previous = tree::tx_local(&tx, conversation_id).await?;
-                let placed = place_children(&admission, previous.as_ref(), &facts, &state, &named)
+                let placed = place_children(&admission, previous.as_ref(), &facts, &state, named)
                     .map_err(SessionError::error)?;
                 let mut local = placed.local;
                 let mut task_ids = Vec::with_capacity(specs.len());
                 let mut allotments = Vec::with_capacity(specs.len());
-                for ((spec, tree), limits) in specs.into_iter().zip(placed.trees).zip(placed.limits)
-                {
+                for (spec, (tree, limits)) in specs.into_iter().zip(placed.children) {
                     let slot = tree.slot;
                     let input = ChildTaskInput {
                         prompt: spec.prompt,
                         model: spec.kwargs.model,
                         thinking: spec.kwargs.thinking,
-                        spawned_by_request_id: spawned_by_request_id.clone(),
+                        spawned_by_request_id: Some(spawned_by_request_id.clone()),
                         max_depth: Some(max_depth),
                         tree: Some(tree),
                         owed: None,
@@ -491,10 +482,12 @@ pub(super) async fn admit_spawns(
                         .await?;
                     if let Some(local) = local.as_mut() {
                         match slot {
-                            Slot::Side { dir } => match Dir::from(dir) {
-                                Dir::Left => local.left = Some(task_id.get()),
-                                Dir::Right => local.right = Some(task_id.get()),
-                            },
+                            Slot::Side {
+                                dir: tree::DirDoc::Left,
+                            } => local.left = Some(task_id.get()),
+                            Slot::Side {
+                                dir: tree::DirDoc::Right,
+                            } => local.right = Some(task_id.get()),
                             Slot::Help { .. } => local.helps.push(task_id.get()),
                             Slot::Root | Slot::External => {}
                         }
@@ -574,17 +567,7 @@ pub(super) async fn admit_spawns(
         Err(error) => {
             // No child was admitted: what the commit carved returns now
             // (after a failure here, at this session's next open).
-            let carved =
-                std::mem::take(&mut *carved.lock().unwrap_or_else(PoisonError::into_inner));
-            for child in carved {
-                if let Err(failure) = give_back(&children.services.budget, &child).await {
-                    tracing::warn!(
-                        %child,
-                        error = %failure,
-                        "returning the allotment of a spawn that was not admitted"
-                    );
-                }
-            }
+            return_carves(children, &carved, "a spawn that was not admitted").await;
             return Err(anyhow!("{error}"));
         }
     };
@@ -673,13 +656,17 @@ async fn rollback_admission(
     if let Err(error) = rollback {
         tracing::warn!(%error, "rolling back a spawn whose children never started");
     }
+    return_carves(children, carved, "a spawn whose children never started").await;
+}
+
+async fn return_carves(children: &Children, carved: &Mutex<Vec<String>>, reason: &str) {
     let carved = std::mem::take(&mut *carved.lock().unwrap_or_else(PoisonError::into_inner));
     for child in carved {
         if let Err(failure) = give_back(&children.services.budget, &child).await {
             tracing::warn!(
                 %child,
                 error = %failure,
-                "returning the allotment of a spawn whose children never started"
+                "returning the allotment of {reason}"
             );
         }
     }
@@ -714,16 +701,14 @@ pub(super) async fn run(children: Arc<Children>, call: HostCall) -> anyhow::Resu
                 .spawn()?,
         ),
     };
-    let spec = SpawnSpec {
-        prompt: prompt.to_owned(),
-        kwargs: spawn_kwargs(&kwargs, OPERATION, &["report", "budget", "node", "items"])?,
-        details: None,
-        user_entries: Vec::new(),
-        worker: false,
-        items: item_list(kwargs.get("items"), OPERATION)?,
-    };
+    let spec = SpawnSpec::from_kwargs(
+        prompt,
+        &kwargs,
+        OPERATION,
+        &["report", "budget", "node", "items"],
+    )?;
     let admission = node.map_or(Admission::Help, Admission::External);
-    let handles = admit_spawns(&children, &call, vec![spec], admission).await?;
+    let handles = admit_spawns(&children, call.call.as_ref(), vec![spec], admission).await?;
     let handle = handles
         .into_iter()
         .next()
@@ -746,11 +731,9 @@ fn scope_paths(items: &[Value], what: &str) -> anyhow::Result<Vec<String>> {
 /// The items of a task's work list (`items` of a split half, a spawn or
 /// a worker's task): distinct non-empty ids.
 pub(super) fn item_list(value: Option<&Value>, operation: &str) -> anyhow::Result<Vec<String>> {
-    let items = match value {
-        None | Some(Value::Null) => return Ok(Vec::new()),
-        Some(Value::Array(items)) => items,
-        Some(_) => bail!("{operation} items must be a list of item ids"),
-    };
+    let items = list_argument(value, || {
+        anyhow!("{operation} items must be a list of item ids")
+    })?;
     let ids = items
         .iter()
         .map(|item| {
@@ -787,14 +770,7 @@ fn half_spec(data: &Value, side: &str) -> anyhow::Result<(Vec<String>, SpawnSpec
         bail!("rlm.split {side} scope must be a non-empty list of paths");
     };
     let scope = scope_paths(paths, &format!("{side} scope"))?;
-    let spec = SpawnSpec {
-        prompt: task.to_owned(),
-        kwargs: spawn_kwargs(half, &operation, &["scope", "task", "items"])?,
-        details: None,
-        user_entries: Vec::new(),
-        worker: false,
-        items: item_list(half.get("items"), &operation)?,
-    };
+    let spec = SpawnSpec::from_kwargs(task, half, &operation, &["scope", "task", "items"])?;
     Ok((scope, spec))
 }
 
@@ -806,11 +782,11 @@ pub(super) async fn split(children: Arc<Children>, call: HostCall) -> anyhow::Re
     let data = &call.data;
     let (left, left_spec) = half_spec(data, "left")?;
     let (right, right_spec) = half_spec(data, "right")?;
-    let own = match data.get("own") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(items)) => Some(scope_paths(items, "own")?),
-        Some(_) => bail!("rlm.split own must be a list of paths or None"),
-    };
+    let own = optional_argument(data.get("own"), Value::as_array, || {
+        anyhow!("rlm.split own must be a list of paths or None")
+    })?
+    .map(|items| scope_paths(items, "own"))
+    .transpose()?;
     let hold = optional_count(data.get("hold"), "rlm.split", "hold")?;
     let request = SplitRequest {
         left,
@@ -820,7 +796,7 @@ pub(super) async fn split(children: Arc<Children>, call: HostCall) -> anyhow::Re
     };
     let handles = admit_spawns(
         &children,
-        &call,
+        call.call.as_ref(),
         vec![left_spec, right_spec],
         Admission::Split(request),
     )
@@ -943,6 +919,23 @@ fn lend_key(data: &Value, operation: &str) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow!("{operation} key must be a non-empty string"))
 }
 
+/// Read the crown before entering the commit, using that snapshot only
+/// if the transaction has no local crown yet.
+async fn update_crown(
+    children: &Children,
+    call: &HostCall,
+    change: impl FnOnce(Local) -> Result<Local, SessionError> + Send + 'static,
+) -> anyhow::Result<()> {
+    let harness = children.harness.require()?;
+    let conversation_id = conversation_of(call);
+    let local = session_local(children, &harness, conversation_id).await?;
+    commit(&harness, conversation_id, move |tx| async move {
+        let current = tree::tx_local(&tx, conversation_id).await?.unwrap_or(local);
+        tree::tx_put_local(&tx, conversation_id, &change(current)?).await
+    })
+    .await
+}
+
 /// `rlm.tree_lend`: lend `nodes` of this session's allowance under `key`
 /// to a crown the caller keeps (once per key).
 pub(super) async fn tree_lend(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
@@ -950,15 +943,10 @@ pub(super) async fn tree_lend(children: Arc<Children>, call: HostCall) -> anyhow
     let Some(nodes) = call.data.get("nodes").and_then(Value::as_u64) else {
         bail!("rlm.tree_lend nodes must be a non-negative integer");
     };
-    let harness = children.harness.require()?;
-    let conversation_id = conversation_of(&call);
-    let local = session_local(&children, &harness, conversation_id).await?;
-    commit(&harness, conversation_id, move |tx| async move {
-        let local = tree::tx_local(&tx, conversation_id).await?.unwrap_or(local);
-        let lent = local
+    update_crown(&children, &call, move |local| {
+        local
             .lend(&key, nodes)
-            .map_err(|refusal| SessionError::error(refusal.text()))?;
-        tree::tx_put_local(&tx, conversation_id, &lent).await
+            .map_err(|refusal| SessionError::error(refusal.text()))
     })
     .await?;
     Ok(json!({ "lent": nodes }))
@@ -967,14 +955,7 @@ pub(super) async fn tree_lend(children: Arc<Children>, call: HostCall) -> anyhow
 /// `rlm.tree_return`: the nodes lent under `key` come back (once).
 pub(super) async fn tree_return(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
     let key = lend_key(&call.data, "rlm.tree_return")?;
-    let harness = children.harness.require()?;
-    let conversation_id = conversation_of(&call);
-    let local = session_local(&children, &harness, conversation_id).await?;
-    commit(&harness, conversation_id, move |tx| async move {
-        let local = tree::tx_local(&tx, conversation_id).await?.unwrap_or(local);
-        tree::tx_put_local(&tx, conversation_id, &local.take_back(&key)).await
-    })
-    .await?;
+    update_crown(&children, &call, move |local| Ok(local.take_back(&key))).await?;
     Ok(json!({ "returned": true }))
 }
 
@@ -1074,11 +1055,10 @@ fn spawn_acceptance(
         .enumerate()
         .map(|(index, item)| spawn_check(index, item, operation))
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let intent = match given("accept_intent") {
-        None => true,
-        Some(Value::Bool(intent)) => *intent,
-        Some(_) => bail!("{operation} accept_intent must be a bool"),
-    };
+    let intent = optional_argument(kwargs.get("accept_intent"), Value::as_bool, || {
+        anyhow!("{operation} accept_intent must be a bool")
+    })?
+    .unwrap_or(true);
     let max_returns = optional_count(given("accept_returns"), operation, "accept_returns")?;
     let seed = AcceptanceSeed {
         checks,
@@ -1158,9 +1138,7 @@ fn optional_string_kwarg<'a>(
     key: &str,
     operation: &str,
 ) -> anyhow::Result<Option<&'a str>> {
-    match kwargs.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => Ok(Some(value)),
-        Some(_) => bail!("{operation} {key} must be a string"),
-    }
+    optional_argument(kwargs.get(key), Value::as_str, || {
+        anyhow!("{operation} {key} must be a string")
+    })
 }

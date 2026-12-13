@@ -30,6 +30,7 @@ use eukhe_types::budget::{BudgetDimension, BudgetLimits, BudgetReport, BUDGET_AM
 use serde_json::{Map, Value};
 
 use super::registry::read_children;
+use super::requests::optional_argument;
 use crate::durable::budget::BudgetGate;
 
 /// Conversations per page of the open's scan.
@@ -75,12 +76,13 @@ pub(super) fn named_budget(
     kwargs: &Map<String, Value>,
     operation: &str,
 ) -> anyhow::Result<Option<BudgetLimits>> {
-    let budget = match kwargs.get("budget") {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::Object(budget)) => budget,
-        Some(_) => bail!(
+    let Some(budget) = optional_argument(kwargs.get("budget"), Value::as_object, || {
+        anyhow!(
             "{operation} budget must be an object {{cost_usd?, tokens?, time_s?, tool_calls?, requests?}}"
-        ),
+        )
+    })?
+    else {
+        return Ok(None);
     };
     let mut unsupported: Vec<&str> = budget
         .keys()
@@ -96,17 +98,20 @@ pub(super) fn named_budget(
     }
     // A scale reads a number in the caller's unit (dollars, seconds);
     // none reads a whole count.
-    let amount = |key: &str, scale: Option<f64>| match budget.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => match scale {
-            Some(scale) => scaled(value, scale),
-            None => value.as_u64().filter(|count| *count <= BUDGET_AMOUNT_MAX),
-        }
-        .map(Some)
-        .ok_or_else(|| match scale {
-            Some(_) => anyhow!("{operation} budget {key} must be a non-negative number"),
-            None => anyhow!("{operation} budget {key} must be a non-negative integer"),
-        }),
+    let amount = |key: &str, scale: Option<f64>| {
+        let Some(value) = budget.get(key).filter(|value| !value.is_null()) else {
+            return Ok(None);
+        };
+        let (amount, unit) = match scale {
+            Some(scale) => (scaled(value, scale), "number"),
+            None => (
+                value.as_u64().filter(|count| *count <= BUDGET_AMOUNT_MAX),
+                "integer",
+            ),
+        };
+        amount
+            .map(Some)
+            .ok_or_else(|| anyhow!("{operation} budget {key} must be a non-negative {unit}"))
     };
     let limits = BudgetLimits {
         cost_micros: amount("cost_usd", Some(1_000_000.0))?,
@@ -171,6 +176,40 @@ fn carve_all(gate: &BudgetGate, children: &[Allotment]) -> Result<Vec<String>, S
     Err(refused)
 }
 
+/// Run a ledger operation off the session thread. A stopped task is
+/// distinct from a refusal or a ledger error returned by the operation.
+async fn ledger_task<T: Send + 'static, E: Send + 'static>(
+    gate: &Arc<BudgetGate>,
+    operation: impl FnOnce(&BudgetGate) -> Result<T, E> + Send + 'static,
+    describe: impl FnOnce(E) -> String,
+) -> SessionResult<T> {
+    let gate = Arc::clone(gate);
+    tokio::task::spawn_blocking(move || operation(&gate))
+        .await
+        .map_err(|error| SessionError::error(format!("the budget ledger task ended: {error}")))?
+        .map_err(|error| SessionError::error(describe(error)))
+}
+
+/// Joining, releasing and reconciling work only on an existing account.
+/// A session without one has no members or loans to change.
+async fn with_account<T: Default + Send + 'static>(
+    gate: &Arc<BudgetGate>,
+    operation: impl FnOnce(&BudgetGate) -> Result<T, LedgerError> + Send + 'static,
+    describe: impl FnOnce(LedgerError) -> String,
+) -> SessionResult<T> {
+    ledger_task(
+        gate,
+        move |gate| {
+            if !gate.ledger().exists() {
+                return Ok(T::default());
+            }
+            operation(gate)
+        },
+        describe,
+    )
+    .await
+}
+
 /// Makes sure every child of `children` (each one its spawner named a
 /// budget for) holds that allotment before it runs: each one this session
 /// lends nothing to yet is carved its named budget, all of them or none.
@@ -190,14 +229,12 @@ pub(super) async fn allot(
     if children.is_empty() {
         return Ok(Vec::new());
     }
-    let gate = Arc::clone(gate);
-    match tokio::task::spawn_blocking(move || carve_all(&gate, &children)).await {
-        Ok(Ok(carved)) => Ok(carved),
-        Ok(Err(refused)) => Err(SessionError::error(refused)),
-        Err(error) => Err(SessionError::error(format!(
-            "the budget ledger task ended: {error}"
-        ))),
-    }
+    ledger_task(
+        gate,
+        move |gate| carve_all(gate, &children),
+        std::convert::identity,
+    )
+    .await
 }
 
 /// Before a prompt or a message reaches the existing child
@@ -213,30 +250,23 @@ pub(super) async fn allot(
 /// The ledger failed: the child has no budget, and the words must not be
 /// sent as work.
 pub async fn relend(gate: &Arc<BudgetGate>, child_session_id: &str) -> SessionResult<()> {
-    let gate = Arc::clone(gate);
     let child = child_session_id.to_owned();
-    let joined = tokio::task::spawn_blocking(move || {
-        if !gate.ledger().exists() {
-            return Ok(());
-        }
-        if gate.lent_children()?.contains(&child) || gate.members()?.contains_key(&child) {
-            return Ok(());
-        }
-        match gate.admit_child(&child) {
-            Ok(()) | Err(LedgerError::AlreadyOpen(_)) => Ok(()),
-            Err(error) => Err(error),
-        }
-    })
-    .await;
-    match joined {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(error)) => Err(SessionError::error(format!(
-            "the child session {child_session_id} did not join this task's budget: {error}"
-        ))),
-        Err(error) => Err(SessionError::error(format!(
-            "the budget ledger task ended: {error}"
-        ))),
-    }
+    with_account(
+        gate,
+        move |gate| {
+            if gate.lent_children()?.contains(&child) || gate.members()?.contains_key(&child) {
+                return Ok(());
+            }
+            match gate.admit_child(&child) {
+                Ok(()) | Err(LedgerError::AlreadyOpen(_)) => Ok(()),
+                Err(error) => Err(error),
+            }
+        },
+        move |error| {
+            format!("the child session {child_session_id} did not join this task's budget: {error}")
+        },
+    )
+    .await
 }
 
 /// The child `child_session_id`'s work ended: it gives back what it holds
@@ -251,34 +281,25 @@ pub async fn relend(gate: &Arc<BudgetGate>, child_session_id: &str) -> SessionRe
 /// The ledger failed; the open's [`reconcile`] asks again.
 #[tracing::instrument(level = "debug", skip(gate))]
 pub(super) async fn give_back(gate: &Arc<BudgetGate>, child_session_id: &str) -> SessionResult<()> {
-    let gate = Arc::clone(gate);
     let child = child_session_id.to_owned();
-    let given = tokio::task::spawn_blocking(move || {
-        if !gate.ledger().exists() {
-            return Ok(());
-        }
-        if gate.lent_children()?.contains(&child) {
-            return gate.reclaim(&child, /*force*/ true).map(drop);
-        }
-        let shared = gate
-            .members()?
-            .get(&child)
-            .is_some_and(|member| member.parent.as_deref() == Some(gate.agent()));
-        if shared {
-            gate.release(&child)?;
-        }
-        Ok(())
-    })
-    .await;
-    match given {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(error)) => Err(SessionError::error(format!(
-            "giving back the budget of child session {child_session_id}: {error}"
-        ))),
-        Err(error) => Err(SessionError::error(format!(
-            "the budget ledger task ended: {error}"
-        ))),
-    }
+    with_account(
+        gate,
+        move |gate| {
+            if gate.lent_children()?.contains(&child) {
+                return gate.reclaim(&child, /*force*/ true).map(drop);
+            }
+            let shared = gate
+                .members()?
+                .get(&child)
+                .is_some_and(|member| member.parent.as_deref() == Some(gate.agent()));
+            if shared {
+                gate.release(&child)?;
+            }
+            Ok(())
+        },
+        move |error| format!("giving back the budget of child session {child_session_id}: {error}"),
+    )
+    .await
 }
 
 /// At a session's open, after its Harness is set and before it resumes:
@@ -300,12 +321,9 @@ pub async fn reconcile(
     harness: &Harness,
     cx: &Context,
 ) -> SessionResult<()> {
-    let children = {
-        let gate = Arc::clone(gate);
-        tokio::task::spawn_blocking(move || {
-            if !gate.ledger().exists() {
-                return Ok(Vec::new());
-            }
+    let children = with_account(
+        gate,
+        |gate| {
             let mut children = gate.lent_children()?;
             children.extend(
                 gate.members()?
@@ -313,12 +331,11 @@ pub async fn reconcile(
                     .filter(|(_, member)| member.parent.as_deref() == Some(gate.agent()))
                     .map(|(child, _)| child),
             );
-            Ok::<_, LedgerError>(children)
-        })
-        .await
-        .map_err(|error| SessionError::error(format!("the budget ledger task ended: {error}")))?
-        .map_err(|error| SessionError::error(error.to_string()))?
-    };
+            Ok(children)
+        },
+        |error| error.to_string(),
+    )
+    .await?;
     if children.is_empty() {
         return Ok(());
     }

@@ -55,13 +55,13 @@ use super::host::{
 };
 use super::notice::{ChildReport, DELETED_BY_PARENT};
 use super::registry::{
-    child_identity, read_children, tx_attribute_usage, tx_remove_row, tx_row, tx_update_row,
-    ChildRow, ChildStatus, HandbackOutcome,
+    child_identity, missing_row, read_children, tx_attribute_usage, tx_remove_row, tx_row,
+    tx_update_row, ChildRow, ChildStatus, HandbackOutcome,
 };
 use super::requests::whole_ms;
 use super::tree::{self, End, Local, Slot};
 use super::watch::{get_clock, get_report, verdict, Call, Obs, Report, Vigil, CHILD_POLL_FAILURES};
-use super::work_list::{task_text, HandBack, Stopped};
+use super::work_list::{task_text, HandBack};
 use crate::child_workspace::{CheckRun, WorkspaceMode};
 use crate::durable::budget::BudgetGate;
 use crate::durable::deps::{HarnessCell, SessionClosing};
@@ -612,7 +612,7 @@ async fn require_row(runtime: &Runtime, task: &Running, cx: &Context) -> Session
         .await?
         .children
         .swap_remove(&task_id.to_string())
-        .ok_or_else(|| SessionError::error(format!("RLM child task {task_id} has no registry row")))
+        .ok_or_else(|| missing_row(task_id))
 }
 
 /// `spawn`: create the child session under the task's identity. A failed
@@ -1050,7 +1050,10 @@ async fn watch(
         (now - started).max(0.0)
     };
     let call = move |obs| verdict(vigil, stall.as_secs_f64() * 1000.0, elapsed, obs, report);
-    let (usage, progress, answer, seen) = match observed {
+    // An answer's call reads whether the child replied to its parent, on
+    // the row the commit holds; every other call is made here, before the
+    // watch acts on it.
+    let (usage, progress, answer, seen, called) = match observed {
         Ok(RlmChildObservation {
             state,
             usage,
@@ -1060,38 +1063,36 @@ async fn watch(
             acceptance,
             items,
         }) => {
-            let seen = match state {
-                RlmChildRunState::Running | RlmChildRunState::Idle { .. } => Seen::Unsettled,
-                RlmChildRunState::Answered { answer_preview } => Seen::Answered {
-                    answer_preview,
-                    acceptance,
-                    work: HandBack::of(&task.input.items, items.as_ref()),
-                },
-                RlmChildRunState::Failed { failure, error } => Seen::Failed {
-                    failure,
-                    error,
-                    acceptance,
-                },
+            let (seen, called) = match state {
+                RlmChildRunState::Running | RlmChildRunState::Idle { .. } => {
+                    (Seen::Unsettled, Some(call(Obs::Busy { progress })))
+                }
+                RlmChildRunState::Answered { answer_preview } => (
+                    Seen::Answered {
+                        answer_preview,
+                        acceptance,
+                        work: HandBack::of(&task.input.items, items.as_ref()),
+                    },
+                    None,
+                ),
+                RlmChildRunState::Failed { failure, error } => (
+                    Seen::Failed {
+                        failure,
+                        error,
+                        acceptance,
+                    },
+                    Some(call(Obs::Broke)),
+                ),
             };
-            (usage, progress, answer, seen)
+            (usage, progress, answer, seen, called)
         }
-        Err(error) => (None, None, None, Seen::Unreached { error }),
-    };
-    // An answer's call reads whether the child replied to its parent, on
-    // the row the commit holds; every other call is made here, before the
-    // watch acts on it.
-    let (called, stopped) = match &seen {
-        Seen::Answered {
-            work: HandBack::Finished,
-            ..
-        } => (None, None),
-        Seen::Answered {
-            work: HandBack::Stopped(stopped),
-            ..
-        } => (None, Some(stopped)),
-        Seen::Unsettled => (Some(call(Obs::Busy { progress })), None),
-        Seen::Unreached { .. } => (Some(call(Obs::Lost)), None),
-        Seen::Failed { .. } => (Some(call(Obs::Broke)), None),
+        Err(error) => (
+            None,
+            None,
+            None,
+            Seen::Unreached { error },
+            Some(call(Obs::Lost)),
+        ),
     };
     if let Some(
         Call::Reports(Report::Stalled | Report::Unreachable)
@@ -1117,6 +1118,15 @@ async fn watch(
     }
     let ended = !matches!(called, Some(Call::Watches(_)));
     let answered = called.is_none();
+    let stopped = if let Seen::Answered {
+        work: HandBack::Stopped(stopped),
+        ..
+    } = &seen
+    {
+        Some(stopped)
+    } else {
+        None
+    };
     let tree_spawn = task.input.tree.as_ref();
     // A failed split child runs again once, from its partial work, when
     // the core admits the redo (T11). Record its failure and partial patch,
@@ -1203,14 +1213,17 @@ async fn watch(
                     interruptible(&signal, hand_back(services.host.as_ref(), request.clone()))
                         .await?;
                 if let Some(HandbackOutcome::Done { handback }) = &mut integrated {
-                    show_integration(
-                        &runtime,
-                        task.conversation_id,
-                        row_id,
-                        handback,
-                        stopped.cloned(),
-                        &cx,
-                    )
+                    // Commit the integration before checks run: the parent's
+                    // status shows the work from its arrival, and an abort
+                    // during the checks keeps a stopped child stopped.
+                    let outcome = HandbackOutcome::Done {
+                        handback: handback.clone(),
+                    };
+                    let stopped = stopped.cloned();
+                    commit_row(&runtime, task.conversation_id, row_id, &cx, move |row| {
+                        row.handback = Some(outcome);
+                        row.stopped = stopped;
+                    })
                     .await?;
                     let request = RlmChildCheckRequest {
                         handback: request,
@@ -1252,11 +1265,7 @@ async fn watch(
     runtime
         .commit(
             move |tx, _current| async move {
-                let Some(mut row) = tx_row(&tx, conversation_id, row_id).await? else {
-                    return Err(SessionError::error(format!(
-                        "RLM child task {task_id} has no registry row"
-                    )));
-                };
+                let mut row = tx_row(&tx, conversation_id, row_id, task_id).await?;
                 // A settled child's return is claimed on the parent's ledger BEFORE
                 // the commit that delivers its notice (TS records the return before
                 // the notice triggers the parent's next turn): the child's last
@@ -1286,14 +1295,14 @@ async fn watch(
                     }));
                 }
                 if ending {
-                    let end = match (&handback, answered) {
-                        (Some(HandbackOutcome::Done { handback }), true) => {
-                            End::Finished(handback.handback.patch.clone())
-                        }
-                        (Some(HandbackOutcome::Failed { .. }) | None, true) => {
-                            End::Finished(Vec::new())
-                        }
-                        (_, false) => End::Failed(patch.clone().unwrap_or_default()),
+                    let end = if answered {
+                        let integrated = handback.as_ref().and_then(HandbackOutcome::integrated);
+                        End::Finished(
+                            integrated
+                                .map_or_else(Vec::new, |result| result.handback.patch.clone()),
+                        )
+                    } else {
+                        End::Failed(patch.clone().unwrap_or_default())
                     };
                     row.handback = handback;
                     row.patch = patch;
@@ -1365,29 +1374,18 @@ async fn hand_back(
     }
 }
 
-/// Commit an integrated writer's hand-back to its row before its checks
-/// run, with the items it left: the parent's status shows the child's
-/// work from its arrival on, and an abort during the checks keeps a
-/// stopped child stopped.
-async fn show_integration(
+/// Publish an intermediate result without advancing the task phase.
+async fn commit_row(
     runtime: &Runtime,
     conversation_id: ConversationId,
     row_id: TaskId,
-    handback: &RlmChildHandback,
-    stopped: Option<Stopped>,
     cx: &Context,
+    change: impl FnOnce(&mut ChildRow) + Send + 'static,
 ) -> SessionResult<()> {
-    let outcome = HandbackOutcome::Done {
-        handback: Box::new(handback.clone()),
-    };
     runtime
         .commit(
             move |tx, _current| async move {
-                tx_update_row(&tx, conversation_id, row_id, |row| {
-                    row.handback = Some(outcome);
-                    row.stopped = stopped;
-                })
-                .await?;
+                tx_update_row(&tx, conversation_id, row_id, change).await?;
                 Ok(None)
             },
             cx,
@@ -1525,19 +1523,11 @@ async fn report(
                 };
                 let submission = submitted?;
                 let id = submission.id();
-                runtime
-                    .commit(
-                        move |tx, _current| async move {
-                            tx_update_row(&tx, conversation_id, task_id, |row| {
-                                row.settled = true;
-                                row.report_submission = Some(id);
-                            })
-                            .await?;
-                            Ok(None)
-                        },
-                        &cx,
-                    )
-                    .await?;
+                commit_row(&runtime, conversation_id, task_id, &cx, move |row| {
+                    row.settled = true;
+                    row.report_submission = Some(id);
+                })
+                .await?;
                 Fate::Queued(submission)
             }
             ReportStep::Wait(submission) => {

@@ -125,18 +125,34 @@ fn target<'a>(call: &'a HostCall, operation: &str) -> anyhow::Result<&'a str> {
         .ok_or_else(|| anyhow!("{operation} target must be a non-empty string"))
 }
 
+/// An omitted or null argument takes its default. A present value must
+/// have the requested type, with the caller's own diagnostic.
+pub(super) fn optional_argument<'a, T, E>(
+    value: Option<&'a Value>,
+    parse: impl FnOnce(&'a Value) -> Option<T>,
+    invalid: impl FnOnce() -> E,
+) -> Result<Option<T>, E> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => parse(value).map(Some).ok_or_else(invalid),
+    }
+}
+
+pub(super) fn list_argument(
+    value: Option<&Value>,
+    invalid: impl FnOnce() -> anyhow::Error,
+) -> anyhow::Result<&[Value]> {
+    Ok(optional_argument(value, Value::as_array, invalid)?.map_or_default(Vec::as_slice))
+}
+
 pub(super) fn optional_count(
     value: Option<&Value>,
     operation: &str,
     key: &str,
 ) -> anyhow::Result<Option<u64>> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value
-            .as_u64()
-            .map(Some)
-            .ok_or_else(|| anyhow!("{operation} {key} must be a non-negative integer")),
-    }
+    optional_argument(value, Value::as_u64, || {
+        anyhow!("{operation} {key} must be a non-negative integer")
+    })
 }
 
 /// Spawn admission and collection both wake on changes to the children registry.
@@ -211,15 +227,20 @@ async fn find_models(children: Arc<Children>, call: HostCall) -> anyhow::Result<
     let Some(query) = data.get("query").and_then(Value::as_str) else {
         bail!("rlm.find_models query must be a string");
     };
-    let limit = match data.get("limit") {
-        None | Some(Value::Null) => Some(DEFAULT_RLM_MODEL_SEARCH_LIMIT as u64),
-        Some(value) => value
-            .as_u64()
-            .filter(|limit| (1..=MAX_RLM_MODEL_SEARCH_LIMIT as u64).contains(limit)),
-    };
-    let Some(limit) = limit else {
-        bail!("rlm.find_models limit must be an integer from 1 to {MAX_RLM_MODEL_SEARCH_LIMIT}");
-    };
+    let limit = optional_argument(
+        data.get("limit"),
+        |value| {
+            value
+                .as_u64()
+                .filter(|limit| (1..=MAX_RLM_MODEL_SEARCH_LIMIT as u64).contains(limit))
+        },
+        || {
+            anyhow!(
+                "rlm.find_models limit must be an integer from 1 to {MAX_RLM_MODEL_SEARCH_LIMIT}"
+            )
+        },
+    )?
+    .unwrap_or(DEFAULT_RLM_MODEL_SEARCH_LIMIT as u64);
     let available = children
         .models
         .get_available(None, AuthOperationOptions::default())
@@ -404,9 +425,7 @@ pub(super) async fn delete_child_row(
             .map(drop)
         })
         .await?;
-        let live = row.live_task();
-        harness.abort_task(live, cx).await?;
-        harness.wait_for_task(live, cx).await?;
+        abort_tasks(harness, &[row.live_task()], cx).await?;
     }
     host.delete(RlmChildDeleteRequest {
         idempotency_key: format!("rlm:{task_id}:delete"),
@@ -473,17 +492,14 @@ fn collect_result(row: &ChildRow, now: f64) -> RlmChildResult {
 /// ended. An abort of the turn that stops the waiting cell (Esc) cancels
 /// the children it waited on ([`cancel_waited`]) and fails the wait.
 async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
-    let targets = match call.data.get("targets") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| {
-                trimmed(item)
-                    .ok_or_else(|| anyhow!("rlm.collect targets must be non-empty strings"))
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?,
-        Some(_) => bail!("rlm.collect targets must be an array of child ids or names"),
-    };
+    let targets = list_argument(call.data.get("targets"), || {
+        anyhow!("rlm.collect targets must be an array of child ids or names")
+    })?
+    .iter()
+    .map(|item| {
+        trimmed(item).ok_or_else(|| anyhow!("rlm.collect targets must be non-empty strings"))
+    })
+    .collect::<anyhow::Result<Vec<_>>>()?;
     let requested = Duration::from_millis(
         optional_count(call.data.get("timeout_ms"), "rlm.collect", "timeout_ms")?
             .unwrap_or_default(),
@@ -775,11 +791,20 @@ async fn cancel_waited(
         .filter(|row| !row.settled && !row.status.is_terminal())
         .map(ChildRow::live_task)
         .collect();
-    for task_id in &running {
-        harness.abort_task(*task_id, &cx()).await?;
+    Ok(abort_tasks(harness, &running, &cx()).await?)
+}
+
+/// Mark the entire group before waiting for any abort handler to finish.
+pub(super) async fn abort_tasks(
+    harness: &Harness,
+    task_ids: &[TaskId],
+    cx: &Context,
+) -> SessionResult<()> {
+    for &task_id in task_ids {
+        harness.abort_task(task_id, cx).await?;
     }
-    for task_id in running {
-        harness.wait_for_task(task_id, &cx()).await?;
+    for &task_id in task_ids {
+        harness.wait_for_task(task_id, cx).await?;
     }
     Ok(())
 }
@@ -798,10 +823,11 @@ async fn answer(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value
         .select(target, "child")?
         .ok_or_else(|| missing(target, "child"))?;
     mark_read(&harness, conversation_id, &call, [row]).await?;
-    let scoped = match &row.handback {
-        Some(HandbackOutcome::Done { handback }) => Some(&handback.handback),
-        Some(HandbackOutcome::Failed { .. }) | None => None,
-    };
+    let scoped = row
+        .handback
+        .as_ref()
+        .and_then(HandbackOutcome::integrated)
+        .map(|result| &result.handback);
     Ok(json!({
         "status": row.status.collect_status(),
         "settled": row.status.is_terminal(),

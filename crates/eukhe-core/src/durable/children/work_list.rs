@@ -17,6 +17,7 @@ use eukhe_durable::types::{ConversationId, DocumentReader, LatestFork};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::requests::{list_argument, optional_argument, trimmed};
 use crate::durable::autonomous::read_doc;
 
 /// How a child accounts for one item.
@@ -99,39 +100,30 @@ pub(crate) fn marks(data: &Value) -> anyhow::Result<Vec<(String, ItemMark)>> {
             .map(str::to_owned)
             .ok_or_else(|| anyhow!("rlm.items ids must be non-empty strings"))
     };
-    let done = match data.get("done") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(ids)) => ids
-            .iter()
-            .map(|item| {
-                item.as_str()
-                    .ok_or_else(|| anyhow!("rlm.items done must be a list of item ids"))
-                    .and_then(id)
-                    .map(|id| (id, ItemMark::Done))
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?,
-        Some(_) => bail!("rlm.items done must be a list of item ids"),
-    };
-    let left = match data.get("left") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Object(reasons)) => reasons
-            .iter()
-            .map(|(item, reason)| {
-                let reason = reason
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|reason| !reason.is_empty())
-                    .ok_or_else(|| anyhow!("rlm.items left needs a reason for {item}"))?;
-                Ok((
-                    id(item)?,
-                    ItemMark::Left {
-                        reason: reason.to_owned(),
-                    },
-                ))
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?,
-        Some(_) => bail!("rlm.items left must map item ids to reasons"),
-    };
+    let invalid_done = || anyhow!("rlm.items done must be a list of item ids");
+    let done = list_argument(data.get("done"), invalid_done)?
+        .iter()
+        .map(|item| {
+            let item = item.as_str().ok_or_else(invalid_done)?;
+            Ok((id(item)?, ItemMark::Done))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let left = optional_argument(data.get("left"), Value::as_object, || {
+        anyhow!("rlm.items left must map item ids to reasons")
+    })?
+    .into_iter()
+    .flatten()
+    .map(|(item, reason)| {
+        let reason =
+            trimmed(reason).ok_or_else(|| anyhow!("rlm.items left needs a reason for {item}"))?;
+        Ok((
+            id(item)?,
+            ItemMark::Left {
+                reason: reason.to_owned(),
+            },
+        ))
+    })
+    .collect::<anyhow::Result<Vec<_>>>()?;
     if let Some((both, _)) = left
         .iter()
         .find(|(item, _)| done.iter().any(|(id, _)| id == item))

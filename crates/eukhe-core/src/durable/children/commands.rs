@@ -10,7 +10,7 @@ use eukhe_durable::types::{ConversationId, DocumentReader};
 
 use super::host::RlmSubagentHost;
 use super::registry::{read_children, tx_children, tx_put_row, ChildRow};
-use super::requests::{commit, delete_child_row, entry, now_ms};
+use super::requests::{abort_tasks, commit, delete_child_row, entry, now_ms};
 use super::wire::RlmSubagentEntry;
 
 /// What `delete_inactive_child` did.
@@ -153,9 +153,7 @@ pub async fn cancel_child(
     let Some(row) = state.select(target, "subagent")?.filter(|row| !row.settled) else {
         return Ok(None);
     };
-    let task_id = row.live_task();
-    harness.abort_task(task_id, cx).await?;
-    harness.wait_for_task(task_id, cx).await?;
+    abort_tasks(harness, &[row.live_task()], cx).await?;
     let after = read_children(harness, conversation_id, cx).await?;
     let row = after.children.get(&row.task_id.to_string()).unwrap_or(row);
     Ok(Some(entry(row, None, now_ms())))

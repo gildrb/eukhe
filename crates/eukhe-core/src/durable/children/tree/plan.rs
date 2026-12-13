@@ -176,19 +176,23 @@ pub(crate) fn hold(room: Lim, worst_request: u64) -> u64 {
     }
 }
 
+/// Tree amounts and proportional shares use the same dimensions, in
+/// priority order. Time is bounded separately by the deadline.
+const TREE_DIMENSIONS: [BudgetDimension; 4] = [
+    BudgetDimension::Cost,
+    BudgetDimension::Tokens,
+    BudgetDimension::Requests,
+    BudgetDimension::ToolCalls,
+];
+
 /// The budget dimension the tree's amounts count: the first one the
 /// budget limits of cost, tokens, requests and tool calls; `None` when it
 /// limits none of them (the tree is unlimited).
 #[must_use]
 pub(crate) fn dimension(limits: &BudgetLimits) -> Option<BudgetDimension> {
-    [
-        BudgetDimension::Cost,
-        BudgetDimension::Tokens,
-        BudgetDimension::Requests,
-        BudgetDimension::ToolCalls,
-    ]
-    .into_iter()
-    .find(|dimension| limits.get(*dimension).is_some())
+    TREE_DIMENSIONS
+        .into_iter()
+        .find(|dimension| limits.get(*dimension).is_some())
 }
 
 /// What `usage` spent in `dimension` (a usage counts no requests or tool
@@ -218,27 +222,22 @@ pub(crate) fn child_limits(
     time_left_ms: Option<u64>,
 ) -> BudgetLimits {
     let base = report.free.get(dimension).max(1);
-    [
-        BudgetDimension::Cost,
-        BudgetDimension::Tokens,
-        BudgetDimension::Requests,
-        BudgetDimension::ToolCalls,
-    ]
-    .into_iter()
-    .filter(|other| report.limits.get(*other).is_some())
-    .fold(BudgetLimits::default(), |limits, other| {
-        let share = if other == dimension {
-            amount
-        } else {
-            u64::try_from(
-                u128::from(report.free.get(other)) * u128::from(amount) / u128::from(base),
-            )
-            .unwrap_or(u64::MAX)
-        };
-        limits.with(other, Some(share))
-    })
-    .with(
-        BudgetDimension::Time,
-        report.limits.time_ms.and(time_left_ms),
-    )
+    TREE_DIMENSIONS
+        .into_iter()
+        .filter(|other| report.limits.get(*other).is_some())
+        .fold(BudgetLimits::default(), |limits, other| {
+            let share = if other == dimension {
+                amount
+            } else {
+                u64::try_from(
+                    u128::from(report.free.get(other)) * u128::from(amount) / u128::from(base),
+                )
+                .unwrap_or(u64::MAX)
+            };
+            limits.with(other, Some(share))
+        })
+        .with(
+            BudgetDimension::Time,
+            report.limits.time_ms.and(time_left_ms),
+        )
 }

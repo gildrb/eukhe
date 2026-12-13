@@ -83,20 +83,18 @@ impl ChildReport {
     /// left and the preview, or the error as the body, then the verdict of
     /// the child's acceptance, then the workspace hand-back.
     pub(crate) fn text(&self) -> String {
-        let (body, acceptance, handback) = match self {
+        let (mut body, preview, acceptance, handback) = match self {
             Self::Cancelled {
                 reason, handback, ..
-            } => (reason.clone().unwrap_or_default(), None, handback),
+            } => (reason.clone().unwrap_or_default(), None, None, handback),
             Self::CompletedWithoutReply {
                 last_assistant_text_preview,
                 handback,
                 acceptance,
                 ..
             } => (
-                last_assistant_text_preview
-                    .as_deref()
-                    .filter(|preview| !preview.is_empty())
-                    .map_or_default(|preview| format!("Last assistant text: {preview}")),
+                String::new(),
+                last_assistant_text_preview.as_deref(),
                 acceptance.as_ref(),
                 handback,
             ),
@@ -107,15 +105,8 @@ impl ChildReport {
                 acceptance,
                 ..
             } => (
-                match last_assistant_text_preview
-                    .as_deref()
-                    .filter(|preview| !preview.is_empty())
-                {
-                    Some(preview) => {
-                        format!("{}\n\nLast assistant text: {preview}", stopped.text())
-                    }
-                    None => stopped.text(),
-                },
+                stopped.text(),
+                last_assistant_text_preview.as_deref(),
                 acceptance.as_ref(),
                 handback,
             ),
@@ -124,18 +115,23 @@ impl ChildReport {
                 handback,
                 acceptance,
                 ..
-            } => (error.clone(), acceptance.as_ref(), handback),
+            } => (error.clone(), None, acceptance.as_ref(), handback),
         };
-        let body = match acceptance {
-            None => body,
-            Some(verdict) if body.is_empty() => verdict.text(),
-            Some(verdict) => format!("{body}\n\n{}", verdict.text()),
-        };
-        let body = match handback {
-            None => body,
-            Some(outcome) if body.is_empty() => outcome.text(),
-            Some(outcome) => format!("{body}\n\n{}", outcome.text()),
-        };
+        let sections = [
+            preview
+                .filter(|text| !text.is_empty())
+                .map(|text| format!("Last assistant text: {text}")),
+            acceptance.map(RlmChildVerdict::text),
+            handback.as_ref().map(HandbackOutcome::text),
+        ];
+        for section in sections.into_iter().flatten() {
+            if body.is_empty() {
+                body = section;
+            } else {
+                body.push_str("\n\n");
+                body.push_str(&section);
+            }
+        }
         self.report().render(&body)
     }
 

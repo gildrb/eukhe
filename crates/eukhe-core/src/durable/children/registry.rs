@@ -12,6 +12,7 @@ use crate::durable::observe::rlm_usage::{
     attributed_aggregate, attribution_draft, entry_assistant_usage, CHILD_USAGE_ATTRIBUTED_KIND,
 };
 use eukhe_chord::context::Context;
+use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{from_json, to_json};
 use eukhe_durable::documents::{ConversationDoc, DocDefinition};
 use eukhe_durable::harness::usage::{record_usage, UsageBucket};
@@ -40,6 +41,11 @@ pub(crate) struct ChildrenState {
 impl ChildrenState {
     pub(super) fn live(&self) -> impl Iterator<Item = &ChildRow> + Clone {
         self.children.values().filter(|row| !row.is_deleted())
+    }
+
+    /// An unsettled task can still owe a report even after deletion.
+    fn unsettled(&self) -> impl Iterator<Item = &ChildRow> {
+        self.children.values().filter(|row| !row.settled)
     }
 
     pub(super) fn running_root(&self) -> Option<&ChildRow> {
@@ -212,6 +218,13 @@ pub(crate) enum HandbackOutcome {
 }
 
 impl HandbackOutcome {
+    pub(super) fn integrated(&self) -> Option<&RlmChildHandback> {
+        match self {
+            Self::Done { handback } => Some(handback),
+            Self::Failed { .. } => None,
+        }
+    }
+
     /// The parent-facing sentence(s) about the hand-back.
     pub(crate) fn text(&self) -> String {
         match self {
@@ -226,10 +239,7 @@ impl HandbackOutcome {
     /// checks: the record with each check still to run marked not run;
     /// `None` when no check was left to run (or the hand-back failed).
     pub(crate) fn cut_checks(&self) -> Option<RlmChildHandback> {
-        let handback = match self {
-            Self::Done { handback } => handback,
-            Self::Failed { .. } => return None,
-        };
+        let handback = self.integrated()?;
         let pending = |check: &CheckRun| matches!(check, CheckRun::Pending);
         let cut = |check: &CheckRun| match check {
             CheckRun::Pending => CheckRun::NotRun {
@@ -397,7 +407,8 @@ pub async fn has_unsettled_children(
     cx: &Context,
 ) -> SessionResult<bool> {
     let state = read_children(reader, conversation_id, cx).await?;
-    Ok(state.children.values().any(|row| !row.settled))
+    let mut unsettled = state.unsettled();
+    Ok(unsettled.next().is_some())
 }
 
 /// The `eukhe.rlm.child` tasks of `conversation_id` that are unsettled,
@@ -415,10 +426,11 @@ pub async fn unsettled_child_tasks(
 ) -> SessionResult<Vec<TaskId>> {
     let state = read_children(reader, conversation_id, cx).await?;
     Ok(state
-        .children
-        .values()
-        .filter(|row| !row.settled)
-        .map(|row| TaskId::from_number(row.reporter.or(row.task).unwrap_or(row.task_id)))
+        .unsettled()
+        .map(|row| {
+            row.reporter
+                .map_or_else(|| row.live_task(), TaskId::from_number)
+        })
         .collect())
 }
 
@@ -446,29 +458,38 @@ pub async fn unsettled_children(
     cx: &Context,
 ) -> SessionResult<UnsettledChildren> {
     let state = read_children(reader, conversation_id, cx).await?;
-    Ok(state.children.values().filter(|row| !row.settled).fold(
-        UnsettledChildren::default(),
-        |sum, row| UnsettledChildren {
+    Ok(state
+        .unsettled()
+        .fold(UnsettledChildren::default(), |sum, row| UnsettledChildren {
             count: sum.count + 1,
             progress: sum.progress.wrapping_add(row.progress.unwrap_or(0)),
-        },
-    ))
+        }))
 }
 
-/// The row of `task_id` inside a commit.
+async fn tx_rows(tx: &Tx, conversation_id: ConversationId) -> SessionResult<Draft> {
+    Ok(tx
+        .doc(&CHILDREN_DOC, conversation_id)
+        .await?
+        .child("children")?)
+}
+
+pub(super) fn missing_row(task_id: TaskId) -> SessionError {
+    SessionError::error(format!("RLM child task {task_id} has no registry row"))
+}
+
+/// The row of the spawn `row_id` inside a commit. A re-task has its
+/// own `task_id` for diagnostics, distinct from the spawn.
 pub(crate) async fn tx_row(
     tx: &Tx,
     conversation_id: ConversationId,
+    row_id: TaskId,
     task_id: TaskId,
-) -> SessionResult<Option<ChildRow>> {
-    let children = tx
-        .doc(&CHILDREN_DOC, conversation_id)
-        .await?
-        .child("children")?;
-    match children.get(task_id.to_string())? {
-        None => Ok(None),
-        Some(item) => Ok(Some(from_json(&item.to_value()?)?)),
-    }
+) -> SessionResult<ChildRow> {
+    let rows = tx_rows(tx, conversation_id).await?;
+    let item = rows
+        .get(row_id.to_string())?
+        .ok_or_else(|| missing_row(task_id))?;
+    Ok(from_json(&item.to_value()?)?)
 }
 
 /// Every row of the conversation inside a commit.
@@ -486,11 +507,9 @@ pub(crate) async fn tx_put_row(
     conversation_id: ConversationId,
     row: &ChildRow,
 ) -> SessionResult<()> {
-    let children = tx
-        .doc(&CHILDREN_DOC, conversation_id)
+    tx_rows(tx, conversation_id)
         .await?
-        .child("children")?;
-    children.set(row.task_id.to_string(), to_json(row)?)?;
+        .set(row.task_id.to_string(), to_json(row)?)?;
     Ok(())
 }
 
@@ -501,11 +520,9 @@ pub(crate) async fn tx_remove_row(
     conversation_id: ConversationId,
     task_id: TaskId,
 ) -> SessionResult<()> {
-    let children = tx
-        .doc(&CHILDREN_DOC, conversation_id)
+    tx_rows(tx, conversation_id)
         .await?
-        .child("children")?;
-    children.delete(task_id.to_string())?;
+        .delete(task_id.to_string())?;
     Ok(())
 }
 
@@ -520,11 +537,7 @@ pub(crate) async fn tx_update_row(
     task_id: TaskId,
     change: impl FnOnce(&mut ChildRow),
 ) -> SessionResult<ChildRow> {
-    let Some(mut row) = tx_row(tx, conversation_id, task_id).await? else {
-        return Err(SessionError::error(format!(
-            "RLM child task {task_id} has no registry row"
-        )));
-    };
+    let mut row = tx_row(tx, conversation_id, task_id, task_id).await?;
     change(&mut row);
     tx_put_row(tx, conversation_id, &row).await?;
     Ok(row)

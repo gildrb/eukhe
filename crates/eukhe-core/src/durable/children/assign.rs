@@ -26,12 +26,25 @@ use super::Children;
 pub(crate) struct Assignment {
     pub(crate) prompt: String,
     pub(crate) kind: ChildMessageKind,
-    pub(crate) details: Option<Map<String, Value>>,
+    pub(crate) details: Map<String, Value>,
     pub(crate) user_entries: Vec<u64>,
+    pub(crate) forward_cursor: u64,
     /// The items of the task's work list; they replace the child's earlier
     /// list. The child's account (`rlm.items`) stays: an item id it
     /// accounted for in an earlier task keeps that account.
     pub(crate) items: Vec<String>,
+}
+
+impl Children {
+    /// A spawn or re-task anchors to the parent's in-flight model request;
+    /// the tool call id stands in without a recorder.
+    pub(super) fn request_anchor(&self, api: &dyn ToolExecutionApi) -> String {
+        self.services
+            .semantic_edges
+            .as_ref()
+            .and_then(|recorder| recorder.last_turn_request_id())
+            .unwrap_or_else(|| api.call_id().to_owned())
+    }
 }
 
 /// The refusal for a child whose task is still running or owes its
@@ -55,19 +68,11 @@ pub(crate) async fn assign(
     api: &Arc<dyn ToolExecutionApi>,
     target: String,
     assignment: Assignment,
-    forward_cursor: Option<u64>,
 ) -> SessionResult<u64> {
     let task = children.task.as_definition_ref();
     let conversation_id = api.conversation_id();
     let max_depth = children.services.rlm_max_depth;
-    // The task anchors to the parent's in-flight model request, as a
-    // spawn does; the tool call id stands in without a recorder.
-    let spawned_by_request_id = children
-        .services
-        .semantic_edges
-        .as_ref()
-        .and_then(|recorder| recorder.last_turn_request_id())
-        .unwrap_or_else(|| api.call_id().to_owned());
+    let spawned_by_request_id = children.request_anchor(api.as_ref());
     api.commit(
         move |tx| async move {
             let state = tx_children(&tx, conversation_id).await?;
@@ -103,7 +108,7 @@ pub(crate) async fn assign(
                 report: ReportMode::Inbox,
                 child: Some(row.task_id),
                 kind: assignment.kind,
-                details: assignment.details,
+                details: Some(assignment.details),
                 user_entries: assignment.user_entries,
                 worker: row.worker,
                 accept: None,
@@ -123,9 +128,7 @@ pub(crate) async fn assign(
             row.answer = None;
             row.label = label;
             tx_put_row(&tx, conversation_id, &row).await?;
-            if let Some(cursor) = forward_cursor {
-                super::worker::tx_hand_over(&tx, conversation_id, cursor).await?;
-            }
+            super::worker::tx_hand_over(&tx, conversation_id, assignment.forward_cursor).await?;
             Ok(task_id.get())
         },
         &cx(),

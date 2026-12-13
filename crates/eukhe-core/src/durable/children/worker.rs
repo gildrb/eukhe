@@ -36,7 +36,7 @@ use eukhe_durable::harness::define::define_tool;
 use eukhe_durable::harness::types::{
     ToolExecutionApi, ToolExecutionApiExt, ToolExecutionResult, ToolRegistration,
 };
-use eukhe_durable::harness::{ConversationEntryQuery, Harness};
+use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness};
 use eukhe_durable::session::{CommitListener, SessionError, SessionResult, Tx, Unsubscribe};
 use eukhe_durable::types::{
     CommitChange, CommitPublication, ConversationId, DocumentCommitChange, DocumentIdentity,
@@ -44,7 +44,7 @@ use eukhe_durable::types::{
 };
 use eukhe_types::daemon::{SessionWorker, WorkerRunState};
 use eukhe_types::input_origin::InputOrigin;
-use eukhe_types::pi_ai::{ImageContent, Message, TextContent, UserContentBlock};
+use eukhe_types::pi_ai::{ImageContent, Message, TextContent, UserContent, UserContentBlock};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
@@ -58,11 +58,10 @@ use super::host::{
 };
 use super::pause::RunPause;
 use super::registry::{read_children, ChildRow, CHILDREN_DOC};
+use super::requests::optional_argument;
 use super::spawn::{admit_spawns, Admission, SpawnKwargs, SpawnSpec};
-use super::task::ReportMode;
 use super::Children;
 use crate::durable::autonomous::read_doc;
-use crate::durable::deps::HostCall;
 use crate::durable::optchat::{user_images, user_text};
 use crate::durable::tool_contract;
 
@@ -149,19 +148,27 @@ pub(super) async fn tx_hand_over(
     Ok(())
 }
 
+async fn require_conversation(
+    harness: &Harness,
+    conversation_id: ConversationId,
+    cx: &Context,
+) -> SessionResult<Conversation> {
+    harness
+        .conversation(conversation_id, cx)
+        .await?
+        .ok_or_else(|| {
+            SessionError::error(format!("Conversation {conversation_id} does not exist"))
+        })
+}
+
 async fn set_paused(
     harness: &Harness,
     conversation_id: ConversationId,
     paused: bool,
     cx: &Context,
 ) -> SessionResult<()> {
-    let conversation = harness
-        .conversation(conversation_id, cx)
+    require_conversation(harness, conversation_id, cx)
         .await?
-        .ok_or_else(|| {
-            SessionError::error(format!("Conversation {conversation_id} does not exist"))
-        })?;
-    conversation
         .commit(
             move |tx| async move {
                 tx.doc(&WORKERS_DOC, conversation_id)
@@ -185,23 +192,23 @@ struct UserWords {
     images: Vec<ImageContent>,
 }
 
-/// The user messages of `entry` (one per model message), text and images.
-fn entry_words(entry: &EntryRecord) -> impl Iterator<Item = (String, Vec<ImageContent>)> + '_ {
+/// The user's messages in `entry`, in order.
+fn user_contents(entry: &EntryRecord) -> impl Iterator<Item = &UserContent> {
     entry
         .model
         .as_deref()
         .unwrap_or_default()
         .iter()
         .filter_map(|message| match message {
-            Message::User(user) => Some((user_text(&user.content), user_images(&user.content))),
+            Message::User(user) => Some(&user.content),
             Message::Assistant(_) | Message::ToolResult(_) | Message::System(_) => None,
         })
 }
 
 /// The images of the user's messages in `entry`, in order: what a task
 /// prompt carries for each user entry it hands over.
-pub(super) fn entry_images(entry: &EntryRecord) -> Vec<ImageContent> {
-    entry_words(entry).flat_map(|(_, images)| images).collect()
+pub(super) fn entry_images(entry: &EntryRecord) -> impl Iterator<Item = ImageContent> + '_ {
+    user_contents(entry).flat_map(user_images)
 }
 
 /// The user's own messages after entry `cursor` of `conversation_id`, in
@@ -212,12 +219,7 @@ async fn user_messages(
     cursor: u64,
     cx: &Context,
 ) -> SessionResult<Vec<UserWords>> {
-    let conversation = harness
-        .conversation(conversation_id, cx)
-        .await?
-        .ok_or_else(|| {
-            SessionError::error(format!("Conversation {conversation_id} does not exist"))
-        })?;
+    let conversation = require_conversation(harness, conversation_id, cx).await?;
     let mut messages = Vec::new();
     let mut page_cursor = None;
     loop {
@@ -240,10 +242,10 @@ async fn user_messages(
             if UserData::decode(entry.data.as_ref())?.origin != InputOrigin::User {
                 continue;
             }
-            messages.extend(entry_words(entry).map(|(text, images)| UserWords {
+            messages.extend(user_contents(entry).map(|content| UserWords {
                 entry: entry.id.get(),
-                text,
-                images,
+                text: user_text(content),
+                images: user_images(content),
             }));
         }
         match page.next {
@@ -267,6 +269,22 @@ struct HandOver {
 }
 
 impl HandOver {
+    fn assignment(
+        self,
+        kind: ChildMessageKind,
+        details: &Map<String, Value>,
+        items: Vec<String>,
+    ) -> Assignment {
+        Assignment {
+            prompt: self.body,
+            kind,
+            details: details.clone(),
+            user_entries: self.entries,
+            forward_cursor: self.cursor,
+            items,
+        }
+    }
+
     /// The row details the worker's message carries, and main's tool row
     /// shows: exactly what went (`userMessages`: each message's text, in
     /// order; `images`: how many images rode them).
@@ -502,7 +520,7 @@ pub async fn pause_workers(
 ) -> anyhow::Result<Vec<SessionWorker>> {
     let rows = worker_rows(harness, conversation_id, cx).await?;
     set_paused(harness, conversation_id, action == PauseAction::Pause, cx).await?;
-    pause_rows(host, rows.iter().filter(|row| !row.settled), action).await?;
+    pause_rows(host, rows.iter(), action).await?;
     Ok(list_workers(harness, conversation_id, cx).await?)
 }
 
@@ -524,7 +542,7 @@ pub async fn pause_own_tree(
 ) -> anyhow::Result<()> {
     pause.set(action, cx).await?;
     let state = read_children(harness, conversation_id, cx).await?;
-    pause_rows(host, state.live().filter(|row| !row.settled), action).await
+    pause_rows(host, state.live(), action).await
 }
 
 /// Pause or resume the tree of each child of `rows`.
@@ -533,7 +551,7 @@ async fn pause_rows(
     rows: impl Iterator<Item = &ChildRow>,
     action: PauseAction,
 ) -> anyhow::Result<()> {
-    for row in rows {
+    for row in rows.filter(|row| !row.settled) {
         host.pause(RlmChildPauseRequest {
             session_id: row.session_id.clone(),
             action,
@@ -575,13 +593,10 @@ pub async fn worker_session_command(
 }
 
 fn optional_text(params: &Value, key: &str) -> SessionResult<Option<String>> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text.clone())),
-        Some(_) => Err(SessionError::type_error(format!(
-            "`{key}` must be a string"
-        ))),
-    }
+    optional_argument(params.get(key), Value::as_str, || {
+        SessionError::type_error(format!("`{key}` must be a string"))
+    })
+    .map(|text| text.map(str::to_owned))
 }
 
 /// The text result of a worker tool with its `details`.
@@ -633,6 +648,7 @@ async fn assign_call(
     };
     let handed = hand_over(&harness, &*api, note, &cx).await?;
     let details = handed.details(ChildMessageKind::Task, &name);
+    let count = handed.messages.len();
     let row = rows.iter().find(|row| row.session_name == name);
     let task = match row {
         None => {
@@ -641,29 +657,18 @@ async fn assign_call(
                 kwargs: SpawnKwargs {
                     name: Some(name.clone()),
                     model: children.services.settings.manager().get_worker_model(),
-                    thinking: None,
-                    label: None,
-                    phase: None,
-                    report: ReportMode::Inbox,
-                    budget: None,
-                    accept: None,
+                    ..SpawnKwargs::default()
                 },
                 details: Some(details.clone()),
                 user_entries: handed.entries,
                 worker: true,
                 items,
             };
-            let call = HostCall {
-                data: Value::Null,
-                cell_source_code: None,
-                call: Some(Arc::clone(&api)),
-                signal: None,
-            };
             // The worker is the agent tree's root: the whole workspace,
             // one at a time.
             admit_spawns(
                 &children,
-                &call,
+                Some(&api),
                 vec![spec],
                 Admission::Root {
                     forward_cursor: handed.cursor,
@@ -678,14 +683,7 @@ async fn assign_call(
                 &children,
                 &api,
                 row.session_id.clone(),
-                Assignment {
-                    prompt: handed.body,
-                    kind: ChildMessageKind::Task,
-                    details: Some(details.clone()),
-                    user_entries: handed.entries,
-                    items,
-                },
-                Some(handed.cursor),
+                handed.assignment(ChildMessageKind::Task, &details, items),
             )
             .await?;
             "re-tasked it"
@@ -694,8 +692,7 @@ async fn assign_call(
     };
     Ok(result(
         format!(
-            "Handed {} user message(s) to {name} as a new task ({task}); its report comes back as a message.",
-            handed.messages.len()
+            "Handed {count} user message(s) to {name} as a new task ({task}); its report comes back as a message."
         ),
         details,
         ASSIGN_VERSION,
@@ -729,20 +726,14 @@ async fn forward_call(
     };
     let handed = hand_over(&harness, &*api, note, &cx).await?;
     let details = handed.details(kind, &name);
+    let count = handed.messages.len();
     if row.idle() {
         // No running work to join: the words start a new watched task.
         assign(
             &children,
             &api,
             row.session_id.clone(),
-            Assignment {
-                prompt: handed.body,
-                kind,
-                details: Some(details.clone()),
-                user_entries: handed.entries,
-                items: Vec::new(),
-            },
-            Some(handed.cursor),
+            handed.assignment(kind, &details, Vec::new()),
         )
         .await?;
     } else {
@@ -787,8 +778,7 @@ async fn forward_call(
     }
     Ok(result(
         format!(
-            "Sent {} user message(s) to {name} as {}.",
-            handed.messages.len(),
+            "Sent {count} user message(s) to {name} as {}.",
             kind.as_str()
         ),
         details,
