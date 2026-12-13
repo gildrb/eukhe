@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::plan::{self, Act, Plan, Tail};
 use crate::env::{CreateDirOptions, FileError, FileErrorCode, FileKind, FileSystem, RemoveOptions};
 use crate::errors::StorageError;
+use crate::storage::scan::safe_integer;
 use crate::storage::{MemoryStorage, PreparedMemoryCommit};
 use crate::types::{
     AnyTaskRecord, ConversationId, ConversationQuery, ConversationRecord, Cursor, DocumentAddress,
@@ -22,7 +23,7 @@ use crate::types::{
     SubmissionRecord, TaskId, TaskQuery,
 };
 use eukhe_chord::context::Context;
-use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue, MAX_SAFE_INTEGER};
+use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
 use futures::future::{try_join_all, BoxFuture};
 use futures::lock::Mutex as AsyncMutex;
 use indexmap::{IndexMap, IndexSet};
@@ -194,9 +195,10 @@ struct Publish<'a> {
 impl Publish<'_> {
     /// The commit's sidecar file at `index`: its name, its records, its path.
     fn sidecar(&self, step: Act, index: usize) -> Result<(&str, &str, &str), JsonlPlanError> {
-        let (Some((file, content)), Some(path)) =
-            (self.encoded.sidecars.get(index), self.paths.get(index))
-        else {
+        let (Some((file, content)), Some(path)) = (
+            self.encoded.sidecars.get_index(index),
+            self.paths.get(index),
+        ) else {
             return Err(JsonlPlanError(format!(
                 "{step:?} names no sidecar file of the commit"
             )));
@@ -218,17 +220,6 @@ fn failed(error: impl Error + Send + Sync + 'static) -> StorageError {
 
 fn corruption(message: impl Into<String>) -> StorageError {
     failed(JsonlCorruptionError::new(message))
-}
-
-/// JS `Number.isSafeInteger`, returning the integer.
-fn safe_integer(value: Option<&JsonValue>) -> Option<i64> {
-    let number = value?.as_f64()?;
-    if number.fract() != 0.0 || number.abs() > MAX_SAFE_INTEGER {
-        return None;
-    }
-    // Lossless: an integral value within ±(2^53 - 1).
-    #[allow(clippy::cast_possible_truncation)]
-    Some(number as i64)
 }
 
 fn get<'a>(value: &'a JsonValue, key: &str) -> Option<&'a JsonValue> {
@@ -290,11 +281,9 @@ fn is_current_only(record: &JsonValue) -> bool {
     scope_kind != Some("conversation") || history == Some("latest")
 }
 
-type SidecarKey = (String, i64, i64);
-
-fn sidecar_key(file: &str, seq: i64, ordinal: i64) -> SidecarKey {
-    (file.to_owned(), seq, ordinal)
-}
+/// An indexed slot holds the parsed record until a marker confirms it.
+/// A consumed slot is distinct from a missing (possibly reclaimed) record.
+type RecordIndex<'a> = HashMap<(Sidecar, i64, i64), Option<&'a SidecarRecord>>;
 
 fn json_line(value: &JsonValue) -> String {
     format!("{value}\n")
@@ -303,9 +292,9 @@ fn json_line(value: &JsonValue) -> String {
 /// A `document.create` that `MemoryStorage` resolved from a `document.copy`:
 /// TS builds its content as the literal `{ kind: "base", version, value }`,
 /// so its keys serialize kind-first.
-fn resolved_copy_json(write: &JsonValue) -> JsonValue {
-    let Some(content) = get(write, "content") else {
-        return write.clone();
+fn resolved_copy_json(mut write: JsonValue) -> JsonValue {
+    let Some(content) = get(&write, "content") else {
+        return write;
     };
     let reordered = object([
         (
@@ -321,7 +310,6 @@ fn resolved_copy_json(write: &JsonValue) -> JsonValue {
             get(content, "value").cloned().unwrap_or(JsonValue::Null),
         ),
     ]);
-    let mut write = write.clone();
     if let Some(fields) = write.as_object_mut() {
         fields.insert("content", reordered);
     }
@@ -351,12 +339,9 @@ enum MainOperation {
         id: i64,
         ordinal: i64,
     },
-    DocumentCreate {
-        id: i64,
-        record: JsonValue,
-        ordinal: i64,
-    },
-    DocumentChange {
+    Document {
+        /// A creation carries the record; a change names just the ID.
+        record: Option<JsonValue>,
         id: i64,
         ordinal: i64,
     },
@@ -372,10 +357,21 @@ struct MainMarker {
     writes: Vec<MainOperation>,
 }
 
-#[derive(Clone, Debug)]
-enum SidecarPayload {
-    Task { id: i64, value: JsonValue },
-    Document { id: i64, content: JsonValue },
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Sidecar {
+    Task(i64),
+    Document(i64),
+}
+
+impl Sidecar {
+    fn from_file(file: &str) -> Option<Self> {
+        let id = file_numeric_id(file)?;
+        Some(if file.starts_with("task-") {
+            Self::Task(id)
+        } else {
+            Self::Document(id)
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -384,17 +380,14 @@ struct SidecarRecord {
     raw: JsonValue,
     seq: i64,
     ordinal: i64,
-    payload: SidecarPayload,
+    sidecar: Sidecar,
+    /// Task value or document content according to `sidecar`.
+    value: JsonValue,
 }
 
 impl SidecarRecord {
-    fn is_base_of(&self, id: i64) -> bool {
-        matches!(
-            &self.payload,
-            SidecarPayload::Document { id: payload_id, content }
-                if *payload_id == id
-                    && get(content, "kind").and_then(JsonValue::as_str) == Some("base")
-        )
+    fn position(&self) -> (i64, i64) {
+        (self.seq, self.ordinal)
     }
 }
 
@@ -414,15 +407,65 @@ struct ParsedFile<T> {
 struct EncodedCommit {
     marker: String,
     /// File name → appended text, in first-write order.
-    sidecars: Vec<(String, String)>,
+    sidecars: IndexMap<String, String>,
 }
 
-impl EncodedCommit {
-    fn sidecar(&self, file: &str) -> Option<&str> {
-        self.sidecars
-            .iter()
-            .find(|(name, _)| name == file)
-            .map(|(_, content)| content.as_str())
+/// Classify the writes once, before publication. Reclamation uses the
+/// candidate state, but it becomes the store's state only after the ack.
+#[derive(Default)]
+struct SidecarChanges {
+    current_only: HashSet<i64>,
+    retired: IndexSet<i64>,
+    bases: IndexSet<i64>,
+    final_tasks: IndexMap<i64, bool>,
+}
+
+impl SidecarChanges {
+    fn document_marker(
+        &mut self,
+        kind: &str,
+        write: &JsonValue,
+        add_sidecar: impl FnOnce(String, JsonValue) -> i64,
+    ) -> JsonValue {
+        let content = get(write, "content").cloned().unwrap_or(JsonValue::Null);
+        let record = get(write, "record");
+        let id = get(record.unwrap_or(write), "id")
+            .cloned()
+            .unwrap_or(JsonValue::Null);
+        let numeric = safe_integer(Some(&id));
+        let field = if let Some(record) = record {
+            if let Some(id) = numeric.filter(|_| is_current_only(record)) {
+                self.current_only.insert(id);
+            }
+            ("record", record.clone())
+        } else {
+            if let Some(id) = numeric
+                .filter(|_| get(&content, "kind").and_then(JsonValue::as_str) == Some("base"))
+            {
+                self.bases.insert(id);
+            }
+            ("id", id.clone())
+        };
+        let ordinal = add_sidecar(
+            sidecar_file_name("doc", numeric.unwrap_or(0)),
+            object([
+                ("type", "document".into()),
+                ("id", id),
+                ("content", content),
+            ]),
+        );
+        object([("type", kind.into()), field, ("ordinal", number(ordinal))])
+    }
+
+    fn adopt(self, state: &mut State) {
+        state.current_only_documents.extend(self.current_only);
+        for (id, terminal) in self.final_tasks {
+            if terminal {
+                state.live_task_sidecars.remove(&id);
+            } else {
+                state.live_task_sidecars.insert(id);
+            }
+        }
     }
 }
 
@@ -435,89 +478,70 @@ fn parse_json(text: &str, description: &str) -> Result<JsonValue, StorageError> 
     })
 }
 
+fn sequence(value: &JsonValue, kind: &str) -> Option<i64> {
+    safe_integer(get(value, "seq")).filter(|seq| {
+        *seq >= 1
+            && type_of(value) == Some(kind)
+            && get(value, "format").and_then(JsonValue::as_f64) == Some(FORMAT_VERSION)
+    })
+}
+
+fn ordinal(value: &JsonValue) -> Option<i64> {
+    safe_integer(get(value, "ordinal")).filter(|ordinal| *ordinal >= 0)
+}
+
+fn with_id(value: Option<&JsonValue>) -> Option<(&JsonValue, i64)> {
+    let value = value?;
+    safe_integer(get(value, "id")).map(|id| (value, id))
+}
+
+fn task_value(write: &JsonValue) -> Option<(&JsonValue, i64)> {
+    with_id(get(write, "value")).filter(|(task, _)| is_object(get(task, "state")))
+}
+
 fn validate_main_operation(
     value: &JsonValue,
     description: &str,
 ) -> Result<MainOperation, StorageError> {
-    let Some(kind) = type_of(value) else {
-        return Err(corruption(format!("Invalid write in {description}")));
-    };
+    let invalid = |what: &str| corruption(format!("Invalid {what} in {description}"));
+    let kind = type_of(value).ok_or_else(|| invalid("write"))?;
+    let id = || safe_integer(get(value, "id"));
+    let sidecar = || id().zip(ordinal(value));
     match kind {
-        "conversation" | "entry" | "submission" => {
-            let inner = get(value, "value");
-            if !is_object(inner) || safe_integer(inner.and_then(|v| get(v, "id"))).is_none() {
-                return Err(corruption(format!("Invalid {kind} write in {description}")));
-            }
-            Ok(MainOperation::Record(value.clone()))
-        }
-        "task" => {
-            let inner = get(value, "value");
-            let id = safe_integer(inner.and_then(|v| get(v, "id")));
-            let state = inner.and_then(|v| get(v, "state"));
-            match (inner, id) {
-                (Some(task), Some(id))
-                    if task.is_object() && is_object(state) && is_terminal(task) =>
-                {
-                    Ok(MainOperation::Task {
-                        id,
-                        write: value.clone(),
-                    })
-                }
-                _ => Err(corruption(format!(
-                    "Invalid terminal task write in {description}"
-                ))),
-            }
-        }
-        "document.retire" => match safe_integer(get(value, "id")) {
-            Some(id) => Ok(MainOperation::DocumentRetire {
+        "conversation" | "entry" | "submission" => with_id(get(value, "value"))
+            .map(|_| MainOperation::Record(value.clone()))
+            .ok_or_else(|| invalid(&format!("{kind} write"))),
+        "task" => task_value(value)
+            .filter(|(task, _)| is_terminal(task))
+            .map(|(_, id)| MainOperation::Task {
                 id,
                 write: value.clone(),
-            }),
-            None => Err(corruption(format!(
-                "Invalid document retirement in {description}"
-            ))),
-        },
-        "task.sidecar" => match (
-            safe_integer(get(value, "id")),
-            safe_integer(get(value, "ordinal")),
-        ) {
-            (Some(id), Some(ordinal)) if ordinal >= 0 => {
-                Ok(MainOperation::TaskSidecar { id, ordinal })
-            }
-            _ => Err(corruption(format!(
-                "Invalid task sidecar write in {description}"
-            ))),
-        },
-        "document.create" => {
-            let record = get(value, "record");
-            match (
-                record,
-                safe_integer(record.and_then(|r| get(r, "id"))),
-                safe_integer(get(value, "ordinal")),
-            ) {
-                (Some(record), Some(id), Some(ordinal)) if record.is_object() && ordinal >= 0 => {
-                    Ok(MainOperation::DocumentCreate {
-                        id,
-                        record: record.clone(),
-                        ordinal,
-                    })
-                }
-                _ => Err(corruption(format!(
-                    "Invalid document creation in {description}"
-                ))),
-            }
-        }
-        "document.change" => match (
-            safe_integer(get(value, "id")),
-            safe_integer(get(value, "ordinal")),
-        ) {
-            (Some(id), Some(ordinal)) if ordinal >= 0 => {
-                Ok(MainOperation::DocumentChange { id, ordinal })
-            }
-            _ => Err(corruption(format!(
-                "Invalid document change in {description}"
-            ))),
-        },
+            })
+            .ok_or_else(|| invalid("terminal task write")),
+        "document.retire" => id()
+            .map(|id| MainOperation::DocumentRetire {
+                id,
+                write: value.clone(),
+            })
+            .ok_or_else(|| invalid("document retirement")),
+        "task.sidecar" => sidecar()
+            .map(|(id, ordinal)| MainOperation::TaskSidecar { id, ordinal })
+            .ok_or_else(|| invalid("task sidecar write")),
+        "document.create" => with_id(get(value, "record"))
+            .zip(ordinal(value))
+            .map(|((record, id), ordinal)| MainOperation::Document {
+                id,
+                record: Some(record.clone()),
+                ordinal,
+            })
+            .ok_or_else(|| invalid("document creation")),
+        "document.change" => sidecar()
+            .map(|(id, ordinal)| MainOperation::Document {
+                id,
+                record: None,
+                ordinal,
+            })
+            .ok_or_else(|| invalid("document change")),
         _ => Err(corruption(format!("Unknown write type in {description}"))),
     }
 }
@@ -525,21 +549,13 @@ fn validate_main_operation(
 fn parse_main_marker(text: &str, line: usize) -> Result<MainMarker, StorageError> {
     let description = format!("{MAIN_FILE} line {line}");
     let value = parse_json(text, &description)?;
-    let seq = safe_integer(get(&value, "seq"));
+    let seq = sequence(&value, "commit");
     let writes = get(&value, "writes").and_then(JsonValue::as_array);
     let (Some(seq), Some(writes)) = (seq, writes) else {
         return Err(corruption(format!(
             "Invalid commit marker in {description}"
         )));
     };
-    if get(&value, "format").and_then(JsonValue::as_f64) != Some(FORMAT_VERSION)
-        || type_of(&value) != Some("commit")
-        || seq < 1
-    {
-        return Err(corruption(format!(
-            "Invalid commit marker in {description}"
-        )));
-    }
     let writes = writes
         .iter()
         .map(|write| validate_main_operation(write, &description))
@@ -547,21 +563,17 @@ fn parse_main_marker(text: &str, line: usize) -> Result<MainMarker, StorageError
     Ok(MainMarker { seq, writes })
 }
 
-fn validate_document_content(
-    value: Option<&JsonValue>,
+fn document_content<'a>(
+    value: Option<&'a JsonValue>,
     description: &str,
-) -> Result<(), StorageError> {
+) -> Result<&'a JsonValue, StorageError> {
     let invalid = || corruption(format!("Invalid document content in {description}"));
-    let Some(content) = value.filter(|content| content.is_object()) else {
-        return Err(invalid());
-    };
-    match safe_integer(get(content, "version")) {
-        Some(version) if version >= 1 => {}
-        _ => return Err(invalid()),
-    }
+    let content = value
+        .filter(|content| safe_integer(get(content, "version")).is_some_and(|version| version >= 1))
+        .ok_or_else(invalid)?;
     match get(content, "kind").and_then(JsonValue::as_str) {
-        Some("base") if is_object(get(content, "value")) => Ok(()),
-        Some("delta") if get(content, "ops").is_some_and(JsonValue::is_array) => Ok(()),
+        Some("base") if is_object(get(content, "value")) => Ok(content),
+        Some("delta") if get(content, "ops").is_some_and(JsonValue::is_array) => Ok(content),
         _ => Err(invalid()),
     }
 }
@@ -574,51 +586,26 @@ fn parse_sidecar_record(
     let description = format!("{file} line {line}");
     let value = parse_json(text, &description)?;
     let invalid = || corruption(format!("Invalid sidecar record in {description}"));
-    let seq = safe_integer(get(&value, "seq")).ok_or_else(invalid)?;
-    let ordinal = safe_integer(get(&value, "ordinal")).ok_or_else(invalid)?;
-    let payload = get(&value, "payload").filter(|payload| payload.is_object());
-    if get(&value, "format").and_then(JsonValue::as_f64) != Some(FORMAT_VERSION)
-        || type_of(&value) != Some("record")
-        || seq < 1
-        || ordinal < 0
-    {
-        return Err(invalid());
-    }
+    let seq = sequence(&value, "record").ok_or_else(invalid)?;
+    let ordinal = ordinal(&value).ok_or_else(invalid)?;
+    let payload = get(&value, "payload");
     let Some((payload, payload_type)) =
         payload.and_then(|payload| type_of(payload).map(|kind| (payload, kind)))
     else {
         return Err(invalid());
     };
-    let payload = match payload_type {
+    let (sidecar, data) = match payload_type {
         "task" => {
-            let task = get(payload, "value").filter(|task| task.is_object());
-            let id = safe_integer(task.and_then(|task| get(task, "id")));
-            match (task, id) {
-                (Some(task), Some(id)) if is_object(get(task, "state")) && !is_terminal(task) => {
-                    SidecarPayload::Task {
-                        id,
-                        value: task.clone(),
-                    }
-                }
-                _ => {
-                    return Err(corruption(format!(
-                        "Invalid live task record in {description}"
-                    )))
-                }
-            }
+            let (task, id) = task_value(payload)
+                .filter(|(task, _)| !is_terminal(task))
+                .ok_or_else(|| corruption(format!("Invalid live task record in {description}")))?;
+            (Sidecar::Task(id), task)
         }
         "document" => {
-            let Some(id) = safe_integer(get(payload, "id")) else {
-                return Err(corruption(format!(
-                    "Invalid document record in {description}"
-                )));
-            };
-            let content = get(payload, "content");
-            validate_document_content(content, &description)?;
-            SidecarPayload::Document {
-                id,
-                content: content.cloned().unwrap_or(JsonValue::Null),
-            }
+            let id = safe_integer(get(payload, "id"))
+                .ok_or_else(|| corruption(format!("Invalid document record in {description}")))?;
+            let content = document_content(get(payload, "content"), &description)?;
+            (Sidecar::Document(id), content)
         }
         _ => {
             return Err(corruption(format!(
@@ -627,10 +614,11 @@ fn parse_sidecar_record(
         }
     };
     Ok(SidecarRecord {
+        value: data.clone(),
         raw: value,
         seq,
         ordinal,
-        payload,
+        sidecar,
     })
 }
 
@@ -770,23 +758,8 @@ impl JsonlStorage {
         let _serialized = self.commit_lock.lock().await;
         self.assert_usable()?;
         let prepared = self.memory.prepare_commit(writes, None)?;
-        let json_writes = prepared
-            .writes()
-            .iter()
-            .enumerate()
-            .map(|(index, write)| {
-                let json = to_json(write)?;
-                Ok(if prepared.is_resolved_copy(index) {
-                    resolved_copy_json(&json)
-                } else {
-                    json
-                })
-            })
-            .collect::<Result<Vec<_>, eukhe_chord::json::JsonError>>()
-            .map_err(failed)?;
-        let seq = i64::try_from(prepared.seq().get()).map_err(failed)?;
-        let encoded = Self::encode_commit(seq, &json_writes);
-        let reclamations = self.plan_reclamations(&json_writes, &encoded);
+        let (encoded, changes) = Self::encode_commit(&prepared)?;
+        let reclamations = self.plan_reclamations(&changes, &encoded);
         let paths = try_join_all(
             encoded
                 .sidecars
@@ -814,10 +787,7 @@ impl JsonlStorage {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .commit(&durable);
-        let acts = match planned {
-            Ok(acts) => acts,
-            Err(error) => return Err(self.poison(error)),
-        };
+        let acts = planned.map_err(|error| self.poison(error))?;
         let commit = Publish {
             encoded: &encoded,
             paths: &paths,
@@ -835,7 +805,7 @@ impl JsonlStorage {
             Err(StepFailure::Plan(error)) => return Err(self.poison(error)),
         }
         let seq = prepared.apply();
-        self.adopt_sidecar_state(&json_writes);
+        changes.adopt(&mut self.lock());
         if let Some(history) = &mut self.lock().history {
             history.push(HistoryCommit {
                 seq,
@@ -923,10 +893,13 @@ impl JsonlStorage {
         Ok(acked)
     }
 
-    #[allow(clippy::too_many_lines)] // One switch over the TS write types.
-    fn encode_commit(seq: i64, writes: &[JsonValue]) -> EncodedCommit {
-        let mut main_writes: Vec<JsonValue> = Vec::new();
-        let mut records: Vec<(String, Vec<JsonValue>)> = Vec::new();
+    fn encode_commit(
+        prepared: &PreparedMemoryCommit,
+    ) -> Result<(EncodedCommit, SidecarChanges), StorageError> {
+        let seq = i64::try_from(prepared.seq().get()).map_err(failed)?;
+        let mut main_writes = Vec::with_capacity(prepared.writes().len());
+        let mut changes = SidecarChanges::default();
+        let mut sidecars: IndexMap<String, String> = IndexMap::new();
         let mut next_ordinal: i64 = 0;
         let mut add_sidecar = |file: String, payload: JsonValue| -> i64 {
             let ordinal = next_ordinal;
@@ -938,27 +911,39 @@ impl JsonlStorage {
                 ("ordinal", number(ordinal)),
                 ("payload", payload),
             ]);
-            if let Some((_, file_records)) = records.iter_mut().find(|(name, _)| *name == file) {
-                file_records.push(record);
-            } else {
-                records.push((file, vec![record]));
-            }
+            sidecars
+                .entry(file)
+                .or_default()
+                .push_str(&json_line(&record));
             ordinal
         };
 
-        for write in writes {
-            match type_of(write) {
-                Some("conversation" | "entry" | "submission" | "document.retire") => {
-                    main_writes.push(write.clone());
+        for (index, write) in prepared.writes().iter().enumerate() {
+            let mut write = to_json(write).map_err(failed)?;
+            if prepared.is_resolved_copy(index) {
+                write = resolved_copy_json(write);
+            }
+            match type_of(&write) {
+                Some("conversation" | "entry" | "submission") => main_writes.push(write),
+                Some("document.retire") => {
+                    if let Some(id) = safe_integer(get(&write, "id")) {
+                        changes.retired.insert(id);
+                    }
+                    main_writes.push(write);
                 }
                 Some("task") => {
-                    let value = get(write, "value").cloned().unwrap_or(JsonValue::Null);
-                    if is_terminal(&value) {
-                        main_writes.push(write.clone());
+                    let value = get(&write, "value").cloned().unwrap_or(JsonValue::Null);
+                    let terminal = is_terminal(&value);
+                    let task_id = safe_integer(get(&value, "id"));
+                    if let Some(id) = task_id {
+                        changes.final_tasks.insert(id, terminal);
+                    }
+                    if terminal {
+                        main_writes.push(write);
                     } else {
                         let id = value.get("id").cloned().unwrap_or(JsonValue::Null);
                         let ordinal = add_sidecar(
-                            sidecar_file_name("task", safe_integer(Some(&id)).unwrap_or(0)),
+                            sidecar_file_name("task", task_id.unwrap_or(0)),
                             object([("type", "task".into()), ("value", value)]),
                         );
                         main_writes.push(object([
@@ -968,44 +953,8 @@ impl JsonlStorage {
                         ]));
                     }
                 }
-                Some("document.create") => {
-                    let record = get(write, "record").cloned().unwrap_or(JsonValue::Null);
-                    let id = record.get("id").cloned().unwrap_or(JsonValue::Null);
-                    let ordinal = add_sidecar(
-                        sidecar_file_name("doc", safe_integer(Some(&id)).unwrap_or(0)),
-                        object([
-                            ("type", "document".into()),
-                            ("id", id),
-                            (
-                                "content",
-                                get(write, "content").cloned().unwrap_or(JsonValue::Null),
-                            ),
-                        ]),
-                    );
-                    main_writes.push(object([
-                        ("type", "document.create".into()),
-                        ("record", record),
-                        ("ordinal", number(ordinal)),
-                    ]));
-                }
-                Some("document.change") => {
-                    let id = get(write, "id").cloned().unwrap_or(JsonValue::Null);
-                    let ordinal = add_sidecar(
-                        sidecar_file_name("doc", safe_integer(Some(&id)).unwrap_or(0)),
-                        object([
-                            ("type", "document".into()),
-                            ("id", id.clone()),
-                            (
-                                "content",
-                                get(write, "content").cloned().unwrap_or(JsonValue::Null),
-                            ),
-                        ]),
-                    );
-                    main_writes.push(object([
-                        ("type", "document.change".into()),
-                        ("id", id),
-                        ("ordinal", number(ordinal)),
-                    ]));
+                Some(kind @ ("document.create" | "document.change")) => {
+                    main_writes.push(changes.document_marker(kind, &write, &mut add_sidecar));
                 }
                 // Prepared commits contain no `document.copy`; the TS switch
                 // has no other cases.
@@ -1013,123 +962,55 @@ impl JsonlStorage {
             }
         }
 
-        let sidecars = records
-            .into_iter()
-            .map(|(file, file_records)| {
-                let content = file_records.iter().map(json_line).collect::<String>();
-                (file, content)
-            })
-            .collect();
         let marker = object([
             ("format", number(1)),
             ("type", "commit".into()),
             ("seq", number(seq)),
             ("writes", JsonValue::Array(Arc::new(main_writes))),
         ]);
-        EncodedCommit {
-            marker: json_line(&marker),
-            sidecars,
-        }
+        Ok((
+            EncodedCommit {
+                marker: json_line(&marker),
+                sidecars,
+            },
+            changes,
+        ))
     }
 
-    fn plan_reclamations(
+    fn plan_reclamations<'a>(
         &self,
-        writes: &[JsonValue],
-        encoded: &EncodedCommit,
-    ) -> IndexMap<String, String> {
-        let mut created_current_only = HashSet::new();
-        let mut retired = IndexSet::new();
-        let mut bases = IndexSet::new();
-        let mut final_tasks: IndexMap<i64, bool> = IndexMap::new();
-        for write in writes {
-            match type_of(write) {
-                Some("document.create") => {
-                    let record = get(write, "record").unwrap_or(&JsonValue::Null);
-                    if is_current_only(record) {
-                        if let Some(id) = safe_integer(get(record, "id")) {
-                            created_current_only.insert(id);
-                        }
-                    }
-                }
-                Some("document.change") => {
-                    let kind = get(write, "content")
-                        .and_then(|content| get(content, "kind"))
-                        .and_then(JsonValue::as_str);
-                    if let (Some("base"), Some(id)) = (kind, safe_integer(get(write, "id"))) {
-                        bases.insert(id);
-                    }
-                }
-                Some("document.retire") => {
-                    if let Some(id) = safe_integer(get(write, "id")) {
-                        retired.insert(id);
-                    }
-                }
-                Some("task") => {
-                    let task = get(write, "value").unwrap_or(&JsonValue::Null);
-                    if let Some(id) = safe_integer(get(task, "id")) {
-                        final_tasks.insert(id, is_terminal(task));
-                    }
-                }
-                _ => {}
-            }
-        }
-
+        changes: &SidecarChanges,
+        encoded: &'a EncodedCommit,
+    ) -> IndexMap<String, &'a str> {
         let state = self.lock();
         let is_current_only_document = |id: i64| {
-            state.current_only_documents.contains(&id) || created_current_only.contains(&id)
+            state.current_only_documents.contains(&id) || changes.current_only.contains(&id)
         };
-        let mut replacements: IndexMap<String, String> = IndexMap::new();
-        for &id in &retired {
+        let mut replacements: IndexMap<String, &str> = IndexMap::new();
+        for &id in &changes.retired {
             if is_current_only_document(id) {
-                replacements.insert(sidecar_file_name("doc", id), String::new());
+                replacements.insert(sidecar_file_name("doc", id), "");
             }
         }
-        for &id in &bases {
-            if !is_current_only_document(id) || retired.contains(&id) {
+        for &id in &changes.bases {
+            if !is_current_only_document(id) || changes.retired.contains(&id) {
                 continue;
             }
             let file = sidecar_file_name("doc", id);
-            if let Some(content) = encoded.sidecar(&file) {
-                let content = content.to_owned();
+            if let Some(content) = encoded.sidecars.get(&file) {
                 replacements.insert(file, content);
             }
         }
-        for (&id, &terminal) in &final_tasks {
+        for (&id, &terminal) in &changes.final_tasks {
+            if !terminal {
+                continue;
+            }
             let file = sidecar_file_name("task", id);
-            if terminal
-                && (state.live_task_sidecars.contains(&id) || encoded.sidecar(&file).is_some())
-            {
-                replacements.insert(file, String::new());
+            if state.live_task_sidecars.contains(&id) || encoded.sidecars.contains_key(&file) {
+                replacements.insert(file, "");
             }
         }
         replacements
-    }
-
-    fn adopt_sidecar_state(&self, writes: &[JsonValue]) {
-        let mut state = self.lock();
-        for write in writes {
-            match type_of(write) {
-                Some("document.create") => {
-                    let record = get(write, "record").unwrap_or(&JsonValue::Null);
-                    if is_current_only(record) {
-                        if let Some(id) = safe_integer(get(record, "id")) {
-                            state.current_only_documents.insert(id);
-                        }
-                    }
-                }
-                Some("task") => {
-                    let task = get(write, "value").unwrap_or(&JsonValue::Null);
-                    if let Some(id) = safe_integer(get(task, "id")) {
-                        if is_terminal(task) {
-                            state.live_task_sidecars.remove(&id);
-                        } else {
-                            state.live_task_sidecars.insert(id);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
     }
 
     /// Replace or remove the sidecars `replacements` names. The caller has
@@ -1138,9 +1019,13 @@ impl JsonlStorage {
     /// sidecar records are gone. The marker already published this state, so
     /// reclamation is retryable best-effort maintenance: every failure stops
     /// or skips it silently.
-    async fn reclaim_sidecars(&self, replacements: &IndexMap<String, String>, cx: &Context) {
+    async fn reclaim_sidecars(
+        &self,
+        replacements: &IndexMap<String, impl AsRef<str>>,
+        cx: &Context,
+    ) {
         for (file, content) in replacements {
-            self.replace_sidecar(file, content, cx).await;
+            self.replace_sidecar(file, content.as_ref(), cx).await;
         }
     }
 
@@ -1208,14 +1093,15 @@ impl JsonlStorage {
         let fs = &*self.fs;
         let directory = self.directory.as_str();
         let main = read_lines(fs, &self.main_path, MAIN_FILE, cx, parse_main_marker).await?;
-        let mut previous_seq = 0;
-        for marker in &main.lines {
-            if marker.value.seq <= previous_seq {
-                return Err(corruption(format!(
-                    "Commit sequence does not strictly increase in {MAIN_FILE}"
-                )));
-            }
-            previous_seq = marker.value.seq;
+        if !main
+            .lines
+            .iter()
+            .map(|line| line.value.seq)
+            .is_sorted_by(|a, b| a < b)
+        {
+            return Err(corruption(format!(
+                "Commit sequence does not strictly increase in {MAIN_FILE}"
+            )));
         }
 
         let listed = fs
@@ -1244,39 +1130,33 @@ impl JsonlStorage {
             .collect();
         sidecar_files.sort_unstable();
 
-        let mut parsed_files: Vec<(String, ParsedFile<SidecarRecord>)> = Vec::new();
+        let mut parsed_files = Vec::with_capacity(sidecar_files.len());
         for file in sidecar_files {
-            let path = fs
-                .join_path(&[directory, file], cx)
-                .await
-                .map_err(|error| failed(error_from_file("path join", error)))?;
+            let path = self.resolve_file(file, cx).await?;
             let parsed = read_lines(fs, &path, file, cx, |text, line| {
                 parse_sidecar_record(text, file, line)
             })
             .await?;
-            let mut previous: Option<&SidecarRecord> = None;
-            for line in &parsed.lines {
-                if let Some(previous) = previous {
-                    if line.value.seq < previous.seq
-                        || (line.value.seq == previous.seq
-                            && line.value.ordinal <= previous.ordinal)
-                    {
-                        return Err(corruption(format!(
-                            "Sidecar records are out of order in {file}"
-                        )));
-                    }
-                }
-                previous = Some(&line.value);
+            if !parsed
+                .lines
+                .iter()
+                .map(|line| line.value.position())
+                .is_sorted_by(|a, b| a < b)
+            {
+                return Err(corruption(format!(
+                    "Sidecar records are out of order in {file}"
+                )));
             }
-            parsed_files.push((file.to_owned(), parsed));
+            parsed_files.push((file, Sidecar::from_file(file), parsed));
         }
-        let record_by_key: HashMap<SidecarKey, &SidecarRecord> = parsed_files
+        let mut record_by_key: RecordIndex<'_> = parsed_files
             .iter()
-            .flat_map(|(file, parsed)| {
+            .filter_map(|(_, sidecar, parsed)| sidecar.map(|sidecar| (sidecar, parsed)))
+            .flat_map(|(sidecar, parsed)| {
                 parsed.lines.iter().map(move |line| {
                     (
-                        sidecar_key(file, line.value.seq, line.value.ordinal),
-                        &line.value,
+                        (sidecar, line.value.seq, line.value.ordinal),
+                        Some(&line.value),
                     )
                 })
             })
@@ -1288,7 +1168,11 @@ impl JsonlStorage {
         for marker in &main.lines {
             for operation in &marker.value.writes {
                 match operation {
-                    MainOperation::DocumentCreate { id, record, .. } => {
+                    MainOperation::Document {
+                        id,
+                        record: Some(record),
+                        ..
+                    } => {
                         if is_current_only(record) {
                             current_only_documents.insert(*id);
                         }
@@ -1302,7 +1186,7 @@ impl JsonlStorage {
                     MainOperation::TaskSidecar { id, .. } => {
                         final_task_is_live.insert(*id, true);
                     }
-                    MainOperation::Record(_) | MainOperation::DocumentChange { .. } => {}
+                    MainOperation::Record(_) | MainOperation::Document { record: None, .. } => {}
                 }
             }
         }
@@ -1314,49 +1198,23 @@ impl JsonlStorage {
         let mut latest_bases: HashMap<i64, (i64, i64)> = HashMap::new();
         for marker in &main.lines {
             for operation in &marker.value.writes {
-                let (id, ordinal) = match operation {
-                    MainOperation::DocumentCreate { id, ordinal, .. }
-                    | MainOperation::DocumentChange { id, ordinal } => (*id, *ordinal),
-                    MainOperation::Record(_)
-                    | MainOperation::Task { .. }
-                    | MainOperation::TaskSidecar { .. }
-                    | MainOperation::DocumentRetire { .. } => continue,
+                let MainOperation::Document { id, ordinal, .. } = *operation else {
+                    continue;
                 };
                 if !current_only_documents.contains(&id) {
                     continue;
                 }
-                let key = sidecar_key(&sidecar_file_name("doc", id), marker.value.seq, ordinal);
-                let Some(record) = record_by_key.get(&key) else {
-                    continue;
-                };
-                if !record.is_base_of(id) {
-                    continue;
-                }
-                let replace = match latest_bases.get(&id) {
-                    None => true,
-                    Some(&(seq, ordinal)) => {
-                        record.seq > seq || (record.seq == seq && record.ordinal > ordinal)
-                    }
-                };
-                if replace {
-                    latest_bases.insert(id, (record.seq, record.ordinal));
+                let key = (Sidecar::Document(id), marker.value.seq, ordinal);
+                if let Some(record) = record_by_key.get(&key).copied().flatten().filter(|record| {
+                    record.sidecar == Sidecar::Document(id)
+                        && get(&record.value, "kind").and_then(JsonValue::as_str) == Some("base")
+                }) {
+                    let latest = latest_bases.entry(id).or_default();
+                    *latest = (*latest).max(record.position());
                 }
             }
         }
 
-        let is_before_latest_base = |id: i64, seq: i64, ordinal: i64| {
-            latest_bases
-                .get(&id)
-                .is_some_and(|&(base_seq, base_ordinal)| {
-                    seq < base_seq || (seq == base_seq && ordinal < base_ordinal)
-                })
-        };
-        let terminal_tasks: HashSet<i64> = final_task_is_live
-            .iter()
-            .filter(|&(_, &live)| !live)
-            .map(|(&id, _)| id)
-            .collect();
-        let mut confirmed: HashSet<SidecarKey> = HashSet::new();
         for line in &main.lines {
             let marker = &line.value;
             let mut writes: Vec<JsonValue> = Vec::new();
@@ -1366,82 +1224,52 @@ impl JsonlStorage {
                     | MainOperation::Task { write, .. }
                     | MainOperation::DocumentRetire { write, .. } => writes.push(write.clone()),
                     MainOperation::TaskSidecar { id, ordinal } => {
-                        let optional = terminal_tasks.contains(id);
-                        let record = confirm_record(
-                            marker,
+                        let terminal = final_task_is_live.get(id) == Some(&false);
+                        let value = confirm_record(
+                            marker.seq,
                             *ordinal,
-                            &sidecar_file_name("task", *id),
-                            &record_by_key,
-                            &mut confirmed,
-                            optional,
+                            Sidecar::Task(*id),
+                            &mut record_by_key,
+                            terminal,
                         )?;
-                        if let Some(record) = record {
-                            let SidecarPayload::Task { id: task_id, value } = &record.payload
-                            else {
-                                return Err(corruption(format!(
-                                    "Confirmed task sidecar data does not match commit {}",
-                                    marker.seq
-                                )));
-                            };
-                            if task_id != id {
-                                return Err(corruption(format!(
-                                    "Confirmed task sidecar data does not match commit {}",
-                                    marker.seq
-                                )));
-                            }
-                            if !optional {
-                                writes.push(object([
-                                    ("type", "task".into()),
-                                    ("value", value.clone()),
-                                ]));
-                            }
+                        if let Some(value) = value.filter(|_| !terminal) {
+                            writes
+                                .push(object([("type", "task".into()), ("value", value.clone())]));
                         }
                     }
-                    MainOperation::DocumentCreate { id, ordinal, .. }
-                    | MainOperation::DocumentChange { id, ordinal } => {
+                    MainOperation::Document {
+                        id,
+                        ordinal,
+                        record,
+                    } => {
                         let reclaimed = retired_current_only.contains(id)
-                            || is_before_latest_base(*id, marker.seq, *ordinal);
-                        let record = confirm_record(
-                            marker,
+                            || latest_bases
+                                .get(id)
+                                .is_some_and(|&base| (marker.seq, *ordinal) < base);
+                        let content = confirm_record(
+                            marker.seq,
                             *ordinal,
-                            &sidecar_file_name("doc", *id),
-                            &record_by_key,
-                            &mut confirmed,
+                            Sidecar::Document(*id),
+                            &mut record_by_key,
                             reclaimed,
                         )?;
-                        let mut content: Option<JsonValue> = None;
                         if let Some(record) = record {
-                            match &record.payload {
-                                SidecarPayload::Document {
-                                    id: document_id,
-                                    content: record_content,
-                                } if document_id == id => content = Some(record_content.clone()),
-                                SidecarPayload::Document { .. } | SidecarPayload::Task { .. } => {
-                                    return Err(corruption(format!(
-                                        "Confirmed document sidecar data does not match commit {}",
-                                        marker.seq
-                                    )));
-                                }
+                            if content.is_some_and(|content| {
+                                get(content, "kind").and_then(JsonValue::as_str) != Some("base")
+                            }) {
+                                return Err(corruption(format!(
+                                    "Document creation lacks a confirmed base in commit {}",
+                                    marker.seq
+                                )));
                             }
-                        }
-                        if let MainOperation::DocumentCreate { record, .. } = operation {
-                            if let Some(content) = &content {
-                                if get(content, "kind").and_then(JsonValue::as_str) != Some("base")
-                                {
-                                    return Err(corruption(format!(
-                                        "Document creation lacks a confirmed base in commit {}",
-                                        marker.seq
-                                    )));
-                                }
-                            }
-                            let content = match content {
-                                Some(content) if !reclaimed => content,
-                                _ => object([
-                                    ("kind", "base".into()),
-                                    ("version", number(1)),
-                                    ("value", JsonValue::object()),
-                                ]),
-                            };
+                            let content =
+                                content.filter(|_| !reclaimed).cloned().unwrap_or_else(|| {
+                                    object([
+                                        ("kind", "base".into()),
+                                        ("version", number(1)),
+                                        ("value", JsonValue::object()),
+                                    ])
+                                });
                             writes.push(object([
                                 ("type", "document.create".into()),
                                 ("record", record.clone()),
@@ -1451,7 +1279,7 @@ impl JsonlStorage {
                             writes.push(object([
                                 ("type", "document.change".into()),
                                 ("id", number(*id)),
-                                ("content", content),
+                                ("content", content.clone()),
                             ]));
                         }
                     }
@@ -1461,70 +1289,50 @@ impl JsonlStorage {
         }
 
         let mut reclamations: IndexMap<String, String> = IndexMap::new();
-        for (file, parsed) in &parsed_files {
-            let mut unconfirmed_at: Option<usize> = None;
-            for line in &parsed.lines {
-                let key = sidecar_key(file, line.value.seq, line.value.ordinal);
-                if confirmed.contains(&key) {
-                    if unconfirmed_at.is_some() {
-                        return Err(corruption(format!(
-                            "Confirmed record follows an unconfirmed tail in {file}"
-                        )));
-                    }
-                } else if unconfirmed_at.is_none() {
-                    unconfirmed_at = Some(line.start);
+        for (file, sidecar, parsed) in &parsed_files {
+            let is_confirmed = |line: &ParsedLine<SidecarRecord>| {
+                sidecar.is_some_and(|sidecar| {
+                    record_by_key[&(sidecar, line.value.seq, line.value.ordinal)].is_none()
+                })
+            };
+            let count = parsed
+                .lines
+                .iter()
+                .take_while(|line| is_confirmed(line))
+                .count();
+            let (committed, tail) = parsed.lines.split_at(count);
+            if let Some((first, rest)) = tail.split_first() {
+                if rest.iter().any(is_confirmed) {
+                    return Err(corruption(format!(
+                        "Confirmed record follows an unconfirmed tail in {file}"
+                    )));
                 }
-            }
-            if let Some(size) = unconfirmed_at {
-                fs.truncate_file(&parsed.path, byte_size(size), cx)
+                fs.truncate_file(&parsed.path, byte_size(first.start), cx)
                     .await
                     .map_err(|error| {
                         failed(error_from_file(format!("tail truncation of {file}"), error))
                     })?;
             }
 
-            let numeric_id = file_numeric_id(file);
-            let confirmed_lines: Vec<&ParsedLine<SidecarRecord>> = parsed
-                .lines
-                .iter()
-                .filter(|line| {
-                    confirmed.contains(&sidecar_key(file, line.value.seq, line.value.ordinal))
-                })
-                .collect();
-            let mut retained: Option<Vec<&ParsedLine<SidecarRecord>>> = None;
-            if file.starts_with("task-")
-                && numeric_id.is_some_and(|id| terminal_tasks.contains(&id))
-            {
-                retained = Some(Vec::new());
-            } else if file.starts_with("doc-") {
-                if let Some(document_id) = numeric_id {
-                    if retired_current_only.contains(&document_id) {
-                        retained = Some(Vec::new());
-                    } else if latest_bases.contains_key(&document_id) {
-                        retained = Some(
-                            confirmed_lines
-                                .iter()
-                                .copied()
-                                .filter(|line| {
-                                    !is_before_latest_base(
-                                        document_id,
-                                        line.value.seq,
-                                        line.value.ordinal,
-                                    )
-                                })
-                                .collect(),
-                        );
-                    }
+            let first = match sidecar {
+                Some(Sidecar::Task(id)) if final_task_is_live.get(id) == Some(&false) => {
+                    committed.len()
                 }
-            }
-            if let Some(retained) = retained {
-                if retained.len() < confirmed_lines.len() || retained.is_empty() {
-                    let content = retained
-                        .iter()
-                        .map(|line| json_line(&line.value.raw))
-                        .collect();
-                    reclamations.insert(file.clone(), content);
+                Some(Sidecar::Document(id)) if retired_current_only.contains(id) => committed.len(),
+                Some(Sidecar::Document(id)) => {
+                    let Some(&base) = latest_bases.get(id) else {
+                        continue;
+                    };
+                    committed.partition_point(|line| line.value.position() < base)
                 }
+                Some(Sidecar::Task(_)) | None => continue,
+            };
+            if first > 0 || committed.is_empty() {
+                let content = committed[first..]
+                    .iter()
+                    .map(|line| json_line(&line.value.raw))
+                    .collect();
+                reclamations.insert((*file).to_owned(), content);
             }
         }
         // The recovered markers may never have been flushed (a crash between
@@ -1584,9 +1392,16 @@ impl JsonlStorage {
             .map_err(|error| failed(error_from_file("path join", error)))
     }
 
-    fn store(&self) -> Result<&MemoryStorage, StorageError> {
-        self.assert_usable()?;
-        Ok(&self.memory)
+    /// Like commits, reads check for closure or poison when first polled,
+    /// not when the caller obtains the future.
+    fn read<'a, T: 'a>(
+        &'a self,
+        read: impl FnOnce(&'a MemoryStorage) -> BoxFuture<'a, Result<T, StorageError>> + Send + 'a,
+    ) -> BoxFuture<'a, Result<T, StorageError>> {
+        Box::pin(async move {
+            self.assert_usable()?;
+            read(&self.memory).await
+        })
     }
 
     fn poison(&self, cause: impl Error + Send + Sync + 'static) -> StorageError {
@@ -1615,28 +1430,37 @@ impl JsonlStorage {
 }
 
 fn confirm_record<'a>(
-    marker: &MainMarker,
+    seq: i64,
     ordinal: i64,
-    file: &str,
-    record_by_key: &HashMap<SidecarKey, &'a SidecarRecord>,
-    confirmed: &mut HashSet<SidecarKey>,
+    sidecar: Sidecar,
+    record_by_key: &mut RecordIndex<'a>,
     optional: bool,
-) -> Result<Option<&'a SidecarRecord>, StorageError> {
-    let key = sidecar_key(file, marker.seq, ordinal);
-    if confirmed.contains(&key) {
-        return Err(corruption("Sidecar record is confirmed more than once"));
-    }
-    let Some(&record) = record_by_key.get(&key) else {
+) -> Result<Option<&'a JsonValue>, StorageError> {
+    let Some(slot) = record_by_key.get_mut(&(sidecar, seq, ordinal)) else {
         if optional {
             return Ok(None);
         }
+        let file = match sidecar {
+            Sidecar::Task(id) => sidecar_file_name("task", id),
+            Sidecar::Document(id) => sidecar_file_name("doc", id),
+        };
         return Err(corruption(format!(
-            "Missing confirmed sidecar record {file} at sequence {}",
-            marker.seq
+            "Missing confirmed sidecar record {file} at sequence {seq}"
         )));
     };
-    confirmed.insert(key);
-    Ok(Some(record))
+    let Some(record) = slot.take() else {
+        return Err(corruption("Sidecar record is confirmed more than once"));
+    };
+    if record.sidecar != sidecar {
+        let kind = match sidecar {
+            Sidecar::Task(_) => "task",
+            Sidecar::Document(_) => "document",
+        };
+        return Err(corruption(format!(
+            "Confirmed {kind} sidecar data does not match commit {seq}"
+        )));
+    }
+    Ok(Some(&record.value))
 }
 
 /// `Number(file.slice(file.indexOf("-") + 1, -".jsonl".length))`; `None` when
@@ -1741,7 +1565,7 @@ impl Storage for JsonlStorage {
     }
 
     fn mint_id(&self) -> BoxFuture<'_, Result<u64, StorageError>> {
-        Box::pin(async move { self.store()?.mint_id().await })
+        self.read(Storage::mint_id)
     }
 
     fn conversation<'a>(
@@ -1749,7 +1573,7 @@ impl Storage for JsonlStorage {
         id: ConversationId,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<ConversationRecord>, StorageError>> {
-        Box::pin(async move { self.store()?.conversation(id, cx).await })
+        self.read(move |store| store.conversation(id, cx))
     }
 
     fn scan_conversations<'a>(
@@ -1759,11 +1583,7 @@ impl Storage for JsonlStorage {
         cursor: Option<&'a Cursor>,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Page<ConversationRecord>, StorageError>> {
-        Box::pin(async move {
-            self.store()?
-                .scan_conversations(query, limit, cursor, cx)
-                .await
-        })
+        self.read(move |store| store.scan_conversations(query, limit, cursor, cx))
     }
 
     fn entry<'a>(
@@ -1771,7 +1591,7 @@ impl Storage for JsonlStorage {
         id: EntryId,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<StoredEntry>, StorageError>> {
-        Box::pin(async move { self.store()?.entry(id, cx).await })
+        self.read(move |store| store.entry(id, cx))
     }
 
     fn entry_in<'a>(
@@ -1780,7 +1600,7 @@ impl Storage for JsonlStorage {
         id: EntryId,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<StoredEntry>, StorageError>> {
-        Box::pin(async move { self.store()?.entry_in(conversation_id, id, cx).await })
+        self.read(move |store| store.entry_in(conversation_id, id, cx))
     }
 
     fn find_latest_head_marker<'a>(
@@ -1789,10 +1609,8 @@ impl Storage for JsonlStorage {
         at_or_before_entry_id: Option<EntryId>,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<EntryRecord>, StorageError>> {
-        Box::pin(async move {
-            self.store()?
-                .find_latest_head_marker(conversation_id, at_or_before_entry_id, cx)
-                .await
+        self.read(move |store| {
+            store.find_latest_head_marker(conversation_id, at_or_before_entry_id, cx)
         })
     }
 
@@ -1803,7 +1621,7 @@ impl Storage for JsonlStorage {
         cursor: Option<&'a Cursor>,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Page<EntryRecord>, StorageError>> {
-        Box::pin(async move { self.store()?.scan_entries(query, limit, cursor, cx).await })
+        self.read(move |store| store.scan_entries(query, limit, cursor, cx))
     }
 
     fn task<'a>(
@@ -1811,7 +1629,7 @@ impl Storage for JsonlStorage {
         id: TaskId,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<AnyTaskRecord>, StorageError>> {
-        Box::pin(async move { self.store()?.task(id, cx).await })
+        self.read(move |store| store.task(id, cx))
     }
 
     fn scan_tasks<'a>(
@@ -1821,7 +1639,7 @@ impl Storage for JsonlStorage {
         cursor: Option<&'a Cursor>,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Page<AnyTaskRecord>, StorageError>> {
-        Box::pin(async move { self.store()?.scan_tasks(query, limit, cursor, cx).await })
+        self.read(move |store| store.scan_tasks(query, limit, cursor, cx))
     }
 
     fn submission<'a>(
@@ -1829,7 +1647,7 @@ impl Storage for JsonlStorage {
         id: SubmissionId,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<SubmissionRecord>, StorageError>> {
-        Box::pin(async move { self.store()?.submission(id, cx).await })
+        self.read(move |store| store.submission(id, cx))
     }
 
     fn scan_submissions<'a>(
@@ -1839,11 +1657,7 @@ impl Storage for JsonlStorage {
         cursor: Option<&'a Cursor>,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Page<SubmissionRecord>, StorageError>> {
-        Box::pin(async move {
-            self.store()?
-                .scan_submissions(query, limit, cursor, cx)
-                .await
-        })
+        self.read(move |store| store.scan_submissions(query, limit, cursor, cx))
     }
 
     fn submission_by_request<'a>(
@@ -1852,11 +1666,7 @@ impl Storage for JsonlStorage {
         request_id: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<SubmissionRecord>, StorageError>> {
-        Box::pin(async move {
-            self.store()?
-                .submission_by_request(conversation_id, request_id, cx)
-                .await
-        })
+        self.read(move |store| store.submission_by_request(conversation_id, request_id, cx))
     }
 
     fn find_document<'a>(
@@ -1865,7 +1675,7 @@ impl Storage for JsonlStorage {
         at: DocumentPoint,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<DocumentRecord>, StorageError>> {
-        Box::pin(async move { self.store()?.find_document(address, at, cx).await })
+        self.read(move |store| store.find_document(address, at, cx))
     }
 
     fn document<'a>(
@@ -1874,7 +1684,7 @@ impl Storage for JsonlStorage {
         at: DocumentPoint,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<StoredDocument>, StorageError>> {
-        Box::pin(async move { self.store()?.document(id, at, cx).await })
+        self.read(move |store| store.document(id, at, cx))
     }
 
     fn scan_documents<'a>(
@@ -1884,7 +1694,7 @@ impl Storage for JsonlStorage {
         cursor: Option<&'a Cursor>,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Page<DocumentRecord>, StorageError>> {
-        Box::pin(async move { self.store()?.scan_documents(query, limit, cursor, cx).await })
+        self.read(move |store| store.scan_documents(query, limit, cursor, cx))
     }
 
     fn close<'a>(&'a self, cx: &'a Context) -> BoxFuture<'a, Result<(), StorageError>> {

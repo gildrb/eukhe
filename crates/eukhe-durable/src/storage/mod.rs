@@ -10,6 +10,42 @@ mod scan;
 
 pub use memory::{MemoryStorage, PreparedMemoryCommit};
 
+use crate::types::{
+    DocumentAddress, DocumentCreate, DocumentId, DocumentIdentity, DocumentRecordScope,
+    StoredDocument,
+};
+
+/// Exact logical address identity (TS `addressKey`): kind, scope, and
+/// singleton (`None`) or family member key.
+pub(crate) fn record_address(record: &impl DocumentIdentity) -> DocumentAddress {
+    DocumentAddress {
+        kind: record.kind().to_owned(),
+        scope: record.record_scope().scope(),
+        key: record.key().map(str::to_owned),
+    }
+}
+
+/// An untouched fork copies the stored base; an acquired one first migrates
+/// it. Both require the same conversation document and lifetime policy.
+pub(crate) fn checked_copy_source(
+    id: DocumentId,
+    stored: Option<StoredDocument>,
+    record: &DocumentCreate,
+) -> Result<StoredDocument, String> {
+    let stored = stored.ok_or_else(|| format!("Fork source document {id} cannot be read"))?;
+    let source = &stored.record;
+    if !matches!(source.scope, DocumentRecordScope::Conversation { .. })
+        || source.scope.semantics() != record.scope.semantics()
+        || source.kind != record.kind
+        || source.key != record.key
+    {
+        return Err(format!(
+            "Fork source document {id} does not match the copied record"
+        ));
+    }
+    Ok(stored)
+}
+
 /// Durable storage for the crate's tests: a JSONL directory that survives a
 /// simulated restart.
 #[cfg(test)]

@@ -77,13 +77,7 @@ impl PageItem for DocumentRecord {
 /// cursor or `after`; `Invalid storage cursor` unless a safe integer. The
 /// compiled core decides (`eukhe_bend::rules::scan::cursor_id`).
 pub(crate) fn cursor_id(cursor: Option<&Cursor>) -> Result<Option<i64>, StorageError> {
-    let field = cursor.and_then(|cursor| cursor.get("after"));
-    let after = super::scan::safe_after(field);
-    let read = cursor.map(|_| match (field, after) {
-        (None, _) => scan::After::Absent,
-        (Some(_), None) => scan::After::NotSafe,
-        (Some(_), Some(_)) => scan::After::Safe,
-    });
+    let (read, after) = super::scan::cursor_after(cursor);
     match expect_core(Entry::Scan, scan::cursor_id(read)) {
         scan::Id::Absent => Ok(None),
         scan::Id::After => Ok(after),
@@ -91,28 +85,19 @@ pub(crate) fn cursor_id(cursor: Option<&Cursor>) -> Result<Option<i64>, StorageE
     }
 }
 
-/// One page of at most `limit` of `values`, which holds up to `limit + 1`
-/// items; the extra item only signals a continuation after the last returned.
-/// The cursor carries the scan's `order`.
-pub(crate) fn page<T: PageItem>(
-    mut values: Vec<T>,
+/// Clone at most `limit` records; the extra item only signals a continuation
+/// after the last returned. The cursor carries the scan's `order`.
+pub(crate) fn page<'a, T: PageItem + Clone + 'a>(
+    mut values: impl Iterator<Item = &'a T>,
     limit: usize,
     order: ScanOrder,
 ) -> crate::types::Page<T> {
-    if values.len() <= limit {
-        return crate::types::Page {
-            items: values,
-            next: None,
-        };
-    }
-    values.truncate(limit);
+    let items: Vec<T> = values.by_ref().take(limit).cloned().collect();
     let next = values
-        .last()
+        .next()
+        .and_then(|_| items.last())
         .map(|last| super::scan::next_cursor(last.page_id(), order));
-    crate::types::Page {
-        items: values,
-        next,
-    }
+    crate::types::Page { items, next }
 }
 
 /// Whether the incarnation is alive at `at`: `createdAt <= at < retiredAt`.

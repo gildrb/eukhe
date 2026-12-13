@@ -29,13 +29,9 @@ pub(crate) fn scan_start(
     cursor: Option<&Cursor>,
     fallback: ScanOrder,
 ) -> Result<ScanStart, StorageError> {
-    let after = cursor.and_then(|cursor| safe_after(cursor.get("after")));
-    let read = cursor.map(|cursor| scan::Cursor {
-        after: match (cursor.get("after"), after) {
-            (None, _) => scan::After::Absent,
-            (Some(_), None) => scan::After::NotSafe,
-            (Some(_), Some(_)) => scan::After::Safe,
-        },
+    let (read, after) = cursor_after(cursor);
+    let read = cursor.zip(read).map(|(cursor, after)| scan::Cursor {
+        after,
         mark: match cursor.get("order") {
             None => scan::Mark::Absent,
             Some(JsonValue::String(order)) if &**order == "ascending" => scan::Mark::Ascending,
@@ -58,21 +54,29 @@ pub(crate) fn scan_start(
     }
 }
 
-/// A cursor's `after` value, when it is a safe integer.
-pub(crate) fn safe_after(after: Option<&JsonValue>) -> Option<i64> {
-    match after.and_then(JsonValue::as_number) {
-        Some(number)
-            if number.is_integer() && number.get().abs() <= eukhe_chord::json::MAX_SAFE_INTEGER =>
-        {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a safe integer fits i64 exactly"
-            )]
-            let after = number.get() as i64;
-            Some(after)
-        }
-        _ => None,
+pub(super) fn cursor_after(cursor: Option<&Cursor>) -> (Option<scan::After>, Option<i64>) {
+    let field = cursor.and_then(|cursor| cursor.get("after"));
+    let after = safe_integer(field);
+    let read = cursor.map(|_| match (field, after) {
+        (None, _) => scan::After::Absent,
+        (Some(_), None) => scan::After::NotSafe,
+        (Some(_), Some(_)) => scan::After::Safe,
+    });
+    (read, after)
+}
+
+/// JS `Number.isSafeInteger`, returning the integer.
+pub(super) fn safe_integer(value: Option<&JsonValue>) -> Option<i64> {
+    let number = value?.as_f64()?;
+    if number.fract() != 0.0 || number.abs() > eukhe_chord::json::MAX_SAFE_INTEGER {
+        return None;
     }
+    // Lossless: an integral value within ±(2^53 - 1).
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a safe integer fits i64 exactly"
+    )]
+    Some(number as i64)
 }
 
 fn order_of(order: ScanOrder) -> scan::Order {

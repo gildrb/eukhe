@@ -14,6 +14,7 @@ use eukhe_chord::context::Context;
 use eukhe_chord::delta::{track, Change, Draft, Op, Prepared, Tracker};
 use eukhe_chord::json::{JsonObject, JsonValue};
 use futures::future::{BoxFuture, FutureExt, Shared};
+use indexmap::IndexMap;
 use tokio::sync::watch;
 
 use crate::documents::{
@@ -23,15 +24,16 @@ use crate::documents::{
 };
 use crate::entries::Entry;
 use crate::errors::ReadAfterWrite;
+use crate::storage::{checked_copy_source, record_address};
 use crate::types::{
     AnyTaskRecord, CheckpointInfo, ConversationId, ConversationOwner, ConversationOwnership,
     ConversationParent, ConversationQuery, ConversationRecord, Cursor, DocumentAddress,
     DocumentBase, DocumentCommitChange, DocumentContent, DocumentCopySource, DocumentCreate,
-    DocumentFork, DocumentId, DocumentIdentity, DocumentPoint, DocumentQuery, DocumentRecord,
-    DocumentRecordScope, DocumentScope, EntryData, EntryDraft, EntryHead, EntryId, EntryQuery,
-    EntryRecord, Page, Seq, Storage, StorageWrite, SubmissionCreate, SubmissionId,
-    SubmissionRecord, SubmissionSettlement, TaskId, TaskOptions, TaskOwnership, TaskQuery,
-    TaskState, TaskStatus, TypedEntry, TypedEntryDraft, ROOT_CONVERSATION_ID,
+    DocumentFork, DocumentId, DocumentPoint, DocumentQuery, DocumentRecord, DocumentRecordScope,
+    DocumentScope, EntryData, EntryDraft, EntryHead, EntryId, EntryQuery, EntryRecord, Page, Seq,
+    Storage, StorageWrite, SubmissionCreate, SubmissionId, SubmissionRecord, SubmissionSettlement,
+    TaskId, TaskOptions, TaskOwnership, TaskQuery, TaskState, TaskStatus, TypedEntry,
+    TypedEntryDraft, ROOT_CONVERSATION_ID,
 };
 
 use super::error::{SessionError, SessionResult};
@@ -220,12 +222,23 @@ pub(super) struct DocumentEntry {
     pub(super) retire_on_commit: bool,
 }
 
-/// The logical address of a document record.
-pub(crate) fn record_address(record: &impl DocumentIdentity) -> DocumentAddress {
-    DocumentAddress {
-        kind: record.kind().to_owned(),
-        scope: record.record_scope().scope(),
-        key: record.key().map(str::to_owned),
+impl DocumentEntry {
+    fn pending(resolved: ResolvedAddress, definition: &Definition) -> Self {
+        Self {
+            address_id: resolved.id,
+            address: resolved.address,
+            definition: Some(definition.clone()),
+            draft: None,
+            target: None,
+            change: None,
+            prepared: None,
+            retire_on_commit: false,
+        }
+    }
+
+    fn begin(&mut self, target: DocumentTarget, change: Change) -> SessionResult<Draft> {
+        self.target = Some(target);
+        Ok(self.change.insert(change).state()?)
     }
 }
 
@@ -241,7 +254,7 @@ struct TxState {
     fork_source_document_ids: HashSet<DocumentId>,
     /// One entry per task touched by a public read, candidate write, or
     /// document-owner lookup, in first-touch order.
-    tasks: Vec<(TaskId, TransactionTask)>,
+    tasks: IndexMap<TaskId, TransactionTask>,
     /// Submissions created by this transaction, in creation order.
     submissions: Vec<(SubmissionId, SubmissionRecord)>,
     /// Submission settlements and placements in staging order.
@@ -256,20 +269,15 @@ struct TxState {
 
 impl TxState {
     fn task_entry(&mut self, id: TaskId) -> &mut TransactionTask {
-        let index = if let Some(index) = self.tasks.iter().position(|(task_id, _)| *task_id == id) {
-            index
-        } else {
-            self.tasks.push((id, TransactionTask::default()));
-            self.tasks.len() - 1
-        };
-        &mut self.tasks[index].1
+        self.tasks.entry(id).or_default()
     }
 
-    fn task(&self, id: TaskId) -> Option<&TransactionTask> {
-        self.tasks
-            .iter()
-            .find(|(task_id, _)| *task_id == id)
-            .map(|(_, task)| task)
+    fn stage_document(&mut self, entry: DocumentEntry) -> usize {
+        let index = self.documents.len();
+        self.latest_document_by_address
+            .insert(entry.address_id.clone(), index);
+        self.documents.push(entry);
+        index
     }
 
     fn abort_changes(&self) {
@@ -397,16 +405,19 @@ impl Tx {
         self.track(read)
     }
 
+    fn table_write(&self) -> SessionResult<MutexGuard<'_, TxState>> {
+        let mut state = self.lock();
+        state.assert_open()?;
+        state.has_table_write = true;
+        Ok(state)
+    }
+
     fn write<T: Send + 'static>(
         &self,
         write: impl Future<Output = SessionResult<T>> + Send + 'static,
     ) -> TxFuture<T> {
-        {
-            let mut state = self.lock();
-            if let Err(error) = state.assert_open() {
-                return rejected(error);
-            }
-            state.has_table_write = true;
+        if let Err(error) = self.table_write() {
+            return rejected(error);
         }
         self.track(write)
     }
@@ -582,10 +593,6 @@ impl Tx {
         ownership: ConversationOwnership,
         reserved_id: Option<ConversationId>,
     ) -> SessionResult<ConversationRecord> {
-        let owner_task_id = match ownership {
-            ConversationOwnership::Ownerless => None,
-            ConversationOwnership::Task { task_id } => Some(task_id),
-        };
         let storage = self.storage();
         let id = match reserved_id {
             Some(id) => id,
@@ -593,7 +600,10 @@ impl Tx {
         };
         self.assert_open()?;
         let mut owner = None;
-        if let Some(owner_task_id) = owner_task_id {
+        if let ConversationOwnership::Task {
+            task_id: owner_task_id,
+        } = ownership
+        {
             let task = self.current_task(owner_task_id).await?;
             self.assert_open()?;
             let Some(task) = task else {
@@ -639,10 +649,7 @@ impl Tx {
                     prepared: None,
                     retire_on_commit: false,
                 };
-                let key = entry.address_id.clone();
-                state.documents.push(entry);
-                let index = state.documents.len() - 1;
-                state.latest_document_by_address.insert(key, index);
+                state.stage_document(entry);
             }
             if let Some(parent) = parent {
                 state
@@ -747,13 +754,14 @@ impl Tx {
                         "A child task cannot be background",
                     ));
                 }
-                if let Some(conversation_id) = options.conversation_id {
-                    if conversation_id != owner.conversation_id {
-                        return Err(SessionError::error(format!(
-                            "A child task lives in its owner's conversation {}",
-                            owner.conversation_id
-                        )));
-                    }
+                if options
+                    .conversation_id
+                    .is_some_and(|id| id != owner.conversation_id)
+                {
+                    return Err(SessionError::error(format!(
+                        "A child task lives in its owner's conversation {}",
+                        owner.conversation_id
+                    )));
                 }
             }
             let conversation_id = owner
@@ -821,10 +829,7 @@ impl Tx {
         id: SubmissionId,
         settlement: SubmissionSettlement,
     ) -> SessionResult<()> {
-        let mut state = self.lock();
-        state.assert_open()?;
-        state.has_table_write = true;
-        state
+        self.table_write()?
             .submission_changes
             .push((id, SubmissionChange::Settle(settlement)));
         Ok(())
@@ -837,10 +842,7 @@ impl Tx {
     ///
     /// `Transaction has settled` after the callback settled.
     pub fn place_submission(&self, id: SubmissionId, entry: EntryId) -> SessionResult<()> {
-        let mut state = self.lock();
-        state.assert_open()?;
-        state.has_table_write = true;
-        state
+        self.table_write()?
             .submission_changes
             .push((id, SubmissionChange::Placed(entry)));
         Ok(())
@@ -854,10 +856,7 @@ impl Tx {
     /// The transaction settled, the task already has a terminal candidate, or
     /// the record moves the task to another conversation.
     pub fn set_task(&self, value: AnyTaskRecord) -> SessionResult<()> {
-        let mut state = self.lock();
-        state.assert_open()?;
-        state.has_table_write = true;
-        let host = Arc::clone(&self.inner.host);
+        let mut state = self.table_write()?;
         let task = state.task_entry(value.id);
         let candidate = task.write.as_ref().map(|(_, record)| record);
         if candidate.is_some_and(|candidate| candidate.state.status() == TaskStatus::Terminal) {
@@ -872,11 +871,11 @@ impl Tx {
                 value.id
             )));
         }
-        let kind = match &task.write {
-            Some((TaskWriteKind::Create, _)) => TaskWriteKind::Create,
-            Some((TaskWriteKind::Replace, _)) | None => TaskWriteKind::Replace,
-        };
-        let value = stamp_times(value, candidate, || host.now());
+        let kind = task
+            .write
+            .as_ref()
+            .map_or(TaskWriteKind::Replace, |(kind, _)| *kind);
+        let value = stamp_times(value, candidate, || self.inner.host.now());
         task.write = Some((kind, value));
         Ok(())
     }
@@ -887,8 +886,8 @@ impl Tx {
     pub fn staged_tasks(&self) -> Vec<AnyTaskRecord> {
         self.lock()
             .tasks
-            .iter()
-            .filter_map(|(_, task)| task.write.as_ref().map(|(_, record)| record.clone()))
+            .values()
+            .filter_map(|task| task.write.as_ref().map(|(_, record)| record.clone()))
             .collect()
     }
 
@@ -955,7 +954,8 @@ impl Tx {
         }
         if let DocumentScope::Task { task_id } = resolved.address.scope {
             if state
-                .task(task_id)
+                .tasks
+                .get(&task_id)
                 .and_then(|task| task.write.as_ref())
                 .is_some_and(|(_, record)| record.state.status() == TaskStatus::Terminal)
             {
@@ -987,18 +987,7 @@ impl Tx {
             }
         }
         let seed = if definition.is_family() { seed } else { None };
-        state.documents.push(DocumentEntry {
-            address_id: resolved.id.clone(),
-            address: resolved.address,
-            definition: Some(definition.clone()),
-            draft: None,
-            target: None,
-            change: None,
-            prepared: None,
-            retire_on_commit: false,
-        });
-        let index = state.documents.len() - 1;
-        state.latest_document_by_address.insert(resolved.id, index);
+        let index = state.stage_document(DocumentEntry::pending(resolved, definition));
         // Capture retirement before awaiting so a pending old acquisition and
         // its replacement stay distinct.
         let tx = self.clone();
@@ -1039,18 +1028,9 @@ impl Tx {
                 return self.track(async move { draft.await.map(|_| ()) });
             }
         }
-        state.documents.push(DocumentEntry {
-            address_id: resolved.id.clone(),
-            address: resolved.address,
-            definition: Some(definition.clone()),
-            draft: None,
-            target: None,
-            change: None,
-            prepared: None,
-            retire_on_commit: true,
-        });
-        let index = state.documents.len() - 1;
-        state.latest_document_by_address.insert(resolved.id, index);
+        let mut entry = DocumentEntry::pending(resolved, definition);
+        entry.retire_on_commit = true;
+        let index = state.stage_document(entry);
         drop(state);
         let tx = self.clone();
         self.track(async move { tx.find_retirement(index).await })
@@ -1095,10 +1075,7 @@ impl Tx {
             check_record_scope(definition.as_ref(), &loaded.record)?;
             check_record_version(definition.as_ref(), &loaded.record, loaded.stored_version())?;
             let change = loaded.tracker.begin_change();
-            let entry = &mut state.documents[index];
-            entry.target = Some(DocumentTarget::Loaded(loaded));
-            entry.change = Some(change.clone());
-            return Ok(change.state()?);
+            return state.documents[index].begin(DocumentTarget::Loaded(loaded), change);
         }
         self.assert_open()?;
         match address.scope {
@@ -1126,14 +1103,14 @@ impl Tx {
         let record = document_create(definition.as_ref(), &address, id)?;
         let tracker = track(JsonValue::Object(value))?;
         let change = tracker.begin_change();
-        let entry = &mut state.documents[index];
-        entry.target = Some(DocumentTarget::Created {
-            record,
-            version: definition.version(),
-            tracker,
-        });
-        entry.change = Some(change.clone());
-        Ok(change.state()?)
+        state.documents[index].begin(
+            DocumentTarget::Created {
+                record,
+                version: definition.version(),
+                tracker,
+            },
+            change,
+        )
     }
 
     async fn acquire_fork_copy(
@@ -1148,25 +1125,8 @@ impl Tx {
             .document(source.id, source.at, self.context())
             .await?;
         self.assert_open()?;
-        let Some(stored) = stored else {
-            return Err(SessionError::error(format!(
-                "Fork source document {} cannot be read",
-                source.id
-            )));
-        };
-        let matches = matches!(
-            stored.record.scope,
-            DocumentRecordScope::Conversation { .. }
-        ) && stored.record.kind == record.kind
-            && stored.record.key == record.key
-            && stored.record.scope.history() == record.scope.history()
-            && stored.record.scope.fork() == record.scope.fork();
-        if !matches {
-            return Err(SessionError::error(format!(
-                "Fork source document {} does not match the copied record",
-                source.id
-            )));
-        }
+        let stored =
+            checked_copy_source(source.id, stored, &record).map_err(SessionError::error)?;
         let value = materialize_document_value(
             definition.as_ref(),
             &record,
@@ -1180,13 +1140,14 @@ impl Tx {
         let version = definition.version();
         let entry = &mut state.documents[index];
         entry.definition = Some(definition);
-        entry.target = Some(DocumentTarget::Created {
-            record,
-            version,
-            tracker,
-        });
-        entry.change = Some(change.clone());
-        Ok(change.state()?)
+        entry.begin(
+            DocumentTarget::Created {
+                record,
+                version,
+                tracker,
+            },
+            change,
+        )
     }
 
     async fn find_retirement(&self, index: usize) -> SessionResult<()> {
@@ -1377,9 +1338,11 @@ impl Tx {
             .lock()
             .tasks
             .iter()
-            .filter_map(|(id, task)| match &task.write {
-                Some((TaskWriteKind::Replace, record)) => Some((*id, record.conversation_id)),
-                Some((TaskWriteKind::Create, _)) | None => None,
+            .filter_map(|(id, task)| {
+                let (TaskWriteKind::Replace, record) = task.write.as_ref()? else {
+                    return None;
+                };
+                Some((*id, record.conversation_id))
             })
             .collect();
         for (id, conversation_id) in replaced {
@@ -1400,15 +1363,15 @@ impl Tx {
 
         self.retire_terminal_task_documents(&mut plans).await?;
         self.resolve_publication_conversations(&mut plans).await?;
-        self.resolve_submission_changes().await?;
+        let submissions = self.resolve_submission_changes().await?;
 
         let mut state = self.lock();
         let mut writes = std::mem::take(&mut state.writes);
-        for (_, value) in &state.submissions {
-            writes.push(StorageWrite::Submission {
-                value: value.clone(),
-            });
-        }
+        writes.extend(
+            submissions
+                .into_iter()
+                .map(|(_, value)| StorageWrite::Submission { value }),
+        );
         for (_, task) in &state.tasks {
             if let Some((_, record)) = &task.write {
                 writes.push(StorageWrite::Task {
@@ -1470,8 +1433,8 @@ impl Tx {
         let terminal_tasks: Vec<(TaskId, TaskWriteKind)> = self
             .lock()
             .tasks
-            .iter()
-            .filter_map(|(_, task)| {
+            .values()
+            .filter_map(|task| {
                 task.write.as_ref().and_then(|(kind, record)| {
                     (record.state.status() == TaskStatus::Terminal).then_some((record.id, *kind))
                 })
@@ -1569,40 +1532,42 @@ impl Tx {
 
     /// Apply staged submission settlements and placements to the latest
     /// candidate records, falling back to committed state.
-    async fn resolve_submission_changes(&self) -> SessionResult<()> {
+    async fn resolve_submission_changes(
+        &self,
+    ) -> SessionResult<Vec<(SubmissionId, SubmissionRecord)>> {
         let storage = self.storage();
-        let changes = std::mem::take(&mut self.lock().submission_changes);
+        let (mut submissions, changes) = {
+            let mut state = self.lock();
+            (
+                std::mem::take(&mut state.submissions),
+                std::mem::take(&mut state.submission_changes),
+            )
+        };
         for (id, change) in &changes {
-            let staged = self
-                .lock()
-                .submissions
-                .iter()
-                .find(|(submission_id, _)| submission_id == id)
-                .map(|(_, record)| record.clone());
-            let current = if let Some(record) = staged {
-                Some(record)
+            let staged = submissions
+                .iter_mut()
+                .find(|(submission_id, _)| submission_id == id);
+            let committed;
+            let current = if let Some((_, record)) = &staged {
+                record
             } else {
-                storage.submission(*id, self.context()).await?
+                committed = storage
+                    .submission(*id, self.context())
+                    .await?
+                    .ok_or_else(|| {
+                        SessionError::error(format!("Submission {id} does not exist"))
+                    })?;
+                &committed
             };
-            let Some(current) = current else {
-                return Err(SessionError::error(format!(
-                    "Submission {id} does not exist"
-                )));
-            };
-            if let Some(next) = apply_submission_change(&current, change)? {
-                let mut state = self.lock();
-                match state
-                    .submissions
-                    .iter_mut()
-                    .find(|(submission_id, _)| submission_id == id)
-                {
+            if let Some(next) = apply_submission_change(current, change)? {
+                match staged {
                     Some((_, record)) => *record = next,
-                    None => state.submissions.push((*id, next)),
+                    None => submissions.push((*id, next)),
                 }
             }
         }
 
-        Ok(())
+        Ok(submissions)
     }
 
     /// New owned work needs a live owner, judged on the owner's final
@@ -1708,7 +1673,8 @@ impl Tx {
     async fn current_task(&self, id: TaskId) -> SessionResult<Option<AnyTaskRecord>> {
         let candidate = self
             .lock()
-            .task(id)
+            .tasks
+            .get(&id)
             .and_then(|task| task.write.as_ref())
             .map(|(_, record)| record.clone());
         match candidate {
