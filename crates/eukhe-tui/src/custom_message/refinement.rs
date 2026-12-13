@@ -99,10 +99,10 @@ impl<'a> Edit<'a> {
 
 /// TS `isRefinementOutcomeMessage` (summary + scope + applied-edit list)
 /// with the full outcome shape; malformed payloads render the notice.
-pub(crate) fn refinement_outcome_entries(
+pub(super) fn refinement_outcome_entry(
     content: &eukhe_types::ai::UserContent,
     details: &Value,
-) -> Vec<ChatEntry> {
+) -> ChatEntry {
     let head = details
         .is_object()
         .then(|| OutcomeHead::deserialize(details).ok())
@@ -118,14 +118,13 @@ pub(crate) fn refinement_outcome_entries(
         });
     let (Some(head), Some(edits), eukhe_types::ai::UserContent::Text(_)) = (head, edits, content)
     else {
-        return vec![ChatEntry::Status {
+        return ChatEntry::Status {
             text: "[Malformed refinement outcome message]".to_string(),
             kind: StatusKind::Error,
-        }];
+        };
     };
-    let applied: Vec<&Edit<'_>> = edits.iter().filter(|edit| edit.applied).collect();
     let rollback_of = details.get("rollbackOf").and_then(Value::as_str);
-    let outcome = refinement_outcome_line(edits.len(), &applied, rollback_of);
+    let outcome = refinement_outcome_line(&edits, rollback_of);
     let scope = head.scope.as_str();
     let meta = format!(
         "{outcome} - Refinement {} - {scope}{}",
@@ -140,47 +139,34 @@ pub(crate) fn refinement_outcome_entries(
     } else {
         outcome
     };
-    vec![ChatEntry::RefinementOutcome(Box::new(
-        RefinementOutcomeRow {
-            header,
-            summary: head.summary.to_string(),
-            meta,
-            edits: edits
-                .iter()
-                .map(|edit| refinement_edit_row(edit, scope))
-                .collect(),
-        },
-    ))]
+    ChatEntry::RefinementOutcome(Box::new(RefinementOutcomeRow {
+        header,
+        summary: head.summary.to_string(),
+        meta,
+        edits: edits
+            .iter()
+            .map(|edit| refinement_edit_row(edit, scope))
+            .collect(),
+    }))
 }
 
 /// TS `refinementHeader`: the outcome line over the applied edit list.
-fn refinement_outcome_line(
-    edit_count: usize,
-    applied: &[&Edit<'_>],
-    rollback_of: Option<&str>,
-) -> String {
-    let operation = if rollback_of.is_some() {
-        "Harness rollback"
+fn refinement_outcome_line(edits: &[Edit<'_>], rollback_of: Option<&str>) -> String {
+    let (unchanged, operation, partial) = if rollback_of.is_some() {
+        ("Harness rollback", "Harness rollback", "rolled back")
     } else {
-        "Harness refinement"
+        ("Harness", "Harness refinement", "refined")
     };
-    if edit_count == 0 {
-        return if rollback_of.is_some() {
-            "Harness rollback unchanged - no edits applied".to_string()
-        } else {
-            "Harness unchanged - no edits applied".to_string()
-        };
-    }
-    let [first, ..] = applied else {
+    let [first, ..] = edits else {
+        return format!("{unchanged} unchanged - no edits applied");
+    };
+    let edit_count = edits.len();
+    let count = edits.iter().filter(|edit| edit.applied).count();
+    if count == 0 {
         return format!("{operation} failed - 0/{edit_count} edits applied");
-    };
-    let count = applied.len();
+    }
     if count < edit_count {
-        return if rollback_of.is_some() {
-            format!("Harness partially rolled back - {count}/{edit_count} edits applied")
-        } else {
-            format!("Harness partially refined - {count}/{edit_count} edits applied")
-        };
+        return format!("Harness partially {partial} - {count}/{edit_count} edits applied");
     }
     if rollback_of.is_some() {
         return format!(
@@ -188,12 +174,12 @@ fn refinement_outcome_line(
             if count == 1 { "" } else { "s" }
         );
     }
-    if !applied.iter().all(|edit| edit.kind == first.kind) {
+    if !edits.iter().all(|edit| edit.kind == first.kind) {
         return format!("Harness refined - {count} edits applied");
     }
     // TS: `memory` pluralizes to `memories`, every other kind just
     // appends `s`; mixed actions collapse to `changed`.
-    let action = if applied.iter().all(|edit| edit.action == first.action) {
+    let action = if edits.iter().all(|edit| edit.action == first.action) {
         let (_, past, _) = first.action.verbs();
         past
     } else {
@@ -274,18 +260,18 @@ fn field_value_lines(value: Option<&Value>) -> Vec<String> {
 }
 
 /// One entry's field rows (TS `entryFieldRows`).
-fn entry_field_rows(entry: &Value) -> Vec<EditField> {
-    EDIT_FIELDS
-        .iter()
-        .filter_map(|(key, label)| {
-            let value = field_value_lines(entry.get(*key));
-            (!value.is_empty()).then(|| EditField {
-                label: (*label).to_string(),
-                value,
-                change: None,
-            })
+fn entry_field_rows<'a>(
+    entry: &'a Value,
+    prefix: &'static str,
+) -> impl Iterator<Item = EditField> + 'a {
+    EDIT_FIELDS.iter().filter_map(move |(key, label)| {
+        let value = field_value_lines(entry.get(*key));
+        (!value.is_empty()).then(|| EditField {
+            label: format!("{prefix}{label}"),
+            value,
+            change: None,
         })
-        .collect()
+    })
 }
 
 /// The edit fields for one edit (TS `editFieldRows`): failed edits show
@@ -296,69 +282,49 @@ fn edit_field_rows(edit: &Edit<'_>) -> Vec<EditField> {
     let before = raw.get("before").filter(|v| v.is_object());
     let after = raw.get("after").filter(|v| v.is_object());
     if !edit.applied {
-        let proposed = entry_field_rows(after.unwrap_or(raw));
-        return match before {
-            None => proposed,
-            Some(before) => {
-                let mut rows: Vec<EditField> = entry_field_rows(before)
-                    .into_iter()
-                    .map(|field| EditField {
-                        label: format!("Before {}", field.label),
-                        ..field
-                    })
-                    .collect();
-                rows.extend(proposed.into_iter().map(|field| EditField {
-                    label: format!("Proposed {}", field.label),
-                    ..field
-                }));
-                rows
-            }
-        };
+        let proposed = after.unwrap_or(raw);
+        if let Some(before) = before {
+            return entry_field_rows(before, "Before ")
+                .chain(entry_field_rows(proposed, "Proposed "))
+                .collect();
+        }
+        return entry_field_rows(proposed, "").collect();
     }
-    if let (Some(before), Some(after)) = (before, after) {
-        // TS `updateFieldRows`: one plain row per unchanged field, -/+ for
-        // changed ones. Rows hold no newline, so row equality is the
-        // joined-text equality.
-        return EDIT_FIELDS
-            .iter()
-            .filter_map(|(key, label)| {
-                let removed = field_value_lines(before.get(*key));
-                let added = field_value_lines(after.get(*key));
-                if removed.is_empty() && added.is_empty() {
-                    return None;
-                }
-                let label = (*label).to_string();
-                if removed == added {
-                    return Some(EditField {
-                        label,
-                        value: added,
-                        change: None,
-                    });
-                }
-                Some(EditField {
-                    label,
-                    value: Vec::new(),
-                    change: Some((removed, added)),
-                })
-            })
-            .collect();
-    }
-    let fields = entry_field_rows(after.or(before).unwrap_or(raw));
-    // TS: delete moves the value to the removed rows, create to the added
+
+    // Both sides present always describe an update. With one entry,
+    // delete moves the value to the removed rows, create to the added
     // rows (one branch or the other, never both).
-    if edit.action == EditAction::Update {
-        return fields;
-    }
-    fields
-        .into_iter()
-        .map(|field| EditField {
-            label: field.label,
-            value: Vec::new(),
-            change: Some(match edit.action {
-                EditAction::Delete => (field.value, Vec::new()),
-                EditAction::Create => (Vec::new(), field.value),
-                EditAction::Update => (Vec::new(), Vec::new()),
-            }),
+    let (before, after) = if before.is_some() && after.is_some() {
+        (before, after)
+    } else {
+        let entry = after.or(before).unwrap_or(raw);
+        match edit.action {
+            EditAction::Update => return entry_field_rows(entry, "").collect(),
+            EditAction::Delete => (Some(entry), None),
+            EditAction::Create => (None, Some(entry)),
+        }
+    };
+    // TS `updateFieldRows`: one plain row per unchanged field, -/+ for
+    // changed ones. Rows hold no newline, so row equality is the
+    // joined-text equality.
+    EDIT_FIELDS
+        .iter()
+        .filter_map(|(key, label)| {
+            let removed = field_value_lines(before.and_then(|entry| entry.get(*key)));
+            let added = field_value_lines(after.and_then(|entry| entry.get(*key)));
+            if removed.is_empty() && added.is_empty() {
+                return None;
+            }
+            let (value, change) = if removed == added {
+                (added, None)
+            } else {
+                (Vec::new(), Some((removed, added)))
+            };
+            Some(EditField {
+                label: (*label).to_string(),
+                value,
+                change,
+            })
         })
         .collect()
 }
@@ -402,14 +368,8 @@ fn line_diff<'a>(removed: &'a [String], added: &'a [String]) -> Vec<DiffOp<'a>> 
             j += 1;
         }
     }
-    while i < removed.len() {
-        ops.push(DiffOp::Removed(&removed[i]));
-        i += 1;
-    }
-    while j < added.len() {
-        ops.push(DiffOp::Added(&added[j]));
-        j += 1;
-    }
+    ops.extend(removed[i..].iter().map(|line| DiffOp::Removed(line)));
+    ops.extend(added[j..].iter().map(|line| DiffOp::Added(line)));
     ops
 }
 
@@ -512,13 +472,10 @@ mod tests {
     fn refinement_outcome_lines_match_ts() {
         // TS `refinementHeader` across the applied/total matrix.
         let edit = |applied: bool, kind: &str, action: &str| json!({ "action": action, "kind": kind, "id": "e", "applied": applied });
-        // TS `refinementHeader` filters `edits.filter((edit) => edit.applied)`
-        // before comparing to the total, so the helper passes only the
-        // applied edits as the applied list.
+        // Only a fully applied set contributes its kinds and actions.
         let line = |edits: Vec<serde_json::Value>, rollback: bool| {
             let edits: Vec<Edit<'_>> = edits.iter().filter_map(Edit::parse).collect();
-            let applied: Vec<&Edit<'_>> = edits.iter().filter(|edit| edit.applied).collect();
-            refinement_outcome_line(edits.len(), &applied, rollback.then_some("r"))
+            refinement_outcome_line(&edits, rollback.then_some("r"))
         };
         assert_eq!(
             line(

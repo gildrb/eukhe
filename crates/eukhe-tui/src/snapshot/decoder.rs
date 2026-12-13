@@ -4,7 +4,9 @@
 //! with their concern).
 use super::{assistant_value_to_entries, ChatEntry};
 use eukhe_types::acceptance::AcceptanceState;
-use eukhe_types::ai::{AssistantMessage, ServiceTier, StopReason, UserContent, UserContentBlock};
+use eukhe_types::ai::{
+    AssistantContentBlock, AssistantMessage, ServiceTier, StopReason, UserContent, UserContentBlock,
+};
 use eukhe_types::custom_type::CustomType;
 use eukhe_types::daemon::{
     BashRun, CompactionReason, CompactionResult, ErrorSeverity, Failover, MemoryUpdate,
@@ -207,84 +209,59 @@ pub fn event_to_update(event: SessionEvent) -> TurnUpdate {
         SessionEvent::TurnStart => TurnUpdate::TurnStarted,
         SessionEvent::AgentEnd { .. } => TurnUpdate::Idle,
         SessionEvent::TurnEnd { answer, error } => TurnUpdate::TurnEnded {
-            outcome: turn_outcome(answer.as_ref(), error.as_deref()),
+            outcome: turn_outcome(answer.as_ref(), error),
         },
         SessionEvent::PromptProgress { progress } => TurnUpdate::PromptProgress(progress),
+        // A user or custom row renders from its message_start twin.
+        SessionEvent::MessageStart {
+            message: AgentMessage::User(user),
+            ..
+        } => user_display_text(&user.content)
+            // Nothing to show: the transcript does not grow a blank row.
+            .map_or(TurnUpdate::StatusUpdate, TurnUpdate::UserMessage),
+        // Custom rows arrive as a message_start + message_end pair
+        // carrying the same payload; only the start adds the row.
+        SessionEvent::MessageStart {
+            message: AgentMessage::Custom(custom),
+            ..
+        } => {
+            let custom_type = CustomType::parse(&custom.custom_type);
+            let entry = crate::custom_message::custom_message_entry(
+                &custom_type,
+                &custom.content,
+                custom.display,
+                custom.details.as_ref(),
+            );
+            match entry {
+                Some(entry) if custom_type == CustomType::ProviderRetryOutcome => {
+                    TurnUpdate::RetryOutcomeRow(entry)
+                }
+                Some(entry) => TurnUpdate::CustomRow(entry),
+                None => TurnUpdate::StatusUpdate,
+            }
+        }
         SessionEvent::MessageStart {
             message,
             assistant_message_event,
-        } => match message {
-            AgentMessage::User(user) => match user_display_text(&user.content) {
-                Some(text) => TurnUpdate::UserMessage(text),
-                // Nothing to show: the transcript does not grow a blank row.
-                None => TurnUpdate::StatusUpdate,
-            },
-            AgentMessage::Assistant(message) => TurnUpdate::AssistantMessage {
-                message: Box::new(message),
-                streaming: true,
-                stream_event: assistant_message_event,
-                output_tokens: None,
-            },
-            // Custom rows arrive as a message_start + message_end pair
-            // carrying the same payload; only the start adds the row.
-            AgentMessage::Custom(custom) => {
-                let custom_type = CustomType::parse(&custom.custom_type);
-                let entry = crate::custom_message::custom_message_entries(
-                    &custom_type,
-                    &custom.content,
-                    custom.display,
-                    custom.details.as_ref(),
-                )
-                .into_iter()
-                .next();
-                match entry {
-                    Some(entry) if custom_type == CustomType::ProviderRetryOutcome => {
-                        TurnUpdate::RetryOutcomeRow(entry)
-                    }
-                    Some(entry) => TurnUpdate::CustomRow(entry),
-                    None => TurnUpdate::StatusUpdate,
-                }
-            }
-            // Tool results arrive as tool_execution events; bash runs and
-            // summaries as their own events or a transcript rebuild.
-            AgentMessage::ToolResult(_)
-            | AgentMessage::BashExecution(_)
-            | AgentMessage::BranchSummary(_)
-            | AgentMessage::CompactionSummary(_) => TurnUpdate::StatusUpdate,
-        },
+        } => assistant_update(
+            message,
+            /*streaming*/ true,
+            assistant_message_event,
+            None,
+        ),
         SessionEvent::MessageUpdate {
             message,
             assistant_message_event,
             output_tokens,
-        } => match message {
-            AgentMessage::Assistant(message) => TurnUpdate::AssistantMessage {
-                message: Box::new(message),
-                streaming: true,
-                stream_event: Some(assistant_message_event),
-                output_tokens,
-            },
-            AgentMessage::User(_)
-            | AgentMessage::ToolResult(_)
-            | AgentMessage::BashExecution(_)
-            | AgentMessage::Custom(_)
-            | AgentMessage::BranchSummary(_)
-            | AgentMessage::CompactionSummary(_) => TurnUpdate::StatusUpdate,
-        },
-        SessionEvent::MessageEnd { message } => match message {
-            AgentMessage::Assistant(message) => TurnUpdate::AssistantMessage {
-                message: Box::new(message),
-                streaming: false,
-                stream_event: None,
-                output_tokens: None,
-            },
-            // A user or custom row renders from its message_start twin.
-            AgentMessage::User(_)
-            | AgentMessage::ToolResult(_)
-            | AgentMessage::BashExecution(_)
-            | AgentMessage::Custom(_)
-            | AgentMessage::BranchSummary(_)
-            | AgentMessage::CompactionSummary(_) => TurnUpdate::StatusUpdate,
-        },
+        } => assistant_update(
+            message,
+            /*streaming*/ true,
+            Some(assistant_message_event),
+            output_tokens,
+        ),
+        SessionEvent::MessageEnd { message } => {
+            assistant_update(message, /*streaming*/ false, None, None)
+        }
         SessionEvent::ToolExecutionStart {
             tool_call_id,
             tool_name,
@@ -416,27 +393,42 @@ pub fn event_to_update(event: SessionEvent) -> TurnUpdate {
     }
 }
 
-/// How a `turn_end` settled: its terminal assistant message's stop reason
-/// (an answer that called tools continues the run, unless the run failed
-/// after those tools: the turn's error, the tool round cap), else the
-/// bare turn error of a request that failed without a message.
-fn turn_outcome(answer: Option<&TurnAnswer>, error: Option<&str>) -> TurnOutcome {
-    let message = answer.and_then(|answer| match &answer.message {
-        AgentMessage::Assistant(message) => Some(message),
+// Tool results arrive as tool_execution events; bash runs and
+// summaries as their own events or a transcript rebuild.
+fn assistant_update(
+    message: AgentMessage,
+    streaming: bool,
+    stream_event: Option<StreamUpdate>,
+    output_tokens: Option<u64>,
+) -> TurnUpdate {
+    match message {
+        AgentMessage::Assistant(message) => TurnUpdate::AssistantMessage {
+            message: Box::new(message),
+            streaming,
+            stream_event,
+            output_tokens,
+        },
         AgentMessage::User(_)
         | AgentMessage::ToolResult(_)
         | AgentMessage::BashExecution(_)
         | AgentMessage::Custom(_)
         | AgentMessage::BranchSummary(_)
-        | AgentMessage::CompactionSummary(_) => None,
-    });
-    match (message, error) {
-        (Some(message), Some(error)) if matches!(message.stop_reason, StopReason::ToolUse) => {
-            TurnOutcome::Failed(error.to_string())
+        | AgentMessage::CompactionSummary(_) => TurnUpdate::StatusUpdate,
+    }
+}
+
+/// How a `turn_end` settled: its terminal assistant message's stop reason
+/// (an answer that called tools continues the run, unless the run failed
+/// after those tools: the turn's error, the tool round cap), else the
+/// bare turn error of a request that failed without a message.
+fn turn_outcome(answer: Option<&TurnAnswer>, error: Option<String>) -> TurnOutcome {
+    match answer.map(|answer| &answer.message) {
+        Some(AgentMessage::Assistant(message))
+            if message.stop_reason != StopReason::ToolUse || error.is_none() =>
+        {
+            message_outcome(message)
         }
-        (Some(message), _) => message_outcome(message),
-        (None, Some(error)) => TurnOutcome::Failed(error.to_string()),
-        (None, None) => TurnOutcome::Unreported,
+        Some(_) | None => error.map_or(TurnOutcome::Unreported, TurnOutcome::Failed),
     }
 }
 
@@ -445,21 +437,17 @@ fn turn_outcome(answer: Option<&TurnAnswer>, error: Option<&str>) -> TurnOutcome
 pub(crate) fn message_outcome(message: &AssistantMessage) -> TurnOutcome {
     match message.stop_reason {
         StopReason::ToolUse => TurnOutcome::Continues,
-        StopReason::Error => TurnOutcome::Failed(
-            message
-                .error_message
-                .clone()
-                .filter(|text| !text.is_empty())
-                .unwrap_or_else(|| "Unknown error".to_string()),
-        ),
+        StopReason::Error => {
+            TurnOutcome::Failed(super::tool_fold::provider_error(message).to_string())
+        }
         StopReason::Aborted => TurnOutcome::Aborted,
         StopReason::Stop | StopReason::Length => {
-            let (blocks, tool_calls) = super::assistant_message_parts(message);
-            let shows_text = blocks.iter().any(|block| match block {
-                super::MessageBlock::Text(text) => !text.trim().is_empty(),
-                super::MessageBlock::Thinking(_) => false,
+            let answered = message.content.iter().any(|block| match block {
+                AssistantContentBlock::Text(text) => !text.text.trim().is_empty(),
+                AssistantContentBlock::ToolCall(_) => true,
+                AssistantContentBlock::Thinking(_) => false,
             });
-            if shows_text || !tool_calls.is_empty() {
+            if answered {
                 TurnOutcome::Answered
             } else {
                 TurnOutcome::Empty
@@ -526,11 +514,9 @@ pub fn user_display_text(content: &UserContent) -> Option<String> {
     if !text.is_empty() {
         return Some(text);
     }
-    match content {
-        UserContent::Text(content) if !content.is_empty() => Some("[image]".to_string()),
-        UserContent::Blocks(blocks) if !blocks.is_empty() => Some("[image]".to_string()),
-        UserContent::Text(_) | UserContent::Blocks(_) => None,
-    }
+    // A nonempty string would already have been returned above.
+    matches!(content, UserContent::Blocks(blocks) if !blocks.is_empty())
+        .then(|| "[image]".to_string())
 }
 
 /// Concatenated text of a message's content: the string, or every block's

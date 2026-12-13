@@ -40,7 +40,6 @@ pub mod skill_invocation;
 
 pub use skill_invocation::{skill_invocation_entries, SkillInvocationRow};
 
-use injected_prompt::injected_prompt_row;
 pub use injected_prompt::{ContinuationOrigin, InjectedPromptKind, InjectedPromptRow};
 
 use crate::chat::{ChatEntry, StatusKind};
@@ -184,90 +183,124 @@ pub fn custom_message_entries(
     display: bool,
     details: Option<&Value>,
 ) -> Vec<ChatEntry> {
+    custom_message_entry(custom_type, content, display, details).map_or_default(|entry| vec![entry])
+}
+
+/// A custom message contributes at most one row, both live and on replay.
+pub(crate) fn custom_message_entry(
+    custom_type: &CustomType,
+    content: &UserContent,
+    display: bool,
+    details: Option<&Value>,
+) -> Option<ChatEntry> {
     if let Some(row) = injected_prompt::continuation_row(custom_type, content) {
-        return vec![ChatEntry::InjectedPrompt(Box::new(row))];
+        return Some(ChatEntry::InjectedPrompt(Box::new(row)));
     }
     if !display {
-        return Vec::new();
+        return None;
     }
-    let text = crate::snapshot::content_text(content);
     let details = details.unwrap_or(&Value::Null);
-    match custom_type {
-        CustomType::SessionSlashCommand => slash_row_entries(content, true, &text, details),
-        CustomType::SessionSlashCommandResult => slash_row_entries(content, false, &text, details),
-        CustomType::CompactionOutcome => vec![compaction_outcome_entry(content, details)],
+    let text = || crate::snapshot::content_text(content);
+    let field = |key: &str| details.get(key).and_then(Value::as_str);
+    let panel = || generic_panel_entry(custom_type, content);
+    let prompt = |kind| {
+        ChatEntry::InjectedPrompt(Box::new(InjectedPromptRow {
+            kind,
+            body: Some(custom_content_text(content)),
+        }))
+    };
+    Some(match custom_type {
+        CustomType::SessionSlashCommand | CustomType::SessionSlashCommandResult => {
+            slash_row_entry(content, custom_type, details)
+        }
+        CustomType::CompactionOutcome => compaction_outcome_entry(content, details),
         CustomType::ProviderRetryOutcome => {
             // The ONE line a retry episode leaves in the chat: the row text
             // the daemon carried (the live rows use the same text), the
             // tone from the structured verdict. A failed episode ended its
             // turn without an answer, so its row reports how.
-            if details.get("success").and_then(Value::as_bool) == Some(true) {
-                vec![ChatEntry::Status {
-                    text,
-                    kind: crate::chat::StatusKind::Info,
-                }]
+            let mut text = text();
+            let kind = if details.get("success").and_then(Value::as_bool) == Some(true) {
+                StatusKind::Info
             } else {
-                let provider = details.get("provider").and_then(Value::as_str);
-                let text = match crate::error_summary::failure_report(&text, provider) {
-                    Some(report) => format!("{text}{}{report}", crate::glyphs::SEP),
-                    None => text,
-                };
-                vec![ChatEntry::Status {
-                    text,
-                    kind: crate::chat::StatusKind::Error,
-                }]
-            }
+                if let Some(report) = crate::error_summary::failure_report(&text, field("provider"))
+                {
+                    text.push_str(crate::glyphs::SEP);
+                    text.push_str(&report);
+                }
+                StatusKind::Error
+            };
+            ChatEntry::Status { text, kind }
         }
         CustomType::ModelPromptError
         | CustomType::KernelUnavailable
         | CustomType::OutputLimitNotice
-        | CustomType::SpawnFailedNotice => vec![ChatEntry::Status {
-            text,
-            kind: crate::chat::StatusKind::Warning,
-        }],
+        | CustomType::SpawnFailedNotice => ChatEntry::Status {
+            text: text(),
+            kind: StatusKind::Warning,
+        },
         // The supervisor ended the turn (a hung worker it restarted, or a
         // crash loop it stopped restarting): the failure row of the turn,
         // naming the next step.
-        CustomType::WorkerRestartNotice => vec![ChatEntry::Status {
-            text: format!("{} Error: {text}", crate::glyphs::WARN),
-            kind: crate::chat::StatusKind::Error,
-        }],
-        CustomType::RefinementOutcome => refinement::refinement_outcome_entries(content, details),
-        CustomType::AgentMessage => agent_message_entry(content, details).map_or_else(
-            || vec![generic_panel_entry(custom_type, content)],
-            |entry| vec![entry],
-        ),
+        CustomType::WorkerRestartNotice => ChatEntry::Status {
+            text: format!("{} Error: {}", crate::glyphs::WARN, text()),
+            kind: StatusKind::Error,
+        },
+        CustomType::RefinementOutcome => refinement::refinement_outcome_entry(content, details),
+        CustomType::AgentMessage => agent_message_entry(content, details).unwrap_or_else(panel),
         // An agent's answer to the user's `@name` message: the
         // `name -> you` family row (first line; full text at Detail::All).
         CustomType::AgentReply => {
-            let field = |key: &str| details.get(key).and_then(Value::as_str);
-            match (field("from"), field("message")) {
-                (Some(from), Some(text)) => vec![ChatEntry::Swarm(Box::new(
-                    crate::swarm_block::SwarmRow::Reply {
+            field("from")
+                .zip(field("message"))
+                .map_or_else(panel, |(from, text)| {
+                    ChatEntry::Swarm(Box::new(crate::swarm_block::SwarmRow::Reply {
                         from: from.to_string(),
                         text: text.to_string(),
-                    },
-                ))],
-                (None, _) | (_, None) => vec![generic_panel_entry(custom_type, content)],
-            }
+                    }))
+                })
         }
-        CustomType::AsyncBashCompletion => vec![ChatEntry::ShellCompletion(Box::new(
-            shell_completion_row(content, details),
-        ))],
+        CustomType::AsyncBashCompletion => {
+            ChatEntry::ShellCompletion(Box::new(shell_completion_row(content, details)))
+        }
         // A detached job settled: the one notice line (its id and status);
         // the output rode to the model, the transcript keeps the row the
         // person can read at a glance.
-        CustomType::JobSettled => vec![ChatEntry::Status {
-            text: text.lines().next().unwrap_or_default().to_owned(),
-            kind: crate::chat::StatusKind::Info,
-        }],
-        CustomType::HeartbeatPrompt
-        | CustomType::GoalContext
-        | CustomType::IpythonStateRestored
-        | CustomType::PythonSkillsUnavailable => injected_prompt_row(custom_type, content, details)
-            .map(|row| ChatEntry::InjectedPrompt(Box::new(row)))
-            .into_iter()
-            .collect(),
+        CustomType::JobSettled => ChatEntry::Status {
+            text: text().lines().next().unwrap_or_default().to_owned(),
+            kind: StatusKind::Info,
+        },
+        CustomType::HeartbeatPrompt => prompt(InjectedPromptKind::Heartbeat {
+            schedule: field("schedule").map(str::to_string),
+        }),
+        CustomType::GoalContext => prompt(InjectedPromptKind::Goal {
+            kind: field("kind").map(str::to_string),
+            objective: field("objective").map(str::to_string),
+        }),
+        // The kernel-state row stays header-only (TS keeps
+        // `ipython_state_restored` header-only).
+        CustomType::IpythonStateRestored => {
+            ChatEntry::InjectedPrompt(Box::new(InjectedPromptRow {
+                kind: InjectedPromptKind::KernelRestored {
+                    restored: details.get("restored").and_then(Value::as_bool) != Some(false),
+                },
+                body: None,
+            }))
+        }
+        CustomType::PythonSkillsUnavailable => {
+            prompt(InjectedPromptKind::PythonSkillsUnavailable {
+                skills: details
+                    .get("skills")
+                    .and_then(Value::as_array)
+                    .map_or_default(|names| {
+                        names
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    }),
+            })
+        }
         // The RLM child status notices are child-originated mail -- the
         // spawned subagent's exit status (a factory's children included) --
         // so they render in the same quiet, counterpart-attributed
@@ -277,16 +310,14 @@ pub fn custom_message_entries(
         // messages"), not as turn-prompt rows. The notice text rides as
         // the row body, so nothing is lost.
         CustomType::RlmChildFailure | CustomType::RlmChildTerminalNotice => {
-            vec![ChatEntry::AgentMessage(Box::new(rlm_child_status_row(
-                content, details,
-            )))]
+            ChatEntry::AgentMessage(Box::new(rlm_child_status_row(content, details)))
         }
         // Everything else - engine bookkeeping (`harness_digest`,
         // `refinement_notice`, worker recovery) and unknown types - renders
         // the generic panel, exactly like the TS live dispatch fallthrough
         // (those types persist with `display: false` and render nothing).
-        CustomType::Other(_) => vec![generic_panel_entry(custom_type, content)],
-    }
+        CustomType::Other(_) => panel(),
+    })
 }
 
 /// TS `CustomMessageComponent` fallthrough: the `[<customType>]` guttered
@@ -301,12 +332,7 @@ fn generic_panel_entry(custom_type: &CustomType, content: &UserContent) -> ChatE
 /// The session-command echo/result rows: the echo decodes to the
 /// user-block slash row (the typed command IS user input); the result
 /// row decodes to the status-row class with the severity's tone.
-fn slash_row_entries(
-    content: &UserContent,
-    is_command_row: bool,
-    text: &str,
-    details: &Value,
-) -> Vec<ChatEntry> {
+fn slash_row_entry(content: &UserContent, custom_type: &CustomType, details: &Value) -> ChatEntry {
     let content_is_text = match content {
         UserContent::Text(_) => true,
         UserContent::Blocks(blocks) => match blocks.as_slice() {
@@ -315,20 +341,23 @@ fn slash_row_entries(
             [] | [UserContentBlock::Image(_)] | [_, _, ..] => false,
         },
     };
-    let command_details_valid = details.get("command").is_some_and(|command| {
-        command.get("name").is_some()
-            && command.get("args").is_some()
-            && command.get("text").is_some()
-    });
-    if !content_is_text || (is_command_row && !command_details_valid) {
-        return vec![ChatEntry::User {
-            text: "[Malformed session command message]".to_string(),
-        }];
+    let malformed = || ChatEntry::User {
+        text: "[Malformed session command message]".to_string(),
+    };
+    if !content_is_text {
+        return malformed();
     }
-    if is_command_row {
-        vec![ChatEntry::SlashCommand {
-            text: text.to_string(),
-        }]
+    let text = crate::snapshot::content_text(content);
+    if *custom_type == CustomType::SessionSlashCommand {
+        let valid = details.get("command").is_some_and(|command| {
+            command.get("name").is_some()
+                && command.get("args").is_some()
+                && command.get("text").is_some()
+        });
+        if !valid {
+            return malformed();
+        }
+        ChatEntry::SlashCommand { text }
     } else {
         // The outcome row is system output, never user text (the
         // operator's 2026-09-25 bug report: the user-message box read as
@@ -340,10 +369,7 @@ fn slash_row_entries(
             Some(Ok(Severity::Warning)) => StatusKind::Warning,
             Some(Ok(Severity::Info) | Err(_)) | None => StatusKind::Info,
         };
-        vec![ChatEntry::Status {
-            text: text.to_string(),
-            kind,
-        }]
+        ChatEntry::Status { text, kind }
     }
 }
 
@@ -355,8 +381,8 @@ fn compaction_outcome_entry(content: &UserContent, details: &Value) -> ChatEntry
         .then(|| CompactionOutcome::deserialize(details).ok())
         .flatten();
     match (content, outcome) {
-        (UserContent::Text(_), Some(CompactionOutcome { outcome, .. })) => ChatEntry::Status {
-            text: crate::snapshot::content_text(content),
+        (UserContent::Text(text), Some(CompactionOutcome { outcome, .. })) => ChatEntry::Status {
+            text: text.clone(),
             kind: match outcome {
                 CompactionVerdict::Skipped => StatusKind::Warning,
                 CompactionVerdict::Cancelled | CompactionVerdict::Failed => StatusKind::Error,

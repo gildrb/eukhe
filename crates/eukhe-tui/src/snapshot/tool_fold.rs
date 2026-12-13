@@ -5,6 +5,27 @@
 use super::{AssistantMessage, ChatEntry, MessageBlock, ToolCallCard, ToolResultView, Value};
 use eukhe_types::ai::{AssistantContentBlock, StopReason};
 
+/// Matching cards, newest invocation first. A sweep takes the newest
+/// even if aborted; streamed and execution frames need a live invocation.
+fn matching_cards<'a>(
+    chat: &'a mut [ChatEntry],
+    id: &'a str,
+) -> impl Iterator<Item = (usize, &'a mut ToolCallCard)> {
+    chat.iter_mut()
+        .enumerate()
+        .rev()
+        .filter_map(move |(index, entry)| {
+            let ChatEntry::Tool(card) = entry else {
+                return None;
+            };
+            (card.id == id).then_some((index, card.as_mut()))
+        })
+}
+
+fn live_card<'a>(chat: &'a mut [ChatEntry], id: &'a str) -> Option<(usize, &'a mut ToolCallCard)> {
+    matching_cards(chat, id).find(|(_, card)| !card.aborted)
+}
+
 /// Fold one streamed tool call into the live transcript (TS
 /// `getOrCreatePendingToolComponent` without its async deferral).
 ///
@@ -30,24 +51,19 @@ pub fn apply_streamed_tool_card(
     if id.is_empty() || name.is_empty() {
         return;
     }
-    let card_index = view.chat.iter().rposition(
-        |entry| matches!(entry, ChatEntry::Tool(card) if card.id == id && !card.aborted),
-    );
-    match card_index {
-        Some(index) => {
-            if let Some(ChatEntry::Tool(card)) = view.chat.get_mut(index) {
-                card.name = crate::tool_card::ToolName::from(name);
-                card.args = args.clone();
-            }
-            view.mark_entry_stale(index);
-        }
-        None => view.push_entry(ChatEntry::Tool(Box::new(ToolCallCard {
+    let name = crate::tool_card::ToolName::from(name);
+    if let Some((index, card)) = live_card(&mut view.chat, id) {
+        card.name = name;
+        card.args = args.clone();
+        view.mark_entry_stale(index);
+    } else {
+        view.push_entry(ChatEntry::Tool(Box::new(ToolCallCard {
             id: id.to_string(),
-            name: crate::tool_card::ToolName::from(name),
+            name,
             args: args.clone(),
             started: false,
             ..Default::default()
-        }))),
+        })));
     }
 }
 
@@ -71,22 +87,17 @@ pub fn settle_pending_tool_cards<S: std::hash::BuildHasher + Default>(
         // invocation pushed its own card, and the older settled card keeps
         // the previous sweep's result (TS's pending map only ever holds the
         // current component).
-        if let Some(index) = view
-            .chat
-            .iter()
-            .rposition(|entry| matches!(entry, ChatEntry::Tool(card) if card.id == tool_call_id))
-        {
-            if let Some(ChatEntry::Tool(card)) = view.chat.get_mut(index) {
-                card.result = Some(ToolResultView {
-                    content: vec![serde_json::json!({ "type": "text", "text": text })],
-                    details: serde_json::Value::Null,
-                    is_error: true,
-                });
-                card.result_partial = false;
-                card.ended_at = Some(std::time::Instant::now());
-                card.aborted = true;
-                view.mark_entry_stale(index);
-            }
+        let newest = matching_cards(&mut view.chat, &tool_call_id).next();
+        if let Some((index, card)) = newest {
+            card.result = Some(ToolResultView {
+                content: vec![serde_json::json!({ "type": "text", "text": text })],
+                details: serde_json::Value::Null,
+                is_error: true,
+            });
+            card.result_partial = false;
+            card.ended_at = Some(std::time::Instant::now());
+            card.aborted = true;
+            view.mark_entry_stale(index);
         }
     }
 }
@@ -105,21 +116,16 @@ pub fn apply_tool_execution_start(
     tool_name: &str,
     args: Value,
 ) {
-    let card_index = view.chat.iter().rposition(
-        |entry| matches!(entry, ChatEntry::Tool(card) if card.id == tool_call_id && !card.aborted),
-    );
-    if let Some(index) = card_index {
-        if let Some(ChatEntry::Tool(card)) = view.chat.get_mut(index) {
-            card.started = true;
-            card.started_at = Some(std::time::Instant::now());
-            if card.name.as_str().is_empty() && !tool_name.is_empty() {
-                card.name = crate::tool_card::ToolName::from(tool_name);
-            }
-            if !args.is_null() {
-                card.args = args;
-            }
-            view.mark_entry_stale(index);
+    if let Some((index, card)) = live_card(&mut view.chat, tool_call_id) {
+        card.started = true;
+        card.started_at = Some(std::time::Instant::now());
+        if card.name.as_str().is_empty() && !tool_name.is_empty() {
+            card.name = crate::tool_card::ToolName::from(tool_name);
         }
+        if !args.is_null() {
+            card.args = args;
+        }
+        view.mark_entry_stale(index);
         return;
     }
     view.push_entry(ChatEntry::Tool(Box::new(ToolCallCard {
@@ -160,6 +166,15 @@ pub fn is_superseded_attempt_row(entry: &ChatEntry) -> bool {
     )
 }
 
+/// Both the turn outcome and the assistant row show this provider failure.
+pub(super) fn provider_error(message: &eukhe_types::ai::AssistantMessage) -> &str {
+    message
+        .error_message
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .unwrap_or("Unknown error")
+}
+
 /// Decode a failed assistant message's error row (TS `createErrorComponent`
 /// inputs); `None` for settled messages.
 #[must_use]
@@ -167,20 +182,18 @@ pub fn assistant_error_row(
     message: &eukhe_types::ai::AssistantMessage,
     tool_calls: &[(String, String, Value)],
 ) -> Option<AssistantErrorRow> {
-    let error_message = message
-        .error_message
-        .as_deref()
-        .filter(|text| !text.is_empty());
     match message.stop_reason {
         StopReason::Aborted => Some(AssistantErrorRow {
-            text: error_message
-                .filter(|text| *text != "Request was aborted")
+            text: message
+                .error_message
+                .as_deref()
+                .filter(|text| !text.is_empty() && *text != "Request was aborted")
                 .unwrap_or("Operation aborted")
                 .to_string(),
             aborted: true,
         }),
         StopReason::Error if tool_calls.is_empty() => Some(AssistantErrorRow {
-            text: format!("Error: {}", error_message.unwrap_or("Unknown error")),
+            text: format!("Error: {}", provider_error(message)),
             aborted: false,
         }),
         StopReason::Error | StopReason::Stop | StopReason::Length | StopReason::ToolUse => None,
@@ -198,17 +211,14 @@ pub fn assistant_value_to_entries(message: &eukhe_types::ai::AssistantMessage) -
     // failed provider attempt still folds into its own error row (TS
     // `buildConversationComponents` pushes the component unconditionally).
     let error = assistant_error_row(message, &tool_calls);
-    if blocks.is_empty() && tool_calls.is_empty() && error.is_none() {
-        return Vec::new();
-    }
     let mut entries = Vec::new();
     if !blocks.is_empty() || error.is_some() {
         entries.push(ChatEntry::Assistant(Box::new(AssistantMessage {
             blocks,
             has_tool_calls: !tool_calls.is_empty(),
             streaming: false,
-            error: error.as_ref().map(|row| row.text.clone()),
             aborted: error.as_ref().is_some_and(|row| row.aborted),
+            error: error.map(|row| row.text),
         })));
     }
     for (id, name, args) in tool_calls {

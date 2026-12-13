@@ -154,6 +154,17 @@ fn a_blank_answer_folds_the_no_reply_row() {
             })),
         ]
     );
+    // Thinking stays in the transcript, but neither it nor whitespace
+    // counts as the answer when the model runs out of output tokens.
+    let thinking = json!({
+        "role": "assistant", "stopReason": "length",
+        "content": [
+            {"type": "thinking", "thinking": "working"},
+            {"type": "text", "text": " \n"},
+        ],
+    });
+    let rows = ended([user("one"), thinking]);
+    assert_eq!(rows.last(), Some(&no_reply_row()));
 }
 
 /// F8: a failure whose tool cards carry it shows the fallback failure row

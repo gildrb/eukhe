@@ -25,7 +25,7 @@
 //! adopt the same glyph.
 
 use super::custom_content_text;
-use super::render::{spacer, text_rows, truncate_text};
+use super::render::{card_rows, markdown_card, truncate_text};
 use crate::chat::Detail;
 use crate::rows::Gutter;
 use crate::theme::{Theme, ThemeColor};
@@ -34,7 +34,6 @@ use crate::{Line, Span};
 use eukhe_types::ai::UserContent;
 use eukhe_types::custom_type::CustomType;
 use eukhe_types::input_origin::{AutonomousNudge, InputOrigin};
-use serde_json::Value;
 
 /// One injected prompt row (TS `InjectedPromptMessageComponent`); the kind
 /// picks the header shape, `body` renders as markdown when expanded.
@@ -156,75 +155,6 @@ fn is_header_line(line: &str) -> bool {
     line.starts_with('[') && line.ends_with(']')
 }
 
-/// One injected-prompt row (TS `isInjectedPromptMessage` kinds); `None`
-/// for every other custom type.
-pub(crate) fn injected_prompt_row(
-    custom_type: &CustomType,
-    content: &UserContent,
-    details: &Value,
-) -> Option<InjectedPromptRow> {
-    let kind = match custom_type {
-        CustomType::HeartbeatPrompt => InjectedPromptKind::Heartbeat {
-            schedule: details
-                .get("schedule")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        },
-        CustomType::GoalContext => InjectedPromptKind::Goal {
-            kind: details
-                .get("kind")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            objective: details
-                .get("objective")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        },
-        CustomType::IpythonStateRestored => InjectedPromptKind::KernelRestored {
-            restored: details.get("restored").and_then(Value::as_bool) != Some(false),
-        },
-        CustomType::PythonSkillsUnavailable => InjectedPromptKind::PythonSkillsUnavailable {
-            skills: details
-                .get("skills")
-                .and_then(Value::as_array)
-                .map_or_default(|names| {
-                    names
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                }),
-        },
-        CustomType::AgentMessage
-        | CustomType::AgentReply
-        | CustomType::RlmChildFailure
-        | CustomType::RlmChildTerminalNotice
-        | CustomType::AsyncBashCompletion
-        | CustomType::JobSettled
-        | CustomType::CompactionOutcome
-        | CustomType::RefinementOutcome
-        | CustomType::ProviderRetryOutcome
-        | CustomType::ModelPromptError
-        | CustomType::KernelUnavailable
-        | CustomType::SessionSlashCommand
-        | CustomType::SessionSlashCommandResult
-        | CustomType::WorkerRestartNotice
-        | CustomType::OutputLimitNotice
-        | CustomType::SpawnFailedNotice
-        | CustomType::Other(_) => return None,
-    };
-    let body = match &kind {
-        // The kernel-state row stays header-only (TS keeps
-        // `ipython_state_restored` header-only).
-        InjectedPromptKind::KernelRestored { .. } => None,
-        InjectedPromptKind::Heartbeat { .. }
-        | InjectedPromptKind::Goal { .. }
-        | InjectedPromptKind::PythonSkillsUnavailable { .. }
-        | InjectedPromptKind::Continuation { .. } => Some(custom_content_text(content)),
-    };
-    Some(InjectedPromptRow { kind, body })
-}
-
 /// One injected-prompt row (TS `InjectedPromptMessageComponent`): a leading
 /// blank unless `leading` is false (the row joins the injected row above
 /// it), the kind's header, then the guttered markdown body below it when
@@ -237,90 +167,6 @@ pub(crate) fn render_injected_prompt(
     width: usize,
     leading: bool,
 ) -> Vec<Line> {
-    let mut out = if leading { vec![spacer()] } else { Vec::new() };
-    let header = prompt_header(row, theme);
-    if let InjectedPromptKind::Continuation { .. } = row.kind {
-        out.extend(continuation_rows(
-            &header,
-            row.body.as_deref().unwrap_or_default(),
-            detail,
-            theme,
-            width,
-        ));
-        return out;
-    }
-    out.extend(text_rows(&header, width));
-    if let Some(body) = expanded_prompt_body(row, detail) {
-        out.extend(crate::branch::branch_markdown(
-            body,
-            &super::render::markdown_style(ThemeColor::CustomMessageText, theme),
-            theme,
-            width,
-        ));
-    }
-    out
-}
-
-/// A continuation's rows on the step gutter, in the label's style: the
-/// label as the step mark, then the body's first line past its bracketed
-/// headers, cut to the width (`...` when more lines follow); at `all`
-/// every body line, wrapped rows hanging at the step's body column.
-fn continuation_rows(
-    label: &Line,
-    body: &str,
-    detail: Detail,
-    theme: &Theme,
-    width: usize,
-) -> Vec<Line> {
-    let Some(label) = label.first() else {
-        return Vec::new();
-    };
-    let lead_width = Gutter::Step.mark_col() + str_width(&label.content) + 1;
-    let first_width = width.saturating_sub(lead_width + 1).max(1);
-    let hang_width = Gutter::Step.body_width(width);
-    let lines: Vec<&str> = body
-        .lines()
-        .map(str::trim_end)
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    let text: Vec<String> = if detail.tool_output_expanded() {
-        let plain = |line: Line| line.into_iter().map(|span| span.content).collect();
-        lines
-            .iter()
-            .enumerate()
-            .flat_map(|(index, line)| {
-                wrap_text(line, if index == 0 { first_width } else { hang_width })
-            })
-            .map(plain)
-            .collect()
-    } else {
-        let shown = lines
-            .iter()
-            .position(|line| !is_header_line(line))
-            .unwrap_or_default();
-        let first = lines.get(shown).copied().unwrap_or_default();
-        let row = if shown + 1 < lines.len() {
-            format!("{first} {}", crate::glyphs::ELLIPSIS)
-        } else {
-            first.to_string()
-        };
-        vec![truncate_to_width(
-            &row,
-            first_width,
-            crate::glyphs::ELLIPSIS,
-        )]
-    };
-    let mut rows: Vec<Line> = text
-        .into_iter()
-        .map(|row| vec![Span::styled(row, label.style)])
-        .collect();
-    if rows.is_empty() {
-        rows.push(Vec::new());
-    }
-    Gutter::Step.place(Some(label.clone()), rows, theme, width)
-}
-
-fn prompt_header(row: &InjectedPromptRow, theme: &Theme) -> Line {
     let muted = theme.fg_style(ThemeColor::Muted);
     let dim = theme.fg_style(ThemeColor::Dim);
     let accent = theme.fg_style(ThemeColor::Accent);
@@ -376,16 +222,75 @@ fn prompt_header(row: &InjectedPromptRow, theme: &Theme) -> Line {
             spans
         }
         InjectedPromptKind::Continuation { origin } => {
-            vec![Span::styled(origin.label().to_string(), dim)]
+            let label = Span::styled(origin.label(), dim);
+            let mut out = card_rows(leading);
+            out.extend(continuation_rows(
+                label,
+                row.body.as_deref().unwrap_or_default(),
+                detail,
+                theme,
+                width,
+            ));
+            return out;
         }
     };
-    header
+    markdown_card(&header, row.body.as_deref(), detail, theme, width, leading)
 }
 
-fn expanded_prompt_body(row: &InjectedPromptRow, detail: Detail) -> Option<&str> {
-    row.body
-        .as_deref()
-        .filter(|_| detail.tool_output_expanded())
+/// A continuation's rows on the step gutter, in the label's style: the
+/// label as the step mark, then the body's first line past its bracketed
+/// headers, cut to the width (`...` when more lines follow); at `all`
+/// every body line, wrapped rows hanging at the step's body column.
+fn continuation_rows(
+    label: Span,
+    body: &str,
+    detail: Detail,
+    theme: &Theme,
+    width: usize,
+) -> Vec<Line> {
+    let lead_width = Gutter::Step.mark_col() + str_width(&label.content) + 1;
+    let first_width = width.saturating_sub(lead_width + 1).max(1);
+    let hang_width = Gutter::Step.body_width(width);
+    let lines: Vec<&str> = body
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let text: Vec<String> = if detail.tool_output_expanded() {
+        let plain = |line: Line| line.into_iter().map(|span| span.content).collect();
+        lines
+            .iter()
+            .enumerate()
+            .flat_map(|(index, line)| {
+                wrap_text(line, if index == 0 { first_width } else { hang_width })
+            })
+            .map(plain)
+            .collect()
+    } else {
+        let shown = lines
+            .iter()
+            .position(|line| !is_header_line(line))
+            .unwrap_or_default();
+        let first = lines.get(shown).copied().unwrap_or_default();
+        let row = if shown + 1 < lines.len() {
+            format!("{first} {}", crate::glyphs::ELLIPSIS)
+        } else {
+            first.to_string()
+        };
+        vec![truncate_to_width(
+            &row,
+            first_width,
+            crate::glyphs::ELLIPSIS,
+        )]
+    };
+    let mut rows: Vec<Line> = text
+        .into_iter()
+        .map(|row| vec![Span::styled(row, label.style)])
+        .collect();
+    if rows.is_empty() {
+        rows.push(Vec::new());
+    }
+    Gutter::Step.place(Some(label), rows, theme, width)
 }
 
 /// TS `heartbeatPromptSchedule` over `compactHeartbeatSchedule`: a blank

@@ -72,20 +72,14 @@ pub fn render_skill_invocation(
     width: usize,
     leading: bool,
 ) -> Vec<Line> {
-    let mut out = Vec::new();
-    if leading {
-        out.push(Vec::new());
-    }
-    out.extend(super::render::text_rows(&skill_header(row, theme), width));
-    if detail.tool_output_expanded() {
-        out.extend(crate::branch::branch_markdown(
-            &row.content,
-            &super::render::markdown_style(ThemeColor::CustomMessageText, theme),
-            theme,
-            width,
-        ));
-    }
-    out
+    super::render::markdown_card(
+        &skill_header(row, theme),
+        Some(&row.content),
+        detail,
+        theme,
+        width,
+        leading,
+    )
 }
 
 #[cfg(test)]

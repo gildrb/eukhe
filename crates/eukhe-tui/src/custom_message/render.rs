@@ -21,20 +21,33 @@ pub(crate) fn spacer() -> Line {
     Vec::new()
 }
 
-/// The markdown style of a custom-message body: the theme defaults with
-/// `body_color` as the body foreground.
-pub(super) fn markdown_style(
-    body_color: ThemeColor,
-    theme: &Theme,
-) -> crate::markdown::MarkdownStyle {
-    let mut md = crate::markdown::MarkdownStyle::from_theme(theme);
-    md.body = theme.fg_style(body_color);
-    md
+/// Spacing is decided by the conversation before the card paints its rows.
+pub(super) fn card_rows(leading: bool) -> Vec<Line> {
+    if leading {
+        vec![spacer()]
+    } else {
+        Vec::new()
+    }
 }
 
-/// The agent-message body width: the margin and gutter columns off.
-fn agent_body_width(width: usize) -> usize {
-    width.max(1).saturating_sub(4).max(1)
+/// A header with a markdown body at full detail. The generic custom panel
+/// always requests full detail; a header-only prompt has no body.
+pub(super) fn markdown_card(
+    header: &Line,
+    body: Option<&str>,
+    detail: Detail,
+    theme: &Theme,
+    width: usize,
+    leading: bool,
+) -> Vec<Line> {
+    let mut out = card_rows(leading);
+    out.extend(text_rows(header, width));
+    if let Some(body) = body.filter(|_| detail.tool_output_expanded()) {
+        let mut md = crate::markdown::MarkdownStyle::from_theme(theme);
+        md.body = theme.fg_style(ThemeColor::CustomMessageText);
+        out.extend(crate::branch::branch_markdown(body, &md, theme, width));
+    }
+    out
 }
 
 /// TS `customMessageLabel`: the bold `[<name>]` label in
@@ -53,8 +66,7 @@ pub(crate) fn custom_message_label(name: &str, theme: &Theme) -> Span {
 /// column, padded to the full width with the default style.
 pub(crate) fn text_rows(spans: &Line, width: usize) -> Vec<Line> {
     let content_width = width.saturating_sub(2).max(1);
-    let flat: String = spans.iter().map(|s| s.content.as_str()).collect();
-    if flat.trim().is_empty() {
+    if spans.iter().all(|span| span.content.trim().is_empty()) {
         return Vec::new();
     }
     wrap_line(spans, content_width)
@@ -124,10 +136,7 @@ pub(crate) fn render_agent_message(
     width: usize,
     leading: bool,
 ) -> Vec<Line> {
-    let mut out = Vec::new();
-    if leading {
-        out.push(spacer());
-    }
+    let mut out = card_rows(leading);
     if let Some(forward) = &row.forward {
         out.extend(text_rows(
             &forward_summary_line(forward, &row.counterpart, theme),
@@ -177,7 +186,7 @@ pub(crate) fn forward_summary_line(
 /// in `customMessageText`, truncated to the width.
 pub(crate) fn agent_message_body(message: &str, theme: &Theme, width: usize) -> Vec<Line> {
     let safe_width = width.max(1);
-    let text_width = agent_body_width(width);
+    let text_width = width.saturating_sub(4).max(1);
     let body = theme.fg_style(ThemeColor::CustomMessageText);
     let lines = wrap_text(message, text_width);
     let dim = theme.fg_style(ThemeColor::Dim);
@@ -239,25 +248,17 @@ pub(crate) fn render_shell_completion(
             format!("Background shell command failed - exit {code}"),
         ),
     };
-    let color = if failed {
-        theme.fg_style(ThemeColor::Error)
+    let (mark, color) = if failed {
+        (crate::glyphs::FAIL, theme.fg_style(ThemeColor::Error))
     } else {
-        theme.fg_style(ThemeColor::Muted)
-    };
-    let mark = if failed {
-        crate::glyphs::FAIL
-    } else {
-        crate::glyphs::OK
+        (crate::glyphs::OK, theme.fg_style(ThemeColor::Muted))
     };
     let header = truncate_line(
         &vec![Span::styled(format!(" {mark} {label}"), color)],
         width,
         "",
     );
-    let mut out = Vec::new();
-    if leading {
-        out.push(spacer());
-    }
+    let mut out = card_rows(leading);
     out.push(header);
     if detail.tool_output_expanded() {
         out.extend(crate::branch::branch_block(
@@ -305,19 +306,14 @@ pub(crate) fn pad_with(mut line: Line, width: usize, base: Style) -> Line {
 /// `customMessageLabel`, then the always-shown markdown body in
 /// `customMessageText` under the branch gutter.
 pub(crate) fn render_custom_panel(row: &CustomPanelRow, theme: &Theme, width: usize) -> Vec<Line> {
-    let md = markdown_style(ThemeColor::CustomMessageText, theme);
-    let mut out = vec![spacer()];
-    out.extend(text_rows(
+    markdown_card(
         &vec![custom_message_label(&row.custom_type, theme)],
-        width,
-    ));
-    out.extend(crate::branch::branch_markdown(
-        &row.content,
-        &md,
+        Some(&row.content),
+        Detail::All,
         theme,
         width,
-    ));
-    out
+        /*leading*/ true,
+    )
 }
 
 #[cfg(test)]

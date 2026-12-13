@@ -80,8 +80,8 @@ pub(super) enum TurnBoundary<'a> {
 /// that may go on past the next prompt carries it there).
 #[derive(Debug, Default)]
 pub(super) struct TurnFold {
-    last: Option<(TurnOutcome, bool)>,
-    outcome_after: bool,
+    last: Option<TurnOutcome>,
+    needs_failure_row: bool,
     usage: TurnUsage,
 }
 
@@ -97,12 +97,13 @@ impl TurnFold {
     /// An assistant message of the turn; `counted` is false for the open
     /// run's in-flight partial, whose `message_end` the live pump counts.
     pub(super) fn assistant(&mut self, message: &eukhe_types::ai::AssistantMessage, counted: bool) {
-        let (_, tool_calls) = super::assistant_message_parts(message);
-        self.last = Some((
-            super::decoder::message_outcome(message),
-            !tool_calls.is_empty(),
-        ));
-        self.outcome_after = false;
+        let outcome = super::decoder::message_outcome(message);
+        self.needs_failure_row = matches!(outcome, TurnOutcome::Failed(_))
+            && message
+                .content
+                .iter()
+                .any(|block| matches!(block, eukhe_types::ai::AssistantContentBlock::ToolCall(_)));
+        self.last = Some(outcome);
         if counted {
             self.usage.add_message(message);
         }
@@ -116,7 +117,7 @@ impl TurnFold {
     /// A `provider_retry_outcome` row: the episode's one line now shows its
     /// failure.
     pub(super) fn outcome(&mut self) {
-        self.outcome_after = true;
+        self.needs_failure_row = false;
     }
 
     /// The usage the turn's messages have added so far.
@@ -134,20 +135,16 @@ impl TurnFold {
             // No answer yet, or a tool round with no answering turn after
             // it: over only when the run is, with the cap's failure when
             // the run stopped at it.
-            None | Some((TurnOutcome::Continues, _)) => match boundary {
+            None | Some(TurnOutcome::Continues) => match boundary {
                 TurnBoundary::RunEnded(Some(error)) => Some(failure_row(error)),
                 TurnBoundary::RunEnded(None) => Some(no_reply_row()),
                 TurnBoundary::NextPrompt => return (Vec::new(), self.usage),
             },
-            Some((TurnOutcome::Empty | TurnOutcome::Unreported, _)) => Some(no_reply_row()),
+            Some(TurnOutcome::Empty | TurnOutcome::Unreported) => Some(no_reply_row()),
             // A failure whose tool cards carry it shows no row of its own;
             // an outcome row after it is the one line.
-            Some((TurnOutcome::Failed(error), true)) if !self.outcome_after => {
-                Some(failure_row(&error))
-            }
-            Some((TurnOutcome::Failed(_) | TurnOutcome::Answered | TurnOutcome::Aborted, _)) => {
-                None
-            }
+            Some(TurnOutcome::Failed(error)) if self.needs_failure_row => Some(failure_row(&error)),
+            Some(TurnOutcome::Failed(_) | TurnOutcome::Answered | TurnOutcome::Aborted) => None,
         };
         let footer = turn_footer(self.usage);
         (
