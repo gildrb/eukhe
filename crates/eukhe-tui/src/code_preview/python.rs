@@ -65,12 +65,7 @@ fn python_file_operation(
     let path = paths.get(name)?;
     let action = match method {
         "write_text" | "write_bytes" => "write",
-        "read_text" | "read_bytes" => "read",
         "mkdir" => "mkdir",
-        "unlink" => "delete",
-        "rename" => "rename",
-        "replace" => "replace",
-        "touch" => "touch",
         other => other,
     };
     Some(format!("{action} {}", path_tail(path)))
@@ -108,26 +103,19 @@ fn python_preview_line(
     index: usize,
     paths: &std::collections::HashMap<String, String>,
 ) -> String {
-    let line = lines.get(index).map_or("", String::as_str);
+    let line = &lines[index];
     if index > 0 && PreviewShape::DefLine.is_match(line) {
-        let previous = lines.get(index - 1).map_or("", String::as_str);
+        let previous = &lines[index - 1];
         if PreviewShape::Decorator.is_match(js_trim(previous)) {
             return format!("{} {}", js_trim(previous), js_trim(line));
         }
     }
-    if PreviewShape::Compound.is_match(line) {
-        if let Some(child_index) = first_python_child_line(lines, index) {
-            let head = PreviewShape::ColonEnd.replace(js_trim(line), ":");
-            let child = lines.get(child_index).cloned().unwrap_or_default();
-            return format!("{head} {}", simplify_python_preview_line(&child, paths));
-        }
-    }
+    // python_preview_index has already descended every compound with a child.
     simplify_python_preview_line(line, paths)
 }
 
 fn first_python_child_line(lines: &[String], parent_index: usize) -> Option<usize> {
-    let parent_line = lines.get(parent_index).cloned().unwrap_or_default();
-    let parent_indent = python_indent(&parent_line);
+    let parent_indent = python_indent(&lines[parent_index]);
     for (i, line) in lines.iter().enumerate().skip(parent_index + 1) {
         let trimmed = js_trim(line);
         if trimmed.is_empty()
@@ -143,10 +131,7 @@ fn first_python_child_line(lines: &[String], parent_index: usize) -> Option<usiz
         {
             continue;
         }
-        if python_indent(line) <= parent_indent {
-            return None;
-        }
-        return Some(i);
+        return (python_indent(line) > parent_indent).then_some(i);
     }
     None
 }
@@ -159,8 +144,8 @@ fn python_line_score(
     paths: &std::collections::HashMap<String, String>,
     later: &[i64],
 ) -> i64 {
-    let line = lines.get(index).cloned().unwrap_or_default();
-    let trimmed = js_trim(&line);
+    let line = lines[index].as_str();
+    let trimmed = js_trim(line);
     if trimmed.is_empty()
         || first_of(
             &[
@@ -175,7 +160,7 @@ fn python_line_score(
     {
         return -1;
     }
-    if python_file_operation(&line, paths).is_some() {
+    if python_file_operation(line, paths).is_some() {
         return 95;
     }
     // A line is a subprocess command exactly when one of the two subprocess
@@ -196,7 +181,7 @@ fn python_line_score(
             PreviewShape::DefLine,
             PreviewShape::ValueAssign,
         ],
-        &line,
+        line,
     )
     .map(|(shape, _)| shape);
     if lead == Some(PreviewShape::MainGuard) {
@@ -217,37 +202,32 @@ fn python_line_score(
     if lead == Some(PreviewShape::ValueAssign) {
         return 25;
     }
-    let print_inner_call = python_print_inner_call(&line);
-    let is_low_signal_call = print_inner_call
-        .as_deref()
-        .is_some_and(python_low_signal_call_pattern);
-    if print_inner_call.is_some() && !is_low_signal_call {
+    if python_print_inner_call(line).is_some_and(|inner| !python_low_signal_call_pattern(&inner)) {
         return 55;
     }
     let call =
-        first_of(&[PreviewShape::CallAssign, PreviewShape::Call], &line).map(|(shape, _)| shape);
+        first_of(&[PreviewShape::CallAssign, PreviewShape::Call], line).map(|(shape, _)| shape);
     if call == Some(PreviewShape::CallAssign) {
         return 60;
     }
     if call.is_none() {
         return 30;
     }
-    if python_low_signal_call_pattern(&line) {
+    if python_low_signal_call_pattern(line) {
         15
     } else {
         65
     }
 }
 
-fn python_preview_index(lines: &[String], index: usize) -> usize {
-    let line = lines.get(index).cloned().unwrap_or_default();
-    if !PreviewShape::Compound.is_match(&line) {
-        return index;
+fn python_preview_index(lines: &[String], mut index: usize) -> usize {
+    while PreviewShape::Compound.is_match(&lines[index]) {
+        let Some(child) = first_python_child_line(lines, index) else {
+            break;
+        };
+        index = child;
     }
-    match first_python_child_line(lines, index) {
-        None => index,
-        Some(child_index) => python_preview_index(lines, child_index),
-    }
+    index
 }
 
 struct PythonStringScan {
@@ -286,14 +266,10 @@ fn scan_python_string_literal(
                 value.push('\\');
                 value.push(next);
             } else {
-                if is_unsupported_escape_char(next) {
-                    unsupported_escape = true;
-                }
+                unsupported_escape |= is_unsupported_escape_char(next);
                 match next {
                     '\n' => {} // backslash-newline is a line continuation
-                    '"' => value.push('"'),
-                    '\'' => value.push('\''),
-                    '\\' => value.push('\\'),
+                    '"' | '\'' | '\\' => value.push(next),
                     'n' => value.push('\n'),
                     'r' => value.push('\r'),
                     't' => value.push('\t'),
@@ -349,32 +325,21 @@ pub fn python_statement_lines(code: &str) -> Vec<String> {
             continue;
         }
         if ch == '"' || ch == '\'' {
-            let quote = if code[i..].starts_with(&ch.to_string().repeat(3)) {
-                ch.to_string().repeat(3)
+            let len = if code.as_bytes()[i..].starts_with(&[ch as u8; 3]) {
+                3
             } else {
-                ch.to_string()
+                1
             };
-            let scan = scan_python_string_literal(code, i + quote.len(), &quote, true);
+            let scan = scan_python_string_literal(code, i + len, &code[i..i + len], true);
             let start_line = line;
-            for end in i..scan.end {
-                if code.as_bytes().get(end) == Some(&b'\n') {
-                    line += 1;
-                    while lines.len() <= line {
-                        lines.push(String::new());
-                    }
-                    lines[line] = String::new();
-                }
+            for _ in code[i..scan.end].matches('\n') {
+                line += 1;
+                lines[line].clear();
             }
             if scan.closed && line > start_line {
                 let column = scan.end - (code[..scan.end].rfind('\n').map_or(0, |p| p + 1));
-                let rest_start = scan.end;
-                let rest_end = code[rest_start..]
-                    .find('\n')
-                    .map_or(code.len(), |p| rest_start + p);
-                while lines.len() <= line {
-                    lines.push(String::new());
-                }
-                lines[line] = format!("{}{}", " ".repeat(column), &code[rest_start..rest_end]);
+                let rest = code[scan.end..].split('\n').next().unwrap_or_default();
+                lines[line] = format!("{}{rest}", " ".repeat(column));
             }
             i = scan.end;
             continue;
@@ -392,14 +357,7 @@ fn extract_bash_skill_command(code: &str) -> Option<String> {
     let quote = m.get(1)?;
     let start = m.end();
     // The character before the quote (r/R) marks a raw literal.
-    let head: Vec<char> = code[..start].chars().collect();
-    let quote_chars = quote.chars().count();
-    let prefix_char = if head.len() > quote_chars {
-        head[head.len() - quote_chars - 1]
-    } else {
-        ' '
-    };
-    let raw = matches!(prefix_char, 'r' | 'R');
+    let raw = code[..start - quote.len()].ends_with(['r', 'R']);
     let scan = scan_python_string_literal(code, start, quote, raw);
     if !scan.closed || scan.unsupported_escape {
         return None;
@@ -415,7 +373,6 @@ fn extract_bash_skill_command(code: &str) -> Option<String> {
 
 /// Pick the highest-signal line of a python cell as its preview.
 pub fn preview_python_code(code: &str) -> CodePreview {
-    let raw_lines: Vec<String> = code.split('\n').map(String::from).collect();
     let lines: Vec<String> = python_statement_lines(code)
         .into_iter()
         .map(|line| PreviewShape::Semicolon.replace(&line, "$1"))
@@ -429,23 +386,19 @@ pub fn preview_python_code(code: &str) -> CodePreview {
     for i in (0..lines.len()).rev() {
         let score = python_line_score(&lines, i, &paths, &scores);
         scores[i] = score;
-    }
-    for (i, score) in scores.into_iter().enumerate() {
-        if score > best_score {
+        // Reverse traversal: a tie goes to the earlier source line.
+        if score >= 0 && score >= best_score {
             best_index = Some(i);
             best_score = score;
         }
     }
 
-    if let Some(best_index) = best_index.filter(|_| best_score >= 0) {
+    if let Some(best_index) = best_index {
         let preview_index = python_preview_index(&lines, best_index);
         // Keep the original tail for multiline commands, excluding any
         // preceding string continuation.
-        let mut joined = String::new();
-        if let Some(first) = lines.get(preview_index) {
-            joined.push_str(first);
-        }
-        for raw in raw_lines.iter().skip(preview_index + 1) {
+        let mut joined = lines[preview_index].clone();
+        for raw in code.split('\n').skip(preview_index + 1) {
             joined.push('\n');
             joined.push_str(raw);
         }

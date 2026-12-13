@@ -442,21 +442,55 @@ impl AgentView {
     /// components, never a new row); a result without a pending card keeps
     /// its standalone card so the row never disappears.
     pub fn push(&mut self, item: TranscriptItem) {
-        if let TranscriptItem::ToolResult {
-            tool_call_id,
-            tool_name,
-            text,
-            content,
-            details,
-            is_error,
-        } = &item
-        {
-            let pending = self.chat.iter().rposition(|entry| {
-                matches!(entry, ChatEntry::Tool(card) if card.id == *tool_call_id && card.result.is_none())
+        let mut entry = match item {
+            TranscriptItem::UserMessage { text } => ChatEntry::User { text },
+            TranscriptItem::SystemNote { text } => ChatEntry::Status {
+                text,
+                kind: crate::chat::StatusKind::Info,
+            },
+            TranscriptItem::Assistant {
+                blocks,
+                has_tool_calls,
+            } => ChatEntry::Assistant(Box::new(crate::chat::AssistantMessage {
+                blocks,
+                has_tool_calls,
+                streaming: false,
+                error: None,
+                aborted: false,
+            })),
+            TranscriptItem::ToolCall {
+                id,
+                name,
+                arguments,
+            } => ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
+                id,
+                name: crate::tool_card::ToolName::from(name),
+                args: serde_json::from_str(&arguments).unwrap_or(serde_json::Value::Null),
+                started: false,
+                ..Default::default()
+            })),
+            TranscriptItem::ToolResult {
+                tool_call_id,
+                tool_name,
+                text,
+                content,
+                details,
+                is_error,
+            } => {
+                let result = || crate::chat::ToolResultView {
+                    content: if content.is_empty() {
+                        vec![serde_json::json!({ "type": "text", "text": text })]
+                    } else {
+                        content
+                    },
+                    details: crate::tool_card::card_details(&tool_name, Some(&details)),
+                    is_error,
+                };
+                let pending = self.chat.iter_mut().enumerate().rev().find(|(_, entry)| {
+                matches!(entry, ChatEntry::Tool(card) if card.id == tool_call_id && card.result.is_none())
             });
-            if let Some(index) = pending {
-                // The matched card's result settles IN PLACE.
-                if let Some(ChatEntry::Tool(card)) = self.chat.get_mut(index) {
+                if let Some((index, ChatEntry::Tool(card))) = pending {
+                    // The matched card's result settles IN PLACE.
                     card.started = true;
                     // Replayed cards never saw the live execution: the
                     // timing collapses to the rebuild instant, matching
@@ -464,42 +498,46 @@ impl AgentView {
                     let now = std::time::Instant::now();
                     card.started_at = Some(now);
                     card.ended_at = Some(now);
-                    card.result = Some(crate::chat::ToolResultView {
-                        content: if content.is_empty() {
-                            vec![serde_json::json!({ "type": "text", "text": text })]
-                        } else {
-                            content.clone()
-                        },
-                        details: crate::tool_card::card_details(tool_name, Some(details)),
-                        is_error: *is_error,
-                    });
+                    card.result = Some(result());
                     card.result_partial = false;
+                    self.mark_entry_stale(index);
+                    return;
                 }
-                self.mark_entry_stale(index);
-                return;
+                let view = result();
+                ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
+                    id: tool_call_id,
+                    name: crate::tool_card::ToolName::from(tool_name),
+                    args: serde_json::Value::Null,
+                    started: true,
+                    result: Some(view),
+                    ..Default::default()
+                }))
             }
-            let view = crate::chat::ToolResultView {
-                content: if content.is_empty() {
-                    vec![serde_json::json!({ "type": "text", "text": text })]
-                } else {
-                    content.clone()
-                },
-                details: crate::tool_card::card_details(tool_name, Some(details)),
-                is_error: *is_error,
-            };
-            self.push_entry(ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
-                id: tool_call_id.clone(),
-                name: crate::tool_card::ToolName::from(tool_name.as_str()),
-                args: serde_json::Value::Null,
-                started: true,
-                result: Some(view),
-                ..Default::default()
-            })));
-            return;
-        }
+            TranscriptItem::BashExecution {
+                command,
+                output,
+                exit_code,
+                cancelled,
+                omitted,
+                artifact,
+                excluded,
+            } => {
+                // TS `addMessageToChat`'s `bashExecution` case: the same
+                // component the live events render, completed over the
+                // recorded output.
+                let mut card = crate::bash_card::BashExecutionCard::settled(&command, excluded);
+                card.append_output(&output);
+                card.set_complete(exit_code, cancelled, omitted, artifact);
+                ChatEntry::BashExecution(Box::new(card))
+            }
+            TranscriptItem::ModelChange { model_id, .. } => ChatEntry::Status {
+                text: format!("Model: {model_id}"),
+                kind: crate::chat::StatusKind::Info,
+            },
+            TranscriptItem::CustomRow { entry } => entry,
+        };
         // TS `bash_start`/`addMessageToChat` suppress the component's
         // leading spacer only against an agent-message row.
-        let mut entry = item_to_entry(item);
         if let ChatEntry::BashExecution(card) = &mut entry {
             card.suppress_leading_space =
                 matches!(self.chat.last(), Some(ChatEntry::AgentMessage(_)));
@@ -587,89 +625,6 @@ impl AgentView {
     /// on use it; the scrollback keeps its rows.
     pub(crate) fn cycle_detail(&mut self) {
         self.detail = self.detail.next();
-    }
-}
-
-/// Map a replay transcript item onto a chat component.
-fn item_to_entry(item: TranscriptItem) -> ChatEntry {
-    match item {
-        TranscriptItem::UserMessage { text } => ChatEntry::User { text },
-        TranscriptItem::SystemNote { text } => ChatEntry::Status {
-            text,
-            kind: crate::chat::StatusKind::Info,
-        },
-        TranscriptItem::Assistant {
-            blocks,
-            has_tool_calls,
-        } => ChatEntry::Assistant(Box::new(crate::chat::AssistantMessage {
-            blocks,
-            has_tool_calls,
-            streaming: false,
-            error: None,
-            aborted: false,
-        })),
-        TranscriptItem::ToolCall {
-            id,
-            name,
-            arguments,
-        } => ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
-            id,
-            name: crate::tool_card::ToolName::from(name),
-            args: serde_json::from_str(&arguments).unwrap_or(serde_json::Value::Null),
-            started: false,
-            ..Default::default()
-        })),
-        // A replayed tool result reaches the view through
-        // [`AgentView::push`], which folds it onto its pending tool card;
-        // this arm keeps a standalone card for any unmatched result.
-        TranscriptItem::ToolResult {
-            tool_call_id,
-            tool_name,
-            text,
-            content,
-            details,
-            is_error,
-        } => {
-            let details = crate::tool_card::card_details(&tool_name, Some(&details));
-            ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
-                id: tool_call_id,
-                name: crate::tool_card::ToolName::from(tool_name),
-                args: serde_json::Value::Null,
-                started: true,
-                result: Some(crate::chat::ToolResultView {
-                    content: if content.is_empty() {
-                        vec![serde_json::json!({ "type": "text", "text": text })]
-                    } else {
-                        content
-                    },
-                    details,
-                    is_error,
-                }),
-                ..Default::default()
-            }))
-        }
-        TranscriptItem::BashExecution {
-            command,
-            output,
-            exit_code,
-            cancelled,
-            omitted,
-            artifact,
-            excluded,
-        } => {
-            // TS `addMessageToChat`'s `bashExecution` case: the same
-            // component the live events render, completed over the
-            // recorded output.
-            let mut card = crate::bash_card::BashExecutionCard::settled(&command, excluded);
-            card.append_output(&output);
-            card.set_complete(exit_code, cancelled, omitted, artifact);
-            ChatEntry::BashExecution(Box::new(card))
-        }
-        TranscriptItem::ModelChange { model_id, .. } => ChatEntry::Status {
-            text: format!("Model: {model_id}"),
-            kind: crate::chat::StatusKind::Info,
-        },
-        TranscriptItem::CustomRow { entry } => entry,
     }
 }
 

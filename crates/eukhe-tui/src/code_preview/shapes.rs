@@ -89,8 +89,6 @@ pub(crate) enum PreviewShape {
     Decorator = 166,
     /// `^{S}*(?:if|elif|else|for|while|with|try|except|finally)\b.*:\s*$`
     Compound = 167,
-    /// `:\s*$`
-    ColonEnd = 168,
     /// `^[)\]},;\s]+(?:#.*)?$`
     Closers = 169,
     /// `^{S}*if{S}+__name__{S}*=={S}*['"]__main__['"]{S}*:`

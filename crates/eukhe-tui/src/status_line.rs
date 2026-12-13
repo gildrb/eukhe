@@ -472,19 +472,18 @@ fn context_color(tokens: u64, window: u64) -> ThemeColor {
 
 /// omp `formatNumber`: 999, 1.5K, 128K, 1M, 2.5M, 1B.
 pub(crate) fn format_count(count: u64) -> String {
-    let scaled = |value: f64, unit: &str| {
+    let (scale, unit) = match count {
+        0..1_000 => return count.to_string(),
+        1_000..1_000_000 => (1e3, "K"),
+        1_000_000..1_000_000_000 => (1e6, "M"),
+        1_000_000_000.. => (1e9, "B"),
+    };
+    let value = count as f64 / scale;
+    if value < 10.0 {
         let text = format!("{value:.1}");
         format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
-    };
-    let count_f = count as f64;
-    match count {
-        0..1_000 => count.to_string(),
-        1_000..10_000 => scaled(count_f / 1e3, "K"),
-        10_000..1_000_000 => format!("{}K", (count_f / 1e3).round()),
-        1_000_000..10_000_000 => scaled(count_f / 1e6, "M"),
-        10_000_000..1_000_000_000 => format!("{}M", (count_f / 1e6).round()),
-        1_000_000_000..10_000_000_000 => scaled(count_f / 1e9, "B"),
-        _ => format!("{}B", (count_f / 1e9).round()),
+    } else {
+        format!("{}{unit}", value.round())
     }
 }
 

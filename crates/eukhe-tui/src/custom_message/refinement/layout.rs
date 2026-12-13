@@ -1,8 +1,7 @@
 //! Refinement-outcome rendering traversal.
 use super::{
-    line_diff, pad_with, spacer, str_width, text_rows, truncate_line, wrap_line, wrap_text,
-    ColorMode, Detail, DiffOp, Line, RefinementEditRow, RefinementOutcomeRow, Span, Theme, ThemeBg,
-    ThemeColor,
+    line_diff, pad_with, spacer, str_width, text_rows, truncate_line, wrap_text, ColorMode, Detail,
+    DiffOp, Line, RefinementEditRow, RefinementOutcomeRow, Span, Theme, ThemeBg, ThemeColor,
 };
 
 /// The painted rows of one refinement outcome.
@@ -15,9 +14,8 @@ fn styled_line<'a>(
 ) -> Line {
     parts
         .into_iter()
-        .map(|(text, color)| match color {
-            Some(color) => Span::styled(text, theme.fg_style(color)),
-            None => Span::raw(text),
+        .map(|(text, color)| {
+            Span::styled(text, color.map_or_default(|color| theme.fg_style(color)))
         })
         .collect()
 }
@@ -63,8 +61,7 @@ impl Output {
     ) {
         let content_width = crate::branch::branch_content_width(width);
         let line = styled_line(parts, theme);
-        let flat: String = line.iter().map(|span| span.content.as_str()).collect();
-        if flat.trim().is_empty() {
+        if line.iter().all(|span| span.content.trim().is_empty()) {
             return;
         }
         for source in crate::branch::split_line_on_newlines(&line) {
@@ -84,17 +81,6 @@ pub(crate) fn render_refinement_outcome(
     width: usize,
 ) -> Vec<Line> {
     let mut out = Output(Vec::new());
-    traverse(row, detail, theme, width, &mut out);
-    out.0
-}
-
-fn traverse(
-    row: &RefinementOutcomeRow,
-    detail: Detail,
-    theme: &Theme,
-    width: usize,
-    out: &mut Output,
-) {
     out.blank();
     out.text(
         [(
@@ -109,15 +95,9 @@ fn traverse(
     } else {
         row.summary.trim()
     };
-    event_summary_rows(
-        summary,
-        detail.tool_output_expanded(),
-        ThemeColor::RefinementSummary,
-        theme,
-        width,
-        out,
-    );
+    let color = ThemeColor::RefinementSummary;
     if detail.tool_output_expanded() {
+        out.branch_text([(summary, Some(color))], theme, width);
         out.blank();
         // The expanded block hangs on the branch (the continuation
         // indent): the meta row, every edit section, and their field rows
@@ -125,9 +105,16 @@ fn traverse(
         out.continuation_text([(row.meta.as_str(), Some(ThemeColor::Dim))], theme, width);
         for edit in &row.edits {
             out.blank();
-            edit_section_rows(edit, theme, width, out);
+            edit_section_rows(edit, theme, width, &mut out);
         }
+    } else {
+        out.0.extend(collapsed_summary_rows(
+            summary,
+            theme.fg_style(color),
+            width,
+        ));
     }
+    out.0
 }
 
 /// The summary row set: collapsed (TS `EventSummary`) keeps the TS shape --
@@ -136,62 +123,27 @@ fn traverse(
 /// lines. Expanded hangs the raw summary on the branch grammar instead
 /// (the product improvement beyond TS): first row branch (`BRANCH`), continuation rows
 /// the matching indent.
-fn event_summary_rows(
-    summary: &str,
-    expanded: bool,
-    color: ThemeColor,
-    theme: &Theme,
-    width: usize,
-    out: &mut Output,
-) {
-    let text = if expanded {
-        summary.to_string()
-    } else {
-        summary.split_whitespace().collect::<Vec<_>>().join(" ")
-    };
-    if expanded {
-        out.branch_text([(text.as_str(), Some(color))], theme, width);
-        return;
-    }
+fn collapsed_summary_rows(summary: &str, style: crate::style::Style, width: usize) -> Vec<Line> {
+    let text = summary.split_whitespace().collect::<Vec<_>>().join(" ");
     let content_width = width.saturating_sub(1).max(1);
-    let style = theme.fg_style(color);
-    let mut lines: Vec<Line> = Vec::new();
-    for source in text.split('\n') {
-        let plain: Line = vec![Span::raw(source.to_string())];
-        lines.extend(wrap_line(&plain, content_width));
-    }
-    if lines.is_empty() {
-        lines.push(Vec::new());
-    }
+    let mut lines = wrap_text(&text, content_width);
     if lines.len() > 2 {
         lines.truncate(2);
-        let second = lines.remove(1);
-        let mut joined: Line = second;
-        joined.push(Span::raw(" ..."));
-        lines.insert(
-            1,
-            truncate_line(&joined, content_width, crate::glyphs::ELLIPSIS),
-        );
+        lines[1].push(Span::raw(" ..."));
+        lines[1] = truncate_line(&lines[1], content_width, crate::glyphs::ELLIPSIS);
     }
-    let rows = lines
-        .into_iter()
-        .map(|line| {
-            // TS `EventSummary` colors the inset space with the summary
-            // color (`theme.fg(color, \` ${line}\`)`), so the first span
-            // carries the leading space.
-            let mut row: Line = Vec::new();
-            for (index, span) in line.into_iter().enumerate() {
-                let content = if index == 0 {
-                    format!(" {}", span.content)
-                } else {
-                    span.content
-                };
-                row.push(Span::styled(content, style));
-            }
-            row
-        })
-        .collect::<Vec<Line>>();
-    out.0.extend(rows);
+    for line in &mut lines {
+        // TS `EventSummary` colors the inset space with the summary
+        // color (`theme.fg(color, \` ${line}\`)`), so the first span
+        // carries the leading space.
+        if let Some(first) = line.first_mut() {
+            first.content.insert(0, ' ');
+        }
+        for span in line {
+            span.style = style;
+        }
+    }
+    lines
 }
 
 /// One edit section (TS `RefinementEditSection`): the label row hangs off
@@ -253,7 +205,7 @@ fn rich_change_rows(
     let mut old_num = 1usize;
     let mut new_num = 1usize;
     for op in line_diff(removed, added) {
-        let (prefix, num, line) = match op {
+        let (prefix, num, line, gutter_color, background) = match op {
             DiffOp::Context(line) => {
                 // TS `generateDiffString` advances both counters on
                 // context lines, so added rows after a change keep the
@@ -261,58 +213,44 @@ fn rich_change_rows(
                 let num = old_num;
                 old_num += 1;
                 new_num += 1;
-                (' ', num, line)
+                (
+                    ' ',
+                    num,
+                    line,
+                    ThemeColor::ToolDiffContext,
+                    ThemeBg::ToolPanelBg,
+                )
             }
             DiffOp::Removed(line) => {
                 let num = old_num;
                 old_num += 1;
-                ('-', num, line)
+                (
+                    '-',
+                    num,
+                    line,
+                    ThemeColor::ToolDiffRemoved,
+                    ThemeBg::ToolDiffRemovedBg,
+                )
             }
             DiffOp::Added(line) => {
                 let num = new_num;
                 new_num += 1;
-                ('+', num, line)
+                (
+                    '+',
+                    num,
+                    line,
+                    ThemeColor::ToolDiffAdded,
+                    ThemeBg::ToolDiffAddedBg,
+                )
             }
         };
         let gutter = format!(" {num:>line_num_width$} {prefix} ");
         let content = line.replace('\t', "   ");
         let content_width = block_width.saturating_sub(str_width(&gutter)).max(1);
-        let (bg, gutter_color, content_color) = match prefix {
-            '+' => {
-                if theme.mode == ColorMode::TrueColor {
-                    (
-                        ThemeBg::ToolDiffAddedBg,
-                        ThemeColor::ToolDiffAdded,
-                        ThemeColor::MdCodeBlock,
-                    )
-                } else {
-                    (
-                        ThemeBg::ToolPanelBg,
-                        ThemeColor::ToolDiffAdded,
-                        ThemeColor::ToolDiffAdded,
-                    )
-                }
-            }
-            '-' => {
-                if theme.mode == ColorMode::TrueColor {
-                    (
-                        ThemeBg::ToolDiffRemovedBg,
-                        ThemeColor::ToolDiffRemoved,
-                        ThemeColor::MdCodeBlock,
-                    )
-                } else {
-                    (
-                        ThemeBg::ToolPanelBg,
-                        ThemeColor::ToolDiffRemoved,
-                        ThemeColor::ToolDiffRemoved,
-                    )
-                }
-            }
-            _ => (
-                ThemeBg::ToolPanelBg,
-                ThemeColor::ToolDiffContext,
-                ThemeColor::MdCodeBlock,
-            ),
+        let (bg, content_color) = if prefix != ' ' && theme.mode != ColorMode::TrueColor {
+            (ThemeBg::ToolPanelBg, gutter_color)
+        } else {
+            (background, ThemeColor::MdCodeBlock)
         };
         let wrapped = wrap_text(&content, content_width);
         for (index, wrapped_line) in wrapped.into_iter().enumerate() {

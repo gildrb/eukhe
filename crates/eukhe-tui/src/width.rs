@@ -560,9 +560,6 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<Line> {
         let line: Line = vec![Span::raw(para.to_string())];
         out.extend(wrap_line(&line, width));
     }
-    if out.is_empty() {
-        out.push(Vec::new());
-    }
     out
 }
 

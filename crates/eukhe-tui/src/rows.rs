@@ -32,25 +32,26 @@ pub enum Gutter {
 }
 
 impl Gutter {
+    /// Mark and body columns for each gutter shape.
+    const fn columns(self) -> (usize, usize) {
+        match self {
+            Gutter::User => (1, 3),
+            Gutter::Step | Gutter::StepQuote => (3, 5),
+            Gutter::Text => (5, 5),
+            Gutter::ToolQuote => (6, 8),
+        }
+    }
+
     /// The column of the row's mark (of the bar, for the quote kinds).
     #[must_use]
     pub const fn mark_col(self) -> usize {
-        match self {
-            Gutter::User => 1,
-            Gutter::Step | Gutter::StepQuote => 3,
-            Gutter::Text => 5,
-            Gutter::ToolQuote => 6,
-        }
+        self.columns().0
     }
 
     /// The column a continuation row's body starts at.
     #[must_use]
     pub const fn body_col(self) -> usize {
-        match self {
-            Gutter::User => 3,
-            Gutter::Step | Gutter::Text | Gutter::StepQuote => 5,
-            Gutter::ToolQuote => 8,
-        }
+        self.columns().1
     }
 
     /// The width a body wraps at: the row minus the body column and one
@@ -105,10 +106,7 @@ impl Gutter {
         let mut mark = mark;
         body.into_iter()
             .map(|line| {
-                let mut row = match mark.take() {
-                    Some(mark) => self.lead(Some(mark), theme),
-                    None => self.hang(theme),
-                };
+                let mut row = self.lead(mark.take(), theme);
                 row.extend(line);
                 crate::chat::pad_to(row, width, Style::default())
             })

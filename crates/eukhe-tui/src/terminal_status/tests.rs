@@ -172,7 +172,7 @@ fn every_report_passes_the_protocol_checks() {
     ];
     for state in &states {
         let pairs = checked_pairs(&root(state));
-        assert_eq!(pairs[0], ("state".to_owned(), state.wire().to_owned()));
+        assert_eq!(pairs[0], ("state".to_owned(), state.wire().0.to_owned()));
     }
     let child = ChildRecord {
         id: RecordId::of_segments(&[segment(&"n".repeat(40)), segment("a/b c")]).expect("an id"),

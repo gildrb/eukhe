@@ -179,16 +179,7 @@ pub(crate) fn agent_message_body(message: &str, theme: &Theme, width: usize) -> 
     let safe_width = width.max(1);
     let text_width = agent_body_width(width);
     let body = theme.fg_style(ThemeColor::CustomMessageText);
-    let mut lines: Vec<Line> = Vec::new();
-    for source in message.split('\n') {
-        let wrapped = wrap_text(source, text_width);
-        for line in wrapped {
-            lines.push(line);
-        }
-    }
-    if lines.is_empty() {
-        lines.push(Vec::new());
-    }
+    let lines = wrap_text(message, text_width);
     let dim = theme.fg_style(ThemeColor::Dim);
     lines
         .into_iter()

@@ -32,24 +32,25 @@ impl AgentView {
     pub(super) fn render_entry(
         &self,
         index: usize,
-        entry: &ChatEntry,
         width: usize,
-        first: bool,
+        tail: Option<usize>,
     ) -> Vec<Line> {
         let detail = self.detail;
-        match entry {
+        let first = index == 0;
+        let start = |len: usize| tail.map_or(0, |rows| len.saturating_sub(rows));
+        let mut rendered = match &self.chat[index] {
             ChatEntry::Status { text, kind } => {
-                let style = match kind {
-                    crate::chat::StatusKind::Info => self.theme.fg_style(ThemeColor::Dim),
-                    crate::chat::StatusKind::Warning => self.theme.fg_style(ThemeColor::Warning),
-                    crate::chat::StatusKind::Error => self.theme.fg_style(ThemeColor::Error),
+                let (color, foldable) = match kind {
+                    crate::chat::StatusKind::Info => (ThemeColor::Dim, true),
+                    crate::chat::StatusKind::Warning => (ThemeColor::Warning, false),
+                    crate::chat::StatusKind::Error => (ThemeColor::Error, false),
                 };
+                let style = self.theme.fg_style(color);
                 let mut rows = Vec::new();
                 rows.push(Vec::new());
                 let body = render_text_rows(text, style, width);
                 // A long informational row (a settled job's notice) folds
                 // to its head; a warning or an error never folds.
-                let foldable = matches!(kind, crate::chat::StatusKind::Info);
                 rows.extend(crate::chat::fold_rows(
                     body,
                     foldable,
@@ -66,9 +67,7 @@ impl AgentView {
                 // the components above it with `Spacer(1)` -- EXCEPT the
                 // skill invocation's own argument text, which joins the
                 // card below it without a spacer.
-                let follows_skill_card =
-                    index > 0 && matches!(self.chat[index - 1], ChatEntry::SkillInvocation(_));
-                if !first && !follows_skill_card {
+                if !first && !matches!(self.chat[index - 1], ChatEntry::SkillInvocation(_)) {
                     rows.push(Vec::new());
                 }
                 rows.extend(match self.layout {
@@ -139,26 +138,22 @@ impl AgentView {
                 // allocation in the tui-memory census); any later
                 // re-render rebuilds the same rows from the message's own
                 // text.
-                match (self.paced_message(index, message), message.streaming) {
-                    (Some(shown), true | false) => {
-                        self.with_streaming_rows(index, &shown, width, <[Line]>::to_vec)
-                    }
-                    (None, true) => {
-                        self.with_streaming_rows(index, message, width, <[Line]>::to_vec)
-                    }
-                    (None, false) => {
-                        self.md_caches.borrow_mut().remove(&index);
-                        let mut settled = crate::markdown::MarkdownBlockCache::default();
-                        render_assistant(
-                            message,
-                            detail,
-                            &self.theme,
-                            &self.code_block_indent,
-                            width,
-                            &mut settled,
-                        )
-                    }
+                let paced = self.paced_message(index, message);
+                if message.streaming || paced.is_some() {
+                    let shown = paced.as_ref().unwrap_or(message);
+                    return self.with_streaming_rows(index, shown, width, |rows| {
+                        rows[start(rows.len())..].to_vec()
+                    });
                 }
+                self.md_caches.borrow_mut().remove(&index);
+                render_assistant(
+                    message,
+                    detail,
+                    &self.theme,
+                    &self.code_block_indent,
+                    width,
+                    &mut crate::markdown::MarkdownBlockCache::default(),
+                )
             }
             ChatEntry::Tool(card) => {
                 // The leading blank row follows the turn rule
@@ -168,21 +163,22 @@ impl AgentView {
                 if self.conversation_leading(index) {
                     rows.push(Vec::new());
                 }
-                let card_width = match self.layout {
-                    Layout::Terminal => width,
-                    Layout::Studio => width.saturating_sub(crate::studio::WORK_LOG_INDENT),
+                let render = |card_width| {
+                    crate::tool_card::render_tool_card(
+                        card,
+                        self.pulse_frame,
+                        detail,
+                        &self.theme,
+                        card_width,
+                        self.show_images,
+                    )
                 };
-                let card_rows = crate::tool_card::render_tool_card(
-                    card,
-                    self.pulse_frame,
-                    detail,
-                    &self.theme,
-                    card_width,
-                    self.show_images,
-                );
                 rows.extend(match self.layout {
-                    Layout::Terminal => card_rows,
-                    Layout::Studio => crate::studio::work_log(card_rows, &self.theme),
+                    Layout::Terminal => render(width),
+                    Layout::Studio => crate::studio::work_log(
+                        render(width.saturating_sub(crate::studio::WORK_LOG_INDENT)),
+                        &self.theme,
+                    ),
                 });
                 rows
             }
@@ -277,6 +273,8 @@ impl AgentView {
                 ));
                 rows
             }
-        }
+        };
+        rendered.drain(..start(rendered.len()));
+        rendered
     }
 }

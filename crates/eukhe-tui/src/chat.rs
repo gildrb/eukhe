@@ -309,20 +309,16 @@ pub fn render_text_rows(text: &str, style: Style, width: usize) -> Vec<Line> {
         // closing reset lands on the final wrapped row), so continuation
         // rows pad with the row style.
         let mut row: Line = vec![Span::raw(" ")];
-        let styled: Line = line
-            .into_iter()
-            .map(|span| Span::styled(span.content, style))
-            .collect();
-        row.extend(styled);
+        row.extend(
+            line.into_iter()
+                .map(|span| Span::styled(span.content, style)),
+        );
         let padding_style = if index + 1 < row_count {
             style
         } else {
             Style::default()
         };
         out.push(pad_to(row, width, padding_style));
-    }
-    if out.is_empty() {
-        out.push(vec![Span::styled(" ".repeat(width), Style::default())]);
     }
     out
 }
@@ -362,13 +358,11 @@ pub fn render_user_block(
     let mut rows: Vec<Line> = Vec::new();
     for line in rendered {
         // The gutter's spaces sit on the band too.
-        let mut row: Line = match mark.take() {
-            Some(mark) => gutter.lead(Some(mark), theme),
-            None => gutter.hang(theme),
-        }
-        .into_iter()
-        .map(|span| Span::styled(span.content, bg.patch(span.style)))
-        .collect();
+        let mut row: Line = gutter
+            .lead(mark.take(), theme)
+            .into_iter()
+            .map(|span| Span::styled(span.content, bg.patch(span.style)))
+            .collect();
         // The user block colors everything `userMessageText` on the block
         // background; markdown structure (wrapping) is kept, its own colors
         // are not. The masked placeholders restore to their token colors
@@ -438,26 +432,19 @@ pub fn render_assistant(
     md.code_block_indent = code_block_indent.to_string();
     // Step commentary (the text of a message with tool calls) reads in the
     // secondary tier; the answer keeps the body colour.
-    let commentary = message
-        .has_tool_calls
-        .then(|| geometry::commentary_style(&md, theme));
+    let text_tag = if message.has_tool_calls {
+        md.body = theme.fg_style(ThemeColor::Muted);
+        geometry::COMMENTARY_CACHE_TAG
+    } else {
+        ""
+    };
     for (index, block) in visible_blocks.iter().enumerate() {
         if reply_seam == Some(index) {
             out.push(spacer());
         }
         match block {
             MessageBlock::Text(text) => {
-                let rows = match &commentary {
-                    Some(style) => render_text_block(
-                        text,
-                        style,
-                        geometry::COMMENTARY_CACHE_TAG,
-                        theme,
-                        width,
-                        cache,
-                    ),
-                    None => render_text_block(text, &md, "", theme, width, cache),
-                };
+                let rows = render_text_block(text, &md, text_tag, theme, width, cache);
                 out.extend(fold_rows(
                     rows,
                     message.has_tool_calls,

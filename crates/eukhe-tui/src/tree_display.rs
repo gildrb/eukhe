@@ -52,9 +52,8 @@ fn normalize(s: &str) -> String {
     s.replace(['\n', '\t'], " ").trim().to_string()
 }
 
-/// Text content of a message, capped (TS `extractContent`, 200 chars).
-fn extract_content(content: &eukhe_types::ai::UserContent) -> String {
-    let text = match content {
+fn user_content_text(content: &eukhe_types::ai::UserContent) -> String {
+    match content {
         eukhe_types::ai::UserContent::Text(text) => text.clone(),
         eukhe_types::ai::UserContent::Blocks(blocks) => blocks
             .iter()
@@ -63,8 +62,12 @@ fn extract_content(content: &eukhe_types::ai::UserContent) -> String {
                 _ => None,
             })
             .collect(),
-    };
-    text.chars().take(200).collect()
+    }
+}
+
+/// Text content of a message, capped (TS `extractContent`, 200 chars).
+fn extract_content(content: &eukhe_types::ai::UserContent) -> String {
+    user_content_text(content).chars().take(200).collect()
 }
 
 /// Assistant text content (TS `hasTextContent`/`extractContent` pair).
@@ -94,16 +97,7 @@ pub fn user_entry_text(entry: &FileEntry) -> Option<String> {
             message: AgentMessage::User(user),
             ..
         } => {
-            let text = match &user.content {
-                eukhe_types::ai::UserContent::Text(text) => text.clone(),
-                eukhe_types::ai::UserContent::Blocks(blocks) => blocks
-                    .iter()
-                    .filter_map(|block| match block {
-                        eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                        _ => None,
-                    })
-                    .collect::<String>(),
-            };
+            let text = user_content_text(&user.content);
             (!text.is_empty()).then_some(text)
         }
         _ => None,
@@ -262,8 +256,7 @@ pub fn entry_display_text<S: std::hash::BuildHasher + Default>(
                 "[service tier: {}]",
                 payload
                     .service_tier
-                    .as_ref()
-                    .map_or("default", |tier| tier_name(*tier))
+                    .map_or("default", eukhe_types::ai::ServiceTier::as_str)
             ),
         )],
         FileEntry::Custom { payload, .. } => vec![color(
@@ -306,16 +299,6 @@ pub fn entry_display_text<S: std::hash::BuildHasher + Default>(
     spans
 }
 
-fn tier_name(tier: eukhe_types::ai::ServiceTier) -> &'static str {
-    match tier {
-        eukhe_types::ai::ServiceTier::Auto => "auto",
-        eukhe_types::ai::ServiceTier::Default => "default",
-        eukhe_types::ai::ServiceTier::Flex => "flex",
-        eukhe_types::ai::ServiceTier::Scale => "scale",
-        eukhe_types::ai::ServiceTier::Priority => "priority",
-    }
-}
-
 /// The searchable text of one node (TS `getSearchableText`).
 #[must_use]
 pub fn searchable_text(node: &TreeNodeData) -> String {
@@ -324,31 +307,27 @@ pub fn searchable_text(node: &TreeNodeData) -> String {
         parts.push(Cow::Borrowed(label));
     }
     match &node.entry {
-        FileEntry::Message { message, .. } => {
-            let role = match message {
-                AgentMessage::User(_) => Cow::Borrowed("user"),
-                AgentMessage::Assistant(_) => Cow::Borrowed("assistant"),
-                AgentMessage::ToolResult(result) => Cow::Borrowed(result.tool_name.as_str()),
-                AgentMessage::BashExecution(_) => Cow::Borrowed("bashExecution"),
-                AgentMessage::Custom(custom) => Cow::Borrowed(custom.custom_type.as_str()),
-                AgentMessage::BranchSummary(_) => Cow::Borrowed("branchSummary"),
-                AgentMessage::CompactionSummary(_) => Cow::Borrowed("compactionSummary"),
-            };
-            parts.push(role);
-            match message {
-                AgentMessage::User(user) => parts.push(Cow::Owned(extract_content(&user.content))),
-                AgentMessage::Assistant(assistant) => {
-                    parts.push(Cow::Owned(assistant_text(assistant)));
-                }
-                AgentMessage::Custom(custom) => {
-                    parts.push(Cow::Owned(extract_content(&custom.content)));
-                }
-                AgentMessage::BashExecution(execution) => {
-                    parts.push(Cow::Borrowed(&execution.command));
-                }
-                _ => {}
+        FileEntry::Message { message, .. } => match message {
+            AgentMessage::User(user) => {
+                parts.push(Cow::Borrowed("user"));
+                parts.push(Cow::Owned(extract_content(&user.content)));
             }
-        }
+            AgentMessage::Assistant(assistant) => {
+                parts.push(Cow::Borrowed("assistant"));
+                parts.push(Cow::Owned(assistant_text(assistant)));
+            }
+            AgentMessage::ToolResult(result) => parts.push(Cow::Borrowed(&result.tool_name)),
+            AgentMessage::BashExecution(execution) => {
+                parts.push(Cow::Borrowed("bashExecution"));
+                parts.push(Cow::Borrowed(&execution.command));
+            }
+            AgentMessage::Custom(custom) => {
+                parts.push(Cow::Borrowed(custom.custom_type.as_str()));
+                parts.push(Cow::Owned(extract_content(&custom.content)));
+            }
+            AgentMessage::BranchSummary(_) => parts.push(Cow::Borrowed("branchSummary")),
+            AgentMessage::CompactionSummary(_) => parts.push(Cow::Borrowed("compactionSummary")),
+        },
         FileEntry::CustomMessage { payload, .. } => {
             parts.push(Cow::Borrowed(&payload.custom_type));
             parts.push(Cow::Owned(extract_content(&payload.content)));
@@ -375,8 +354,7 @@ pub fn searchable_text(node: &TreeNodeData) -> String {
             parts.push(Cow::Borrowed(
                 payload
                     .service_tier
-                    .as_ref()
-                    .map_or("default", |tier| tier_name(*tier)),
+                    .map_or("default", eukhe_types::ai::ServiceTier::as_str),
             ));
         }
         FileEntry::Custom { payload, .. } => {

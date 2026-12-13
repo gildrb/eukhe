@@ -46,19 +46,19 @@ impl Color {
 
     /// The SGR parameters that paint this color as the foreground.
     pub(crate) fn fg_sgr(self) -> String {
-        match self.0 {
-            Paint::Reset => "39".to_string(),
-            Paint::Indexed(index) => format!("38;5;{index}"),
-            Paint::Rgb(r, g, b) => format!("38;2;{r};{g};{b}"),
-        }
+        self.sgr("39", "38")
     }
 
     /// The SGR parameters that paint this color as the background.
     pub(crate) fn bg_sgr(self) -> String {
+        self.sgr("49", "48")
+    }
+
+    fn sgr(self, reset: &str, set: &str) -> String {
         match self.0 {
-            Paint::Reset => "49".to_string(),
-            Paint::Indexed(index) => format!("48;5;{index}"),
-            Paint::Rgb(r, g, b) => format!("48;2;{r};{g};{b}"),
+            Paint::Reset => reset.to_owned(),
+            Paint::Indexed(index) => format!("{set};5;{index}"),
+            Paint::Rgb(r, g, b) => format!("{set};2;{r};{g};{b}"),
         }
     }
 

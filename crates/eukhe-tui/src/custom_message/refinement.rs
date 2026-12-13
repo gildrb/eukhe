@@ -10,7 +10,6 @@ use super::render::{pad_with, spacer, text_rows};
 use super::{EditField, LabelPart, RefinementEditRow, RefinementOutcomeRow};
 use crate::chat::{ChatEntry, Detail, StatusKind};
 use crate::theme::{ColorMode, Theme, ThemeBg, ThemeColor};
-use crate::width::wrap_line;
 use crate::width::{str_width, truncate_line, wrap_text};
 use crate::{Line, Span};
 use serde::Deserialize;
@@ -43,35 +42,12 @@ enum EditAction {
 }
 
 impl EditAction {
-    fn as_str(self) -> &'static str {
+    /// Infinitive, result verb, and edit heading.
+    fn verbs(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Create => "create",
-            Self::Update => "update",
-            Self::Delete => "delete",
-        }
-    }
-}
-
-/// The edited harness component (`edits[].kind`): free text, with
-/// `memory` the one kind that pluralizes irregularly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EditKind<'a> {
-    Memory,
-    Other(&'a str),
-}
-
-impl<'a> EditKind<'a> {
-    fn parse(kind: &'a str) -> Self {
-        match kind {
-            "memory" => Self::Memory,
-            other => Self::Other(other),
-        }
-    }
-
-    fn as_str(self) -> &'a str {
-        match self {
-            Self::Memory => "memory",
-            Self::Other(kind) => kind,
+            Self::Create => ("create", "created", "Created"),
+            Self::Update => ("update", "updated", "Updated"),
+            Self::Delete => ("delete", "deleted", "Deleted"),
         }
     }
 }
@@ -99,7 +75,7 @@ struct EditHead<'a> {
 /// `before`/`after`/field values stay opaque display data.
 struct Edit<'a> {
     action: EditAction,
-    kind: EditKind<'a>,
+    kind: &'a str,
     id: &'a str,
     applied: bool,
     raw: &'a Value,
@@ -113,7 +89,7 @@ impl<'a> Edit<'a> {
         let head = EditHead::deserialize(raw).ok()?;
         Some(Self {
             action: head.action,
-            kind: EditKind::parse(head.kind),
+            kind: head.kind,
             id: head.id,
             applied: head.applied,
             raw,
@@ -218,19 +194,15 @@ fn refinement_outcome_line(
     // TS: `memory` pluralizes to `memories`, every other kind just
     // appends `s`; mixed actions collapse to `changed`.
     let action = if applied.iter().all(|edit| edit.action == first.action) {
-        match first.action {
-            EditAction::Create => "created",
-            EditAction::Update => "updated",
-            EditAction::Delete => "deleted",
-        }
+        let (_, past, _) = first.action.verbs();
+        past
     } else {
         "changed"
     };
     match (first.kind, count) {
-        (EditKind::Memory, 1) => format!("Harness refined - 1 memory {action}"),
-        (EditKind::Memory, _) => format!("Harness refined - {count} memories {action}"),
-        (EditKind::Other(kind), 1) => format!("Harness refined - 1 {kind} {action}"),
-        (EditKind::Other(kind), _) => format!("Harness refined - {count} {kind}s {action}"),
+        (kind, 1) => format!("Harness refined - 1 {kind} {action}"),
+        ("memory", _) => format!("Harness refined - {count} memories {action}"),
+        (kind, _) => format!("Harness refined - {count} {kind}s {action}"),
     }
 }
 
@@ -238,24 +210,14 @@ fn refinement_outcome_line(
 /// takes the edit's own scope, else the message scope.
 fn refinement_edit_row(edit: &Edit<'_>, fallback_scope: &str) -> RefinementEditRow {
     let raw = edit.raw;
-    let scope = raw
-        .get("after")
-        .and_then(|after| after.get("scope"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            raw.get("before")
-                .and_then(|before| before.get("scope"))
-                .and_then(Value::as_str)
-        })
+    let scope = ["after", "before"]
+        .into_iter()
+        .find_map(|key| raw.get(key)?.get("scope")?.as_str())
         .unwrap_or(fallback_scope);
-    let kind = edit.kind.as_str();
+    let kind = edit.kind;
     let id = edit.id;
+    let (action, _, verb) = edit.action.verbs();
     let label = if edit.applied {
-        let verb = match edit.action {
-            EditAction::Create => "Created",
-            EditAction::Update => "Updated",
-            EditAction::Delete => "Deleted",
-        };
         vec![
             LabelPart {
                 text: verb.to_string(),
@@ -267,7 +229,6 @@ fn refinement_edit_row(edit: &Edit<'_>, fallback_scope: &str) -> RefinementEditR
             },
         ]
     } else {
-        let action = edit.action.as_str();
         let error = raw
             .get("error")
             .and_then(Value::as_str)

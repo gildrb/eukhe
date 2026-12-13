@@ -56,7 +56,7 @@ impl AgentView {
     /// One entry's rows at its transcript position (the spacing rules
     /// read the entries before it).
     pub(super) fn render_entry_at(&self, index: usize, width: usize) -> Vec<Line> {
-        self.render_entry(index, &self.chat[index], width, index == 0)
+        self.render_entry(index, width, None)
     }
 
     /// The last `rows` rows of the entry at `index` (the live area's
@@ -64,28 +64,20 @@ impl AgentView {
     /// last render, any other entry renders whole and drops the rows
     /// above.
     pub(super) fn render_entry_tail(&self, index: usize, width: usize, rows: usize) -> Vec<Line> {
-        if let ChatEntry::Assistant(message) = &self.chat[index] {
-            let tail = |all: &[Line]| all[all.len().saturating_sub(rows)..].to_vec();
-            match (self.paced_message(index, message), message.streaming) {
-                (Some(shown), true | false) => {
-                    return self.with_streaming_rows(index, &shown, width, tail);
-                }
-                (None, true) => return self.with_streaming_rows(index, message, width, tail),
-                (None, false) => {}
-            }
+        self.render_entry(index, width, Some(rows))
+    }
+
+    fn refresh_working_time(&mut self) {
+        if let (Some(working), Some(since)) = (&mut self.working, self.working_since) {
+            working.elapsed_secs = since.elapsed().as_secs();
         }
-        let mut all = self.render_entry_at(index, width);
-        all.drain(..all.len().saturating_sub(rows));
-        all
     }
 
     /// The whole transcript as rows: splash, every entry, the tail (the
     /// test and replay-dump form; the surface composes through
     /// `compose`).
     pub fn render_transcript(&mut self, width: usize) -> Vec<Line> {
-        if let (Some(working), Some(since)) = (&mut self.working, self.working_since) {
-            working.elapsed_secs = since.elapsed().as_secs();
-        }
+        self.refresh_working_time();
         let mut rows = self.render_history(width);
         rows.extend(self.render_transcript_tail(width));
         rows
@@ -95,9 +87,7 @@ impl AgentView {
     /// tail), rendering only the entries those rows reach: the worker
     /// pane shows another session's tail this way (`crate::worker_pane`).
     pub(crate) fn render_last_rows(&mut self, width: usize, rows: usize) -> Vec<Line> {
-        if let (Some(working), Some(since)) = (&mut self.working, self.working_since) {
-            working.elapsed_secs = since.elapsed().as_secs();
-        }
+        self.refresh_working_time();
         let tail = self.render_transcript_tail(width);
         let mut count = tail.len();
         let mut blocks = vec![tail];

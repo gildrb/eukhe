@@ -59,24 +59,17 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
-    fn style(self, palette: &SyntaxPalette) -> Option<Style> {
+    fn style(self, palette: &SyntaxPalette) -> Style {
         match self {
-            Scope::Plain => None,
-            Scope::Keyword => Some(palette.keyword),
-            Scope::BuiltIn | Scope::Type => Some(palette.type_),
-            Scope::Literal | Scope::Number => Some(palette.number),
-            Scope::String => Some(palette.string),
-            Scope::Comment => Some(palette.comment),
-            Scope::Title => Some(palette.function),
-            Scope::Params => Some(palette.variable),
+            Scope::Plain => Style::default(),
+            Scope::Keyword => palette.keyword,
+            Scope::BuiltIn | Scope::Type => palette.type_,
+            Scope::Literal | Scope::Number => palette.number,
+            Scope::String => palette.string,
+            Scope::Comment => palette.comment,
+            Scope::Title => palette.function,
+            Scope::Params => palette.variable,
         }
-    }
-}
-
-/// Flush the pending plain-text buffer into the token list.
-fn flush_plain(plain: &mut String, tokens: &mut Vec<(String, Scope)>) {
-    if !plain.is_empty() {
-        tokens.push((std::mem::take(plain), Scope::Plain));
     }
 }
 
@@ -187,20 +180,8 @@ const TYPES: [&str; 13] = [
     "Union",
 ];
 
-/// The scope a bare word carries. The grammar's `$pattern` is
-/// `[A-Za-z]\w+|__\w+__`: only those shapes can carry a keyword scope.
+/// Every entry in the scope lists already matches the grammar's word pattern.
 fn word_scope(word: &str) -> Scope {
-    let starts_alpha = word.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
-    let all_word = word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    let is_dunder = word.len() > 4
-        && word.starts_with("__")
-        && word.ends_with("__")
-        && word[2..word.len() - 2]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !(all_word && (starts_alpha || is_dunder)) {
-        return Scope::Plain;
-    }
     if KEYWORDS.contains(&word) {
         Scope::Keyword
     } else if BUILT_INS.contains(&word) {
@@ -214,148 +195,94 @@ fn word_scope(word: &str) -> Scope {
     }
 }
 
-/// `digitpart = [0-9](_?[0-9])*`: the length of the digit run at `i`.
-fn digitpart_at(bytes: &[u8], i: usize) -> Option<usize> {
-    if !bytes.get(i)?.is_ascii_digit() {
-        return None;
+/// End of a decimal digit run. Underscores count only between digits.
+fn digits_end(bytes: &[u8], start: usize) -> usize {
+    let mut end = start;
+    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+        end += 1;
+        if bytes.get(end) == Some(&b'_') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
     }
-    let mut len = 1usize;
-    while let Some(next) = digit_step(bytes, i + len) {
-        len += next;
-    }
-    Some(len)
+    end
 }
 
-/// One `_digit` or `digit` continuation.
-fn digit_step(bytes: &[u8], i: usize) -> Option<usize> {
-    if bytes.get(i) == Some(&b'_') && bytes.get(i + 1)?.is_ascii_digit() {
-        Some(2)
-    } else if bytes.get(i)?.is_ascii_digit() {
-        Some(1)
+/// The prefix fixes the radix. Leading, repeated and trailing underscores
+/// are permitted, but the run needs a digit and a word boundary.
+fn radix_end(bytes: &[u8], start: usize, radix: u32) -> Option<usize> {
+    let mut end = start;
+    let mut has_digit = false;
+    while let Some(&byte) = bytes.get(end) {
+        if byte != b'_' {
+            if !char::from(byte).is_digit(radix) {
+                break;
+            }
+            has_digit = true;
+        }
+        end += 1;
+    }
+    (has_digit && !ident_continues(bytes, end)).then_some(end)
+}
+
+fn ident_continues(bytes: &[u8], i: usize) -> bool {
+    bytes
+        .get(i)
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+}
+
+fn imaginary_end(bytes: &[u8], end: usize) -> usize {
+    if matches!(bytes.get(end), Some(b'j' | b'J')) {
+        end + 1
     } else {
-        None
+        end
     }
 }
 
-/// `pointfloat`: `((\\b(digitpart))?\\.(digitpart)|\\b(digitpart)\\.)`;
-/// a float must contain a decimal point, so no word boundary is needed.
-fn pointfloat_at(text: &str, i: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    if let Some(int_len) = digitpart_at(bytes, i) {
-        if bytes.get(i + int_len) == Some(&b'.') {
-            let after = i + int_len + 1;
-            if let Some(frac) = digitpart_at(bytes, after) {
-                return Some(frac + 1 + int_len);
-            }
-            // `123.` matches the trailing-dot variant.
-            return Some(int_len + 1);
+/// All decimal forms share a mantissa. An invalid exponent falls back
+/// to that mantissa, with the original point vs. integer boundary rules.
+fn number_end(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes[start] == b'0' {
+        let prefix = bytes.get(start + 1);
+        if matches!(prefix, Some(b'x' | b'X')) {
+            return radix_end(bytes, start + 2, 16);
+        }
+        if matches!(prefix, Some(b'o' | b'O')) {
+            return radix_end(bytes, start + 2, 8);
+        }
+        if matches!(prefix, Some(b'b' | b'B')) {
+            return radix_end(bytes, start + 2, 2);
         }
     }
-    if bytes.get(i) == Some(&b'.') {
-        let frac = digitpart_at(bytes, i + 1)?;
-        return Some(frac + 1);
+    let integer = digits_end(bytes, start);
+    let point = bytes.get(integer) == Some(&b'.');
+    let mut end = integer;
+    if point {
+        end = digits_end(bytes, integer + 1);
     }
-    None
-}
-
-/// The grammar's number variants, tried in order at the position:
-/// exponentfloat, pointfloat, decinteger, binary, octal, hex, imaginary.
-fn number_at(text: &str, i: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let digit = digitpart_at(bytes, i);
-    let point = pointfloat_at(text, i);
-    // exponentfloat: `(\\b(digitpart)|pointfloat)[eE][+-]?digitpart[jJ]?\\b`.
-    if let Some(base) = point.or(digit) {
-        let mut end = i + base;
-        if matches!(bytes.get(end), Some(b'e' | b'E')) {
-            let mut exp = end + 1;
-            if matches!(bytes.get(exp), Some(b'+' | b'-')) {
-                exp += 1;
-            }
-            if let Some(exp_digits) = digitpart_at(bytes, exp) {
-                end = exp + exp_digits;
-                if matches!(bytes.get(end), Some(b'j' | b'J')) {
-                    end += 1;
-                }
-                if !ident_continues(text, end) {
-                    return Some(end - i);
-                }
-            }
-        }
-    }
-    // pointfloat (a float must contain a decimal point).
-    if let Some(point) = point {
-        let mut end = i + point;
-        if matches!(bytes.get(end), Some(b'j' | b'J')) {
-            end += 1;
-        }
-        return Some(end - i);
-    }
-    // decinteger `\\b([1-9](_?[0-9])*|0+(_?0)*)[lLjJ]?\\b`.
-    if let Some(digit) = digit {
-        let mut end = i + digit;
-        if matches!(bytes.get(end), Some(b'j' | b'J')) {
-            return Some(end + 1 - i);
-        }
-        if matches!(bytes.get(end), Some(b'l' | b'L')) {
-            end += 1;
-            if matches!(bytes.get(end), Some(b'j' | b'J')) {
-                end += 1;
-            }
-        }
-        if !ident_continues(text, end) {
-            return Some(end - i);
-        }
-    }
-    // Binary, octal, and hex integers: `0[bBoOxX]` then the digit run.
-    let radix_high = match (bytes.get(i).copied(), bytes.get(i + 1).copied()) {
-        (Some(b'0'), Some(b'b' | b'B')) => b'1',
-        (Some(b'0'), Some(b'o' | b'O')) => b'7',
-        (Some(b'0'), Some(b'x' | b'X')) => b'F',
-        _ => return None,
-    };
-    let digit_ok = |c: u8, high: u8| -> bool {
-        if c == b'_' {
-            return true;
-        }
-        match high {
-            b'1' => matches!(c, b'0' | b'1'),
-            b'7' => c.is_ascii_digit() && c <= b'7',
-            _ => c.is_ascii_hexdigit(),
-        }
-    };
-    let mut end = i + 2;
-    let mut digits = 0usize;
-    while let Some(c) = bytes.get(end) {
-        let c = *c;
-        let high = radix_high;
-        if digit_ok(c, high) {
-            if c != b'_' {
-                digits += 1;
-            }
-            end += 1;
-        } else {
-            break;
-        }
-    }
-    if digits == 0 || ident_continues(text, end) {
+    if integer == start && (!point || end == start + 1) {
         return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let mut exponent = end + 1;
+        if matches!(bytes.get(exponent), Some(b'+' | b'-')) {
+            exponent += 1;
+        }
+        let digits = digits_end(bytes, exponent);
+        let after = imaginary_end(bytes, digits);
+        if digits > exponent && !ident_continues(bytes, after) {
+            return Some(after);
+        }
+    }
+    // Point floats and directly suffixed imaginary integers do not
+    // require a word boundary; long integers (including LJ) do.
+    let imaginary = imaginary_end(bytes, end);
+    if point || imaginary != end {
+        return Some(imaginary);
     }
     if matches!(bytes.get(end), Some(b'l' | b'L')) {
-        end += 1;
-        if ident_continues(text, end) {
-            return None;
-        }
+        end = imaginary_end(bytes, end + 1);
     }
-    Some(end - i)
-}
-
-/// True when a word char continues at `i` (would break the `\\b` anchors).
-fn ident_continues(text: &str, i: usize) -> bool {
-    text[i..]
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    (!ident_continues(bytes, end)).then_some(end)
 }
 
 /// A python string starting at `i`: prefix and body form one `string`
@@ -376,7 +303,9 @@ fn string_at(text: &str, i: usize) -> Option<usize> {
         return None;
     }
     let triple = bytes.get(end + 1) == Some(quote) && bytes.get(end + 2) == Some(quote);
-    let mut cursor = end + if triple { 3 } else { 1 };
+    let delimiter_len = if triple { 3 } else { 1 };
+    let delimiter = &text[end..end + delimiter_len];
+    let mut cursor = end + delimiter_len;
     while cursor < text.len() {
         let rest = &text[cursor..];
         if rest.starts_with('\\') {
@@ -386,13 +315,8 @@ fn string_at(text: &str, i: usize) -> Option<usize> {
             continue;
         }
         let ch = rest.chars().next()?;
-        if triple {
-            let closing = [quote_char(*quote); 3].iter().collect::<String>();
-            if rest.starts_with(&closing) {
-                return Some(cursor + 3 - i);
-            }
-        } else if ch == quote_char(*quote) {
-            return Some(cursor + ch.len_utf8() - i);
+        if rest.starts_with(delimiter) {
+            return Some(cursor + delimiter_len - i);
         }
         // Single-quoted strings never cross a line break; an unterminated
         // triple-quoted string runs to the end of the block.
@@ -401,19 +325,7 @@ fn string_at(text: &str, i: usize) -> Option<usize> {
         }
         cursor += ch.len_utf8();
     }
-    if triple {
-        Some(text.len() - i)
-    } else {
-        None
-    }
-}
-
-fn quote_char(byte: u8) -> char {
-    if byte == b'\'' {
-        '\''
-    } else {
-        '"'
-    }
+    triple.then_some(text.len() - i)
 }
 
 /// Highlight python `code` into per-line spans. The whole block is one
@@ -431,10 +343,7 @@ pub(crate) fn highlight_python(code: &str, palette: &SyntaxPalette) -> Vec<Line>
             if part.is_empty() {
                 continue;
             }
-            match style {
-                Some(style) => current.push(Span::styled(part.to_string(), style)),
-                None => current.push(Span::raw(part.to_string())),
-            }
+            current.push(Span::styled(part, style));
         }
     }
     lines.push(current);
@@ -445,154 +354,84 @@ pub(crate) fn highlight_python(code: &str, palette: &SyntaxPalette) -> Vec<Line>
     lines
 }
 
-/// The token stream: word/number/string/comment scopes plus the def/class
-/// header modes (title name, params parens).
-fn tokenize(code: &str) -> Vec<(String, Scope)> {
-    let mut tokens: Vec<(String, Scope)> = Vec::new();
-    let mut plain = String::new();
-    let mut i = 0usize;
-    while i < code.len() {
-        let rest = &code[i..];
-        let ch = rest.chars().next().expect("char boundary");
-        if ch == '#' {
-            let end = rest.find('\n').map_or(code.len(), |n| i + n);
-            flush_plain(&mut plain, &mut tokens);
-            tokens.push((code[i..end].to_string(), Scope::Comment));
-            i = end;
-            continue;
-        }
-        if ch == '\n' {
-            plain.push('\n');
-            i += 1;
-            continue;
-        }
-        if let Some(len) = number_at(code, i) {
-            flush_plain(&mut plain, &mut tokens);
-            tokens.push((code[i..i + len].to_string(), Scope::Number));
-            i += len;
-            continue;
-        }
-        if let Some(len) = string_at(code, i) {
-            flush_plain(&mut plain, &mut tokens);
-            tokens.push((code[i..i + len].to_string(), Scope::String));
-            i += len;
-            continue;
-        }
-        if ch.is_ascii_alphabetic() || ch == '_' {
-            let word_len = rest
-                .char_indices()
-                .take_while(|(_, c)| c.is_ascii_alphanumeric() || *c == '_')
-                .map(|(idx, c)| idx + c.len_utf8())
-                .last()
-                .unwrap_or(1);
-            let word = &rest[..word_len];
-            let scope = word_scope(word);
-            // `def`/`class` open the function/class mode: the name (title)
-            // and the parameter parens (params) follow.
-            if (word == "def" || word == "class") && !ident_continues(code, i + word_len) {
-                if let Some(next) = header_mode(code, i, word_len, &mut plain, &mut tokens) {
-                    i = next;
-                    continue;
-                }
-                flush_plain(&mut plain, &mut tokens);
-                tokens.push((word.to_string(), Scope::Keyword));
-                i += word_len;
-                continue;
-            }
-            match scope {
-                Scope::Plain => plain.push_str(word),
-                scope => {
-                    flush_plain(&mut plain, &mut tokens);
-                    tokens.push((word.to_string(), scope));
-                }
-            }
-            i += word_len;
-            continue;
-        }
-        plain.push(ch);
-        i += ch.len_utf8();
-    }
-    flush_plain(&mut plain, &mut tokens);
-    tokens
+fn word_len(text: &str) -> usize {
+    text.bytes()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        .count()
 }
 
-/// The def/class header: keyword, title name, params parens (bare content
-/// carries the params color; sub-modes inside keep their own scopes).
-fn header_mode(
-    code: &str,
-    at: usize,
-    keyword_len: usize,
-    plain: &mut String,
-    tokens: &mut Vec<(String, Scope)>,
-) -> Option<usize> {
-    let mut i = at + keyword_len;
-    let gap_start = i;
-    while code[i..].starts_with(|c: char| c.is_whitespace()) && !code[i..].starts_with('\n') {
-        i += 1;
+/// After def/class, a same-line title can open a parameter group.
+fn header_title(code: &str, gap: usize) -> Option<(usize, usize)> {
+    let mut start = gap;
+    while code[start..].starts_with(char::is_whitespace) && !code[start..].starts_with('\n') {
+        start += 1;
     }
-    let name_len = code[i..]
-        .char_indices()
-        .take_while(|(_, c)| c.is_ascii_alphanumeric() || *c == '_')
-        .map(|(idx, c)| idx + c.len_utf8())
-        .last()
-        .unwrap_or(0);
-    if name_len == 0 {
-        return None;
-    }
-    flush_plain(plain, tokens);
-    tokens.push((code[at..at + keyword_len].to_string(), Scope::Keyword));
-    if i > gap_start {
-        tokens.push((code[gap_start..i].to_string(), Scope::Plain));
-    }
-    tokens.push((code[i..i + name_len].to_string(), Scope::Title));
-    i += name_len;
-    if !code[i..].starts_with('(') {
-        return Some(i);
-    }
-    // The opening paren of the params group renders plain (hljs emits it
-    // outside the `params` span; cli-highlight colors only the param
-    // cells, so the paren must reach the stream or the line loses it).
-    flush_plain(plain, tokens);
-    tokens.push(("(".to_string(), Scope::Plain));
-    i += 1;
-    let mut params_plain = String::new();
-    let flush_params = |params_plain: &mut String, tokens: &mut Vec<(String, Scope)>| {
-        if !params_plain.is_empty() {
-            tokens.push((std::mem::take(params_plain), Scope::Params));
-        }
-    };
+    let len = word_len(&code[start..]);
+    (len != 0).then_some((start, start + len))
+}
+
+/// Only unscoped text changes color in a parameter group. Numbers,
+/// strings and comments consume exactly the same bytes in both contexts.
+fn tokenize(code: &str) -> Vec<(String, Scope)> {
+    let mut tokens = Vec::new();
+    let mut plain = 0;
+    let mut i = 0;
+    let mut background = Scope::Plain;
     while i < code.len() {
         let rest = &code[i..];
         let ch = rest.chars().next().expect("char boundary");
-        if ch == ')' {
-            flush_params(&mut params_plain, tokens);
-            tokens.push((")".to_string(), Scope::Plain));
-            return Some(i + 1);
-        }
-        if ch == '#' {
-            let end = rest.find('\n').map_or(code.len(), |n| i + n);
-            flush_params(&mut params_plain, tokens);
-            tokens.push((code[i..end].to_string(), Scope::Comment));
-            i = end;
+        let (end, scope) = if ch == '#' {
+            (
+                rest.find('\n').map_or(code.len(), |n| i + n),
+                Scope::Comment,
+            )
+        } else if let Some(end) = number_end(code.as_bytes(), i) {
+            (end, Scope::Number)
+        } else if let Some(len) = string_at(code, i) {
+            (i + len, Scope::String)
+        } else if background == Scope::Params && ch == ')' {
+            (i + 1, Scope::Plain)
+        } else if background == Scope::Plain && (ch.is_ascii_alphabetic() || ch == '_') {
+            let len = word_len(rest);
+            let scope = word_scope(&rest[..len]);
+            if scope == Scope::Plain {
+                i += len;
+                continue;
+            }
+            (i + len, scope)
+        } else {
+            i += ch.len_utf8();
             continue;
+        };
+        if plain < i {
+            tokens.push((code[plain..i].to_owned(), background));
         }
-        if let Some(len) = number_at(code, i) {
-            flush_params(&mut params_plain, tokens);
-            tokens.push((code[i..i + len].to_string(), Scope::Number));
-            i += len;
-            continue;
+        let token = &code[i..end];
+        tokens.push((token.to_owned(), scope));
+        i = end;
+        if scope == Scope::Plain {
+            background = Scope::Plain;
+        } else if matches!(token, "def" | "class") {
+            if let Some((title, after)) = header_title(code, i) {
+                if title > i {
+                    tokens.push((code[i..title].to_owned(), Scope::Plain));
+                }
+                tokens.push((code[title..after].to_owned(), Scope::Title));
+                i = after;
+                // The opening paren renders outside the params span.
+                if code[i..].starts_with('(') {
+                    tokens.push(("(".to_owned(), Scope::Plain));
+                    background = Scope::Params;
+                    i += 1;
+                }
+            }
         }
-        if let Some(len) = string_at(code, i) {
-            flush_params(&mut params_plain, tokens);
-            tokens.push((code[i..i + len].to_string(), Scope::String));
-            i += len;
-            continue;
-        }
-        params_plain.push(ch);
-        i += ch.len_utf8();
+        plain = i;
     }
-    flush_params(&mut params_plain, tokens);
-    Some(i)
+    if plain < code.len() {
+        tokens.push((code[plain..].to_owned(), background));
+    }
+    tokens
 }
 
 #[cfg(test)]

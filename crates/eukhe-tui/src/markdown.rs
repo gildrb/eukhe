@@ -123,23 +123,36 @@ pub fn render_markdown_tagged(
         if block.sep_blank {
             lines.push(Vec::new());
         }
-        let key = block_cache_key(style_tag, &blocks, i, content_width);
-        if let Some(cached) = key.as_ref().and_then(|key| cache.0.get(key)) {
-            lines.extend_from_slice(cached);
-            continue;
-        }
-        match key {
-            Some(key) => {
-                let mut rendered = Vec::new();
-                render_block(block, next, content_width, style, &mut rendered);
-                lines.extend_from_slice(&rendered);
-                rendered.shrink_to_fit();
-                cache.0.insert(key, rendered);
+        let Some(next) = next else {
+            // Every block only appends, so the changing final block can
+            // render straight into the caller's buffer.
+            render_block(block, content_width, style, &mut lines);
+            break;
+        };
+        let following = if next.sep_blank {
+            geometry::Following::Separated
+        } else if matches!(next.kind, BlockKind::List { .. }) {
+            geometry::Following::List
+        } else {
+            geometry::Following::Adjacent
+        };
+        let key = BlockKey {
+            style_tag: style_tag.to_owned(),
+            width: content_width,
+            kind: block.kind.clone(),
+            lines: block.lines.clone(),
+            following,
+        };
+        let rendered = cache.0.entry(key).or_insert_with(|| {
+            let mut rows = Vec::new();
+            render_block(block, content_width, style, &mut rows);
+            if geometry::blank_after(&block.kind, following) {
+                rows.push(Vec::new());
             }
-            // The final block renders straight into the caller's buffer:
-            // every `render_block` path only appends to `out`.
-            None => render_block(block, next, content_width, style, &mut lines),
-        }
+            rows.shrink_to_fit();
+            rows
+        });
+        lines.extend_from_slice(rendered);
     }
     lines
 }
@@ -164,7 +177,7 @@ pub struct MarkdownBlockCache(std::collections::HashMap<BlockKey, Vec<Line>>);
 /// change -- the style discriminator (the dim thinking block), the width,
 /// the parsed block itself, and the following block's trailing-blank
 /// effect. Keying on the parsed `BlockKind` covers each of the block's
-/// own render inputs structurally (list `ordered`/`start`, the code
+/// own render inputs structurally (list start, the code
 /// lang), so a field added later is covered automatically.
 #[derive(PartialEq, Eq, Hash)]
 struct BlockKey {
@@ -172,36 +185,9 @@ struct BlockKey {
     width: usize,
     kind: BlockKind,
     lines: Vec<String>,
-    /// `render_block`'s only reads of the next block:
-    /// `[blank_after(next, false), blank_after(next, true)]`.
-    blank_after: [bool; 2],
-}
-
-/// The one cacheability rule shared by render and count (TS `useCache =
-/// cacheable && i < tokens.length - 1`): every block but the last is
-/// cacheable; the final one returns `None` because appended text can
-/// still reinterpret it.
-fn block_cache_key(
-    style_tag: &str,
-    blocks: &[Block],
-    index: usize,
-    width: usize,
-) -> Option<BlockKey> {
-    if index + 1 == blocks.len() {
-        return None;
-    }
-    let next = blocks.get(index + 1);
-    let block = &blocks[index];
-    Some(BlockKey {
-        style_tag: style_tag.to_string(),
-        width,
-        kind: block.kind.clone(),
-        lines: block.lines.clone(),
-        blank_after: [
-            geometry::blank_after(next, false),
-            geometry::blank_after(next, true),
-        ],
-    })
+    /// Keep separate cache entries for adjacent lists, other adjacent
+    /// blocks, and blocks separated by a source blank.
+    following: geometry::Following,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -212,8 +198,7 @@ enum BlockKind {
         lang: Option<String>,
     },
     List {
-        ordered: bool,
-        start: usize,
+        start: Option<usize>,
     },
     Quote,
     Hr,
@@ -243,20 +228,10 @@ fn parse_blocks(text: &str) -> Vec<Block> {
             i += 1;
             continue;
         }
-        let sep_blank = i > 0
-            && src_lines[..i]
-                .iter()
-                .rev()
-                .take_while(|l| l.trim().is_empty())
-                .count()
-                > 0;
+        let sep_blank = i > 0 && src_lines[i - 1].trim().is_empty();
         // Fenced code
         if let Some(fence) = trimmed.strip_prefix("```") {
-            let lang = if fence.is_empty() {
-                None
-            } else {
-                Some(fence.trim().to_string())
-            };
+            let lang = (!fence.is_empty()).then(|| fence.trim().to_owned());
             let mut code = Vec::new();
             i += 1;
             while i < src_lines.len() && !src_lines[i].trim().starts_with("```") {
@@ -296,10 +271,7 @@ fn parse_blocks(text: &str) -> Vec<Block> {
         if let Some(q) = trimmed.strip_prefix('>') {
             let mut qlines = vec![q.trim_start().to_string()];
             i += 1;
-            while i < src_lines.len()
-                && !src_lines[i].trim().is_empty()
-                && src_lines[i].trim().starts_with('>')
-            {
+            while i < src_lines.len() && src_lines[i].trim().starts_with('>') {
                 qlines.push(
                     src_lines[i]
                         .trim()
@@ -317,10 +289,9 @@ fn parse_blocks(text: &str) -> Vec<Block> {
             continue;
         }
         // List
-        if let Some(marker) = list_marker(trimmed) {
-            let (ordered, start) = marker;
-            let mut items: Vec<String> = Vec::new();
-            let mut item = trimmed[marker_width(trimmed)..].to_string();
+        if let Some((start, body)) = list_marker(trimmed) {
+            let mut items = Vec::new();
+            let mut item = body.to_owned();
             i += 1;
             while i < src_lines.len() {
                 let l = src_lines[i];
@@ -328,9 +299,8 @@ fn parse_blocks(text: &str) -> Vec<Block> {
                 if t.is_empty() {
                     break;
                 }
-                if list_marker(t).is_some() {
-                    items.push(std::mem::take(&mut item));
-                    item = t[marker_width(t)..].to_string();
+                if let Some((_, body)) = list_marker(t) {
+                    items.push(std::mem::replace(&mut item, body.to_owned()));
                     i += 1;
                 } else if l.starts_with("  ") || l.starts_with('\t') {
                     item.push(' ');
@@ -342,7 +312,7 @@ fn parse_blocks(text: &str) -> Vec<Block> {
             }
             items.push(item);
             blocks.push(Block {
-                kind: BlockKind::List { ordered, start },
+                kind: BlockKind::List { start },
                 sep_blank,
                 lines: items,
             });
@@ -405,39 +375,18 @@ fn parse_blocks(text: &str) -> Vec<Block> {
 }
 
 pub(crate) fn is_hr(t: &str) -> bool {
-    let chars: Vec<char> = t.chars().filter(|&c| c != ' ').collect();
-    (chars.len() >= 3)
-        && chars.iter().all(|&c| c == '-' || c == '*' || c == '_')
-        && (chars[0] == '-' || chars[0] == '*' || chars[0] == '_')
+    let mut marks = t.bytes().filter(|&b| b != b' ');
+    marks.clone().nth(2).is_some() && marks.all(|b| matches!(b, b'-' | b'*' | b'_'))
 }
 
-pub(crate) fn list_marker(t: &str) -> Option<(bool, usize)> {
-    if let Some(rest) = t.strip_prefix("- ") {
-        let _ = rest;
-        return Some((false, 0));
+/// The optional starting number and the text after the marker.
+pub(crate) fn list_marker(t: &str) -> Option<(Option<usize>, &str)> {
+    if let Some(body) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+        return Some((None, body));
     }
-    if let Some(rest) = t.strip_prefix("* ") {
-        let _ = rest;
-        return Some((false, 0));
-    }
-    let digits: String = t.chars().take_while(char::is_ascii_digit).collect();
-    if !digits.is_empty() {
-        let after = &t[digits.len()..];
-        if let Some(rest) = after.strip_prefix(". ") {
-            let _ = rest;
-            let n: usize = digits.parse().ok()?;
-            return Some((true, n));
-        }
-    }
-    None
-}
-
-fn marker_width(t: &str) -> usize {
-    if t.starts_with("- ") || t.starts_with("* ") {
-        2
-    } else {
-        t.find(". ").map_or(t.len(), |p| p + 2)
-    }
+    let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+    let body = t[digits..].strip_prefix(". ")?;
+    Some((Some(t[..digits].parse().ok()?), body))
 }
 
 /// The fence languages the port highlights. TS `highlightCode` validates
@@ -448,10 +397,9 @@ fn marker_width(t: &str) -> usize {
 /// info string, so ```` ```python foo=1 ```` stays uniform (hljs has no such
 /// language); only these exact spellings highlight.
 fn is_highlighted_lang(lang: &str) -> bool {
-    matches!(
-        lang.to_ascii_lowercase().as_str(),
-        "python" | "py" | "gyp" | "ipython"
-    )
+    ["python", "py", "gyp", "ipython"]
+        .iter()
+        .any(|name| lang.eq_ignore_ascii_case(name))
 }
 
 /// The block's highlighted lines (TS `theme.highlightCode(text, lang)`:
@@ -468,10 +416,6 @@ fn highlighted_code_lines(
     if !lang.is_some_and(is_highlighted_lang) {
         return None;
     }
-    if block.lines.is_empty() {
-        // An empty block renders through the uniform empty-row path.
-        return None;
-    }
     Some(crate::tool_card::highlight::highlight_python(
         &block.lines.join("\n"),
         palette,
@@ -483,6 +427,9 @@ fn highlighted_code_lines(
 /// empty row. Paint wraps these rows and the count measures the same rows.
 fn code_rows(block: &Block, lang: Option<&str>, style: &MarkdownStyle) -> Vec<Line> {
     let indent = style.code_block_indent.as_str();
+    if block.lines.is_empty() {
+        return vec![vec![Span::raw(indent)]];
+    }
     let lines = highlighted_code_lines(block, lang, style).unwrap_or_else(|| {
         block
             .lines
@@ -490,9 +437,6 @@ fn code_rows(block: &Block, lang: Option<&str>, style: &MarkdownStyle) -> Vec<Li
             .map(|line| vec![Span::styled(line.clone(), style.code_block)])
             .collect()
     });
-    if lines.is_empty() {
-        return vec![vec![Span::raw(indent)]];
-    }
     lines
         .into_iter()
         .map(|line| {
@@ -530,14 +474,7 @@ fn heading_spans(text: &str, style: &MarkdownStyle) -> Vec<Span> {
     spans
 }
 
-fn render_block(
-    block: &Block,
-    next: Option<&Block>,
-    width: usize,
-    style: &MarkdownStyle,
-    out: &mut Vec<Line>,
-) {
-    let blank_after = |exclude_lists| geometry::blank_after(next, exclude_lists);
+fn render_block(block: &Block, width: usize, style: &MarkdownStyle, out: &mut Vec<Line>) {
     match &block.kind {
         BlockKind::Heading => {
             // The TS source tapers headings by level (h1 bold+underline,
@@ -546,12 +483,8 @@ fn render_block(
             // reach the wire, so every level renders in the heading color
             // alone (probe vs the installed 0.9.5 binary: `# H1`, `## H2`,
             // and `### H3` all render bare mdHeading).
-            let text = block.lines.first().cloned().unwrap_or_default();
-            let spans = heading_spans(&text, style);
+            let spans = heading_spans(&block.lines[0], style);
             wrap_spans(&spans, width, style.heading, out);
-            if blank_after(false) {
-                out.push(Vec::new());
-            }
         }
         BlockKind::Paragraph => {
             // Each soft-break line renders and wraps on its own (TS's
@@ -559,9 +492,6 @@ fn render_block(
             for text in &block.lines {
                 let spans = render_inline(text, style);
                 wrap_spans(&spans, width, style.body, out);
-            }
-            if blank_after(true) {
-                out.push(Vec::new());
             }
         }
         BlockKind::Code { lang } => {
@@ -576,33 +506,21 @@ fn render_block(
             for row in code_rows(block, lang.as_deref(), style) {
                 wrap_spans(&row, width, style.code_block, out);
             }
-            if blank_after(false) {
-                out.push(Vec::new());
-            }
         }
-        BlockKind::List { ordered, start } => {
+        BlockKind::List { start } => {
             for (i, item) in block.lines.iter().enumerate() {
-                let bullet = if *ordered {
-                    format!("{}. ", start + i)
-                } else {
-                    "- ".to_string()
-                };
+                let bullet = start.map_or_else(|| "- ".to_owned(), |n| format!("{}. ", n + i));
                 let spans = render_inline(item, style);
                 wrap_list_item(&bullet, &spans, width, style, out);
-            }
-            if blank_after(true) {
-                out.push(Vec::new());
             }
         }
         BlockKind::Quote => {
             for line in &block.lines {
-                let spans = render_inline(line, style);
-                let mut quote_spans: Vec<Span> = Vec::new();
-                for mut s in spans {
-                    s.style = style.quote.patch(s.style);
-                    quote_spans.push(s);
+                let mut spans = render_inline(line, style);
+                for span in &mut spans {
+                    span.style = style.quote.patch(span.style);
                 }
-                wrap_quote(&quote_spans, width, style, out);
+                wrap_quote(&spans, width, style, out);
             }
         }
         BlockKind::Hr => {
@@ -611,9 +529,6 @@ fn render_block(
         }
         BlockKind::Table { header, rows } => {
             crate::markdown_table::render_table(header, rows, &block.lines, width, style, out);
-            if blank_after(false) {
-                out.push(Vec::new());
-            }
         }
     }
 }
@@ -626,17 +541,9 @@ pub fn wrap_spans(spans: &[Span], width: usize, base: Style, out: &mut Vec<Line>
 }
 
 fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<'_>) {
-    if width == 0 {
-        for span in spans {
-            out.push(&span.content, span.style);
-        }
-        out.finish_row(/*trim*/ false);
-        return;
-    }
     // TS `wrapSingleLine` returns a fitting line UNCHANGED (`visibleLength
     // <= width`), so its spacing never re-tokenizes.
-    let joined_width: usize = spans.iter().map(|s| str_width(&s.content)).sum();
-    if joined_width <= width {
+    if width == 0 || spans.iter().map(|s| str_width(&s.content)).sum::<usize>() <= width {
         for span in spans {
             out.push(&span.content, span.style);
         }
@@ -649,30 +556,25 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
     // single space.
     let mut tokens: Vec<(String, Style)> = Vec::new();
     for span in spans {
-        let mut word = String::new();
-        for ch in span.content.chars() {
-            if ch == ' ' {
-                if !word.is_empty() {
-                    tokens.push((std::mem::take(&mut word), span.style));
-                }
-                match tokens.last_mut() {
-                    Some((text, _)) if text.chars().all(|c| c == ' ') => text.push(' '),
-                    _ => tokens.push((" ".to_string(), span.style)),
-                }
+        let mut rest = span.content.as_str();
+        while !rest.is_empty() {
+            let gap = rest.starts_with(' ');
+            let end = rest.find(|c| (c == ' ') != gap).unwrap_or(rest.len());
+            let (part, tail) = rest.split_at(end);
+            if let Some((previous, _)) =
+                tokens.last_mut().filter(|(s, _)| gap && s.starts_with(' '))
+            {
+                previous.push_str(part);
             } else {
-                word.push(ch);
+                tokens.push((part.to_owned(), span.style));
             }
-        }
-        if !word.is_empty() {
-            tokens.push((word, span.style));
+            rest = tail;
         }
     }
 
     let mut col = 0usize;
-    let mut i = 0usize;
-    while i < tokens.len() {
-        let (text, style) = &tokens[i];
-        let w = str_width(text);
+    for (text, style) in tokens {
+        let w = str_width(&text);
         if col + w > width && out.has_content {
             // A wrapped row never carries its trailing gap: TS
             // wrapTextWithAnsi drops the boundary space, so the styled
@@ -681,13 +583,11 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
             col = 0;
             // drop leading whitespace at the new line start
             if text.trim().is_empty() {
-                i += 1;
                 continue;
             }
         }
         // break overlong words; escape sequences copy through atomically
         // at zero width (OSC 8 sequences must never split mid-sequence)
-        let style = *style;
         let mut rest: &str = text.as_str();
         // The break loop used to re-measure `str_width(&rest)` and clone the
         // remaining tail on EVERY emitted row, so one unbroken token longer
@@ -707,19 +607,16 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
         let mut rest_width = w;
         loop {
             if rest_width + col <= width {
-                if str_width(rest) + col <= width {
+                // A non-additive cluster split may have drifted the arithmetic.
+                rest_width = str_width(rest);
+                if rest_width + col <= width {
                     break;
                 }
-                // A non-additive cluster split drifted the arithmetic:
-                // re-sync from the true measure and keep breaking.
-                rest_width = str_width(rest);
             }
-            let mut take = String::new();
             let mut tw = 0usize;
             let mut taken = 0usize;
             while taken < rest.len() {
                 if let Some(len) = crate::width::escape_len(&rest[taken..]) {
-                    take.push_str(&rest[taken..taken + len]);
                     taken += len;
                     continue;
                 }
@@ -728,14 +625,13 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
                 if tw + cw + col > width {
                     break;
                 }
-                take.push(c);
                 tw += cw;
                 taken += c.len_utf8();
             }
-            if take.is_empty() {
+            if taken == 0 {
                 break;
             }
-            out.push(&take, style);
+            out.push(&rest[..taken], style);
             out.finish_row(/*trim*/ false);
             col = 0;
             rest = &rest[taken..];
@@ -743,7 +639,6 @@ fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<
         }
         col += str_width(rest);
         out.push(rest, style);
-        i += 1;
     }
     out.finish_row(/*trim*/ false);
 }
@@ -759,16 +654,14 @@ fn wrap_list_item(
     let content_width = width.saturating_sub(bullet_width).max(1);
     let mut wrapped: Vec<Line> = Vec::new();
     wrap_spans(spans, content_width, style.body, &mut wrapped);
-    for (i, line) in wrapped.into_iter().enumerate() {
-        if i == 0 {
-            let mut l = vec![Span::styled(bullet.to_string(), style.list_bullet)];
-            l.extend(line);
-            out.push(l);
+    for (i, mut line) in wrapped.into_iter().enumerate() {
+        let prefix = if i == 0 {
+            Span::styled(bullet, style.list_bullet)
         } else {
-            let mut l = vec![Span::styled(" ".repeat(bullet_width), style.body)];
-            l.extend(line);
-            out.push(l);
-        }
+            Span::styled(" ".repeat(bullet_width), style.body)
+        };
+        line.insert(0, prefix);
+        out.push(line);
     }
 }
 

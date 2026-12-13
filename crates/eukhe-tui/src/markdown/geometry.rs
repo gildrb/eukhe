@@ -1,6 +1,6 @@
 //! The span-wrapping row sink and the block-spacing rule shared by the
 //! Markdown renderer.
-use super::{Block, BlockKind};
+use super::BlockKind;
 use crate::style::Style;
 use crate::{Line, Span};
 
@@ -39,11 +39,19 @@ impl<'a> WrapOutput<'a> {
     }
 }
 
-pub(super) fn blank_after(next: Option<&Block>, exclude_lists: bool) -> bool {
-    match next {
-        Some(next) => {
-            !(next.sep_blank || exclude_lists && matches!(next.kind, BlockKind::List { .. }))
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Following {
+    Separated,
+    List,
+    Adjacent,
+}
+
+pub(super) fn blank_after(current: &BlockKind, following: Following) -> bool {
+    match current {
+        BlockKind::Quote | BlockKind::Hr => false,
+        BlockKind::Paragraph | BlockKind::List { .. } => following == Following::Adjacent,
+        BlockKind::Heading | BlockKind::Code { .. } | BlockKind::Table { .. } => {
+            following != Following::Separated
         }
-        None => false,
     }
 }

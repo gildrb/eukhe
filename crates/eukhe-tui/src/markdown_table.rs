@@ -24,25 +24,15 @@ pub(crate) struct Table {
 /// and `\|` unescapes to `|`. With `expected`, rows are truncated or padded
 /// to the header column count.
 fn split_cells(row: &str, expected: Option<usize>) -> Vec<String> {
-    let mut cells: Vec<String> = Vec::new();
-    let mut cell = String::new();
     let mut escaped = false;
-    for ch in row.chars() {
-        match ch {
-            '\\' if !escaped => {
-                escaped = true;
-                cell.push(ch);
-            }
-            '|' if !escaped => {
-                cells.push(std::mem::take(&mut cell));
-            }
-            _ => {
-                escaped = false;
-                cell.push(ch);
-            }
-        }
-    }
-    cells.push(cell);
+    let mut cells: Vec<String> = row
+        .split(|ch| {
+            let separator = ch == '|' && !escaped;
+            escaped = ch == '\\' && !escaped;
+            separator
+        })
+        .map(|cell| cell.trim().replace("\\|", "|"))
+        .collect();
     // marked drops the first/last cell only when it trims to empty, i.e.
     // a leading/trailing pipe.
     if cells.len() > 1 && cells[0].trim().is_empty() {
@@ -51,17 +41,8 @@ fn split_cells(row: &str, expected: Option<usize>) -> Vec<String> {
     if matches!(cells.last(), Some(last) if last.trim().is_empty()) && cells.len() > 1 {
         cells.pop();
     }
-    let mut cells: Vec<String> = cells
-        .into_iter()
-        .map(|c| c.trim().replace("\\|", "|"))
-        .collect();
     if let Some(expected) = expected {
-        if cells.len() > expected {
-            cells.truncate(expected);
-        }
-        while cells.len() < expected {
-            cells.push(String::new());
-        }
+        cells.resize_with(expected, String::new);
     }
     cells
 }
@@ -73,7 +54,7 @@ fn split_cells(row: &str, expected: Option<usize>) -> Vec<String> {
 /// rules out of the table rule).
 fn delimiter_columns(line: &str) -> Option<usize> {
     let trimmed = line.trim();
-    if trimmed.is_empty() || !(trimmed.contains('|') || trimmed.contains(':')) {
+    if !trimmed.contains(['|', ':']) {
         return None;
     }
     let body = trimmed.strip_prefix('|').unwrap_or(trimmed);
@@ -91,14 +72,9 @@ fn delimiter_columns(line: &str) -> Option<usize> {
 /// `table` rule): a non-blank header row whose cell count equals the
 /// delimiter row's.
 pub(crate) fn is_table_start(header_line: &str, next_line: Option<&&str>) -> bool {
-    let Some(next) = next_line else {
-        return false;
-    };
-    let Some(delimiter_cols) = delimiter_columns(next) else {
-        return false;
-    };
-    let header_cols = split_cells(header_line, None).len();
-    header_cols == delimiter_cols
+    next_line
+        .and_then(|line| delimiter_columns(line))
+        .is_some_and(|cols| split_cells(header_line, None).len() == cols)
 }
 
 /// True when a line ends a table body (marked stops rows at blank lines and
@@ -135,8 +111,7 @@ pub(crate) fn parse_table_block(lines: &[&str], index: &mut usize) -> Table {
 }
 
 struct TableLayout {
-    header_spans: Vec<Line>,
-    row_spans: Vec<Vec<Line>>,
+    rows: Vec<Vec<Line>>,
     column_widths: Vec<usize>,
 }
 
@@ -156,20 +131,13 @@ fn table_layout(
 
     // Render each cell's inline content once; measure natural and
     // minimum-word widths from it.
-    let header_spans: Vec<Line> = header
-        .iter()
-        .map(|cell| render_inline(cell, style))
-        .collect();
-    let mut natural: Vec<usize> = header_spans.iter().map(spans_width).collect();
-    let mut min_word: Vec<usize> = header_spans
-        .iter()
-        .map(|s| longest_word_width(s, max_unbroken_word_width))
-        .collect();
-    let row_spans: Vec<Vec<Line>> = rows
-        .iter()
+    let rows: Vec<Vec<Line>> = std::iter::once(header)
+        .chain(rows.iter().map(Vec::as_slice))
         .map(|row| row.iter().map(|cell| render_inline(cell, style)).collect())
         .collect();
-    for row in &row_spans {
+    let mut natural = vec![0; num_cols];
+    let mut min_word = vec![1; num_cols];
+    for row in &rows {
         for (col, spans) in row.iter().enumerate() {
             natural[col] = natural[col].max(spans_width(spans));
             min_word[col] = min_word[col].max(longest_word_width(spans, max_unbroken_word_width));
@@ -179,81 +147,57 @@ fn table_layout(
     // Minimum column widths: the longest unbroken word per column, capped at
     // 30. When the minimums overflow the space available, redistribute
     // proportionally to the words' growth potential.
-    let mut min_widths = min_word.clone();
-    if min_widths.iter().sum::<usize>() > available_for_cells {
-        min_widths = vec![1; num_cols];
-        let remaining = available_for_cells.saturating_sub(num_cols);
-        if remaining > 0 {
-            let total_weight: usize = min_word.iter().copied().map(|w| w.saturating_sub(1)).sum();
-            let mut allocated = 0usize;
-            for col in 0..num_cols {
-                let weight = min_word[col].saturating_sub(1);
-                let growth = (weight * remaining).checked_div(total_weight).unwrap_or(0);
-                min_widths[col] += growth;
-                allocated += growth;
-            }
-            let mut leftover = remaining.saturating_sub(allocated);
-            let mut col = 0;
-            while leftover > 0 && col < num_cols {
-                min_widths[col] += 1;
-                leftover -= 1;
-                col += 1;
-            }
+    let mut column_widths = if min_word.iter().sum::<usize>() > available_for_cells {
+        let mut widths = vec![1; num_cols];
+        let leftover = grow_columns(&mut widths, &min_word, available_for_cells);
+        for width in widths.iter_mut().take(leftover) {
+            *width += 1;
         }
-    }
-    let min_cells_width: usize = min_widths.iter().sum();
-
-    let total_natural_width = natural.iter().sum::<usize>() + border_overhead;
-    let mut column_widths: Vec<usize>;
-    if total_natural_width <= width {
-        column_widths = natural
-            .iter()
-            .zip(&min_widths)
-            .map(|(&natural, &min)| natural.max(min))
-            .collect();
+        widths
     } else {
-        let total_grow_potential: usize = natural
-            .iter()
-            .zip(&min_widths)
-            .map(|(&natural, &min)| natural.saturating_sub(min))
-            .sum();
-        let extra_width = available_for_cells.saturating_sub(min_cells_width);
-        column_widths = min_widths
-            .iter()
-            .zip(&natural)
-            .map(|(&min, &natural)| {
-                let delta = natural.saturating_sub(min);
-                let grow = (delta * extra_width)
-                    .checked_div(total_grow_potential)
-                    .unwrap_or(0);
-                min + grow
-            })
-            .collect();
-        // Distribute rounding remainder to columns still below natural.
-        let mut remaining = available_for_cells.saturating_sub(column_widths.iter().sum::<usize>());
-        loop {
-            let mut grew = false;
-            for col in 0..num_cols {
-                if remaining == 0 {
-                    break;
-                }
-                if column_widths[col] < natural[col] {
-                    column_widths[col] += 1;
-                    remaining -= 1;
-                    grew = true;
-                }
-            }
-            if !grew || remaining == 0 {
-                break;
-            }
+        min_word
+    };
+    if natural.iter().sum::<usize>() <= available_for_cells {
+        for (width, natural) in column_widths.iter_mut().zip(natural) {
+            *width = (*width).max(natural);
+        }
+    } else {
+        let remaining = grow_columns(&mut column_widths, &natural, available_for_cells);
+        // Each fractional share loses less than one column, so the
+        // rounding remainder fits in one pass over eligible columns.
+        for (width, _) in column_widths
+            .iter_mut()
+            .zip(natural)
+            .filter(|(width, natural)| **width < *natural)
+            .take(remaining)
+        {
+            *width += 1;
         }
     }
 
     Some(TableLayout {
-        header_spans,
-        row_spans,
+        rows,
         column_widths,
     })
+}
+
+/// Both compression and expansion start with a fitting floor and a
+/// target wider than the available space. Allocate whole shares first;
+/// the two passes award rounding leftovers to different columns.
+fn grow_columns(widths: &mut [usize], target: &[usize], available: usize) -> usize {
+    let extra = available - widths.iter().sum::<usize>();
+    let potential: usize = target
+        .iter()
+        .zip(widths.iter())
+        .map(|(target, width)| target.saturating_sub(*width))
+        .sum();
+    let mut remaining = extra;
+    for (width, target) in widths.iter_mut().zip(target) {
+        let growth = target.saturating_sub(*width) * extra / potential;
+        *width += growth;
+        remaining -= growth;
+    }
+    remaining
 }
 
 /// Render the table (TS `renderTable`): compute per-column widths from the
@@ -273,8 +217,7 @@ pub(crate) fn render_table(
         return;
     }
     let Some(TableLayout {
-        header_spans,
-        row_spans,
+        rows,
         column_widths,
     }) = table_layout(header, rows, width, style)
     else {
@@ -285,17 +228,15 @@ pub(crate) fn render_table(
         return;
     };
 
-    let border = || -> String {
-        let inner: Vec<String> = column_widths
-            .iter()
-            .map(|&w| TABLE_H.repeat(w + 2))
-            .collect();
-        format!("{TABLE_CROSS}{}{TABLE_CROSS}", inner.join(TABLE_CROSS))
-    };
+    let inner: Vec<String> = column_widths
+        .iter()
+        .map(|&w| TABLE_H.repeat(w + 2))
+        .collect();
+    let border = format!("{TABLE_CROSS}{}{TABLE_CROSS}", inner.join(TABLE_CROSS));
     let cell_open = format!("{TABLE_V} ");
     let cell_sep = format!(" {TABLE_V} ");
     let cell_close = format!(" {TABLE_V}");
-    out.push(vec![Span::raw(border())]);
+    out.push(vec![Span::raw(border.clone())]);
 
     // The observed TS binary output (0.9.5, the parity ground truth) draws
     // the header row exactly like the data rows: inline-rendered cell text
@@ -304,48 +245,21 @@ pub(crate) fn render_table(
     // emit the bold modifier either (a Rust-only bold would be a parity
     // bug in every frame diff).
 
-    // Header row: wrapped and padded like the data rows (see the note above:
-    // the TS binary output carries no header bold).
-    let header_cells: Vec<Vec<Line>> = header_spans
-        .iter()
-        .zip(&column_widths)
-        .map(|(spans, &width)| wrap_cell(spans, width))
-        .collect();
-    let header_lines = header_cells.iter().map(Vec::len).max().unwrap_or(0);
-    for line_idx in 0..header_lines {
-        let mut row: Line = vec![Span::raw(cell_open.clone())];
-        for (col, cell) in header_cells.iter().enumerate() {
-            if col > 0 {
-                row.push(Span::raw(cell_sep.clone()));
-            }
-            let text = cell.get(line_idx).cloned().unwrap_or_default();
-            let pad = column_widths[col].saturating_sub(spans_width(&text));
-            row.extend(text);
-            if pad > 0 {
-                row.push(Span::raw(" ".repeat(pad)));
-            }
-        }
-        row.push(Span::raw(cell_close.clone()));
-        out.push(row);
-    }
-
-    let separator = border();
-    out.push(vec![Span::raw(separator.clone())]);
-
-    for (row_idx, row) in row_spans.iter().enumerate() {
-        let cells: Vec<Vec<Line>> = row
+    let header_only = rows.len() == 1;
+    for row in rows {
+        let mut cells: Vec<_> = row
             .iter()
             .zip(&column_widths)
-            .map(|(spans, &width)| wrap_cell(spans, width))
+            .map(|(spans, &width)| wrap_cell(spans, width).into_iter())
             .collect();
-        let row_lines = cells.iter().map(Vec::len).max().unwrap_or(0);
-        for line_idx in 0..row_lines {
+        let row_lines = cells.iter().map(ExactSizeIterator::len).max().unwrap_or(0);
+        for _ in 0..row_lines {
             let mut row_line: Line = vec![Span::raw(cell_open.clone())];
-            for (col, cell) in cells.iter().enumerate() {
+            for (col, cell) in cells.iter_mut().enumerate() {
                 if col > 0 {
                     row_line.push(Span::raw(cell_sep.clone()));
                 }
-                let text = cell.get(line_idx).cloned().unwrap_or_default();
+                let text = cell.next().unwrap_or_default();
                 let pad = column_widths[col].saturating_sub(spans_width(&text));
                 row_line.extend(text);
                 if pad > 0 {
@@ -355,12 +269,12 @@ pub(crate) fn render_table(
             row_line.push(Span::raw(cell_close.clone()));
             out.push(row_line);
         }
-        if row_idx + 1 < row_spans.len() {
-            out.push(vec![Span::raw(separator.clone())]);
-        }
+        out.push(vec![Span::raw(border.clone())]);
     }
-
-    out.push(vec![Span::raw(border())]);
+    // Without a body, the header separator and bottom border both render.
+    if header_only {
+        out.push(vec![Span::raw(border)]);
+    }
 }
 
 /// Wrap a cell's spans to its column width (TS `wrapCellText`, which
@@ -368,9 +282,6 @@ pub(crate) fn render_table(
 fn wrap_cell(spans: &Line, width: usize) -> Vec<Line> {
     let mut wrapped: Vec<Line> = Vec::new();
     wrap_spans(spans, width.max(1), Style::default(), &mut wrapped);
-    if wrapped.is_empty() {
-        wrapped.push(Vec::new());
-    }
     wrapped
 }
 

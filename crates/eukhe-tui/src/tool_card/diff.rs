@@ -211,10 +211,7 @@ fn draw(row: &Row<'_>, number_width: usize, theme: &Theme, width: usize, out: &m
     } else {
         std::borrow::Cow::Borrowed(row.text)
     };
-    let mut wrapped = wrap_text(&text, text_width);
-    if wrapped.is_empty() {
-        wrapped.push(Line::new());
-    }
+    let wrapped = wrap_text(&text, text_width);
     let text_style = theme.fg_style(text_role).patch(band);
     for (index, line) in wrapped.into_iter().enumerate() {
         let mut cells: Line = vec![Span::raw(" ".repeat(COLUMN))];

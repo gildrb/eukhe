@@ -13,7 +13,7 @@ use crate::element::{Element, Fit, Inline, Status};
 use crate::rows::Gutter;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_to_width, wrap_line};
-use crate::{Line, Span};
+use crate::Span;
 
 /// The row's left margin: the status mark sits on the step gutter.
 pub(super) const MARGIN: usize = Gutter::Step.mark_col();
@@ -315,10 +315,7 @@ fn quote<'a>(
     let style = theme.fg_style(role);
     let body_width = Gutter::ToolQuote.body_width(width);
     for line in lines {
-        let mut body = wrap_line(&vec![Span::styled(line, style)], body_width);
-        if body.is_empty() {
-            body.push(Line::new());
-        }
+        let body = wrap_line(&vec![Span::styled(line, style)], body_width);
         rows.extend(
             Gutter::ToolQuote
                 .place(None, body, theme, width)

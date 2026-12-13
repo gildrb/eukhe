@@ -161,28 +161,13 @@ impl State<'_> {
         }
     }
 
-    fn wire(&self) -> &'static str {
+    fn wire(&self) -> (&'static str, Option<Kind>, Option<&Text<'_>>) {
         match self {
-            State::Idle => "idle",
-            State::Working { .. } => "working",
-            State::Blocked { .. } => "blocked",
-            State::Done { .. } => "done",
-            State::Error { .. } => "error",
-        }
-    }
-
-    fn msg(&self) -> Option<&Text<'_>> {
-        match self {
-            State::Idle => None,
-            State::Working { msg } => msg.as_ref(),
-            State::Blocked { msg, .. } | State::Done { msg } | State::Error { msg } => Some(msg),
-        }
-    }
-
-    fn kind(&self) -> Option<Kind> {
-        match self {
-            State::Blocked { kind, .. } => Some(*kind),
-            State::Idle | State::Working { .. } | State::Done { .. } | State::Error { .. } => None,
+            State::Idle => ("idle", None, None),
+            State::Working { msg } => ("working", None, msg.as_ref()),
+            State::Blocked { kind, msg } => ("blocked", Some(*kind), Some(msg)),
+            State::Done { msg } => ("done", None, Some(msg)),
+            State::Error { msg } => ("error", None, Some(msg)),
         }
     }
 
@@ -261,13 +246,8 @@ pub(crate) enum Status<'r> {
 pub(crate) fn report(status: &Status<'_>) -> String {
     let mut out = String::from("\x1b]7501;state=");
     match status {
-        Status::Root(state) => push_record(&mut out, state, None, None),
-        Status::Child(child) => push_record(
-            &mut out,
-            &State::Working { msg: None },
-            Some(&child.id),
-            Some(&child.title),
-        ),
+        Status::Root(state) => push_record(&mut out, state, None),
+        Status::Child(child) => push_record(&mut out, &State::Working { msg: None }, Some(child)),
         Status::Clear(id) => {
             out.push_str("clear:id=");
             out.push_str(&id.0);
@@ -278,30 +258,26 @@ pub(crate) fn report(status: &Status<'_>) -> String {
     out
 }
 
-fn push_record(
-    out: &mut String,
-    state: &State<'_>,
-    id: Option<&RecordId>,
-    title: Option<&Text<'_>>,
-) {
-    out.push_str(state.wire());
-    if let Some(kind) = state.kind() {
+fn push_record(out: &mut String, state: &State<'_>, child: Option<&ChildRecord>) {
+    let (name, kind, message) = state.wire();
+    out.push_str(name);
+    if let Some(kind) = kind {
         out.push_str(":kind=");
         out.push_str(kind.wire());
     }
-    if let Some(id) = id {
+    if let Some(child) = child {
         out.push_str(":id=");
-        out.push_str(&id.0);
+        out.push_str(&child.id.0);
     }
     out.push_str(":app=");
     out.push_str(APP);
-    if let Some(title) = title {
+    if let Some(child) = child {
         out.push_str(":title=");
-        base64::engine::general_purpose::STANDARD.encode_string(title.as_str(), out);
+        base64::engine::general_purpose::STANDARD.encode_string(child.title.as_str(), out);
     }
-    if let Some(msg) = state.msg() {
+    if let Some(message) = message {
         out.push_str(":msg=");
-        base64::engine::general_purpose::STANDARD.encode_string(msg.as_str(), out);
+        base64::engine::general_purpose::STANDARD.encode_string(message.as_str(), out);
     }
 }
 
@@ -332,14 +308,12 @@ enum Progress {
 
 impl Progress {
     fn of(state: &State<'_>, setting: TerminalProgress) -> Self {
-        match setting {
-            TerminalProgress::Off => Progress::Cleared,
-            TerminalProgress::Shown => match state {
-                State::Working { .. } => Progress::Busy,
-                State::Idle | State::Blocked { .. } | State::Done { .. } | State::Error { .. } => {
-                    Progress::Cleared
-                }
-            },
+        match (setting, state) {
+            (TerminalProgress::Shown, State::Working { .. }) => Progress::Busy,
+            (TerminalProgress::Off, State::Working { .. })
+            | (_, State::Idle | State::Blocked { .. } | State::Done { .. } | State::Error { .. }) => {
+                Progress::Cleared
+            }
         }
     }
 

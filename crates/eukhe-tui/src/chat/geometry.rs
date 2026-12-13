@@ -32,14 +32,6 @@ pub(super) const THINKING_CACHE_TAG: &str = "thinking";
 /// The cache tag step commentary renders under.
 pub(super) const COMMENTARY_CACHE_TAG: &str = "commentary";
 
-/// Step commentary's style: the body text in the secondary tier
-/// (`muted`), every other markdown element as the answer has it.
-pub(super) fn commentary_style(md: &MarkdownStyle, theme: &Theme) -> MarkdownStyle {
-    let mut md = md.clone();
-    md.body = theme.fg_style(ThemeColor::Muted);
-    md
-}
-
 /// The expanded thinking block's style: the theme's `thinkingText`
 /// colour, italic, on every markdown element, so reasoning never reads as
 /// answer text.

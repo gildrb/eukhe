@@ -95,10 +95,11 @@ fn count(value: u64) -> String {
 /// `$0.42`, `31.0k tok`, `3,200 requests`.
 fn long_amount(dimension: BudgetDimension, amount: u64) -> String {
     match dimension {
-        BudgetDimension::ToolCalls => format!("{} tool calls", count(amount)),
-        BudgetDimension::Requests => format!("{} requests", count(amount)),
+        BudgetDimension::ToolCalls | BudgetDimension::Requests => {
+            format!("{} {}", count(amount), dimension.label())
+        }
         BudgetDimension::Cost | BudgetDimension::Tokens | BudgetDimension::Time => {
-            format!("{}{}", amount_text(dimension, amount), unit(dimension))
+            short_amount(dimension, amount)
         }
     }
 }
@@ -210,7 +211,13 @@ fn used(report: &BudgetReport, dimension: BudgetDimension) -> u64 {
 }
 
 /// A limited dimension as used against its limit (time: what is left).
-fn against(report: &BudgetReport, dimension: BudgetDimension, limit: u64, now_ms: u64) -> String {
+fn against(
+    report: &BudgetReport,
+    dimension: BudgetDimension,
+    limit: u64,
+    now_ms: u64,
+    format_limit: fn(BudgetDimension, u64) -> String,
+) -> String {
     match dimension {
         BudgetDimension::Time => format!("{} left", duration(time_left(report, now_ms))),
         BudgetDimension::Cost
@@ -219,7 +226,7 @@ fn against(report: &BudgetReport, dimension: BudgetDimension, limit: u64, now_ms
         | BudgetDimension::Requests => format!(
             "{}/{}",
             amount_text(dimension, used(report, dimension)),
-            long_amount(dimension, limit)
+            format_limit(dimension, limit)
         ),
     }
 }
@@ -258,19 +265,17 @@ fn unit(dimension: BudgetDimension) -> &'static str {
     }
 }
 
+fn short_amount(dimension: BudgetDimension, amount: u64) -> String {
+    format!("{}{}", amount_text(dimension, amount), unit(dimension))
+}
+
 /// The non-zero dimensions of `amounts`, each with its unit:
 /// `$0.42, 31.0k tok, 12 calls, 3 req`; `nothing` when all are zero.
 fn amounts_text(amounts: &BudgetAmounts) -> String {
     let parts: Vec<String> = BudgetDimension::ALL
         .into_iter()
         .filter(|dimension| amounts.get(*dimension) > 0)
-        .map(|dimension| {
-            format!(
-                "{}{}",
-                amount_text(dimension, amounts.get(dimension)),
-                unit(dimension)
-            )
-        })
+        .map(|dimension| short_amount(dimension, amounts.get(dimension)))
         .collect();
     if parts.is_empty() {
         "nothing".to_string()
@@ -328,7 +333,11 @@ pub fn report_line(report: &BudgetReport, now_ms: u64) -> String {
     for dimension in LIMITED_ORDER {
         if let Some(limit) = report.limits.get(dimension) {
             let word = source_word(&source_of(report, dimension));
-            push_grouped(&mut groups, word, against(report, dimension, limit, now_ms));
+            push_grouped(
+                &mut groups,
+                word,
+                against(report, dimension, limit, now_ms, long_amount),
+            );
         }
     }
     for dimension in LIMITED_ORDER {
@@ -392,18 +401,7 @@ pub fn status_text(report: &BudgetReport, now_ms: u64) -> String {
         let Some(limit) = report.limits.get(dimension) else {
             continue;
         };
-        let item = match dimension {
-            BudgetDimension::Time => format!("{} left", duration(time_left(report, now_ms))),
-            BudgetDimension::Cost
-            | BudgetDimension::Tokens
-            | BudgetDimension::ToolCalls
-            | BudgetDimension::Requests => format!(
-                "{}/{}{}",
-                amount_text(dimension, used(report, dimension)),
-                amount_text(dimension, limit),
-                unit(dimension)
-            ),
-        };
+        let item = against(report, dimension, limit, now_ms, short_amount);
         let word = source_word(&source_of(report, dimension)).unwrap_or_else(|| "set".to_owned());
         push_grouped(&mut groups, word, item);
     }

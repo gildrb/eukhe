@@ -1,32 +1,18 @@
-//! Shared wrap boundaries for styled output and counts without output row allocation.
+//! Wrap styled text without joining runs across span boundaries.
 use super::{char_width, is_whitespace_char, str_width};
-use crate::style::Style;
 use crate::{Line, Span};
-
-#[derive(Clone, Copy)]
-enum Ending {
-    Keep,
-    Trim,
-}
-
-enum Event<'a> {
-    Token(&'a str, Style),
-    Character(char, Style),
-    End(Ending),
-}
 
 // Borrow token slices directly from each input span. Span boundaries remain
 // token boundaries, matching the original styled-line wrapping behavior.
-fn traverse<'a>(
-    runs: impl Iterator<Item = (&'a str, Style)>,
-    width: usize,
-    mut emit: impl FnMut(Event<'a>),
-) -> usize {
-    let mut rows = 0;
+pub(super) fn render(line: &Line, width: usize) -> Vec<Line> {
+    if width == 0 || super::line_width(line) <= width {
+        return vec![line.clone()];
+    }
+    let mut rows = Vec::new();
+    let mut current = Vec::new();
     let mut current_width = 0;
-    let mut occupied = false;
-    for (text, style) in runs {
-        let mut rest = text;
+    for span in line {
+        let mut rest = span.content.as_str();
         while !rest.is_empty() {
             let is_ws = is_whitespace_char(rest.chars().next().expect("nonempty token"));
             let end = rest
@@ -37,72 +23,42 @@ fn traverse<'a>(
             rest = &rest[end..];
             let token_width = str_width(token);
             if token_width > width && !is_ws {
-                if occupied {
-                    emit(Event::End(Ending::Keep));
-                    rows += 1;
+                if !current.is_empty() {
+                    rows.push(std::mem::take(&mut current));
                 }
                 current_width = 0;
                 for c in token.chars() {
                     let w = char_width(c);
                     if current_width > 0 && current_width + w > width {
-                        emit(Event::End(Ending::Keep));
-                        rows += 1;
+                        rows.push(std::mem::take(&mut current));
                         current_width = 0;
                     }
-                    emit(Event::Character(c, style));
+                    super::push_char(&mut current, span.style, c);
                     current_width += w;
                 }
-                occupied = true;
                 continue;
             }
             if current_width + token_width > width && current_width > 0 {
-                emit(Event::End(Ending::Trim));
-                rows += 1;
-                occupied = false;
+                while let Some(last) = current.last_mut() {
+                    let len = last.content.trim_end().len();
+                    if len > 0 {
+                        last.content.truncate(len);
+                        break;
+                    }
+                    current.pop();
+                }
+                rows.push(std::mem::take(&mut current));
                 current_width = 0;
                 if is_ws {
                     continue;
                 }
             }
-            emit(Event::Token(token, style));
-            occupied = true;
+            current.push(Span::styled(token, span.style));
             current_width += token_width;
         }
     }
-    if occupied || rows == 0 {
-        emit(Event::End(Ending::Keep));
-        rows += 1;
+    if !current.is_empty() || rows.is_empty() {
+        rows.push(current);
     }
-    rows
-}
-
-pub(super) fn render(line: &Line, width: usize) -> Vec<Line> {
-    if width == 0 || super::line_width(line) <= width {
-        return vec![line.clone()];
-    }
-    let mut rows = Vec::new();
-    let mut current = Vec::new();
-    traverse(
-        line.iter().map(|span| (span.content.as_str(), span.style)),
-        width,
-        |event| match event {
-            Event::Token(text, style) => current.push(Span::styled(text.to_owned(), style)),
-            Event::Character(c, style) => super::push_char(&mut current, style, c),
-            Event::End(ending) => {
-                if matches!(ending, Ending::Trim) {
-                    while let Some(last) = current.last_mut() {
-                        let trimmed = last.content.trim_end();
-                        if trimmed.is_empty() {
-                            current.pop();
-                        } else {
-                            last.content.truncate(trimmed.len());
-                            break;
-                        }
-                    }
-                }
-                rows.push(std::mem::take(&mut current));
-            }
-        },
-    );
     rows
 }

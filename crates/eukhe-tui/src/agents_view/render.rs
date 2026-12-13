@@ -512,16 +512,14 @@ impl AgentsViewMode {
         let queued = row.section == Section::Running
             && eukhe_types::daemon::agent_roster::summary_admission(&row.summary)
                 == Some(eukhe_types::daemon::agent_roster::ModelAdmission::Queued);
-        let icon = match row.section {
-            Section::Running if queued => glyphs::DOT_HALF,
-            Section::Running => glyphs::WORKING[self.pulse % glyphs::WORKING.len()],
-            Section::Idle | Section::Inactive => glyphs::BULLET,
-        };
-        let icon_color = match row.section {
-            Section::Running if queued => ThemeColor::Warning,
-            Section::Running => ThemeColor::Text,
-            Section::Idle => ThemeColor::Warning,
-            Section::Inactive => ThemeColor::Dim,
+        let (icon, icon_color) = match row.section {
+            Section::Running if queued => (glyphs::DOT_HALF, ThemeColor::Warning),
+            Section::Running => (
+                glyphs::WORKING[self.pulse % glyphs::WORKING.len()],
+                ThemeColor::Text,
+            ),
+            Section::Idle => (glyphs::BULLET, ThemeColor::Warning),
+            Section::Inactive => (glyphs::BULLET, ThemeColor::Dim),
         };
         let icon_style = theme
             .fg_style(icon_color)
