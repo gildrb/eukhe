@@ -3,30 +3,23 @@
 //! Ported from `packages/ai/src/model-compat-schema.ts`: the top-level keys
 //! of a `compat` object must match the schema the model's `api` selects
 //! (unknown keys reject the entry), and every value must match its declared
-//! type. Nested objects (`OpenRouter` routing preferences, Vercel gateway
-//! routing, price caps, percentile thresholds) keep the TS default of
-//! allowing additional properties, so the check here is structural, per the
-//! `TypeBox` validators — deliberately independent of the permissive
-//! `eukhe_types` wire structs.
+//! type. Nested routing, price and threshold objects likewise accept only
+//! their declared fields. Validation is structural and independent of the
+//! permissive `eukhe_types` wire structs.
 
 use serde_json::Value;
 
-const OPENAI_COMPLETIONS_KEYS: &[&str] = &[
+const COMPLETIONS_FLAGS: &[&str] = &[
     "zaiToolStream",
     "sendSessionAffinityHeaders",
     "supportsStore",
     "supportsDeveloperRole",
     "supportsReasoningEffort",
     "supportsUsageInStreaming",
-    "maxTokensField",
     "requiresToolResultName",
     "requiresAssistantAfterToolResult",
     "requiresThinkingAsText",
     "requiresReasoningContentOnAssistantMessages",
-    "thinkingFormat",
-    "cacheControlFormat",
-    "openRouterRouting",
-    "vercelGatewayRouting",
     "supportsStrictMode",
     "supportsLongCacheRetention",
 ];
@@ -47,43 +40,6 @@ const THINKING_FORMATS: &[&str] = &[
     "qwen-chat-template",
 ];
 
-/// The compat schemas, one per family of APIs that declares one.
-#[derive(Clone, Copy)]
-enum CompatSchema {
-    OpenAiCompletions,
-    OpenAiResponses,
-    AnthropicMessages,
-}
-
-impl CompatSchema {
-    fn of_api(api: &str) -> Option<Self> {
-        match api {
-            "openai-completions" => Some(Self::OpenAiCompletions),
-            "openai-responses" | "openai-codex-responses" | "azure-openai-responses" => {
-                Some(Self::OpenAiResponses)
-            }
-            "anthropic-messages" => Some(Self::AnthropicMessages),
-            _ => None,
-        }
-    }
-
-    const fn keys(self) -> &'static [&'static str] {
-        match self {
-            Self::OpenAiCompletions => OPENAI_COMPLETIONS_KEYS,
-            Self::OpenAiResponses => OPENAI_RESPONSES_KEYS,
-            Self::AnthropicMessages => ANTHROPIC_MESSAGES_KEYS,
-        }
-    }
-
-    fn field_valid(self, key: &str, value: &Value) -> bool {
-        match self {
-            Self::OpenAiCompletions => completions_field_valid(key, value),
-            // Responses/anthropic compat: every declared key is a boolean.
-            Self::OpenAiResponses | Self::AnthropicMessages => value.is_boolean(),
-        }
-    }
-}
-
 /// Whether a catalog entry's `compat` object is valid for its `api`.
 ///
 /// `None` (no compat) is always valid. APIs without a declared compat shape
@@ -95,12 +51,21 @@ pub fn is_model_compat(api: &str, compat: Option<&serde_json::Map<String, Value>
     let Some(compat) = compat else {
         return true;
     };
-    let Some(schema) = CompatSchema::of_api(api) else {
-        return false;
+    let flags = match api {
+        "openai-completions" => {
+            return compat
+                .iter()
+                .all(|(key, value)| completions_field_valid(key, value))
+        }
+        "openai-responses" | "openai-codex-responses" | "azure-openai-responses" => {
+            OPENAI_RESPONSES_KEYS
+        }
+        "anthropic-messages" => ANTHROPIC_MESSAGES_KEYS,
+        _ => return false,
     };
     compat
         .iter()
-        .all(|(key, value)| schema.keys().contains(&key.as_str()) && schema.field_valid(key, value))
+        .all(|(key, value)| flags.contains(&key.as_str()) && value.is_boolean())
 }
 
 fn completions_field_valid(key: &str, value: &Value) -> bool {
@@ -109,9 +74,17 @@ fn completions_field_valid(key: &str, value: &Value) -> bool {
         "thinkingFormat" => THINKING_FORMATS.contains(&value.as_str().unwrap_or_default()),
         "cacheControlFormat" => value.as_str() == Some("anthropic"),
         "openRouterRouting" => open_router_routing_valid(value),
-        "vercelGatewayRouting" => vercel_gateway_routing_valid(value),
-        _ => value.is_boolean(),
+        "vercelGatewayRouting" => object_fields(value, |key, value| {
+            matches!(key, "only" | "order") && string_list_valid(value)
+        }),
+        _ => COMPLETIONS_FLAGS.contains(&key) && value.is_boolean(),
     }
+}
+
+fn object_fields(value: &Value, valid: impl Fn(&str, &Value) -> bool) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| object.iter().all(|(key, value)| valid(key, value)))
 }
 
 fn string_list_valid(value: &Value) -> bool {
@@ -121,10 +94,7 @@ fn string_list_valid(value: &Value) -> bool {
 }
 
 fn open_router_routing_valid(value: &Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    object.iter().all(|(key, value)| match key.as_str() {
+    object_fields(value, |key, value| match key {
         "allow_fallbacks" | "require_parameters" | "zdr" | "enforce_distillable_text" => {
             value.is_boolean()
         }
@@ -138,51 +108,26 @@ fn open_router_routing_valid(value: &Value) -> bool {
 }
 
 fn sort_valid(value: &Value) -> bool {
-    if value.is_string() {
-        return true;
-    }
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    object.iter().all(|(key, value)| match key.as_str() {
-        "by" => value.is_string(),
-        "partition" => value.is_string() || value.is_null(),
-        _ => false,
-    })
+    value.is_string()
+        || object_fields(value, |key, value| match key {
+            "by" => value.is_string(),
+            "partition" => value.is_string() || value.is_null(),
+            _ => false,
+        })
 }
 
 fn max_price_valid(value: &Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    let allowed = ["prompt", "completion", "image", "audio", "request"];
-    object.keys().all(|key| allowed.contains(&key.as_str()))
-        && object
-            .iter()
-            .all(|(_, value)| value.is_number() || value.is_string())
+    object_fields(value, |key, value| {
+        matches!(key, "prompt" | "completion" | "image" | "audio" | "request")
+            && (value.is_number() || value.is_string())
+    })
 }
 
 fn threshold_valid(value: &Value) -> bool {
-    if value.is_number() {
-        return true;
-    }
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    object.iter().all(|(key, value)| match key.as_str() {
-        "p50" | "p75" | "p90" | "p99" => value.is_number(),
-        _ => false,
-    })
-}
-
-fn vercel_gateway_routing_valid(value: &Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    object.iter().all(|(key, value)| match key.as_str() {
-        "only" | "order" => string_list_valid(value),
-        _ => false,
-    })
+    value.is_number()
+        || object_fields(value, |key, value| {
+            matches!(key, "p50" | "p75" | "p90" | "p99") && value.is_number()
+        })
 }
 
 #[cfg(test)]

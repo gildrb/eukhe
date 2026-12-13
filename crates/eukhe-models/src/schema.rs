@@ -135,47 +135,38 @@ pub fn parse_model_catalog(
     value: &serde_json::Value,
     policy: InvalidEntries,
 ) -> Result<ModelCatalogV1, ModelCatalogError> {
-    let Some(object) = value.as_object() else {
-        return Err(ModelCatalogError::UnsupportedSchemaVersion);
-    };
-    if object
+    if value
         .get("schemaVersion")
         .and_then(serde_json::Value::as_u64)
         != Some(1)
     {
         return Err(ModelCatalogError::UnsupportedSchemaVersion);
     }
-    let Some(models) = object.get("models").and_then(serde_json::Value::as_array) else {
+    let Some(models) = value
+        .get("models")
+        .and_then(serde_json::Value::as_array)
+        .filter(|models| (1..=MAX_MODEL_CATALOG_MODELS).contains(&models.len()))
+    else {
         return Err(ModelCatalogError::InvalidModelCount);
     };
-    if models.is_empty() || models.len() > MAX_MODEL_CATALOG_MODELS {
-        return Err(ModelCatalogError::InvalidModelCount);
-    }
     let mut parsed: Vec<Model> = Vec::with_capacity(models.len());
     let mut seen: HashSet<(&str, &str)> = HashSet::new();
     for candidate in models {
         let model = match parse_entry(candidate) {
             Ok(model) => model,
-            Err(defect) => match policy {
-                InvalidEntries::SkipInvalid => {
-                    tracing::debug!(%defect, "skipping invalid model catalog entry");
-                    continue;
-                }
-                InvalidEntries::Reject => return Err(ModelCatalogError::InvalidEntry(defect)),
-            },
+            Err(defect) if policy == InvalidEntries::SkipInvalid => {
+                tracing::debug!(%defect, "skipping invalid model catalog entry");
+                continue;
+            }
+            Err(defect) => return Err(ModelCatalogError::InvalidEntry(defect)),
         };
-        let key = candidate.as_object().map_or(("", ""), |entry| {
-            (
-                entry
-                    .get("provider")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or(""),
-                entry
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or(""),
-            )
-        });
+        let text = |key: &str| {
+            candidate
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+        };
+        let key = (text("provider"), text("id"));
         if !seen.insert(key) {
             return Err(ModelCatalogError::DuplicateEntry {
                 provider: model.provider,
@@ -224,10 +215,15 @@ fn parse_entry(candidate: &serde_json::Value) -> Result<Model, EntryDefect> {
 }
 
 fn validate_entry(entry: &CatalogModelSchema) -> Result<(), EntryDefect> {
-    no_control_chars_nonempty("id", &entry.id, 1_024)?;
-    no_control_chars_nonempty("name", &entry.name, 1_024)?;
-    bounded("api", &entry.api, 1, 128)?;
-    bounded("provider", &entry.provider, 1, 128)?;
+    for (field, value) in [("id", &entry.id), ("name", &entry.name)] {
+        bounded(field, value, 1, 1_024)?;
+        if value.chars().any(char::is_control) {
+            return Err(EntryDefect::ControlCharacter { field });
+        }
+    }
+    for (field, value) in [("api", &entry.api), ("provider", &entry.provider)] {
+        bounded(field, value, 1, 128)?;
+    }
     bounded("baseUrl", &entry.base_url, 0, 2_048)?;
     if entry.input.is_empty() || entry.input.len() > 2 {
         return Err(EntryDefect::InputCount {
@@ -250,10 +246,13 @@ fn validate_entry(entry: &CatalogModelSchema) -> Result<(), EntryDefect> {
     {
         return Err(EntryDefect::TokenLimitOutOfRange);
     }
-    if let Some(map) = &entry.thinking_level_map {
-        for value in map.values().flatten() {
-            bounded("thinkingLevelMap", value, 1, 128)?;
-        }
+    for value in entry
+        .thinking_level_map
+        .iter()
+        .flat_map(|map| map.values())
+        .flatten()
+    {
+        bounded("thinkingLevelMap", value, 1, 128)?;
     }
     Ok(())
 }
@@ -262,21 +261,6 @@ fn bounded(field: &'static str, value: &str, min: usize, max: usize) -> Result<(
     let length = value.chars().count();
     if length < min || length > max {
         return Err(EntryDefect::FieldLength { field });
-    }
-    Ok(())
-}
-
-fn no_control_chars_nonempty(
-    field: &'static str,
-    value: &str,
-    max: usize,
-) -> Result<(), EntryDefect> {
-    bounded(field, value, 1, max)?;
-    if value
-        .chars()
-        .any(|c| (c as u32) <= 0x1f || (0x7f..=0x9f).contains(&(c as u32)))
-    {
-        return Err(EntryDefect::ControlCharacter { field });
     }
     Ok(())
 }

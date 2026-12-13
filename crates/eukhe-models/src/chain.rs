@@ -38,15 +38,9 @@ pub struct ModelCatalog {
     resolved: OnceLock<Resolution>,
 }
 
-/// Which models the catalog serves.
-enum Resolution {
-    /// The install has no bundled snapshot. The compiled catalog serves.
-    Compiled,
-    /// The union of the bundled snapshot and the compiled catalog.
-    Union(Vec<Model>),
-    /// The bundled snapshot is damaged. The compiled catalog serves.
-    Fallback(BundledCatalogFallback),
-}
+/// The union when a bundle is present and valid. Absence and damage
+/// both serve the compiled models, but only damage has a diagnostic.
+type Resolution = Result<Option<Vec<Model>>, BundledCatalogFallback>;
 
 impl Default for ModelCatalog {
     fn default() -> Self {
@@ -79,8 +73,8 @@ impl ModelCatalog {
     /// catalog. Never fails; never touches the network.
     pub fn models(&self) -> &[Model] {
         match self.resolution() {
-            Resolution::Union(models) => models,
-            Resolution::Compiled | Resolution::Fallback(_) => transports::compiled_models(),
+            Ok(Some(models)) => models,
+            Ok(None) | Err(_) => transports::compiled_models(),
         }
     }
 
@@ -88,32 +82,26 @@ impl ModelCatalog {
     /// snapshot. `None` when the snapshot is in use or the install has none.
     #[must_use]
     pub fn bundled_fallback(&self) -> Option<&BundledCatalogFallback> {
-        match self.resolution() {
-            Resolution::Fallback(fallback) => Some(fallback),
-            Resolution::Compiled | Resolution::Union(_) => None,
-        }
+        self.resolution().as_ref().err()
     }
 
     fn resolution(&self) -> &Resolution {
         self.resolved.get_or_init(|| {
             let loaded = match self.bundled.read_models() {
-                Ok(None) => return Resolution::Compiled,
+                Ok(None) => return Ok(None),
                 Ok(Some(asset)) => load_bundled_models(&asset, &PinnedTemplates::from_compiled()),
                 Err(error) => Err(BundledModelsDefect::Unreadable(error)),
             };
-            match loaded {
-                Ok(bundled) => {
-                    Resolution::Union(effective_catalog(bundled, transports::compiled_models()))
-                }
-                Err(defect) => {
+            loaded
+                .map(|bundled| Some(effective_catalog(bundled, transports::compiled_models())))
+                .map_err(|defect| {
                     let fallback = BundledCatalogFallback {
                         path: self.bundled.models_path(),
                         defect,
                     };
                     tracing::warn!("{fallback}");
-                    Resolution::Fallback(fallback)
-                }
-            }
+                    fallback
+                })
         })
     }
 }

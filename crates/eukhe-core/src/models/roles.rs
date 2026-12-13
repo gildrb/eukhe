@@ -13,6 +13,7 @@ use eukhe_bend::{expect_core, Entry};
 use eukhe_types::model_roles::ModelRole;
 
 use crate::settings::cvar::{table, Cvars, Decl};
+use crate::tiny::Role;
 
 pub use eukhe_bend::rules::model_roles::RoleSource;
 
@@ -47,24 +48,43 @@ impl RoleModel {
     }
 }
 
+/// Where a model role lives in the settings.
+pub enum RoleTarget {
+    /// `defaultProvider`/`defaultModel`, switched through the session.
+    Chat,
+    /// One selector cvar of a provider model.
+    Remote(&'static Decl),
+    /// A local role (`modelRoles.<role>`) and its tiny role.
+    Local(Role, &'static Decl),
+}
+
+/// The setting of `role` (the `/model` hub).
+#[must_use]
+pub fn role_target(role: ModelRole) -> RoleTarget {
+    match role {
+        ModelRole::Chat => RoleTarget::Chat,
+        ModelRole::Memory => RoleTarget::Remote(&table::MEMORY_MODEL),
+        ModelRole::Auxiliary => RoleTarget::Remote(&table::AUXILIARY_MODEL),
+        ModelRole::Image => RoleTarget::Remote(&table::IMAGE_MODEL),
+        ModelRole::Subagent => RoleTarget::Remote(&table::SUBAGENT_DEFAULT_MODEL),
+        ModelRole::Worker => RoleTarget::Remote(&table::WORKER_MODEL),
+        ModelRole::Gateway => RoleTarget::Remote(&table::GATEWAY_SIGNAL_MODEL),
+        ModelRole::Query => RoleTarget::Remote(&table::RLM_QUERY_MODEL),
+        ModelRole::Titles => RoleTarget::Local(Role::Tiny, &table::MODEL_ROLE_TINY),
+        ModelRole::Judge => RoleTarget::Local(Role::Judge, &table::MODEL_ROLE_JUDGE),
+        ModelRole::Translate => RoleTarget::Local(Role::Translate, &table::MODEL_ROLE_TRANSLATE),
+        ModelRole::Speech => RoleTarget::Local(Role::Speech, &table::MODEL_ROLE_SPEECH),
+        ModelRole::Dictation => RoleTarget::Local(Role::Dictation, &table::MODEL_ROLE_DICTATION),
+    }
+}
+
 /// The setting of `role`'s own model; `None` for the chat, whose own
 /// model is two settings (`defaultProvider`/`defaultModel`).
 #[must_use]
 pub fn own_decl(role: ModelRole) -> Option<&'static Decl> {
-    match role {
-        ModelRole::Chat => None,
-        ModelRole::Memory => Some(&table::MEMORY_MODEL),
-        ModelRole::Auxiliary => Some(&table::AUXILIARY_MODEL),
-        ModelRole::Image => Some(&table::IMAGE_MODEL),
-        ModelRole::Subagent => Some(&table::SUBAGENT_DEFAULT_MODEL),
-        ModelRole::Worker => Some(&table::WORKER_MODEL),
-        ModelRole::Gateway => Some(&table::GATEWAY_SIGNAL_MODEL),
-        ModelRole::Query => Some(&table::RLM_QUERY_MODEL),
-        ModelRole::Titles => Some(&table::MODEL_ROLE_TINY),
-        ModelRole::Judge => Some(&table::MODEL_ROLE_JUDGE),
-        ModelRole::Translate => Some(&table::MODEL_ROLE_TRANSLATE),
-        ModelRole::Speech => Some(&table::MODEL_ROLE_SPEECH),
-        ModelRole::Dictation => Some(&table::MODEL_ROLE_DICTATION),
+    match role_target(role) {
+        RoleTarget::Chat => None,
+        RoleTarget::Remote(decl) | RoleTarget::Local(_, decl) => Some(decl),
     }
 }
 

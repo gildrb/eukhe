@@ -232,10 +232,11 @@ impl ModelsConfig {
         let Value::Object(mut document) = document else {
             return ModelsJsonLoad::failed(ModelsJsonError::NotAnObject);
         };
-        let entries = match document.remove("providers") {
-            None => return ModelsJsonLoad::default(),
-            Some(Value::Object(entries)) => entries,
-            Some(_) => return ModelsJsonLoad::failed(ModelsJsonError::ProvidersNotAnObject),
+        let Some(entries) = document.remove("providers") else {
+            return ModelsJsonLoad::default();
+        };
+        let Value::Object(entries) = entries else {
+            return ModelsJsonLoad::failed(ModelsJsonError::ProvidersNotAnObject);
         };
         let mut load = ModelsJsonLoad::default();
         for (id, entry) in entries {
@@ -366,12 +367,8 @@ impl ProviderConfig {
         else {
             return Err(ModelBuildError::BuiltInNotAnObject);
         };
-        if let Some(base_url) = &self.base_url {
-            object.insert("baseUrl".to_owned(), json!(base_url));
-        }
-        if let Some(compat) = &self.compat {
-            merge_compat(&mut object, compat);
-        }
+        set_field(&mut object, "baseUrl", self.base_url.as_ref());
+        merge_compat(&mut object, self.compat.as_ref());
         let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
         if let Some(over) = self.model_override(id) {
             over.apply(&mut object);
@@ -392,13 +389,12 @@ impl ProviderConfig {
         defaults: Option<(&str, &str)>,
     ) -> Result<Vec<Model>, ModelBuildError> {
         let mut models: Vec<Model> = Vec::new();
+        let (default_api, default_url) = defaults.unzip();
+        let provider_api = self.api.as_deref().or(default_api);
+        let provider_url = self.base_url.as_deref().or(default_url);
         for definition in self.models.iter().flatten() {
-            let api = (definition.api.as_deref())
-                .or(self.api.as_deref())
-                .or_else(|| defaults.map(|(api, _)| api));
-            let base_url = (definition.base_url.as_deref())
-                .or(self.base_url.as_deref())
-                .or_else(|| defaults.map(|(_, base_url)| base_url));
+            let api = definition.api.as_deref().or(provider_api);
+            let base_url = definition.base_url.as_deref().or(provider_url);
             let (Some(api), Some(base_url)) = (api, base_url) else {
                 continue;
             };
@@ -417,9 +413,11 @@ impl ProviderConfig {
                 "reasoning".to_owned(),
                 json!(definition.reasoning.unwrap_or(false)),
             );
-            if let Some(map) = &definition.thinking_level_map {
-                object.insert("thinkingLevelMap".to_owned(), json!(map));
-            }
+            set_field(
+                &mut object,
+                "thinkingLevelMap",
+                definition.thinking_level_map.as_ref(),
+            );
             object.insert("input".to_owned(), inputs(definition.input.as_deref()));
             object.insert(
                 "cost".to_owned(),
@@ -432,31 +430,33 @@ impl ProviderConfig {
             );
             // A limit the definition leaves out is the limit of the
             // built-in catalog model the id names, else the default.
-            let reference = super::reference::limits(&definition.id);
+            let reference = super::reference::limits(&definition.id).unwrap_or(
+                super::reference::ReferenceLimits {
+                    context_window: 128_000,
+                    max_tokens: 16_384,
+                },
+            );
             object.insert(
                 "contextWindow".to_owned(),
                 json!(definition
                     .context_window
-                    .or_else(|| reference.map(|limits| limits.context_window))
-                    .unwrap_or(128_000)),
+                    .unwrap_or(reference.context_window)),
             );
             object.insert(
                 "maxTokens".to_owned(),
-                json!(definition
-                    .max_tokens
-                    .or_else(|| reference.map(|limits| limits.max_tokens))
-                    .unwrap_or(16_384)),
+                json!(definition.max_tokens.unwrap_or(reference.max_tokens)),
             );
-            if let Some(headers) = definition.headers.as_ref().filter(|h| !h.is_empty()) {
-                object.insert("headers".to_owned(), json!(headers));
-            }
-            if let Some(compat) = &self.compat {
-                merge_compat(&mut object, compat);
-            }
+            set_field(
+                &mut object,
+                "headers",
+                definition.headers.as_ref().filter(|h| !h.is_empty()),
+            );
+            merge_compat(&mut object, self.compat.as_ref());
             let model = model_from(object)?;
-            match models.iter().position(|entry| entry.id == model.id) {
-                Some(index) => models[index] = model,
-                None => models.push(model),
+            if let Some(existing) = models.iter_mut().find(|entry| entry.id == model.id) {
+                *existing = model;
+            } else {
+                models.push(model);
             }
         }
         Ok(models)
@@ -521,29 +521,14 @@ impl ModelOverride {
     /// TS `applyModelOverride` over a model's wire JSON: scalar fields
     /// replace, the thinking-level map, cost, compat, and headers merge.
     fn apply(&self, object: &mut Map<String, Value>) {
-        if let Some(name) = &self.name {
-            object.insert("name".to_owned(), json!(name));
-        }
-        if let Some(reasoning) = self.reasoning {
-            object.insert("reasoning".to_owned(), json!(reasoning));
-        }
-        if let Some(map) = &self.thinking_level_map {
-            merge_at(object, "thinkingLevelMap", |merged| {
-                merged.extend(
-                    map.iter()
-                        .map(|(level, value)| (level.clone(), json!(value))),
-                );
-            });
-        }
+        set_field(object, "name", self.name.as_ref());
+        set_field(object, "reasoning", self.reasoning.as_ref());
+        merge_fields(object, "thinkingLevelMap", self.thinking_level_map.as_ref());
         if let Some(input) = &self.input {
             object.insert("input".to_owned(), inputs(Some(input.as_slice())));
         }
-        if let Some(window) = self.context_window {
-            object.insert("contextWindow".to_owned(), json!(window));
-        }
-        if let Some(max_tokens) = self.max_tokens {
-            object.insert("maxTokens".to_owned(), json!(max_tokens));
-        }
+        set_field(object, "contextWindow", self.context_window.as_ref());
+        set_field(object, "maxTokens", self.max_tokens.as_ref());
         if let (Some(cost), Some(Value::Object(base))) = (&self.cost, object.get_mut("cost")) {
             for (field, value) in [
                 ("input", cost.input),
@@ -551,23 +536,34 @@ impl ModelOverride {
                 ("cacheRead", cost.cache_read),
                 ("cacheWrite", cost.cache_write),
             ] {
-                if let Some(value) = value {
-                    base.insert(field.to_owned(), json!(value));
-                }
+                set_field(base, field, value.as_ref());
             }
         }
-        if let Some(compat) = &self.compat {
-            merge_compat(object, compat);
-        }
-        if let Some(headers) = &self.headers {
-            merge_at(object, "headers", |merged| {
-                merged.extend(
-                    headers
-                        .iter()
-                        .map(|(name, value)| (name.clone(), json!(value))),
-                );
-            });
-        }
+        merge_compat(object, self.compat.as_ref());
+        merge_fields(object, "headers", self.headers.as_ref());
+    }
+}
+
+/// An omitted field leaves the original wire value untouched.
+fn set_field<T: Serialize>(object: &mut Map<String, Value>, key: &str, value: Option<&T>) {
+    if let Some(value) = value {
+        object.insert(key.to_owned(), json!(value));
+    }
+}
+
+fn merge_fields<T: Serialize>(
+    object: &mut Map<String, Value>,
+    key: &str,
+    fields: Option<&BTreeMap<String, T>>,
+) {
+    if let Some(fields) = fields {
+        merge_at(object, key, |merged| {
+            merged.extend(
+                fields
+                    .iter()
+                    .map(|(name, value)| (name.clone(), json!(value))),
+            );
+        });
     }
 }
 
@@ -589,8 +585,8 @@ fn merge_at(
 
 /// TS `mergeCompat`: override fields win and the routing sub-objects merge.
 /// A non-object override changes nothing.
-fn merge_compat(object: &mut Map<String, Value>, over: &Value) {
-    let Value::Object(over) = over else {
+fn merge_compat(object: &mut Map<String, Value>, over: Option<&Value>) {
+    let Some(Value::Object(over)) = over else {
         return;
     };
     merge_at(object, "compat", |compat| {
@@ -648,11 +644,13 @@ fn strip_json_comments(input: &str) -> String {
         }
     });
     retain_outside_strings(&uncommented, |rest| {
-        let closes = rest[1..]
-            .iter()
-            .find(|c| !c.is_whitespace())
-            .is_some_and(|c| matches!(c, '}' | ']'));
-        usize::from(rest[0] == ',' && closes)
+        usize::from(
+            rest[0] == ','
+                && rest[1..]
+                    .iter()
+                    .find(|c| !c.is_whitespace())
+                    .is_some_and(|c| matches!(c, '}' | ']')),
+        )
     })
     .into_iter()
     .collect()
@@ -966,7 +964,7 @@ mod tests {
         );
         merge_compat(
             &mut object,
-            &json!({ "openRouterRouting": { "order": ["b"] }, "added": 2 }),
+            Some(&json!({ "openRouterRouting": { "order": ["b"] }, "added": 2 })),
         );
         assert_eq!(
             object["compat"],

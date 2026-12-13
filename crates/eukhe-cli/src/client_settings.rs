@@ -8,7 +8,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eukhe_core::agent_log::{AgentLog, AgentLogLevel};
-use eukhe_core::models::roles::{all_roles_overrides, role_model, RoleSource};
+use eukhe_core::models::roles::{
+    all_roles_overrides, own_decl, role_model, role_target, RoleSource, RoleTarget,
+};
 use eukhe_core::resources::ThemePathOptions;
 use eukhe_core::settings::cvar::{table, Decl};
 use eukhe_core::settings::{SettingsManager, SettingsScope};
@@ -82,36 +84,6 @@ macro_rules! str_setting {
             self.manager().$setter(value)?.applied()
         }
     };
-}
-
-/// Where a model role lives in the settings.
-enum RoleTarget {
-    /// `defaultProvider`/`defaultModel`, switched through the session.
-    Chat,
-    /// One selector cvar of a provider model.
-    Remote(&'static Decl),
-    /// A local role (`modelRoles.<role>`) and its tiny role.
-    Local(eukhe_core::tiny::Role, &'static Decl),
-}
-
-/// The setting of `role` (the `/model` hub).
-fn role_target(role: ModelRole) -> RoleTarget {
-    use eukhe_core::tiny::Role;
-    match role {
-        ModelRole::Chat => RoleTarget::Chat,
-        ModelRole::Memory => RoleTarget::Remote(&table::MEMORY_MODEL),
-        ModelRole::Auxiliary => RoleTarget::Remote(&table::AUXILIARY_MODEL),
-        ModelRole::Image => RoleTarget::Remote(&table::IMAGE_MODEL),
-        ModelRole::Subagent => RoleTarget::Remote(&table::SUBAGENT_DEFAULT_MODEL),
-        ModelRole::Worker => RoleTarget::Remote(&table::WORKER_MODEL),
-        ModelRole::Gateway => RoleTarget::Remote(&table::GATEWAY_SIGNAL_MODEL),
-        ModelRole::Query => RoleTarget::Remote(&table::RLM_QUERY_MODEL),
-        ModelRole::Titles => RoleTarget::Local(Role::Tiny, &table::MODEL_ROLE_TINY),
-        ModelRole::Judge => RoleTarget::Local(Role::Judge, &table::MODEL_ROLE_JUDGE),
-        ModelRole::Translate => RoleTarget::Local(Role::Translate, &table::MODEL_ROLE_TRANSLATE),
-        ModelRole::Speech => RoleTarget::Local(Role::Speech, &table::MODEL_ROLE_SPEECH),
-        ModelRole::Dictation => RoleTarget::Local(Role::Dictation, &table::MODEL_ROLE_DICTATION),
-    }
 }
 
 /// Where the config layer takes setting `decl` from (the hub's source
@@ -309,21 +281,7 @@ impl ClientSettings for CliClientSettings {
             RoleSource::All => ModelRoleSource::AllRoles,
             RoleSource::Default => ModelRoleSource::Unset,
         };
-        let thinking = match role {
-            ModelRole::Memory => Some(manager.get_memory_thinking()),
-            ModelRole::Chat
-            | ModelRole::Auxiliary
-            | ModelRole::Image
-            | ModelRole::Subagent
-            | ModelRole::Worker
-            | ModelRole::Gateway
-            | ModelRole::Query
-            | ModelRole::Titles
-            | ModelRole::Judge
-            | ModelRole::Translate
-            | ModelRole::Speech
-            | ModelRole::Dictation => None,
-        };
+        let thinking = (role == ModelRole::Memory).then(|| manager.get_memory_thinking());
         Some(ModelRoleValue {
             selector: resolved.selector,
             source,
@@ -364,37 +322,21 @@ impl ClientSettings for CliClientSettings {
         selector: &str,
         thinking: Option<eukhe_types::ai::ModelThinkingLevel>,
     ) -> Result<()> {
-        let decl = match role_target(role) {
-            RoleTarget::Chat => {
-                anyhow::bail!("The chat role switches through the session")
-            }
-            RoleTarget::Remote(decl) | RoleTarget::Local(_, decl) => decl,
+        let Some(decl) = own_decl(role) else {
+            anyhow::bail!("The chat role switches through the session")
         };
         let mut commands = vec![Command::Set {
             id: decl.id.to_owned(),
             value: selector.to_owned(),
         }];
-        match (role, thinking) {
-            (_, None) => {}
-            (ModelRole::Memory, Some(level)) => commands.push(Command::Set {
+        if let Some(level) = thinking {
+            if role != ModelRole::Memory {
+                anyhow::bail!("The {} role takes no thinking level", role.id());
+            }
+            commands.push(Command::Set {
                 id: table::MEMORY_THINKING.id.to_owned(),
                 value: level.wire_name().to_owned(),
-            }),
-            (
-                ModelRole::Chat
-                | ModelRole::Auxiliary
-                | ModelRole::Image
-                | ModelRole::Subagent
-                | ModelRole::Worker
-                | ModelRole::Gateway
-                | ModelRole::Query
-                | ModelRole::Titles
-                | ModelRole::Judge
-                | ModelRole::Translate
-                | ModelRole::Speech
-                | ModelRole::Dictation,
-                Some(_),
-            ) => anyhow::bail!("The {} role takes no thinking level", role.id()),
+            });
         }
         self.manager()
             .run_global(&commands)
@@ -402,12 +344,10 @@ impl ClientSettings for CliClientSettings {
     }
 
     fn clear_model_role(&self, role: ModelRole) -> Result<()> {
-        match role_target(role) {
-            RoleTarget::Chat => anyhow::bail!("The chat role always holds a model"),
-            RoleTarget::Remote(decl) | RoleTarget::Local(_, decl) => {
-                self.manager().clear_global(&[decl])
-            }
-        }
+        let Some(decl) = own_decl(role) else {
+            anyhow::bail!("The chat role always holds a model")
+        };
+        self.manager().clear_global(&[decl])
     }
 
     fn local_role_choices(&self, role: ModelRole) -> LocalRoleChoices {

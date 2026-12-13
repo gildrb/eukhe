@@ -20,8 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use eukhe_ai::capabilities::ListedModel;
-use eukhe_types::ai::{AccountOffer, ModelInput};
-use eukhe_types::pi_ai::Modality;
+use eukhe_types::ai::AccountOffer;
 use serde::{Deserialize, Serialize};
 
 use crate::Model;
@@ -103,14 +102,6 @@ fn nearest_sibling<'a>(siblings: &[&'a Model], id: &str) -> Option<&'a Model> {
         .max_by_key(|sibling| common_prefix(&sibling.id, id))
 }
 
-/// The catalog form of a listed modality.
-fn model_input(modality: Modality) -> ModelInput {
-    match modality {
-        Modality::Text => ModelInput::Text,
-        Modality::Image => ModelInput::Image,
-    }
-}
-
 /// `listed` as a catalog model built from `template` (see the module docs).
 #[must_use]
 pub fn model_from_listing(template: &Model, listed: &ListedModel) -> Model {
@@ -118,19 +109,14 @@ pub fn model_from_listing(template: &Model, listed: &ListedModel) -> Model {
     let context_window = listed.context_window.unwrap_or(template.context_window);
     Model {
         id: Arc::from(listed.id.as_str()),
-        name: listed
-            .name
-            .as_deref()
-            .map_or_else(|| Arc::from(listed.id.as_str()), Arc::from),
+        name: Arc::from(listed.name.as_deref().unwrap_or(&listed.id)),
         reasoning,
         thinking_level_map: template
             .thinking_level_map
-            .clone()
-            .filter(|_| reasoning && template.reasoning),
-        input: listed.input.as_ref().map_or_else(
-            || template.input.clone(),
-            |input| input.iter().copied().map(model_input).collect(),
-        ),
+            .as_ref()
+            .filter(|_| reasoning && template.reasoning)
+            .cloned(),
+        input: listed.input.as_ref().unwrap_or(&template.input).clone(),
         context_window,
         max_tokens: listed
             .max_output_tokens
@@ -138,7 +124,12 @@ pub fn model_from_listing(template: &Model, listed: &ListedModel) -> Model {
             .min(context_window),
         max_tokens_explicit: false,
         featured: None,
-        ..template.clone()
+        api: template.api.clone(),
+        provider: template.provider.clone(),
+        base_url: template.base_url.clone(),
+        cost: template.cost,
+        headers: template.headers.clone(),
+        compat: template.compat.clone(),
     }
 }
 
@@ -165,18 +156,18 @@ pub fn provider_listing(
         .iter()
         .filter(|entry| is_chat_listing(provider, entry))
         .filter(|entry| seen.insert(entry.id.as_str()));
-    let (known, new): (Vec<&ListedModel>, Vec<&ListedModel>) =
-        chat.partition(|entry| known_ids.contains(entry.id.as_str()));
-    let added = new
-        .into_iter()
+    let added = chat
+        .filter(|entry| !known_ids.contains(entry.id.as_str()))
         .filter_map(|entry| {
             nearest_sibling(&siblings, &entry.id)
                 .map(|template| model_from_listing(template, entry))
         })
-        .collect();
+        .collect::<Vec<_>>();
+    // Every distinct chat id is either pinned or added: siblings is nonempty.
+    let known = seen.len() - added.len();
     Some(ProviderListing {
         added,
-        known: known.len(),
+        known,
         offered: listed.iter().map(|entry| entry.id.clone()).collect(),
     })
 }
@@ -238,6 +229,7 @@ pub fn overlay_models(pinned: &[Model], overlay: &RefreshOverlay) -> Vec<Model> 
 
 #[cfg(test)]
 mod tests {
+    use eukhe_types::pi_ai::Modality;
     use serde_json::json;
 
     use super::*;

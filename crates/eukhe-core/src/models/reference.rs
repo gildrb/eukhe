@@ -4,7 +4,7 @@
 //! `vendor/claude-sonnet-4-6-thinking`) takes the limits its definition
 //! leaves out from the catalog model of that id.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
@@ -12,7 +12,7 @@ use fancy_regex::Regex;
 use super::registry::ModelRegistry;
 
 /// The limits of a reference model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReferenceLimits {
     pub(crate) context_window: u64,
     pub(crate) max_tokens: u64,
@@ -50,22 +50,8 @@ const TRAILING_MARKERS: &[&str] = &[
     "search",
 ];
 
-/// Whole suffixes stripped the same way (billing, effort and routing
-/// variants).
-const TRAILING_SUFFIXES: &[&str] = &[
-    "-free",
-    "-contributor",
-    "-thinking",
-    "-extra-high",
-    "-none",
-    "-minimal",
-    "-medium",
-    "-xhigh",
-    "-high",
-    "-low",
-    "-max",
-    "-wm",
-];
+/// Additional dash-only suffixes (billing, effort and routing variants).
+const TRAILING_SUFFIXES: &[&str] = &["-contributor", "-extra-high", "-none", "-max", "-wm"];
 
 /// The prefixes of a model-like segment.
 const FAMILY_PREFIXES: &[&str] = &[
@@ -100,45 +86,35 @@ const fn limits_of(context_window: u64, max_tokens: u64) -> ReferenceLimits {
     }
 }
 
-/// Whether `candidate` replaces `existing` as a reference: the larger
-/// window wins, then the larger max; on equal limits the first stays.
-fn replaces(existing: Option<&ReferenceLimits>, candidate: ReferenceLimits) -> bool {
-    existing.is_none_or(|existing| {
-        (candidate.context_window, candidate.max_tokens)
-            > (existing.context_window, existing.max_tokens)
-    })
-}
-
 /// The reference index of `models`: each id exactly, and each id's
 /// longest model-like segment after its last `/` as a suffix alias.
 fn build_index<'a>(models: impl Iterator<Item = (&'a str, ReferenceLimits)>) -> ReferenceIndex {
-    let mut exact: HashMap<String, ReferenceLimits> = HashMap::new();
-    let mut suffix_alias: HashMap<String, ReferenceLimits> = HashMap::new();
-    let models: Vec<(&str, ReferenceLimits)> = models.collect();
-    for (id, limits) in &models {
-        let key = id.trim().to_lowercase();
-        if replaces(exact.get(&key), *limits) {
-            exact.insert(key, *limits);
-        }
-    }
-    for (id, _) in &models {
-        let Some((_, suffix)) = id.rsplit_once('/') else {
-            continue;
-        };
-        let (Some(alias), Some(limits)) = (
-            model_like_segments(suffix).into_iter().next(),
-            exact.get(&id.trim().to_lowercase()),
-        ) else {
-            continue;
-        };
-        if replaces(suffix_alias.get(&alias), *limits) {
-            suffix_alias.insert(alias, *limits);
-        }
-    }
+    // Reduce duplicates before deriving aliases, so every spelling
+    // inherits the same limits.
+    let exact = largest_limits(models.map(|(id, limits)| (id.trim().to_lowercase(), limits)));
+    let suffix_alias = largest_limits(exact.iter().filter_map(|(id, &limits)| {
+        let (_, suffix) = id.rsplit_once('/')?;
+        let alias = model_like_segments(suffix).into_iter().next()?;
+        Some((alias, limits))
+    }));
     ReferenceIndex {
         exact,
         suffix_alias,
     }
+}
+
+/// `ReferenceLimits` orders by window, then output cap.
+fn largest_limits(
+    models: impl Iterator<Item = (String, ReferenceLimits)>,
+) -> HashMap<String, ReferenceLimits> {
+    let mut by_id: HashMap<String, ReferenceLimits> = HashMap::new();
+    for (id, limits) in models {
+        by_id
+            .entry(id)
+            .and_modify(|stored| *stored = (*stored).max(limits))
+            .or_insert(limits);
+    }
+    by_id
 }
 
 /// `value` with its whitespace runs collapsed to single spaces and trimmed.
@@ -149,8 +125,7 @@ fn normalize_whitespace(value: &str) -> String {
 /// The model-like segments of an id: the runs of `[a-z0-9.:-]` of the
 /// lowercased id that start with a model family and hold a digit, longest
 /// first (ties: the smaller segment).
-fn model_like_segments(model_id: &str) -> Vec<String> {
-    let lowered = normalize_whitespace(model_id).to_lowercase();
+fn model_like_segments(lowered: &str) -> Vec<String> {
     let mut segments: Vec<String> = Vec::new();
     for segment in lowered
         .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || ".:-".contains(c)))
@@ -192,8 +167,7 @@ fn bracket_stripped(model_id: &str) -> Vec<String> {
 
 /// The id without its longest trailing marker or suffix; `None` when it
 /// has none or is nothing else.
-fn strip_trailing_marker(candidate: &str) -> Option<&str> {
-    let lower = candidate.to_lowercase();
+fn strip_trailing_marker<'a>(candidate: &'a str, lower: &str) -> Option<&'a str> {
     let marker = TRAILING_MARKERS
         .iter()
         .filter(|marker| {
@@ -211,61 +185,51 @@ fn strip_trailing_marker(candidate: &str) -> Option<&str> {
         .then(|| &candidate[..candidate.len() - length])
 }
 
-/// The ids a proxied or affixed model id may be catalogued under, least
-/// stripped first.
-fn candidate_ids(model_id: &str) -> Vec<String> {
-    let mut candidates: Vec<String> = Vec::new();
-    let mut queue = vec![model_id.to_owned()];
-    let mut index = 0;
-    while index < queue.len() {
-        let candidate = queue[index].trim().to_owned();
-        index += 1;
-        if candidate.is_empty() || candidates.contains(&candidate) {
-            continue;
-        }
-        queue.extend(bracket_stripped(&candidate));
-        queue.extend(model_like_segments(&candidate));
-        let lowered = candidate.to_lowercase();
-        for suffix in [":cloud", "-cloud"] {
-            if lowered.ends_with(suffix)
-                && candidate.is_char_boundary(candidate.len() - suffix.len())
-            {
-                queue.push(candidate[..candidate.len() - suffix.len()].to_owned());
-            }
-        }
-        if let Some((_, bare)) = candidate.rsplit_once('/') {
-            queue.push(bare.to_owned());
-        }
-        if candidate.contains(':') {
-            queue.push(candidate.replace(':', "-"));
-        }
-        if lowered != candidate {
-            queue.push(lowered);
-        }
-        if let Some(stripped) = strip_trailing_marker(&candidate) {
-            queue.push(stripped.to_owned());
-        }
-        candidates.push(candidate);
-    }
-    candidates
-}
-
-/// The limits of the first candidate id of `model_id` that `index` holds,
-/// exactly or as a suffix alias.
+/// Search least stripped first, preferring exact ids to suffix aliases.
 fn resolve(model_id: &str, index: &ReferenceIndex) -> Option<ReferenceLimits> {
     // A gateway wire id (`@provider/model`) is opaque: stripping it would
     // name an unrelated catalog model.
     if model_id.starts_with('@') {
         return None;
     }
-    candidate_ids(model_id).iter().find_map(|candidate| {
-        let key = candidate.trim().to_lowercase();
-        index
+    let mut candidates = Vec::new();
+    let mut queue = VecDeque::from([model_id.to_owned()]);
+    while let Some(raw) = queue.pop_front() {
+        let candidate = raw.trim().to_owned();
+        if candidate.is_empty() || candidates.contains(&candidate) {
+            continue;
+        }
+        let lowered = candidate.to_lowercase();
+        if let Some(limits) = index
             .exact
-            .get(&key)
-            .or_else(|| index.suffix_alias.get(&key))
-            .copied()
-    })
+            .get(&lowered)
+            .or_else(|| index.suffix_alias.get(&lowered))
+        {
+            return Some(*limits);
+        }
+        queue.extend(bracket_stripped(&candidate));
+        queue.extend(model_like_segments(&lowered));
+        for suffix in [":cloud", "-cloud"] {
+            if lowered.ends_with(suffix)
+                && candidate.is_char_boundary(candidate.len() - suffix.len())
+            {
+                queue.push_back(candidate[..candidate.len() - suffix.len()].to_owned());
+            }
+        }
+        if let Some((_, bare)) = candidate.rsplit_once('/') {
+            queue.push_back(bare.to_owned());
+        }
+        if candidate.contains(':') {
+            queue.push_back(candidate.replace(':', "-"));
+        }
+        let stripped = strip_trailing_marker(&candidate, &lowered);
+        if lowered != candidate {
+            queue.push_back(lowered);
+        }
+        queue.extend(stripped.map(str::to_owned));
+        candidates.push(candidate);
+    }
+    None
 }
 
 /// The limits of the built-in catalog model that `model_id` names; `None`

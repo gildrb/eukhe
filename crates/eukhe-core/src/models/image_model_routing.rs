@@ -99,15 +99,11 @@ pub fn resolve_image_model_override(
             session_model: format!("{}/{}", session_model.provider, session_model.id),
         });
     };
-    let unusable = || ImageModelRoutingError::ImageModelUnusable {
-        reference: reference.to_owned(),
-    };
     let image_model = find_exact_model_reference_match(reference, inputs.available_models)
-        .ok_or_else(unusable)?;
-    let usable = takes_image_input(image_model) && (inputs.has_configured_auth)(image_model);
-    if !usable {
-        return Err(unusable());
-    }
+        .filter(|model| takes_image_input(model) && (inputs.has_configured_auth)(model))
+        .ok_or_else(|| ImageModelRoutingError::ImageModelUnusable {
+            reference: reference.to_owned(),
+        })?;
     Ok(Some(ResolvedImageModel {
         model: image_model.clone(),
         thinking_level: registry_clamp_thinking_level(image_model, inputs.thinking_level),

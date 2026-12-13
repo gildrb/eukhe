@@ -375,38 +375,10 @@ fn compose(models_json: &Path) -> (ModelsConfig, Vec<Cow<'static, Model>>, Vec<S
     let refreshed = models_json.parent().map_or_default(|agent_dir| {
         super::refresh::overlay_catalog_models(agent_dir, BUILT_IN_CATALOG.models())
     });
-    let built_in_count = BUILT_IN_CATALOG.models().len() + refreshed.len();
     let mut models = built_in_models(refreshed);
-    let mut dropped = Vec::new();
-    for (provider_id, provider) in &config.providers {
-        let layer: ProviderLayer = 'layer: {
-            let mut rewritten = Vec::new();
-            for (index, slot) in models[..built_in_count].iter().enumerate() {
-                if slot.provider == *provider_id && provider.rewrites(&slot.id) {
-                    let view = provider
-                        .rewrite_built_in(slot.as_ref())
-                        .map_err(ProviderError::from)
-                        .and_then(|model| registry_view(&model, provider));
-                    match view {
-                        Ok(model) => rewritten.push((index, model)),
-                        Err(error) => break 'layer Err(error),
-                    }
-                }
-            }
-            let defaults = (compiled.iter())
-                .find(|model| model.provider == *provider_id)
-                .map(|model| (model.api.as_str(), model.base_url.as_str()));
-            provider
-                .custom_models(provider_id, defaults)
-                .map_err(ProviderError::from)
-                .and_then(|custom| {
-                    custom
-                        .iter()
-                        .map(|model| registry_view(model, provider))
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .map(|custom| (rewritten, custom))
-        };
+    let built_in_count = models.len();
+    config.providers.retain(|provider_id, provider| {
+        let layer = provider_layer(provider_id, provider, &models[..built_in_count], compiled);
         let (rewritten, custom) = match layer {
             Ok(layer) => layer,
             Err(source) => {
@@ -414,27 +386,53 @@ fn compose(models_json: &Path) -> (ModelsConfig, Vec<Cow<'static, Model>>, Vec<S
                     id: provider_id.clone(),
                     source,
                 });
-                dropped.push(provider_id.clone());
-                continue;
+                return false;
             }
         };
         for (index, model) in rewritten {
             models[index] = Cow::Owned(model);
         }
         for model in custom {
-            let existing = (models.iter())
-                .position(|entry| entry.provider == model.provider && entry.id == model.id);
-            match existing {
-                Some(index) => models[index] = Cow::Owned(model),
-                None => models.push(Cow::Owned(model)),
+            if let Some(slot) = models
+                .iter_mut()
+                .find(|entry| entry.provider == model.provider && entry.id == model.id)
+            {
+                *slot = Cow::Owned(model);
+            } else {
+                models.push(Cow::Owned(model));
             }
         }
-    }
-    for provider_id in dropped {
-        config.providers.remove(&provider_id);
-    }
+        true
+    });
     let diagnostics = diagnostics.iter().map(ToString::to_string).collect();
     (config, models, diagnostics)
+}
+
+/// Stage the whole provider before changing a slot. A failure at any
+/// stage leaves both its built-in models and the other providers intact.
+fn provider_layer(
+    provider_id: &str,
+    provider: &ProviderConfig,
+    built_in: &[Cow<'_, Model>],
+    compiled: &[Model],
+) -> ProviderLayer {
+    let mut rewritten = Vec::new();
+    for (index, slot) in built_in.iter().enumerate() {
+        if slot.provider == provider_id && provider.rewrites(&slot.id) {
+            let model = provider.rewrite_built_in(slot.as_ref())?;
+            rewritten.push((index, registry_view(&model, provider)?));
+        }
+    }
+    let defaults = compiled
+        .iter()
+        .find(|model| model.provider == provider_id)
+        .map(|model| (model.api.as_str(), model.base_url.as_str()));
+    let custom = provider
+        .custom_models(provider_id, defaults)?
+        .iter()
+        .map(|model| registry_view(model, provider))
+        .collect::<Result<_, _>>()?;
+    Ok((rewritten, custom))
 }
 
 /// The registry form of a composed pi-ai model; a `maxTokens` models.json
