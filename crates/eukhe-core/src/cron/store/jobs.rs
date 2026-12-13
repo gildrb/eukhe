@@ -14,12 +14,12 @@ use eukhe_types::platform::kill_point::kill_point;
 use uuid::Uuid;
 
 use super::state::{
-    claim_due_in_state, compare_optional_iso, heartbeat_of, id_keys, normalize_optional_label,
-    recover_interrupted_in_state, resolve_path, slots_of,
+    claim_due_in_state, heartbeat_of, normalize_optional_label, recover_interrupted_in_state,
+    resolve_path,
 };
 use eukhe_bend::rules::cron::{self as rule, Cut, Finished, Halt, Pin};
 
-use super::facts::{fact_of, job_status, next_text, next_text_at};
+use super::facts::{fact_of, job_status, next_text, next_text_at, stored_next};
 use super::{
     iso_from_millis, now_millis, AgentCronJobStore, CancelJobsFilter, CreateAgentCronJobInput,
     DispatchOutcome, DispatchResultOptions, RunningDispatch, SessionBinding,
@@ -82,6 +82,19 @@ impl CreateAgentCronJobInput {
 }
 
 impl AgentCronJob {
+    /// Missing runs sort last. Equal stored times need no parsing.
+    pub(super) fn compare_next_run(&self, other: &Self) -> std::cmp::Ordering {
+        let (Some(left), Some(right)) = (&self.next_run_at, &other.next_run_at) else {
+            return other.next_run_at.cmp(&self.next_run_at);
+        };
+        if left == right {
+            return std::cmp::Ordering::Equal;
+        }
+        parse_iso_millis(left)
+            .unwrap_or(0)
+            .cmp(&parse_iso_millis(right).unwrap_or(0))
+    }
+
     pub(super) fn is_live(&self) -> bool {
         matches!(self.status, JobStatus::Active | JobStatus::Paused)
     }
@@ -110,9 +123,7 @@ impl AgentCronJob {
 impl AgentCronJobStore {
     pub fn list(&self) -> Vec<AgentCronJob> {
         let mut jobs = self.read_jobs();
-        jobs.sort_by(|left, right| {
-            compare_optional_iso(left.next_run_at.as_deref(), right.next_run_at.as_deref())
-        });
+        jobs.sort_by(AgentCronJob::compare_next_run);
         jobs
     }
 
@@ -288,20 +299,17 @@ impl AgentCronJobStore {
     }
 
     pub fn get_claimed_job(&self, id: &str) -> Option<AgentCronJob> {
-        for state in self.read_states() {
-            if !state
-                .dispatches
-                .iter()
-                .any(|dispatch| dispatch.job_id == id)
-            {
-                continue;
-            }
-            return state
-                .jobs
-                .into_iter()
-                .find(|job| job.id == id && job.status == JobStatus::Active);
-        }
-        None
+        self.read_states()
+            .into_iter()
+            .find(|state| {
+                state
+                    .dispatches
+                    .iter()
+                    .any(|dispatch| dispatch.job_id == id)
+            })?
+            .jobs
+            .into_iter()
+            .find(|job| job.id == id && job.status == JobStatus::Active)
     }
 
     /// The finish step of a claimed dispatch, as the compiled core decides
@@ -329,29 +337,22 @@ impl AgentCronJobStore {
         let mut updated = None;
         self.mutate_states(|state| {
             let closed = {
-                let keys = id_keys(&state.jobs);
-                let claims: Vec<Pin> = state
-                    .dispatches
-                    .iter()
-                    .map(|dispatch| Pin::Pinned {
-                        key: keys.get(dispatch.job_id.as_str()).copied(),
+                let (slots, claims) = state.project(
+                    |key, dispatch| Pin::Pinned {
+                        key,
                         hit: dispatch.id == dispatch_id,
-                    })
-                    .chain(state.unread_dispatches.iter().map(|_| Pin::Unpinned))
-                    .collect();
+                    },
+                    state.unread_dispatches.iter().map(|_| Pin::Unpinned),
+                );
                 rule::finish_all(
-                    &slots_of(&state.jobs, &keys),
+                    &slots,
                     &claims,
                     result.outcome == DispatchOutcome::Ran,
                     result.error.is_some(),
                     now,
                 )
             };
-            let mut keep = closed.keep.into_iter();
-            state.dispatches.retain(|_| keep.next().unwrap_or(true));
-            state
-                .unread_dispatches
-                .retain(|_| keep.next().unwrap_or(true));
+            state.apply_keep(closed.keep, drop);
             for (job, finished) in state.jobs.iter_mut().zip(closed.jobs) {
                 let becomes = match finished {
                     Finished::Untouched => continue,
@@ -402,7 +403,7 @@ impl AgentCronJobStore {
         self.read_jobs()
             .iter()
             .filter(|job| job.status == JobStatus::Active)
-            .filter_map(|job| job.next_run_at.as_deref().and_then(parse_iso_millis))
+            .filter_map(stored_next)
             .min()
     }
 }

@@ -82,7 +82,8 @@ fn parse_offset(offset: &str) -> Option<(i64, i64)> {
     Some((h.parse().ok()?, m.parse().ok()?))
 }
 
-fn civil_days(year: i64, month: i64, day: i64) -> Option<i64> {
+/// Days from the Unix epoch for the civil dates in session and cron records.
+pub(crate) fn civil_days(year: i64, month: i64, day: i64) -> Option<i64> {
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }

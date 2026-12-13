@@ -31,7 +31,7 @@ pub(crate) fn job_status(status: Status) -> JobStatus {
     }
 }
 
-fn stored_next(job: &AgentCronJob) -> Option<u64> {
+pub(super) fn stored_next(job: &AgentCronJob) -> Option<u64> {
     job.next_run_at.as_deref().and_then(parse_iso_millis)
 }
 
@@ -54,10 +54,11 @@ pub(crate) fn fact_of(job: &AgentCronJob) -> Fact {
 /// A stored next run from a time the core answered: the stored text when
 /// the time is the one the store read (its text kept as it is).
 pub(crate) fn next_text_at(job: &AgentCronJob, next: Option<u64>) -> Option<String> {
-    match next {
-        None => None,
-        Some(ms) if Some(ms) == stored_next(job) => job.next_run_at.clone(),
-        Some(ms) => Some(iso_from_millis(ms)),
+    let ms = next?;
+    if Some(ms) == stored_next(job) {
+        job.next_run_at.clone()
+    } else {
+        Some(iso_from_millis(ms))
     }
 }
 

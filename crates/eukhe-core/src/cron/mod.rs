@@ -152,39 +152,42 @@ pub fn parse_agent_cron_schedule(
     input: &str,
     now_millis: u64,
 ) -> anyhow::Result<(AgentCronSchedule, u64)> {
-    let text: String = strip_matching_quotes(input.trim()).to_string();
+    let text = strip_matching_quotes(input.trim());
     if text.is_empty() {
         anyhow::bail!("Cron schedule cannot be empty");
     }
-    // `in <n> <unit>`: one-shot.
+    // `in <n> <unit>`: one-shot. Unrecognized delays fall through to cron.
     let lower = text.to_lowercase();
-    if let Some(rest) = lower.strip_prefix("in ") {
-        if let Some(next) = parse_in_delay(rest, now_millis) {
-            return Ok((
-                AgentCronSchedule {
-                    kind: ScheduleKind::Once,
-                    expression: text,
-                    interval_ms: None,
-                },
-                next,
-            ));
-        }
+    if let Some(delay) = lower
+        .strip_prefix("in ")
+        .and_then(|rest| delay_millis(rest, /*allow_seconds*/ false))
+    {
+        return Ok((
+            AgentCronSchedule {
+                kind: ScheduleKind::Once,
+                expression: text.to_owned(),
+                interval_ms: None,
+            },
+            now_millis + delay,
+        ));
     }
     // `every|each <n> <unit>`: recurring interval.
-    for prefix in ["every ", "each "] {
-        if let Some(rest) = lower.strip_prefix(prefix) {
-            if let Some(next) = parse_every_delay(rest, now_millis)? {
-                let interval_ms = next - now_millis;
-                return Ok((
-                    AgentCronSchedule {
-                        kind: ScheduleKind::Interval,
-                        expression: text,
-                        interval_ms: Some(interval_ms),
-                    },
-                    next,
-                ));
-            }
+    if let Some(interval_ms) = lower
+        .strip_prefix("every ")
+        .or_else(|| lower.strip_prefix("each "))
+        .and_then(|rest| delay_millis(rest, /*allow_seconds*/ true))
+    {
+        if interval_ms < 10 * ONE_SECOND_MS {
+            anyhow::bail!("Recurring interval must be at least 10 seconds");
         }
+        return Ok((
+            AgentCronSchedule {
+                kind: ScheduleKind::Interval,
+                expression: text.to_owned(),
+                interval_ms: Some(interval_ms),
+            },
+            now_millis + interval_ms,
+        ));
     }
     // `at <ISO date>`: one-shot.
     if lower.starts_with("at ") {
@@ -196,13 +199,13 @@ pub fn parse_agent_cron_schedule(
         return Ok((
             AgentCronSchedule {
                 kind: ScheduleKind::Once,
-                expression: text,
+                expression: text.to_owned(),
                 interval_ms: None,
             },
             when,
         ));
     }
-    let expression = normalize_cron_alias(&text);
+    let expression = normalize_cron_alias(text);
     let next_run_at = next_cron_run_after(&expression, now_millis)?;
     Ok((
         AgentCronSchedule {
@@ -214,24 +217,9 @@ pub fn parse_agent_cron_schedule(
     ))
 }
 
-fn parse_in_delay(rest: &str, now_millis: u64) -> Option<u64> {
+fn delay_millis(rest: &str, allow_seconds: bool) -> Option<u64> {
     let (amount, unit) = split_amount_unit(rest)?;
-    let multiplier = unit_multiplier(unit, false)?;
-    Some(now_millis + amount.saturating_mul(multiplier))
-}
-
-fn parse_every_delay(rest: &str, now_millis: u64) -> anyhow::Result<Option<u64>> {
-    let Some((amount, unit)) = split_amount_unit(rest) else {
-        return Ok(None);
-    };
-    let Some(multiplier) = unit_multiplier(unit, true) else {
-        return Ok(None);
-    };
-    let interval_ms = amount.saturating_mul(multiplier);
-    if interval_ms < 10 * ONE_SECOND_MS {
-        anyhow::bail!("Recurring interval must be at least 10 seconds");
-    }
-    Ok(Some(now_millis + interval_ms))
+    Some(amount.saturating_mul(unit_multiplier(unit, allow_seconds)?))
 }
 
 /// Normalize an optional heartbeat delivery mode string.
@@ -492,24 +480,10 @@ pub(crate) fn parse_iso_millis(text: &str) -> Option<u64> {
     // small parser for the common ISO shapes.
     let text = text.trim();
     let (date, time) = text.split_once('T')?;
-    let date_parts: Vec<&str> = date.split('-').collect();
-    if date_parts.len() != 3 {
-        return None;
-    }
-    let year: i64 = date_parts[0].parse().ok()?;
-    let month: u32 = date_parts[1].parse().ok()?;
-    let day: u32 = date_parts[2].parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    // Days since epoch via civil-date inverse.
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = i64::from(if month > 2 { month - 3 } else { month + 9 });
-    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
+    let (year, rest) = date.split_once('-')?;
+    let (month, day) = rest.split_once('-')?;
+    let days =
+        crate::session::civil_days(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?;
     let (time, offset_ms) = parse_time_with_offset(time)?;
     let millis = days * 24 * 60 * 60 * 1000 + time - offset_ms;
     Some(millis as u64)
@@ -523,26 +497,24 @@ fn parse_time_with_offset(time: &str) -> Option<(i64, i64)> {
         .rfind('+')
         .or_else(|| time[1..].rfind('-').map(|i| i + 1))
     {
-        let offset = parse_offset(&time[index..])?;
-        (&time[..index], offset)
+        // The delimiter found above is the offset's sign.
+        let sign = if time.as_bytes()[index] == b'+' {
+            1
+        } else {
+            -1
+        };
+        let (hours, minutes, _) = clock_fields(&time[index + 1..])?;
+        (&time[..index], sign * (hours * 60 + minutes) * 60_000)
     } else {
         (time, 0)
     };
-    let parts: Vec<&str> = time.split(':').collect();
-    if parts.len() > 3 {
-        return None;
-    }
-    let hours: i64 = parts.first()?.parse().ok()?;
-    let minutes: i64 = parts.get(1).map_or(Some(0), |p| p.parse::<i64>().ok())?;
-    let seconds_part = parts.get(2).copied().unwrap_or("0");
-    let (seconds, millis) = match seconds_part.split_once('.') {
-        Some((seconds, fraction)) => {
-            let seconds: i64 = seconds.parse().ok()?;
-            let fraction_ms = fraction_pad(fraction)?;
-            (seconds, fraction_ms)
-        }
-        None => (seconds_part.parse().ok()?, 0),
+    let (hours, minutes, seconds_part) = clock_fields(time)?;
+    let (seconds, millis) = if let Some((seconds, fraction)) = seconds_part.split_once('.') {
+        (seconds, fraction_pad(fraction)?)
+    } else {
+        (seconds_part, 0)
     };
+    let seconds: i64 = seconds.parse().ok()?;
     if hours > 23 || minutes > 59 || seconds > 59 {
         return None;
     }
@@ -556,23 +528,17 @@ fn fraction_pad(fraction: &str) -> Option<i64> {
     if fraction.is_empty() || !fraction.chars().all(|char| char.is_ascii_digit()) {
         return None;
     }
-    let mut padded = fraction.to_string();
-    while padded.len() < 3 {
-        padded.push('0');
-    }
-    let value = padded[..3].parse::<i64>().ok()?;
-    Some(value)
+    let digits = &fraction[..fraction.len().min(3)];
+    Some(digits.parse::<i64>().ok()? * 10_i64.pow(3 - digits.len() as u32))
 }
 
-fn parse_offset(text: &str) -> Option<i64> {
-    let (sign, rest) = match text.strip_prefix('+') {
-        Some(rest) => (1i64, rest),
-        None => text.strip_prefix('-').map(|rest| (-1i64, rest))?,
-    };
-    let parts: Vec<&str> = rest.split(':').collect();
-    let hours: i64 = parts.first()?.parse().ok()?;
-    let minutes: i64 = parts.get(1).map_or(Some(0), |p| p.parse::<i64>().ok())?;
-    Some(sign * (hours * 60 + minutes) * 60_000)
+/// Offsets use only hours and minutes. A time must parse the whole
+/// remaining field as seconds, so an extra colon there is invalid.
+fn clock_fields(text: &str) -> Option<(i64, i64, &str)> {
+    let mut fields = text.splitn(3, ':');
+    let hours = fields.next()?.parse().ok()?;
+    let minutes = fields.next().unwrap_or("0").parse().ok()?;
+    Some((hours, minutes, fields.next().unwrap_or("0")))
 }
 
 /// Whether a job is due at `now_millis`: what a claim pass of the compiled

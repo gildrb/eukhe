@@ -223,18 +223,6 @@ pub(crate) fn resolve_path(path: &str) -> String {
         .into_owned()
 }
 
-pub(crate) fn compare_optional_iso(left: Option<&str>, right: Option<&str>) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (left, right) {
-        (left, right) if left == right => Ordering::Equal,
-        (None, _) => Ordering::Greater,
-        (_, None) => Ordering::Less,
-        (Some(left), Some(right)) => parse_iso_millis(left)
-            .unwrap_or(0)
-            .cmp(&parse_iso_millis(right).unwrap_or(0)),
-    }
-}
-
 pub(crate) fn normalize_optional_label(label: Option<&str>) -> Option<String> {
     let trimmed = label.map(str::trim).filter(|label| !label.is_empty());
     trimmed.map(std::string::ToString::to_string)
@@ -251,25 +239,49 @@ pub(crate) fn heartbeat_of<'a>(
         .max_by_key(|(_, job)| parse_iso_millis(&job.updated_at).unwrap_or(0))
 }
 
-/// The key of each job id of `jobs`: the place of its first job record.
-/// Equal keys are equal job ids; the compiled core matches a claim record
-/// to its job by key.
-pub(crate) fn id_keys(jobs: &[AgentCronJob]) -> HashMap<&str, u64> {
-    let mut keys = HashMap::new();
-    for (at, job) in (0u64..).zip(jobs) {
-        keys.entry(job.id.as_str()).or_insert(at);
+impl CronJobsState {
+    /// Every file pass uses the first position of a job id as its key.
+    /// Claims name that same key, or none for an absent job. Passes that
+    /// return a keep mask include unread claims after the readable ones.
+    pub(super) fn project<T>(
+        &self,
+        claim: impl Fn(Option<u64>, &AgentCronDispatchRecord) -> T,
+        unread: impl Iterator<Item = T>,
+    ) -> (Vec<Slot>, Vec<T>) {
+        let mut keys = HashMap::new();
+        for (at, job) in (0u64..).zip(&self.jobs) {
+            keys.entry(job.id.as_str()).or_insert(at);
+        }
+        let claims = self
+            .dispatches
+            .iter()
+            .map(|record| claim(keys.get(record.job_id.as_str()).copied(), record))
+            .chain(unread)
+            .collect();
+        let slots = self
+            .jobs
+            .iter()
+            .map(|job| Slot {
+                key: keys[job.id.as_str()],
+                fact: fact_of(job),
+            })
+            .collect();
+        (slots, claims)
     }
-    keys
-}
 
-/// The job records of a file as the compiled core reads them.
-pub(crate) fn slots_of(jobs: &[AgentCronJob], keys: &HashMap<&str, u64>) -> Vec<Slot> {
-    jobs.iter()
-        .map(|job| Slot {
-            key: keys[job.id.as_str()],
-            fact: fact_of(job),
-        })
-        .collect()
+    /// Consume the core's keep mask in the same order as the projection.
+    pub(super) fn apply_keep(
+        &mut self,
+        keep: Vec<bool>,
+        cleared: impl FnMut(AgentCronDispatchRecord),
+    ) {
+        let mut keep = keep.into_iter();
+        self.dispatches
+            .extract_if(.., |_| !keep.next().unwrap_or(true))
+            .for_each(cleared);
+        self.unread_dispatches
+            .retain(|_| keep.next().unwrap_or(true));
+    }
 }
 
 /// A claim pass (the compiled core decides it: `rule::take_all`): each job
@@ -283,13 +295,8 @@ pub(crate) fn claim_due_in_state(
 ) -> Vec<AgentCronDispatch> {
     let claimed_iso = iso_from_millis(claimed_at);
     let answers = {
-        let keys = id_keys(&state.jobs);
-        let claims: Vec<Option<u64>> = state
-            .dispatches
-            .iter()
-            .map(|dispatch| keys.get(dispatch.job_id.as_str()).copied())
-            .collect();
-        rule::take_all(&slots_of(&state.jobs, &keys), &claims, due_at, claimed_at)
+        let (slots, claims) = state.project(|key, _| key, std::iter::empty());
+        rule::take_all(&slots, &claims, due_at, claimed_at)
     };
     let mut dispatches = Vec::new();
     for (job, took) in state.jobs.iter_mut().zip(answers) {
@@ -298,8 +305,8 @@ pub(crate) fn claim_due_in_state(
             Took::Roll(next) => (next, false),
             Took::Claim(next) => (next, true),
         };
-        let scheduled_for = job.next_run_at.clone().unwrap_or_default();
-        job.next_run_at = next_text(job, next, claimed_at).ok().flatten();
+        let next_run_at = next_text(job, next, claimed_at).ok().flatten();
+        let scheduled_for = std::mem::replace(&mut job.next_run_at, next_run_at);
         job.updated_at.clone_from(&claimed_iso);
         if !claim {
             job.last_skipped_at = Some(claimed_iso.clone());
@@ -309,7 +316,7 @@ pub(crate) fn claim_due_in_state(
             id: Uuid::new_v4().to_string(),
             job_id: job.id.clone(),
             claimed_at: claimed_iso.clone(),
-            scheduled_for,
+            scheduled_for: scheduled_for.unwrap_or_default(),
             owner: owner.identity().clone(),
         };
         owner.start_running(&dispatch.id);
@@ -337,30 +344,17 @@ pub(crate) fn recover_interrupted_in_state(
     owner: &ClaimOwner,
 ) {
     let swept = {
-        let keys = id_keys(&state.jobs);
-        let claims: Vec<Hold> = state
-            .dispatches
-            .iter()
-            .map(|dispatch| Hold::Held {
-                key: keys.get(dispatch.job_id.as_str()).copied(),
+        let (slots, claims) = state.project(
+            |key, dispatch| Hold::Held {
+                key,
                 who: owner.who(&dispatch.owner, &dispatch.id),
-            })
-            .chain(state.unread_dispatches.iter().map(|_| Hold::Unheld))
-            .collect();
-        rule::recover_all(&slots_of(&state.jobs, &keys), &claims)
+            },
+            state.unread_dispatches.iter().map(|_| Hold::Unheld),
+        );
+        rule::recover_all(&slots, &claims)
     };
-    let mut keep = swept.keep.into_iter();
     let mut cleared = Vec::new();
-    state.dispatches.retain(|dispatch| {
-        let stays = keep.next().unwrap_or(true);
-        if !stays {
-            cleared.push(dispatch.clone());
-        }
-        stays
-    });
-    state
-        .unread_dispatches
-        .retain(|_| keep.next().unwrap_or(true));
+    state.apply_keep(swept.keep, |dispatch| cleared.push(dispatch));
     for (job, back) in state.jobs.iter_mut().zip(swept.jobs) {
         match back {
             Back::Kept => continue,
@@ -540,14 +534,15 @@ pub(crate) fn write_jobs_state(path: &Path, state: &CronJobsState) -> anyhow::Re
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let serialized = serde_json::to_string_pretty(state)?;
+    let mut serialized = serde_json::to_string_pretty(state)?;
+    serialized.push('\n');
     // The cron state opts into the shared durable write: TS
     // `writeJobsState` passes `{ mode: 0o600, fsync: true }`. Losing the
     // atomic rename after a power failure rolls back to the previous valid
     // file, which cron recovery already tolerates.
     crate::settings::storage::atomic_write_with(
         path,
-        &format!("{serialized}\n"),
+        &serialized,
         crate::settings::storage::AtomicWriteOptions { fsync: true },
     )
 }

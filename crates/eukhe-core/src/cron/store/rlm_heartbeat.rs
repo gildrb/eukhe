@@ -10,7 +10,7 @@ use crate::cron::JobSource;
 use eukhe_bend::rules::cron::{self as rule, Again, Edit, Halt};
 
 use super::facts::{fact_of, job_status, next_text};
-use super::state::{compare_optional_iso, normalize_optional_label};
+use super::state::normalize_optional_label;
 use super::{
     iso_from_millis, now_millis, AgentCronJobStore, CreateAgentCronJobInput,
     RlmHeartbeatStatusUpdate, RlmHeartbeatUpdate,
@@ -36,9 +36,7 @@ impl AgentCronJobStore {
                 job.is_rlm_heartbeat(active_session_id) && (include_inactive || job.is_live())
             })
             .collect();
-        jobs.sort_by(|left, right| {
-            compare_optional_iso(left.next_run_at.as_deref(), right.next_run_at.as_deref())
-        });
+        jobs.sort_by(AgentCronJob::compare_next_run);
         jobs
     }
 

@@ -174,14 +174,13 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
     }
 
     async fn dispatch_all(&self, dispatches: Vec<PendingDispatch>) -> usize {
-        let mut handles = Vec::new();
-        for (dispatch, end_dispatch) in dispatches {
-            handles.push(self.queue_dispatch(dispatch, end_dispatch));
-        }
+        let handles = dispatches
+            .into_iter()
+            .map(|(dispatch, end)| self.queue_dispatch(dispatch, end));
         let results = futures::future::join_all(handles).await;
         results
             .into_iter()
-            .filter(|result| *result != Some("skipped"))
+            .filter(|&outcome| outcome == DispatchOutcome::Ran)
             .count()
     }
 
@@ -189,7 +188,7 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
         &self,
         running: RunningDispatch,
         end_dispatch: Option<Box<dyn FnOnce() + Send>>,
-    ) -> Option<&'static str> {
+    ) -> DispatchOutcome {
         let lane_key = running.dispatch().job.active_session_id.clone();
         let lane = {
             let mut lanes = self.dispatch_lanes.lock().await;
@@ -213,25 +212,20 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
         &self,
         running: RunningDispatch,
         end_dispatch: Option<Box<dyn FnOnce() + Send>>,
-    ) -> Option<&'static str> {
+    ) -> DispatchOutcome {
         let dispatch: &AgentCronDispatch = running.dispatch();
-        let (run_result, run_error) =
-            if let Some(job) = self.store.get_claimed_job(&dispatch.job.id) {
-                match self.hooks.run_job(&job).await {
-                    Ok(result) => (result, None),
-                    Err(error) => {
-                        let message = error.to_string();
-                        self.hooks.on_error(&job, &message);
-                        (None, Some(message))
-                    }
+        let (outcome, run_error) = if let Some(job) = self.store.get_claimed_job(&dispatch.job.id) {
+            match self.hooks.run_job(&job).await {
+                Ok(Some("skipped")) => (DispatchOutcome::Skipped, None),
+                Ok(_) => (DispatchOutcome::Ran, None),
+                Err(error) => {
+                    let message = error.to_string();
+                    self.hooks.on_error(&job, &message);
+                    (DispatchOutcome::Ran, Some(message))
                 }
-            } else {
-                (Some("skipped"), None)
-            };
-        let outcome = if run_result == Some("skipped") {
-            DispatchOutcome::Skipped
+            }
         } else {
-            DispatchOutcome::Ran
+            (DispatchOutcome::Skipped, None)
         };
         if let Err(error) = self.store.record_dispatch_result(
             &dispatch.id,
@@ -247,7 +241,7 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
         if let Some(end) = end_dispatch {
             end();
         }
-        run_result
+        outcome
     }
 }
 
@@ -266,11 +260,9 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
         // respawn. Only a dead task spawns a replacement; the explicit
         // `stop` abort stays (the next `start` recovers the interrupted
         // dispatches).
-        if let Some(previous) = timer.as_ref() {
-            if !previous.is_finished() {
-                self.core.wake.notify_waiters();
-                return;
-            }
+        if timer.as_ref().is_some_and(|task| !task.is_finished()) {
+            self.core.wake.notify_waiters();
+            return;
         }
         timer.take();
         let core = Arc::clone(&self.core);
