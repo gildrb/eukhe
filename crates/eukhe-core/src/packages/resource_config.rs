@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use super::resolve::{
-    resource_type_dir_name, settings_array, MetadataSource, PathMetadata, ResolvedPaths,
-    ResolvedResource, ResourceOrigin, ResourceType,
+    settings_array, MetadataSource, PathMetadata, ResolvedPaths, ResolvedResource, ResourceOrigin,
+    ResourceType,
 };
 use super::SourceScope;
 use crate::settings::SettingsManager;
@@ -48,11 +48,7 @@ pub struct ResourceGroup {
 /// The subgroup label for one resource kind (TS `RESOURCE_TYPE_LABELS`).
 #[must_use]
 pub fn resource_type_label(resource_type: ResourceType) -> &'static str {
-    match resource_type {
-        ResourceType::Skills => "Skills",
-        ResourceType::Prompts => "Prompts",
-        ResourceType::Themes => "Themes",
-    }
+    resource_type.names().label
 }
 
 /// The group heading for one provenance (TS `getGroupLabel`).
@@ -93,17 +89,14 @@ fn scope_word(scope: SourceScope) -> &'static str {
 /// The display name of one resource path (TS naming rules): skills named
 /// by their SKILL.md use the folder, everything else shows the file name.
 fn display_name(path: &Path, resource_type: ResourceType) -> String {
-    let file_name = path
-        .file_name()
-        .map_or_default(|name| name.to_string_lossy().into_owned());
-    let parent_folder = path
-        .parent()
-        .and_then(|parent| parent.file_name())
-        .map_or_default(|name| name.to_string_lossy().into_owned());
-    if resource_type == ResourceType::Skills && file_name == "SKILL.md" {
-        return parent_folder;
-    }
-    file_name
+    let name = path.file_name();
+    let display =
+        if resource_type == ResourceType::Skills && name.is_some_and(|name| name == "SKILL.md") {
+            path.parent().and_then(Path::file_name)
+        } else {
+            name
+        };
+    display.map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 /// The grouped view of a full resolution (TS `buildGroups`): items grouped by
@@ -176,9 +169,6 @@ pub fn build_groups(resolved: &ResolvedPaths) -> Vec<ResourceGroup> {
             .then_with(|| a.source.source_label().cmp(&b.source.source_label()))
     });
     for group in &mut groups {
-        group
-            .subgroups
-            .sort_by_key(|subgroup| subgroup.resource_type);
         for subgroup in &mut group.subgroups {
             subgroup
                 .items
@@ -218,7 +208,7 @@ pub fn toggle_resource(
     let pattern = resource_pattern(cwd, agent_dir, item);
     let marker = if enabled { '+' } else { '-' };
     let written = format!("{marker}{pattern}");
-    let key = resource_type_dir_name(item.resource_type);
+    let key = item.resource_type.names().directory;
     let keep = |entry: &str| strip_pattern_marker(entry) != pattern;
     match item.metadata.origin {
         ResourceOrigin::TopLevel => {

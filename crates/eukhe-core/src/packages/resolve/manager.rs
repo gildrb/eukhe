@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use super::super::manager::{entry_source, source_identity};
+use super::super::manager::{entry_source, source_identity, NpmRoot};
+use super::super::npm;
 use super::super::source::{parse_source, NpmSource, ParsedSource, SourceScope, UserOrProject};
 use super::super::PackageManager;
-use super::super::{git, npm};
 use std::collections::HashMap;
 
 use super::discovery::collect_resource_files;
@@ -26,9 +26,9 @@ use crate::skills::diagnostics::ResourceDiagnostic;
 /// Parse the object (filter) form of a `packages` settings entry.
 fn parse_package_filter(entry: &serde_json::Value) -> Option<ResourceLists> {
     let object = entry.as_object()?;
-    let strings = |key: &str| {
+    Some(RESOURCE_TYPES.map(|kind| {
         object
-            .get(key)
+            .get(kind.names().directory)
             .and_then(serde_json::Value::as_array)
             .map(|entries| {
                 entries
@@ -37,12 +37,7 @@ fn parse_package_filter(entry: &serde_json::Value) -> Option<ResourceLists> {
                     .map(str::to_string)
                     .collect()
             })
-    };
-    Some(ResourceLists {
-        skills: strings("skills"),
-        prompts: strings("prompts"),
-        themes: strings("themes"),
-    })
+    }))
 }
 
 struct ConfiguredSource<'a> {
@@ -59,7 +54,7 @@ fn dedupe_configured_sources(manager: &PackageManager) -> Vec<ConfiguredSource<'
     let mut seen = HashMap::new();
     let mut deduped = Vec::new();
     for (scope, entries) in manager.effective_packages().into_iter().rev() {
-        let base = manager.base_dir_for_scope(scope.into());
+        let base = manager.base_dir_for_scope(scope);
         for entry in entries {
             let source = entry_source(entry).unwrap_or_default();
             let parsed = parse_source(source);
@@ -164,41 +159,24 @@ impl PackageManager {
     fn resolve_package_sources(&self, accumulator: &mut ResourceAccumulator) -> Result<()> {
         for configured in dedupe_configured_sources(self) {
             let scope = configured.scope;
-            let installed_path = match configured.parsed? {
-                ParsedSource::Local(local) => {
-                    let base = self.base_dir_for_scope(scope.into());
-                    let path = Self::resolve_path_from_base(&local.path, &base);
-                    // A missing local directory or bare file contributes
-                    // nothing, but is not an installable missing package.
-                    if !path.is_dir() {
-                        continue;
-                    }
-                    Some(path)
+            let parsed = configured.parsed?;
+            let installed_path = self.package_path(&parsed, scope, NpmRoot::AllowEmpty)?;
+            // A missing local directory or bare file contributes
+            // nothing, but is not an installable missing package.
+            if matches!(parsed, ParsedSource::Local(_)) {
+                if !installed_path.is_dir() {
+                    continue;
                 }
-                ParsedSource::Npm(npm_source) => {
-                    let installed_path = self.npm_install_path(&npm_source, scope);
-                    let installed = installed_path.exists()
-                        && (!npm_source.pinned
-                            || installed_npm_matches_pinned_version(&npm_source, &installed_path));
-                    installed.then_some(installed_path)
-                }
-                ParsedSource::Git(git_source) => {
-                    let installed_path = git::git_install_path(
-                        &git_source,
-                        scope.into(),
-                        self.cwd(),
-                        self.agent_dir(),
-                    )?;
-                    installed_path.exists().then_some(installed_path)
-                }
-            };
-            let Some(installed_path) = installed_path else {
+            } else if !installed_path.exists()
+                || matches!(&parsed, ParsedSource::Npm(source)
+                    if source.pinned && !installed_npm_matches_pinned_version(source, &installed_path))
+            {
                 accumulator.missing_packages.push(MissingPackage {
                     source: configured.source.to_string(),
                     scope,
                 });
                 continue;
-            };
+            }
             let metadata = PathMetadata {
                 source: MetadataSource::Package(configured.source.to_string()),
                 scope: scope.into(),

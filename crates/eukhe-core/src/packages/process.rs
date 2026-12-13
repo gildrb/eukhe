@@ -10,27 +10,28 @@ use std::time::{Duration, Instant};
 /// Poll interval for the capture timeout loop.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+fn command(program: &str, args: &[&str], cwd: Option<&std::path::Path>) -> Command {
+    let mut command = Command::new(program);
+    command.args(args);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    command
+}
+
 /// Run a command with inherited stdio, failing on a non-zero exit.
 pub fn run_command(
     program: &str,
     args: &[&str],
     cwd: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
-    let mut command = Command::new(program);
-    command.args(args);
-    if let Some(cwd) = cwd {
-        command.current_dir(cwd);
-    }
-    let status = command
+    let status = command(program, args, cwd)
         .status()
         .map_err(|error| anyhow::anyhow!("{}", spawn_error(program, &error)))?;
     if status.success() {
         return Ok(());
     }
-    let exit_status = match status.code() {
-        Some(code) => format!("code {code}"),
-        None => format!("signal {}", signal_name(status)),
-    };
+    let exit_status = exit_description(status);
     anyhow::bail!("{program} {} failed with {exit_status}", args.join(" "));
 }
 
@@ -42,11 +43,7 @@ pub fn run_command_capture(
     timeout: Option<Duration>,
     env: &[(&str, &str)],
 ) -> anyhow::Result<String> {
-    let mut command = Command::new(program);
-    command.args(args);
-    if let Some(cwd) = cwd {
-        command.current_dir(cwd);
-    }
+    let mut command = command(program, args, cwd);
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
@@ -61,21 +58,12 @@ pub fn run_command_capture(
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let mut stdout = String::new();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stdout.take() {
-                    let _ = pipe.read_to_string(&mut stdout);
-                }
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
+                let stdout = read_pipe(child.stdout.take());
+                let stderr = read_pipe(child.stderr.take());
                 if status.success() {
                     return Ok(stdout.trim().to_string());
                 }
-                let exit_status = match status.code() {
-                    Some(code) => format!("code {code}"),
-                    None => format!("signal {}", signal_name(status)),
-                };
+                let exit_status = exit_description(status);
                 let detail = if stderr.trim().is_empty() {
                     stdout
                 } else {
@@ -106,6 +94,14 @@ pub fn run_command_capture(
     }
 }
 
+fn read_pipe(pipe: Option<impl Read>) -> String {
+    let mut text = String::new();
+    if let Some(mut pipe) = pipe {
+        let _ = pipe.read_to_string(&mut text);
+    }
+    text
+}
+
 /// Node-style spawn failure text (`spawn npm ENOENT`).
 fn spawn_error(program: &str, error: &std::io::Error) -> String {
     if error.kind() == std::io::ErrorKind::NotFound {
@@ -114,9 +110,13 @@ fn spawn_error(program: &str, error: &std::io::Error) -> String {
     format!("spawn {program} failed: {error}")
 }
 
-fn signal_name(status: std::process::ExitStatus) -> String {
-    crate::platform::process::termination_signal(&status)
-        .map_or_else(|| "unknown".to_string(), |signal| signal.to_string())
+fn exit_description(status: std::process::ExitStatus) -> String {
+    if let Some(code) = status.code() {
+        return format!("code {code}");
+    }
+    let signal = crate::platform::process::termination_signal(&status)
+        .map_or_else(|| "unknown".to_string(), |signal| signal.to_string());
+    format!("signal {signal}")
 }
 
 #[cfg(test)]

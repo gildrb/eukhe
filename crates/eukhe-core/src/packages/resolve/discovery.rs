@@ -10,6 +10,7 @@ use eukhe_bend::{expect_core, Entry};
 
 use super::super::source::path_relative;
 use crate::skills::diagnostics::ResourceDiagnostic;
+use crate::skills::skill_markdown_name;
 
 /// Ignore-file names consulted during resource discovery.
 const IGNORE_FILE_NAMES: [&str; 3] = [".gitignore", ".ignore", ".fdignore"];
@@ -238,41 +239,20 @@ fn prefix_ignore_pattern(line: &str, prefix: &str) -> Option<String> {
     }
 }
 
-/// File-name suffixes recognized per resource type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileKind {
-    Markdown,
-    Json,
-}
-
-/// Lowercase file-name extension test (a bare `.md` name has no extension and
-/// does not match).
-fn extension_is(name: &str, wanted: &[&str]) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| wanted.contains(&ext))
-}
-
-impl FileKind {
-    fn matches(self, name: &str) -> bool {
-        match self {
-            FileKind::Markdown => extension_is(name, &["md"]),
-            FileKind::Json => extension_is(name, &["json"]),
-        }
-    }
+fn theme_name(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|ext| ext == "json")
 }
 
 /// Collect all files of a kind under `dir`, honoring ignore rules and
 /// skipping dotfiles and `node_modules`. Broken ignore rules go into
 /// `diagnostics`.
-pub(crate) fn collect_files(
+fn collect_files(
     dir: &Path,
-    kind: FileKind,
+    accepts_name: fn(&str) -> bool,
     diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
     let mut matcher = IgnoreMatcher::new();
-    let files = collect_files_inner(dir, kind, &mut matcher, dir);
+    let files = collect_files_inner(dir, accepts_name, &mut matcher, dir);
     diagnostics.append(&mut matcher.diagnostics);
     files
 }
@@ -291,40 +271,44 @@ fn listing(dir: &Path, root: &Path, matcher: &mut IgnoreMatcher) -> Vec<Listed> 
         return Vec::new();
     }
     matcher.add_rules(dir, root);
-    let kept: Vec<(DirEntry, bool, bool)> = read_entries_sorted(dir)
+    let kept: Vec<Listed> = read_entries_sorted(dir)
         .into_iter()
         .filter(|entry| !entry.name.starts_with('.') && entry.name != "node_modules")
         .map(|entry| {
             let (is_dir, is_file) = classify(&entry.path);
-            (entry, is_dir, is_file)
+            Listed {
+                entry,
+                is_dir,
+                is_file,
+            }
         })
         .collect();
     let paths: Vec<(String, bool)> = kept
         .iter()
-        .map(|(entry, is_dir, _)| (path_relative(root, &entry.path), *is_dir))
+        .map(|listed| (path_relative(root, &listed.entry.path), listed.is_dir))
         .collect();
     kept.into_iter()
         .zip(matcher.ignored(&paths))
-        .filter(|(_, ignored)| !ignored)
-        .map(|((entry, is_dir, is_file), _)| Listed {
-            entry,
-            is_dir,
-            is_file,
-        })
+        .filter_map(|(listed, ignored)| (!ignored).then_some(listed))
         .collect()
 }
 
 fn collect_files_inner(
     dir: &Path,
-    kind: FileKind,
+    accepts_name: fn(&str) -> bool,
     matcher: &mut IgnoreMatcher,
     root: &Path,
 ) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for listed in listing(dir, root, matcher) {
         if listed.is_dir {
-            files.extend(collect_files_inner(&listed.entry.path, kind, matcher, root));
-        } else if listed.is_file && kind.matches(&listed.entry.name) {
+            files.extend(collect_files_inner(
+                &listed.entry.path,
+                accepts_name,
+                matcher,
+                root,
+            ));
+        } else if listed.is_file && accepts_name(&listed.entry.name) {
             files.push(listed.entry.path);
         }
     }
@@ -367,7 +351,7 @@ fn collect_skill_entries_inner(
         if mode == SkillDiscoveryMode::Pi
             && dir == root
             && listed.is_file
-            && extension_is(&listed.entry.name, &["md"])
+            && skill_markdown_name(&listed.entry.name)
         {
             entries.push(listed.entry.path);
             continue;
@@ -390,7 +374,7 @@ pub(crate) fn collect_auto_prompt_entries(
     dir: &Path,
     diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
-    collect_top_level_files(dir, FileKind::Markdown, diagnostics)
+    collect_top_level_files(dir, skill_markdown_name, diagnostics)
 }
 
 /// Auto-discovery of top-level `.json` theme files (no recursion).
@@ -398,18 +382,18 @@ pub(crate) fn collect_auto_theme_entries(
     dir: &Path,
     diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
-    collect_top_level_files(dir, FileKind::Json, diagnostics)
+    collect_top_level_files(dir, theme_name, diagnostics)
 }
 
 fn collect_top_level_files(
     dir: &Path,
-    kind: FileKind,
+    accepts_name: fn(&str) -> bool,
     diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
     let mut entries = Vec::new();
     let mut matcher = IgnoreMatcher::new();
     for listed in listing(dir, dir, &mut matcher) {
-        if listed.is_file && kind.matches(&listed.entry.name) {
+        if listed.is_file && accepts_name(&listed.entry.name) {
             entries.push(listed.entry.path);
         }
     }
@@ -459,11 +443,11 @@ pub(crate) fn read_pi_manifest(
     let Some(pi) = pi.as_object() else {
         return Err(broken(PiManifestError::PiNotAnObject));
     };
-    Ok(Some(super::ResourceLists {
-        skills: string_array(pi, "skills").map_err(broken)?,
-        prompts: string_array(pi, "prompts").map_err(broken)?,
-        themes: string_array(pi, "themes").map_err(broken)?,
-    }))
+    let mut lists = super::ResourceLists::default();
+    for (kind, list) in super::RESOURCE_TYPES.into_iter().zip(&mut lists) {
+        *list = string_array(pi, kind.names().directory).map_err(broken)?;
+    }
+    Ok(Some(lists))
 }
 
 /// Why a package's `package.json` gives no `pi` manifest.
@@ -519,8 +503,8 @@ pub(crate) fn collect_resource_files(
         super::ResourceType::Skills => {
             collect_skill_entries(dir, SkillDiscoveryMode::Pi, diagnostics)
         }
-        super::ResourceType::Prompts => collect_files(dir, FileKind::Markdown, diagnostics),
-        super::ResourceType::Themes => collect_files(dir, FileKind::Json, diagnostics),
+        super::ResourceType::Prompts => collect_files(dir, skill_markdown_name, diagnostics),
+        super::ResourceType::Themes => collect_files(dir, theme_name, diagnostics),
     }
 }
 

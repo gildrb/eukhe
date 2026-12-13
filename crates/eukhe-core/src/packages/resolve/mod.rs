@@ -140,24 +140,9 @@ pub(crate) fn resource_precedence_rank(metadata: &PathMetadata) -> u8 {
     }
 }
 
-/// Resource lists for a `pi` manifest or a package filter. Both distinguish
-/// a missing list from an explicit empty one.
-#[derive(Debug, Default)]
-pub(crate) struct ResourceLists {
-    pub skills: Option<Vec<String>>,
-    pub prompts: Option<Vec<String>>,
-    pub themes: Option<Vec<String>>,
-}
-
-impl ResourceLists {
-    fn get(&self, resource_type: ResourceType) -> Option<&[String]> {
-        match resource_type {
-            ResourceType::Skills => self.skills.as_deref(),
-            ResourceType::Prompts => self.prompts.as_deref(),
-            ResourceType::Themes => self.themes.as_deref(),
-        }
-    }
-}
+/// Both `pi` manifests and filters follow `RESOURCE_TYPES` order and
+/// distinguish a missing list from an explicit empty one.
+pub(super) type ResourceLists = [Option<Vec<String>>; RESOURCE_TYPES.len()];
 
 /// Insertion-ordered map of resolved paths (first insert wins per path).
 #[derive(Default)]
@@ -245,11 +230,19 @@ pub(crate) fn settings_array(
     entries.as_deref().unwrap_or_default()
 }
 
-pub(crate) fn resource_type_dir_name(resource_type: ResourceType) -> &'static str {
-    match resource_type {
-        ResourceType::Skills => "skills",
-        ResourceType::Prompts => "prompts",
-        ResourceType::Themes => "themes",
+pub(super) struct ResourceNames {
+    pub directory: &'static str,
+    pub label: &'static str,
+}
+
+impl ResourceType {
+    pub(super) fn names(self) -> ResourceNames {
+        let (directory, label) = match self {
+            Self::Skills => ("skills", "Skills"),
+            Self::Prompts => ("prompts", "Prompts"),
+            Self::Themes => ("themes", "Themes"),
+        };
+        ResourceNames { directory, label }
     }
 }
 

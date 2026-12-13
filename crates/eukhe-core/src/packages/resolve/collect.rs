@@ -9,10 +9,7 @@ use super::super::PackageManager;
 use super::discovery::{collect_resource_files, read_pi_manifest};
 use super::manager::collect_files_from_paths;
 use super::patterns::{apply_patterns, has_glob_pattern, is_override_pattern};
-use super::{
-    resource_type_dir_name, PathMetadata, ResourceAccumulator, ResourceLists, ResourceType,
-    RESOURCE_TYPES,
-};
+use super::{PathMetadata, ResourceAccumulator, ResourceLists, ResourceType, RESOURCE_TYPES};
 
 impl PackageManager {
     /// A broken manifest is reported and contributes nothing. Otherwise the
@@ -31,9 +28,9 @@ impl PackageManager {
             }
         };
 
-        for resource_type in RESOURCE_TYPES {
-            let entries = manifest.as_ref().and_then(|lists| lists.get(resource_type));
-            let patterns = filter.and_then(|lists| lists.get(resource_type));
+        for (index, resource_type) in RESOURCE_TYPES.into_iter().enumerate() {
+            let entries = manifest.as_ref().and_then(|lists| lists[index].as_deref());
+            let patterns = filter.and_then(|lists| lists[index].as_deref());
             // A plain source with a manifest only exposes listed kinds.
             // Object entries fall back for omitted kinds, and for empty
             // manifest lists only when the user explicitly filters that kind.
@@ -49,7 +46,7 @@ impl PackageManager {
                     )
                 }
                 None | Some(_) => {
-                    let dir = package_root.join(resource_type_dir_name(resource_type));
+                    let dir = package_root.join(resource_type.names().directory);
                     collect_resource_files(&dir, resource_type, &mut accumulator.diagnostics)
                 }
             };

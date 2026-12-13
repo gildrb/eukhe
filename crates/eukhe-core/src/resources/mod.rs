@@ -5,7 +5,6 @@
 //! skills through the package manager. Themes resolve to the paths the
 //! client registers; eukhe-tui loads the theme files.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::skills::diagnostics::ResourceDiagnostic;
@@ -41,32 +40,19 @@ fn load_context_file_from_dir(dir: &Path) -> Option<ContextFile> {
 /// ancestor chain of cwd. Port of loadProjectContextFiles.
 #[must_use]
 pub fn load_project_context_files(cwd: &Path, agent_dir: &Path) -> Vec<ContextFile> {
-    let mut context_files = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-    if let Some(global) = load_context_file_from_dir(agent_dir) {
-        seen.insert(global.path.clone());
-        context_files.push(global);
-    }
-
-    // Walk cwd upward, collecting context files; root-most first in output.
-    let mut ancestors = Vec::new();
-    let mut current = cwd.to_path_buf();
-    loop {
-        if let Some(found) = load_context_file_from_dir(&current) {
-            if seen.insert(found.path.clone()) {
-                ancestors.push(found);
-            }
+    let mut context_files: Vec<_> = load_context_file_from_dir(agent_dir).into_iter().collect();
+    let global_count = context_files.len();
+    // Read nearest first, then reverse only the ancestors. Their paths
+    // are distinct; only the global file can also occur in the walk.
+    for file in cwd.ancestors().filter_map(load_context_file_from_dir) {
+        if !context_files[..global_count]
+            .iter()
+            .any(|global| global.path == file.path)
+        {
+            context_files.push(file);
         }
-        let Some(parent) = current.parent() else {
-            break;
-        };
-        if parent == current {
-            break;
-        }
-        current = parent.to_path_buf();
     }
-    ancestors.reverse();
-    context_files.extend(ancestors);
+    context_files[global_count..].reverse();
     context_files
 }
 
@@ -185,7 +171,7 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
 
     // Skills: CLI paths + additional paths first, then resolved paths in
     // precedence order; name collisions resolve first-wins in load order.
-    let skills_result = if options.no_skills && resolution.skill_paths.is_empty() {
+    let skills_result = if resolution.skill_paths.is_empty() {
         crate::skills::LoadSkillsResult {
             skills: Vec::new(),
             diagnostics: Vec::new(),
@@ -194,7 +180,7 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
         load_skills(&LoadSkillsOptions {
             cwd: options.cwd.clone(),
             agent_dir: options.agent_dir.clone(),
-            skill_paths: resolution.skill_paths.clone(),
+            skill_paths: resolution.skill_paths,
             include_defaults: false,
         })
     };
@@ -215,7 +201,7 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
     // one warning per configured package that is not installed.
     resources
         .skill_diagnostics
-        .extend(resolution.resolved.diagnostics.clone());
+        .extend(resolution.resolved.diagnostics);
     resources
         .skill_diagnostics
         .extend(resolution.resolved.missing_packages.iter().map(|missing| {
@@ -230,7 +216,7 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
             && !resources
                 .skill_diagnostics
                 .iter()
-                .any(|d| diagnostics_path(d).as_deref() == Some(path.as_str()))
+                .any(|d| diagnostics_path(d) == Some(path.as_str()))
         {
             resources.skill_diagnostics.push(ResourceDiagnostic::Error {
                 message: "Skill path does not exist".to_string(),
@@ -242,13 +228,13 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
     // Prompt templates: CLI paths + resolved paths, then additional paths
     // (the resolution merged them in). The loader reports each path or file
     // that fails, a missing path included.
-    let loaded_prompts = if options.no_prompt_templates && resolution.prompt_paths.is_empty() {
+    let loaded_prompts = if resolution.prompt_paths.is_empty() {
         crate::skills::LoadPromptTemplatesResult::default()
     } else {
         load_prompt_templates(&LoadPromptTemplatesOptions {
             cwd: options.cwd.clone(),
             agent_dir: options.agent_dir.clone(),
-            prompt_paths: resolution.prompt_paths.clone(),
+            prompt_paths: resolution.prompt_paths,
             include_defaults: false,
         })
     };
@@ -287,12 +273,12 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
     Ok(resources)
 }
 
-fn diagnostics_path(diagnostic: &ResourceDiagnostic) -> Option<String> {
+fn diagnostics_path(diagnostic: &ResourceDiagnostic) -> Option<&str> {
     match diagnostic {
         ResourceDiagnostic::Warning { path, .. } | ResourceDiagnostic::Error { path, .. } => {
-            path.clone()
+            path.as_deref()
         }
-        ResourceDiagnostic::Collision { path, .. } => Some(path.clone()),
+        ResourceDiagnostic::Collision { path, .. } => Some(path),
     }
 }
 
@@ -338,13 +324,13 @@ pub(crate) fn load_system_prompts(request: &SystemPromptRequest<'_>) -> Result<S
         Some(input) => Some(read_explicit_prompt(
             request.cwd,
             input,
-            PromptSlot::System,
+            PromptSlot::SYSTEM,
         )?),
-        None => discover_prompt_file(request, PromptSlot::System, &mut withheld, &mut diagnostics)
+        None => discover_prompt_file(request, PromptSlot::SYSTEM, &mut withheld, &mut diagnostics)
             .and_then(|path| read_discovered_prompt(path, &mut diagnostics)),
     };
     let append = if request.append.is_empty() {
-        discover_prompt_file(request, PromptSlot::Append, &mut withheld, &mut diagnostics)
+        discover_prompt_file(request, PromptSlot::APPEND, &mut withheld, &mut diagnostics)
             .and_then(|path| read_discovered_prompt(path, &mut diagnostics))
             .into_iter()
             .collect()
@@ -352,7 +338,7 @@ pub(crate) fn load_system_prompts(request: &SystemPromptRequest<'_>) -> Result<S
         request
             .append
             .iter()
-            .map(|input| read_explicit_prompt(request.cwd, input, PromptSlot::Append))
+            .map(|input| read_explicit_prompt(request.cwd, input, PromptSlot::APPEND))
             .collect::<Result<Vec<_>>>()?
     };
     if !withheld.is_empty() {
@@ -379,34 +365,26 @@ pub(crate) fn load_system_prompts(request: &SystemPromptRequest<'_>) -> Result<S
 
 /// The two system prompt slots.
 #[derive(Debug, Clone, Copy)]
-enum PromptSlot {
-    /// The replacement prompt.
-    System,
-    /// The appended prompts.
-    Append,
+struct PromptSlot {
+    text_flag: &'static str,
+    file_flag: &'static str,
+    file_name: &'static str,
 }
 
 impl PromptSlot {
-    fn text_flag(self) -> &'static str {
-        match self {
-            PromptSlot::System => "--system-prompt",
-            PromptSlot::Append => "--append-system-prompt",
-        }
-    }
+    /// The replacement prompt.
+    const SYSTEM: Self = Self {
+        text_flag: "--system-prompt",
+        file_flag: "--system-prompt-file",
+        file_name: "SYSTEM.md",
+    };
 
-    fn file_flag(self) -> &'static str {
-        match self {
-            PromptSlot::System => "--system-prompt-file",
-            PromptSlot::Append => "--append-system-prompt-file",
-        }
-    }
-
-    fn file_name(self) -> &'static str {
-        match self {
-            PromptSlot::System => "SYSTEM.md",
-            PromptSlot::Append => "APPEND_SYSTEM.md",
-        }
-    }
+    /// The appended prompts.
+    const APPEND: Self = Self {
+        text_flag: "--append-system-prompt",
+        file_flag: "--append-system-prompt-file",
+        file_name: "APPEND_SYSTEM.md",
+    };
 }
 
 /// The text of an explicit input. Text stays text. A file that cannot be
@@ -418,7 +396,7 @@ fn read_explicit_prompt(
 ) -> Result<SourcedPrompt> {
     match input {
         SystemPromptInput::Text(text) => Ok(SourcedPrompt {
-            origin: PromptOrigin::Flag(slot.text_flag()),
+            origin: PromptOrigin::Flag(slot.text_flag),
             text: text.clone(),
         }),
         SystemPromptInput::File { file } => {
@@ -426,7 +404,7 @@ fn read_explicit_prompt(
             let text = std::fs::read_to_string(&path).with_context(|| {
                 format!(
                     "{} {}: cannot read the file",
-                    slot.file_flag(),
+                    slot.file_flag,
                     path.display()
                 )
             })?;
@@ -464,13 +442,13 @@ fn discover_prompt_file(
     let project = request
         .cwd
         .join(crate::settings::CONFIG_DIR_NAME)
-        .join(slot.file_name());
+        .join(slot.file_name);
     if exists(&project) {
         let trust = match request.trust {
             TrustLevel::Trusted => config::Trust::Trusted,
             TrustLevel::Untrusted => config::Trust::Untrusted,
         };
-        let key = vec![(vec![slot.file_name().to_string()], ())];
+        let key = vec![(vec![slot.file_name.to_string()], ())];
         let (applied, _) =
             eukhe_bend::expect_core(eukhe_bend::Entry::Config, config::project(trust, key));
         if applied.is_empty() {
@@ -479,7 +457,7 @@ fn discover_prompt_file(
             return Some(project);
         }
     }
-    let global = request.agent_dir.join(slot.file_name());
+    let global = request.agent_dir.join(slot.file_name);
     exists(&global).then_some(global)
 }
 

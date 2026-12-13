@@ -73,6 +73,15 @@ pub fn docs_path() -> PathBuf {
     package_dir().join("docs")
 }
 
+/// The part after `~`. A bare tilde keeps the home's exact spelling,
+/// while `~/` appends an empty component.
+pub(crate) fn home_path(mut home: PathBuf, rest: &str) -> PathBuf {
+    if !rest.is_empty() {
+        home.push(rest.strip_prefix('/').unwrap_or(rest));
+    }
+    home
+}
+
 fn expand_tilde(path: &str) -> PathBuf {
     if path == "~" {
         return home_dir();

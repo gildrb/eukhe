@@ -27,7 +27,7 @@ impl PackageManager {
         let configured = self.effective_packages();
         let mut sources = Vec::new();
         for (scope, entries) in configured {
-            let base = self.base_dir_for_scope(scope.into());
+            let base = self.base_dir_for_scope(scope);
             for entry in entries {
                 let candidate = entry_source(entry).unwrap_or_default();
                 if identity
@@ -96,7 +96,8 @@ impl PackageManager {
     }
 
     fn should_update_npm_source(&self, source: &NpmSource, scope: UserOrProject) -> bool {
-        let installed_path = self.npm_install_path(source, scope);
+        let root = self.global_npm_root().unwrap_or_default();
+        let installed_path = npm::npm_install_path(source, scope.into(), self.cwd(), &root);
         let installed_version = if installed_path.exists() {
             npm::installed_npm_version(&installed_path)
         } else {

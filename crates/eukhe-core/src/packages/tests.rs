@@ -240,6 +240,35 @@ fn session_resources_report_missing_sources_without_installing() {
 }
 
 #[test]
+fn listing_shows_existing_files_and_wrong_versions_but_resolution_skips_them() {
+    let sandbox = Sandbox::new("list-vs-resolve");
+    let local = sandbox.agent_dir.join("file.md");
+    std::fs::write(&local, "").unwrap();
+    let installed = sandbox.root.join("global-root/fake-pkg");
+    std::fs::create_dir_all(installed.join("prompts")).unwrap();
+    std::fs::write(installed.join("prompts/stale.md"), "").unwrap();
+    std::fs::write(installed.join("package.json"), r#"{"version":"1.0.0"}"#).unwrap();
+    sandbox.set_user_packages(&["./file.md", "npm:fake-pkg@2.0.0"]);
+    let manager = sandbox.manager();
+    let listed = manager.list_configured_packages();
+    assert_eq!(listed[0].installed_path.as_ref(), Some(&local));
+    assert_eq!(listed[1].installed_path.as_ref(), Some(&installed));
+    let resolved = manager.resolve().unwrap();
+    assert_eq!(
+        resolved.missing_packages,
+        [MissingPackage {
+            source: "npm:fake-pkg@2.0.0".to_string(),
+            scope: UserOrProject::User,
+        }]
+    );
+    assert!(!resolved
+        .prompts
+        .iter()
+        .any(|resource| resource.path.starts_with(&installed)));
+    assert_eq!(sandbox.log(), "npm root -g\nnpm root -g\n");
+}
+
+#[test]
 fn npm_install_list_remove_flow() {
     let _guard = super::test_support::ENV_MUTEX.lock().unwrap();
     let sandbox = Sandbox::new("npm-flow");

@@ -11,8 +11,8 @@ use super::discovery::{
 };
 use super::patterns::{is_override_pattern, Patterns};
 use super::{
-    resource_type_dir_name, settings_array, MetadataSource, PathMetadata, ResourceAccumulator,
-    ResourceOrigin, ResourceType, RESOURCE_TYPES,
+    settings_array, MetadataSource, PathMetadata, ResourceAccumulator, ResourceOrigin,
+    ResourceType, RESOURCE_TYPES,
 };
 use crate::settings::Settings;
 use crate::skills::diagnostics::ResourceDiagnostic;
@@ -49,9 +49,9 @@ impl PackageManager {
         let project_overrides =
             RESOURCE_TYPES.map(|resource_type| settings_array(project, resource_type));
         let project_dirs = RESOURCE_TYPES
-            .map(|resource_type| project_base_dir.join(resource_type_dir_name(resource_type)));
+            .map(|resource_type| project_base_dir.join(resource_type.names().directory));
         let user_dirs = RESOURCE_TYPES
-            .map(|resource_type| global_base_dir.join(resource_type_dir_name(resource_type)));
+            .map(|resource_type| global_base_dir.join(resource_type.names().directory));
         let user_agents_skills_dir = home_dir().join(".agents").join("skills");
         let project_agents_skill_dirs = collect_ancestor_agents_skill_dirs(self.cwd())
             .into_iter()

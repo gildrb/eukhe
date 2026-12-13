@@ -22,12 +22,12 @@ use crate::skills::{
 
 /// Session-facing provenance for resolved paths, keyed by resolved path
 /// (ordered: first entry wins, matching the TS metadata map).
-pub(crate) type SourceInfoIndex = Vec<(String, SkillSourceInfo)>;
+pub(crate) type SourceInfoIndex = Vec<SkillSourceInfo>;
 
 /// Build a session-facing provenance record from resolve metadata.
-fn metadata_source_info(metadata: &PathMetadata, path: &Path) -> SkillSourceInfo {
+fn metadata_source_info(metadata: &PathMetadata, path: String) -> SkillSourceInfo {
     SkillSourceInfo {
-        path: path.display().to_string(),
+        path,
         source: metadata.source.source_label(),
         scope: match metadata.scope {
             crate::packages::SourceScope::User => SkillSourceScope::User,
@@ -49,39 +49,33 @@ fn metadata_source_info(metadata: &PathMetadata, path: &Path) -> SkillSourceInfo
 pub(crate) fn index_source_infos(index: &mut SourceInfoIndex, resources: &[ResolvedResource]) {
     for resource in resources {
         let key = resource.path.display().to_string();
-        if !index.iter().any(|(existing, _)| existing == &key) {
-            index.push((
-                key,
-                metadata_source_info(&resource.metadata, &resource.path),
-            ));
+        if !index.iter().any(|info| info.path == key) {
+            index.push(metadata_source_info(&resource.metadata, key));
         }
     }
 }
 
 /// The resolved-path provenance of a loaded file: exact match, else the
-/// nearest parent entry (a resource directory owns the files under it).
+/// first parent entry (a resource directory owns the files under it).
 pub(crate) fn find_source_info(
     index: &SourceInfoIndex,
     file_path: &Path,
 ) -> Option<SkillSourceInfo> {
     let normalized = file_path.display().to_string();
-    for (key, info) in index {
-        if *key == normalized {
-            return Some(SkillSourceInfo {
-                path: normalized,
-                ..info.clone()
-            });
-        }
-    }
-    for (key, info) in index {
-        if normalized.starts_with(&format!("{key}/")) {
-            return Some(SkillSourceInfo {
-                path: normalized,
-                ..info.clone()
-            });
-        }
-    }
-    None
+    let info = index
+        .iter()
+        .find(|info| info.path == normalized)
+        .or_else(|| {
+            index.iter().find(|info| {
+                normalized
+                    .strip_prefix(&info.path)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+            })
+        })?;
+    Some(SkillSourceInfo {
+        path: normalized,
+        ..info.clone()
+    })
 }
 
 /// Auto-discovered and package skill resources that point at a directory
@@ -89,28 +83,21 @@ pub(crate) fn find_source_info(
 fn map_skill_path(resource: &ResolvedResource) -> PathBuf {
     let is_mappable = resource.metadata.source == MetadataSource::Auto
         || resource.metadata.origin == crate::packages::ResourceOrigin::Package;
-    if !is_mappable {
-        return resource.path.clone();
-    }
-    let Ok(meta) = std::fs::metadata(&resource.path) else {
-        return resource.path.clone();
-    };
-    if !meta.is_dir() {
-        return resource.path.clone();
-    }
-    let skill_file = resource.path.join("SKILL.md");
-    if skill_file.exists() {
-        return skill_file;
+    if is_mappable && resource.path.is_dir() {
+        let skill_file = resource.path.join("SKILL.md");
+        if skill_file.exists() {
+            return skill_file;
+        }
     }
     resource.path.clone()
 }
 
 /// Enabled paths of one resolved kind.
-pub(crate) fn enabled_paths(resources: &[ResolvedResource]) -> Vec<PathBuf> {
+fn enabled_paths(resources: &[ResolvedResource]) -> Vec<String> {
     resources
         .iter()
         .filter(|resource| resource.enabled)
-        .map(|resource| resource.path.clone())
+        .map(|resource| resource.path.display().to_string())
         .collect()
 }
 
@@ -132,17 +119,8 @@ pub(crate) fn merge_paths(primary: &[String], additional: &[String], cwd: &Path)
 /// absolutization.
 fn resolve_resource_path(input: &str, cwd: &Path) -> PathBuf {
     let trimmed = input.trim();
-    if trimmed == "~" {
-        return home_dir();
-    }
-    if let Some(rest) = trimmed.strip_prefix("~/") {
-        return home_dir().join(rest);
-    }
     if let Some(rest) = trimmed.strip_prefix('~') {
-        return home_dir().join(rest);
-    }
-    if Path::new(trimmed).is_absolute() {
-        return PathBuf::from(trimmed);
+        return crate::packages::home_path(home_dir(), rest);
     }
     cwd.join(trimmed)
 }
@@ -186,7 +164,7 @@ pub(crate) fn resolve_session_resources(
     index_source_infos(&mut source_infos, &resolved.prompts);
     index_source_infos(&mut source_infos, &resolved.themes);
 
-    let enabled_prompts = as_strings(&enabled_paths(&resolved.prompts));
+    let enabled_prompts = enabled_paths(&resolved.prompts);
     let enabled_skills: Vec<String> = resolved
         .skills
         .iter()
@@ -237,15 +215,12 @@ pub fn resolve_theme_paths(options: &super::ThemePathOptions) -> Result<Vec<Path
     let enabled = if options.no_themes {
         Vec::new()
     } else {
-        let manager = PackageManager::with_options(PackageManagerOptions {
-            cwd: options.cwd.clone(),
-            agent_dir: options.agent_dir.clone(),
-            settings: SettingsManager::create(&options.cwd, &options.agent_dir),
-            bundled_skills_dir: crate::packages::BundledSkillsDir::default(),
-            extra_builtin_skill_overrides: Vec::new(),
-        });
-        let resolved = manager.resolve()?;
-        as_strings(&enabled_paths(&resolved.themes))
+        let manager = PackageManager::new(
+            &options.cwd,
+            &options.agent_dir,
+            SettingsManager::create(&options.cwd, &options.agent_dir),
+        );
+        enabled_paths(&manager.resolve()?.themes)
     };
     let additional = as_strings(&options.additional_theme_paths);
     Ok(merge_paths(&enabled, &additional, &options.cwd)

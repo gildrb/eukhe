@@ -42,6 +42,14 @@ pub struct ProgressEvent {
     pub message: Option<String>,
 }
 
+/// Listing needs a successful npm root probe. Resource resolution and
+/// updates still look for packages when that probe fails.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NpmRoot {
+    Required,
+    AllowEmpty,
+}
+
 /// A configured package from user or project settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfiguredPackage {
@@ -304,7 +312,7 @@ impl PackageManager {
     pub fn add_source_to_settings(&mut self, source: &str, scope: UserOrProject) -> Result<bool> {
         let current = self.document_packages_for_scope(scope);
         let parsed = parse_source(source);
-        let base = self.base_dir_for_scope(scope.into());
+        let base = self.base_dir_for_scope(scope);
         let identity = source_identity(&parsed, &self.cwd);
         if current
             .iter()
@@ -336,7 +344,7 @@ impl PackageManager {
         scope: UserOrProject,
     ) -> Result<bool> {
         let current = self.document_packages_for_scope(scope);
-        let base = self.base_dir_for_scope(scope.into());
+        let base = self.base_dir_for_scope(scope);
         let identity = source_identity(&parse_source(source), &self.cwd);
         let next: Vec<_> = current
             .iter()
@@ -374,21 +382,40 @@ impl PackageManager {
     /// (invalid sources have none).
     #[must_use]
     pub fn get_installed_path(&self, source: &str, scope: UserOrProject) -> Option<PathBuf> {
-        let path = match parse_source(source).ok()? {
-            ParsedSource::Npm(npm_source) => npm::npm_install_path(
-                &npm_source,
-                scope.into(),
-                &self.cwd,
-                &self.global_npm_root().ok()?,
-            ),
-            ParsedSource::Git(git_source) => {
-                git::git_install_path(&git_source, scope.into(), &self.cwd, &self.agent_dir).ok()?
-            }
-            ParsedSource::Local(local) => {
-                Self::resolve_path_from_base(&local.path, &self.base_dir_for_scope(scope.into()))
-            }
-        };
+        let parsed = parse_source(source).ok()?;
+        let path = self.package_path(&parsed, scope, NpmRoot::Required).ok()?;
         path.exists().then_some(path)
+    }
+
+    pub(super) fn package_path(
+        &self,
+        source: &ParsedSource,
+        scope: UserOrProject,
+        npm_root: NpmRoot,
+    ) -> Result<PathBuf> {
+        match source {
+            ParsedSource::Npm(source) => {
+                let root = self.global_npm_root();
+                let root = if npm_root == NpmRoot::Required {
+                    root?
+                } else {
+                    root.unwrap_or_default()
+                };
+                Ok(npm::npm_install_path(
+                    source,
+                    scope.into(),
+                    &self.cwd,
+                    &root,
+                ))
+            }
+            ParsedSource::Git(source) => {
+                git::git_install_path(source, scope.into(), &self.cwd, &self.agent_dir)
+            }
+            ParsedSource::Local(local) => Ok(Self::resolve_path_from_base(
+                &local.path,
+                &self.base_dir_for_scope(scope),
+            )),
+        }
     }
 
     // -- scoped settings helpers --------------------------------------------
@@ -425,11 +452,10 @@ impl PackageManager {
         self.settings.set_scope_packages(scope, packages)
     }
 
-    pub(super) fn base_dir_for_scope(&self, scope: SourceScope) -> PathBuf {
+    pub(super) fn base_dir_for_scope(&self, scope: UserOrProject) -> PathBuf {
         match scope {
-            SourceScope::Project => self.cwd.join(super::CONFIG_DIR_NAME),
-            SourceScope::User => self.agent_dir.clone(),
-            SourceScope::Temporary => self.cwd.clone(),
+            UserOrProject::Project => self.cwd.join(super::CONFIG_DIR_NAME),
+            UserOrProject::User => self.agent_dir.clone(),
         }
     }
 
@@ -460,12 +486,6 @@ impl PackageManager {
         }
         let install_root_str = install_root.display().to_string();
         self.run_npm_command(&["uninstall", &source.name, "--prefix", &install_root_str])
-    }
-
-    /// Install location for an npm package in a scope (no existence check).
-    pub(super) fn npm_install_path(&self, source: &NpmSource, scope: UserOrProject) -> PathBuf {
-        let global_root = self.global_npm_root().unwrap_or_default();
-        npm::npm_install_path(source, scope.into(), &self.cwd, &global_root)
     }
 
     /// `npm view <name> version --json`.
@@ -532,13 +552,9 @@ pub(super) fn source_identity(
 /// Expand `~`/`~/` against the home directory (a tilde path is absolute).
 fn expand_tilde(input: &str) -> Option<PathBuf> {
     let home = eukhe_types::platform::home_dir()?;
-    if input == "~" {
-        return Some(home);
-    }
     input
-        .strip_prefix("~/")
-        .map(|rest| home.join(rest))
-        .or_else(|| input.strip_prefix('~').map(|rest| home.join(rest)))
+        .strip_prefix('~')
+        .map(|rest| super::home_path(home, rest))
 }
 #[cfg(test)]
 mod tests {
