@@ -25,6 +25,34 @@ const STAT_TIMEOUT: Duration = Duration::from_millis(250);
 // ---------------------------------------------------------------------------
 
 impl Inner {
+    /// State operations report a failed cell differently from a transport
+    /// error. Only a settled success can commit a capture or restore.
+    fn state_result(
+        &self,
+        operation: &str,
+        result: anyhow::Result<super::InternalExecuteResult>,
+    ) -> Option<super::InternalExecuteResult> {
+        match result {
+            Ok(reply) if reply.result.status == ExecuteStatus::Ok => return Some(reply),
+            Ok(reply) => {
+                let failure = if matches!(
+                    reply.result.status,
+                    ExecuteStatus::Aborted | ExecuteStatus::Killed
+                ) {
+                    "timed out"
+                } else {
+                    "failed"
+                };
+                self.append_diagnostic(&format!(
+                    "state {operation} {failure}: {}",
+                    describe_failure(&reply.result)
+                ));
+            }
+            Err(error) => self.append_diagnostic(&format!("state {operation} error: {error:#}")),
+        }
+        None
+    }
+
     /// The kernel's view of the host path `host`: itself for a local
     /// kernel, its sandbox path for a wrapped one. `None` (with a
     /// diagnostic) when no shared mount holds it: the snapshot of a wrapped
@@ -50,7 +78,7 @@ impl Inner {
         execution_timeout_ms: Option<u64>,
         prune_oversized: bool,
     ) -> Option<SnapshotResult> {
-        let cfg = self.options.snapshot.clone()?;
+        let cfg = self.options.snapshot.as_ref()?;
         if !self.is_running_state() {
             return None;
         }
@@ -58,7 +86,7 @@ impl Inner {
         // committed capture, a fresh capture would reproduce the committed
         // payload byte-for-byte: skip the kernel request (the full-namespace
         // re-dump serialized on the kernel's single request queue).
-        if let Some(fresh) = self.fresh_capture(prune_oversized).await {
+        if let Some(fresh) = self.fresh_capture(cfg, prune_oversized).await {
             return Some(fresh);
         }
         // The user-settled count and the invalidation epoch the memo may
@@ -95,7 +123,6 @@ impl Inner {
         let result = self
             .enqueue_request(
                 request,
-                "",
                 ExecuteOptions {
                     internal: true,
                     ..ExecuteOptions::default()
@@ -103,65 +130,43 @@ impl Inner {
                 execution_timeout_ms,
             )
             .await;
-        match result {
-            Ok(r) if r.result.status == ExecuteStatus::Ok => {
-                let Some(fields) = &r.done_fields else {
-                    self.append_diagnostic("state snapshot failed: no done fields");
-                    return None;
-                };
-                let committed = SnapshotResult {
-                    saved: as_string_array(fields, "saved"),
-                    skipped: as_reason_array(fields, "skipped"),
-                    pruned: {
-                        let pruned = as_string_array(fields, "pruned");
-                        (!pruned.is_empty()).then_some(pruned)
-                    },
-                    bytes: fields.get("bytes").and_then(Value::as_u64).unwrap_or(0),
-                    path: cfg.path.clone(),
-                };
-                // This capture's commit sequence: the arm may only run
-                // while no LATER capture has committed, or a straggling
-                // earlier record's delayed stat probe could pair its stale
-                // result lists with the newer capture's files.
-                let capture_sequence = {
-                    let mut g = lock(&self.guarded);
-                    g.capture_sequence += 1;
-                    g.capture_sequence
-                };
-                self.record_capture_freshness(
-                    &cfg,
-                    &committed,
-                    user_executions_before,
-                    epoch_before,
-                    capture_sequence,
-                )
-                .await;
-                Some(committed)
-            }
-            // A failed or timed-out capture leaves the memo describing the
-            // last successful commit: the payload still matches the
-            // namespace while no execution settled since, so the next
-            // capture consults it unchanged.
-            Ok(r) => {
-                self.append_diagnostic(&format!(
-                    "state snapshot {}: {}",
-                    if matches!(
-                        r.result.status,
-                        ExecuteStatus::Aborted | ExecuteStatus::Killed
-                    ) {
-                        "timed out"
-                    } else {
-                        "failed"
-                    },
-                    describe_failure(&r.result),
-                ));
-                None
-            }
-            Err(error) => {
-                self.append_diagnostic(&format!("state snapshot error: {error:#}"));
-                None
-            }
-        }
+        // A failed or timed-out capture leaves the memo describing the
+        // last successful commit: the payload still matches the
+        // namespace while no execution settled since, so the next
+        // capture consults it unchanged.
+        let reply = self.state_result("snapshot", result)?;
+        let Some(fields) = &reply.done_fields else {
+            self.append_diagnostic("state snapshot failed: no done fields");
+            return None;
+        };
+        let committed = SnapshotResult {
+            saved: as_string_array(fields, "saved"),
+            skipped: as_reason_array(fields, "skipped"),
+            pruned: {
+                let pruned = as_string_array(fields, "pruned");
+                (!pruned.is_empty()).then_some(pruned)
+            },
+            bytes: fields.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+            path: cfg.path.clone(),
+        };
+        // This capture's commit sequence: the arm may only run
+        // while no LATER capture has committed, or a straggling
+        // earlier record's delayed stat probe could pair its stale
+        // result lists with the newer capture's files.
+        let capture_sequence = {
+            let mut g = lock(&self.guarded);
+            g.capture_sequence += 1;
+            g.capture_sequence
+        };
+        self.record_capture_freshness(
+            cfg,
+            &committed,
+            user_executions_before,
+            epoch_before,
+            capture_sequence,
+        )
+        .await;
+        Some(committed)
     }
 
     fn is_running_state(&self) -> bool {
@@ -171,7 +176,11 @@ impl Inner {
     /// The recurring capture-freshness skip (see `CaptureFreshness`).
     /// `Some(result)` replays the last committed capture — the caller sees
     /// exactly what a fresh capture of the unchanged namespace would report.
-    async fn fresh_capture(self: &Arc<Self>, prune_oversized: bool) -> Option<SnapshotResult> {
+    async fn fresh_capture(
+        self: &Arc<Self>,
+        cfg: &crate::kernel::shared::KernelSnapshotConfig,
+        prune_oversized: bool,
+    ) -> Option<SnapshotResult> {
         let (user_executions, memo) = {
             let g = lock(&self.guarded);
             (g.user_executions, g.capture_freshness.clone())
@@ -186,16 +195,9 @@ impl Inner {
         if prune_oversized && memo.live_over_cap {
             return None;
         }
-        let cfg = self.options.snapshot.as_ref()?;
-        let current = stats_after_commit(&self.freshness_stat_probe, cfg).await;
-        // None never matches: a stalled or unavailable filesystem read (or
-        // a memo armed without both stats) must not vouch for the payload.
-        let (Some(current_payload), Some(current_manifest)) = current else {
-            return None;
-        };
-        if Some(current_payload) != memo.payload_stat
-            || Some(current_manifest) != memo.manifest_stat
-        {
+        // A stalled or unavailable filesystem read cannot vouch for the payload.
+        let current = stats_after_commit(&self.freshness_stat_probe, cfg).await?;
+        if current != (memo.payload_stat, memo.manifest_stat) {
             return None;
         }
         // The invalidation epoch and the settle-race guard, read together
@@ -247,8 +249,11 @@ impl Inner {
         // closes the invalidation-revive ordering: a namespace-code or
         // restore settle or a kernel start that landed while this
         // capture's own request ran must not be re-described by this arm.
-        let (payload_stat, manifest_stat) =
-            stats_after_commit(&self.freshness_stat_probe, cfg).await;
+        let Some((payload_stat, manifest_stat)) =
+            stats_after_commit(&self.freshness_stat_probe, cfg).await
+        else {
+            return;
+        };
         let live_over_cap = result.skipped.iter().any(|skip| {
             skip.reason == OVER_CAP_SKIP_REASON
                 && !result
@@ -257,11 +262,7 @@ impl Inner {
                     .is_some_and(|pruned| pruned.contains(&skip.name))
         });
         let mut g = lock(&self.guarded);
-        if payload_stat.is_some()
-            && manifest_stat.is_some()
-            && g.freshness_epoch == epoch
-            && g.capture_sequence == capture_sequence
-        {
+        if g.freshness_epoch == epoch && g.capture_sequence == capture_sequence {
             g.capture_freshness = Some(CaptureFreshness {
                 user_executions,
                 epoch,
@@ -313,7 +314,6 @@ impl Inner {
         let result = self
             .enqueue_request(
                 request,
-                "",
                 ExecuteOptions {
                     internal: true,
                     protocol_repair,
@@ -334,66 +334,37 @@ impl Inner {
             let mut g = lock(&self.guarded);
             g.restore_boot_hold = Some(g.completed_executions);
         }
-        match result {
-            Ok(r) if r.result.status == ExecuteStatus::Ok => {
-                let failed = if let Some(fields) = &r.done_fields {
-                    as_reason_array(fields, "failed")
-                } else {
-                    self.append_diagnostic("state restore failed: no done fields");
-                    {
-                        let mut g = lock(&self.guarded);
-                        g.pending_restore = false;
-                        g.restore_incomplete = true;
-                    }
-                    return None;
-                };
-                // A partial restore (some names failed to revive) still
-                // leaves the on-disk payload the fuller copy: the dispose
-                // flush must not overwrite it either.
-                let incomplete = !failed.is_empty();
-                {
-                    let mut g = lock(&self.guarded);
-                    g.pending_restore = false;
-                    g.restore_incomplete = incomplete;
-                }
-                Some(RestoreResult {
-                    restored: as_string_array(r.done_fields.as_ref().expect("checked"), "restored"),
-                    failed,
-                    path: cfg.path,
-                })
+        let Some(reply) = self.state_result("restore", result) else {
+            // The namespace never got the saved state, so the on-disk
+            // payload must stay the fresher copy.
+            if !protocol_repair {
+                let mut g = lock(&self.guarded);
+                g.pending_restore = true;
+                g.restore_incomplete = true;
             }
-            Ok(r) => {
-                self.append_diagnostic(&format!(
-                    "state restore {}: {}",
-                    if matches!(
-                        r.result.status,
-                        ExecuteStatus::Aborted | ExecuteStatus::Killed
-                    ) {
-                        "timed out"
-                    } else {
-                        "failed"
-                    },
-                    describe_failure(&r.result),
-                ));
-                // The namespace never got the saved state, so the on-disk
-                // payload must stay the fresher copy.
-                if !protocol_repair {
-                    let mut g = lock(&self.guarded);
-                    g.pending_restore = true;
-                    g.restore_incomplete = true;
-                }
-                None
-            }
-            Err(error) => {
-                self.append_diagnostic(&format!("state restore error: {error:#}"));
-                if !protocol_repair {
-                    let mut g = lock(&self.guarded);
-                    g.pending_restore = true;
-                    g.restore_incomplete = true;
-                }
-                None
-            }
+            return None;
+        };
+        let result = reply
+            .done_fields
+            .as_ref()
+            .map(|fields| (fields, as_reason_array(fields, "failed")));
+        if result.is_none() {
+            self.append_diagnostic("state restore failed: no done fields");
         }
+        // A partial restore (some names failed to revive) still leaves
+        // the on-disk payload the fuller copy: the dispose flush must
+        // not overwrite it either. A missing reply counts as incomplete.
+        {
+            let mut g = lock(&self.guarded);
+            g.pending_restore = false;
+            g.restore_incomplete = !result.as_ref().is_some_and(|(_, failed)| failed.is_empty());
+        }
+        let (fields, failed) = result?;
+        Some(RestoreResult {
+            restored: as_string_array(fields, "restored"),
+            failed,
+            path: cfg.path,
+        })
     }
 
     /// Arm the one-shot post-restore snapshot skip: the bootstrap-scheduled
@@ -437,25 +408,16 @@ impl Inner {
             .await
             .ok()
             .flatten();
-        match (stat, skip.manifest_stat) {
-            (Some(current), Some(armed)) => current == armed,
-            (None, None) => true,
-            _ => false,
-        }
+        stat == skip.manifest_stat
     }
 
     /// Debounced auto-snapshot after a successful execution: a later resume
     /// (or a crash before graceful shutdown) revives the most recent namespace.
     pub(crate) fn schedule_snapshot(self: &Arc<Self>) {
-        if self.options.snapshot.is_none() {
+        let Some(cfg) = &self.options.snapshot else {
             return;
-        }
-        let debounce = self
-            .options
-            .snapshot
-            .as_ref()
-            .and_then(|cfg| cfg.debounce_ms)
-            .unwrap_or(DEFAULT_SNAPSHOT_DEBOUNCE_MS);
+        };
+        let debounce = cfg.debounce_ms.unwrap_or(DEFAULT_SNAPSHOT_DEBOUNCE_MS);
         let mut timer = lock(&self.snapshot_timer);
         if let Some(existing) = timer.take() {
             existing.abort();
@@ -497,16 +459,9 @@ impl Inner {
     /// flush: a second flusher would clear the execution guard while the first
     /// is still snapshotting and enqueue a duplicate final snapshot behind it.
     pub(crate) async fn flush_snapshot_for_dispose(self: &Arc<Self>) {
-        let slot = {
-            let mut memo = lock(&self.flush_memo);
-            if let Some(existing) = memo.as_ref() {
-                existing.clone()
-            } else {
-                let slot = MemoSlot::new();
-                *memo = Some(slot.clone());
-                slot
-            }
-        };
+        let slot = lock(&self.flush_memo)
+            .get_or_insert_with(MemoSlot::new)
+            .clone();
         let owns = {
             let memo = lock(&self.flush_memo);
             matches!(memo.as_ref(), Some(current) if Arc::ptr_eq(current, &slot))
@@ -514,10 +469,7 @@ impl Inner {
         if owns {
             self.run_snapshot_flush_for_dispose().await;
             slot.finish(None);
-            let mut memo = lock(&self.flush_memo);
-            if matches!(memo.as_ref(), Some(current) if Arc::ptr_eq(current, &slot)) {
-                *memo = None;
-            }
+            slot.clear_if_current(&self.flush_memo);
         } else {
             let _ = slot.wait().await;
         }
@@ -583,19 +535,19 @@ impl Drop for ProbeClaimGuard<'_> {
 /// wedge the capture path, and a stalled `fs::metadata` cannot be
 /// interrupted — repeated unbounded probes would accumulate blocked pool
 /// tasks. One probe is in flight at a time; a probe that is already in
-/// flight (or times out) reads as `(None, None)`, which NEVER matches —
+/// flight (or times out) reads as `None`, which NEVER matches —
 /// the consult treats it as not-fresh and the arm refuses to memoize.
 async fn stats_after_commit(
     claim: &std::sync::atomic::AtomicBool,
     cfg: &crate::kernel::shared::KernelSnapshotConfig,
-) -> (Option<ManifestStat>, Option<ManifestStat>) {
-    let payload = cfg.path.clone();
-    let manifest = cfg.manifest_path.clone();
+) -> Option<(ManifestStat, ManifestStat)> {
     // Serialize: a stalled probe keeps exactly one pool task blocked, not
     // one per capture; every other caller reads as no-stats.
     if claim.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        return (None, None);
+        return None;
     }
+    let payload = cfg.path.clone();
+    let manifest = cfg.manifest_path.clone();
     // A drop guard, not a trailing store: the capture future can be
     // dropped at ANY await (the debounce timer's abort, a teardown) — a
     // cancelled probe must release the claim or every later call would
@@ -606,8 +558,8 @@ async fn stats_after_commit(
         (manifest_stat_of(&payload), manifest_stat_of(&manifest))
     });
     match tokio::time::timeout(STAT_TIMEOUT, probe).await {
-        Ok(Ok(pair)) => pair,
-        _ => (None, None),
+        Ok(Ok((payload, manifest))) => payload.zip(manifest),
+        Ok(Err(_)) | Err(_) => None,
     }
 }
 fn manifest_stat_of(path: &std::path::Path) -> Option<ManifestStat> {
@@ -617,7 +569,7 @@ fn manifest_stat_of(path: &std::path::Path) -> Option<ManifestStat> {
     })
 }
 
-fn as_string_array(fields: &Value, key: &str) -> Vec<String> {
+pub(super) fn as_string_array(fields: &Value, key: &str) -> Vec<String> {
     fields
         .get(key)
         .and_then(Value::as_array)

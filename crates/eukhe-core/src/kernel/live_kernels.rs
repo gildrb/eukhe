@@ -46,11 +46,6 @@ pub(crate) fn remove(inner: &Inner) {
     });
 }
 
-/// Alias matching the manager's internal call sites.
-pub(crate) fn remove_inner(inner: &Inner) {
-    remove(inner);
-}
-
 fn contains(entries: &[Weak<Inner>], inner: &std::sync::Arc<Inner>) -> bool {
     entries
         .iter()

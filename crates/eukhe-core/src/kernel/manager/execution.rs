@@ -3,11 +3,19 @@
 //! active-execution resolution plus late-sent agent message handlers.
 
 use super::{
-    anyhow, json, live_kernels, lock, parse_sent_agent_message, AbortSignal, ActiveExecution, Arc,
-    AsyncWriteExt, BackgroundOutput, ExecuteResult, ExecuteStatus, Inner, InternalExecuteResult,
-    KernelState, LateSentAgentMessageCallback, Signal, Value, AGENT_MESSAGE_DISPLAY_MIME,
+    anyhow, json, lock, parse_sent_agent_message, AbortSignal, ActiveExecution, Arc, AsyncWriteExt,
+    BackgroundOutput, ExecuteResult, ExecuteStatus, Inner, InternalExecuteResult,
+    LateSentAgentMessageCallback, Value, AGENT_MESSAGE_DISPLAY_MIME,
     MAX_LATE_SENT_AGENT_MESSAGE_HANDLERS,
 };
+
+impl ActiveExecution {
+    fn send_result(&self, result: anyhow::Result<InternalExecuteResult>) {
+        if let Some(tx) = lock(&self.result_tx).take() {
+            let _ = tx.send(result);
+        }
+    }
+}
 
 impl Inner {
     /// Write one JSON-lines request frame; completes when the OS accepted the bytes.
@@ -43,52 +51,36 @@ impl Inner {
     /// process group. The manager turns defunct; the next start revives the
     /// last namespace snapshot.
     pub(crate) fn kill_after_abort_grace(&self, execution: &Arc<ActiveExecution>) {
-        {
-            let g = lock(&self.guarded);
-            let is_active = matches!(g.active_execution.as_ref(), Some(active) if Arc::ptr_eq(active, execution));
-            if !is_active {
-                return;
-            }
+        if !lock(&self.guarded).is_active(execution) {
+            return;
         }
         lock(&execution.buffers).status = ExecuteStatus::Killed;
         self.resolve_execution(execution);
-        self.supersede_protocol_repair();
-        lock(&self.guarded).state = KernelState::Shutdown;
-        live_kernels::remove_inner(self);
-        self.cleanup_resources(Signal::Kill);
+        self.kill();
     }
 
     pub(crate) fn reject_active_execution(&self, message: &str) {
-        let execution = {
-            let mut g = lock(&self.guarded);
-            g.active_execution.take()
-        };
+        let execution = lock(&self.guarded).active_execution.take();
         if let Some(execution) = execution {
-            if let Some(tx) = lock(&execution.result_tx).take() {
-                let _ = tx.send(Err(anyhow!("{message}")));
-            }
+            execution.send_result(Err(anyhow!("{message}")));
         }
     }
 
     pub(crate) fn finish_active_execution(&self, execution: &Arc<ActiveExecution>) {
-        let is_active = {
-            let g = lock(&self.guarded);
-            matches!(g.active_execution.as_ref(), Some(active) if Arc::ptr_eq(active, execution))
-        };
-        if !is_active {
-            return;
+        if lock(&self.guarded).is_active(execution) {
+            self.resolve_execution(execution);
         }
-        self.resolve_execution(execution);
+    }
+
+    pub(super) fn clear_execution(&self, execution: &Arc<ActiveExecution>) {
+        let mut g = lock(&self.guarded);
+        if g.is_active(execution) {
+            g.active_execution = None;
+        }
     }
 
     fn resolve_execution(&self, execution: &Arc<ActiveExecution>) {
-        {
-            let mut g = lock(&self.guarded);
-            if matches!(g.active_execution.as_ref(), Some(active) if Arc::ptr_eq(active, execution))
-            {
-                g.active_execution = None;
-            }
-        }
+        self.clear_execution(execution);
         let mut buffers = lock(&execution.buffers);
         if !buffers.settled {
             buffers.settled = true;
@@ -106,9 +98,8 @@ impl Inner {
                 // state reads (the listing) and the captures themselves do
                 // not clear it — the captures re-arm the memo at their own
                 // commits.
-                if execution.namespace_code || execution.restores_namespace {
-                    g.capture_freshness = None;
-                    g.freshness_epoch += 1;
+                if execution.invalidates_capture {
+                    g.invalidate_capture();
                 }
             }
             if let Some(callback) = execution.opts.on_late_sent_agent_message.clone() {
@@ -120,11 +111,7 @@ impl Inner {
             let result = buffers.result.take();
             let mut status = buffers.status;
             if status != ExecuteStatus::Killed
-                && execution
-                    .opts
-                    .signal
-                    .as_ref()
-                    .is_some_and(AbortSignal::is_aborted)
+                && !AbortSignal::is_active(execution.opts.signal.as_ref())
             {
                 status = ExecuteStatus::Aborted;
             }
@@ -153,12 +140,10 @@ impl Inner {
                 duration_ms: execution.started.elapsed().as_millis() as u64,
             };
             drop(buffers);
-            if let Some(tx) = lock(&execution.result_tx).take() {
-                let _ = tx.send(Ok(InternalExecuteResult {
-                    result,
-                    done_fields,
-                }));
-            }
+            execution.send_result(Ok(InternalExecuteResult {
+                result,
+                done_fields,
+            }));
         }
     }
 
@@ -185,10 +170,10 @@ impl Inner {
         let Some(request_id) = request_id else {
             return false;
         };
-        let Some(payload) = data.get(AGENT_MESSAGE_DISPLAY_MIME) else {
-            return false;
-        };
-        let Some(message) = parse_sent_agent_message(payload) else {
+        let Some(message) = data
+            .get(AGENT_MESSAGE_DISPLAY_MIME)
+            .and_then(parse_sent_agent_message)
+        else {
             return false;
         };
         let callback = {

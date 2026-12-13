@@ -153,53 +153,40 @@ fn running_output_bytes(list: &Value) -> u64 {
         .fold(0, u64::wrapping_add)
 }
 
-/// A kernel reply's `status`: `ok`, or anything else (the text when it is a
-/// string).
-#[derive(Clone, Copy)]
-enum ReplyStatus<'a> {
-    Ok,
-    Failed(Option<&'a str>),
+fn reply_status(fields: &Value) -> Option<&str> {
+    fields.get("status").and_then(Value::as_str)
 }
 
-impl<'a> ReplyStatus<'a> {
-    fn of(fields: &'a Value) -> Self {
-        match fields.get("status").and_then(Value::as_str) {
-            Some("ok") => Self::Ok,
-            status => Self::Failed(status),
+/// A dedicated lane settles independently of the cell queue. A dropped
+/// waiter means the kernel stopped; only a remote call distinguishes it
+/// from a missed deadline.
+enum LaneReply {
+    Success(Value),
+    Failed(Value),
+    Unreachable(anyhow::Error),
+    Stopped,
+    TimedOut,
+}
+
+impl LaneReply {
+    fn activity(self, name: &str) -> anyhow::Result<Value> {
+        match self {
+            Self::Success(fields) => Ok(fields),
+            Self::Unreachable(error) => Err(error),
+            Self::Stopped | Self::TimedOut => {
+                Err(anyhow!("Kernel {name} activity request did not settle"))
+            }
+            Self::Failed(fields) => Err(fields.get("reason").and_then(Value::as_str).map_or_else(
+                || anyhow!("Kernel {name} activity failed"),
+                |reason| anyhow!("{reason}"),
+            )),
         }
     }
 }
 
-/// How a `call` reply settled, from its `status` and `reason`.
-#[derive(Clone, Copy)]
-enum RemoteOutcome {
-    Ok,
-    Timeout,
-    Unknown,
-    Failed,
-}
-
-/// The `bash_activity` actions the runtime accepts.
-#[derive(Clone, Copy)]
-enum BashActivityAction {
-    List,
-    Tail,
-    Kill,
-}
-
-impl BashActivityAction {
-    fn parse(action: &str) -> Option<Self> {
-        match action {
-            "list" => Some(Self::List),
-            "tail" => Some(Self::Tail),
-            "kill" => Some(Self::Kill),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum KernelState {
+    #[default]
     Idle,
     Starting,
     Running,
@@ -219,7 +206,6 @@ struct ExecBuffers {
     stderr: String,
     result: Option<String>,
     attachments: Vec<KernelAttachment>,
-    attachment_oversized: bool,
     sent_agent_messages: Vec<KernelSentAgentMessage>,
     bash_commands: Option<KernelBashCommands>,
     background_output: String,
@@ -236,12 +222,8 @@ pub(crate) struct ActiveExecution {
     code: String,
     started: Instant,
     opts: ExecuteOptions,
-    /// The request runs user-namespace code (an execute — the bootstrap
-    /// class included, internal or not): its settle can rebind or mutate
-    /// names, which ends the capture-freshness memo's description.
-    namespace_code: bool,
-    /// The request replaces the namespace wholesale (a restore).
-    restores_namespace: bool,
+    /// Execute (including bootstrap) and restore can change the namespace.
+    invalidates_capture: bool,
     buffers: Mutex<ExecBuffers>,
     result_tx: Mutex<Option<oneshot::Sender<anyhow::Result<InternalExecuteResult>>>>,
 }
@@ -305,25 +287,23 @@ impl MemoSlot {
         }
     }
 
-    /// Wait for completion, returning an abort error as soon as `signal` fires.
-    async fn wait_or_abort(
-        &self,
-        signal: Option<&AbortSignal>,
-        message: &str,
-    ) -> anyhow::Result<()> {
-        match signal {
-            None => self.wait().await,
-            Some(signal) => {
-                if signal.is_aborted() {
-                    return Err(anyhow!("{message}"));
-                }
-                let wait = self.wait();
-                tokio::select! {
-                    r = wait => r,
-                    () = signal.cancelled() => Err(anyhow!("{message}")),
-                }
-            }
+    /// `None` means the caller abandoned its wait, not that the task failed.
+    async fn wait_or_abort(&self, signal: Option<&AbortSignal>) -> Option<anyhow::Result<()>> {
+        let Some(signal) = signal else {
+            return Some(self.wait().await);
+        };
+        if signal.is_aborted() {
+            return None;
         }
+        tokio::select! {
+            result = self.wait() => Some(result),
+            () = signal.cancelled() => None,
+        }
+    }
+
+    /// A stale operation must never evict a newer one.
+    fn clear_if_current(self: &Arc<Self>, memo: &Mutex<Option<Arc<Self>>>) {
+        lock(memo).take_if(|current| Arc::ptr_eq(current, self));
     }
 
     fn finish(&self, error: Option<anyhow::Error>) {
@@ -386,9 +366,9 @@ struct CaptureFreshness {
     /// The payload stat right after the commit: the load-bearing witness —
     /// it fingerprints the file a later restore actually reads, so an
     /// external payload replacement defeats the skip.
-    payload_stat: Option<ManifestStat>,
+    payload_stat: ManifestStat,
     /// The manifest stat right after the commit, re-checked at every consult.
-    manifest_stat: Option<ManifestStat>,
+    manifest_stat: ManifestStat,
     /// The committed capture's result, replayed to callers while fresh: a
     /// fresh capture reports the same lists (the namespace is unchanged),
     /// except the prune, whose names are already gone from the live
@@ -402,6 +382,7 @@ struct CaptureFreshness {
 // The mirrored TS API shape is deliberate (the booleans are the
 // product's own surface, not a refactor target).
 #[allow(clippy::struct_excessive_bools)]
+#[derive(Default)]
 struct Guarded {
     state: KernelState,
     start_generation: u64,
@@ -469,16 +450,9 @@ struct Guarded {
     late_handlers: VecDeque<(String, LateSentAgentMessageCallback)>,
     /// Resolvers for done events outside the active execution (the shutdown reply).
     pending_done_waiters: HashMap<String, oneshot::Sender<()>>,
-    bash_activity_waiters: HashMap<String, oneshot::Sender<Value>>,
-    /// Resolvers for out-of-band `factory_activity` done events (the
-    /// factory bridge's lane; ids never collide with cell requests).
-    factory_activity_waiters: HashMap<String, oneshot::Sender<Value>>,
-    /// Resolvers for the done events of the dedicated lanes (`mcp_status`,
-    /// `mcp_call` and the `@remote` `call`; ids never collide with cell
-    /// requests — the eager settle and the connections view ride it, and
-    /// a slow server or function must never hold the execution queue a
-    /// python cell needs).
-    mcp_status_waiters: HashMap<String, oneshot::Sender<Value>>,
+    /// Bash, factory, MCP and remote requests all use fresh UUIDs. A
+    /// dedicated lane's done event never occupies the active cell's slot.
+    lane_waiters: HashMap<String, oneshot::Sender<Value>>,
     host_inflight: Vec<tokio::task::JoinHandle<()>>,
     active_execution: Option<Arc<ActiveExecution>>,
     /// Source of the most recently started cell, retained after it finishes so
@@ -486,6 +460,19 @@ struct Guarded {
     /// still attribute their spawning program.
     last_cell_code: Option<String>,
     ready_tx: Option<oneshot::Sender<anyhow::Result<i64>>>,
+}
+
+impl Guarded {
+    fn is_active(&self, execution: &Arc<ActiveExecution>) -> bool {
+        self.active_execution
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, execution))
+    }
+
+    fn invalidate_capture(&mut self) {
+        self.capture_freshness = None;
+        self.freshness_epoch += 1;
+    }
 }
 
 struct ChildHandle {
@@ -583,6 +570,35 @@ impl Drop for PendingCellJob {
 }
 
 impl Inner {
+    fn kill(&self) {
+        self.supersede_protocol_repair();
+        lock(&self.guarded).state = KernelState::Shutdown;
+        live_kernels::remove(self);
+        self.cleanup_resources(Signal::Kill);
+    }
+
+    /// Register before writing (even an immediate reply has a waiter).
+    /// The bound starts only after the write; done and teardown remove the
+    /// waiter themselves. Only a failed write or a timeout leaves it here.
+    async fn lane_request(&self, bound_ms: u64, frame: impl FnOnce(&str) -> Value) -> LaneReply {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = oneshot::channel();
+        lock(&self.guarded).lane_waiters.insert(id.clone(), tx);
+        let reply = match self.write_line(&frame(&id)).await {
+            Err(error) => LaneReply::Unreachable(error),
+            Ok(()) => match tokio::time::timeout(Duration::from_millis(bound_ms), rx).await {
+                Ok(Ok(fields)) if reply_status(&fields) == Some("ok") => {
+                    return LaneReply::Success(fields)
+                }
+                Ok(Ok(fields)) => return LaneReply::Failed(fields),
+                Ok(Err(_)) => return LaneReply::Stopped,
+                Err(_) => LaneReply::TimedOut,
+            },
+        };
+        lock(&self.guarded).lane_waiters.remove(&id);
+        reply
+    }
+
     /// Fire the embedding's background-work settlement notice (TS
     /// `ReplKernelManager`'s `onBackgroundWorkSettled`): the settlement is
     /// already recorded on the activity map, so a host-callback panic
@@ -609,10 +625,7 @@ impl Inner {
 impl Drop for Inner {
     fn drop(&mut self) {
         // Synchronous best-effort cleanup, mirroring disposeSync().
-        self.supersede_protocol_repair();
-        lock(&self.guarded).state = KernelState::Shutdown;
-        live_kernels::remove_inner(self);
-        self.cleanup_resources(Signal::Kill);
+        self.kill();
     }
 }
 
@@ -643,40 +656,7 @@ impl ReplKernelManager {
             options,
             freshness_stat_probe: std::sync::atomic::AtomicBool::new(false),
             resolved_python: Mutex::new(None),
-            guarded: Mutex::new(Guarded {
-                state: KernelState::Idle,
-                start_generation: 0,
-                graceful_shutdown_generation: None,
-                teardown_in_flight: 0,
-                startup_protocol_error: None,
-                pending_rebootstrap: false,
-                pending_restore: false,
-                completed_executions: 0,
-                user_executions: 0,
-                restore_incomplete: false,
-                restore_boot_hold: None,
-                restored_manifest_stat: None,
-                restored_namespace_skip: None,
-                capture_freshness: None,
-                freshness_epoch: 0,
-                capture_sequence: 0,
-                pending_background_output: String::new(),
-                pending_background_output_chars: 0,
-                pending_background_output_dropped: DroppedText::default(),
-                flushing_snapshot_for_dispose: false,
-                protocol_repair: None,
-                kernel_stderr: String::new(),
-                background_bash_handles: HashMap::new(),
-                late_handlers: VecDeque::new(),
-                pending_done_waiters: HashMap::new(),
-                bash_activity_waiters: HashMap::new(),
-                factory_activity_waiters: HashMap::new(),
-                mcp_status_waiters: HashMap::new(),
-                host_inflight: Vec::new(),
-                active_execution: None,
-                last_cell_code: None,
-                ready_tx: None,
-            }),
+            guarded: Mutex::new(Guarded::default()),
             child: Mutex::new(None),
             execution_queue: tokio::sync::Mutex::new(()),
             start_memo: Mutex::new(None),
@@ -804,18 +784,17 @@ impl ReplKernelManager {
     /// during the wait, when the kernel process fails to spawn or bootstrap,
     /// or when the startup task itself fails to join.
     pub async fn start(&self, options: KernelStartOptions) -> anyhow::Result<()> {
-        if let Some(signal) = &options.signal {
-            if signal.is_aborted() {
-                return Err(anyhow!("Kernel startup aborted"));
-            }
+        if !AbortSignal::is_active(options.signal.as_ref()) {
+            return Err(anyhow!("Kernel startup aborted"));
         }
         // The guard is strictly scoped: a conditionally dropped non-Send
         // MutexGuard would make the whole future non-Send.
         let existing = lock(&self.inner.start_memo).as_ref().cloned();
         if let Some(existing) = existing {
             return existing
-                .wait_or_abort(options.signal.as_ref(), "Kernel startup aborted")
-                .await;
+                .wait_or_abort(options.signal.as_ref())
+                .await
+                .unwrap_or_else(|| Err(anyhow!("Kernel startup aborted")));
         }
         let slot = {
             let mut memo = lock(&self.inner.start_memo);
@@ -832,22 +811,15 @@ impl ReplKernelManager {
             let result = inner.do_start(&options).await;
             run_slot.finish(result.as_ref().err().map(|e| anyhow!("{e:#}")));
             if result.is_err() {
-                let mut memo = lock(&inner.start_memo);
-                // Only clear our own memoization: a stale start must not evict a newer one.
-                if matches!(memo.as_ref(), Some(current) if Arc::ptr_eq(current, &run_slot)) {
-                    *memo = None;
-                }
+                run_slot.clear_if_current(&inner.start_memo);
             }
             result
         });
         match wait_signal.as_ref() {
-            None => match task.await {
-                Ok(result) => result,
-                Err(join_error) => {
-                    slot.finish(Some(anyhow!("{join_error}")));
-                    Err(anyhow!("{join_error}"))
-                }
-            },
+            None => task.await.unwrap_or_else(|join_error| {
+                slot.finish(Some(anyhow!("{join_error}")));
+                Err(anyhow!("{join_error}"))
+            }),
             Some(signal) => {
                 let wait = slot.wait();
                 tokio::select! {
@@ -902,30 +874,18 @@ impl ReplKernelManager {
             .map(|job| PendingCellJob::enroll(&self.inner, job));
         self.wait_for_protocol_repair(opts.signal.as_ref()).await?;
         let result = self
-            .enqueue_execute(code, opts, execution_timeout_ms)
+            .enqueue_request(
+                Request::Execute {
+                    code: code.to_owned(),
+                },
+                opts,
+                execution_timeout_ms,
+            )
             .await?;
         if result.result.status == ExecuteStatus::Ok {
             self.schedule_snapshot();
         }
         Ok(result.result)
-    }
-
-    /// Queue and run a cell, serializing against all other executions.
-    async fn enqueue_execute(
-        &self,
-        code: &str,
-        opts: ExecuteOptions,
-        execution_timeout_ms: Option<u64>,
-    ) -> anyhow::Result<InternalExecuteResult> {
-        self.enqueue_request(
-            Request::Execute {
-                code: code.to_string(),
-            },
-            code,
-            opts,
-            execution_timeout_ms,
-        )
-        .await
     }
 
     /// Inspect or stop a kernel-owned bash handle without waiting behind a cell.
@@ -949,51 +909,27 @@ impl ReplKernelManager {
         // The runtime's pre-validation answers with a protocol error that
         // carries no request id (so the waiter could only time out);
         // mirror the contract locally and fail fast instead.
-        let parsed = BashActivityAction::parse(action)
-            .ok_or_else(|| anyhow!("unknown bash activity action"))?;
-        let requires_id = match parsed {
-            BashActivityAction::List => false,
-            BashActivityAction::Tail | BashActivityAction::Kill => {
-                activity_id.map_or("", str::trim).is_empty()
+        match action {
+            "list" => {}
+            "tail" | "kill" => {
+                if activity_id.map_or("", str::trim).is_empty() {
+                    return Err(anyhow!(
+                        "bash activity tail/kill requires string activityId"
+                    ));
+                }
+                if action == "tail" && !(1..=200).contains(&lines) {
+                    return Err(anyhow!("lines must be an integer between 1 and 200"));
+                }
             }
-        };
-        if requires_id {
-            return Err(anyhow!(
-                "bash activity tail/kill requires string activityId"
-            ));
+            _ => return Err(anyhow!("unknown bash activity action")),
         }
-        if matches!(parsed, BashActivityAction::Tail) && !(1..=200).contains(&lines) {
-            return Err(anyhow!("lines must be an integer between 1 and 200"));
-        }
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let (tx, rx) = oneshot::channel();
-        lock(&self.inner.guarded)
-            .bash_activity_waiters
-            .insert(request_id.clone(), tx);
-        let frame = json!({"type": "bash_activity", "id": request_id, "action": action,
-                           "activityId": activity_id, "lines": lines});
-        if let Err(error) = self.inner.write_line(&frame).await {
-            lock(&self.inner.guarded)
-                .bash_activity_waiters
-                .remove(&request_id);
-            return Err(error);
-        }
-        let Ok(Ok(fields)) = tokio::time::timeout(Duration::from_secs(3), rx).await else {
-            lock(&self.inner.guarded)
-                .bash_activity_waiters
-                .remove(&request_id);
-            return Err(anyhow!("Kernel bash activity request did not settle"));
-        };
-        match ReplyStatus::of(&fields) {
-            ReplyStatus::Ok => Ok(fields),
-            ReplyStatus::Failed(_) => Err(anyhow!(
-                "{}",
-                fields
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Kernel bash activity failed")
-            )),
-        }
+        self.inner
+            .lane_request(3_000, |id| {
+                json!({"type": "bash_activity", "id": id, "action": action,
+                   "activityId": activity_id, "lines": lines})
+            })
+            .await
+            .activity("bash")
     }
 
     /// Run one out-of-band `factory_activity` request against the kernel's
@@ -1026,25 +962,6 @@ impl ReplKernelManager {
             return Err(anyhow!("unknown factory activity action"));
         }
         let timeout_ms = timeout_ms.unwrap_or(0).min(FACTIVITY_WATCH_TIMEOUT_MS_CAP);
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let (tx, rx) = oneshot::channel();
-        lock(&self.inner.guarded)
-            .factory_activity_waiters
-            .insert(request_id.clone(), tx);
-        let frame = json!({
-            "type": "factory_activity",
-            "id": request_id,
-            "action": action,
-            "runId": run_id,
-            "specId": spec_id,
-            "timeoutMs": timeout_ms,
-        });
-        if let Err(error) = self.inner.write_line(&frame).await {
-            lock(&self.inner.guarded)
-                .factory_activity_waiters
-                .remove(&request_id);
-            return Err(error);
-        }
         // The bound: a watch waits at most its declared timeout, so the
         // margin covers the executor's own settle work; every other action
         // settles inside a fixed window (run/stop/resume issue child
@@ -1055,26 +972,20 @@ impl ReplKernelManager {
             } else {
                 0
             };
-        let Ok(Ok(mut fields)) = tokio::time::timeout(Duration::from_millis(bound_ms), rx).await
-        else {
-            lock(&self.inner.guarded)
-                .factory_activity_waiters
-                .remove(&request_id);
-            return Err(anyhow!("Kernel factory activity request did not settle"));
-        };
-        if let Some(object) = fields.as_object_mut() {
-            object.remove("event");
-            object.remove("id");
-        }
-        if let ReplyStatus::Failed(_) = ReplyStatus::of(&fields) {
-            return Err(anyhow!(
-                "{}",
-                fields
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Kernel factory activity failed")
-            ));
-        }
+        let mut fields = self
+            .inner
+            .lane_request(bound_ms, |id| {
+                json!({
+                    "type": "factory_activity",
+                    "id": id,
+                    "action": action,
+                    "runId": run_id,
+                    "specId": spec_id,
+                    "timeoutMs": timeout_ms,
+                })
+            })
+            .await
+            .activity("factory")?;
         fields
             .as_object_mut()
             .and_then(|object| object.remove("result"))
@@ -1123,24 +1034,12 @@ impl ReplKernelManager {
             signal,
             ..ExecuteOptions::default()
         };
-        match self
-            .enqueue_request(Request::ListNames, "", opts, None)
-            .await
-        {
-            Ok(r) if r.result.status == ExecuteStatus::Ok => {
-                let names = r
-                    .done_fields
+        match self.enqueue_request(Request::ListNames, opts, None).await {
+            Ok(r) if r.result.status == ExecuteStatus::Ok => Some(
+                r.done_fields
                     .as_ref()
-                    .and_then(|fields| fields.get("names"))
-                    .and_then(Value::as_array)
-                    .map_or_default(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    });
-                Some(names)
-            }
+                    .map_or_default(|fields| snapshot::as_string_array(fields, "names")),
+            ),
             Ok(r) => {
                 self.inner.append_diagnostic(&format!(
                     "namespace listing failed: {}",
@@ -1185,54 +1084,42 @@ impl ReplKernelManager {
         if servers.is_empty() {
             return Some(Vec::new());
         }
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let (tx, rx) = oneshot::channel();
-        lock(&self.inner.guarded)
-            .mcp_status_waiters
-            .insert(request_id.clone(), tx);
-        let frame = json!({
-            "type": "mcp_status",
-            "id": request_id,
-            "servers": servers,
-            "timeout_ms": per_server_timeout_ms,
-        });
-        if let Err(error) = self.inner.write_line(&frame).await {
-            lock(&self.inner.guarded)
-                .mcp_status_waiters
-                .remove(&request_id);
-            self.inner
-                .append_diagnostic(&format!("mcp tool listing error: {error:#}"));
-            return None;
-        }
         // The kernel lists every server concurrently, each bounded by the
         // per-server timeout, so the settle bound is one timeout plus the
         // serve work's margin — a wedged reply never hangs the caller.
         let bound_ms = per_server_timeout_ms.saturating_add(MCP_STATUS_SETTLE_MARGIN_MS);
-        let Ok(Ok(mut fields)) = tokio::time::timeout(Duration::from_millis(bound_ms), rx).await
-        else {
-            lock(&self.inner.guarded)
-                .mcp_status_waiters
-                .remove(&request_id);
-            self.inner
-                .append_diagnostic("mcp tool listing did not settle inside the per-server bound");
-            return None;
-        };
-        match ReplyStatus::of(&fields) {
-            ReplyStatus::Ok => {
-                let connections = fields.get_mut("connections").map(Value::take);
-                Some(match connections {
-                    Some(Value::Array(connections)) => connections,
-                    Some(_) | None => Vec::new(),
+        let reply = self
+            .inner
+            .lane_request(bound_ms, |id| {
+                json!({
+                    "type": "mcp_status",
+                    "id": id,
+                    "servers": servers,
+                    "timeout_ms": per_server_timeout_ms,
                 })
+            })
+            .await;
+        match reply {
+            LaneReply::Success(mut fields) => {
+                return Some(
+                    fields
+                        .get_mut("connections")
+                        .and_then(Value::as_array_mut)
+                        .map_or_default(std::mem::take),
+                )
             }
-            ReplyStatus::Failed(status) => {
-                self.inner.append_diagnostic(&format!(
-                    "mcp tool listing failed: {}",
-                    status.unwrap_or("unset status")
-                ));
-                None
-            }
+            LaneReply::Unreachable(error) => self
+                .inner
+                .append_diagnostic(&format!("mcp tool listing error: {error:#}")),
+            LaneReply::Stopped | LaneReply::TimedOut => self
+                .inner
+                .append_diagnostic("mcp tool listing did not settle inside the per-server bound"),
+            LaneReply::Failed(fields) => self.inner.append_diagnostic(&format!(
+                "mcp tool listing failed: {}",
+                reply_status(&fields).unwrap_or("unset status")
+            )),
         }
+        None
     }
 
     /// Calls one MCP tool on a configured generic server (the runtime
@@ -1317,41 +1204,33 @@ impl ReplKernelManager {
         if !self.is_running() {
             return Err(McpLaneError::NotRunning);
         }
-        let request_id = uuid::Uuid::new_v4().to_string();
-        frame["id"] = json!(request_id);
-        let (tx, rx) = oneshot::channel();
-        lock(&self.inner.guarded)
-            .mcp_status_waiters
-            .insert(request_id.clone(), tx);
-        if let Err(source) = self.inner.write_line(&frame).await {
-            lock(&self.inner.guarded)
-                .mcp_status_waiters
-                .remove(&request_id);
-            return Err(McpLaneError::Unreachable {
+        let bound_ms = timeout_ms.saturating_add(MCP_STATUS_SETTLE_MARGIN_MS);
+        let reply = self
+            .inner
+            .lane_request(bound_ms, |id| {
+                frame["id"] = json!(id);
+                frame
+            })
+            .await;
+        match reply {
+            LaneReply::Success(mut fields) => {
+                Ok(fields.get_mut("result").map_or(Value::Null, Value::take))
+            }
+            LaneReply::Unreachable(source) => Err(McpLaneError::Unreachable {
                 request: request(),
                 source,
-            });
-        }
-        let bound_ms = timeout_ms.saturating_add(MCP_STATUS_SETTLE_MARGIN_MS);
-        let Ok(Ok(mut fields)) = tokio::time::timeout(Duration::from_millis(bound_ms), rx).await
-        else {
-            lock(&self.inner.guarded)
-                .mcp_status_waiters
-                .remove(&request_id);
-            return Err(McpLaneError::Unsettled {
+            }),
+            LaneReply::TimedOut | LaneReply::Stopped => Err(McpLaneError::Unsettled {
                 request: request(),
                 bound_ms,
-            });
-        };
-        match ReplyStatus::of(&fields) {
-            ReplyStatus::Ok => Ok(fields.get_mut("result").map_or(Value::Null, Value::take)),
-            ReplyStatus::Failed(status) => Err(match fields.get("error").and_then(Value::as_str) {
+            }),
+            LaneReply::Failed(fields) => Err(match fields.get("error").and_then(Value::as_str) {
                 Some(message) => McpLaneError::Failed {
                     message: message.to_owned(),
                 },
                 None => McpLaneError::Status {
                     request: request(),
-                    status: status.map(str::to_owned),
+                    status: reply_status(&fields).map(str::to_owned),
                 },
             }),
         }
@@ -1383,65 +1262,45 @@ impl ReplKernelManager {
         if !self.is_running() {
             return Err(RemoteCallError::NotRunning);
         }
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let (tx, rx) = oneshot::channel();
-        lock(&self.inner.guarded)
-            .mcp_status_waiters
-            .insert(request_id.clone(), tx);
-        let mut frame = Request::Call {
-            module: module.to_owned(),
-            function: function.to_owned(),
-            args: args.clone(),
-            timeout_ms,
-        }
-        .to_json();
-        frame["id"] = Value::String(request_id.clone());
-        if let Err(error) = self.inner.write_line(&frame).await {
-            lock(&self.inner.guarded)
-                .mcp_status_waiters
-                .remove(&request_id);
-            return Err(RemoteCallError::Unreachable(error));
-        }
         let bound_ms = timeout_ms.saturating_add(REMOTE_CALL_SETTLE_MARGIN_MS);
-        let mut fields = match tokio::time::timeout(Duration::from_millis(bound_ms), rx).await {
-            Ok(Ok(fields)) => fields,
-            // The waiter was dropped: the kernel stopped or restarted.
-            Ok(Err(_)) => return Err(RemoteCallError::Stopped),
-            Err(_) => {
-                lock(&self.inner.guarded)
-                    .mcp_status_waiters
-                    .remove(&request_id);
-                return Err(RemoteCallError::Timeout {
+        let reply = self
+            .inner
+            .lane_request(bound_ms, |id| {
+                let mut frame = Request::Call {
+                    module: module.to_owned(),
                     function: function.to_owned(),
+                    args: args.clone(),
                     timeout_ms,
-                });
+                }
+                .to_json();
+                frame["id"] = json!(id);
+                frame
+            })
+            .await;
+        let timeout = || RemoteCallError::Timeout {
+            function: function.to_owned(),
+            timeout_ms,
+        };
+        match reply {
+            LaneReply::Success(mut fields) => {
+                Ok(fields.get_mut("result").map_or(Value::Null, Value::take))
             }
-        };
-        let outcome = match (
-            ReplyStatus::of(&fields),
-            fields.get("reason").and_then(Value::as_str),
-        ) {
-            (ReplyStatus::Ok, _) => RemoteOutcome::Ok,
-            (ReplyStatus::Failed(_), Some("timeout")) => RemoteOutcome::Timeout,
-            (ReplyStatus::Failed(_), Some("unknown")) => RemoteOutcome::Unknown,
-            (ReplyStatus::Failed(_), Some(_) | None) => RemoteOutcome::Failed,
-        };
-        match outcome {
-            RemoteOutcome::Ok => Ok(fields.get_mut("result").map_or(Value::Null, Value::take)),
-            RemoteOutcome::Timeout => Err(RemoteCallError::Timeout {
-                function: function.to_owned(),
-                timeout_ms,
-            }),
-            RemoteOutcome::Unknown => Err(RemoteCallError::Unknown {
-                function: function.to_owned(),
-            }),
-            RemoteOutcome::Failed => Err(RemoteCallError::Failed {
-                function: function.to_owned(),
-                message: fields
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("the kernel gave no error text")
-                    .to_owned(),
+            LaneReply::Unreachable(error) => Err(RemoteCallError::Unreachable(error)),
+            LaneReply::Stopped => Err(RemoteCallError::Stopped),
+            LaneReply::TimedOut => Err(timeout()),
+            LaneReply::Failed(fields) => Err(match fields.get("reason").and_then(Value::as_str) {
+                Some("timeout") => timeout(),
+                Some("unknown") => RemoteCallError::Unknown {
+                    function: function.to_owned(),
+                },
+                Some(_) | None => RemoteCallError::Failed {
+                    function: function.to_owned(),
+                    message: fields
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("the kernel gave no error text")
+                        .to_owned(),
+                },
             }),
         }
     }
@@ -1457,27 +1316,14 @@ impl ReplKernelManager {
     /// The current implementation never returns `Err`: a failed teardown
     /// task is swallowed and reported as `Ok(false)`.
     pub async fn shutdown(&self, opts: KernelShutdownOptions) -> anyhow::Result<bool> {
-        let existing = lock(&self.inner.shutdown_memo).as_ref().cloned();
-        if let Some(existing) = existing {
-            let _ = existing.wait().await;
+        let Some(slot) = self.inner.begin_shutdown().await else {
             return Ok(false);
-        }
-        let slot = {
-            let mut memo = lock(&self.inner.shutdown_memo);
-            let slot = MemoSlot::new();
-            *memo = Some(Arc::clone(&slot));
-            slot
         };
-        lock(&self.inner.guarded).teardown_in_flight += 1;
-        self.supersede_protocol_repair();
         let inner = Arc::clone(&self.inner);
         let result = tokio::spawn(async move {
             let performed = inner.perform_shutdown(opts).await;
             slot.finish(None);
-            let mut memo = lock(&inner.shutdown_memo);
-            if matches!(memo.as_ref(), Some(current) if Arc::ptr_eq(current, &slot)) {
-                *memo = None;
-            }
+            slot.clear_if_current(&inner.shutdown_memo);
             performed
         })
         .await
@@ -1511,12 +1357,6 @@ impl ReplKernelManager {
     }
 
     pub fn kill(&self) {
-        self.supersede_protocol_repair();
-        {
-            let mut g = lock(&self.inner.guarded);
-            g.state = KernelState::Shutdown;
-        }
-        live_kernels::remove_inner(&self.inner);
-        self.inner.cleanup_resources(Signal::Kill);
+        self.inner.kill();
     }
 }

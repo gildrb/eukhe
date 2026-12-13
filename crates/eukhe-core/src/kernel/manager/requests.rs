@@ -62,15 +62,12 @@ impl ReplKernelManager {
     pub(crate) async fn enqueue_request(
         &self,
         request: Request,
-        code: &str,
         opts: ExecuteOptions,
         execution_timeout_ms: Option<u64>,
     ) -> anyhow::Result<InternalExecuteResult> {
         let started = Instant::now();
-        if let Some(signal) = &opts.signal {
-            if signal.is_aborted() {
-                return Ok(InternalExecuteResult::aborted(started));
-            }
+        if !AbortSignal::is_active(opts.signal.as_ref()) {
+            return Ok(InternalExecuteResult::aborted(started));
         }
         self.start(KernelStartOptions {
             signal: opts.signal.clone(),
@@ -89,10 +86,8 @@ impl ReplKernelManager {
         }
         // Aborted while waiting on the re-bootstrap: settle now instead of
         // parking on the queue slot behind the still-running bootstrap.
-        if let Some(signal) = &opts.signal {
-            if signal.is_aborted() {
-                return Ok(InternalExecuteResult::aborted(started));
-            }
+        if !AbortSignal::is_active(opts.signal.as_ref()) {
+            return Ok(InternalExecuteResult::aborted(started));
         }
         // Re-check: a final flush may have started while this request awaited
         // the lazy re-bootstrap; admitting it now would splice it between the
@@ -109,7 +104,7 @@ impl ReplKernelManager {
         if lock(&self.inner.guarded).protocol_repair.is_some() && !opts.protocol_repair {
             drop(queue_guard);
             self.wait_for_protocol_repair(opts.signal.as_ref()).await?;
-            return Box::pin(self.enqueue_request(request, code, opts, execution_timeout_ms)).await;
+            return Box::pin(self.enqueue_request(request, opts, execution_timeout_ms)).await;
         }
 
         if self.state() == KernelState::Shutdown {
@@ -129,7 +124,7 @@ impl ReplKernelManager {
         let merged = merge_signals(opts.signal.as_ref(), timeout_signal.clone());
         let mut opts = opts;
         opts.signal = merged;
-        let result = self.execute_inner(request, code, opts, started).await;
+        let result = self.execute_inner(request, opts, started).await;
         if let Some(signal) = &timeout_signal {
             signal.abort();
         }
@@ -144,27 +139,20 @@ impl ReplKernelManager {
     async fn execute_inner(
         &self,
         request: Request,
-        code: &str,
         opts: ExecuteOptions,
         started: Instant,
     ) -> anyhow::Result<InternalExecuteResult> {
         let request_id = uuid::Uuid::new_v4().to_string();
 
-        if let Some(signal) = &opts.signal {
-            if signal.is_aborted() {
-                return Ok(InternalExecuteResult::aborted(started));
-            }
+        if !AbortSignal::is_active(opts.signal.as_ref()) {
+            return Ok(InternalExecuteResult::aborted(started));
         }
         if lock(&self.inner.guarded).active_execution.is_some() {
             return Err(anyhow!("Kernel already has an active execution"));
         }
 
-        let (result_tx, mut result_rx) =
-            oneshot::channel::<anyhow::Result<InternalExecuteResult>>();
-        let mut buffers = ExecBuffers {
-            status: ExecuteStatus::Ok,
-            ..ExecBuffers::default()
-        };
+        let (result_tx, result_rx) = oneshot::channel();
+        let mut buffers = ExecBuffers::default();
         {
             let mut g = lock(&self.inner.guarded);
             buffers.background_output = std::mem::take(&mut g.pending_background_output);
@@ -172,19 +160,23 @@ impl ReplKernelManager {
                 std::mem::take(&mut g.pending_background_output_chars);
             buffers.background_output_dropped =
                 std::mem::take(&mut g.pending_background_output_dropped);
-            g.active_execution = None; // reset below with the execution in hand
         }
-        let (namespace_code, restores_namespace) = match &request {
-            Request::Execute { .. } => (true, false),
-            Request::Restore { .. } => (false, true),
-            _ => (false, false),
+        let (code, invalidates_capture) = match &request {
+            Request::Execute { code } => (code.clone(), true),
+            Request::Restore { .. } => (String::new(), true),
+            Request::Snapshot { .. }
+            | Request::ListNames
+            | Request::Interrupt
+            | Request::HostReply { .. }
+            | Request::McpStatus { .. }
+            | Request::Call { .. }
+            | Request::Shutdown => (String::new(), false),
         };
         let execution = Arc::new(ActiveExecution {
-            request_id: request_id.clone(),
-            code: code.to_string(),
+            request_id,
+            code,
             started,
-            namespace_code,
-            restores_namespace,
+            invalidates_capture,
             buffers: Mutex::new(buffers),
             result_tx: Mutex::new(Some(result_tx)),
             opts,
@@ -227,19 +219,16 @@ impl ReplKernelManager {
         }
 
         if !execution.opts.internal {
-            lock(&self.inner.guarded).last_cell_code = Some(code.to_string());
+            lock(&self.inner.guarded).last_cell_code = Some(execution.code.clone());
         }
 
         let mut frame = request.to_json();
-        frame["id"] = json!(request_id);
+        frame["id"] = json!(execution.request_id);
 
         let mut send_task = {
             let writer = lock(&self.inner.child).as_ref().map(|c| c.stdin.clone());
             let Some(stdin) = writer else {
-                {
-                    let mut g = lock(&self.inner.guarded);
-                    g.active_execution = None;
-                }
+                lock(&self.inner.guarded).active_execution = None;
                 return Err(anyhow!("Kernel stdin is not connected"));
             };
             let mut line = frame.to_string();
@@ -255,59 +244,35 @@ impl ReplKernelManager {
             })
         };
 
-        let mut settled_result: Option<anyhow::Result<InternalExecuteResult>> = None;
-        let send_outcome: anyhow::Result<()> = {
-            let send_promise = &mut send_task;
-            tokio::select! {
-                r = send_promise => r.unwrap_or_else(|e| Err(anyhow!("{e}"))),
-                settled = &mut result_rx => {
-                    // The cell settled before the write completed (fast runtime,
-                    // or a kill). Only a killed request may skip waiting for the
-                    // write; a failed write on a live cell must surface.
-                    let settled: anyhow::Result<InternalExecuteResult> = match settled {
-                        Ok(result) => result,
-                        Err(_) => Err(anyhow!("Kernel has been shut down")),
-                    };
-                    // The killed kernel never reads the rest of the request.
-                    let early_settle = matches!(&settled, Ok(result) if result.result.status == ExecuteStatus::Killed);
-                    if early_settle {
-                        // A blocked request writer would otherwise retain stdin's
-                        // mutex after the caller returned.
-                        send_task.abort();
-                        settled_result = Some(settled);
-                    } else {
-                        // Surfacing a failed write outranks the settled cell.
-                        if let Err(error) = (&mut send_task).await.unwrap_or_else(|e| Err(anyhow!("{e}"))) {
-                            settled_result = Some(Err(error));
-                        } else {
-                            settled_result = Some(settled);
-                        }
-                    }
-                    Ok(())
+        let mut reply = std::pin::pin!(async move {
+            result_rx
+                .await
+                .unwrap_or_else(|_| Err(anyhow!("Kernel has been shut down")))
+        });
+        tokio::select! {
+            sent = &mut send_task => {
+                if let Err(error) = write_result(sent) {
+                    self.inner.clear_execution(&execution);
+                    return Err(error);
                 }
+                reply.await
             }
-        };
-
-        match settled_result.take() {
-            Some(result) => result,
-            None => match send_outcome {
-                Err(error) => {
-                    {
-                        let mut g = lock(&self.inner.guarded);
-                        if matches!(g.active_execution.as_ref(), Some(active) if Arc::ptr_eq(active, &execution))
-                        {
-                            g.active_execution = None;
-                        }
-                    }
-                    Err(error)
+            settled = &mut reply => {
+                // Only a killed request can skip the write. The dead kernel
+                // never reads the rest; free the blocked writer's stdin lock.
+                if matches!(&settled, Ok(result) if result.result.status == ExecuteStatus::Killed) {
+                    send_task.abort();
+                    return settled;
                 }
-                Ok(()) => match result_rx.await {
-                    Ok(result) => result,
-                    Err(_) => Err(anyhow!("Kernel has been shut down")),
-                },
-            },
+                // A failed write outranks even an already-settled live cell.
+                write_result(send_task.await).and(settled)
+            }
         }
     }
+}
+
+fn write_result(sent: Result<anyhow::Result<()>, tokio::task::JoinError>) -> anyhow::Result<()> {
+    sent.unwrap_or_else(|error| Err(anyhow!("{error}")))
 }
 
 #[cfg(test)]

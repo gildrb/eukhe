@@ -243,21 +243,11 @@ impl Inner {
     }
 
     pub(crate) async fn wait_for_kernel_exit(&self) {
-        let exit_rx = match lock(&self.child).as_ref() {
-            Some(child) => child.exit_rx.clone(),
-            None => return,
-        };
-        let mut exit_rx = exit_rx;
-        if exit_rx.borrow().is_some() {
-            return;
-        }
-        loop {
-            if exit_rx.borrow().is_some() {
-                return;
-            }
-            if exit_rx.changed().await.is_err() {
-                return;
-            }
+        let exit_rx = lock(&self.child)
+            .as_ref()
+            .map(|child| child.exit_rx.clone());
+        if let Some(mut exit_rx) = exit_rx {
+            let _ = exit_rx.wait_for(Option::is_some).await;
         }
     }
 }

@@ -150,11 +150,19 @@ impl Inner {
         lock(&self.guarded).start_generation != generation
     }
 
-    /// Child stderr tail for error messages: at most the last 1024 chars.
-    fn stderr_tail(&self, limit: usize) -> String {
-        let chars: Vec<char> = lock(&self.guarded).kernel_stderr.chars().collect();
-        let start = chars.len().saturating_sub(limit);
-        chars[start..].iter().collect()
+    /// Final 1024 characters of child stderr for handshake errors.
+    fn startup_stderr(&self) -> String {
+        let g = lock(&self.guarded);
+        if g.kernel_stderr.is_empty() {
+            return "(empty)".to_owned();
+        }
+        let start = g
+            .kernel_stderr
+            .char_indices()
+            .rev()
+            .nth(1023)
+            .map_or(0, |(at, _)| at);
+        g.kernel_stderr[start..].to_owned()
     }
 
     /// Append raw kernel stderr text to the diagnostics tail (last 8 KiB).
@@ -436,7 +444,7 @@ impl Inner {
         }
         self.wire_child(child, generation, orphan_reap);
 
-        let protocol = match self.wait_for_ready(ready_rx, generation).await {
+        let protocol = match self.wait_for_ready(ready_rx).await {
             Ok(protocol) => protocol,
             Err(error) => {
                 if self.start_stale(generation) {
@@ -479,8 +487,7 @@ impl Inner {
             // that committed it: a freshly started kernel has no committed
             // description yet (its restore/bootstrap settles clear it too,
             // see resolve_execution — this is the boundary itself).
-            g.capture_freshness = None;
-            g.freshness_epoch += 1;
+            g.invalidate_capture();
         }
         Ok(())
     }
@@ -694,26 +701,19 @@ impl Inner {
     /// first, or the 30-second ceiling — whichever comes first.
     async fn wait_for_ready(
         &self,
-        ready_rx: oneshot::Receiver<anyhow::Result<i64>>,
-        generation: u64,
+        mut ready_rx: oneshot::Receiver<anyhow::Result<i64>>,
     ) -> anyhow::Result<i64> {
-        let mut ready_rx = ready_rx;
         let mut exit_rx = lock(&self.child)
             .as_ref()
             .map(|c| c.exit_rx.clone())
             .ok_or_else(|| anyhow!("Kernel ready state is missing"))?;
         let deadline = tokio::time::Instant::now() + Duration::from_millis(READY_TIMEOUT_MS);
-        let mut protocol = None;
-        while protocol.is_none() {
+        loop {
             let timeout = tokio::time::sleep_until(deadline);
             tokio::select! {
                 ready = &mut ready_rx => {
-                    match ready {
-                        Ok(Ok(value)) => protocol = Some(value),
-                        Ok(Err(error)) => return Err(error),
-                        // Dropped only by teardown, which resolves the wait itself.
-                        Err(_) => return Err(anyhow!("Kernel ready state is missing")),
-                    }
+                    // Dropped only by teardown, which resolves the wait itself.
+                    return ready.unwrap_or_else(|_| Err(anyhow!("Kernel ready state is missing")));
                 }
                 _ = exit_rx.changed() => {
                     if exit_rx.borrow().is_some() {
@@ -731,18 +731,14 @@ impl Inner {
                             () = stderr_drain => {}
                             () = tokio::time::sleep_until(deadline) => {}
                         }
-                        let tail = self.stderr_tail(1024);
-                        return Err(anyhow!("Kernel exited before ready. stderr:\n{}", if tail.is_empty() { "(empty)".to_string() } else { tail }));
+                        return Err(anyhow!("Kernel exited before ready. stderr:\n{}", self.startup_stderr()));
                     }
                 }
                 () = timeout => {
-                    let tail = self.stderr_tail(1024);
-                    return Err(anyhow!("Kernel did not become ready within {READY_TIMEOUT_MS}ms. stderr tail:\n{}", if tail.is_empty() { "(empty)".to_string() } else { tail }));
+                    return Err(anyhow!("Kernel did not become ready within {READY_TIMEOUT_MS}ms. stderr tail:\n{}", self.startup_stderr()));
                 }
             }
         }
-        let _ = generation;
-        Ok(protocol.expect("loop only exits with a protocol value"))
     }
 }
 

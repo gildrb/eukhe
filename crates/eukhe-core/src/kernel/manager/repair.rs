@@ -71,17 +71,10 @@ impl Inner {
         let inner = Arc::clone(self);
         tokio::spawn(async move {
             inner.repair_protocol_child(generation, owner).await;
-            let superseded = handle.owner.superseded.load(Ordering::SeqCst);
-            let current = lock(&inner.guarded).protocol_repair.clone();
-            if matches!(&current, Some(current) if Arc::ptr_eq(&current.owner, &handle.owner))
-                && !superseded
-            {
-                handle.slot.finish(None);
-            } else {
-                handle
-                    .slot
-                    .finish(Some(anyhow!("protocol repair superseded")));
-            }
+            let error = inner
+                .repair_superseded(&handle.owner)
+                .then(|| anyhow!("protocol repair superseded"));
+            handle.slot.finish(error);
             let mut g = lock(&inner.guarded);
             if matches!(&g.protocol_repair, Some(current) if Arc::ptr_eq(&current.owner, &handle.owner))
             {
@@ -103,14 +96,12 @@ impl Inner {
             return;
         }
         let generation = self.current_generation();
-        if self.start_stale(generation) || lock(&self.guarded).state != KernelState::Running {
-            self.finish_failed_protocol_repair(&owner, None);
+        if !self.replacement_running(generation, &owner) {
             return;
         }
 
         let restored = self.perform_restore(true).await;
-        if self.start_stale(generation) || lock(&self.guarded).state != KernelState::Running {
-            self.finish_failed_protocol_repair(&owner, None);
+        if !self.replacement_running(generation, &owner) {
             return;
         }
         if self.options.snapshot.is_some() && restored.is_none() {
@@ -143,8 +134,7 @@ impl Inner {
             return;
         };
         let bootstrapped = self.bootstrap_repaired_kernel(code).await;
-        if self.start_stale(generation) || lock(&self.guarded).state != KernelState::Running {
-            self.finish_failed_protocol_repair(&owner, None);
+        if !self.replacement_running(generation, &owner) {
             return;
         }
         if !bootstrapped {
@@ -158,31 +148,35 @@ impl Inner {
         }
     }
 
-    fn repair_superseded(&self, owner: &Arc<RepairOwner>) -> bool {
-        if owner.superseded.load(Ordering::SeqCst) {
-            return true;
+    /// Recheck after each await: a teardown may have taken the child.
+    fn replacement_running(&self, generation: u64, owner: &Arc<RepairOwner>) -> bool {
+        if self.start_stale(generation) || lock(&self.guarded).state != KernelState::Running {
+            self.finish_failed_protocol_repair(owner, None);
+            return false;
         }
-        let current = lock(&self.guarded).protocol_repair.clone();
-        !matches!(&current, Some(handle) if Arc::ptr_eq(&handle.owner, owner))
+        true
+    }
+
+    fn repair_superseded(&self, owner: &Arc<RepairOwner>) -> bool {
+        owner.superseded.load(Ordering::SeqCst) || !self.repair_owner_is(owner)
     }
 
     /// Bounded bootstrap of a repaired kernel; `false` when it failed. Never throws.
     async fn bootstrap_repaired_kernel(self: &Arc<Self>, code: &str) -> bool {
-        // Boxed: enqueue -> rebootstrap -> reprovision -> this call is a
-        // recursive cycle, and recursive async fns need one boxed link.
-        let result = Box::pin(self.enqueue_request(
-            Request::Execute {
-                code: code.to_string(),
-            },
-            code,
-            ExecuteOptions {
-                internal: true,
-                protocol_repair: true,
-                ..ExecuteOptions::default()
-            },
-            Some(REPAIR_STEP_TIMEOUT_MS),
-        ))
-        .await;
+        // The Inner enqueue bridge boxes the recursive rebootstrap cycle.
+        let result = self
+            .enqueue_request(
+                Request::Execute {
+                    code: code.to_string(),
+                },
+                ExecuteOptions {
+                    internal: true,
+                    protocol_repair: true,
+                    ..ExecuteOptions::default()
+                },
+                Some(REPAIR_STEP_TIMEOUT_MS),
+            )
+            .await;
         match result {
             Ok(r) if r.result.status == ExecuteStatus::Ok => {
                 lock(&self.guarded).pending_rebootstrap = false;
@@ -242,18 +236,7 @@ impl Inner {
         };
         // An aborted request never executes, so it may skip the wait; race
         // the signal instead of riding out the bootstrap bound after an abort.
-        match signal {
-            None => task.wait().await,
-            Some(signal) => {
-                if signal.is_aborted() {
-                    return Ok(());
-                }
-                tokio::select! {
-                    result = task.wait() => result,
-                    () = signal.cancelled() => Ok(()),
-                }
-            }
-        }
+        task.wait_or_abort(signal).await.unwrap_or(Ok(()))
     }
 
     /// Restore (one-shot, best-effort) then bootstrap the lazily started fresh kernel.
@@ -302,7 +285,7 @@ impl Inner {
         if let Some(error) = error {
             self.append_diagnostic(&format!("protocol repair start failed: {error}"));
         }
-        if owner.superseded.load(Ordering::SeqCst) || !self.repair_owner_is(owner) {
+        if self.repair_superseded(owner) {
             return;
         }
         if lock(&self.guarded).state == KernelState::Shutdown {
@@ -330,18 +313,10 @@ impl Inner {
             let Some(repair) = lock(&self.guarded).protocol_repair.clone() else {
                 return Ok(());
             };
-            match signal {
-                None => repair.slot.wait().await?,
-                Some(signal) => {
-                    if signal.is_aborted() {
-                        return Ok(());
-                    }
-                    tokio::select! {
-                        result = repair.slot.wait() => result?,
-                        () = signal.cancelled() => return Ok(()),
-                    }
-                }
-            }
+            let Some(result) = repair.slot.wait_or_abort(signal).await else {
+                return Ok(());
+            };
+            result?;
         }
     }
 }

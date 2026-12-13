@@ -14,6 +14,14 @@ use super::{
 // ---------------------------------------------------------------------------
 
 impl Inner {
+    fn execution_for(&self, id: Option<&str>) -> Option<Arc<ActiveExecution>> {
+        lock(&self.guarded)
+            .active_execution
+            .as_ref()
+            .filter(|execution| Some(execution.request_id.as_str()) == id)
+            .cloned()
+    }
+
     pub(crate) fn handle_event(self: &Arc<Self>, event: Event) {
         match event {
             Event::Display { id, ref data } => {
@@ -68,9 +76,8 @@ impl Inner {
                 self.route_stream(id.as_deref(), StreamName::Stderr, &text);
             }
             Event::Result { id, text } => {
-                let execution = lock(&self.guarded).active_execution.clone();
                 // A long value arrives in several frames, in order.
-                if let Some(execution) = execution.filter(|e| e.request_id == id) {
+                if let Some(execution) = self.execution_for(Some(&id)) {
                     lock(&execution.buffers)
                         .result
                         .get_or_insert_with(String::new)
@@ -83,64 +90,41 @@ impl Inner {
                 evalue,
                 traceback,
             } => {
-                let execution = lock(&self.guarded).active_execution.clone();
-                match (execution.filter(|e| Some(&e.request_id) == id.as_ref()), id) {
-                    (Some(execution), _) => {
-                        let mut buffers = lock(&execution.buffers);
-                        buffers.error = Some(KernelError {
-                            ename,
-                            evalue,
-                            traceback,
-                        });
-                        buffers.status = ExecuteStatus::Error;
-                    }
-                    (None, None) => {
-                        // A protocol-level error without a cell id is runtime noise.
-                        self.append_diagnostic(&format!("protocol error: {evalue}"));
-                    }
-                    (None, Some(_)) => {}
+                if let Some(execution) = self.execution_for(id.as_deref()) {
+                    let mut buffers = lock(&execution.buffers);
+                    buffers.error = Some(KernelError {
+                        ename,
+                        evalue,
+                        traceback,
+                    });
+                    buffers.status = ExecuteStatus::Error;
+                } else if id.is_none() {
+                    // A protocol-level error without a cell id is runtime noise.
+                    self.append_diagnostic(&format!("protocol error: {evalue}"));
                 }
             }
             Event::Done { id, fields } => {
-                if let Some(waiter) = lock(&self.guarded).bash_activity_waiters.remove(&id) {
+                if let Some(waiter) = lock(&self.guarded).lane_waiters.remove(&id) {
                     let _ = waiter.send(fields);
                     return;
                 }
-                // The factory bridge's lane shares the done routing: its
-                // ids are fresh UUIDs, never a cell request id.
-                if let Some(waiter) = lock(&self.guarded).factory_activity_waiters.remove(&id) {
-                    let _ = waiter.send(fields);
-                    return;
-                }
-                // The MCP status lane (the eager settle and the connections
-                // view) resolves the same way: its ids are fresh UUIDs, so
-                // the done event settles the listing without ever touching
-                // the active execution's slot.
-                if let Some(waiter) = lock(&self.guarded).mcp_status_waiters.remove(&id) {
-                    let _ = waiter.send(fields);
-                    return;
-                }
-                let failed = match super::ReplyStatus::of(&fields) {
-                    super::ReplyStatus::Ok => false,
-                    super::ReplyStatus::Failed(_) => true,
-                };
-                let execution = lock(&self.guarded).active_execution.clone();
-                if let Some(execution) = execution.filter(|e| e.request_id == id) {
+                if let Some(execution) = self.execution_for(Some(&id)) {
                     {
                         let mut buffers = lock(&execution.buffers);
-                        if failed && buffers.status == ExecuteStatus::Ok {
+                        if super::reply_status(&fields) != Some("ok")
+                            && buffers.status == ExecuteStatus::Ok
+                        {
                             buffers.status = ExecuteStatus::Error;
                             // State requests report failures as a done reason
                             // without an error event.
-                            if buffers.error.is_none() {
-                                if let Some(reason) = fields.get("reason").and_then(Value::as_str) {
-                                    buffers.error = Some(KernelError {
+                            buffers.error =
+                                fields.get("reason").and_then(Value::as_str).map(|reason| {
+                                    KernelError {
                                         ename: "KernelError".to_string(),
                                         evalue: reason.to_string(),
                                         traceback: Vec::new(),
-                                    });
-                                }
-                            }
+                                    }
+                                });
                         }
                         buffers.done_fields = Some(fields);
                     }
@@ -161,8 +145,7 @@ impl Inner {
     fn route_stream(&self, id: Option<&str>, stream: StreamName, text: &str) {
         self.stream_bytes
             .fetch_add(text.len() as u64, std::sync::atomic::Ordering::Relaxed);
-        let execution = lock(&self.guarded).active_execution.clone();
-        let Some(execution) = execution.filter(|e| Some(e.request_id.as_str()) == id) else {
+        let Some(execution) = self.execution_for(id) else {
             // Unowned output (null id, or another cell's id): never merge it
             // into the active cell's streams; buffer it as background output.
             self.append_background_output(text);
@@ -173,18 +156,11 @@ impl Inner {
 
     /// display events: attachments, sent agent messages, late or live.
     fn dispatch_display(&self, id: Option<&str>, data: &Value) {
-        let execution = lock(&self.guarded).active_execution.clone();
-        let matching = execution
-            .as_ref()
-            .filter(|e| Some(e.request_id.as_str()) == id);
         // A settled cell keeps receiving late agent messages via its handler.
-        if matching.is_none() {
-            if self.dispatch_late_sent_agent_message(id, data) {
-                return;
-            }
+        let Some(execution) = self.execution_for(id) else {
+            self.dispatch_late_sent_agent_message(id, data);
             return;
-        }
-        let execution = matching.expect("filter guarantees presence");
+        };
         let settled = lock(&execution.buffers).settled;
         if settled && self.dispatch_late_sent_agent_message(id, data) {
             return;
@@ -195,7 +171,6 @@ impl Inner {
             .and_then(parse_attachment_display)
         {
             Some(Err(_)) => {
-                buffers.attachment_oversized = true;
                 buffers.status = ExecuteStatus::Error;
                 drop(buffers);
                 execution.emit(
@@ -209,10 +184,11 @@ impl Inner {
             Some(Ok(attachment)) => buffers.attachments.push(attachment),
             None => {}
         }
-        if let Some(payload) = data.get(AGENT_MESSAGE_DISPLAY_MIME) {
-            if let Some(message) = parse_sent_agent_message(payload) {
-                buffers.sent_agent_messages.push(message);
-            }
+        if let Some(message) = data
+            .get(AGENT_MESSAGE_DISPLAY_MIME)
+            .and_then(parse_sent_agent_message)
+        {
+            buffers.sent_agent_messages.push(message);
         }
         if let Some(payload) = data.get(BASH_COMMAND_DISPLAY_MIME) {
             if let (Some(command), Some(lines)) = (
@@ -222,16 +198,15 @@ impl Inner {
                     .and_then(Value::as_u64)
                     .and_then(|lines| usize::try_from(lines).ok()),
             ) {
-                if let Some(bash) = buffers.bash_commands.as_mut() {
-                    bash.count += 1;
-                    bash.lines += lines;
-                } else {
-                    buffers.bash_commands = Some(KernelBashCommands {
+                let bash = buffers
+                    .bash_commands
+                    .get_or_insert_with(|| KernelBashCommands {
                         first: command.to_string(),
-                        count: 1,
-                        lines,
+                        count: 0,
+                        lines: 0,
                     });
-                }
+                bash.count += 1;
+                bash.lines += lines;
             }
         }
     }

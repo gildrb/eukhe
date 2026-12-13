@@ -20,17 +20,13 @@ impl ReplKernelManager {
     pub(crate) fn schedule_snapshot(&self) {
         // Spawn on the shared runtime: the debounced snapshot must outlive the
         // cell that scheduled it.
-        let inner = Arc::clone(&self.inner);
-        if tokio::runtime::Handle::try_current()
-            .map(|handle| {
-                handle.spawn(async move {
-                    inner.schedule_snapshot();
-                })
-            })
-            .is_err()
-        {
-            // No runtime (e.g. sync drop path): the snapshot stays pending.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let inner = Arc::clone(&self.inner);
+            handle.spawn(async move {
+                inner.schedule_snapshot();
+            });
         }
+        // No runtime (e.g. sync drop path): the snapshot stays pending.
     }
 
     pub(crate) async fn capture_snapshot(
@@ -51,10 +47,6 @@ impl ReplKernelManager {
     ) -> anyhow::Result<()> {
         self.inner.ensure_kernel_rebootstrapped(signal).await
     }
-
-    pub(crate) fn supersede_protocol_repair(&self) {
-        self.inner.supersede_protocol_repair();
-    }
 }
 
 impl Inner {
@@ -72,17 +64,15 @@ impl Inner {
     pub(crate) fn enqueue_request(
         self: &Arc<Self>,
         request: Request,
-        code: &str,
         opts: ExecuteOptions,
         execution_timeout_ms: Option<u64>,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = anyhow::Result<InternalExecuteResult>> + Send>,
     > {
         let manager = self.as_manager();
-        let code = code.to_string();
         Box::pin(async move {
             manager
-                .enqueue_request(request, &code, opts, execution_timeout_ms)
+                .enqueue_request(request, opts, execution_timeout_ms)
                 .await
         })
     }

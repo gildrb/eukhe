@@ -12,6 +12,21 @@ use crate::kernel::shared::{KERNEL_KILL_VERIFY_MS, KERNEL_TERM_GRACE_MS};
 // ---------------------------------------------------------------------------
 
 impl Inner {
+    /// Both shutdown entry points join the same teardown. The public one
+    /// spawns its owner task; registry cleanup is already in its own task.
+    pub(super) async fn begin_shutdown(&self) -> Option<Arc<MemoSlot>> {
+        let existing = lock(&self.shutdown_memo).clone();
+        if let Some(existing) = existing {
+            let _ = existing.wait().await;
+            return None;
+        }
+        let slot = MemoSlot::new();
+        *lock(&self.shutdown_memo) = Some(Arc::clone(&slot));
+        lock(&self.guarded).teardown_in_flight += 1;
+        self.supersede_protocol_repair();
+        Some(slot)
+    }
+
     /// Resolves `true` when this call performed the cleanup (false: a
     /// concurrent teardown won; a joiner's options are ignored — the first
     /// caller's policy wins). The memoization joins concurrent callers onto
@@ -20,28 +35,13 @@ impl Inner {
         self: &Arc<Self>,
         opts: KernelShutdownOptions,
     ) -> anyhow::Result<bool> {
-        let existing = lock(&self.shutdown_memo).as_ref().cloned();
-        if let Some(existing) = existing {
-            let _ = existing.wait().await;
+        let Some(slot) = self.begin_shutdown().await else {
             return Ok(false);
-        }
-        let slot = {
-            let mut memo = lock(&self.shutdown_memo);
-            let slot = MemoSlot::new();
-            *memo = Some(Arc::clone(&slot));
-            slot
         };
-        lock(&self.guarded).teardown_in_flight += 1;
-        self.supersede_protocol_repair();
         let performed = self.perform_shutdown(opts).await;
         lock(&self.guarded).teardown_in_flight -= 1;
         slot.finish(None);
-        {
-            let mut memo = lock(&self.shutdown_memo);
-            if matches!(memo.as_ref(), Some(current) if Arc::ptr_eq(current, &slot)) {
-                *memo = None;
-            }
-        }
+        slot.clear_if_current(&self.shutdown_memo);
         Ok(performed)
     }
 
@@ -77,7 +77,6 @@ impl Inner {
         }
         live_kernels::remove(self);
 
-        let mut request_id: Option<String> = None;
         if opts.drain_host_requests {
             let in_flight = {
                 let mut g = lock(&self.guarded);
@@ -97,7 +96,6 @@ impl Inner {
             lock(&self.guarded)
                 .pending_done_waiters
                 .insert(id.clone(), done_tx);
-            request_id = Some(id.clone());
             let frame = json!({ "type": "shutdown", "id": id });
             let send_result = tokio::time::timeout(
                 Duration::from_millis(KERNEL_SHUTDOWN_TIMEOUT_MS),
@@ -141,8 +139,7 @@ impl Inner {
                     }
                 }
             }
-        }
-        if let Some(id) = request_id {
+            // Done may already have removed this shutdown's waiter.
             lock(&self.guarded).pending_done_waiters.remove(&id);
         }
         {
@@ -205,9 +202,7 @@ impl Inner {
             }
             g.late_handlers.clear();
             g.pending_done_waiters.clear();
-            g.bash_activity_waiters.clear();
-            g.factory_activity_waiters.clear();
-            g.mcp_status_waiters.clear();
+            g.lane_waiters.clear();
             let had_background_work = !g.background_bash_handles.is_empty();
             g.background_bash_handles.clear();
             // Stale pre-teardown background output must not surface after a restart.
