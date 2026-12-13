@@ -48,7 +48,7 @@ use serde_json::{json, Value};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::session_navigation::PreparedReplacement;
 use crate::worker::durable_host::bridge::{resubmit_queued, stop_turn, QueuedInput};
-use crate::worker::{HostedSession, SessionSlot, Worker};
+use crate::worker::{lock_core, HostedSession, SessionSlot, Worker};
 use summary::{SummaryError, SummaryOutcome, SummaryRequest};
 use tree::{custom_entry_text, is_custom_entry, user_entry_text, SessionTree};
 
@@ -367,7 +367,7 @@ impl Worker {
         cx: &Context,
     ) -> SessionResult<Vec<QueuedInput>> {
         let (busy, inbox) = {
-            let core = self.core.lock().unwrap_or_else(PoisonError::into_inner);
+            let core = lock_core(&self.core);
             let inbox = core.view.as_ref().map_or_default(|view| view.inbox.clone());
             (core.is_busy(), inbox)
         };

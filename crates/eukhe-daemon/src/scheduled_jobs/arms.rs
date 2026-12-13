@@ -8,6 +8,8 @@ use super::{
     HeartbeatManagementAction, JobStatus, Value, Worker,
 };
 
+use crate::worker::lock_core;
+
 impl Worker {
     /// `cron_list` (TS daemon-mode case): the store's jobs filtered by the
     /// selector and the inactive cut.
@@ -21,10 +23,7 @@ impl Worker {
             .unwrap_or(false);
         let selector = payload.get("activeSessionId").and_then(Value::as_str);
         {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.bind_store_artifact(&core);
         }
         let jobs: Vec<Value> = self
@@ -54,10 +53,7 @@ impl Worker {
             return response;
         }
         let summary = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.bind_store_artifact(&core);
             self.summary_locked(&core)
         };
@@ -114,10 +110,7 @@ impl Worker {
             _ => HeartbeatManagementAction::Resume,
         };
         {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.bind_store_artifact(&core);
         }
         let managed = self.scheduled.store().manage_heartbeat(
@@ -151,10 +144,7 @@ impl Worker {
             return response;
         }
         let input = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.bind_store_artifact(&core);
             let Some(session_file) = core.session_file() else {
                 return response_failure(
@@ -208,10 +198,7 @@ impl Worker {
             .unwrap_or_default()
             .to_string();
         {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.bind_store_artifact(&core);
         }
         match self
@@ -250,10 +237,7 @@ impl Worker {
             .unwrap_or_default()
             .to_string();
         {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.bind_store_artifact(&core);
         }
         let heartbeat = self
@@ -281,10 +265,7 @@ impl Worker {
             Err(error) => return response_failure(None, "heartbeat_set", &error.to_string(), None),
         };
         let (previous, input) = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.bind_store_artifact(&core);
             let Some(session_file) = core.session_file() else {
                 return response_failure(
@@ -359,10 +340,7 @@ impl Worker {
         let resume = payload.get("action").and_then(Value::as_str) == Some("resume");
         let now = crate::util::now_ms();
         {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.bind_store_artifact(&core);
         }
         let outcome = match payload.get("action").and_then(Value::as_str) {

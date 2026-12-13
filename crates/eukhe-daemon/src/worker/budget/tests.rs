@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use crate::worker::{OutboundFrame, Worker, WorkerConfig};
+use crate::worker::{lock_core, OutboundFrame, Worker, WorkerConfig};
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
@@ -41,12 +41,7 @@ async fn created(dir: &Path) -> Arc<Worker> {
 }
 
 fn session_id(worker: &Worker) -> String {
-    worker
-        .core
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .session_id
-        .clone()
+    lock_core(&worker.core).session_id.clone()
 }
 
 /// The response data of a command that must succeed.
@@ -246,10 +241,7 @@ async fn a_set_budget_sends_a_budget_update_and_fills_the_attach_state() {
     let dir = tempfile::tempdir().expect("tempdir");
     let worker = created(dir.path()).await;
     let state_budget = |worker: &Worker| {
-        let core = worker
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&worker.core);
         serde_json::to_value(worker.connection_state_locked(&core)).expect("state")["budget"]
             .clone()
     };

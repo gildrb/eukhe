@@ -20,7 +20,7 @@ use eukhe_types::pi_ai::{ImageContent, TextContent, UserContent, UserContentBloc
 use serde_json::{json, Value};
 
 use super::durable_host::suspended::WithdrawnInput;
-use super::{HostedSession, RunAdmission, Worker};
+use super::{lock_core, HostedSession, RunAdmission, Worker};
 use crate::agent_message_delivery::{AgentMessageDelivery, Recipient, RecipientRun};
 use crate::compaction::durable::ManualCompactionError;
 use crate::compaction::{CompactionManager, RunningTurn};
@@ -773,10 +773,7 @@ impl Worker {
             return response;
         }
         let prepared = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             let summary = self.summary_locked(&core);
             let mut target = json!({
                 "activeSessionId": summary.active_session_id.clone().unwrap_or_default(),
@@ -860,10 +857,7 @@ impl Worker {
         }
         let socket = self.config.supervisor_socket_path.clone();
         let main = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             core.parent_active_session_id
                 .clone()
                 .or_else(|| core.parent_session_id.clone())

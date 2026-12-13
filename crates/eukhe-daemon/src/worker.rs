@@ -226,6 +226,13 @@ pub struct Worker {
     title_started: std::sync::atomic::AtomicBool,
 }
 
+/// Keep the session state accessible after a holder panics, including
+/// for the event bridge and shutdown paths.
+pub(crate) fn lock_core(core: &Mutex<SessionCore>) -> std::sync::MutexGuard<'_, SessionCore> {
+    core.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl Worker {
     /// Build the worker: the session core, the event pump, and the
     /// feature managers. The session itself opens at `create`.
@@ -425,9 +432,7 @@ impl Worker {
                 };
                 let busy = error_hold.is_none();
                 let more_queued = {
-                    let mut core = core
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut core = lock_core(&core);
                     if !busy {
                         core.last_activity_ms = crate::util::now_ms();
                     }
@@ -614,9 +619,7 @@ pub(crate) fn refresh_busy_tick(
     core: &Arc<Mutex<SessionCore>>,
 ) {
     let (active_session_id, session_id, session_file) = {
-        let core = core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(core);
         (
             core.active_session_id.clone(),
             core.session_id.clone(),

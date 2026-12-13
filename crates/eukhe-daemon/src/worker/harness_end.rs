@@ -11,7 +11,7 @@ use std::sync::Arc;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::session::SessionEnd;
 
-use super::{HostedSession, Worker};
+use super::{lock_core, HostedSession, Worker};
 use crate::journal::WorkerFailure;
 
 /// The worker's exit status after its Harness failed (`EX_TEMPFAIL`: the
@@ -60,10 +60,7 @@ impl Worker {
             }
         };
         let (active_session_id, session_id, session_file) = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             (
                 core.active_session_id.clone(),
                 core.session_id.clone(),

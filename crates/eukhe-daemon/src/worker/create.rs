@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 
 use super::budget::{apply_create_budget, CreateBudget};
 use super::durable_host::{self, meta, HostRequest, HostedSession};
-use super::{emit_worker_event_with, paths, response_failure, response_success, Worker};
+use super::{emit_worker_event_with, lock_core, paths, response_failure, response_success, Worker};
 use crate::protocol::DaemonResponse;
 
 /// Why a `create` payload was refused; the Display is the wire message.
@@ -421,10 +421,7 @@ impl Worker {
         // open and answers with the created summary.
         let _create_gate = self.create_gate.lock().await;
         let existing_summary = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             core.created.then(|| self.summary_locked(&core))
         };
         if let Some(summary) = existing_summary {
@@ -473,10 +470,7 @@ impl Worker {
             return response_failure(None, "create", &error.to_string(), None);
         }
         let summary = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.summary_locked(&core)
         };
         // The revival evidence (TS `hasLiveSessionWork`: an active session
@@ -967,10 +961,7 @@ impl Worker {
             let withdrawn =
                 durable_host::suspended::read_suspended(hosted.harness(), main.id(), cx).await?;
             {
-                let mut core = self
-                    .core
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut core = lock_core(&self.core);
                 core.session_id = hosted.session_id().to_string();
                 core.session_dir = hosted.storage_dir().map(Path::to_path_buf);
                 core.session_name = session_meta.name;
@@ -1036,19 +1027,13 @@ impl Worker {
         // release build): the first count would otherwise pay it on the
         // first prompt's path, under the core lock its summary holds.
         let model = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             super::model_metadata(&core, &self.session)
         };
         if let Some(meter) = crate::state_getters::ContextMeter::of_wire(model.as_ref()) {
             let _ = tokio::task::spawn_blocking(move || meter.tokenizer.count_text("warm")).await;
         }
-        let mut core = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut core = lock_core(&self.core);
         core.created = true;
         core.shutdown_requested = false;
         self.publish_own_summary(&self.summary_locked(&core));
@@ -1101,10 +1086,7 @@ impl Worker {
             .and_then(Value::as_u64)
             .is_some_and(|depth| depth > 0);
         let (active, session_ref) = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             (core.is_busy(), Worker::herdr_session_ref(&core))
         };
         let mut slot = self
@@ -1425,10 +1407,7 @@ mod tests {
         let created = worker.dispatch("create", &payload).await;
         assert!(created.success, "create failed: {created:?}");
         let summary = {
-            let core = worker
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&worker.core);
             worker.summary_locked(&core)
         };
         assert_eq!(

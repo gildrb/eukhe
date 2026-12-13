@@ -39,7 +39,7 @@ use eukhe_types::pi_ai::{
 
 use super::session_core::SessionCore;
 use super::summary::{last_assistant, queued_inputs};
-use super::{response_failure, response_success, Worker};
+use super::{lock_core, response_failure, response_success, Worker};
 use crate::protocol::DaemonResponse;
 
 /// The diagnostic a terminal provider stream failure records; its
@@ -71,10 +71,7 @@ impl Worker {
             children.count + runs.count + kernel_background_jobs(hosted.deps(), main.id());
         let job_progress = kernel_job_progress(hosted.deps(), main.id()).await;
         let mut state = {
-            let mut core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut core = lock_core(&self.core);
             let busy = core.is_busy() || core.is_compacting() || queued_inputs(&core) > 0;
             let work = work_progress(&mut core);
             let last = last_assistant(&core);

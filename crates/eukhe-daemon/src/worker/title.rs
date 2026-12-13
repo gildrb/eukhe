@@ -13,7 +13,7 @@ use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::tiny::title::{generate_title, TitleOutcome, TitleRequest};
 use eukhe_core::tiny::TinyHome;
 
-use super::{HostedSession, Worker};
+use super::{lock_core, HostedSession, Worker};
 
 impl Worker {
     /// Starts the title of `message` when it is the first user prompt of a
@@ -31,10 +31,7 @@ impl Worker {
             return;
         };
         {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             let top_level = core.rlm_depth == 0
                 && core.parent_session_id.is_none()
                 && core.parent_active_session_id.is_none()
@@ -110,12 +107,7 @@ async fn title_session(worker: Weak<Worker>, hosted: Arc<HostedSession>, message
         .session
         .get()
         .is_some_and(|current| Arc::ptr_eq(&current, &hosted));
-    let named = worker
-        .core
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .session_name
-        .is_some();
+    let named = lock_core(&worker.core).session_name.is_some();
     if !current || named {
         return;
     }

@@ -15,7 +15,7 @@
 //! records it when it is the root, else hands it on
 //! (`Worker::handle_relay_ran_effect`).
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -30,7 +30,7 @@ use eukhe_types::effects::{
 use serde::Deserialize as _;
 use serde_json::Value;
 
-use super::{response_failure, response_success, SessionCore, Worker};
+use super::{lock_core, response_failure, response_success, SessionCore, Worker};
 use crate::protocol::DaemonResponse;
 use crate::supervisor_link::SupervisorLink;
 
@@ -56,7 +56,7 @@ pub(crate) async fn relay_up(
     draft: RanEffectDraft,
 ) -> SessionResult<RanEffect> {
     let (parent, agent) = {
-        let core = core.lock().unwrap_or_else(PoisonError::into_inner);
+        let core = lock_core(core);
         let agent = core
             .session_name
             .clone()
@@ -169,7 +169,7 @@ impl Worker {
         else {
             return response_failure(None, COMMAND, "Invalid irreversible effect relay", None);
         };
-        let child = parent_of(&self.core.lock().unwrap_or_else(PoisonError::into_inner)).is_some();
+        let child = parent_of(&lock_core(&self.core)).is_some();
         let recorded = if child {
             relay_up(
                 &self.core,

@@ -39,7 +39,9 @@ use serde_json::{json, Value};
 
 use crate::lease::canonical_session_path;
 use crate::protocol::{response_failure, response_success, DaemonErrorInfo, DaemonResponse};
-use crate::worker::{CreateBudget, CreateParams, HostedSession, SessionCore, SessionSlot, Worker};
+use crate::worker::{
+    lock_core, CreateBudget, CreateParams, HostedSession, SessionCore, SessionSlot, Worker,
+};
 
 /// A prepared replacement (TS `SessionManager.open` +
 /// `assertSessionCwdExists`): the create parameters the replacement opens
@@ -91,7 +93,7 @@ impl SessionNavigation {
                 None,
             ));
         };
-        let core = self.core.lock().unwrap_or_else(PoisonError::into_inner);
+        let core = lock_core(&self.core);
         Ok(LiveIdentity {
             session_id: core.session_id.clone(),
             cwd: core.cwd.clone(),
@@ -522,7 +524,7 @@ impl Worker {
         }
         self.push_roster_delta();
         let (busy, session_ref) = {
-            let core = self.core.lock().unwrap_or_else(PoisonError::into_inner);
+            let core = lock_core(&self.core);
             (core.is_busy(), Worker::herdr_session_ref(&core))
         };
         let _ = self.record_recovery(busy, "replace");

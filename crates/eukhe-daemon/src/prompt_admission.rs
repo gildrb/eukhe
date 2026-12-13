@@ -1124,10 +1124,7 @@ mod tests {
             assert!(parked.success, "{parked:?}");
         }
         let held = || -> Vec<String> {
-            worker
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            crate::worker::lock_core(&worker.core)
                 .held
                 .iter()
                 .map(|input| input.text.clone())

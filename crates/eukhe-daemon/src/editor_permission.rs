@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::oneshot;
 
 use crate::protocol::{response_failure, response_success, DaemonOutbound, DaemonResponse};
-use crate::worker::{EventPump, OutboundFrame, SessionCore};
+use crate::worker::{lock_core, EventPump, OutboundFrame, SessionCore};
 
 /// The client capability that receives the questions.
 pub(crate) const EDITOR_PERMISSION_CAPABILITY: &str = "editor_permission";
@@ -113,7 +113,7 @@ impl EditorPermissions {
     /// the lock the detach paths hold while they release the questions: a
     /// question asked before the last editor's detach is released by it.
     fn route(&self, mut request: EditorPermissionRequest) -> Route {
-        let core = self.core.lock().unwrap_or_else(PoisonError::into_inner);
+        let core = lock_core(&self.core);
         if let Some(parent) = parent_of(&core) {
             if request.agent.is_none() {
                 request.agent = Some(

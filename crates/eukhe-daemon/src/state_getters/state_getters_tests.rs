@@ -2,7 +2,7 @@
 //! over an in-process worker hosting a scripted (faux) durable session.
 
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use eukhe_ai::utils::context_tokens::message_tokens;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -12,7 +12,7 @@ use eukhe_tokens::{Encoding, ModelRef, Tokenizer};
 use eukhe_types::pi_ai::Message;
 use serde_json::{json, Value};
 
-use crate::worker::{Worker, WorkerConfig};
+use crate::worker::{lock_core, Worker, WorkerConfig};
 
 fn worker_config(dir: &Path, script: Value) -> WorkerConfig {
     WorkerConfig {
@@ -174,10 +174,7 @@ async fn the_attach_state_carries_the_stats_context_usage() {
     let dir = tempfile::tempdir().expect("tempdir");
     let worker = created_worker(dir.path(), ack_script()).await;
     let usage_of = |worker: &Worker| {
-        let core = worker
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&worker.core);
         serde_json::to_value(worker.connection_state_locked(&core)).expect("state")["contextUsage"]
             .clone()
     };
@@ -206,7 +203,7 @@ async fn the_attach_state_carries_the_stats_context_usage() {
 
 /// The attach snapshot's connection state as wire JSON.
 fn connection_state(worker: &Worker) -> Value {
-    let core = worker.core.lock().unwrap_or_else(PoisonError::into_inner);
+    let core = lock_core(&worker.core);
     serde_json::to_value(worker.connection_state_locked(&core)).expect("state")
 }
 

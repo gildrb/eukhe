@@ -19,7 +19,7 @@ use eukhe_types::daemon::{
 };
 use serde_json::Value;
 
-use super::{emit_event_locked, EventPump, HostedSession, SessionCore, Worker};
+use super::{emit_event_locked, lock_core, EventPump, HostedSession, SessionCore, Worker};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 
 /// What a create does to its session's budget before the first turn.
@@ -81,10 +81,7 @@ impl Worker {
     /// event, until the next follow.
     pub(crate) fn follow_budget(&self, hosted: Option<&HostedSession>) {
         let epoch = {
-            let mut core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut core = lock_core(&self.core);
             core.budget_epoch += 1;
             core.budget_epoch
         };
@@ -289,10 +286,7 @@ impl Worker {
     /// Whether a run is live on the session's shown conversation: limits
     /// set or added meanwhile are its own, else the next run's.
     fn run_live(&self) -> bool {
-        self.core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_busy()
+        lock_core(&self.core).is_busy()
     }
 
     /// `audit_budget` (Rust-native): the ledger replayed record by record,
@@ -398,9 +392,7 @@ async fn forward_budget(
     };
     loop {
         {
-            let mut core = core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut core = lock_core(&core);
             if core.budget_epoch != epoch {
                 return;
             }
@@ -430,9 +422,7 @@ async fn forward_budget(
                         crate::util::now_ms(),
                         &crate::limits_text::local_clock,
                     );
-                    let mut core = core
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut core = lock_core(&core);
                     if core.budget_epoch != epoch {
                         return;
                     }

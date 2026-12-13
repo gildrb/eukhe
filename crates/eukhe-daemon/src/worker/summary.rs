@@ -7,9 +7,9 @@ use super::durable_host::bridge::{QueuedMode, ShownView};
 use super::durable_host::wire_messages::entry_wire_message;
 use super::lifecycle::active_lifecycle;
 use super::{
-    create_daemon_event_meta, AgentConnectionState, Arc, DaemonOutbound, DaemonSessionClosedReason,
-    EventPump, Map, Mutex, OutboundFrame, Result, SessionActionSnapshot, SessionCore, SessionSlot,
-    Value, Worker,
+    create_daemon_event_meta, lock_core, AgentConnectionState, Arc, DaemonOutbound,
+    DaemonSessionClosedReason, EventPump, Map, Mutex, OutboundFrame, Result, SessionActionSnapshot,
+    SessionCore, SessionSlot, Value, Worker,
 };
 use crate::types::{message_role, MessageRole};
 
@@ -285,10 +285,7 @@ impl Worker {
 
     /// Broadcast the queue projection when it changed.
     pub(crate) fn emit_action_update(&self) {
-        let mut core = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut core = lock_core(&self.core);
         emit_action_update_locked(&mut core, &self.events);
     }
 
@@ -297,10 +294,7 @@ impl Worker {
         active_session_id: &str,
         reason: DaemonSessionClosedReason,
     ) -> Result<()> {
-        let mut core = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut core = lock_core(&self.core);
         let sequence = core.last_event_sequence + 1;
         core.last_event_sequence = sequence;
         let meta = create_daemon_event_meta(
@@ -364,9 +358,7 @@ pub(crate) fn emit_worker_event_with(
     events: &Arc<EventPump>,
     event: SessionEvent,
 ) {
-    let mut core = core
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut core = lock_core(core);
     emit_event_locked(&mut core, events, event);
 }
 
@@ -510,10 +502,7 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
     // A pull may race this push, but both read the counter with their core
     // snapshot held: an equal-counter pull was captured after this push.
     let command = {
-        let mut core = context
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut core = lock_core(&context.core);
         core.note_waiting_on(waiting_on);
         let mut summary = session_summary(
             &core,

@@ -21,7 +21,8 @@ use super::durable_host::meta;
 use super::durable_host::suspended::{write_suspended, SuspendedState, WithdrawnInput};
 use super::durable_host::wire_messages::entry_wire_message;
 use super::{
-    response_failure, response_success, HostedSession, KillCloseReason, RunAdmission, Worker,
+    lock_core, response_failure, response_success, HostedSession, KillCloseReason, RunAdmission,
+    Worker,
 };
 use crate::protocol::DaemonResponse;
 
@@ -223,10 +224,7 @@ impl Worker {
     // the error channel carries the whole response.
     #[allow(clippy::result_large_err)]
     pub(crate) fn require_created(&self, command_type: &str) -> Result<(), DaemonResponse> {
-        let core = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&self.core);
         if !core.created {
             return Err(response_failure(
                 None,
@@ -263,11 +261,7 @@ impl Worker {
             .cloned()
             .map_or_default(|servers| serde_json::from_value(servers).unwrap_or_default());
         // The agent cannot adopt a different MCP tool list mid-run.
-        let busy = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_busy();
+        let busy = lock_core(&self.core).is_busy();
         if !servers.is_empty() && busy {
             return response_failure(
                 None,
@@ -462,10 +456,7 @@ impl Worker {
         }
         let waiting_on = super::summary::read_waiting_on(&self.session).await;
         let left = super::summary::read_left(&self.session).await;
-        let mut core = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut core = lock_core(&self.core);
         core.note_waiting_on(waiting_on);
         let mut summary = self.summary_locked(&core);
         summary.left = left;
@@ -483,10 +474,7 @@ impl Worker {
         if let Err(response) = self.require_created("get_session_header") {
             return response;
         }
-        let core = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&self.core);
         let header = json!({
             "type": "session",
             "version": eukhe_core::session::CURRENT_SESSION_VERSION,
@@ -508,10 +496,7 @@ impl Worker {
         if let Err(response) = self.require_created("get_session_stats") {
             return response;
         }
-        let core = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&self.core);
         let Some(view) = core.view.as_ref() else {
             return response_failure(
                 None,
@@ -590,10 +575,7 @@ impl Worker {
         if let Err(response) = self.require_created("get_messages") {
             return response;
         }
-        let core = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&self.core);
         let messages: Vec<Value> = core.view.as_ref().map_or_default(|view| {
             crate::state_getters::mirror_context_rows(&view.translator.mirror().entries).collect()
         });
@@ -605,10 +587,7 @@ impl Worker {
             return response;
         }
         let snapshot = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             super::session_snapshot(&core)
         };
         response_success(
@@ -630,10 +609,7 @@ impl Worker {
             Err(response) => return response,
         };
         let inbox = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             core.view.as_ref().map_or_default(|view| view.inbox.clone())
         };
         let main_id = hosted.main().ok().map(|main| main.id());
@@ -667,10 +643,7 @@ impl Worker {
         if let Err(response) = self.require_created("get_last_assistant_text") {
             return response;
         }
-        let core = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&self.core);
         let text = core.view.as_ref().and_then(|view| {
             view.translator
                 .mirror()
@@ -727,18 +700,10 @@ impl Worker {
                 }
             }
         }
-        self.core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .created = false;
+        lock_core(&self.core).created = false;
         self.user_bash.abort();
         self.close_hosted_session().await;
-        let active_session_id = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .active_session_id
-            .clone();
+        let active_session_id = lock_core(&self.core).active_session_id.clone();
         let _ = self.emit_session_closed(&active_session_id, reason.session_closed_reason());
         // The announcement reaches every attached client before the kill
         // answers (TS writes it to each socket synchronously): the
@@ -805,20 +770,13 @@ impl Worker {
             Ok(hosted) => hosted,
             Err(response) => return response,
         };
-        let shown = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .anthropic_warning_shown;
+        let shown = lock_core(&self.core).anthropic_warning_shown;
         if shown {
             return response_success(None, NAME, None);
         }
         match meta::mark_anthropic_warning_shown(hosted.harness(), &BACKGROUND_CONTEXT).await {
             Ok(()) => {
-                self.core
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .anthropic_warning_shown = true;
+                lock_core(&self.core).anthropic_warning_shown = true;
                 response_success(None, NAME, None)
             }
             Err(error) => response_failure(None, NAME, &error.to_string(), None),
@@ -838,12 +796,7 @@ impl Worker {
         // its notice must not interleave with another rename's (the notice
         // would name a contradicted history).
         let _rename = self.rename_gate.lock().await;
-        let previous = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .session_name
-            .clone();
+        let previous = lock_core(&self.core).session_name.clone();
         let summary = match self.commit_session_name(&hosted, name).await {
             Ok(summary) => summary,
             Err(error) => return response_failure(None, command, &error.to_string(), None),
@@ -898,10 +851,7 @@ impl Worker {
         )
         .await?;
         let summary = {
-            let mut core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut core = lock_core(&self.core);
             core.session_name = Some(name.to_string());
             self.summary_locked(&core)
         };
@@ -1007,25 +957,19 @@ where
     F: FnOnce(SuspendedState) -> (SuspendedState, T),
 {
     let gate = {
-        let core = core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(core);
         std::sync::Arc::clone(&core.withdrawn_gate)
     };
     let _serialized = gate.lock().await;
     let current = {
-        let core = core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(core);
         withdrawn_of(&core)
     };
     let (next, outcome) = decide(current);
     let main = hosted.main()?;
     write_suspended(hosted.harness(), main.id(), &next, &BACKGROUND_CONTEXT).await?;
     {
-        let mut core = core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut core = lock_core(core);
         install_withdrawn(&mut core, &next);
         super::emit_action_update_locked(&mut core, events);
     }
@@ -1073,9 +1017,7 @@ pub(crate) async fn drain_withdrawn(
         WithdrawnList::Held => state.held.is_empty(),
     };
     let gate = {
-        let core = core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(core);
         if empty(&withdrawn_of(&core)) {
             return Ok(false);
         }
@@ -1088,9 +1030,7 @@ pub(crate) async fn drain_withdrawn(
     let admission = RunAdmission::enter(core).await;
     let _serialized = gate.lock().await;
     let current = {
-        let core = core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(core);
         withdrawn_of(&core)
     };
     if empty(&current) {
@@ -1121,9 +1061,7 @@ pub(crate) async fn drain_withdrawn(
 
     write_suspended(hosted.harness(), main.id(), &next, &BACKGROUND_CONTEXT).await?;
     {
-        let mut core = core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut core = lock_core(core);
         install_withdrawn(&mut core, &next);
         super::emit_action_update_locked(&mut core, events);
     }

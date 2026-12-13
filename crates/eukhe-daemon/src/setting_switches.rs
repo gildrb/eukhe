@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 use crate::model_switch::{apply_model, ModelSave, THINKING_LEVELS};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::durable_host::suspended::WithdrawnInput;
-use crate::worker::{model_metadata, Worker};
+use crate::worker::{lock_core, model_metadata, Worker};
 
 /// The queue-mode wire vocabulary (TS `AgentConnectionQueueMode`).
 const QUEUE_MODES: &[&str] = &["all", "one-at-a-time"];
@@ -138,12 +138,7 @@ impl Worker {
         // re-clamp run under the replacement gate.
         let _replacement_gate = self.replacement_gate.lock().await;
         let backward = payload.get("direction").and_then(Value::as_str) == Some("backward");
-        let scoped = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .scoped_models
-            .clone();
+        let scoped = lock_core(&self.core).scoped_models.clone();
         let current = match hosted.main() {
             Ok(main) => match main.agent(&BACKGROUND_CONTEXT).await {
                 Ok(agent) => agent.model,
@@ -197,10 +192,7 @@ impl Worker {
         // carries the clamped tier with the switched-to model.
         self.clamp_service_tier_for_model();
         self.push_roster_delta();
-        let service_tier = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        let service_tier = lock_core(&self.core)
             .active_service_tier
             .unwrap_or(ServiceTier::Auto);
         response_success(
@@ -224,10 +216,7 @@ impl Worker {
     /// model re-applies it.
     pub(crate) fn clamp_service_tier_for_model(&self) {
         let (changed, clamped) = {
-            let mut core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut core = lock_core(&self.core);
             let model = model_metadata(&core, &self.session);
             let clamped = effective_service_tier(core.service_tier, model.as_ref());
             let previous_active = core.active_service_tier;
@@ -250,10 +239,7 @@ impl Worker {
             return;
         };
         let default_tier = hosted.deps().settings.manager().get_default_service_tier();
-        self.core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .service_tier = Some(default_tier);
+        lock_core(&self.core).service_tier = Some(default_tier);
         self.clamp_service_tier_for_model();
     }
 
@@ -303,11 +289,7 @@ impl Worker {
                 }
             }
         }
-        self.core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .scoped_models
-            .clone_from(scoped);
+        lock_core(&self.core).scoped_models.clone_from(scoped);
         response_success(None, COMMAND, None)
     }
 
@@ -387,10 +369,7 @@ impl Worker {
             );
         };
         let (preference_changed, effective_changed, supported, effective) = {
-            let mut core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut core = lock_core(&self.core);
             let model = model_metadata(&core, &self.session);
             let effective = effective_service_tier(Some(tier), model.as_ref()).unwrap_or(tier);
             let supported = model_supports_service_tier(model.as_ref(), tier);
@@ -606,10 +585,7 @@ impl Worker {
             Err(response) => return response,
         };
         let withdrawn = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             core.view
                 .as_ref()
                 .filter(|view| view.translator.mirror().retry.is_some())

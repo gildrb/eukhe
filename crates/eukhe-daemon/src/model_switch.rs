@@ -23,7 +23,7 @@ use eukhe_types::pi_ai::{Model, ModelThinkingLevel};
 use serde_json::Value;
 
 use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::{HostedSession, Worker};
+use crate::worker::{lock_core, HostedSession, Worker};
 
 /// The setting a model switch saves the model in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,12 +213,7 @@ impl Worker {
         model: &Model,
     ) -> Option<DaemonResponse> {
         let selector = format!("{}/{}", model.provider, model.id);
-        let cwd = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .cwd
-            .clone();
+        let cwd = lock_core(&self.core).cwd.clone();
         let cwd = Path::new(&cwd);
         let allowlist = crate::model_allowlist::load(cwd, &self.config.agent_dir);
         let refusal = crate::model_allowlist::assert_allowed(&allowlist, &selector).err()?;

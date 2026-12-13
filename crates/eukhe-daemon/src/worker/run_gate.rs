@@ -9,7 +9,7 @@
 //! quiesce hold ([`timeouts::Derived::quiesce_hold_ms`]): a worker whose
 //! supervisor died while it decided does not stay quiesced.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -17,7 +17,7 @@ use eukhe_core::durable::pending::pending_work;
 use tokio::sync::Notify;
 
 use super::durable_host::bridge::inbox_previews;
-use super::{response_failure, response_success, DaemonResponse, SessionCore, Worker};
+use super::{lock_core, response_failure, response_success, DaemonResponse, SessionCore, Worker};
 use crate::timeouts;
 use crate::work_gate::{QuiesceAnswer, Work, WorkGate};
 
@@ -57,7 +57,7 @@ pub(crate) struct RunAdmission {
 impl RunAdmission {
     /// Pass the gate; wait while a quiesce holds it closed.
     pub(crate) async fn enter(core: &Arc<Mutex<SessionCore>>) -> Self {
-        let opened = Arc::clone(&lock(core).run_gate.opened);
+        let opened = Arc::clone(&lock_core(core).run_gate.opened);
         loop {
             // Register for the wake before the gate is read, so an open
             // between the read and the wait is not missed.
@@ -77,7 +77,7 @@ impl RunAdmission {
     ///
     /// [`Quiesced`] while a quiesce holds the gate closed.
     pub(crate) fn try_enter(core: &Arc<Mutex<SessionCore>>) -> Result<Self, Quiesced> {
-        let mut locked = lock(core);
+        let mut locked = lock_core(core);
         if locked.run_gate.gate.admits() {
             locked.run_gate.admissions += 1;
             Ok(Self {
@@ -91,13 +91,9 @@ impl RunAdmission {
 
 impl Drop for RunAdmission {
     fn drop(&mut self) {
-        let mut locked = lock(&self.core);
+        let mut locked = lock_core(&self.core);
         locked.run_gate.admissions = locked.run_gate.admissions.saturating_sub(1);
     }
-}
-
-fn lock(core: &Mutex<SessionCore>) -> std::sync::MutexGuard<'_, SessionCore> {
-    core.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Worker {
@@ -113,7 +109,7 @@ impl Worker {
         const COMMAND: &str = "worker_quiesce";
         let busy = || response_failure(None, COMMAND, "Session has work in flight", None);
         let epoch = {
-            let mut core = lock(&self.core);
+            let mut core = lock_core(&self.core);
             let work = if core.run_gate.admissions > 0 {
                 Work::Ongoing
             } else {
@@ -128,7 +124,7 @@ impl Worker {
             }
         };
         let durable_idle = background_work(&self.session, &self.user_bash).await == Work::Idle;
-        let mut core = lock(&self.core);
+        let mut core = lock_core(&self.core);
         if core.run_gate.epoch != epoch {
             // A release or a later quiesce changed the gate meanwhile.
             return busy();
@@ -144,7 +140,7 @@ impl Worker {
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(timeouts::derived().quiesce_hold_ms))
                         .await;
-                    let mut core = lock(&held);
+                    let mut core = lock_core(&held);
                     if core.run_gate.epoch == epoch {
                         core.run_gate.open();
                     }
@@ -160,7 +156,7 @@ impl Worker {
 
     /// `worker_release`: the idle shutdown did not commit; open the gate.
     pub(crate) fn handle_release(&self) -> DaemonResponse {
-        lock(&self.core).run_gate.open();
+        lock_core(&self.core).run_gate.open();
         response_success(None, "worker_release", None)
     }
 
@@ -170,7 +166,7 @@ impl Worker {
     /// input), an admitted run, then [`background_work`].
     pub(crate) async fn session_work(&self) -> Work {
         let shown = {
-            let core = lock(&self.core);
+            let core = lock_core(&self.core);
             if core.run_gate.admissions > 0 {
                 Work::Ongoing
             } else {
@@ -221,7 +217,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{lock, Quiesced, RunAdmission};
+    use super::{lock_core, Quiesced, RunAdmission};
     use crate::journal::WorkerRecoveryJournal;
     use crate::protocol::{response_failure, response_success};
     use crate::work_gate::{QuiesceAnswer, Work};
@@ -232,18 +228,18 @@ mod tests {
     async fn a_run_start_waits_at_a_quiesced_gate_until_it_opens() {
         let core = Arc::new(Mutex::new(SessionCore::test_core("/".to_string())));
         assert_eq!(
-            lock(&core).run_gate.gate.quiesce(Work::Idle),
+            lock_core(&core).run_gate.gate.quiesce(Work::Idle),
             QuiesceAnswer::Quiesced
         );
         assert_eq!(RunAdmission::try_enter(&core).err(), Some(Quiesced));
         let waiting = RunAdmission::enter(&core);
         tokio::pin!(waiting);
         assert!(futures::poll!(&mut waiting).is_pending());
-        lock(&core).run_gate.open();
+        lock_core(&core).run_gate.open();
         let admission = waiting.await;
-        assert_eq!(lock(&core).run_gate.admissions, 1);
+        assert_eq!(lock_core(&core).run_gate.admissions, 1);
         drop(admission);
-        assert_eq!(lock(&core).run_gate.admissions, 0);
+        assert_eq!(lock_core(&core).run_gate.admissions, 0);
     }
 
     /// A worker before its `create`: no session is open yet.

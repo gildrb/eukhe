@@ -356,9 +356,7 @@ mod tests {
 
     fn gates(attached: usize, rlm_depth: u32, paused: bool, bash: bool) -> ParkGates {
         let core = core(attached, rlm_depth);
-        let guard = core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = crate::worker::lock_core(&core);
         ParkGates::of(&guard, paused, bash)
     }
 
@@ -391,18 +389,10 @@ mod tests {
     fn a_live_park_never_releases() {
         let core = core(0, 1);
         {
-            let mut locked = core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut locked = crate::worker::lock_core(&core);
             locked.shutdown_requested = true;
         }
-        let gates = ParkGates::of(
-            &core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            false,
-            false,
-        );
+        let gates = ParkGates::of(&crate::worker::lock_core(&core), false, false);
         assert!(!child_release_due(gates, RunPark::Free));
         assert!(!child_release_due(gates, RunPark::Held));
     }

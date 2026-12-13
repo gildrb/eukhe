@@ -9,7 +9,7 @@ use eukhe_chord::context::BACKGROUND_CONTEXT;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use super::{ConnectionSink, OutboundFrame, Worker, WorkerConfig};
+use super::{lock_core, ConnectionSink, OutboundFrame, Worker, WorkerConfig};
 use crate::durable_test_support::{loop_sends, wait_busy};
 use crate::journal::{WorkerRecoveryJournal, WorkerRecoveryRecord};
 
@@ -548,10 +548,7 @@ async fn suspended_inputs_survive_a_worker_restart() {
     // The restarted worker's queue strip shows the suspended input: the
     // durable document seeded the cache.
     let snapshot = {
-        let core = second
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&second.core);
         super::session_snapshot(&core)
     };
     let texts = |items: &[eukhe_types::daemon::QueuedItem]| {
@@ -602,10 +599,7 @@ async fn an_input_pause_lease_holds_admissions_until_released() {
     assert!(!waiting.success, "{waiting:?}");
     assert_eq!(waiting.error.as_deref(), Some("Session input is paused"));
     let snapshot = {
-        let core = worker
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&worker.core);
         super::session_snapshot(&core)
     };
     assert_eq!(
@@ -643,10 +637,7 @@ async fn an_input_pause_lease_holds_admissions_until_released() {
     .await;
     assert_eq!(texts_of(&transcript, "user"), ["held"]);
     let snapshot = {
-        let core = worker
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let core = lock_core(&worker.core);
         super::session_snapshot(&core)
     };
     assert!(

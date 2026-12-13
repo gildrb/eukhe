@@ -255,11 +255,7 @@ pub(crate) async fn worker_rows(
 pub(crate) async fn wait_busy(worker: &crate::worker::Worker, busy: bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        let now = worker
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_busy();
+        let now = crate::worker::lock_core(&worker.core).is_busy();
         if now == busy {
             return;
         }

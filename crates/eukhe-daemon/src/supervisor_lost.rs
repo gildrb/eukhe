@@ -36,7 +36,7 @@ use eukhe_bend::wire::NAT_MAX;
 use eukhe_types::daemon::timing::WORKER_SUPERVISOR_CHECK_MS;
 
 use crate::work_gate::{orphan_decision, orphan_exit, OrphanExit};
-use crate::worker::{Worker, WORKER_SUPERVISOR_LOST_EXIT_MS_ENV};
+use crate::worker::{lock_core, Worker, WORKER_SUPERVISOR_LOST_EXIT_MS_ENV};
 
 /// Bounded probe: a supervisor socket that answers slower than this counts
 /// as unreachable for the window bookkeeping.
@@ -165,11 +165,7 @@ pub(crate) async fn hand_over(worker: &Worker, cause: HandoverCause) {
 /// first and then remove only the worker's own socket file, so a
 /// successor's live socket at the same path stays.
 pub(crate) async fn leave_orphaned(worker: &Worker) -> OrphanExit {
-    worker
-        .core
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .shutdown_requested = true;
+    lock_core(&worker.core).shutdown_requested = true;
     let exit = orphan_exit(worker.session_work().await);
     match exit {
         OrphanExit::Close => {

@@ -17,7 +17,7 @@ use eukhe_core::durable::children::{
 use serde_json::{json, Value};
 
 use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::{HostedSession, Worker};
+use crate::worker::{lock_core, HostedSession, Worker};
 
 fn cx() -> &'static Context {
     &BACKGROUND_CONTEXT
@@ -103,8 +103,7 @@ impl Worker {
             }));
             let core = Arc::clone(&self.core);
             host.set_parent_name_source(Arc::new(move || {
-                core.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                lock_core(&core)
                     .session_name
                     .clone()
                     .filter(|name| !name.is_empty())

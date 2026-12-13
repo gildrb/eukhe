@@ -52,7 +52,9 @@ use tokio::sync::Notify;
 use eukhe_core::kernel::shared::{host_handler, HostRequestHandlers};
 
 use crate::agent_message_ingest::{withdraw_queued, WithdrawnLane};
-use crate::worker::{submit_input, InputRequest, RunAdmission, SessionCore, SessionSlot, Worker};
+use crate::worker::{
+    lock_core, submit_input, InputRequest, RunAdmission, SessionCore, SessionSlot, Worker,
+};
 
 /// The kernel read a finished command's result before its notice
 /// delivered (the `bash.consumed` host request): the queued notice is
@@ -227,7 +229,7 @@ impl JobNotices {
         match &self.target {
             WakeTarget::Worker { session, core } => {
                 {
-                    let core = core.lock().unwrap_or_else(PoisonError::into_inner);
+                    let core = lock_core(core);
                     if !core.created || core.shutdown_requested {
                         return Ok(());
                     }

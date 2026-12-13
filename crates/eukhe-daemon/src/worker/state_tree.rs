@@ -21,7 +21,7 @@ use eukhe_types::daemon::{
 use serde_json::Value;
 use tokio::sync::watch;
 
-use super::{EventPump, HostedSession, OutboundFrame, SessionCore, Worker};
+use super::{lock_core, EventPump, HostedSession, OutboundFrame, SessionCore, Worker};
 use crate::protocol::{response_failure, response_success};
 
 /// Why the state tree did not convert to its wire form.
@@ -205,11 +205,7 @@ async fn forward_state_tree(
                     {
                         Some(Ok(update)) => {
                             sent = usize::try_from(update.cursor).ok();
-                            let active_session_id = core
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .active_session_id
-                                .clone();
+                            let active_session_id = lock_core(&core).active_session_id.clone();
                             let outbound = DaemonOutbound::StateTreeUpdate {
                                 active_session_id,
                                 update,

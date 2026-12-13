@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::durable_host::bridge::{content_preview, QueuedInput, QueuedMode};
 use crate::worker::durable_host::suspended::{resubmit_request, SuspendedState, WithdrawnInput};
-use crate::worker::{mutate_withdrawn, set_withdrawn};
+use crate::worker::{lock_core, mutate_withdrawn, set_withdrawn};
 use crate::worker::{HostedSession, Worker};
 
 const COMMAND: &str = "mutate_queued_message";
@@ -172,10 +172,7 @@ impl Worker {
         // The queue as the client saw it: inbox inputs, then the
         // withdrawn ones (suspended and held keep their membership).
         let mut queue: Vec<(Origin, QueuedInput)> = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             core.view
                 .iter()
                 .flat_map(|view| view.inbox.iter())
@@ -322,10 +319,7 @@ impl Worker {
         // The reordered withdrawn inputs keep each one's membership
         // (abort-suspended vs pause-held), and the durable store follows.
         let held_ids: std::collections::HashSet<_> = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             core.held.iter().map(|input| input.id).collect()
         };
         let mut withdrawn = Vec::new();
@@ -378,10 +372,7 @@ impl Worker {
             Ok(resumed) => resumed,
             Err(error) => return response_failure(None, RESUME, &error.to_string(), None),
         };
-        let queued = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        let queued = lock_core(&self.core)
             .view
             .as_ref()
             .is_some_and(|view| !view.inbox.is_empty());

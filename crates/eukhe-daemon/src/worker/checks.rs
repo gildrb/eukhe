@@ -9,7 +9,7 @@ use eukhe_types::daemon::agent_tree::CheckProgress;
 use eukhe_types::daemon::SessionEvent;
 use tokio::sync::broadcast::{error::RecvError, Receiver};
 
-use super::{emit_event_locked, EventPump, SessionCore};
+use super::{emit_event_locked, lock_core, EventPump, SessionCore};
 
 /// Send each report of `checks` as a `check_update` event. Ends with the
 /// session's feed, or when another follow took its place (`epoch` is no
@@ -24,9 +24,7 @@ pub(super) async fn forward_checks(
     loop {
         match checks.recv().await {
             Ok(check) => {
-                let mut core = core
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut core = lock_core(&core);
                 if core.budget_epoch != epoch {
                     return;
                 }

@@ -12,7 +12,7 @@ use eukhe_durable::session::SessionError;
 use futures::FutureExt;
 use serde_json::Value;
 
-use super::{response_failure, response_success, DaemonResponse, Worker};
+use super::{lock_core, response_failure, response_success, DaemonResponse, Worker};
 
 /// Why an idle wait ended without the session settling.
 #[derive(Debug, thiserror::Error)]
@@ -37,10 +37,7 @@ impl Worker {
     pub(crate) async fn handle_shutdown(&self) -> DaemonResponse {
         // The admission gate closes first: a racing command must see the
         // stop before the close starts.
-        self.core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .shutdown_requested = true;
+        lock_core(&self.core).shutdown_requested = true;
         self.side_questions
             .abort_all_and_settle(super::SIDE_QUESTION_SETTLE_TIMEOUT)
             .await;
@@ -61,10 +58,7 @@ impl Worker {
     /// the next worker resumes the run from the storage). The connection
     /// loop exits the process after replying.
     pub(crate) async fn handle_handover(&self) -> DaemonResponse {
-        self.core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .shutdown_requested = true;
+        lock_core(&self.core).shutdown_requested = true;
         crate::supervisor_lost::hand_over(self, crate::supervisor_lost::HandoverCause::Replaced)
             .await;
         response_success(None, "worker_handover", None)
@@ -80,10 +74,7 @@ impl Worker {
     /// rebind could not be written.
     pub(crate) async fn bind_scheduled_jobs(&self) -> anyhow::Result<()> {
         let binding = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             crate::scheduled_jobs::live_binding(&core)
         };
         if let Some((binding, artifact_dir)) = binding {

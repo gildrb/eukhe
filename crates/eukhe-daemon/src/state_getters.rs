@@ -31,7 +31,7 @@ use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::durable_host::wire_messages::{
     assistant_context_tokens, entry_wire_message_with, transcript_messages_of, transcript_rows,
 };
-use crate::worker::{model_metadata, HostedSession, Worker};
+use crate::worker::{lock_core, model_metadata, HostedSession, Worker};
 
 impl Worker {
     /// `get_connection_state`: the connection state block (the same shape
@@ -43,10 +43,7 @@ impl Worker {
             return response;
         }
         let state = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             self.connection_state_locked(&core)
         };
         let mut value = serde_json::to_value(&state).unwrap_or(Value::Null);
@@ -70,10 +67,7 @@ impl Worker {
             Err(response) => return response,
         };
         let (label, ledger, model, session_id, parent_id) = {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             (
                 core.session_name
                     .clone()
@@ -153,10 +147,7 @@ impl Worker {
     /// (create/attach).
     pub(crate) fn poke_context_tree_refresh(&self) {
         let request = self.session.get().and_then(|hosted| {
-            let core = self
-                .core
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let core = lock_core(&self.core);
             (!core.session_id.is_empty()).then(|| WalkRequest {
                 session_id: core.session_id.clone(),
                 session_file: core.session_file().map(std::path::PathBuf::from),
@@ -214,11 +205,7 @@ impl Worker {
             Ok(read) => read,
             Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
         };
-        let service_tier = self
-            .core
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .service_tier;
+        let service_tier = lock_core(&self.core).service_tier;
         response_success(
             None,
             COMMAND,

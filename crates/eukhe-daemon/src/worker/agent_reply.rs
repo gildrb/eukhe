@@ -27,7 +27,7 @@ use eukhe_types::pi_ai::UserContent;
 use serde_json::{json, Value};
 
 use super::durable_host::wire_messages::{entry_data, entry_wire_message};
-use super::{HostedSession, SessionCore, Worker};
+use super::{lock_core, HostedSession, SessionCore, Worker};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 
 /// How long one delivery waits on the supervisor.
@@ -121,7 +121,7 @@ impl AgentReplies {
     /// delivery failure is logged; the next run end retries it.
     pub(crate) async fn deliver_latest(&self, core: &Mutex<SessionCore>) {
         let (owed, answer, from) = {
-            let core = core.lock().unwrap_or_else(PoisonError::into_inner);
+            let core = lock_core(core);
             let Some(view) = core.view.as_ref() else {
                 return;
             };
