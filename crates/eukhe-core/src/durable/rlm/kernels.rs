@@ -75,18 +75,6 @@ fn restored_notice(result: &RestoreResult) -> Option<CustomNotice> {
     ))
 }
 
-/// The `python_skills_unavailable` row for a boot whose skill imports
-/// failed (`skills_unavailable_notice::notice_message`).
-fn skills_notice(errors: &UnavailablePythonSkills) -> CustomNotice {
-    let message = skills_unavailable_notice::notice_message(errors);
-    CustomNotice::new(
-        message.custom_type,
-        skills_unavailable_notice::notice_content(errors),
-        message.display,
-        message.details,
-    )
-}
-
 /// What the session adds to the environment of its kernels and of the
 /// `bash` tool's external steps: the agent dir, the chat-memory flag (a
 /// chat-memory session remembers through the chat: the kernel's
@@ -186,7 +174,7 @@ impl KernelPool {
         let on_unavailable_skills: UnavailableSkillsCallback = {
             let notices = Arc::clone(&notices);
             Arc::new(move |errors: &UnavailablePythonSkills| {
-                lock(&notices).push(skills_notice(errors));
+                lock(&notices).push(skills_unavailable_notice::notice(errors));
             })
         };
         let env = session_env(&deps);
@@ -430,9 +418,7 @@ pub(crate) async fn submit_notice(
     cx: &eukhe_chord::context::Context,
 ) -> anyhow::Result<()> {
     let entry = notice.draft()?;
-    let Some(conversation) = harness.conversation(conversation_id, cx).await? else {
-        anyhow::bail!("conversation {conversation_id} does not exist");
-    };
+    let conversation = super::require_conversation(harness, conversation_id, cx).await?;
     conversation
         .submit(
             SubmissionDraft::Write(WriteSubmissionDraft {

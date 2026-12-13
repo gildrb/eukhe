@@ -33,6 +33,7 @@ use serde_json::{json, Value};
 use tokio::sync::Notify;
 
 use super::host::optional;
+use super::jobs::{find_job, job_id};
 use super::RlmRuntime;
 use crate::durable::jobs::Job;
 use crate::durable::JobSettledSink;
@@ -57,7 +58,7 @@ pub(crate) struct Ask {
     pub(crate) named: Option<Vec<String>>,
     /// The calling kernel's `bash()` handles the wait covers, each settled
     /// or not when the wait began.
-    pub(crate) local: Vec<bool>,
+    pub(crate) local: Vec<Target>,
     /// The length asked, in seconds; `None`: the cap.
     pub(crate) timeout_secs: Option<u64>,
 }
@@ -186,13 +187,7 @@ pub(crate) async fn wait(
         Some(ids) => (
             Targets::Named,
             ids.iter()
-                .map(|job| {
-                    deps.jobs
-                        .agent_jobs()
-                        .into_iter()
-                        .find(|held| held.id().as_str() == job)
-                        .ok_or_else(|| WaitError::UnknownJob(job.clone()))
-                })
+                .map(|job| find_job(runtime, job).ok_or_else(|| WaitError::UnknownJob(job.clone())))
                 .collect::<Result<Vec<Job>, WaitError>>()?,
         ),
     };
@@ -201,12 +196,15 @@ pub(crate) async fn wait(
     let length = Duration::from_secs(wait_any::timeout_secs(ask.timeout_secs));
     let deadline = tokio::time::Instant::now() + length;
     let mut pulse = deps.jobs.pulse();
-    let mut local = ask.local;
+    // The local prefix persists across polls. Rebuild only the jobs and children.
+    let mut targets = ask.local;
+    let local_count = targets.len();
     let mut aborted = false;
     let abort = futures::FutureExt::fuse(abort);
     futures::pin_mut!(abort);
     loop {
         pulse.borrow_and_update();
+        targets.truncate(local_count);
         let cancelled = {
             let mut state = registered
                 .events
@@ -214,8 +212,8 @@ pub(crate) async fn wait(
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             for index in state.settled.drain(..) {
-                if let Some(settled) = local.get_mut(index) {
-                    *settled = true;
+                if let Some(settled) = targets.get_mut(index) {
+                    *settled = Target::Ready;
                 }
             }
             state.cancelled
@@ -228,16 +226,6 @@ pub(crate) async fn wait(
         // on its way: without it a wait polling between the hand-off (the
         // job reads delivered) and the queueing found nothing pending.
         let message = deps.jobs.queued_input(conversation) || deps.jobs.notice_in_admission();
-        let mut targets: Vec<Target> = local
-            .iter()
-            .map(|settled| {
-                if *settled {
-                    Target::Ready
-                } else {
-                    Target::Running
-                }
-            })
-            .collect();
         targets.extend(watching.jobs.iter().map(Job::target));
         targets.extend(std::iter::repeat_n(Target::Running, children));
         let signals = Signals {
@@ -261,7 +249,7 @@ pub(crate) async fn wait(
         }
         match wait_any::poll(mode, signals, &targets) {
             Pick::Take(index) => {
-                return Ok(match index.checked_sub(local.len()) {
+                return Ok(match index.checked_sub(local_count) {
                     None => Ended::Local(index),
                     Some(at) => {
                         // Running children are never taken: past the
@@ -278,12 +266,8 @@ pub(crate) async fn wait(
             Pick::Wait => {}
         }
         tokio::select! {
-            changed = pulse.changed() => {
-                if changed.is_err() {
-                    // The table went away: the session closed.
-                    aborted = true;
-                }
-            }
+            // The table went away: the session closed.
+            changed = pulse.changed() => aborted |= changed.is_err(),
             () = registered.events.notify.notified() => {}
             () = tokio::time::sleep_until(deadline) => {}
             () = &mut abort, if !aborted => aborted = true,
@@ -388,12 +372,9 @@ pub(crate) fn ask_of(data: &Value) -> Result<Ask, WaitError> {
         items
             .iter()
             .map(|item| {
-                item.as_str()
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned)
-                    .ok_or(WaitError::Malformed(
-                        "targets must be non-empty job id strings",
-                    ))
+                job_id(item).map(str::to_owned).ok_or(WaitError::Malformed(
+                    "targets must be non-empty job id strings",
+                ))
             })
             .collect::<Result<Vec<String>, WaitError>>()
     })
@@ -404,13 +385,13 @@ pub(crate) fn ask_of(data: &Value) -> Result<Ask, WaitError> {
     .into_iter()
     .flatten()
     .map(|item| match item.as_str() {
-        Some("ready") => Ok(true),
-        Some("running") => Ok(false),
+        Some("ready") => Ok(Target::Ready),
+        Some("running") => Ok(Target::Running),
         Some(_) | None => Err(WaitError::Malformed(
             "local must list \"ready\" or \"running\"",
         )),
     })
-    .collect::<Result<Vec<bool>, WaitError>>()?;
+    .collect::<Result<Vec<Target>, WaitError>>()?;
     let timeout_secs = optional(data.get("timeout_s"), Value::as_u64, || {
         WaitError::Malformed("timeout_s must be a non-negative integer")
     })?;
@@ -435,39 +416,38 @@ pub(crate) fn served(code: &str) -> Option<Ask> {
     if lines.next().is_some() {
         return None;
     }
-    let call = match line.strip_prefix("print(") {
-        Some(inner) => inner.strip_suffix(')')?.trim(),
-        None => line,
-    };
+    let call = line
+        .strip_prefix("print(")
+        .and_then(|inner| inner.strip_suffix(')'))
+        .map_or(line, str::trim);
     let call = call.strip_prefix("await")?.trim_start();
     let call = call
         .strip_prefix("rlm.jobs.wait")
         .or_else(|| call.strip_prefix("jobs.wait"))?
         .trim_start();
     let args = call.strip_prefix('(')?.strip_suffix(')')?;
-    let mut selection = None;
+    let mut target_arg = None;
     let mut timeout_secs = None;
     for arg in split_top(args)? {
-        let arg = arg.trim();
-        if arg.is_empty() {
-            continue;
-        }
         if let Some(value) = arg.strip_prefix("timeout_s") {
             timeout_secs = Some(seconds(keyword_value(value)?)?);
             continue;
         }
-        if selection.is_some() {
+        if target_arg.is_some() {
             return None;
         }
-        let value = match arg.strip_prefix("targets") {
+        target_arg = Some(match arg.strip_prefix("targets") {
             Some(value) => keyword_value(value)?,
             None if timeout_secs.is_none() => arg,
             None => return None,
-        };
-        selection = Some(targets(value)?);
+        });
     }
+    let named = match target_arg {
+        None | Some("None") => None,
+        Some(value) => Some(targets(value)?),
+    };
     Some(Ask {
-        named: selection.and_then(Selection::named),
+        named,
         local: Vec::new(),
         timeout_secs,
     })
@@ -477,9 +457,9 @@ fn keyword_value(after_name: &str) -> Option<&str> {
     Some(after_name.trim_start().strip_prefix('=')?.trim())
 }
 
-/// `args` split at its top-level commas; `None` when a bracket or quote
-/// does not close.
-fn split_top(args: &str) -> Option<Vec<&str>> {
+/// Nonempty items split at top-level commas, for both arguments and target
+/// lists; `None` when a bracket or quote does not close.
+fn split_top(args: &str) -> Option<impl Iterator<Item = &str>> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut quote: Option<char> = None;
@@ -501,32 +481,16 @@ fn split_top(args: &str) -> Option<Vec<&str>> {
         return None;
     }
     parts.push(&args[start..]);
-    Some(parts)
+    Some(
+        parts
+            .into_iter()
+            .map(str::trim)
+            .filter(|item| !item.is_empty()),
+    )
 }
 
-/// What a literal target selects.
-enum Selection {
-    /// `None`: all of the agent's work.
-    All,
-    /// The job ids named.
-    Ids(Vec<String>),
-}
-
-impl Selection {
-    fn named(self) -> Option<Vec<String>> {
-        match self {
-            Self::All => None,
-            Self::Ids(ids) => Some(ids),
-        }
-    }
-}
-
-/// A literal target: `None` (all work), a job id string, or a list or
-/// tuple of them.
-fn targets(value: &str) -> Option<Selection> {
-    if value == "None" {
-        return Some(Selection::All);
-    }
+/// The named targets: a literal job id string, or a list or tuple of them.
+fn targets(value: &str) -> Option<Vec<String>> {
     let inner = value
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
@@ -537,14 +501,11 @@ fn targets(value: &str) -> Option<Selection> {
         });
     let ids = match inner {
         Some(inner) => split_top(inner)?
-            .into_iter()
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
             .map(string)
             .collect::<Option<Vec<String>>>()?,
         None => vec![string(value)?],
     };
-    (!ids.is_empty()).then_some(Selection::Ids(ids))
+    (!ids.is_empty()).then_some(ids)
 }
 
 /// A quoted string literal without escapes.

@@ -54,8 +54,9 @@ use eukhe_chord::context::Context;
 use eukhe_chord::json::JsonError;
 use eukhe_durable::harness::define::define_extension;
 use eukhe_durable::harness::types::{Agent, Extension, ModelRef, ToolExecutionApi};
+use eukhe_durable::harness::{Conversation, Harness};
 use eukhe_durable::types::{ConversationId, EntryDraft};
-use eukhe_types::pi_ai::UserContent;
+use eukhe_types::pi_ai::{AssistantMessage, StopReason, UserContent};
 use futures::FutureExt;
 use serde_json::Value;
 
@@ -153,18 +154,36 @@ pub(crate) struct RlmRuntime {
     waits: wait::Waits,
 }
 
+async fn require_conversation(
+    harness: &Harness,
+    id: ConversationId,
+    cx: &Context,
+) -> anyhow::Result<Conversation> {
+    harness
+        .conversation(id, cx)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("conversation {id} does not exist"))
+}
+
+/// Both query and refinement accept a length-limited reply. The caller
+/// supplies its own diagnostics when the provider gave no usable answer.
+fn model_reply(
+    reply: AssistantMessage,
+    failed: impl FnOnce(StopReason) -> String,
+    unfinished: &'static str,
+) -> Result<AssistantMessage, String> {
+    match reply.stop_reason {
+        StopReason::Stop | StopReason::Length | StopReason::ToolUse => Ok(reply),
+        StopReason::Error | StopReason::Aborted => Err(reply
+            .error_message
+            .unwrap_or_else(|| failed(reply.stop_reason))),
+        StopReason::Pending | StopReason::Deferred => Err(unfinished.to_owned()),
+    }
+}
+
 impl RlmRuntime {
-    async fn conversation(
-        &self,
-        id: ConversationId,
-        cx: &Context,
-    ) -> anyhow::Result<eukhe_durable::harness::Conversation> {
-        self.deps
-            .harness
-            .require()?
-            .conversation(id, cx)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("conversation {id} does not exist"))
+    async fn conversation(&self, id: ConversationId, cx: &Context) -> anyhow::Result<Conversation> {
+        require_conversation(&self.deps.harness.require()?, id, cx).await
     }
 
     /// The conversation a host request targets (the requesting cell's

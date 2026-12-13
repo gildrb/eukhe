@@ -40,7 +40,7 @@ use eukhe_durable::harness::types::{
 };
 use eukhe_durable::harness::{OutputLimits, Truncation};
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_types::job::{CellStatus, JobId};
+use eukhe_types::job::JobId;
 use eukhe_types::output::describe_bound;
 use eukhe_types::pi_ai::{ImageContent, JsonValue as PiJsonValue, TextContent, UserContentBlock};
 use eukhe_types::shell::{ShellEffect, ShellEffects};
@@ -348,7 +348,7 @@ async fn execute(
                         cell_output.lock().unwrap_or_else(PoisonError::into_inner);
                     settle_detached(joined, &mut cell_output, &kernel)
                 };
-                tracing::debug!(job = %job_id, status = status.label(), "detached cell settled");
+                tracing::debug!(job = %job_id, status = status.as_str(), "detached cell settled");
                 settle.settle(status, output, sink.as_ref());
             });
             return Ok(detached);
@@ -357,11 +357,7 @@ async fn execute(
     let result = match executed {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => return kernel_failure(cx, &error),
-        Err(error) => {
-            return Err(SessionError::error(format!(
-                "the cell's task failed: {error}"
-            )))
-        }
+        Err(error) => return Err(SessionError::error(task_failure(&error))),
     };
     if let Some(error) = output_failure
         .lock()
@@ -446,6 +442,10 @@ fn settled_projection(
     (text, diagnostics)
 }
 
+fn task_failure(error: &tokio::task::JoinError) -> String {
+    format!("the cell's task failed: {error}")
+}
+
 /// A detached cell's end as its job's status and model-facing output: the
 /// same projection a foreground call settles with, its diagnostics rendered
 /// after it.
@@ -453,25 +453,19 @@ fn settle_detached(
     joined: Result<anyhow::Result<ExecuteResult>, tokio::task::JoinError>,
     cell_output: &mut BoundedOutput,
     kernel: &ConversationKernel,
-) -> (CellStatus, String) {
+) -> (ExecuteStatus, String) {
     let failure = match joined {
         Ok(Ok(result)) => {
             let (text, diagnostics) = settled_projection(&result, cell_output, kernel);
-            let status = match result.status {
-                ExecuteStatus::Ok => CellStatus::Ok,
-                ExecuteStatus::Error => CellStatus::Error,
-                ExecuteStatus::Aborted => CellStatus::Aborted,
-                ExecuteStatus::Killed => CellStatus::Killed,
-            };
-            return (status, with_diagnostics(text, &diagnostics));
+            return (result.status, with_diagnostics(text, &diagnostics));
         }
         Ok(Err(error)) => format!("{error:#}"),
-        Err(error) => format!("the cell's task failed: {error}"),
+        Err(error) => task_failure(&error),
     };
     cell_output.push_part(&failure);
     let (text, bounded) = cell_output.projection();
     (
-        CellStatus::Error,
+        ExecuteStatus::Error,
         with_diagnostics(text, bounded.as_slice()),
     )
 }
@@ -573,9 +567,7 @@ async fn serve_wait(
             "startedAtMs": holder.started_at_ms(),
         },
     }));
-    if let Err(error) = api.details(waiting, cx).await {
-        tracing::debug!(%error, "python waiting status not published");
-    }
+    publish_details(api, cx, waiting, "python waiting status not published").await;
     match wait::wait(runtime, conversation, ask, None, call_aborted(cx)).await {
         Ok(wait::Ended::Cancelled) => {
             Err(aborted(cx).unwrap_or_else(|| SessionError::error("aborted")))
@@ -597,6 +589,18 @@ async fn serve_wait(
     }
 }
 
+/// Progress is best effort. A client failing to observe it must not stop the cell.
+async fn publish_details(
+    api: &Arc<dyn ToolExecutionApi>,
+    cx: &Context,
+    details: JsonValue,
+    failure: &'static str,
+) {
+    if let Err(error) = api.details(details, cx).await {
+        tracing::debug!(%error, "{failure}");
+    }
+}
+
 /// Start (or reuse) the kernel; startup stages reach the call's details as
 /// `{status: "starting", message}` (the old partial update's text and
 /// `status`). Once the kernel is up, a call that showed a stage moves its
@@ -614,33 +618,27 @@ async fn ensure_kernel(
         // after that has nobody to show it to.
         let _unobserved = progress_tx.send(message.to_owned());
     });
-    let ensure = kernel.provisioner.ensure(Some(on_progress), signal).fuse();
+    let ensure = kernel.provisioner.ensure(Some(on_progress), signal);
     futures::pin_mut!(ensure);
-    let mut progress_open = true;
     let mut showed_stage = false;
-    loop {
+    let manager = loop {
         tokio::select! {
-            manager = &mut ensure => {
-                if showed_stage && manager.is_ok() {
-                    let details = JsonValue::from(json!({ "status": "running" }));
-                    if let Err(error) = api.details(details, cx).await {
-                        tracing::debug!(%error, "python running status not published");
-                    }
-                }
-                return manager;
+            manager = &mut ensure => break manager,
+            message = progress_rx.recv() => {
+                let Some(message) = message else {
+                    break ensure.await;
+                };
+                let details = JsonValue::from(json!({ "status": "starting", "message": message }));
+                publish_details(api, cx, details, "python startup progress not published").await;
+                showed_stage = true;
             }
-            message = progress_rx.recv(), if progress_open => match message {
-                Some(message) => {
-                    let details = JsonValue::from(json!({ "status": "starting", "message": message }));
-                    if let Err(error) = api.details(details, cx).await {
-                        tracing::debug!(%error, "python startup progress not published");
-                    }
-                    showed_stage = true;
-                }
-                None => progress_open = false,
-            },
         }
+    };
+    if showed_stage && manager.is_ok() {
+        let details = JsonValue::from(json!({ "status": "running" }));
+        publish_details(api, cx, details, "python running status not published").await;
     }
+    manager
 }
 
 /// Commit the notices the kernel boot owes the model (a revived snapshot,

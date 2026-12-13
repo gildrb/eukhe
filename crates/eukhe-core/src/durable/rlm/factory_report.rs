@@ -6,18 +6,18 @@
 //! a turn, a busy one takes it when its turn ends. The run's ledger seq
 //! keys the request id, so a repeated report is admitted once.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};
 use eukhe_types::input_origin::{InputOrigin, Report};
 use eukhe_types::job::{CellStatus, JobId};
 use eukhe_types::pi_ai::UserContent;
-use futures::FutureExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::super::{HostCall, HostCallHandler};
-use super::{background, RlmRuntime};
+use super::super::HostCall;
+use super::host::serve_with_error;
+use super::{background, require_conversation, RlmRuntime};
 use crate::durable::entries::input_entry;
 use crate::durable::main_conversation::main_conversation_id;
 use crate::durable::messages::JOB_SETTLED_CUSTOM_TYPE;
@@ -61,17 +61,11 @@ struct FactoryReport {
 }
 
 pub(super) fn register(runtime: &Arc<RlmRuntime>) {
-    let weak: Weak<RlmRuntime> = Arc::downgrade(runtime);
-    let handler: HostCallHandler = Arc::new(move |call: HostCall| {
-        let weak = Weak::clone(&weak);
-        async move {
-            let runtime = weak.upgrade().ok_or_else(|| {
-                anyhow::anyhow!("the session ended before the report could be delivered")
-            })?;
-            deliver(&runtime, &call).await
-        }
-        .boxed()
-    });
+    let handler = serve_with_error(
+        runtime,
+        "the session ended before the report could be delivered",
+        deliver,
+    );
     runtime
         .deps
         .host_requests
@@ -81,8 +75,8 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) {
 /// Admit the report into the conversation of the cell that sent it, else
 /// the session's main conversation (a run's control loop outlives the cell
 /// that started it). A closing session admits none.
-async fn deliver(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value> {
-    let report: FactoryReport = serde_json::from_value(call.data.clone())
+async fn deliver(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
+    let report: FactoryReport = serde_json::from_value(call.data)
         .map_err(|error| anyhow::anyhow!("factory.report: {error}"))?;
     let job = JobId::new(format!("factory-{}", report.run_id))?;
     let cx = background();
@@ -91,10 +85,7 @@ async fn deliver(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value>
         Some(api) => api.conversation_id(),
         None => main_conversation_id(&harness, &cx).await?,
     };
-    let conversation = harness
-        .conversation(conversation_id, &cx)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("conversation {conversation_id} does not exist"))?;
+    let conversation = require_conversation(&harness, conversation_id, &cx).await?;
     let status = report.state.status();
     let header = Report::JobSettled {
         job: job.clone(),

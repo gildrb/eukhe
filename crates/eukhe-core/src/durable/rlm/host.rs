@@ -14,6 +14,8 @@ use crate::cron::rlm_heartbeat::{handle_rlm_heartbeat_host_request, SessionBindi
 use crate::cron::store::AgentCronJobStore;
 use crate::kernel::shared::{HostRequestHandlers, HostRequestPayload};
 
+pub(super) const SESSION_ENDED: &str = "the session ended before the request could be served";
+
 /// A session request keeps its owner alive only while being served. Upgrade
 /// on the first poll, not when the registry hands out the future.
 pub(super) fn serve<T, F>(
@@ -24,13 +26,23 @@ where
     T: Send + Sync + 'static,
     F: Future<Output = anyhow::Result<Value>> + Send + 'static,
 {
+    serve_with_error(owner, SESSION_ENDED, answer)
+}
+
+pub(super) fn serve_with_error<T, F>(
+    owner: &Arc<T>,
+    ended: &'static str,
+    answer: impl Fn(Arc<T>, HostCall) -> F + Copy + Send + Sync + 'static,
+) -> HostCallHandler
+where
+    T: Send + Sync + 'static,
+    F: Future<Output = anyhow::Result<Value>> + Send + 'static,
+{
     let weak = Arc::downgrade(owner);
     Arc::new(move |call| {
         let weak = Weak::clone(&weak);
         async move {
-            let owner = weak.upgrade().ok_or_else(|| {
-                anyhow::anyhow!("the session ended before the request could be served")
-            })?;
+            let owner = weak.upgrade().ok_or_else(|| anyhow::anyhow!(ended))?;
             answer(owner, call).await
         }
         .boxed()

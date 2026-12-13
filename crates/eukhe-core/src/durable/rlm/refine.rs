@@ -23,7 +23,7 @@ use eukhe_durable::harness::types::{GenerationHooks, HookApi, HookRegistration, 
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery, GENERATION_TASK};
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, EntryDraft};
-use eukhe_types::pi_ai::{AssistantContentBlock, Message, StopReason, UserContent, UserMessage};
+use eukhe_types::pi_ai::{AssistantContentBlock, Message, UserContent, UserMessage};
 use futures::FutureExt;
 use serde::Deserialize;
 
@@ -428,18 +428,12 @@ pub(crate) fn refiner(
 pub(crate) fn completed(
     reply: eukhe_types::pi_ai::AssistantMessage,
 ) -> anyhow::Result<eukhe_types::pi_ai::AssistantMessage> {
-    match reply.stop_reason {
-        StopReason::Error | StopReason::Aborted => anyhow::bail!(
-            "{}",
-            reply
-                .error_message
-                .unwrap_or_else(|| "refinement request failed".to_string())
-        ),
-        StopReason::Pending | StopReason::Deferred => {
-            anyhow::bail!("refinement request did not complete")
-        }
-        StopReason::Stop | StopReason::Length | StopReason::ToolUse => Ok(reply),
-    }
+    super::model_reply(
+        reply,
+        |_| "refinement request failed".to_owned(),
+        "refinement request did not complete",
+    )
+    .map_err(anyhow::Error::msg)
 }
 
 /// Strip display-only `local:`/`global:` prefixes from proposal edit ids.

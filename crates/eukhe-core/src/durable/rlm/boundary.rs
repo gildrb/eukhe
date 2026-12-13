@@ -10,11 +10,12 @@
 //!   requesting tool round ends (see `refine.rs`), so a crash before then
 //!   keeps the request.
 
+use std::future::Future;
 use std::sync::{Arc, Weak};
 
 use eukhe_ai::utils::context_tokens::{calculate_context_tokens, model_tokenizer};
 use eukhe_chord::context::Context;
-use eukhe_chord::json::{from_json, to_json, JsonValue};
+use eukhe_chord::json::{from_json, to_json, JsonError, JsonValue};
 use eukhe_durable::documents::{ConversationDoc, DocDefinition};
 use eukhe_durable::entries::COMPACTION_ENTRY;
 use eukhe_durable::harness::agent::resolve_settings;
@@ -22,19 +23,17 @@ use eukhe_durable::harness::compaction::{context_tokens, select_cut};
 use eukhe_durable::harness::types::{CompactionReason, ContextView, ToolExecutionApiExt};
 use eukhe_durable::harness::{LiveState, LIVE_DOC};
 use eukhe_durable::session::SessionResult;
-use eukhe_durable::types::{ConversationId, DocumentReaderExt, LatestFork};
+use eukhe_durable::types::{ConversationId, DocumentReaderExt, JsonObject, LatestFork};
 use eukhe_tokens::Tokenizer;
 use eukhe_types::pi_ai::Message;
-use futures::future::BoxFuture;
 use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::super::{HostCall, HostCallHandler};
-use super::host::optional;
+use super::host::{optional, SESSION_ENDED};
 use super::{background, RlmRuntime};
 
-const SESSION_ENDED: &str = "the session ended before the request could be served";
 const NO_TURN_COMPACT: &str =
     "no active turn; compaction can only be requested while a turn is running";
 const NO_TURN_REFINE: &str = "no active turn; refine can only be requested while a turn is running";
@@ -103,12 +102,18 @@ pub(super) fn refine_harness_dir(runtime: &RlmRuntime) -> Option<std::path::Path
     crate::refinement::get_local_harness_state_dir(runtime.deps.storage_dir.as_deref())
 }
 
-type Handle = fn(Arc<RlmRuntime>, HostCall) -> BoxFuture<'static, anyhow::Result<Value>>;
-
-fn handler(weak: &Weak<RlmRuntime>, handle: Handle) -> HostCallHandler {
+/// Unlike handlers acquired on first poll, a boundary request pins the
+/// runtime as soon as the kernel dispatches it.
+fn handler<F>(
+    weak: &Weak<RlmRuntime>,
+    handle: fn(Arc<RlmRuntime>, HostCall) -> F,
+) -> HostCallHandler
+where
+    F: Future<Output = anyhow::Result<Value>> + Send + 'static,
+{
     let weak = Weak::clone(weak);
     Arc::new(move |call: HostCall| match weak.upgrade() {
-        Some(runtime) => handle(runtime, call),
+        Some(runtime) => handle(runtime, call).boxed(),
         None => futures::future::ready(Err(anyhow::anyhow!(SESSION_ENDED))).boxed(),
     })
 }
@@ -124,12 +129,18 @@ fn no_active_turn(reason: &'static str) -> Value {
     json!({ "scheduled": false, "reason": reason })
 }
 
+fn decode_snapshot<T: Default + serde::de::DeserializeOwned>(
+    snapshot: Option<Arc<JsonObject>>,
+) -> Result<T, JsonError> {
+    match snapshot {
+        Some(value) => from_json(&JsonValue::Object(value)),
+        None => Ok(T::default()),
+    }
+}
+
 async fn live(runtime: &RlmRuntime, id: ConversationId, cx: &Context) -> anyhow::Result<LiveState> {
     let harness = runtime.deps.harness.require()?;
-    Ok(match harness.snapshot(&LIVE_DOC, id, cx).await? {
-        Some(value) => from_json(&JsonValue::Object(value))?,
-        None => LiveState::default(),
-    })
+    Ok(decode_snapshot(harness.snapshot(&LIVE_DOC, id, cx).await?)?)
 }
 
 /// The conversation's context size (TS `getContextUsage`): the last
@@ -137,10 +148,7 @@ async fn live(runtime: &RlmRuntime, id: ConversationId, cx: &Context) -> anyhow:
 /// `tokenizer`) of what follows; `None` right after a compaction, before a
 /// response measured the compacted context.
 fn context_size(view: &ContextView, tokenizer: &Tokenizer) -> Option<u64> {
-    let compacted = view
-        .head
-        .as_deref()
-        .is_some_and(|head| COMPACTION_ENTRY.is(Some(head)));
+    let compacted = COMPACTION_ENTRY.is(view.head.as_deref());
     if compacted {
         let measured_after = view
             .contributions
@@ -158,100 +166,85 @@ fn context_size(view: &ContextView, tokenizer: &Tokenizer) -> Option<u64> {
     Some(context_tokens(view, &[], tokenizer))
 }
 
-fn compact_status(
-    runtime: Arc<RlmRuntime>,
-    call: HostCall,
-) -> BoxFuture<'static, anyhow::Result<Value>> {
-    async move {
-        let cx = background();
-        let (id, agent) = runtime.target(call.call.as_ref(), &cx).await?;
-        let model = agent
-            .model
-            .as_ref()
-            .and_then(|model| runtime.model(model))
-            .filter(|model| model.context_window > 0);
-        let (tokens, window_value, percent) = match &model {
-            Some(model) => {
-                let window = model.context_window;
-                let view = runtime
-                    .conversation(id, &cx)
-                    .await?
-                    .context(
-                        &cx,
-                        eukhe_durable::harness::types::ContextOptions::default(),
-                    )
-                    .await?;
-                let tokens = context_size(&view, &model_tokenizer(model));
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "token counts are JS numbers, far below 2^53"
-                )]
-                let percent = tokens.map(|tokens| tokens as f64 / window as f64 * 100.0);
-                (
-                    tokens.map_or(Value::Null, Value::from),
-                    Value::from(window),
-                    percent.map_or(Value::Null, Value::from),
+async fn compact_status(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
+    let cx = background();
+    let (id, agent) = runtime.target(call.call.as_ref(), &cx).await?;
+    let model = agent
+        .model
+        .as_ref()
+        .and_then(|model| runtime.model(model))
+        .filter(|model| model.context_window > 0);
+    let (tokens, window_value, percent) = match &model {
+        Some(model) => {
+            let window = model.context_window;
+            let view = runtime
+                .conversation(id, &cx)
+                .await?
+                .context(
+                    &cx,
+                    eukhe_durable::harness::types::ContextOptions::default(),
                 )
-            }
-            None => (Value::Null, Value::Null, Value::Null),
-        };
-        let scheduled = live(&runtime, id, &cx)
-            .await?
-            .compactions
-            .is_some_and(|compactions| {
-                compactions
-                    .iter()
-                    .any(|status| status.reason == CompactionReason::Manual)
-            });
-        Ok(json!({
-            "tokens": tokens,
-            "context_window": window_value,
-            "percent": percent,
-            "scheduled": scheduled,
-        }))
-    }
-    .boxed()
+                .await?;
+            let tokens = context_size(&view, &model_tokenizer(model));
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "token counts are JS numbers, far below 2^53"
+            )]
+            let percent = tokens.map(|tokens| tokens as f64 / window as f64 * 100.0);
+            (tokens, Some(window), percent)
+        }
+        None => (None, None, None),
+    };
+    let scheduled = live(&runtime, id, &cx)
+        .await?
+        .compactions
+        .is_some_and(|compactions| {
+            compactions
+                .iter()
+                .any(|status| status.reason == CompactionReason::Manual)
+        });
+    Ok(json!({
+        "tokens": tokens,
+        "context_window": window_value,
+        "percent": percent,
+        "scheduled": scheduled,
+    }))
 }
 
-fn compact_run(
-    runtime: Arc<RlmRuntime>,
-    call: HostCall,
-) -> BoxFuture<'static, anyhow::Result<Value>> {
-    async move {
-        let instructions = instructions(&call.data, "compact.run")?;
-        let cx = background();
-        let (id, agent) = runtime.target(call.call.as_ref(), &cx).await?;
-        if live(&runtime, id, &cx).await?.run.is_none() {
-            return Ok(no_active_turn(NO_TURN_COMPACT));
-        }
-        let conversation = runtime.conversation(id, &cx).await?;
-        let view = conversation.context(&cx, eukhe_durable::harness::types::ContextOptions::default()).await?;
-        // TS `prepareCompaction`: only schedule a compaction that has
-        // history to summarize.
-        let model = agent.model.as_ref().and_then(|model| runtime.model(model));
-        let window = model.as_ref().map_or(0, |model| model.context_window);
-        let tokenizer = model
-            .as_ref()
-            .map_or_else(Tokenizer::unknown_model, model_tokenizer);
-        let policy = resolve_settings(Some(&runtime.deps.settings.harness())).compaction;
-        let compacted_tail = view.entries.len() == usize::from(view.head.is_some())
-            && view
-                .head
-                .as_deref()
-                .is_some_and(|head| COMPACTION_ENTRY.is(Some(head)));
-        if compacted_tail {
-            return Ok(json!({ "scheduled": false, "reason": "already compacted" }));
-        }
-        if select_cut(&view, &policy, window, &tokenizer).is_none() {
-            return Ok(json!({ "scheduled": false, "reason": "session is too short to compact" }));
-        }
-        conversation.compact(instructions, &cx).await?;
-        Ok(json!({
-            "scheduled": true,
-            "note": "Compaction runs when the current turn ends; you resume automatically afterwards. Continue working normally.",
-        }))
+async fn compact_run(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
+    let instructions = instructions(&call.data, "compact.run")?;
+    let cx = background();
+    let (id, agent) = runtime.target(call.call.as_ref(), &cx).await?;
+    if live(&runtime, id, &cx).await?.run.is_none() {
+        return Ok(no_active_turn(NO_TURN_COMPACT));
     }
-    .boxed()
+    let conversation = runtime.conversation(id, &cx).await?;
+    let view = conversation
+        .context(
+            &cx,
+            eukhe_durable::harness::types::ContextOptions::default(),
+        )
+        .await?;
+    // TS `prepareCompaction`: only schedule a compaction that has
+    // history to summarize.
+    let model = agent.model.as_ref().and_then(|model| runtime.model(model));
+    let window = model.as_ref().map_or(0, |model| model.context_window);
+    let tokenizer = model
+        .as_ref()
+        .map_or_else(Tokenizer::unknown_model, model_tokenizer);
+    let policy = resolve_settings(Some(&runtime.deps.settings.harness())).compaction;
+    let compacted_tail = view.entries.len() == 1 && COMPACTION_ENTRY.is(view.head.as_deref());
+    if compacted_tail {
+        return Ok(json!({ "scheduled": false, "reason": "already compacted" }));
+    }
+    if select_cut(&view, &policy, window, &tokenizer).is_none() {
+        return Ok(json!({ "scheduled": false, "reason": "session is too short to compact" }));
+    }
+    conversation.compact(instructions, &cx).await?;
+    Ok(json!({
+        "scheduled": true,
+        "note": "Compaction runs when the current turn ends; you resume automatically afterwards. Continue working normally.",
+    }))
 }
 
 /// The conversation's boundary document.
@@ -263,64 +256,60 @@ pub(super) async fn boundary_state<R>(
 where
     R: DocumentReaderExt + ?Sized,
 {
-    Ok(match reader.snapshot(&BOUNDARY_DOC, id, cx).await? {
-        Some(value) => from_json(&JsonValue::Object(value))?,
-        None => BoundaryState::default(),
-    })
+    Ok(decode_snapshot(
+        reader.snapshot(&BOUNDARY_DOC, id, cx).await?,
+    )?)
 }
 
-fn refine_status(
-    runtime: Arc<RlmRuntime>,
-    call: HostCall,
-) -> BoxFuture<'static, anyhow::Result<Value>> {
-    async move {
-        let cx = background();
-        let (id, _) = runtime.target(call.call.as_ref(), &cx).await?;
-        let harness = runtime.deps.harness.require()?;
-        let pending = boundary_state(&harness, id, &cx).await?.refine.is_some();
-        // Refinement runs inside the generation between tool rounds, so a
-        // cell never observes one in flight.
-        Ok(json!({ "pending": pending, "in_flight": false }))
+async fn refine_status(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
+    let cx = background();
+    let (id, _) = runtime.target(call.call.as_ref(), &cx).await?;
+    let harness = runtime.deps.harness.require()?;
+    let pending = boundary_state(&harness, id, &cx).await?.refine.is_some();
+    // Refinement runs inside the generation between tool rounds, so a
+    // cell never observes one in flight.
+    Ok(json!({ "pending": pending, "in_flight": false }))
+}
+
+async fn refine_run(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
+    let instructions = instructions(&call.data, "refine.run")?;
+    let global = optional(call.data.get("global"), Value::as_bool, || {
+        anyhow::anyhow!("refine.run global must be a boolean when provided")
+    })?;
+    let cx = background();
+    let (id, _) = runtime.target(call.call.as_ref(), &cx).await?;
+    if live(&runtime, id, &cx).await?.run.is_none() {
+        return Ok(no_active_turn(NO_TURN_REFINE));
     }
-    .boxed()
-}
-
-fn refine_run(
-    runtime: Arc<RlmRuntime>,
-    call: HostCall,
-) -> BoxFuture<'static, anyhow::Result<Value>> {
-    async move {
-        let instructions = instructions(&call.data, "refine.run")?;
-        let global = optional(call.data.get("global"), Value::as_bool, || {
-            anyhow::anyhow!("refine.run global must be a boolean when provided")
-        })?;
-        let cx = background();
-        let (id, _) = runtime.target(call.call.as_ref(), &cx).await?;
-        if live(&runtime, id, &cx).await?.run.is_none() {
-            return Ok(no_active_turn(NO_TURN_REFINE));
-        }
-        let schedule = move |tx: eukhe_durable::session::Tx| async move {
-            let draft = tx.doc(&BOUNDARY_DOC, id).await?;
-            let current: PendingRefine = match draft.get("refine")? {
-                Some(item) => from_json(&item.to_value()?)?,
-                None => PendingRefine { instructions: None, global: false },
-            };
-            // An absent field keeps the pending request's value.
-            let merged = PendingRefine {
-                instructions: instructions.or(current.instructions),
-                global: global.unwrap_or(current.global),
-            };
-            draft.set("refine", to_json(&merged)?)?;
-            Ok(())
+    let schedule = move |tx: eukhe_durable::session::Tx| async move {
+        let draft = tx.doc(&BOUNDARY_DOC, id).await?;
+        let current: PendingRefine = match draft.get("refine")? {
+            Some(item) => from_json(&item.to_value()?)?,
+            None => PendingRefine {
+                instructions: None,
+                global: false,
+            },
         };
-        match &call.call {
-            Some(api) => api.commit(schedule, &cx).await?,
-            None => runtime.conversation(id, &cx).await?.commit(schedule, &cx).await?,
+        // An absent field keeps the pending request's value.
+        let merged = PendingRefine {
+            instructions: instructions.or(current.instructions),
+            global: global.unwrap_or(current.global),
+        };
+        draft.set("refine", to_json(&merged)?)?;
+        Ok(())
+    };
+    match &call.call {
+        Some(api) => api.commit(schedule, &cx).await,
+        None => {
+            runtime
+                .conversation(id, &cx)
+                .await?
+                .commit(schedule, &cx)
+                .await
         }
-        Ok(json!({
-            "scheduled": true,
-            "note": "Refinement runs when the current turn ends; applied edits are appended to your context as a refinement notice and you resume automatically. Continue working normally.",
-        }))
-    }
-    .boxed()
+    }?;
+    Ok(json!({
+        "scheduled": true,
+        "note": "Refinement runs when the current turn ends; applied edits are appended to your context as a refinement notice and you resume automatically. Continue working normally.",
+    }))
 }

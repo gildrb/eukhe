@@ -27,6 +27,7 @@ use super::host::{optional, serve};
 use super::wait::{self, ask_of, ended_json, job_json};
 use super::RlmRuntime;
 use crate::durable::jobs::{self, Job, JobEvent, JobResult};
+use crate::kernel::shared::ExecuteStatus;
 
 /// The settle side of one detached cell, held by its continuation.
 pub(crate) struct CellJobSettle {
@@ -39,13 +40,20 @@ impl CellJobSettle {
     /// its end or raised exits (0 or 1); an aborted or killed one is
     /// killed (a live cell is never interrupted: that status is a stale
     /// job's at a restart).
-    pub(crate) fn settle(self, status: CellStatus, output: String, sink: Option<&JobSettledSink>) {
+    pub(crate) fn settle(
+        self,
+        execution: ExecuteStatus,
+        output: String,
+        sink: Option<&JobSettledSink>,
+    ) {
+        let (status, event) = match execution {
+            ExecuteStatus::Ok => (CellStatus::Ok, JobEvent::Exited(0)),
+            ExecuteStatus::Error => (CellStatus::Error, JobEvent::Exited(1)),
+            ExecuteStatus::Aborted => (CellStatus::Aborted, JobEvent::Killed),
+            ExecuteStatus::Killed => (CellStatus::Killed, JobEvent::Killed),
+        };
         self.job.settle(JobResult { status, output }, sink);
-        self.job.record(match status {
-            CellStatus::Ok => JobEvent::Exited(0),
-            CellStatus::Error => JobEvent::Exited(1),
-            CellStatus::Aborted | CellStatus::Killed | CellStatus::Interrupted => JobEvent::Killed,
-        });
+        self.job.record(event);
     }
 }
 
@@ -84,19 +92,18 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) {
     registry.register("jobs.cancel", serve(runtime, cancel));
 }
 
-fn find_job(runtime: &RlmRuntime, data: &Value) -> anyhow::Result<Job> {
-    let id = data
-        .get("job")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("jobs: job must be a non-empty job id string"))?;
+pub(super) fn job_id(value: &Value) -> Option<&str> {
+    value.as_str().filter(|id| !id.is_empty())
+}
+
+/// Wait and cancellation see only the agent's own jobs, never user bash.
+pub(super) fn find_job(runtime: &RlmRuntime, id: &str) -> Option<Job> {
     runtime
         .deps
         .jobs
         .agent_jobs()
         .into_iter()
         .find(|job| job.id().as_str() == id)
-        .ok_or_else(|| anyhow::anyhow!("jobs: unknown job {id:?}"))
 }
 
 #[tracing::instrument(skip_all)]
@@ -162,7 +169,12 @@ async fn wait_event(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<
 /// stopper.
 #[tracing::instrument(skip_all)]
 async fn cancel(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
-    let job = find_job(&runtime, &call.data)?;
+    let id = call
+        .data
+        .get("job")
+        .and_then(job_id)
+        .ok_or_else(|| anyhow::anyhow!("jobs: job must be a non-empty job id string"))?;
+    let job = find_job(&runtime, id).ok_or_else(|| anyhow::anyhow!("jobs: unknown job {id:?}"))?;
     job.watch();
     job.kill();
     let settled = jobs::wait_until(

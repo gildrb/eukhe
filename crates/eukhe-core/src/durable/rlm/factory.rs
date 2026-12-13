@@ -29,6 +29,7 @@ use serde_json::Value;
 use crate::kernel::shared::FACTIVITY_WATCH_TIMEOUT_MS_CAP;
 use crate::models::registry::ModelRegistry;
 use crate::models::resolver::find_exact_model_reference_match;
+use crate::refinement::{HarnessState, RefinementKind};
 use eukhe_types::ai::Model as AiModel;
 
 /// The session facts the factory bridge resolves against, captured in
@@ -69,7 +70,7 @@ impl FactoryHost {
     }
 
     /// The global harness state (factory spec lookup's fallback tier).
-    fn global_harness_state(&self) -> crate::refinement::HarnessState {
+    fn global_harness_state(&self) -> HarnessState {
         crate::refinement::load_harness_state(
             &self.config.global_harness_dir,
             crate::refinement::HarnessScope::Global,
@@ -78,7 +79,7 @@ impl FactoryHost {
 
     /// The local harness state, when the session has one (the lookup's
     /// first tier, exactly like the kernel harness's unprefixed `get`).
-    fn local_harness_state(&self) -> Option<crate::refinement::HarnessState> {
+    fn local_harness_state(&self) -> Option<HarnessState> {
         self.config.local_harness_dir.as_ref().map(|dir| {
             crate::refinement::load_harness_state(dir, crate::refinement::HarnessScope::Local)
         })
@@ -100,31 +101,9 @@ impl FactoryHost {
         let (spec_scope, spec_id) = split_harness_scope(spec_id);
         let global = self.global_harness_state();
         let local = self.local_harness_state();
-        let entry = match spec_scope {
-            Scope::Local => local
-                .as_ref()?
-                .entries
-                .get(&crate::refinement::RefinementKind::Factory)
-                .and_then(|entries| entries.get(spec_id)),
-            Scope::Global => global
-                .entries
-                .get(&crate::refinement::RefinementKind::Factory)
-                .and_then(|entries| entries.get(spec_id)),
-            Scope::Any => local
-                .as_ref()
-                .and_then(|state| {
-                    state
-                        .entries
-                        .get(&crate::refinement::RefinementKind::Factory)
-                        .and_then(|entries| entries.get(spec_id))
-                })
-                .or_else(|| {
-                    global
-                        .entries
-                        .get(&crate::refinement::RefinementKind::Factory)
-                        .and_then(|entries| entries.get(spec_id))
-                }),
-        }?;
+        let entry = spec_scope
+            .stores(local.as_ref(), &global)
+            .find_map(|store| store.entries.get(&RefinementKind::Factory)?.get(spec_id))?;
         // JSON null is absent, the read every settled seam makes
         // (`refinement::planner`'s dag/machine reads, the kernel's Python
         // writers): a stored `"machine": null` beside a `dag` is the dag
@@ -144,30 +123,8 @@ impl FactoryHost {
             .get("states")
             .or_else(|| argument_object.get("nodes"))?
             .as_array()?;
-        let mut subagents: Vec<(Scope, crate::refinement::HarnessEntry)> = Vec::new();
-        if let Some(local) = &local {
-            if let Some(entries) = local
-                .entries
-                .get(&crate::refinement::RefinementKind::Subagent)
-            {
-                for entry in entries.values() {
-                    subagents.push((Scope::Local, entry.clone()));
-                }
-            }
-        }
-        if let Some(entries) = global
-            .entries
-            .get(&crate::refinement::RefinementKind::Subagent)
-        {
-            for entry in entries.values() {
-                subagents.push((Scope::Global, entry.clone()));
-            }
-        }
-        let mut selectors: Vec<String> = Vec::new();
-        for state in states {
-            let Some(subagent) = state.get("subagent") else {
-                continue;
-            };
+        let mut selectors = Vec::new();
+        for subagent in states.iter().filter_map(|state| state.get("subagent")) {
             let model = if let Some(inline) = subagent.as_object() {
                 inline.get("model").and_then(Value::as_str)
             } else {
@@ -199,34 +156,26 @@ impl FactoryHost {
                     continue;
                 };
                 let (reference_scope, reference) = split_harness_scope(reference);
-                let allows = |scope: Scope| match reference_scope {
-                    Scope::Any => true,
-                    other => other == scope,
-                };
-                let id_in_tier = |tier: Scope| {
-                    subagents.iter().find(|(scope, candidate)| {
-                        *scope == tier && allows(*scope) && candidate.id == reference
+                reference_scope
+                    .stores(local.as_ref(), &global)
+                    .find_map(|store| {
+                        let entries = store.entries.get(&RefinementKind::Subagent)?;
+                        entries
+                            .values()
+                            .find(|entry| entry.id == reference)
+                            .or_else(|| {
+                                entries
+                                    .values()
+                                    .filter(|entry| entry.title == reference)
+                                    .min_by_key(|entry| (&entry.path, &entry.id))
+                            })
                     })
-                };
-                let title_in_tier = |tier: Scope| {
-                    subagents
-                        .iter()
-                        .filter(|(scope, candidate)| {
-                            *scope == tier && allows(*scope) && candidate.title == reference
-                        })
-                        .min_by(|a, b| (&a.1.path, &a.1.id).cmp(&(&b.1.path, &b.1.id)))
-                };
-                [Scope::Local, Scope::Global]
-                    .into_iter()
-                    .filter(|tier| allows(*tier))
-                    .find_map(|tier| id_in_tier(tier).or_else(|| title_in_tier(tier)))
-                    .and_then(|(_, entry)| entry.metadata.get("model"))
+                    .and_then(|entry| entry.metadata.get("model"))
                     .and_then(Value::as_str)
             };
-            if let Some(model) = model.filter(|model| !model.trim().is_empty()) {
-                let model = model.trim().to_string();
-                if !selectors.contains(&model) {
-                    selectors.push(model);
+            if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
+                if !selectors.iter().any(|seen| seen == model) {
+                    selectors.push(model.to_owned());
                 }
             }
         }
@@ -383,19 +332,30 @@ enum Scope {
     Global,
 }
 
+impl Scope {
+    /// Both factory ids and subagent references search the selected stores in order.
+    fn stores<'a>(
+        self,
+        local: Option<&'a HarnessState>,
+        global: &'a HarnessState,
+    ) -> impl Iterator<Item = &'a HarnessState> {
+        let (first, second) = match self {
+            Self::Local => (local, None),
+            Self::Global => (None, Some(global)),
+            Self::Any => (local, Some(global)),
+        };
+        first.into_iter().chain(second)
+    }
+}
+
 /// Split the harness's scope prefix off an id, mirroring the kernel
 /// harness's `_strip_scope_prefix`: `local:x`/`global:x` route to one
 /// store (`x` must be non-empty, or the prefix stays part of the id),
 /// anything else is unprefixed.
 fn split_harness_scope(id: &str) -> (Scope, &str) {
-    if let Some(rest) = id.strip_prefix("local:") {
-        if !rest.is_empty() {
-            return (Scope::Local, rest);
-        }
-    }
-    if let Some(rest) = id.strip_prefix("global:") {
-        if !rest.is_empty() {
-            return (Scope::Global, rest);
+    for (prefix, scope) in [("local:", Scope::Local), ("global:", Scope::Global)] {
+        if let Some(rest) = id.strip_prefix(prefix).filter(|rest| !rest.is_empty()) {
+            return (scope, rest);
         }
     }
     (Scope::Any, id)

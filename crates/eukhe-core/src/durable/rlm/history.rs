@@ -127,8 +127,9 @@ async fn entries(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value>
         .map(|entry| entry.id.get());
     let mut projected = Vec::new();
     for entry in &page.items {
-        if kind.is_none_or(|kind| kind == kind_name(&entry.kind)) {
-            projected.push(project(entry)?);
+        let name = kind_name(&entry.kind);
+        if kind.is_none_or(|kind| kind == name) {
+            projected.push(project(entry, name)?);
         }
     }
     Ok(json!({ "entries": projected, "next": next }))
@@ -136,10 +137,11 @@ async fn entries(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value>
 
 /// `history.entry {id}`: one entry of the calling cell's conversation.
 async fn entry(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value> {
-    const REQUEST: &str = "history.entry";
-    let Some(id) = whole_number(&call.data, "id", REQUEST)? else {
-        bail!("{REQUEST} id must be a non-negative integer");
-    };
+    let id = call
+        .data
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| anyhow!("history.entry id must be a non-negative integer"))?;
     let conversation = conversation(runtime, call).await?;
     let page = conversation
         .entries(
@@ -156,7 +158,7 @@ async fn entry(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value> {
     let Some(found) = page.items.first() else {
         bail!("no entry {id} in this conversation's history");
     };
-    Ok(json!({ "entry": project(found)? }))
+    Ok(json!({ "entry": project(found, kind_name(&found.kind))? }))
 }
 
 /// The kind a durable entry kind reads as in the kernel.
@@ -198,7 +200,7 @@ fn blocks_text(blocks: &[UserContentBlock], out: &mut Vec<String>) {
 /// One entry as the kernel's `HistoryEntry` reads it: its kind, what it
 /// said, its tool calls or tool result, and where a compaction or reset
 /// kept the context from.
-fn project(entry: &EntryRecord) -> anyhow::Result<Value> {
+fn project(entry: &EntryRecord, kind: &str) -> anyhow::Result<Value> {
     let mut texts = Vec::new();
     let mut tool_calls = Vec::new();
     let mut fields = Map::new();
@@ -246,7 +248,7 @@ fn project(entry: &EntryRecord) -> anyhow::Result<Value> {
         fields.insert("first_kept_id".into(), json!(entry.head.map(EntryId::get)));
     }
     fields.insert("id".into(), json!(entry.id.get()));
-    fields.insert("kind".into(), json!(kind_name(&entry.kind)));
+    fields.insert("kind".into(), json!(kind));
     fields.insert("text".into(), json!(texts.join("\n")));
     fields.insert("tool_calls".into(), Value::Array(tool_calls));
     fields.insert("timestamp".into(), json!(timestamp));

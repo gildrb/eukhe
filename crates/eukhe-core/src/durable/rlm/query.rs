@@ -352,31 +352,23 @@ async fn run_call(
         .await;
     drop(abort);
     api.usage(reply.usage)?;
-    Ok(answer(&reply, call.max_bytes))
+    Ok(answer(reply, call.max_bytes))
 }
 
 /// The value of a reply: its text (cut at `max_bytes` by the core) with
 /// whether it was cut (by `max_bytes`, or by the model's output limit), or
 /// the error of a reply that has no answer.
-fn answer(reply: &AssistantMessage, max_bytes: Option<u64>) -> Value {
-    let complete = match reply.stop_reason {
-        StopReason::Stop | StopReason::ToolUse => true,
-        StopReason::Length => false,
-        StopReason::Error | StopReason::Aborted => {
-            let error = reply
-                .error_message
-                .clone()
-                .unwrap_or_else(|| format!("rlm.query call ended {}", reply.stop_reason.as_str()));
-            return json!({ "error": error });
-        }
-        StopReason::Pending | StopReason::Deferred => {
-            return json!({
-                "error": "rlm.query got a deferred response, which it cannot wait for"
-            });
-        }
+fn answer(reply: AssistantMessage, max_bytes: Option<u64>) -> Value {
+    let reply = match super::model_reply(
+        reply,
+        |reason| format!("rlm.query call ended {}", reason.as_str()),
+        "rlm.query got a deferred response, which it cannot wait for",
+    ) {
+        Ok(reply) => reply,
+        Err(error) => return json!({ "error": error }),
     };
     let mut text: String = reply.content.content_text("").into_owned();
-    let mut truncated = !complete;
+    let mut truncated = reply.stop_reason == StopReason::Length;
     if let Some(Cut::At(at)) = max_bytes.map(|limit| rlm_query::cut(limit, &text)) {
         text.truncate(at);
         truncated = true;
