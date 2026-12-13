@@ -79,8 +79,8 @@ def sfr.req(q: FSf.Req, +rest: String, h: {StreamFailure.sp_fit_req(q) == True{}
   match q:
     case FSf.QClassify{+t, +st}:
       +h0 = h
-      +ft = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mstr(t), StreamFailure.sp_fit_mnat(st), h0)
-      +h1 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mstr(t), StreamFailure.sp_fit_mnat(st), h0)
+      +ft = LLogicBool.and_l(StreamFailure.sp_fit_mstr(t), StreamFailure.sp_fit_mnat(st), h0)
+      +h1 = LLogicBool.and_r(StreamFailure.sp_fit_mstr(t), StreamFailure.sp_fit_mnat(st), h0)
       +fst = h1
       +r1 = StreamFailure.sp_w_mnat(st, rest)
       %Equal.sym(Wr.Dec<Maybe<&2, String>>, FSf.get_mstr(StreamFailure.sp_w_mstr(t, r1)), Wr.Got{t, r1}, sfr.mstr(t, r1, ft)) : {FSf.get_classify.t(_) == Wr.Got{FSf.QClassify{t, st}, rest} : Wr.Dec<FSf.Req>}
@@ -88,12 +88,12 @@ def sfr.req(q: FSf.Req, +rest: String, h: {StreamFailure.sp_fit_req(q) == True{}
       {==}
     case FSf.QMessage{+k, +t, +st, +d, +r}:
       +h0 = h
-      +ft = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mstr(t), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r))), h0)
-      +h1 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mstr(t), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r))), h0)
-      +fst = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r)), h1)
-      +h2 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r)), h1)
-      +fd = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r), h2)
-      +h3 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r), h2)
+      +ft = LLogicBool.and_l(StreamFailure.sp_fit_mstr(t), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r))), h0)
+      +h1 = LLogicBool.and_r(StreamFailure.sp_fit_mstr(t), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r))), h0)
+      +fst = LLogicBool.and_l(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r)), h1)
+      +h2 = LLogicBool.and_r(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r)), h1)
+      +fd = LLogicBool.and_l(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r), h2)
+      +h3 = LLogicBool.and_r(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r), h2)
       +fr = h3
       +r1 = StreamFailure.sp_w_mstr(t, StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(d, StreamFailure.sp_w_mstr(r, rest))))
       +r2 = StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(d, StreamFailure.sp_w_mstr(r, rest)))
@@ -107,18 +107,18 @@ def sfr.req(q: FSf.Req, +rest: String, h: {StreamFailure.sp_fit_req(q) == True{}
       {==}
     case FSf.QHttp{+m, +st, +bt, +d, +code, +sdk, +r}:
       +h0 = h
-      +fm = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(m)), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))))), h0)
-      +h1 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(m)), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))))), h0)
-      +fst = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))))), h1)
-      +h2 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))))), h1)
-      +fbt = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))), h2)
-      +h3 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))), h2)
-      +fd = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))), h3)
-      +h4 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))), h3)
-      +fcode = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)), h4)
-      +h5 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)), h4)
-      +fsdk = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r), h5)
-      +h6 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r), h5)
+      +fm = LLogicBool.and_l(LawsBase.wire_fits(String.length(m)), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))))), h0)
+      +h1 = LLogicBool.and_r(LawsBase.wire_fits(String.length(m)), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))))), h0)
+      +fst = LLogicBool.and_l(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))))), h1)
+      +h2 = LLogicBool.and_r(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))))), h1)
+      +fbt = LLogicBool.and_l(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))), h2)
+      +h3 = LLogicBool.and_r(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))), h2)
+      +fd = LLogicBool.and_l(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))), h3)
+      +h4 = LLogicBool.and_r(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))), h3)
+      +fcode = LLogicBool.and_l(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)), h4)
+      +h5 = LLogicBool.and_r(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)), h4)
+      +fsdk = LLogicBool.and_l(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r), h5)
+      +h6 = LLogicBool.and_r(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r), h5)
       +fr = h6
       +r1 = StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(bt, StreamFailure.sp_w_mstr(d, StreamFailure.sp_w_mstr(code, StreamFailure.sp_w_mstr(sdk, StreamFailure.sp_w_mstr(r, rest))))))
       +r2 = StreamFailure.sp_w_mstr(bt, StreamFailure.sp_w_mstr(d, StreamFailure.sp_w_mstr(code, StreamFailure.sp_w_mstr(sdk, StreamFailure.sp_w_mstr(r, rest)))))
@@ -136,8 +136,8 @@ def sfr.req(q: FSf.Req, +rest: String, h: {StreamFailure.sp_fit_req(q) == True{}
       {==}
     case FSf.QFromStop{+raw, +r}:
       +h0 = h
-      +fraw = LLogicBool.tree.pt.and_l(StreamFailure.sp_fit_mstr(raw), StreamFailure.sp_fit_mstr(r), h0)
-      +h1 = LLogicBool.tree.pt.and_r(StreamFailure.sp_fit_mstr(raw), StreamFailure.sp_fit_mstr(r), h0)
+      +fraw = LLogicBool.and_l(StreamFailure.sp_fit_mstr(raw), StreamFailure.sp_fit_mstr(r), h0)
+      +h1 = LLogicBool.and_r(StreamFailure.sp_fit_mstr(raw), StreamFailure.sp_fit_mstr(r), h0)
       +fr = h1
       +r1 = StreamFailure.sp_w_mstr(r, rest)
       %Equal.sym(Wr.Dec<Maybe<&2, String>>, FSf.get_mstr(StreamFailure.sp_w_mstr(raw, r1)), Wr.Got{raw, r1}, sfr.mstr(raw, r1, fraw)) : {FSf.get_fromstop.raw(_) == Wr.Got{FSf.QFromStop{raw, r}, rest} : Wr.Dec<FSf.Req>}
@@ -158,10 +158,10 @@ def sfr.req(q: FSf.Req, +rest: String, h: {StreamFailure.sp_fit_req(q) == True{}
       {==}
     case FSf.QRepeating{+limit, +period, +q}:
       +h0 = h
-      +flimit = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(limit), Bool.and(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q))), h0)
-      +h1 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(limit), Bool.and(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q))), h0)
-      +fperiod = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q)), h1)
-      +h2 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q)), h1)
+      +flimit = LLogicBool.and_l(LawsBase.wire_fits(limit), Bool.and(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q))), h0)
+      +h1 = LLogicBool.and_r(LawsBase.wire_fits(limit), Bool.and(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q))), h0)
+      +fperiod = LLogicBool.and_l(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q)), h1)
+      +h2 = LLogicBool.and_r(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q)), h1)
       +fq = h2
       +r1 = Wr.put_nat(period, Wr.put_str(q, rest))
       +r2 = Wr.put_str(q, rest)

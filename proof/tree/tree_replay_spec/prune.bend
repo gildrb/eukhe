@@ -132,8 +132,8 @@ def tp.f.at(b: Bool, c: Bool, +kh: Nat, +ph: Nat, +vh: Nat, +r: List<&2, Tr.Ent>
       {==}
     case True{} False{}:
       +ky = LALogic.pt.eq_true(kh, y, eb)
-      +ar = LLogicBool.tree.pt.and_l(Tr.above(kh, r), Tr.sorted(r), st)
-      +sr = LLogicBool.tree.pt.and_r(Tr.above(kh, r), Tr.sorted(r), st)
+      +ar = LLogicBool.and_l(Tr.above(kh, r), Tr.sorted(r), st)
+      +sr = LLogicBool.and_r(Tr.above(kh, r), Tr.sorted(r), st)
       +ay = LS.ts.above_rw(y, kh, r, Equal.sym(Nat, kh, y, ky), ar)
       +gn = Equal.trans(Maybe<&2, Tr.Ent>, TS.get(r, y), Tr.get(r, y), None{}, Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(r, y), TS.get(r, y), LB.ts.get(r, y)), LATreeGet.pt.get_below(r, y, ay, sr))
       %Equal.sym(Maybe<&2, Tr.Ent>, TS.get(TS.del.keep(r, t, x), y), tp.filt(TS.get(r, y), t, x), ih) : {_ == tp.kp(Bool.not(TS.gone(t, x, kh)), Tr.Ent{kh, ph, vh}) : Maybe<&2, Tr.Ent>}
@@ -154,7 +154,7 @@ def tp.f(s: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +x: Nat, +y: Nat, +st: {Tr.s
     case +h <> +r:
       match h:
         case Tr.Ent{+kh, +ph, +vh}:
-          +sr = LLogicBool.tree.pt.and_r(Tr.above(kh, r), Tr.sorted(r), st)
+          +sr = LLogicBool.and_r(Tr.above(kh, r), Tr.sorted(r), st)
           tp.f.at(Nat.is_eq(kh, y), Bool.not(TS.gone(t, x, kh)), kh, ph, vh, r, t, x, y, {==}, {==}, st, tp.f(r, t, x, y, sr))
 
 def tp.above_at(c: Bool, +k: Nat, +h: Tr.Ent, +d: List<&2, Tr.Ent>, ah: {Tr.above(k, h <> d) == True{} : Bool}, ad: {Tr.above(k, d) == True{} : Bool}) -> {Tr.above(k, TS.keep.if(c, h, d)) == True{} : Bool}:
@@ -170,7 +170,7 @@ def tp.above_keep(s: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +x: Nat, +k: Nat, +
     case Nil{}:
       {==}
     case +h <> +r:
-      +sr = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)
+      +sr = LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)
       tp.above_at(Bool.not(TS.gone(t, x, TS.key(h))), k, h, TS.del.keep(r, t, x), al, tp.above_keep(r, t, x, k, LATreeAbove.pt.above_tail(k, h, r, al, st), sr))
 
 def tp.sorted_at(c: Bool, +h: Tr.Ent, +d: List<&2, Tr.Ent>, +ah: {Tr.above(Tr.Ent.k(h), d) == True{} : Bool}, +sd: {Tr.sorted(d) == True{} : Bool}) -> {Tr.sorted(TS.keep.if(c, h, d)) == True{} : Bool}:
@@ -187,8 +187,8 @@ def tp.sorted_keep(s: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +x: Nat, +st: {Tr.
     case Nil{}:
       {==}
     case +h <> +r:
-      +al = LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)
-      +sr = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)
+      +al = LLogicBool.and_l(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)
+      +sr = LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)
       tp.sorted_at(Bool.not(TS.gone(t, x, TS.key(h))), h, TS.del.keep(r, t, x), tp.above_keep(r, t, x, Tr.Ent.k(h), al, sr), tp.sorted_keep(r, t, x, sr))
 
 # Dropped below x (tp.l1)
@@ -211,7 +211,7 @@ def tp.l1c(+t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, +k: Nat, +pp: Nat, +v: Nat, +
       +gt2 = tp.get_ts(t, y, Some{E}, em)
       +eq = LALogic.tree.pt.some_inj(e2, E, Equal.trans(Maybe<&2, Tr.Ent>, Some{e2}, Tr.get(t, y), Some{E}, Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(t, y), Some{e2}, gt), gt2))
       +ok = LM.tm.ent_rw(z => {Tr.ok(Tr.prune(t, 1n+q), Tr.Ent.k(z), Tr.Ent.p(z)) == True{} : Bool}, e2, E, eq, LM.tm.rm(Tr.prune(t, 1n+q), Tr.prune(t, 1n+q), y, e2, rR, e2m))
-      +hr = LLogicBool.tree.pt.and_r(Nat.is_lt(1n+pp, k), Tr.has(Tr.prune(t, 1n+q), 1n+pp), ok)
+      +hr = LLogicBool.and_r(Nat.is_lt(1n+pp, k), Tr.has(Tr.prune(t, 1n+q), 1n+pp), ok)
       +hn = Equal.cong(Maybe<&2, Tr.Ent>, Bool, z => Maybe.is_some(&2, Tr.Ent, z), Tr.get(Tr.prune(t, 1n+q), 1n+pp), None{}, ih)
       LM.tm.tf({Some{e2} == None{} : Maybe<&2, Tr.Ent>}, Equal.trans(Bool, True{}, Tr.has(Tr.prune(t, 1n+q), 1n+pp), False{}, Equal.sym(Bool, Tr.has(Tr.prune(t, 1n+q), 1n+pp), True{}, hr), hn))
 
@@ -272,7 +272,7 @@ def tp.l2(f: Nat, +t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, hit: Bool, m: Maybe<&2
                       +E = {Tr.Ent{k, 1n+pp, v} : Tr.Ent}
                       +gt = tp.get_ts(t, y, Some{E}, em)
                       +ok = LM.tm.rm(t, t, y, E, rt, gt)
-                      +lt = LLogicBool.tree.pt.and_l(Nat.is_lt(1n+pp, k), Tr.has(t, 1n+pp), ok)
+                      +lt = LLogicBool.and_l(Nat.is_lt(1n+pp, k), Tr.has(t, 1n+pp), ok)
                       +ky = LALogic.pt.eq_true(k, y, LM.tm.gk(t, y, E, gt))
                       +lty = Equal.trans(Bool, Nat.is_lt(1n+pp, y), Nat.is_lt(1n+pp, k), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(1n+pp, z), y, k, Equal.sym(Nat, k, y, ky)), lt)
                       tp.lt_le0({TS.below(0n, t, 1n+q, False{}, Some{E}) == True{} : Bool}, 1n+pp, y, lty, yf)
@@ -295,8 +295,8 @@ def tp.l2(f: Nat, +t: List<&2, Tr.Ent>, +q: Nat, +y: Nat, hit: Bool, m: Maybe<&2
                       +E = {Tr.Ent{k, 1n+pp, v} : Tr.Ent}
                       +gt = tp.get_ts(t, y, Some{E}, em)
                       +ok = LM.tm.rm(t, t, y, E, rt, gt)
-                      +lt = LLogicBool.tree.pt.and_l(Nat.is_lt(1n+pp, k), Tr.has(t, 1n+pp), ok)
-                      +ht = LLogicBool.tree.pt.and_r(Nat.is_lt(1n+pp, k), Tr.has(t, 1n+pp), ok)
+                      +lt = LLogicBool.and_l(Nat.is_lt(1n+pp, k), Tr.has(t, 1n+pp), ok)
+                      +ht = LLogicBool.and_r(Nat.is_lt(1n+pp, k), Tr.has(t, 1n+pp), ok)
                       +ky = LALogic.pt.eq_true(k, y, LM.tm.gk(t, y, E, gt))
                       +lty = Equal.trans(Bool, Nat.is_lt(1n+pp, y), Nat.is_lt(1n+pp, k), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(1n+pp, z), y, k, Equal.sym(Nat, k, y, ky)), lt)
                       +hr = tp.not_t(Tr.has(Tr.prune(t, 1n+q), 1n+pp), tp.l2_ob(t, q, y, k, 1n+pp, v, ob, eh, gt, gr))
@@ -363,11 +363,11 @@ def tp.ag(es: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +q: Nat, +st: {Tr.sorted(t
 
 # on a valid tree the model's delete of a key x > 0 is the spec's
 def tp.prune(+t: List<&2, Tr.Ent>, +q: Nat, +good: {Tr.sound(t) == True{} : Bool}) -> {Tr.prune(t, 1n+q) == TS.del.keep(t, t, 1n+q) : List<&2, Tr.Ent>}:
-  +st = LLogicBool.tree.pt.and_l(Tr.sorted(t), Tr.rooted(t), good)
-  +rt = LLogicBool.tree.pt.and_r(Tr.sorted(t), Tr.rooted(t), good)
+  +st = LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), good)
+  +rt = LLogicBool.and_r(Tr.sorted(t), Tr.rooted(t), good)
   +sR = LATreeSound.pt.del_sound(t, 1n+q, good)
-  +stR = LLogicBool.tree.pt.and_l(Tr.sorted(Tr.prune(t, 1n+q)), Tr.rooted(Tr.prune(t, 1n+q)), sR)
-  +rR = LLogicBool.tree.pt.and_r(Tr.sorted(Tr.prune(t, 1n+q)), Tr.rooted(Tr.prune(t, 1n+q)), sR)
+  +stR = LLogicBool.and_l(Tr.sorted(Tr.prune(t, 1n+q)), Tr.rooted(Tr.prune(t, 1n+q)), sR)
+  +rR = LLogicBool.and_r(Tr.sorted(Tr.prune(t, 1n+q)), Tr.rooted(Tr.prune(t, 1n+q)), sR)
   +rm = Tree.tree_delete_removes(t, good, 1n+q)
   +wi = Tree.tree_delete_within(t, good, 1n+q)
   +ob = Tree.tree_delete_only_below(t, good, 1n+q)

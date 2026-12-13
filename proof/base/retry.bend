@@ -55,8 +55,8 @@ def rp.fresh_inv(xs: List<&2, Nat>, +last: Nat, +ts: List<&2, R.Tried>, +nin: {L
     case Nil{}:
       {==}
     case +x <> +rest:
-      ne = LLogicBool.rp.and_l(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), nin)
-      nr = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), nin)
+      ne = LLogicBool.and_l(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), nin)
+      nr = LLogicBool.and_r(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), nin)
       rp.fresh_sel(Bool.not(R.seen(x, ts)), x, last, ts, R.pick.fresh(rest, ts), {==}, ne, rp.fresh_inv(rest, last, ts, nr))
 
 def rp.back_sel(c: Bool, +x: Nat, +last: Nat, +ts: List<&2, R.Tried>, +backoff: Nat, +max: Nat, r: Maybe<&2, R.Switch>, ec: {Bool.and(Nat.is_gt(Nat.max(backoff, R.server(x, ts)), 0n), Nat.is_le(Nat.max(backoff, R.server(x, ts)), max)) == c : Bool}, ne: {Bool.not(Nat.is_eq(x, last)) == True{} : Bool}, ih: {LLogicBool.rp.back_ok(r, last, ts, backoff, max) == True{} : Bool}) -> {LLogicBool.rp.back_ok(R.pick.sel(c, R.Switch{x, Nat.max(backoff, R.server(x, ts))}, r), last, ts, backoff, max) == True{} : Bool}:
@@ -72,8 +72,8 @@ def rp.back_inv(xs: List<&2, Nat>, +last: Nat, +ts: List<&2, R.Tried>, +backoff:
     case Nil{}:
       {==}
     case +x <> +rest:
-      ne = LLogicBool.rp.and_l(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), nin)
-      nr = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), nin)
+      ne = LLogicBool.and_l(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), nin)
+      nr = LLogicBool.and_r(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), nin)
       rp.back_sel(Bool.and(Nat.is_gt(Nat.max(backoff, R.server(x, ts)), 0n), Nat.is_le(Nat.max(backoff, R.server(x, ts)), max)), x, last, ts, backoff, max, R.pick.back(rest, ts, backoff, max), {==}, ne, rp.back_inv(rest, last, ts, backoff, max, nr))
 
 # The fresh walk (R.fresh) is the fresh pick over the order

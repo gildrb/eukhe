@@ -262,11 +262,11 @@ def pq.val_of(+ta: Nat, +tb: Nat, +da: Nat, +db: Nat, +va: Nat, +vb: Nat, +f: Na
 def pq.same_val(+q: If.Query, +a: If.Rule, +b: If.Rule, +d: Nat, nc: {If.clash(a, b) == False{} : Bool}, +ha: {Bool.and(If.applies(q, a), Nat.is_eq(If.Rule.dir(a), d)) == True{} : Bool}, +hb: {Bool.and(If.applies(q, b), Nat.is_eq(If.Rule.dir(b), d)) == True{} : Bool}, er: {Nat.is_eq(If.Rule.rank(a), If.Rule.rank(b)) == True{} : Bool}) -> {If.Rule.val(a) == If.Rule.val(b) : Nat}:
   match q a b:
     case If.Query{+f, m, h} If.Rule{If.Fam{}, +ta, +da, +va} If.Rule{If.Fam{}, +tb, +db, +vb}:
-      pq.val_of(ta, tb, da, db, va, vb, f, d, nc, LLogicBool.pq.and_l(Nat.is_eq(ta, f), Nat.is_eq(da, d), ha), LLogicBool.pq.and_l(Nat.is_eq(tb, f), Nat.is_eq(db, d), hb), LLogicBool.pq.and_r(Nat.is_eq(ta, f), Nat.is_eq(da, d), ha), LLogicBool.pq.and_r(Nat.is_eq(tb, f), Nat.is_eq(db, d), hb))
+      pq.val_of(ta, tb, da, db, va, vb, f, d, nc, LLogicBool.and_l(Nat.is_eq(ta, f), Nat.is_eq(da, d), ha), LLogicBool.and_l(Nat.is_eq(tb, f), Nat.is_eq(db, d), hb), LLogicBool.and_r(Nat.is_eq(ta, f), Nat.is_eq(da, d), ha), LLogicBool.and_r(Nat.is_eq(tb, f), Nat.is_eq(db, d), hb))
     case If.Query{f, +m, h} If.Rule{If.Mod{}, +ta, +da, +va} If.Rule{If.Mod{}, +tb, +db, +vb}:
-      pq.val_of(ta, tb, da, db, va, vb, m, d, nc, LLogicBool.pq.and_l(Nat.is_eq(ta, m), Nat.is_eq(da, d), ha), LLogicBool.pq.and_l(Nat.is_eq(tb, m), Nat.is_eq(db, d), hb), LLogicBool.pq.and_r(Nat.is_eq(ta, m), Nat.is_eq(da, d), ha), LLogicBool.pq.and_r(Nat.is_eq(tb, m), Nat.is_eq(db, d), hb))
+      pq.val_of(ta, tb, da, db, va, vb, m, d, nc, LLogicBool.and_l(Nat.is_eq(ta, m), Nat.is_eq(da, d), ha), LLogicBool.and_l(Nat.is_eq(tb, m), Nat.is_eq(db, d), hb), LLogicBool.and_r(Nat.is_eq(ta, m), Nat.is_eq(da, d), ha), LLogicBool.and_r(Nat.is_eq(tb, m), Nat.is_eq(db, d), hb))
     case If.Query{f, m, +h} If.Rule{If.Host{}, +ta, +da, +va} If.Rule{If.Host{}, +tb, +db, +vb}:
-      pq.val_of(ta, tb, da, db, va, vb, h, d, nc, LLogicBool.pq.and_l(Nat.is_eq(ta, h), Nat.is_eq(da, d), ha), LLogicBool.pq.and_l(Nat.is_eq(tb, h), Nat.is_eq(db, d), hb), LLogicBool.pq.and_r(Nat.is_eq(ta, h), Nat.is_eq(da, d), ha), LLogicBool.pq.and_r(Nat.is_eq(tb, h), Nat.is_eq(db, d), hb))
+      pq.val_of(ta, tb, da, db, va, vb, h, d, nc, LLogicBool.and_l(Nat.is_eq(ta, h), Nat.is_eq(da, d), ha), LLogicBool.and_l(Nat.is_eq(tb, h), Nat.is_eq(db, d), hb), LLogicBool.and_r(Nat.is_eq(ta, h), Nat.is_eq(da, d), ha), LLogicBool.and_r(Nat.is_eq(tb, h), Nat.is_eq(db, d), hb))
     case If.Query{f, m, h} If.Rule{If.Fam{}, ta, da, va} If.Rule{If.Mod{}, tb, db, vb}:
       LLogicLogic.absurd({va == vb : Nat}, er)
     case If.Query{f, m, h} If.Rule{If.Fam{}, ta, da, va} If.Rule{If.Host{}, tb, db, vb}:
@@ -310,7 +310,7 @@ def pq.good_ans(b: Maybe<&2, If.Best>, +r: If.Rule, g: {pq.good(b, r) == True{} 
     case Some{x}:
       match x:
         case If.Best{+k, +v}:
-          +ev = LLogicNat.pq.eq_true(v, If.Rule.val(r), LLogicBool.pq.and_r(Nat.is_eq(k, If.Rule.rank(r)), Nat.is_eq(v, If.Rule.val(r)), g))
+          +ev = LLogicNat.pq.eq_true(v, If.Rule.val(r), LLogicBool.and_r(Nat.is_eq(k, If.Rule.rank(r)), Nat.is_eq(v, If.Rule.val(r)), g))
           Equal.cong(Nat, If.Ans, z => If.Known{z}, v, If.Rule.val(r), ev)
 
 def pq.good_fresh(+r: If.Rule) -> {pq.good(Some{If.Best{If.Rule.rank(r), If.Rule.val(r)}}, r) == True{} : Bool}:
@@ -328,7 +328,7 @@ def pq.post_step(b: Maybe<&2, If.Best>, +s: If.Rule, +r: If.Rule, +gb: {pq.good(
       match x:
         case If.Best{+k, +v}:
           +R = If.Rule.rank(r)
-          +ek = LLogicNat.pq.eq_true(k, R, LLogicBool.pq.and_l(Nat.is_eq(k, R), Nat.is_eq(v, If.Rule.val(r)), gb))
+          +ek = LLogicNat.pq.eq_true(k, R, LLogicBool.and_l(Nat.is_eq(k, R), Nat.is_eq(v, If.Rule.val(r)), gb))
           +lk = pq.lt_at(k, R, If.Rule.rank(s), ek, ns)
           %Equal.sym(Bool, Nat.is_lt(k, If.Rule.rank(s)), False{}, lk) : {pq.good(If.better.at(_, If.Best{k, v}, s), r) == True{} : Bool}
           gb
@@ -447,7 +447,7 @@ def pq.pre_go(pre: List<&2, If.Rule>, +r: If.Rule, +post: List<&2, If.Rule>, +q:
 def pq.quirk_highest_wins(+known: List<&2, Nat>, +pre: List<&2, If.Rule>, +r: If.Rule, +post: List<&2, If.Rule>, +q: If.Query, ok: {If.compiles(known, List.append(&2, If.Rule, pre, r <> post)) == True{} : Bool}, hit: {If.applies(q, r) == True{} : Bool}, top: {If.any_at(List.append(&2, If.Rule, pre, r <> post), q, If.Rule.dir(r), 1n+If.Rule.rank(r)) == False{} : Bool}) -> {If.lookup(List.append(&2, If.Rule, pre, r <> post), q, If.Rule.dir(r)) == If.Known{If.Rule.val(r)} : If.Ans}:
   +L = List.append(&2, If.Rule, pre, r <> post)
   +D = If.Rule.dir(r)
-  +am = pq.not_f(If.ambiguous(L), LLogicBool.pq.and_r(If.known_all(L, known), Bool.not(If.ambiguous(L)), ok))
+  +am = pq.not_f(If.ambiguous(L), LLogicBool.and_r(If.known_all(L, known), Bool.not(If.ambiguous(L)), ok))
   +g = pq.pre_go(pre, r, post, q, None{}, If.use.at(L, q, D), {==}, {==}, top, am, hit)
   pq.good_ans(If.look.go(L, q, D, None{}, If.use.at(L, q, D)), r, g)
 
@@ -521,11 +521,11 @@ def pc.i_tool(+t: If.ToolPrio, +rest: String, h: {Infer.core_tool_fits(t) == Tru
   match t:
     case If.ToolPrio{+i, +p}:
       +hhh = h
-      +hh0 = LLogicBool.wr_and_r(LawsBase.wire_fits(i), LawsBase.wire_fits(p), hhh)
+      +hh0 = LLogicBool.and_r(LawsBase.wire_fits(i), LawsBase.wire_fits(p), hhh)
       +r1 = Wr.put_nat(p, rest)
       +r0 = Wr.put_nat(i, r1)
       +d0 = Wr.get_nat(r0)
-      +e0 = LWire.pc.nat(i, r1, LLogicBool.wr_and_l(LawsBase.wire_fits(i), LawsBase.wire_fits(p), hhh))
+      +e0 = LWire.pc.nat(i, r1, LLogicBool.and_l(LawsBase.wire_fits(i), LawsBase.wire_fits(p), hhh))
       +d1 = FIn.seq(~Nat, ~Nat, ~Wr.get_nat, d0)
       +e1 = pc.seqFIn(~Nat, ~Nat, ~Wr.get_nat, i, r1, p, rest, d0, e0, LWire.pc.nat(p, rest, hh0))
       %e1 : {Wr.Got{If.ToolPrio{i, p}, rest} == FIn.get_tool.of(_) : Wr.Dec<If.ToolPrio>}
@@ -560,11 +560,11 @@ def pc.i_tool_go_rt(+t: List<&2, If.ToolPrio>, +x: If.ToolPrio, +rest: String,
   {Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, List.length(&2, If.ToolPrio, t), FIn.get_tool(FIn.put_tool(x, pc.i_tool_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, If.ToolPrio>>}:
   match t:
     case Nil{}:
-      %pc.i_tool(x, rest, LLogicBool.wr_and_l(Infer.core_tool_fits(x), True{}, hf)) : {Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, 0n, _) == Wr.Got{[x], rest} : Wr.Dec<List<&2, If.ToolPrio>>}
+      %pc.i_tool(x, rest, LLogicBool.and_l(Infer.core_tool_fits(x), True{}, hf)) : {Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, 0n, _) == Wr.Got{[x], rest} : Wr.Dec<List<&2, If.ToolPrio>>}
       {==}
     case Con{+y, +u}:
-      %pc.i_tool(x, FIn.put_tool(y, pc.i_tool_items(u, rest)), LLogicBool.wr_and_l(Infer.core_tool_fits(x), Infer.core_tools_fit(y <> u), hf)) : {Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, 1n+List.length(&2, If.ToolPrio, u), _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, If.ToolPrio>>}
-      %Equal.sym(Wr.Dec<List<&2, If.ToolPrio>>, Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, List.length(&2, If.ToolPrio, u), FIn.get_tool(FIn.put_tool(y, pc.i_tool_items(u, rest)))), Wr.Got{y <> u, rest}, pc.i_tool_go_rt(u, y, rest, LLogicBool.wr_and_r(Infer.core_tool_fits(x), Infer.core_tools_fit(y <> u), hf))) : {Wr.get_list.cons(If.ToolPrio, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, If.ToolPrio>>}
+      %pc.i_tool(x, FIn.put_tool(y, pc.i_tool_items(u, rest)), LLogicBool.and_l(Infer.core_tool_fits(x), Infer.core_tools_fit(y <> u), hf)) : {Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, 1n+List.length(&2, If.ToolPrio, u), _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, If.ToolPrio>>}
+      %Equal.sym(Wr.Dec<List<&2, If.ToolPrio>>, Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, List.length(&2, If.ToolPrio, u), FIn.get_tool(FIn.put_tool(y, pc.i_tool_items(u, rest)))), Wr.Got{y <> u, rest}, pc.i_tool_go_rt(u, y, rest, LLogicBool.and_r(Infer.core_tool_fits(x), Infer.core_tools_fit(y <> u), hf))) : {Wr.get_list.cons(If.ToolPrio, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, If.ToolPrio>>}
       {==}
 
 # a list that fits, of a length that fits, reads back
@@ -572,29 +572,29 @@ def pc.i_tools(+xs: List<&2, If.ToolPrio>, +rest: String, h: {Bool.and(LawsBase.
   {Wr.Got{xs, rest} == Wr.get_list(~If.ToolPrio, ~FIn.get_tool, Wr.put_list(~If.ToolPrio, ~FIn.put_tool, xs, rest)) : Wr.Dec<List<&2, If.ToolPrio>>}:
   match xs:
     case Nil{}:
-      %LWire.pc.nat(0n, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(0n), True{}, h)) : {Wr.Got{Nil{}, rest} == Wr.get_list.start(~If.ToolPrio, ~FIn.get_tool, _) : Wr.Dec<List<&2, If.ToolPrio>>}
+      %LWire.pc.nat(0n, rest, LLogicBool.and_l(LawsBase.wire_fits(0n), True{}, h)) : {Wr.Got{Nil{}, rest} == Wr.get_list.start(~If.ToolPrio, ~FIn.get_tool, _) : Wr.Dec<List<&2, If.ToolPrio>>}
       {==}
     case Con{+x, +t}:
       +r = rest
       +hh = h
       %Equal.sym(String, Wr.put_list(~If.ToolPrio, ~FIn.put_tool, x <> t, r), Wr.put_nat(List.length(&2, If.ToolPrio, x <> t), pc.i_tool_items(x <> t, r)), pc.i_tool_put(x <> t, r)) : {Wr.Got{x <> t, r} == Wr.get_list(~If.ToolPrio, ~FIn.get_tool, _) : Wr.Dec<List<&2, If.ToolPrio>>}
-      %LWire.pc.nat(List.length(&2, If.ToolPrio, x <> t), pc.i_tool_items(x <> t, r), LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, If.ToolPrio, x <> t)), Infer.core_tools_fit(x <> t), hh)) : {Wr.Got{x <> t, r} == Wr.get_list.start(~If.ToolPrio, ~FIn.get_tool, _) : Wr.Dec<List<&2, If.ToolPrio>>}
-      Equal.sym(Wr.Dec<List<&2, If.ToolPrio>>, Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, List.length(&2, If.ToolPrio, t), FIn.get_tool(FIn.put_tool(x, pc.i_tool_items(t, r)))), Wr.Got{x <> t, r}, pc.i_tool_go_rt(t, x, r, LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, If.ToolPrio, x <> t)), Infer.core_tools_fit(x <> t), hh)))
+      %LWire.pc.nat(List.length(&2, If.ToolPrio, x <> t), pc.i_tool_items(x <> t, r), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, If.ToolPrio, x <> t)), Infer.core_tools_fit(x <> t), hh)) : {Wr.Got{x <> t, r} == Wr.get_list.start(~If.ToolPrio, ~FIn.get_tool, _) : Wr.Dec<List<&2, If.ToolPrio>>}
+      Equal.sym(Wr.Dec<List<&2, If.ToolPrio>>, Wr.get_list.go(~If.ToolPrio, ~FIn.get_tool, List.length(&2, If.ToolPrio, t), FIn.get_tool(FIn.put_tool(x, pc.i_tool_items(t, r)))), Wr.Got{x <> t, r}, pc.i_tool_go_rt(t, x, r, LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, If.ToolPrio, x <> t)), Infer.core_tools_fit(x <> t), hh)))
 
 # a strict plan request that fits reads back
 def pc.i_req(+q: FIn.Req, +rest: String, h: {Infer.core_infer_fits(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FIn.get_req(FIn.put_req(q, rest)) : Wr.Dec<FIn.Req>}:
   match q:
     case FIn.Req{+cap, +ts, +need}:
       +hhh = h
-      +hh0 = LLogicBool.wr_and_r(LawsBase.core_mfits(cap), Bool.and(Bool.and(LawsBase.wire_fits(List.length(&2, If.ToolPrio, ts)), Infer.core_tools_fit(ts)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, need)), LawsBase.wire_nats_fit(need))), hhh)
-      +hh1 = LLogicBool.wr_and_r(Bool.and(LawsBase.wire_fits(List.length(&2, If.ToolPrio, ts)), Infer.core_tools_fit(ts)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, need)), LawsBase.wire_nats_fit(need)), hh0)
+      +hh0 = LLogicBool.and_r(LawsBase.core_mfits(cap), Bool.and(Bool.and(LawsBase.wire_fits(List.length(&2, If.ToolPrio, ts)), Infer.core_tools_fit(ts)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, need)), LawsBase.wire_nats_fit(need))), hhh)
+      +hh1 = LLogicBool.and_r(Bool.and(LawsBase.wire_fits(List.length(&2, If.ToolPrio, ts)), Infer.core_tools_fit(ts)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, need)), LawsBase.wire_nats_fit(need)), hh0)
       +r2 = Wr.put_list(~Nat, ~Wr.put_nat, need, rest)
       +r1 = Wr.put_list(~If.ToolPrio, ~FIn.put_tool, ts, r2)
       +r0 = FIn.put_mnat(cap, r1)
       +d0 = FIn.get_mnat(r0)
-      +e0 = pc.i_mnat(cap, r1, LLogicBool.wr_and_l(LawsBase.core_mfits(cap), Bool.and(Bool.and(LawsBase.wire_fits(List.length(&2, If.ToolPrio, ts)), Infer.core_tools_fit(ts)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, need)), LawsBase.wire_nats_fit(need))), hhh))
+      +e0 = pc.i_mnat(cap, r1, LLogicBool.and_l(LawsBase.core_mfits(cap), Bool.and(Bool.and(LawsBase.wire_fits(List.length(&2, If.ToolPrio, ts)), Infer.core_tools_fit(ts)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, need)), LawsBase.wire_nats_fit(need))), hhh))
       +d1 = FIn.seq(~Maybe<&2, Nat>, ~List<&2, If.ToolPrio>, ~FIn.get_tools, d0)
-      +e1 = pc.seqFIn(~Maybe<&2, Nat>, ~List<&2, If.ToolPrio>, ~FIn.get_tools, cap, r1, ts, r2, d0, e0, pc.i_tools(ts, r2, LLogicBool.wr_and_l(Bool.and(LawsBase.wire_fits(List.length(&2, If.ToolPrio, ts)), Infer.core_tools_fit(ts)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, need)), LawsBase.wire_nats_fit(need)), hh0)))
+      +e1 = pc.seqFIn(~Maybe<&2, Nat>, ~List<&2, If.ToolPrio>, ~FIn.get_tools, cap, r1, ts, r2, d0, e0, pc.i_tools(ts, r2, LLogicBool.and_l(Bool.and(LawsBase.wire_fits(List.length(&2, If.ToolPrio, ts)), Infer.core_tools_fit(ts)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, need)), LawsBase.wire_nats_fit(need)), hh0)))
       +d2 = FIn.seq(~FIn.P2<Maybe<&2, Nat>, List<&2, If.ToolPrio>>, ~List<&2, Nat>, ~FIn.get_ids, d1)
       +e2 = pc.seqFIn(~FIn.P2<Maybe<&2, Nat>, List<&2, If.ToolPrio>>, ~List<&2, Nat>, ~FIn.get_ids, FIn.P2{cap, ts}, r2, need, rest, d1, e1, pc.nats(need, rest, hh1))
       %e2 : {Wr.Got{FIn.Req{cap, ts, need}, rest} == FIn.get_req.of(_) : Wr.Dec<FIn.Req>}

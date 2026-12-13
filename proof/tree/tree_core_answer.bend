@@ -28,8 +28,8 @@ def tc.lost_skip(r: List<&2, Tr.Ent>, +e: Tr.Ent, +P: List<&2, Tr.Ent>, +ar: {Tr
       {==}
     case +f <> +r2:
       +ne = LNat.pt.lt_ne(Tr.Ent.k(e), Tr.Ent.k(f), ar)
-      +ar2 = LATreeAbove.pt.above_lt(Tr.Ent.k(e), Tr.Ent.k(f), r2, ar, LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr))
-      +sr2 = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
+      +ar2 = LATreeAbove.pt.above_lt(Tr.Ent.k(e), Tr.Ent.k(f), r2, ar, LLogicBool.and_l(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr))
+      +sr2 = LLogicBool.and_r(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
       +ih = tc.lost_skip(r2, e, P, ar2, sr2)
       %Equal.sym(Bool, Tr.has(e <> P, Tr.Ent.k(f)), Tr.has(P, Tr.Ent.k(f)), LATreeHas.pt.has_miss(e, P, Tr.Ent.k(f), ne)) : {Tree.tree.lost.at(_, Tr.Ent.k(f), Tree.tree.lost(r2, e <> P)) == Tree.tree.lost.at(Tr.has(P, Tr.Ent.k(f)), Tr.Ent.k(f), Tree.tree.lost(r2, P)) : List<&2, Nat>}
       tc.lost_at_cong(Tr.has(P, Tr.Ent.k(f)), Tr.Ent.k(f), Tree.tree.lost(r2, e <> P), Tree.tree.lost(r2, P), ih)
@@ -41,8 +41,8 @@ def tc.lost_drops(t: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, +st: {Tr
     case +e <> +r:
       match hit:
         case True{}:
-          +ar = LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
-          +sr = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+          +ar = LLogicBool.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+          +sr = LLogicBool.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
           +g2 = {Tr.Ent.k(e) <> gone : List<&2, Nat>}
           +Q = Tr.prune.go(r, g2, Tr.gone.at(r, g2))
           +aq = LATreeAbove.pt.above_prune_go(r, g2, Tr.gone.at(r, g2), Tr.Ent.k(e), ar, sr)
@@ -51,8 +51,8 @@ def tc.lost_drops(t: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, +st: {Tr
           %Equal.sym(Bool, Tr.has(Q, Tr.Ent.k(e)), False{}, nh) : {Tree.tree.lost.at(_, Tr.Ent.k(e), Tree.tree.lost(r, Q)) == Tr.Ent.k(e) <> LALogic.tc.dgo(r, g2, Tr.gone.at(r, g2)) : List<&2, Nat>}
           Equal.cong(List<&2, Nat>, List<&2, Nat>, ys => Tr.Ent.k(e) <> ys, Tree.tree.lost(r, Q), LALogic.tc.dgo(r, g2, Tr.gone.at(r, g2)), tc.lost_drops(r, g2, Tr.gone.at(r, g2), sr))
         case False{}:
-          +ar = LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
-          +sr = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+          +ar = LLogicBool.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+          +sr = LLogicBool.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
           +Q = Tr.prune.go(r, gone, Tr.gone.at(r, gone))
           %Equal.sym(Bool, Tr.has(e <> Q, Tr.Ent.k(e)), True{}, LATreeHas.pt.has_head(e, Q)) : {Tree.tree.lost.at(_, Tr.Ent.k(e), Tree.tree.lost(r, e <> Q)) == LALogic.tc.dgo(r, gone, Tr.gone.at(r, gone)) : List<&2, Nat>}
           Equal.trans(List<&2, Nat>, Tree.tree.lost(r, e <> Q), Tree.tree.lost(r, Q), LALogic.tc.dgo(r, gone, Tr.gone.at(r, gone)), tc.lost_skip(r, e, Q, ar, sr), tc.lost_drops(r, gone, Tr.gone.at(r, gone), sr))

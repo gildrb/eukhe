@@ -67,12 +67,12 @@ def mfb.go(xs: List<&2, Fx.PRow>, +m: Maybe<&2, Nat>, +t: Nat, +k: Nat, +rest: S
     case Fx.PRow{+m2, +t2, +k2} <> +ys:
       +items = ModelFacts.mf.items(Fx.PRow{m2, t2, k2} <> ys, rest)
       %mfb.row(m, t, k, items, hm, ht, hk) : {Wr.Got{Fx.PRow{m, t, k} <> Fx.PRow{m2, t2, k2} <> ys, rest} == FMF.get_rows.go(List.length(&2, Fx.PRow, Fx.PRow{m2, t2, k2} <> ys), _) : Wr.Dec<List<&2, Fx.PRow>>}
-      +hm2 = LLogicBool.wr_and_l(LawsBase.wire_mfits(m2), Bool.and(LawsBase.wire_fits(t2), Bool.and(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys))), hr)
-      +hr1 = LLogicBool.wr_and_r(LawsBase.wire_mfits(m2), Bool.and(LawsBase.wire_fits(t2), Bool.and(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys))), hr)
-      +ht2 = LLogicBool.wr_and_l(LawsBase.wire_fits(t2), Bool.and(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys)), hr1)
-      +hr2 = LLogicBool.wr_and_r(LawsBase.wire_fits(t2), Bool.and(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys)), hr1)
-      +hk2 = LLogicBool.wr_and_l(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys), hr2)
-      +hys = LLogicBool.wr_and_r(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys), hr2)
+      +hm2 = LLogicBool.and_l(LawsBase.wire_mfits(m2), Bool.and(LawsBase.wire_fits(t2), Bool.and(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys))), hr)
+      +hr1 = LLogicBool.and_r(LawsBase.wire_mfits(m2), Bool.and(LawsBase.wire_fits(t2), Bool.and(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys))), hr)
+      +ht2 = LLogicBool.and_l(LawsBase.wire_fits(t2), Bool.and(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys)), hr1)
+      +hr2 = LLogicBool.and_r(LawsBase.wire_fits(t2), Bool.and(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys)), hr1)
+      +hk2 = LLogicBool.and_l(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys), hr2)
+      +hys = LLogicBool.and_r(LawsBase.wire_fits(k2), ModelFacts.mf.rows_fit(ys), hr2)
       %mfb.go(ys, m2, t2, k2, rest, hm2, ht2, hk2, hys) : {Wr.Got{Fx.PRow{m, t, k} <> Fx.PRow{m2, t2, k2} <> ys, rest} == FMF.get_rows.cons(Fx.PRow{m, t, k}, _) : Wr.Dec<List<&2, Fx.PRow>>}
       {==}
 

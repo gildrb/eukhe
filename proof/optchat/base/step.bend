@@ -410,7 +410,7 @@ def pf.Cand(+info: OInfo.Info, +v: List<&2, ONode.Node>, r: Maybe<&2, ONode.Node
       ({pf.Has(info, v, a) == True{} : Bool} & {OInfo.Info.built(info, ONode.Node.parent(a)) == True{} : Bool})
 
 def pf.merge_built(+info: OInfo.Info, +a: ONode.Node, +y: ONode.Node, e: {OFit.mergeable(info, a, y) == True{} : Bool}) -> {OInfo.Info.built(info, ONode.Node.parent(a)) == True{} : Bool}:
-  LLogicBool.pf.and_r(ONode.Node.sib(a, y), OInfo.Info.built(info, ONode.Node.parent(a)), e)
+  LLogicBool.and_r(ONode.Node.sib(a, y), OInfo.Info.built(info, ONode.Node.parent(a)), e)
 
 def pf.here_has(+info: OInfo.Info, +a: ONode.Node, +y: ONode.Node, +more: List<&2, ONode.Node>, e: {True{} == OFit.mergeable(info, a, y) : Bool}) -> {pf.Has(info, a <> y <> more, a) == True{} : Bool}:
   %LOptchat.pf.node_eq_refl(a) : {Bool.or(Bool.and(_, OFit.mergeable(info, a, y)), pf.Has(info, y <> more, a)) == True{} : Bool}
@@ -585,7 +585,7 @@ def pf.msumm.pick(h: Bool, +info: OInfo.Info, +a: ONode.Node, +x: ONode.Node, +y
   match h:
     case True{}:
       (ey, sm) = sr
-      (pf.implies_true(OBits.Nat.is_pos(ONode.Node.lvl(ONode.Node.parent(x))), OInfo.Info.built(info, ONode.Node.parent(x)), pf.merge_built(info, x, y, LLogicBool.pf.and_r(ONode.Node.eq(x, a), OFit.mergeable(info, x, y), Equal.sym(Bool, True{}, Bool.and(ONode.Node.eq(x, a), OFit.mergeable(info, x, y)), e)))), sm)
+      (pf.implies_true(OBits.Nat.is_pos(ONode.Node.lvl(ONode.Node.parent(x))), OInfo.Info.built(info, ONode.Node.parent(x)), pf.merge_built(info, x, y, LLogicBool.and_r(ONode.Node.eq(x, a), OFit.mergeable(info, x, y), Equal.sym(Bool, True{}, Bool.and(ONode.Node.eq(x, a), OFit.mergeable(info, x, y)), e)))), sm)
     case False{}:
       (hx, ih(sr))
 

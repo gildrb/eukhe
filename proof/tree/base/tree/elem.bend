@@ -13,10 +13,10 @@ def tc.elem_none(gone: List<&2, Nat>, +x: Nat, +y: Nat, +ng: {LALogic.tc.nall(go
     case Nil{}:
       {==}
     case +g <> +rest:
-      +gx = LLogicBool.pt.not_f(Nat.is_lt(g, x), LLogicBool.tree.pt.and_l(Bool.not(Nat.is_lt(g, x)), LALogic.tc.nall(rest, x), ng))
+      +gx = LLogicBool.not_true_implies_false(Nat.is_lt(g, x), LLogicBool.and_l(Bool.not(Nat.is_lt(g, x)), LALogic.tc.nall(rest, x), ng))
       +ne = LNat.pt.lt_ne_r(y, g, LNat.tc.lt_le(y, x, g, yx, gx))
       %Equal.sym(Bool, Nat.is_eq(g, y), False{}, ne) : {Bool.or(_, Tr.elem(rest, y)) == False{} : Bool}
-      tc.elem_none(rest, x, y, LLogicBool.tree.pt.and_r(Bool.not(Nat.is_lt(g, x)), LALogic.tc.nall(rest, x), ng), yx)
+      tc.elem_none(rest, x, y, LLogicBool.and_r(Bool.not(Nat.is_lt(g, x)), LALogic.tc.nall(rest, x), ng), yx)
 
 # a key that is not x is not gone, while gone holds x and keys below it
 def tc.gb_elem(gone: List<&2, Nat>, +x: Nat, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +g: {LALogic.tc.gb(gone, x, e <> r) == True{} : Bool}, +kx: {Nat.is_eq(Tr.Ent.k(e), x) == False{} : Bool}) -> {Tr.elem(gone, Tr.Ent.k(e)) == False{} : Bool}:
@@ -24,8 +24,8 @@ def tc.gb_elem(gone: List<&2, Nat>, +x: Nat, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +
     case Nil{}:
       {==}
     case +z <> +rest:
-      +hd = LLogicBool.tree.pt.and_l(Bool.or(Nat.is_eq(z, x), Tr.above(z, e <> r)), LALogic.tc.gb(rest, x, e <> r), g)
-      +tl = LLogicBool.tree.pt.and_r(Bool.or(Nat.is_eq(z, x), Tr.above(z, e <> r)), LALogic.tc.gb(rest, x, e <> r), g)
+      +hd = LLogicBool.and_l(Bool.or(Nat.is_eq(z, x), Tr.above(z, e <> r)), LALogic.tc.gb(rest, x, e <> r), g)
+      +tl = LLogicBool.and_r(Bool.or(Nat.is_eq(z, x), Tr.above(z, e <> r)), LALogic.tc.gb(rest, x, e <> r), g)
       +ne = LANat.tc.gb_hd(Nat.is_eq(z, x), z, x, Tr.Ent.k(e), {==}, hd, kx)
       %Equal.sym(Bool, Nat.is_eq(z, Tr.Ent.k(e)), False{}, ne) : {Bool.or(_, Tr.elem(rest, Tr.Ent.k(e))) == False{} : Bool}
       tc.gb_elem(rest, x, e, r, tl, kx)

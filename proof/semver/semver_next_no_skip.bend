@@ -113,12 +113,12 @@ def nsk.keep(k: Bool, +t: String, +r: List<&2, String>, +a: Nat, +b: Nat, +c: Na
     case True{}:
       match acc:
         case None{}:
-          +e1 = LLogicNat.semver.ps.eq_true(a, va, LLogicBool.semver.ps.and_l(Nat.is_eq(a, va), Nat.is_eq(b, vb), ek))
-          +e2 = LLogicNat.semver.ps.eq_true(b, vb, LLogicBool.semver.ps.and_r(Nat.is_eq(a, va), Nat.is_eq(b, vb), ek))
+          +e1 = LLogicNat.semver.ps.eq_true(a, va, LLogicBool.and_l(Nat.is_eq(a, va), Nat.is_eq(b, vb), ek))
+          +e2 = LLogicNat.semver.ps.eq_true(b, vb, LLogicBool.and_r(Nat.is_eq(a, va), Nat.is_eq(b, vb), ek))
           nsk.here(t, r, a, b, p, va, vb, vc, em, e1, e2, nsk.unsome(vc, p, h))
         case Some{+q}:
-          +e1 = LLogicNat.semver.ps.eq_true(a, va, LLogicBool.semver.ps.and_l(Nat.is_eq(a, va), Nat.is_eq(b, vb), ek))
-          +e2 = LLogicNat.semver.ps.eq_true(b, vb, LLogicBool.semver.ps.and_r(Nat.is_eq(a, va), Nat.is_eq(b, vb), ek))
+          +e1 = LLogicNat.semver.ps.eq_true(a, va, LLogicBool.and_l(Nat.is_eq(a, va), Nat.is_eq(b, vb), ek))
+          +e2 = LLogicNat.semver.ps.eq_true(b, vb, LLogicBool.and_r(Nat.is_eq(a, va), Nat.is_eq(b, vb), ek))
           +hm = Equal.trans(Nat, nsk.sel(Sv.Num.le(q, vc), vc, q), Sv.Num.max(vc, q), p, Equal.sym(Nat, Sv.Num.max(vc, q), nsk.sel(Sv.Num.le(q, vc), vc, q), nsk.max(vc, q)), nsk.unsome(Sv.Num.max(vc, q), p, h))
           nsk.pick(Sv.Num.le(q, vc), t, r, a, b, c, p, va, vb, vc, q, em, e1, e2, ea, hm, ih)
     case False{}:

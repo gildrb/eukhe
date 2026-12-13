@@ -123,7 +123,7 @@ def pc.settle_bounded(es: List<&2, C.End>, +ps: List<&2, C.Pend>) -> {Nat.is_le(
       +next = C.hit(ps, k, o)
       +due = C.pending_at(ps, k)
       +lands = C.Outcome.lands(o)
-      pc.bounded_step(Bool.and(due, lands), C.hits(rest, next), C.measure(C.run(rest, next)), C.measure(next), C.measure(ps), pc.settle_bounded(rest, next), pc.settle_holds(ps, k, o), +both => pc.settle_falls(ps, k, o, LLogicBool.pf.and_l(due, lands, both), LLogicBool.pf.and_r(due, lands, both)))
+      pc.bounded_step(Bool.and(due, lands), C.hits(rest, next), C.measure(C.run(rest, next)), C.measure(next), C.measure(ps), pc.settle_bounded(rest, next), pc.settle_holds(ps, k, o), +both => pc.settle_falls(ps, k, o, LLogicBool.and_l(due, lands, both), LLogicBool.and_r(due, lands, both)))
 
 # (H2) Need first
 # ---------------
@@ -134,8 +134,8 @@ def pc.needed_cons(+info: OInfo.Info, +h: ONode.Node, +v: List<&2, ONode.Node>, 
       {==}
     case +n <> rest:
       +a = Bool.and(ONode.Nodes.has(v, n), Bool.not(OInfo.Info.built(info, n)))
-      +ea = LLogicBool.pf.and_l(a, C.needed(info, v, rest), e)
-      pc.and_true(Bool.and(Bool.or(ONode.Node.eq(h, n), ONode.Nodes.has(v, n)), Bool.not(OInfo.Info.built(info, n))), C.needed(info, h <> v, rest), pc.and_true(Bool.or(ONode.Node.eq(h, n), ONode.Nodes.has(v, n)), Bool.not(OInfo.Info.built(info, n)), LBool.pf.or_r(ONode.Node.eq(h, n), ONode.Nodes.has(v, n), LLogicBool.pf.and_l(ONode.Nodes.has(v, n), Bool.not(OInfo.Info.built(info, n)), ea)), LLogicBool.pf.and_r(ONode.Nodes.has(v, n), Bool.not(OInfo.Info.built(info, n)), ea)), pc.needed_cons(info, h, v, rest, LLogicBool.pf.and_r(a, C.needed(info, v, rest), e)))
+      +ea = LLogicBool.and_l(a, C.needed(info, v, rest), e)
+      pc.and_true(Bool.and(Bool.or(ONode.Node.eq(h, n), ONode.Nodes.has(v, n)), Bool.not(OInfo.Info.built(info, n))), C.needed(info, h <> v, rest), pc.and_true(Bool.or(ONode.Node.eq(h, n), ONode.Nodes.has(v, n)), Bool.not(OInfo.Info.built(info, n)), LBool.pf.or_r(ONode.Node.eq(h, n), ONode.Nodes.has(v, n), LLogicBool.and_l(ONode.Nodes.has(v, n), Bool.not(OInfo.Info.built(info, n)), ea)), LLogicBool.and_r(ONode.Nodes.has(v, n), Bool.not(OInfo.Info.built(info, n)), ea)), pc.needed_cons(info, h, v, rest, LLogicBool.and_r(a, C.needed(info, v, rest), e)))
 
 def pc.emit_ok(stop: Bool, b: Bool, free: Bool, +info: OInfo.Info, +h: ONode.Node, +rest: List<&2, ONode.Node>, +rec: List<&2, ONode.Node>, eb: {b == OInfo.Info.built(info, h) : Bool}, +ih: {C.needed(info, rest, rec) == True{} : Bool}) -> {C.needed(info, h <> rest, OQueue.cand.emit(stop, b, free, h, rec)) == True{} : Bool}:
   match stop b free:
@@ -278,8 +278,8 @@ def lp.less(-node: Nat, b: Maybe<&2, List<&2, C.W>>, +bl: Nat, +t: List<&2, C.W>
 
 # no reply past the node is empty
 def lp.empty(-G: Type, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, -more: List<&2, C.Reply>, go: {Compactor.asks(C.Says{Nil{}} <> more, node, b) == True{} : Bool}) -> G:
-  +e1 = LLogicBool.wr_and_l(Bool.and(Nat.is_lt(node, 0n), Compactor.below(b, 0n)), Compactor.asks(more, node, Some{Nil{}}), go)
-  +e2 = LLogicBool.wr_and_l(Nat.is_lt(node, 0n), Compactor.below(b, 0n), e1)
+  +e1 = LLogicBool.and_l(Bool.and(Nat.is_lt(node, 0n), Compactor.below(b, 0n)), Compactor.asks(more, node, Some{Nil{}}), go)
+  +e2 = LLogicBool.and_l(Nat.is_lt(node, 0n), Compactor.below(b, 0n), e1)
   LLogicLogic.absurd(G, Equal.trans(Bool, False{}, Nat.is_lt(node, 0n), True{}, LNat.pu.lt_zero_f(node), e2))
 
 def lp.go(ps: List<&2, C.Reply>, +T: Nat, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: Nat, +rest: List<&2, C.Reply>, +input: List<&2, C.W>, lk: lp.Lk(node, b, bl), +go: {Compactor.asks(ps, node, b) == True{} : Bool}) -> {C.line.go(Nat.add(List.length(&2, C.Reply, ps), T), node, b, bl, List.append(&2, C.Reply, ps, rest), input) == lp.plus(C.line.go(T, node, Compactor.last_said(ps, b), lp.bl(ps, bl), rest, input), List.length(&2, C.Reply, ps)) : C.Line}:
@@ -297,10 +297,10 @@ def lp.go(ps: List<&2, C.Reply>, +T: Nat, +node: Nat, +b: Maybe<&2, List<&2, C.W
             case +w <> +t:
               +k = List.length(&2, C.Reply, more)
               +n = Compactor.bytes(w <> t)
-              +g1 = LLogicBool.wr_and_l(Bool.and(Nat.is_lt(node, n), Compactor.below(b, n)), Compactor.asks(more, node, Some{w <> t}), go)
-              +eo = LLogicBool.wr_and_l(Nat.is_lt(node, n), Compactor.below(b, n), g1)
-              +eb = LLogicBool.wr_and_r(Nat.is_lt(node, n), Compactor.below(b, n), g1)
-              +ga = LLogicBool.wr_and_r(Bool.and(Nat.is_lt(node, n), Compactor.below(b, n)), Compactor.asks(more, node, Some{w <> t}), go)
+              +g1 = LLogicBool.and_l(Bool.and(Nat.is_lt(node, n), Compactor.below(b, n)), Compactor.asks(more, node, Some{w <> t}), go)
+              +eo = LLogicBool.and_l(Nat.is_lt(node, n), Compactor.below(b, n), g1)
+              +eb = LLogicBool.and_r(Nat.is_lt(node, n), Compactor.below(b, n), g1)
+              +ga = LLogicBool.and_r(Bool.and(Nat.is_lt(node, n), Compactor.below(b, n)), Compactor.asks(more, node, Some{w <> t}), go)
               +X = C.line.go(T, node, Compactor.last_said(more, Some{w <> t}), lp.bl(more, C.Text.len(w <> t)), rest, input)
               +rec = C.line.go(Nat.add(k, T), node, Some{w <> t}, C.Text.len(w <> t), List.append(&2, C.Reply, more, rest), input)
               +ih = lp.go(more, T, node, Some{w <> t}, C.Text.len(w <> t), rest, input, (lp.len(w <> t), eo), ga)
@@ -324,9 +324,9 @@ def lp.lk(ps: List<&2, C.Reply>, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: 
               lp.empty(lp.Lk(node, Compactor.last_said(more, Some{Nil{}}), lp.bl(more, C.Text.len(Nil{}))), node, b, more, go)
             case +w <> +t:
               +n = Compactor.bytes(w <> t)
-              +g1 = LLogicBool.wr_and_l(Bool.and(Nat.is_lt(node, n), Compactor.below(b, n)), Compactor.asks(more, node, Some{w <> t}), go)
-              +eo = LLogicBool.wr_and_l(Nat.is_lt(node, n), Compactor.below(b, n), g1)
-              +ga = LLogicBool.wr_and_r(Bool.and(Nat.is_lt(node, n), Compactor.below(b, n)), Compactor.asks(more, node, Some{w <> t}), go)
+              +g1 = LLogicBool.and_l(Bool.and(Nat.is_lt(node, n), Compactor.below(b, n)), Compactor.asks(more, node, Some{w <> t}), go)
+              +eo = LLogicBool.and_l(Nat.is_lt(node, n), Compactor.below(b, n), g1)
+              +ga = LLogicBool.and_r(Bool.and(Nat.is_lt(node, n), Compactor.below(b, n)), Compactor.asks(more, node, Some{w <> t}), go)
               lp.lk(more, node, Some{w <> t}, C.Text.len(w <> t), (lp.len(w <> t), eo), ga)
 
 # a line with no tries left after the replies ends with the best one, else

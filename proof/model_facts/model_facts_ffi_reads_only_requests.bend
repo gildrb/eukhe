@@ -293,8 +293,8 @@ def mfo.rows_fit_cons(p: Fx.PRow, -ys: List<&2, Fx.PRow>, fp: {mfo.row_fit(p) ==
   match p:
     case Fx.PRow{+m, +t, +k}:
       +f1 = fp
-      +f2 = LLogicBool.wr_and_r(LawsBase.wire_mfits(m), Bool.and(LawsBase.wire_fits(t), LawsBase.wire_fits(k)), f1)
-      LAWireSpell.ws_and_tt(LawsBase.wire_mfits(m), Bool.and(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(k), ModelFacts.mf.rows_fit(ys))), LLogicBool.wr_and_l(LawsBase.wire_mfits(m), Bool.and(LawsBase.wire_fits(t), LawsBase.wire_fits(k)), f1), LAWireSpell.ws_and_tt(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(k), ModelFacts.mf.rows_fit(ys)), LLogicBool.wr_and_l(LawsBase.wire_fits(t), LawsBase.wire_fits(k), f2), LAWireSpell.ws_and_tt(LawsBase.wire_fits(k), ModelFacts.mf.rows_fit(ys), LLogicBool.wr_and_r(LawsBase.wire_fits(t), LawsBase.wire_fits(k), f2), fy)))
+      +f2 = LLogicBool.and_r(LawsBase.wire_mfits(m), Bool.and(LawsBase.wire_fits(t), LawsBase.wire_fits(k)), f1)
+      LAWireSpell.ws_and_tt(LawsBase.wire_mfits(m), Bool.and(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(k), ModelFacts.mf.rows_fit(ys))), LLogicBool.and_l(LawsBase.wire_mfits(m), Bool.and(LawsBase.wire_fits(t), LawsBase.wire_fits(k)), f1), LAWireSpell.ws_and_tt(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(k), ModelFacts.mf.rows_fit(ys)), LLogicBool.and_l(LawsBase.wire_fits(t), LawsBase.wire_fits(k), f2), LAWireSpell.ws_and_tt(LawsBase.wire_fits(k), ModelFacts.mf.rows_fit(ys), LLogicBool.and_r(LawsBase.wire_fits(t), LawsBase.wire_fits(k), f2), fy)))
 
 # a row: its model, its tier, its multiplier
 def mfo.Row(x: String, d: Wr.Dec<Fx.PRow>) -> Type:

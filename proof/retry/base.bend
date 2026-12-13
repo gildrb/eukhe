@@ -448,18 +448,18 @@ def rw.fit1(t: R.Tried) -> Bool:
 def rw.fit_l(t: R.Tried, -ts: List<&2, R.Tried>, h: {Retry.rs.tried_fit(t <> ts) == True{} : Bool}) -> {rw.fit1(t) == True{} : Bool}:
   match t:
     case R.Tried{+at, +w}:
-      LLogicBool.rp.and_l(Bool.and(LawsBase.wire_fits(at), Retry.rs.mfits(w)), Retry.rs.tried_fit(ts), h)
+      LLogicBool.and_l(Bool.and(LawsBase.wire_fits(at), Retry.rs.mfits(w)), Retry.rs.tried_fit(ts), h)
 
 def rw.fit_r(t: R.Tried, -ts: List<&2, R.Tried>, h: {Retry.rs.tried_fit(t <> ts) == True{} : Bool}) -> {Retry.rs.tried_fit(ts) == True{} : Bool}:
   match t:
     case R.Tried{+at, +w}:
-      LLogicBool.rp.and_r(Bool.and(LawsBase.wire_fits(at), Retry.rs.mfits(w)), Retry.rs.tried_fit(ts), h)
+      LLogicBool.and_r(Bool.and(LawsBase.wire_fits(at), Retry.rs.mfits(w)), Retry.rs.tried_fit(ts), h)
 
 def rw.tried_rt(t: R.Tried, +rest: String, +h: {rw.fit1(t) == True{} : Bool}) -> {Fr.get_tried(Fr.put_tried(t, rest)) == Wr.Got{t, rest} : Wr.Dec<R.Tried>}:
   match t:
     case R.Tried{+at, +w}:
-      %rw.rt(at, Fr.put_mnat(w, rest), LLogicBool.rp.and_l(LawsBase.wire_fits(at), Retry.rs.mfits(w), h)) : {Fr.get_tried.at(_) == Wr.Got{R.Tried{at, w}, rest} : Wr.Dec<R.Tried>}
-      %Equal.sym(Wr.Dec<Maybe<&2, Nat>>, Fr.get_mnat(Fr.put_mnat(w, rest)), Wr.Got{w, rest}, rw.mnat_rt(w, rest, LLogicBool.rp.and_r(LawsBase.wire_fits(at), Retry.rs.mfits(w), h))) : {Fr.get_tried.wait(at, _) == Wr.Got{R.Tried{at, w}, rest} : Wr.Dec<R.Tried>}
+      %rw.rt(at, Fr.put_mnat(w, rest), LLogicBool.and_l(LawsBase.wire_fits(at), Retry.rs.mfits(w), h)) : {Fr.get_tried.at(_) == Wr.Got{R.Tried{at, w}, rest} : Wr.Dec<R.Tried>}
+      %Equal.sym(Wr.Dec<Maybe<&2, Nat>>, Fr.get_mnat(Fr.put_mnat(w, rest)), Wr.Got{w, rest}, rw.mnat_rt(w, rest, LLogicBool.and_r(LawsBase.wire_fits(at), Retry.rs.mfits(w), h))) : {Fr.get_tried.wait(at, _) == Wr.Got{R.Tried{at, w}, rest} : Wr.Dec<R.Tried>}
       {==}
 
 # the items of a list of attempts, then rest
@@ -521,36 +521,36 @@ def rw.req_rt(q: Fr.Req, +rest: String, +h: {Retry.rs.req_fits(q) == True{} : Bo
       %Equal.sym(Wr.Dec<R.Facts>, Fr.get_facts(Fr.put_facts(f, rest)), Wr.Got{f, rest}, rw.facts_rt(f, rest, h)) : {Fr.get_classify(_) == Wr.Got{Fr.QClassify{f}, rest} : Wr.Dec<Fr.Req>}
       {==}
     case Fr.QWait{+b, +a, +c, +d, +sv}:
-      +ha = LLogicBool.rp.and_l(Bool.and(LawsBase.wire_fits(b), LawsBase.wire_fits(a)), Bool.and(Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(d)), Retry.rs.mfits(sv)), h)
-      +hb = LLogicBool.rp.and_r(Bool.and(LawsBase.wire_fits(b), LawsBase.wire_fits(a)), Bool.and(Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(d)), Retry.rs.mfits(sv)), h)
-      +hc = LLogicBool.rp.and_l(Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(d)), Retry.rs.mfits(sv), hb)
+      +ha = LLogicBool.and_l(Bool.and(LawsBase.wire_fits(b), LawsBase.wire_fits(a)), Bool.and(Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(d)), Retry.rs.mfits(sv)), h)
+      +hb = LLogicBool.and_r(Bool.and(LawsBase.wire_fits(b), LawsBase.wire_fits(a)), Bool.and(Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(d)), Retry.rs.mfits(sv)), h)
+      +hc = LLogicBool.and_l(Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(d)), Retry.rs.mfits(sv), hb)
       +Q = {Fr.QWait{b, a, c, d, sv} : Fr.Req}
       +s5 = Fr.put_mnat(sv, rest)
       %rw.rt(1n, Wr.put_nat(b, Wr.put_nat(a, Wr.put_nat(c, Wr.put_nat(d, s5)))), {==}) : {Fr.get_req.start(_) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-      %rw.rt(b, Wr.put_nat(a, Wr.put_nat(c, Wr.put_nat(d, s5))), LLogicBool.rp.and_l(LawsBase.wire_fits(b), LawsBase.wire_fits(a), ha)) : {Fr.get_wait(_) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-      %rw.rt(a, Wr.put_nat(c, Wr.put_nat(d, s5)), LLogicBool.rp.and_r(LawsBase.wire_fits(b), LawsBase.wire_fits(a), ha)) : {Fr.get_wait.attempt(b, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-      %rw.rt(c, Wr.put_nat(d, s5), LLogicBool.rp.and_l(LawsBase.wire_fits(c), LawsBase.wire_fits(d), hc)) : {Fr.get_wait.cap(b, a, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-      %rw.rt(d, s5, LLogicBool.rp.and_r(LawsBase.wire_fits(c), LawsBase.wire_fits(d), hc)) : {Fr.get_wait.draw(b, a, c, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-      %Equal.sym(Wr.Dec<Maybe<&2, Nat>>, Fr.get_mnat(s5), Wr.Got{sv, rest}, rw.mnat_rt(sv, rest, LLogicBool.rp.and_r(Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(d)), Retry.rs.mfits(sv), hb))) : {Fr.get_wait.server(b, a, c, d, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+      %rw.rt(b, Wr.put_nat(a, Wr.put_nat(c, Wr.put_nat(d, s5))), LLogicBool.and_l(LawsBase.wire_fits(b), LawsBase.wire_fits(a), ha)) : {Fr.get_wait(_) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+      %rw.rt(a, Wr.put_nat(c, Wr.put_nat(d, s5)), LLogicBool.and_r(LawsBase.wire_fits(b), LawsBase.wire_fits(a), ha)) : {Fr.get_wait.attempt(b, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+      %rw.rt(c, Wr.put_nat(d, s5), LLogicBool.and_l(LawsBase.wire_fits(c), LawsBase.wire_fits(d), hc)) : {Fr.get_wait.cap(b, a, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+      %rw.rt(d, s5, LLogicBool.and_r(LawsBase.wire_fits(c), LawsBase.wire_fits(d), hc)) : {Fr.get_wait.draw(b, a, c, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+      %Equal.sym(Wr.Dec<Maybe<&2, Nat>>, Fr.get_mnat(s5), Wr.Got{sv, rest}, rw.mnat_rt(sv, rest, LLogicBool.and_r(Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(d)), Retry.rs.mfits(sv), hb))) : {Fr.get_wait.server(b, a, c, d, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
       {==}
     case Fr.QFailover{+len, +ts, p}:
       match p:
         case R.Policy{+sw, +b, +m}:
           +A = Bool.and(LawsBase.wire_fits(len), Bool.and(LawsBase.wire_fits(List.length(&2, R.Tried, ts)), Retry.rs.tried_fit(ts)))
           +B = Bool.and(LawsBase.wire_fits(sw), Bool.and(LawsBase.wire_fits(b), LawsBase.wire_fits(m)))
-          +ha = LLogicBool.rp.and_l(A, B, h)
-          +hb = LLogicBool.rp.and_r(A, B, h)
-          +hts = LLogicBool.rp.and_r(LawsBase.wire_fits(len), Bool.and(LawsBase.wire_fits(List.length(&2, R.Tried, ts)), Retry.rs.tried_fit(ts)), ha)
-          +hbm = LLogicBool.rp.and_r(LawsBase.wire_fits(sw), Bool.and(LawsBase.wire_fits(b), LawsBase.wire_fits(m)), hb)
+          +ha = LLogicBool.and_l(A, B, h)
+          +hb = LLogicBool.and_r(A, B, h)
+          +hts = LLogicBool.and_r(LawsBase.wire_fits(len), Bool.and(LawsBase.wire_fits(List.length(&2, R.Tried, ts)), Retry.rs.tried_fit(ts)), ha)
+          +hbm = LLogicBool.and_r(LawsBase.wire_fits(sw), Bool.and(LawsBase.wire_fits(b), LawsBase.wire_fits(m)), hb)
           +Q = {Fr.QFailover{len, ts, R.Policy{sw, b, m}} : Fr.Req}
           +s3 = Fr.put_policy(R.Policy{sw, b, m}, rest)
           +s2 = Wr.put_list(~R.Tried, ~Fr.put_tried, ts, s3)
           %rw.rt(2n, Wr.put_nat(len, s2), {==}) : {Fr.get_req.start(_) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-          %rw.rt(len, s2, LLogicBool.rp.and_l(LawsBase.wire_fits(len), Bool.and(LawsBase.wire_fits(List.length(&2, R.Tried, ts)), Retry.rs.tried_fit(ts)), ha)) : {Fr.get_failover(_) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-          %Equal.sym(Wr.Dec<List<&2, R.Tried>>, Wr.get_list(~R.Tried, ~Fr.get_tried, s2), Wr.Got{ts, s3}, rw.list_rt(ts, s3, LLogicBool.rp.and_l(LawsBase.wire_fits(List.length(&2, R.Tried, ts)), Retry.rs.tried_fit(ts), hts), LLogicBool.rp.and_r(LawsBase.wire_fits(List.length(&2, R.Tried, ts)), Retry.rs.tried_fit(ts), hts))) : {Fr.get_failover.tried(len, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-          %rw.rt(sw, Wr.put_nat(b, Wr.put_nat(m, rest)), LLogicBool.rp.and_l(LawsBase.wire_fits(sw), Bool.and(LawsBase.wire_fits(b), LawsBase.wire_fits(m)), hb)) : {Fr.get_failover.policy(len, ts, Fr.get_policy.switches(_)) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-          %rw.rt(b, Wr.put_nat(m, rest), LLogicBool.rp.and_l(LawsBase.wire_fits(b), LawsBase.wire_fits(m), hbm)) : {Fr.get_failover.policy(len, ts, Fr.get_policy.base(sw, _)) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
-          %rw.rt(m, rest, LLogicBool.rp.and_r(LawsBase.wire_fits(b), LawsBase.wire_fits(m), hbm)) : {Fr.get_failover.policy(len, ts, Fr.get_policy.max(sw, b, _)) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+          %rw.rt(len, s2, LLogicBool.and_l(LawsBase.wire_fits(len), Bool.and(LawsBase.wire_fits(List.length(&2, R.Tried, ts)), Retry.rs.tried_fit(ts)), ha)) : {Fr.get_failover(_) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+          %Equal.sym(Wr.Dec<List<&2, R.Tried>>, Wr.get_list(~R.Tried, ~Fr.get_tried, s2), Wr.Got{ts, s3}, rw.list_rt(ts, s3, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, R.Tried, ts)), Retry.rs.tried_fit(ts), hts), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, R.Tried, ts)), Retry.rs.tried_fit(ts), hts))) : {Fr.get_failover.tried(len, _) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+          %rw.rt(sw, Wr.put_nat(b, Wr.put_nat(m, rest)), LLogicBool.and_l(LawsBase.wire_fits(sw), Bool.and(LawsBase.wire_fits(b), LawsBase.wire_fits(m)), hb)) : {Fr.get_failover.policy(len, ts, Fr.get_policy.switches(_)) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+          %rw.rt(b, Wr.put_nat(m, rest), LLogicBool.and_l(LawsBase.wire_fits(b), LawsBase.wire_fits(m), hbm)) : {Fr.get_failover.policy(len, ts, Fr.get_policy.base(sw, _)) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
+          %rw.rt(m, rest, LLogicBool.and_r(LawsBase.wire_fits(b), LawsBase.wire_fits(m), hbm)) : {Fr.get_failover.policy(len, ts, Fr.get_policy.max(sw, b, _)) == Wr.Got{Q, rest} : Wr.Dec<Fr.Req>}
           {==}
     case Fr.QStall{+i}:
       %rw.rt(3n, Wr.put_nat(i, rest), {==}) : {Fr.get_req.start(_) == Wr.Got{Fr.QStall{i}, rest} : Wr.Dec<Fr.Req>}

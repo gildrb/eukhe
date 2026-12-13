@@ -26,10 +26,10 @@ import ../../base/logic/bool.bend as LLogicBool
 # -----
 
 def ae.l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
-  LLogicBool.wr_and_l(a, b, e)
+  LLogicBool.and_l(a, b, e)
 
 def ae.r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
-  LLogicBool.wr_and_r(a, b, e)
+  LLogicBool.and_r(a, b, e)
 
 def ae.and(+a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}

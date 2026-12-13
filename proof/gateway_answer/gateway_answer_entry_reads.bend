@@ -62,10 +62,10 @@ def gar.req(ev: Ga.Ev, +rest: String, h: {GatewayAnswer.ga_fit(ev) == True{} : B
       gar.agent(a, rest)
     case Ga.EAssistant{+s, +ts, +e}:
       +hq = h
-      +hr = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(List.length(&2, String, ts)), Bool.and(GatewayAnswer.ga_fit_strs(ts), GatewayAnswer.ga_fit_maybe(e)), hq)
-      +fn = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(List.length(&2, String, ts)), Bool.and(GatewayAnswer.ga_fit_strs(ts), GatewayAnswer.ga_fit_maybe(e)), hq)
-      +fd = Equal.trans(Bool, DocCommit.sp_fit_strs(ts), GatewayAnswer.ga_fit_strs(ts), True{}, Equal.sym(Bool, GatewayAnswer.ga_fit_strs(ts), DocCommit.sp_fit_strs(ts), LA.gab.fits(ts)), LLogicBool.tree.pt.and_l(GatewayAnswer.ga_fit_strs(ts), GatewayAnswer.ga_fit_maybe(e), hr))
-      +fe = LLogicBool.tree.pt.and_r(GatewayAnswer.ga_fit_strs(ts), GatewayAnswer.ga_fit_maybe(e), hr)
+      +hr = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, ts)), Bool.and(GatewayAnswer.ga_fit_strs(ts), GatewayAnswer.ga_fit_maybe(e)), hq)
+      +fn = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, String, ts)), Bool.and(GatewayAnswer.ga_fit_strs(ts), GatewayAnswer.ga_fit_maybe(e)), hq)
+      +fd = Equal.trans(Bool, DocCommit.sp_fit_strs(ts), GatewayAnswer.ga_fit_strs(ts), True{}, Equal.sym(Bool, GatewayAnswer.ga_fit_strs(ts), DocCommit.sp_fit_strs(ts), LA.gab.fits(ts)), LLogicBool.and_l(GatewayAnswer.ga_fit_strs(ts), GatewayAnswer.ga_fit_maybe(e), hr))
+      +fe = LLogicBool.and_r(GatewayAnswer.ga_fit_strs(ts), GatewayAnswer.ga_fit_maybe(e), hr)
       +m = GatewayAnswer.ga_w_maybe(e, rest)
       +l = Wr.put_list(~String, ~Wr.put_str, ts, m)
       %Equal.sym(Wr.Dec<Ga.Stop>, FGa.get_stop(Wr.get_nat(Wr.put_nat(GatewayAnswer.ga_w_stop(s), l))), Wr.Got{s, l}, gar.stop(s, l)) : {FGa.get_assistant(_) == Wr.Got{Ga.EAssistant{s, ts, e}, rest} : Wr.Dec<Ga.Ev>}

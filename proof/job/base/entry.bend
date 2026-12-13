@@ -330,7 +330,7 @@ def jer.SeensRP(r: String, n: Nat, d: Wr.Dec<List<&2, Jb.Seen>>) -> Type:
 def jer.fit_cons(x: Jb.Seen, -xs: List<&2, Jb.Seen>, fx: {Job.rw_seens_fit([x]) == True{} : Bool}, fxs: {Job.rw_seens_fit(xs) == True{} : Bool}) -> {Job.rw_seens_fit(x <> xs) == True{} : Bool}:
   match x:
     case Jb.Seen{r, +a}:
-      jer.and_tt(LawsBase.wire_mfits(a), Job.rw_seens_fit(xs), LLogicBool.wr_and_l(LawsBase.wire_mfits(a), True{}, fx), fxs)
+      jer.and_tt(LawsBase.wire_mfits(a), Job.rw_seens_fit(xs), LLogicBool.and_l(LawsBase.wire_mfits(a), True{}, fx), fxs)
 
 def jer.seens_cons(+x: Jb.Seen, -k: Nat, -r0: String, -q: String, d: Wr.Dec<List<&2, Jb.Seen>>, ih: jer.SeensRP(q, 1n+k, d), fx: {Job.rw_seens_fit([x]) == True{} : Bool}, ex: {r0 == Job.rw_spell_seen(x, q) : String}) -> jer.SeensRP(r0, 2n+k, FJr.get_seens.cons(x, d)):
   match d:

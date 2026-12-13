@@ -24,7 +24,7 @@ def smua_Ex(t: String) -> Type:
 # spelled seen runs that fit read back, the rest untouched
 def smua_read(+ivs: List<&2, Ds.Iv>, +t: String, +fits: {DocSeen.seen.SeenFits(ivs) == True{} : Bool}) -> {Wr.get_list(~Ds.Iv, ~Fds.get_iv, DocSeen.seen.spell_seen(ivs, t)) == Wr.Got{ivs, t} : Wr.Dec<List<&2, Ds.Iv>>}:
   %Ssp.ssp_ivs(ivs, t) : {Wr.get_list(~Ds.Iv, ~Fds.get_iv, _) == Wr.Got{ivs, t} : Wr.Dec<List<&2, Ds.Iv>>}
-  PSeenEntryRefines.fsv_ivs(ivs, t, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Ds.Iv, ivs)), DocSeen.seen.IvsFit(ivs), fits), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Ds.Iv, ivs)), DocSeen.seen.IvsFit(ivs), fits))
+  PSeenEntryRefines.fsv_ivs(ivs, t, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Ds.Iv, ivs)), DocSeen.seen.IvsFit(ivs), fits), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Ds.Iv, ivs)), DocSeen.seen.IvsFit(ivs), fits))
 
 # the premise, after the seen runs read back
 def smua_move(+ivs: List<&2, Ds.Iv>, +t: String, +fits: {DocSeen.seen.SeenFits(ivs) == True{} : Bool},

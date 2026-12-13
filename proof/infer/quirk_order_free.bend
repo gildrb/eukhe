@@ -153,7 +153,7 @@ def pq.amb_tail(pre: List<&2, If.Rule>, +X: List<&2, If.Rule>, h: {If.ambiguous(
 def pq.quirk_order_free(+known: List<&2, Nat>, +pre: List<&2, If.Rule>, +a: If.Rule, +b: If.Rule, +post: List<&2, If.Rule>, +q: If.Query, +d: Nat, ok: {If.compiles(known, List.append(&2, If.Rule, pre, a <> b <> post)) == True{} : Bool}) -> {If.lookup(List.append(&2, If.Rule, pre, b <> a <> post), q, d) == If.lookup(List.append(&2, If.Rule, pre, a <> b <> post), q, d) : If.Ans}:
   +L1 = List.append(&2, If.Rule, pre, b <> a <> post)
   +L2 = List.append(&2, If.Rule, pre, a <> b <> post)
-  +am = LA.pq.not_f(If.ambiguous(L2), LLogicBool.pq.and_r(If.known_all(L2, known), Bool.not(If.ambiguous(L2)), ok))
+  +am = LA.pq.not_f(If.ambiguous(L2), LLogicBool.and_r(If.known_all(L2, known), Bool.not(If.ambiguous(L2)), ok))
   +ab = pq.amb_tail(pre, a <> b <> post, am)
   +nc = LA.pq.or_l(If.clash(a, b), If.clashes(a, post), LA.pq.or_l(Bool.or(If.clash(a, b), If.clashes(a, post)), If.ambiguous(b <> post), ab))
   +sw = pq.swap_go(pre, a, b, post, q, d, None{}, If.use.at(L1, q, d), If.use.at(L2, q, d), {==}, {==}, nc)

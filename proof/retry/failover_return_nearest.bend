@@ -25,7 +25,7 @@ def rn.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +sw: Nat, 
     case False{}:
       (ea, pf) = M
       +F = LW.fw.fresh_of(ts, to, w, R.order(last, len), last, LRetry.rp.order_notin(last, len), pf)
-      +ns = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), LLogicBool.rp.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
+      +ns = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), LLogicBool.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
       LLogicLogic.absurd_true({Nat.is_le(Retry.rs.rank(last, to, len), Retry.rs.rank(last, x, len)) == True{} : Bool}, Equal.trans(Bool, True{}, R.seen(to, ts), False{}, Equal.sym(Bool, R.seen(to, ts), True{}, st), LW.fw.not_t(R.seen(to, ts), ns)))
 
 def rn.split(+len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +sw: Nat, +b: Nat, +m: Nat, +to: Nat, +w: Nat, +x: Nat, sp: LW.fw.Split(len, ts, last, R.Policy{sw, b, m}, to, w), st: {R.seen(to, ts) == True{} : Bool}, chain: {Nat.is_lt(x, len) == True{} : Bool}, other: {Nat.is_eq(x, last) == False{} : Bool}, ok: {LW.fw.ok(x, ts, R.backoff(R.Policy{sw, b, m}, len, ts), m) == True{} : Bool}) -> {Nat.is_le(Retry.rs.rank(last, to, len), Retry.rs.rank(last, x, len)) == True{} : Bool}:

@@ -617,9 +617,9 @@ def wh.run(evs: List<&2, Pr.Ev>, r: Work.wk.S & String, h: {Work.wk_evs_fit(evs)
       match r:
         case (+s, +o):
           +hh = h
-          %Equal.sym(FW.St & String, FW.step(FW.Live{wh.abs(s)}, Work.wk_spell_ev(e, "")), Work.wk_spell_step(Pr.next(wh.abs(s), e)), LWork.wk.step(wh.abs(s), e, LLogicBool.wr_and_l(Work.wk_ev_fits(e), Work.wk_evs_fit(t), hh))) : {o <> Work.wk_run(t, _) == o <> Work.wk_spec(t, Work.wk_next(s, e)) : List<&2, String>}
+          %Equal.sym(FW.St & String, FW.step(FW.Live{wh.abs(s)}, Work.wk_spell_ev(e, "")), Work.wk_spell_step(Pr.next(wh.abs(s), e)), LWork.wk.step(wh.abs(s), e, LLogicBool.and_l(Work.wk_ev_fits(e), Work.wk_evs_fit(t), hh))) : {o <> Work.wk_run(t, _) == o <> Work.wk_spec(t, Work.wk_next(s, e)) : List<&2, String>}
           %wh.next(s, e) : {o <> Work.wk_run(t, _) == o <> Work.wk_spec(t, Work.wk_next(s, e)) : List<&2, String>}
-          Equal.cong(List<&2, String>, List<&2, String>, y => o <> y, Work.wk_run(t, wh.lift(Work.wk_next(s, e))), Work.wk_spec(t, Work.wk_next(s, e)), wh.run(t, Work.wk_next(s, e), LLogicBool.wr_and_r(Work.wk_ev_fits(e), Work.wk_evs_fit(t), hh)))
+          Equal.cong(List<&2, String>, List<&2, String>, y => o <> y, Work.wk_run(t, wh.lift(Work.wk_next(s, e))), Work.wk_spec(t, Work.wk_next(s, e)), wh.run(t, Work.wk_next(s, e), LLogicBool.and_r(Work.wk_ev_fits(e), Work.wk_evs_fit(t), hh)))
 
 def Work.work_entry_history(evs, h):
   wh.run(evs, (Work.wk_start(), ""), h)

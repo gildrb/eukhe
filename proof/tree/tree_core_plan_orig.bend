@@ -39,8 +39,8 @@ def Tree.tree_core_plan_orig(hs, rs, n):
   +bm = LATreeKMap.tc.live_bst(hs, rs)
   +e1 = Equal.trans(List<&2, Tr.Ent>, Tr.KMap.onto(M, Nil{}), Tr.KMap.read(M), R, LATreeKMap.tc.onto_nil(M), LATreeUnset.tc.live_read(hs, rs))
   +e2 = Equal.trans(List<&2, Tr.Ent>, Tr.KMap.onto(T, Nil{}), Tr.KMap.read(T), R2, LATreeKMap.tc.onto_nil(T), LATreeUnset.tc.at_read(hs, rs, n))
-  +sR = LLogicBool.tree.pt.and_l(Tr.sorted(R), Tr.rooted(R), LATreeSound.replay_sound(rs))
-  +sR2 = LLogicBool.tree.pt.and_l(Tr.sorted(R2), Tr.rooted(R2), LATreeSound.replay_sound(List.take(&2, Tr.Rec, rs, n)))
+  +sR = LLogicBool.and_l(Tr.sorted(R), Tr.rooted(R), LATreeSound.replay_sound(rs))
+  +sR2 = LLogicBool.and_l(Tr.sorted(R2), Tr.rooted(R2), LATreeSound.replay_sound(List.take(&2, Tr.Rec, rs, n)))
   +D = Tr.diff(R, R2)
   %Equal.sym(Tr.St, Tr.core.feed(hs, rs), Tr.St{M, L, hs}, LATreeCore.tc.feed(hs, rs)) : {Pair.snd(Tr.St, Tr.Ans, Tr.core.step(_, Tr.Plan{n})) == Tr.Effects{Tree.tree.effects(D, R)} : Tr.Ans}
   %Equal.sym(List<&2, Tr.Ent>, Tr.KMap.onto(M, Nil{}), R, e1) : {Tr.Effects{Tr.effects(Tr.diff.m(_, Tr.KMap.onto(T, Nil{})), M)} == Tr.Effects{Tree.tree.effects(D, R)} : Tr.Ans}

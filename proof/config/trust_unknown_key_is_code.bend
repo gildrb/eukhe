@@ -19,9 +19,9 @@ def puk.go(rs: List<&2, Cf.Rule>, +x: String, +r: List<&2, String>, +none: {Conf
             case Nil{}:
               LLogicLogic.absurd({Cf.classify.go(Cf.Rule{Nil{}, s} <> t, x <> r) == Cf.Hit{x, Cf.Proj{Cf.Code{}}} : Cf.Hit}, none)
             case +y <> +ys:
-              +hd = LLogicBool.ppr.and_l(Bool.not(String.eq(y, x)), Config.cf_no_rule_starts(t, x), none)
-              +tl = LLogicBool.ppr.and_r(Bool.not(String.eq(y, x)), Config.cf_no_rule_starts(t, x), none)
-              %Equal.sym(Bool, String.eq(y, x), False{}, LLogicBool.ppr.not_t(String.eq(y, x), hd)) : {Cf.classify.pick(Bool.and(_, Cf.prefix(ys, r)), y <> ys, s, Cf.classify.go(t, x <> r)) == Cf.Hit{x, Cf.Proj{Cf.Code{}}} : Cf.Hit}
+              +hd = LLogicBool.and_l(Bool.not(String.eq(y, x)), Config.cf_no_rule_starts(t, x), none)
+              +tl = LLogicBool.and_r(Bool.not(String.eq(y, x)), Config.cf_no_rule_starts(t, x), none)
+              %Equal.sym(Bool, String.eq(y, x), False{}, LLogicBool.not_true_implies_false(String.eq(y, x), hd)) : {Cf.classify.pick(Bool.and(_, Cf.prefix(ys, r)), y <> ys, s, Cf.classify.go(t, x <> r)) == Cf.Hit{x, Cf.Proj{Cf.Code{}}} : Cf.Hit}
               puk.go(t, x, r, tl)
 
 def Config.trust_unknown_key_is_code(x, r, none):

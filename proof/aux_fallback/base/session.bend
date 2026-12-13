@@ -280,11 +280,11 @@ def afh.disj_cons(ns: List<&2, Af.Key>, +j: Af.Key, +sh: List<&2, Af.Key>, h: {a
       ({==}, {==})
     case +n <> +t:
       +hh = h
-      +o = LLogicBool.ppr.not_t(Bool.or(Af.Key.eq(j, n), Af.listed(sh, n)), LLogicBool.ppr.and_l(Bool.not(Bool.or(Af.Key.eq(j, n), Af.listed(sh, n))), afh.disj(t, j <> sh), hh))
+      +o = LLogicBool.not_true_implies_false(Bool.or(Af.Key.eq(j, n), Af.listed(sh, n)), LLogicBool.and_l(Bool.not(Bool.or(Af.Key.eq(j, n), Af.listed(sh, n))), afh.disj(t, j <> sh), hh))
       +ejn = LA.mnb.or_fl(Af.Key.eq(j, n), Af.listed(sh, n), o)
       +enj = Equal.trans(Bool, Af.Key.eq(n, j), Af.Key.eq(j, n), False{}, afh.key_eq_sym(n, j), ejn)
       +esn = LA.mnb.or_fr(Af.Key.eq(j, n), Af.listed(sh, n), o)
-      afh.dc_split(Af.Key.eq(n, j), Af.listed(t, j), Af.listed(sh, n), afh.disj(t, sh), enj, esn, afh.disj_cons(t, j, sh, LLogicBool.ppr.and_r(Bool.not(Bool.or(Af.Key.eq(j, n), Af.listed(sh, n))), afh.disj(t, j <> sh), hh)))
+      afh.dc_split(Af.Key.eq(n, j), Af.listed(t, j), Af.listed(sh, n), afh.disj(t, sh), enj, esn, afh.disj_cons(t, j, sh, LLogicBool.and_r(Bool.not(Bool.or(Af.Key.eq(j, n), Af.listed(sh, n))), afh.disj(t, j <> sh), hh)))
 
 def afh.and4(a: Bool, b: Bool, c: Bool, d: Bool, ea: {a == False{} : Bool}, eb: {b == True{} : Bool}, ec: {c == False{} : Bool}, ed: {d == True{} : Bool}) -> {Bool.and(Bool.and(Bool.not(a), b), Bool.and(Bool.not(c), d)) == True{} : Bool}:
   match a:
@@ -311,8 +311,8 @@ def afh.fb_fin(+j: Af.Key, +sh: List<&2, Af.Key>, +ns: List<&2, Af.Key>, es: {Af
 
 def afh.fb_new(+j: Af.Key, +sh: List<&2, Af.Key>, +ns: List<&2, Af.Key>, es: {Af.listed(sh, j) == False{} : Bool}, ih: {Bool.and(AuxFallback.afh_nodup(ns), afh.disj(ns, j <> sh)) == True{} : Bool}) -> {Bool.and(AuxFallback.afh_nodup(j <> ns), afh.disj(j <> ns, sh)) == True{} : Bool}:
   +hh = ih
-  +nd = LLogicBool.ppr.and_l(AuxFallback.afh_nodup(ns), afh.disj(ns, j <> sh), hh)
-  afh.fb_fin(j, sh, ns, es, nd, afh.disj_cons(ns, j, sh, LLogicBool.ppr.and_r(AuxFallback.afh_nodup(ns), afh.disj(ns, j <> sh), hh)))
+  +nd = LLogicBool.and_l(AuxFallback.afh_nodup(ns), afh.disj(ns, j <> sh), hh)
+  afh.fb_fin(j, sh, ns, es, nd, afh.disj_cons(ns, j, sh, LLogicBool.and_r(AuxFallback.afh_nodup(ns), afh.disj(ns, j <> sh), hh)))
 
 # a fallback pass of key j, the session having shown j or not (s)
 def afh.inv_fb(s: Bool, +j: Af.Key, +sh: List<&2, Af.Key>, +t: List<&2, Af.Ev>, es: {Af.listed(sh, j) == s : Bool}, ih: afh.INV(t, Af.shown(s, j, sh))) -> afh.INV(Af.noted(s, j, t), sh):

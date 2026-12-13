@@ -50,15 +50,15 @@ def pt.rooted_nz(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +rs: {Tr.rooted.go
     case +e <> +r:
       +k = Tr.Ent.k(e)
       +p = Tr.Ent.p(e)
-      +oe = LLogicBool.tree.pt.and_l(Tr.ok(all, k, p), Tr.rooted.go(r, all), rs)
-      +lt = LLogicBool.tree.pt.and_l(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(all, p)), oe)
-      Equal.trans(Bool, Tr.has(e <> r, 0n), Tr.has(r, 0n), False{}, LATreeHas.pt.has_miss(e, r, 0n, pt.key_nz(p, k, lt)), pt.rooted_nz(r, all, LLogicBool.tree.pt.and_r(Tr.ok(all, k, p), Tr.rooted.go(r, all), rs)))
+      +oe = LLogicBool.and_l(Tr.ok(all, k, p), Tr.rooted.go(r, all), rs)
+      +lt = LLogicBool.and_l(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(all, p)), oe)
+      Equal.trans(Bool, Tr.has(e <> r, 0n), Tr.has(r, 0n), False{}, LATreeHas.pt.has_miss(e, r, 0n, pt.key_nz(p, k, lt)), pt.rooted_nz(r, all, LLogicBool.and_r(Tr.ok(all, k, p), Tr.rooted.go(r, all), rs)))
 
 # a delete of the root changes nothing, and the root is no node
 def delete_removes(+t: List<&2, Tr.Ent>, +good: {Tr.sound(t) == True{} : Bool}, +x: Nat) -> {Tr.has(Tr.apply(t, Tr.Do{Tr.Del{x}}), x) == False{} : Bool}:
   match x:
     case 0n:
-      pt.rooted_nz(t, t, LLogicBool.tree.pt.and_r(Tr.sorted(t), Tr.rooted(t), good))
+      pt.rooted_nz(t, t, LLogicBool.and_r(Tr.sorted(t), Tr.rooted(t), good))
     case 1n+y:
       pt.removes_nz(t, 1n+y)
 

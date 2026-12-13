@@ -37,10 +37,10 @@ def ebr.req(q: FEb.Req, +rest: String, h: {ErrorBody.sp_fit_req(q) == True{} : B
   match q:
     case FEb.QBody{+b, +e, +r}:
       +h0 = h
-      +fb = LLogicBool.tree.pt.and_l(ErrorBody.sp_fit_probe(b), Bool.and(ErrorBody.sp_fit_probe(e), ErrorBody.sp_fit_probe(r)), h0)
-      +h1 = LLogicBool.tree.pt.and_r(ErrorBody.sp_fit_probe(b), Bool.and(ErrorBody.sp_fit_probe(e), ErrorBody.sp_fit_probe(r)), h0)
-      +fe = LLogicBool.tree.pt.and_l(ErrorBody.sp_fit_probe(e), ErrorBody.sp_fit_probe(r), h1)
-      +fr = LLogicBool.tree.pt.and_r(ErrorBody.sp_fit_probe(e), ErrorBody.sp_fit_probe(r), h1)
+      +fb = LLogicBool.and_l(ErrorBody.sp_fit_probe(b), Bool.and(ErrorBody.sp_fit_probe(e), ErrorBody.sp_fit_probe(r)), h0)
+      +h1 = LLogicBool.and_r(ErrorBody.sp_fit_probe(b), Bool.and(ErrorBody.sp_fit_probe(e), ErrorBody.sp_fit_probe(r)), h0)
+      +fe = LLogicBool.and_l(ErrorBody.sp_fit_probe(e), ErrorBody.sp_fit_probe(r), h1)
+      +fr = LLogicBool.and_r(ErrorBody.sp_fit_probe(e), ErrorBody.sp_fit_probe(r), h1)
       +r2 = ErrorBody.sp_w_probe(e, ErrorBody.sp_w_probe(r, rest))
       +r3 = ErrorBody.sp_w_probe(r, rest)
       %Equal.sym(Wr.Dec<Eb.Probe>, FEb.get_probe(ErrorBody.sp_w_probe(b, r2)), Wr.Got{b, r2}, ebr.probe(b, r2, fb)) : {FEb.get_body(_) == Wr.Got{FEb.QBody{b, e, r}, rest} : Wr.Dec<FEb.Req>}
@@ -49,12 +49,12 @@ def ebr.req(q: FEb.Req, +rest: String, h: {ErrorBody.sp_fit_req(q) == True{} : B
       {==}
     case FEb.QShow{+c, +st, +b, +p, +m}:
       +h0 = h
-      +fst = LLogicBool.tree.pt.and_l(ErrorBody.sp_fit_mstr(st), Bool.and(ErrorBody.sp_fit_mstr(b), Bool.and(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m)))), h0)
-      +h1 = LLogicBool.tree.pt.and_r(ErrorBody.sp_fit_mstr(st), Bool.and(ErrorBody.sp_fit_mstr(b), Bool.and(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m)))), h0)
-      +fb = LLogicBool.tree.pt.and_l(ErrorBody.sp_fit_mstr(b), Bool.and(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m))), h1)
-      +h2 = LLogicBool.tree.pt.and_r(ErrorBody.sp_fit_mstr(b), Bool.and(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m))), h1)
-      +fp = LLogicBool.tree.pt.and_l(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m)), h2)
-      +fm = LLogicBool.tree.pt.and_r(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m)), h2)
+      +fst = LLogicBool.and_l(ErrorBody.sp_fit_mstr(st), Bool.and(ErrorBody.sp_fit_mstr(b), Bool.and(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m)))), h0)
+      +h1 = LLogicBool.and_r(ErrorBody.sp_fit_mstr(st), Bool.and(ErrorBody.sp_fit_mstr(b), Bool.and(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m)))), h0)
+      +fb = LLogicBool.and_l(ErrorBody.sp_fit_mstr(b), Bool.and(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m))), h1)
+      +h2 = LLogicBool.and_r(ErrorBody.sp_fit_mstr(b), Bool.and(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m))), h1)
+      +fp = LLogicBool.and_l(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m)), h2)
+      +fm = LLogicBool.and_r(ErrorBody.sp_fit_mstr(p), LawsBase.wire_fits(String.length(m)), h2)
       +r1 = ErrorBody.sp_w_mstr(st, ErrorBody.sp_w_mstr(b, ErrorBody.sp_w_mstr(p, Wr.put_str(m, rest))))
       +r2 = ErrorBody.sp_w_mstr(b, ErrorBody.sp_w_mstr(p, Wr.put_str(m, rest)))
       +r3 = ErrorBody.sp_w_mstr(p, Wr.put_str(m, rest))
@@ -67,8 +67,8 @@ def ebr.req(q: FEb.Req, +rest: String, h: {ErrorBody.sp_fit_req(q) == True{} : B
       {==}
     case FEb.QTruncate{+t, +cap}:
       +h0 = h
-      +ft = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(t)), LawsBase.wire_fits(cap), h0)
-      +fcap = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(t)), LawsBase.wire_fits(cap), h0)
+      +ft = LLogicBool.and_l(LawsBase.wire_fits(String.length(t)), LawsBase.wire_fits(cap), h0)
+      +fcap = LLogicBool.and_r(LawsBase.wire_fits(String.length(t)), LawsBase.wire_fits(cap), h0)
       +r1 = Wr.put_nat(cap, rest)
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(t, r1)), Wr.Got{t, r1}, Wire.wire_str_round_trip(t, r1, ft)) : {FEb.get_cut(_) == Wr.Got{FEb.QTruncate{t, cap}, rest} : Wr.Dec<FEb.Req>}
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(cap, rest)), Wr.Got{cap, rest}, Wire.wire_nat_round_trip(cap, rest, fcap)) : {FEb.get_cut.max(t, _) == Wr.Got{FEb.QTruncate{t, cap}, rest} : Wr.Dec<FEb.Req>}

@@ -29,8 +29,8 @@ def ps.work_bad(+n: Nat, +rest: String) -> {Wr.Bad{} == FO.get_work(Wr.put_nat(2
 
 def ps.unknown_work(+m: Maybe<&2, Nat>, +a: Nat, fits: {Bool.and(LawsBase.wire_mfits(m), LawsBase.wire_fits(a)) == True{} : Bool}, +n: Nat, +rest: String) -> {FO.ffi(Orphan.orphan_spell_mwindow(m, Wr.put_nat(a, Wr.put_nat(2n+n, rest)))) == Wr.err("orphan: malformed request") : String}:
   +fs = fits
-  %LA.oe.window(m, Wr.put_nat(a, Wr.put_nat(2n+n, rest)), LLogicBool.pq.and_l(LawsBase.wire_mfits(m), LawsBase.wire_fits(a), fs)) : {FO.ffi.go(FO.get_req.window(_)) == Wr.err("orphan: malformed request") : String}
-  %LWire.ps.ffi_nat(a, Wr.put_nat(2n+n, rest), LLogicBool.pq.and_r(LawsBase.wire_mfits(m), LawsBase.wire_fits(a), fs)) : {FO.ffi.go(FO.get_req.absent(m, _)) == Wr.err("orphan: malformed request") : String}
+  %LA.oe.window(m, Wr.put_nat(a, Wr.put_nat(2n+n, rest)), LLogicBool.and_l(LawsBase.wire_mfits(m), LawsBase.wire_fits(a), fs)) : {FO.ffi.go(FO.get_req.window(_)) == Wr.err("orphan: malformed request") : String}
+  %LWire.ps.ffi_nat(a, Wr.put_nat(2n+n, rest), LLogicBool.and_r(LawsBase.wire_mfits(m), LawsBase.wire_fits(a), fs)) : {FO.ffi.go(FO.get_req.absent(m, _)) == Wr.err("orphan: malformed request") : String}
   %ps.work_bad(n, rest) : {FO.ffi.go(FO.get_req.work(m, a, _)) == Wr.err("orphan: malformed request") : String}
   {==}
 

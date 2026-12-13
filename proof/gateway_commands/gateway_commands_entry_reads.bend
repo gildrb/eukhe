@@ -19,11 +19,11 @@ def gcr.req(q: FGc.Req, +rest: String, h: {GatewayCommands.gc_fit_req(q) == True
   match q:
     case FGc.QParse{+t, +ns}:
       +hq = h
-      +fs = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(t)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ns)), DocCommit.sp_fit_strs(ns)), hq)
-      +fn = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(List.length(&2, String, ns)), DocCommit.sp_fit_strs(ns), fs)
-      +fd = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(List.length(&2, String, ns)), DocCommit.sp_fit_strs(ns), fs)
+      +fs = LLogicBool.and_r(LawsBase.wire_fits(String.length(t)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ns)), DocCommit.sp_fit_strs(ns)), hq)
+      +fn = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, String, ns)), DocCommit.sp_fit_strs(ns), fs)
+      +fd = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, ns)), DocCommit.sp_fit_strs(ns), fs)
       +l = Wr.put_list(~String, ~Wr.put_str, ns, rest)
-      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(t, l)), Wr.Got{t, l}, Wire.wire_str_round_trip(t, l, LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(t)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ns)), DocCommit.sp_fit_strs(ns)), hq))) : {FGc.get_req.text(_) == Wr.Got{FGc.QParse{t, ns}, rest} : Wr.Dec<FGc.Req>}
+      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(t, l)), Wr.Got{t, l}, Wire.wire_str_round_trip(t, l, LLogicBool.and_l(LawsBase.wire_fits(String.length(t)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ns)), DocCommit.sp_fit_strs(ns)), hq))) : {FGc.get_req.text(_) == Wr.Got{FGc.QParse{t, ns}, rest} : Wr.Dec<FGc.Req>}
       %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list(~String, ~Wr.get_str, l), Wr.Got{ns, rest}, LS.dcw.strs.rt(ns, rest, fn, fd)) : {FGc.get_req.sessions(t, _) == Wr.Got{FGc.QParse{t, ns}, rest} : Wr.Dec<FGc.Req>}
       {==}
 

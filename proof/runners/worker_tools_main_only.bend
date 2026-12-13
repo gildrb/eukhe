@@ -31,9 +31,9 @@ def wt.each(xs: List<&2, Ru.ToolReg>, i: Nat, +t: Ru.ToolReg, none: {wt.none(xs)
         case 0n:
           +same = Equal.cong(Maybe<&2, Ru.ToolReg>, Ru.ToolReg, m => Maybe.default(&2, Ru.ToolReg, m, t), Some{x}, Some{t}, at)
           %same : {Runners.worker_tool(_) == False{} : Bool}
-          LLogicBool.pt.not_f(Runners.worker_tool(x), LLogicBool.pl.and_l(Bool.not(Runners.worker_tool(x)), wt.none(rest), none))
+          LLogicBool.not_true_implies_false(Runners.worker_tool(x), LLogicBool.and_l(Bool.not(Runners.worker_tool(x)), wt.none(rest), none))
         case 1n+p:
-          wt.each(rest, p, t, LLogicBool.pl.and_r(Bool.not(Runners.worker_tool(x)), wt.none(rest), none), at)
+          wt.each(rest, p, t, LLogicBool.and_r(Bool.not(Runners.worker_tool(x)), wt.none(rest), none), at)
 
 def Runners.worker_tools_main_only(i, t, at):
   wt.each(Ru.registry(), i, t, {==}, at)

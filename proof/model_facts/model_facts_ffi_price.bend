@@ -26,20 +26,20 @@ def mfp.rows(rows: List<&2, Fx.PRow>, +m: Nat, +t: Nat, hl: {LawsBase.wire_fits(
       +tail = Wr.put_nat(m, Wr.put_nat(t, ""))
       +all = {Fx.PRow{rm, rt, rk} <> more : List<&2, Fx.PRow>}
       %LWire.pw6.nat(List.length(&2, Fx.PRow, all), ModelFacts.mf.items(all, tail), hl) : {FMF.run(FMF.get_price(FMF.get_rows(_))) == ModelFacts.mf.mnat(Fx.price(all, m, t), "") : String}
-      +h1 = LLogicBool.wr_and_l(LawsBase.wire_mfits(rm), Bool.and(LawsBase.wire_fits(rt), Bool.and(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more))), hrows)
-      +g1 = LLogicBool.wr_and_r(LawsBase.wire_mfits(rm), Bool.and(LawsBase.wire_fits(rt), Bool.and(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more))), hrows)
-      +h2 = LLogicBool.wr_and_l(LawsBase.wire_fits(rt), Bool.and(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more)), g1)
-      +g2 = LLogicBool.wr_and_r(LawsBase.wire_fits(rt), Bool.and(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more)), g1)
-      +h3 = LLogicBool.wr_and_l(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more), g2)
-      +h4 = LLogicBool.wr_and_r(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more), g2)
+      +h1 = LLogicBool.and_l(LawsBase.wire_mfits(rm), Bool.and(LawsBase.wire_fits(rt), Bool.and(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more))), hrows)
+      +g1 = LLogicBool.and_r(LawsBase.wire_mfits(rm), Bool.and(LawsBase.wire_fits(rt), Bool.and(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more))), hrows)
+      +h2 = LLogicBool.and_l(LawsBase.wire_fits(rt), Bool.and(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more)), g1)
+      +g2 = LLogicBool.and_r(LawsBase.wire_fits(rt), Bool.and(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more)), g1)
+      +h3 = LLogicBool.and_l(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more), g2)
+      +h4 = LLogicBool.and_r(LawsBase.wire_fits(rk), ModelFacts.mf.rows_fit(more), g2)
       %LAMF.mfb.go(more, rm, rt, rk, tail, h1, h2, h3, h4) : {FMF.run(FMF.get_price(_)) == ModelFacts.mf.mnat(Fx.price(all, m, t), "") : String}
       mfp.tail(all, m, t, hm, ht)
 
 def ModelFacts.model_facts_ffi_price(rows, m, t, fits):
-  +hl = LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Fx.PRow, rows)), Bool.and(ModelFacts.mf.rows_fit(rows), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(t))), fits)
-  +f1 = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Fx.PRow, rows)), Bool.and(ModelFacts.mf.rows_fit(rows), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(t))), fits)
-  +hrows = LLogicBool.wr_and_l(ModelFacts.mf.rows_fit(rows), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(t)), f1)
-  +f2 = LLogicBool.wr_and_r(ModelFacts.mf.rows_fit(rows), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(t)), f1)
-  +hm = LLogicBool.wr_and_l(LawsBase.wire_fits(m), LawsBase.wire_fits(t), f2)
-  +ht = LLogicBool.wr_and_r(LawsBase.wire_fits(m), LawsBase.wire_fits(t), f2)
+  +hl = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Fx.PRow, rows)), Bool.and(ModelFacts.mf.rows_fit(rows), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(t))), fits)
+  +f1 = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Fx.PRow, rows)), Bool.and(ModelFacts.mf.rows_fit(rows), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(t))), fits)
+  +hrows = LLogicBool.and_l(ModelFacts.mf.rows_fit(rows), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(t)), f1)
+  +f2 = LLogicBool.and_r(ModelFacts.mf.rows_fit(rows), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(t)), f1)
+  +hm = LLogicBool.and_l(LawsBase.wire_fits(m), LawsBase.wire_fits(t), f2)
+  +ht = LLogicBool.and_r(LawsBase.wire_fits(m), LawsBase.wire_fits(t), f2)
   mfp.rows(rows, m, t, hl, hrows, hm, ht)

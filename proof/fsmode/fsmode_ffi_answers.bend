@@ -50,10 +50,10 @@ def ffa.dir.go(k: Fs.Node, +u: Nat, +o: Nat, +m: Nat, hu: {LawsBase.wire_fits(u)
       ffa.dir_node(Fs.Other{}, u, o, m)
 
 def ffa.dir(k: Fs.Node, +u: Nat, +o: Nat, +m: Nat, +fits: {Fsmode.ask_fits(Fs.AskDir{k, u, o, m}) == True{} : Bool}) -> {FFs.ffi(Fsmode.spell_ask(Fs.AskDir{k, u, o, m})) == Fsmode.spell_answer(Fs.AskDir{k, u, o, m}) : String}:
-  +hu = LLogicBool.wr_and_l(LawsBase.wire_fits(u), Bool.and(LawsBase.wire_fits(o), LawsBase.wire_fits(m)), fits)
-  +hom = LLogicBool.wr_and_r(LawsBase.wire_fits(u), Bool.and(LawsBase.wire_fits(o), LawsBase.wire_fits(m)), fits)
-  +ho = LLogicBool.wr_and_l(LawsBase.wire_fits(o), LawsBase.wire_fits(m), hom)
-  +hm = LLogicBool.wr_and_r(LawsBase.wire_fits(o), LawsBase.wire_fits(m), hom)
+  +hu = LLogicBool.and_l(LawsBase.wire_fits(u), Bool.and(LawsBase.wire_fits(o), LawsBase.wire_fits(m)), fits)
+  +hom = LLogicBool.and_r(LawsBase.wire_fits(u), Bool.and(LawsBase.wire_fits(o), LawsBase.wire_fits(m)), fits)
+  +ho = LLogicBool.and_l(LawsBase.wire_fits(o), LawsBase.wire_fits(m), hom)
+  +hm = LLogicBool.and_r(LawsBase.wire_fits(o), LawsBase.wire_fits(m), hom)
   ffa.dir.go(k, u, o, m, hu, ho, hm)
 
 def ffa.peer_eq(b: Bool) -> {FFs.put_peer(Fs.peer.at(b)) == Wr.put_bool(b, "") : String}:
@@ -64,8 +64,8 @@ def ffa.peer_eq(b: Bool) -> {FFs.put_peer(Fs.peer.at(b)) == Wr.put_bool(b, "") :
       {==}
 
 def ffa.peer(+p: Nat, +o: Nat, +fits: {Fsmode.ask_fits(Fs.AskPeer{p, o}) == True{} : Bool}) -> {FFs.ffi(Fsmode.spell_ask(Fs.AskPeer{p, o})) == Fsmode.spell_answer(Fs.AskPeer{p, o}) : String}:
-  %LWire.pw6.nat(p, Wr.put_nat(o, ""), LLogicBool.wr_and_l(LawsBase.wire_fits(p), LawsBase.wire_fits(o), fits)) : {FFs.run(FFs.get_peer(_)) == Fsmode.spell_answer(Fs.AskPeer{p, o}) : String}
-  %LWire.pw6.nat(o, "", LLogicBool.wr_and_r(LawsBase.wire_fits(p), LawsBase.wire_fits(o), fits)) : {FFs.run(FFs.get_peer.own(p, _)) == Fsmode.spell_answer(Fs.AskPeer{p, o}) : String}
+  %LWire.pw6.nat(p, Wr.put_nat(o, ""), LLogicBool.and_l(LawsBase.wire_fits(p), LawsBase.wire_fits(o), fits)) : {FFs.run(FFs.get_peer(_)) == Fsmode.spell_answer(Fs.AskPeer{p, o}) : String}
+  %LWire.pw6.nat(o, "", LLogicBool.and_r(LawsBase.wire_fits(p), LawsBase.wire_fits(o), fits)) : {FFs.run(FFs.get_peer.own(p, _)) == Fsmode.spell_answer(Fs.AskPeer{p, o}) : String}
   ffa.peer_eq(Nat.is_eq(p, o))
 
 def ffa.cwd.path(+p: String, s: Fs.Stat, fits: {LawsBase.wire_fits(String.length(p)) == True{} : Bool}) -> {FFs.ffi(Fsmode.spell_ask(Fs.AskCwd{Some{p}, s})) == Fsmode.spell_answer(Fs.AskCwd{Some{p}, s}) : String}:

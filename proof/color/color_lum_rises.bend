@@ -76,24 +76,24 @@ def lrs.term(+c: U32) -> {LCl.cl.ok(LCl.ClTerm{}, Co.lin(c)) == True{} : Bool}:
   LCl.cl.lin(LCl.ClTerm{}, c, {==}, lrs.term_all())
 
 def lrs.m1(+v: U32, h: {LCl.cl.ok(LCl.ClTerm{}, v) == True{} : Bool}) -> {LCl.cl.mterm(2126, 21260000, v) == True{} : Bool}:
-  LLogicBool.wr_and_l(LCl.cl.mterm(2126, 21260000, v), Bool.and(LCl.cl.mterm(7152, 71520000, v), LCl.cl.mterm(722, 7220000, v)), h)
+  LLogicBool.and_l(LCl.cl.mterm(2126, 21260000, v), Bool.and(LCl.cl.mterm(7152, 71520000, v), LCl.cl.mterm(722, 7220000, v)), h)
 
 def lrs.m23(+v: U32, h: {LCl.cl.ok(LCl.ClTerm{}, v) == True{} : Bool}) -> {Bool.and(LCl.cl.mterm(7152, 71520000, v), LCl.cl.mterm(722, 7220000, v)) == True{} : Bool}:
-  LLogicBool.wr_and_r(LCl.cl.mterm(2126, 21260000, v), Bool.and(LCl.cl.mterm(7152, 71520000, v), LCl.cl.mterm(722, 7220000, v)), h)
+  LLogicBool.and_r(LCl.cl.mterm(2126, 21260000, v), Bool.and(LCl.cl.mterm(7152, 71520000, v), LCl.cl.mterm(722, 7220000, v)), h)
 
 def lrs.m2(+v: U32, h: {LCl.cl.ok(LCl.ClTerm{}, v) == True{} : Bool}) -> {LCl.cl.mterm(7152, 71520000, v) == True{} : Bool}:
-  LLogicBool.wr_and_l(LCl.cl.mterm(7152, 71520000, v), LCl.cl.mterm(722, 7220000, v), lrs.m23(v, h))
+  LLogicBool.and_l(LCl.cl.mterm(7152, 71520000, v), LCl.cl.mterm(722, 7220000, v), lrs.m23(v, h))
 
 def lrs.m3(+v: U32, h: {LCl.cl.ok(LCl.ClTerm{}, v) == True{} : Bool}) -> {LCl.cl.mterm(722, 7220000, v) == True{} : Bool}:
-  LLogicBool.wr_and_r(LCl.cl.mterm(7152, 71520000, v), LCl.cl.mterm(722, 7220000, v), lrs.m23(v, h))
+  LLogicBool.and_r(LCl.cl.mterm(7152, 71520000, v), LCl.cl.mterm(722, 7220000, v), lrs.m23(v, h))
 
 # k·v is the product of the values
 def lrs.mul(+k: U32, +m: U32, +v: U32, h: {LCl.cl.mterm(k, m, v) == True{} : Bool}) -> {U32.to_nat((k * v : U32)) == Nat.mul(U32.to_nat(k), U32.to_nat(v)) : Nat}:
-  LLr.lr.mulv(k, v, LLogicBool.wr_and_l(Cmp.is_eq(LCb.cb.cmp(LCb.cb.u32((k * v : U32)), LCb.cb.mul(LCb.cb.u32(k), LCb.cb.u32(v)))), U32.is_le((k * v : U32), m), h))
+  LLr.lr.mulv(k, v, LLogicBool.and_l(Cmp.is_eq(LCb.cb.cmp(LCb.cb.u32((k * v : U32)), LCb.cb.mul(LCb.cb.u32(k), LCb.cb.u32(v)))), U32.is_le((k * v : U32), m), h))
 
 # k·v is at most m
 def lrs.bnd(+k: U32, +m: U32, +v: U32, h: {LCl.cl.mterm(k, m, v) == True{} : Bool}) -> {Nat.is_le(U32.to_nat((k * v : U32)), U32.to_nat(m)) == True{} : Bool}:
-  LLr.lr.leN((k * v : U32), m, LLogicBool.wr_and_r(Cmp.is_eq(LCb.cb.cmp(LCb.cb.u32((k * v : U32)), LCb.cb.mul(LCb.cb.u32(k), LCb.cb.u32(v)))), U32.is_le((k * v : U32), m), h))
+  LLr.lr.leN((k * v : U32), m, LLogicBool.and_r(Cmp.is_eq(LCb.cb.cmp(LCb.cb.u32((k * v : U32)), LCb.cb.mul(LCb.cb.u32(k), LCb.cb.u32(v)))), U32.is_le((k * v : U32), m), h))
 
 # The sum
 # -------

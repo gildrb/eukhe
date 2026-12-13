@@ -21,12 +21,12 @@ def rtb.nats(xs: List<&2, Nat>, ys: List<&2, Nat>, +e: {Replace.rp_nats_same(xs,
     case x <> xr Nil{}:
       e
     case +x <> +xr +y <> +yr:
-      LAWireSpell.ws_and_tt(Nat.is_eq(x, y), Rp.ranks_eq(xr, yr), LLogicBool.wr_and_l(Nat.is_eq(x, y), Replace.rp_nats_same(xr, yr), e), rtb.nats(xr, yr, LLogicBool.wr_and_r(Nat.is_eq(x, y), Replace.rp_nats_same(xr, yr), e)))
+      LAWireSpell.ws_and_tt(Nat.is_eq(x, y), Rp.ranks_eq(xr, yr), LLogicBool.and_l(Nat.is_eq(x, y), Replace.rp_nats_same(xr, yr), e), rtb.nats(xr, yr, LLogicBool.and_r(Nat.is_eq(x, y), Replace.rp_nats_same(xr, yr), e)))
 
 def rtb.build(a: Rp.Build, b: Rp.Build, +e: {Replace.rp_build_same(a, b) == True{} : Bool}) -> {Rp.build_eq(a, b) == True{} : Bool}:
   match a b:
     case Rp.Build{+ra, +ia} Rp.Build{+rb, +ib}:
-      LAWireSpell.ws_and_tt(String.eq(ia, ib), Rp.ranks_eq(ra, rb), LLogicBool.wr_and_l(String.eq(ia, ib), Replace.rp_nats_same(ra, rb), e), rtb.nats(ra, rb, LLogicBool.wr_and_r(String.eq(ia, ib), Replace.rp_nats_same(ra, rb), e)))
+      LAWireSpell.ws_and_tt(String.eq(ia, ib), Rp.ranks_eq(ra, rb), LLogicBool.and_l(String.eq(ia, ib), Replace.rp_nats_same(ra, rb), e), rtb.nats(ra, rb, LLogicBool.and_r(String.eq(ia, ib), Replace.rp_nats_same(ra, rb), e)))
 
 def rtb.or_r(x: Bool, -y: Bool, h: {y == True{} : Bool}) -> {Bool.or(x, y) == True{} : Bool}:
   match x:
@@ -59,7 +59,7 @@ def rtb.covers(+bs: List<&2, Rp.Build>, ss: List<&2, Rp.Start>, +e: {Replace.rp_
     case s <> +rest:
       match s:
         case Rp.Start{+c, k}:
-          LAWireSpell.ws_and_tt(Rp.has(bs, c), Rp.covers(bs, rest), rtb.has(bs, c, LLogicBool.wr_and_l(Replace.rp_built(bs, c), Replace.rp_all_built(bs, rest), e)), rtb.covers(bs, rest, LLogicBool.wr_and_r(Replace.rp_built(bs, c), Replace.rp_all_built(bs, rest), e)))
+          LAWireSpell.ws_and_tt(Rp.has(bs, c), Rp.covers(bs, rest), rtb.has(bs, c, LLogicBool.and_l(Replace.rp_built(bs, c), Replace.rp_all_built(bs, rest), e)), rtb.covers(bs, rest, LLogicBool.and_r(Replace.rp_built(bs, c), Replace.rp_all_built(bs, rest), e)))
 
 def Replace.replacement_terminates_any(bs, ss, cover):
   Replace.replacement_terminates(bs, ss, rtb.covers(bs, ss, cover))

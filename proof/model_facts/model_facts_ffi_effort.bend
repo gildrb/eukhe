@@ -15,16 +15,16 @@ import ./base.bend as LAMF
 def ModelFacts.model_facts_ffi_effort(m, l, fits):
   match m:
     case Fx.EMap{+mi, +lo, +me, +hi, +xh, +mx}:
-      +hmi = LLogicBool.wr_and_l(ModelFacts.mf.ent_fits(mi), Bool.and(ModelFacts.mf.ent_fits(lo), Bool.and(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx))))), fits)
-      +rmi = LLogicBool.wr_and_r(ModelFacts.mf.ent_fits(mi), Bool.and(ModelFacts.mf.ent_fits(lo), Bool.and(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx))))), fits)
-      +hlo = LLogicBool.wr_and_l(ModelFacts.mf.ent_fits(lo), Bool.and(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx)))), rmi)
-      +rlo = LLogicBool.wr_and_r(ModelFacts.mf.ent_fits(lo), Bool.and(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx)))), rmi)
-      +hme = LLogicBool.wr_and_l(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx))), rlo)
-      +rme = LLogicBool.wr_and_r(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx))), rlo)
-      +hhi = LLogicBool.wr_and_l(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx)), rme)
-      +rhi = LLogicBool.wr_and_r(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx)), rme)
-      +hxh = LLogicBool.wr_and_l(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx), rhi)
-      +rxh = LLogicBool.wr_and_r(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx), rhi)
+      +hmi = LLogicBool.and_l(ModelFacts.mf.ent_fits(mi), Bool.and(ModelFacts.mf.ent_fits(lo), Bool.and(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx))))), fits)
+      +rmi = LLogicBool.and_r(ModelFacts.mf.ent_fits(mi), Bool.and(ModelFacts.mf.ent_fits(lo), Bool.and(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx))))), fits)
+      +hlo = LLogicBool.and_l(ModelFacts.mf.ent_fits(lo), Bool.and(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx)))), rmi)
+      +rlo = LLogicBool.and_r(ModelFacts.mf.ent_fits(lo), Bool.and(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx)))), rmi)
+      +hme = LLogicBool.and_l(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx))), rlo)
+      +rme = LLogicBool.and_r(ModelFacts.mf.ent_fits(me), Bool.and(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx))), rlo)
+      +hhi = LLogicBool.and_l(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx)), rme)
+      +rhi = LLogicBool.and_r(ModelFacts.mf.ent_fits(hi), Bool.and(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx)), rme)
+      +hxh = LLogicBool.and_l(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx), rhi)
+      +rxh = LLogicBool.and_r(ModelFacts.mf.ent_fits(xh), ModelFacts.mf.ent_fits(mx), rhi)
       +hmx = rxh
       %LAMF.mfb.ent(mi, ModelFacts.mf.ent(lo, ModelFacts.mf.ent(me, ModelFacts.mf.ent(hi, ModelFacts.mf.ent(xh, ModelFacts.mf.ent(mx, ModelFacts.mf.elv(l, "")))))), hmi) : {FMF.run(FMF.get_effort(_)) == Wr.put_nat(Fx.effort(Fx.EMap{mi, lo, me, hi, xh, mx}, l), "") : String}
       %LAMF.mfb.ent(lo, ModelFacts.mf.ent(me, ModelFacts.mf.ent(hi, ModelFacts.mf.ent(xh, ModelFacts.mf.ent(mx, ModelFacts.mf.elv(l, ""))))), hlo) : {FMF.run(FMF.get_effort.lo(mi, _)) == Wr.put_nat(Fx.effort(Fx.EMap{mi, lo, me, hi, xh, mx}, l), "") : String}

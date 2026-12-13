@@ -52,7 +52,7 @@ def ta.answer(+t: List<&2, Tr.Ent>, r: Tr.Rec, +good: {Tr.sound(t) == True{} : B
               %ta.lost(t, Tr.prune(t, 1n+q)) : {Tr.Cut{Tree.tree.lost(t, Tr.prune(t, 1n+q))} == Tr.Cut{_} : Tr.Ans}
               {==}
     case Tr.Rewind{+ops}:
-      +st = LLogicBool.tree.pt.and_l(Tr.sorted(t), Tr.rooted(t), good)
+      +st = LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), good)
       %LS.ts.patch(ops, t, st) : {Tree.tree.took(Tr.sound(Tr.patch(ops, t))) == TS.took(TS.valid(_)) : Tr.Ans}
       %LB.ts.sound(Tr.patch(ops, t)) : {Tree.tree.took(Tr.sound(Tr.patch(ops, t))) == TS.took(_) : Tr.Ans}
       ta.took(Tr.sound(Tr.patch(ops, t)))

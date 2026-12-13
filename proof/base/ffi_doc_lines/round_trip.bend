@@ -38,7 +38,7 @@ def fdlrt_mend(o: Maybe<&2, Dl.End>, +rest: String) -> {Fdl.get_mend(LawsBase.pr
 def fdlrt_line(l: Dl.Line, -t: List<&2, Dl.Line>, +rest: String, h: {LawsBase.proj_lines_fit(l <> t) == True{} : Bool}) -> {Fdl.get_line(LawsBase.proj_spell_line(l, rest)) == Wr.Got{l, rest} : Wr.Dec<Dl.Line>}:
   match l:
     case Dl.Line{+n, +en}:
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, LawsBase.proj_spell_mend(en, rest))), Wr.Got{n, LawsBase.proj_spell_mend(en, rest)}, Wire.wire_nat_round_trip(n, LawsBase.proj_spell_mend(en, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(n), LawsBase.proj_lines_fit(t), h))) : {Fdl.get_line.len(_) == Wr.Got{Dl.Line{n, en}, rest} : Wr.Dec<Dl.Line>}
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, LawsBase.proj_spell_mend(en, rest))), Wr.Got{n, LawsBase.proj_spell_mend(en, rest)}, Wire.wire_nat_round_trip(n, LawsBase.proj_spell_mend(en, rest), LLogicBool.and_l(LawsBase.wire_fits(n), LawsBase.proj_lines_fit(t), h))) : {Fdl.get_line.len(_) == Wr.Got{Dl.Line{n, en}, rest} : Wr.Dec<Dl.Line>}
       %Equal.sym(Wr.Dec<Maybe<&2, Dl.End>>, Fdl.get_mend(LawsBase.proj_spell_mend(en, rest)), Wr.Got{en, rest}, fdlrt_mend(en, rest)) : {Fdl.get_line.end(n, _) == Wr.Got{Dl.Line{n, en}, rest} : Wr.Dec<Dl.Line>}
       {==}
 
@@ -46,7 +46,7 @@ def fdlrt_line(l: Dl.Line, -t: List<&2, Dl.Line>, +rest: String, h: {LawsBase.pr
 def fdlrt_tail(l: Dl.Line, -t: List<&2, Dl.Line>, h: {LawsBase.proj_lines_fit(l <> t) == True{} : Bool}) -> {LawsBase.proj_lines_fit(t) == True{} : Bool}:
   match l:
     case Dl.Line{+n, en}:
-      LLogicBool.wr_and_r(LawsBase.wire_fits(n), LawsBase.proj_lines_fit(t), h)
+      LLogicBool.and_r(LawsBase.wire_fits(n), LawsBase.proj_lines_fit(t), h)
 
 # the items the spec spells for a list of lines, then rest
 def fdlrt_items(xs: List<&2, Dl.Line>, rest: String) -> String:
@@ -100,5 +100,5 @@ def fdlrt_proj(p: Dl.Proj, +rest: String, +h: {LawsBase.proj_fits(p) == True{} :
     case Dl.Proj{+b, +ls}:
       +body = Wr.put_list(~Dl.Line, ~LawsBase.proj_spell_line, ls, rest)
       %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(b, body)), Wr.Got{b, body}, Wire.wire_bool_round_trip(b, body)) : {Fdl.get_proj.bom(_) == Wr.Got{Dl.Proj{b, ls}, rest} : Wr.Dec<Dl.Proj>}
-      %Equal.sym(Wr.Dec<List<&2, Dl.Line>>, Wr.get_list(~Dl.Line, ~Fdl.get_line, body), Wr.Got{ls, rest}, fdlrt_lines(ls, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Dl.Line, ls)), LawsBase.proj_lines_fit(ls), h), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Dl.Line, ls)), LawsBase.proj_lines_fit(ls), h))) : {Fdl.get_proj.lines(b, _) == Wr.Got{Dl.Proj{b, ls}, rest} : Wr.Dec<Dl.Proj>}
+      %Equal.sym(Wr.Dec<List<&2, Dl.Line>>, Wr.get_list(~Dl.Line, ~Fdl.get_line, body), Wr.Got{ls, rest}, fdlrt_lines(ls, rest, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Dl.Line, ls)), LawsBase.proj_lines_fit(ls), h), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Dl.Line, ls)), LawsBase.proj_lines_fit(ls), h))) : {Fdl.get_proj.lines(b, _) == Wr.Got{Dl.Proj{b, ls}, rest} : Wr.Dec<Dl.Proj>}
       {==}

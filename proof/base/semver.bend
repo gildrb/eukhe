@@ -153,8 +153,8 @@ def rk.digs_sound(xs: List<&2, Sv.Dig>, ys: List<&2, Sv.Dig>, +h: {Sv.Num.digs_e
     case x <> xr Nil{}:
       LLogicLogic.absurd({x <> xr == Nil{} : List<&2, Sv.Dig>}, h)
     case +x <> +xr +y <> +yr:
-      %rk.dig_sound(x, y, LLogicBool.semver.ps.and_l(Sv.Dig.eq(x, y), Sv.Num.digs_eq(xr, yr), h)) : {x <> xr == _ <> yr : List<&2, Sv.Dig>}
-      %rk.digs_sound(xr, yr, LLogicBool.semver.ps.and_r(Sv.Dig.eq(x, y), Sv.Num.digs_eq(xr, yr), h)) : {x <> xr == x <> _ : List<&2, Sv.Dig>}
+      %rk.dig_sound(x, y, LLogicBool.and_l(Sv.Dig.eq(x, y), Sv.Num.digs_eq(xr, yr), h)) : {x <> xr == _ <> yr : List<&2, Sv.Dig>}
+      %rk.digs_sound(xr, yr, LLogicBool.and_r(Sv.Dig.eq(x, y), Sv.Num.digs_eq(xr, yr), h)) : {x <> xr == x <> _ : List<&2, Sv.Dig>}
       {==}
 
 def rk.nz_d0(X: List<&2, Sv.Dig>, h: {LLogicBool.rk.nz(X) == True{} : Bool}) -> {LLogicBool.rk.nz(Sv.D0{} <> X) == True{} : Bool}:

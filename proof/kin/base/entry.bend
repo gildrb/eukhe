@@ -41,16 +41,16 @@ def ke.req_rt(q: FK.Req, +rest: String, h: {Kin.kin_fit_req(q) == True{} : Bool}
   match q:
     case FK.QAdmit{+sn, +tg, +cs, +ps}:
       +h0 = h
-      +fs = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(sn)), Bool.and(LawsBase.wire_fits(String.length(tg)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps))))), h0)
-      +h1 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(sn)), Bool.and(LawsBase.wire_fits(String.length(tg)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps))))), h0)
-      +ft = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(tg)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps)))), h1)
-      +h2 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(tg)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps)))), h1)
-      +fnc = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps))), h2)
-      +h3 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps))), h2)
-      +fsc = LLogicBool.tree.pt.and_l(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps)), h3)
-      +h4 = LLogicBool.tree.pt.and_r(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps)), h3)
-      +fnp = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps), h4)
-      +fsp = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps), h4)
+      +fs = LLogicBool.and_l(LawsBase.wire_fits(String.length(sn)), Bool.and(LawsBase.wire_fits(String.length(tg)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps))))), h0)
+      +h1 = LLogicBool.and_r(LawsBase.wire_fits(String.length(sn)), Bool.and(LawsBase.wire_fits(String.length(tg)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps))))), h0)
+      +ft = LLogicBool.and_l(LawsBase.wire_fits(String.length(tg)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps)))), h1)
+      +h2 = LLogicBool.and_r(LawsBase.wire_fits(String.length(tg)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps)))), h1)
+      +fnc = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps))), h2)
+      +h3 = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, cs)), Bool.and(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps))), h2)
+      +fsc = LLogicBool.and_l(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps)), h3)
+      +h4 = LLogicBool.and_r(Kin.kin_fit_strs(cs), Bool.and(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps)), h3)
+      +fnp = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps), h4)
+      +fsp = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, ps)), Kin.kin_fit_strs(ps), h4)
       +lp = Wr.put_list(~String, ~Wr.put_str, ps, rest)
       +lc = Wr.put_list(~String, ~Wr.put_str, cs, lp)
       %LD.dcw.str_back(sn, Wr.put_str(tg, lc), fs) : {FK.get_admit(_) == Wr.Got{FK.QAdmit{sn, tg, cs, ps}, rest} : Wr.Dec<FK.Req>}

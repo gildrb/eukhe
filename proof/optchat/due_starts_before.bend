@@ -73,7 +73,7 @@ def dsb.view(v: List<&2, ONode.Node>, +info: OInfo.Info, +busy: List<&2, ONode.N
       +unb2 = Nat.add(unb, OBits.bit(Bool.not(OInfo.Info.built(info, h)), 0n))
       +room2 = Nat.sub(1n+r, OBits.bit(Bool.and(Bool.not(OInfo.Info.built(info, h)), Bool.not(ONode.Nodes.has(busy, h))), 0n))
       +ev2 = ev
-      dsb.emit(Nat.is_ge(unb, jobs), OInfo.Info.built(info, h), Bool.not(ONode.Nodes.has(busy, h)), due, h, OQueue.cand.view(rest, info, busy, jobs, unb2, room2), LLogicBool.pf.and_l(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), ev2), dsb.view(rest, info, busy, jobs, unb2, room2, due, LLogicBool.pf.and_r(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), ev2)))
+      dsb.emit(Nat.is_ge(unb, jobs), OInfo.Info.built(info, h), Bool.not(ONode.Nodes.has(busy, h)), due, h, OQueue.cand.view(rest, info, busy, jobs, unb2, room2), LLogicBool.and_l(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), ev2), dsb.view(rest, info, busy, jobs, unb2, room2, due, LLogicBool.and_r(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), ev2)))
 
 def dsb.keep(k: Bool, +due: Nat, +h: ONode.Node, l: List<&2, ONode.Node>, eh: {Nat.is_lt(ONode.Node.start(h), due) == True{} : Bool}, ih: {S.starts_before(due, l) == True{} : Bool}) -> {S.starts_before(due, ONode.Nodes.keep(k, h, l)) == True{} : Bool}:
   match k:
@@ -93,7 +93,7 @@ def dsb.ready(rs: List<&2, ONode.Node>, +busy: List<&2, ONode.Node>, room: Nat, 
       +free = Bool.not(ONode.Nodes.has(busy, h))
       +room2 = Nat.sub(1n+r, OBits.bit(free, 0n))
       +er2 = er
-      dsb.keep(free, due, h, OQueue.cand.ready(rest, busy, room2), LLogicBool.pf.and_l(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), er2), dsb.ready(rest, busy, room2, due, LLogicBool.pf.and_r(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), er2)))
+      dsb.keep(free, due, h, OQueue.cand.ready(rest, busy, room2), LLogicBool.and_l(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), er2), dsb.ready(rest, busy, room2, due, LLogicBool.and_r(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), er2)))
 
 def dsb.append(a: List<&2, ONode.Node>, +due: Nat, b: List<&2, ONode.Node>, ea: {S.starts_before(due, a) == True{} : Bool}, eb: {S.starts_before(due, b) == True{} : Bool}) -> {S.starts_before(due, List.append(&2, ONode.Node, a, b)) == True{} : Bool}:
   match a:
@@ -101,7 +101,7 @@ def dsb.append(a: List<&2, ONode.Node>, +due: Nat, b: List<&2, ONode.Node>, ea: 
       eb
     case +h <> +rest:
       +ea2 = ea
-      dsb.and(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, List.append(&2, ONode.Node, rest, b)), LLogicBool.pf.and_l(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), ea2), dsb.append(rest, due, b, LLogicBool.pf.and_r(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), ea2), eb))
+      dsb.and(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, List.append(&2, ONode.Node, rest, b)), LLogicBool.and_l(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), ea2), dsb.append(rest, due, b, LLogicBool.and_r(Nat.is_lt(ONode.Node.start(h), due), S.starts_before(due, rest), ea2), eb))
 
 def dsb.go(+cfg: OState.Cfg, +due: Nat, s: OState.St) -> {S.starts_before(due, OQueue.cands.due(cfg, s, due)) == True{} : Bool} & {S.starts_before(due, OQueue.cands.need.due(cfg, s, due)) == True{} : Bool}:
   match s:

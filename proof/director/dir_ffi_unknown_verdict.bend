@@ -56,18 +56,18 @@ def pduv.go(vs: List<&2, Dr.Verdict>, +m: Nat, +n: Nat, +rest: String, h: {Direc
     case Con{+x, +t}:
       +hh = h
       +r = Director.dir_spell_verdicts.items(t, Wr.put_nat(7n+n, rest))
-      %Equal.sym(Wr.Dec<Dr.Verdict>, FDr.get_verdict(Director.dir_spell_verdict(x, r)), Wr.Got{x, r}, pduv.verdict_rt(x, r, LLogicBool.wr_and_l(Director.dir_verdict_fits(x), Director.dir_verdicts_fit(t), hh))) : {Wr.get_list.go(~Dr.Verdict, ~FDr.get_verdict, 1n+Nat.add(List.length(&2, Dr.Verdict, t), m), _) == Wr.Bad{} : Wr.Dec<List<&2, Dr.Verdict>>}
-      %Equal.sym(Wr.Dec<List<&2, Dr.Verdict>>, Wr.get_list.go(~Dr.Verdict, ~FDr.get_verdict, Nat.add(List.length(&2, Dr.Verdict, t), m), FDr.get_verdict(r)), Wr.Bad{}, pduv.go(t, m, n, rest, LLogicBool.wr_and_r(Director.dir_verdict_fits(x), Director.dir_verdicts_fit(t), hh))) : {Wr.get_list.cons(Dr.Verdict, x, _) == Wr.Bad{} : Wr.Dec<List<&2, Dr.Verdict>>}
+      %Equal.sym(Wr.Dec<Dr.Verdict>, FDr.get_verdict(Director.dir_spell_verdict(x, r)), Wr.Got{x, r}, pduv.verdict_rt(x, r, LLogicBool.and_l(Director.dir_verdict_fits(x), Director.dir_verdicts_fit(t), hh))) : {Wr.get_list.go(~Dr.Verdict, ~FDr.get_verdict, 1n+Nat.add(List.length(&2, Dr.Verdict, t), m), _) == Wr.Bad{} : Wr.Dec<List<&2, Dr.Verdict>>}
+      %Equal.sym(Wr.Dec<List<&2, Dr.Verdict>>, Wr.get_list.go(~Dr.Verdict, ~FDr.get_verdict, Nat.add(List.length(&2, Dr.Verdict, t), m), FDr.get_verdict(r)), Wr.Bad{}, pduv.go(t, m, n, rest, LLogicBool.and_r(Director.dir_verdict_fits(x), Director.dir_verdicts_fit(t), hh))) : {Wr.get_list.cons(Dr.Verdict, x, _) == Wr.Bad{} : Wr.Dec<List<&2, Dr.Verdict>>}
       {==}
 
 def Director.dir_ffi_unknown_verdict(c, l, vs, m, fits, n, rest):
   +h = fits
-  +ha = LLogicBool.wr_and_l(Bool.and(LawsBase.wire_fits(c), Director.dir_loop_fits(l)), Bool.and(LawsBase.wire_fits(Nat.add(List.length(&2, Dr.Verdict, vs), 1n+m)), Director.dir_verdicts_fit(vs)), h)
-  +hb = LLogicBool.wr_and_r(Bool.and(LawsBase.wire_fits(c), Director.dir_loop_fits(l)), Bool.and(LawsBase.wire_fits(Nat.add(List.length(&2, Dr.Verdict, vs), 1n+m)), Director.dir_verdicts_fit(vs)), h)
-  +fc = LLogicBool.wr_and_l(LawsBase.wire_fits(c), Director.dir_loop_fits(l), ha)
-  +fl = LLogicBool.wr_and_r(LawsBase.wire_fits(c), Director.dir_loop_fits(l), ha)
-  +fn = LLogicBool.wr_and_l(LawsBase.wire_fits(Nat.add(List.length(&2, Dr.Verdict, vs), 1n+m)), Director.dir_verdicts_fit(vs), hb)
-  +fv = LLogicBool.wr_and_r(LawsBase.wire_fits(Nat.add(List.length(&2, Dr.Verdict, vs), 1n+m)), Director.dir_verdicts_fit(vs), hb)
+  +ha = LLogicBool.and_l(Bool.and(LawsBase.wire_fits(c), Director.dir_loop_fits(l)), Bool.and(LawsBase.wire_fits(Nat.add(List.length(&2, Dr.Verdict, vs), 1n+m)), Director.dir_verdicts_fit(vs)), h)
+  +hb = LLogicBool.and_r(Bool.and(LawsBase.wire_fits(c), Director.dir_loop_fits(l)), Bool.and(LawsBase.wire_fits(Nat.add(List.length(&2, Dr.Verdict, vs), 1n+m)), Director.dir_verdicts_fit(vs)), h)
+  +fc = LLogicBool.and_l(LawsBase.wire_fits(c), Director.dir_loop_fits(l), ha)
+  +fl = LLogicBool.and_r(LawsBase.wire_fits(c), Director.dir_loop_fits(l), ha)
+  +fn = LLogicBool.and_l(LawsBase.wire_fits(Nat.add(List.length(&2, Dr.Verdict, vs), 1n+m)), Director.dir_verdicts_fit(vs), hb)
+  +fv = LLogicBool.and_r(LawsBase.wire_fits(Nat.add(List.length(&2, Dr.Verdict, vs), 1n+m)), Director.dir_verdicts_fit(vs), hb)
   +k = Nat.add(List.length(&2, Dr.Verdict, vs), 1n+m)
   +its = Director.dir_spell_verdicts.items(vs, Wr.put_nat(7n+n, rest))
   +v = Wr.put_nat(k, its)

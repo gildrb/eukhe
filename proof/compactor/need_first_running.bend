@@ -32,7 +32,7 @@ def pc.needed_app(+info: OInfo.Info, +v: List<&2, ONode.Node>, xs: List<&2, ONod
       ey
     case +x <> +rest:
       +a = Bool.and(ONode.Nodes.has(v, x), Bool.not(OInfo.Info.built(info, x)))
-      LA.pc.and_true(a, C.needed(info, v, List.append(&2, ONode.Node, rest, ys)), LLogicBool.pf.and_l(a, C.needed(info, v, rest), ex), pc.needed_app(info, v, rest, ys, LLogicBool.pf.and_r(a, C.needed(info, v, rest), ex), ey))
+      LA.pc.and_true(a, C.needed(info, v, List.append(&2, ONode.Node, rest, ys)), LLogicBool.and_l(a, C.needed(info, v, rest), ex), pc.needed_app(info, v, rest, ys, LLogicBool.and_r(a, C.needed(info, v, rest), ex), ey))
 
 def pc.need_first_running(+cfg: OState.Cfg, +s: OState.St) -> {C.needed(OState.St.info(s), OState.St.view(s), List.append(&2, ONode.Node, OState.St.busy(OQueue.St.wait(s)), OQueue.cands.need(cfg, OQueue.St.wait(s)))) == True{} : Bool}:
   match s:

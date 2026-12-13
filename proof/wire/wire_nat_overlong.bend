@@ -55,8 +55,8 @@ def wo_go(k: Nat, +ds: List<&2, Nat>, +rest: String, +d: Nat, +v: Nat,
         case Nil{}:
           wo_lt0(j, {Wr.get_nat.go(1n+j, Wr.Dig{d}, LawsBase.wire_digit_chars([], rest), v) == Wr.Bad{} : Wr.Dec<Nat>}, hl)
         case Con{+d2, +t}:
-          +h2 = LLogicBool.wn_and_l(Nat.is_lt(d2, 10n), LawsBase.wire_digits_all(t), hd)
-          +ht = LLogicBool.wn_and_r(Nat.is_lt(d2, 10n), LawsBase.wire_digits_all(t), hd)
+          +h2 = LLogicBool.and_l(Nat.is_lt(d2, 10n), LawsBase.wire_digits_all(t), hd)
+          +ht = LLogicBool.and_r(Nat.is_lt(d2, 10n), LawsBase.wire_digits_all(t), hd)
           %Equal.sym(Wr.Tok, Wr.tok(LawsBase.wire_dec_char(d2)), Wr.Dig{d2}, wo_tok(d2, h2)) : {Wr.get_nat.go(j, _, LawsBase.wire_digit_chars(t, rest), Nat.add(d, Nat.mul(10n, v))) == Wr.Bad{} : Wr.Dec<Nat>}
           wo_go(j, t, rest, d2, Nat.add(d, Nat.mul(10n, v)), ht, hl)
 
@@ -82,14 +82,14 @@ def wo_top(+ds: List<&2, Nat>, +rest: String, +h: {LawsBase.wire_overlong(ds) ==
       match u:
         case Nil{}:
           LLogicLogic.absurd({Wr.get_nat(LawsBase.wire_digit_chars([d1], rest)) == Wr.Bad{} : Wr.Dec<Nat>},
-            LLogicBool.wn_and_r(LawsBase.wire_digits_all([d1]), Nat.is_lt(14n, 1n), h))
+            LLogicBool.and_r(LawsBase.wire_digits_all([d1]), Nat.is_lt(14n, 1n), h))
         case Con{+d2, +t}:
-          +hd = LLogicBool.wn_and_l(LawsBase.wire_digits_all(d1 <> d2 <> t), Nat.is_lt(14n, 2n+List.length(&2, Nat, t)), h)
-          +hl = LLogicBool.wn_and_r(LawsBase.wire_digits_all(d1 <> d2 <> t), Nat.is_lt(14n, 2n+List.length(&2, Nat, t)), h)
-          +h1 = LLogicBool.wn_and_l(Nat.is_lt(d1, 10n), LawsBase.wire_digits_all(d2 <> t), hd)
-          +hu = LLogicBool.wn_and_r(Nat.is_lt(d1, 10n), LawsBase.wire_digits_all(d2 <> t), hd)
-          +h2 = LLogicBool.wn_and_l(Nat.is_lt(d2, 10n), LawsBase.wire_digits_all(t), hu)
-          +ht = LLogicBool.wn_and_r(Nat.is_lt(d2, 10n), LawsBase.wire_digits_all(t), hu)
+          +hd = LLogicBool.and_l(LawsBase.wire_digits_all(d1 <> d2 <> t), Nat.is_lt(14n, 2n+List.length(&2, Nat, t)), h)
+          +hl = LLogicBool.and_r(LawsBase.wire_digits_all(d1 <> d2 <> t), Nat.is_lt(14n, 2n+List.length(&2, Nat, t)), h)
+          +h1 = LLogicBool.and_l(Nat.is_lt(d1, 10n), LawsBase.wire_digits_all(d2 <> t), hd)
+          +hu = LLogicBool.and_r(Nat.is_lt(d1, 10n), LawsBase.wire_digits_all(d2 <> t), hd)
+          +h2 = LLogicBool.and_l(Nat.is_lt(d2, 10n), LawsBase.wire_digits_all(t), hu)
+          +ht = LLogicBool.and_r(Nat.is_lt(d2, 10n), LawsBase.wire_digits_all(t), hu)
           %Equal.sym(Wr.Tok, Wr.tok(LawsBase.wire_dec_char(d1)), Wr.Dig{d1}, wo_tok(d1, h1)) : {Wr.get_nat.first(_, SCon{LawsBase.wire_dec_char(d2), LawsBase.wire_digit_chars(t, rest)}) == Wr.Bad{} : Wr.Dec<Nat>}
           %Equal.sym(Wr.Tok, Wr.tok(LawsBase.wire_dec_char(d2)), Wr.Dig{d2}, wo_tok(d2, h2)) : {Wr.get_nat.lead(d1, _, LawsBase.wire_digit_chars(t, rest)) == Wr.Bad{} : Wr.Dec<Nat>}
           wo_lead(d1, t, rest, d2, ht, hl)

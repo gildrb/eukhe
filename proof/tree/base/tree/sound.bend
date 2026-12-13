@@ -19,14 +19,14 @@ def pt.put_sound(+t: List<&2, Tr.Ent>, +k: Nat, +p: Nat, +v: Nat, b: Bool, eb: {
     case True{}:
       +e = {Tr.Ent{k, p, v} : Tr.Ent}
       +s = Tr.set(t, e)
-      LBool.tree.pt.and_t(Tr.sorted(s), Tr.rooted(s), LATreeSorted.pt.sorted_set_go(t, e, Tr.first(k, t), {==}, LLogicBool.tree.pt.and_l(Tr.sorted(t), Tr.rooted(t), st)), LATreeRooted.pt.rooted_set_go(t, t, e, Tr.first(k, t), LLogicBool.tree.pt.and_r(Tr.sorted(t), Tr.rooted(t), st), eb))
+      LBool.tree.pt.and_t(Tr.sorted(s), Tr.rooted(s), LATreeSorted.pt.sorted_set_go(t, e, Tr.first(k, t), {==}, LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), st)), LATreeRooted.pt.rooted_set_go(t, t, e, Tr.first(k, t), LLogicBool.and_r(Tr.sorted(t), Tr.rooted(t), st), eb))
     case False{}:
       st
 
 def pt.del_sound(+t: List<&2, Tr.Ent>, +x: Nat, +st: {Tr.sound(t) == True{} : Bool}) -> {Tr.sound(Tr.prune(t, x)) == True{} : Bool}:
   +R = Tr.prune(t, x)
-  +so = LLogicBool.tree.pt.and_l(Tr.sorted(t), Tr.rooted(t), st)
-  +ro = LLogicBool.tree.pt.and_r(Tr.sorted(t), Tr.rooted(t), st)
+  +so = LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), st)
+  +ro = LLogicBool.and_r(Tr.sorted(t), Tr.rooted(t), st)
   LBool.tree.pt.and_t(Tr.sorted(R), Tr.rooted(R), LATreeSorted.pt.sorted_prune_go(t, [x], Tr.gone.at(t, [x]), so), LATreeRooted.pt.rooted_prune_go(t, [x], Tr.gone.at(t, [x]), {==}, Nil{}, Nil{}, {==}, LATreeSorted.pt.upl_of(t, Nil{}, ro, so)))
 
 # The journal

@@ -21,11 +21,11 @@ def ssr.req(q: FSs.Req, +rest: String, h: {SlashSuggest.sp_fit_req(q) == True{} 
   match q:
     case FSs.QSuggest{+w, +cs}:
       +hq = h
-      +fs = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(w)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), SlashSuggest.sp_fit_strs(cs)), hq)
-      +fn = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(List.length(&2, String, cs)), SlashSuggest.sp_fit_strs(cs), fs)
-      +fd = Equal.trans(Bool, DocCommit.sp_fit_strs(cs), SlashSuggest.sp_fit_strs(cs), True{}, Equal.sym(Bool, SlashSuggest.sp_fit_strs(cs), DocCommit.sp_fit_strs(cs), LA.ssb.fits(cs)), LLogicBool.tree.pt.and_r(LawsBase.wire_fits(List.length(&2, String, cs)), SlashSuggest.sp_fit_strs(cs), fs))
+      +fs = LLogicBool.and_r(LawsBase.wire_fits(String.length(w)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), SlashSuggest.sp_fit_strs(cs)), hq)
+      +fn = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, String, cs)), SlashSuggest.sp_fit_strs(cs), fs)
+      +fd = Equal.trans(Bool, DocCommit.sp_fit_strs(cs), SlashSuggest.sp_fit_strs(cs), True{}, Equal.sym(Bool, SlashSuggest.sp_fit_strs(cs), DocCommit.sp_fit_strs(cs), LA.ssb.fits(cs)), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, cs)), SlashSuggest.sp_fit_strs(cs), fs))
       +l = Wr.put_list(~String, ~Wr.put_str, cs, rest)
-      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(w, l)), Wr.Got{w, l}, Wire.wire_str_round_trip(w, l, LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(w)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), SlashSuggest.sp_fit_strs(cs)), hq))) : {FSs.get_req.typed(_) == Wr.Got{FSs.QSuggest{w, cs}, rest} : Wr.Dec<FSs.Req>}
+      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(w, l)), Wr.Got{w, l}, Wire.wire_str_round_trip(w, l, LLogicBool.and_l(LawsBase.wire_fits(String.length(w)), Bool.and(LawsBase.wire_fits(List.length(&2, String, cs)), SlashSuggest.sp_fit_strs(cs)), hq))) : {FSs.get_req.typed(_) == Wr.Got{FSs.QSuggest{w, cs}, rest} : Wr.Dec<FSs.Req>}
       %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list(~String, ~Wr.get_str, l), Wr.Got{cs, rest}, LS.dcw.strs.rt(cs, rest, fn, fd)) : {FSs.get_req.names(w, _) == Wr.Got{FSs.QSuggest{w, cs}, rest} : Wr.Dec<FSs.Req>}
       {==}
 

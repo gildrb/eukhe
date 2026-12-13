@@ -42,8 +42,8 @@ def tt.mnat(m: Maybe<&2, Nat>, +rest: String, h: {Tw.fits.mnat(m) == True{} : Bo
 def tt.json(j: TFile.Json, +rest: String, +h: {Tw.fits.json(j) == True{} : Bool}) -> {Wr.Got{j, rest} == FTh.get_json.go(Wr.get_nat(Tw.json(j, rest))) : Wr.Dec<TFile.Json>}:
   match j:
     case TFile.JStr{+x, +at}:
-      +hx = LLogicBool.wr_and_l(Tw.fits.str(x), Tw.fits.mnat(at), h)
-      +ha = LLogicBool.wr_and_r(Tw.fits.str(x), Tw.fits.mnat(at), h)
+      +hx = LLogicBool.and_l(Tw.fits.str(x), Tw.fits.mnat(at), h)
+      +ha = LLogicBool.and_r(Tw.fits.str(x), Tw.fits.mnat(at), h)
       %tt.str(x, Tw.mnat(at, rest), hx) : {Wr.Got{TFile.JStr{x, at}, rest} == FTh.get_jstr(_) : Wr.Dec<TFile.Json>}
       %tt.mnat(at, rest, ha) : {Wr.Got{TFile.JStr{x, at}, rest} == FTh.get_jstr.at(x, _) : Wr.Dec<TFile.Json>}
       {==}
@@ -83,18 +83,18 @@ def tt.vars_go(t: List<&2, TFile.Var>, v: TFile.Var, +rest: String, +h: {Tw.fits
     case Nil{}:
       match v:
         case TFile.Var{+n, +j}:
-          +hn = LLogicBool.wr_and_l(Tw.fits.str(n), Bool.and(Tw.fits.json(j), True{}), h)
-          +hr = LLogicBool.wr_and_r(Tw.fits.str(n), Bool.and(Tw.fits.json(j), True{}), h)
-          +hj = LLogicBool.wr_and_l(Tw.fits.json(j), True{}, hr)
+          +hn = LLogicBool.and_l(Tw.fits.str(n), Bool.and(Tw.fits.json(j), True{}), h)
+          +hr = LLogicBool.and_r(Tw.fits.str(n), Bool.and(Tw.fits.json(j), True{}), h)
+          +hj = LLogicBool.and_l(Tw.fits.json(j), True{}, hr)
           %tt.var(n, j, rest, hn, hj) : {Wr.Got{[TFile.Var{n, j}], rest} == FTh.get_vars.go(0n, _) : Wr.Dec<List<&2, TFile.Var>>}
           {==}
     case +x <> +u:
       match v:
         case TFile.Var{+n, +j}:
-          +hn = LLogicBool.wr_and_l(Tw.fits.str(n), Bool.and(Tw.fits.json(j), Tw.fits.vars(x <> u)), h)
-          +hr = LLogicBool.wr_and_r(Tw.fits.str(n), Bool.and(Tw.fits.json(j), Tw.fits.vars(x <> u)), h)
-          +hj = LLogicBool.wr_and_l(Tw.fits.json(j), Tw.fits.vars(x <> u), hr)
-          +ht = LLogicBool.wr_and_r(Tw.fits.json(j), Tw.fits.vars(x <> u), hr)
+          +hn = LLogicBool.and_l(Tw.fits.str(n), Bool.and(Tw.fits.json(j), Tw.fits.vars(x <> u)), h)
+          +hr = LLogicBool.and_r(Tw.fits.str(n), Bool.and(Tw.fits.json(j), Tw.fits.vars(x <> u)), h)
+          +hj = LLogicBool.and_l(Tw.fits.json(j), Tw.fits.vars(x <> u), hr)
+          +ht = LLogicBool.and_r(Tw.fits.json(j), Tw.fits.vars(x <> u), hr)
           %tt.var(n, j, Tw.var(x, Tw.vars.items(u, rest)), hn, hj) : {Wr.Got{TFile.Var{n, j} <> x <> u, rest} == FTh.get_vars.go(1n+List.length(&2, TFile.Var, u), _) : Wr.Dec<List<&2, TFile.Var>>}
           %tt.vars_go(u, x, rest, ht) : {Wr.Got{TFile.Var{n, j} <> x <> u, rest} == FTh.get_vars.cons(TFile.Var{n, j}, _) : Wr.Dec<List<&2, TFile.Var>>}
           {==}
@@ -118,18 +118,18 @@ def tt.cols_go(t: List<&2, TFile.REnt>, e: TFile.REnt, +rest: String, +h: {Tw.fi
     case Nil{}:
       match e:
         case TFile.REnt{+k, +x, +j}:
-          +hk = LLogicBool.wr_and_l(Tw.fits.str(k), Bool.and(Tw.fits.json(j), True{}), h)
-          +hr = LLogicBool.wr_and_r(Tw.fits.str(k), Bool.and(Tw.fits.json(j), True{}), h)
-          +hj = LLogicBool.wr_and_l(Tw.fits.json(j), True{}, hr)
+          +hk = LLogicBool.and_l(Tw.fits.str(k), Bool.and(Tw.fits.json(j), True{}), h)
+          +hr = LLogicBool.and_r(Tw.fits.str(k), Bool.and(Tw.fits.json(j), True{}), h)
+          +hj = LLogicBool.and_l(Tw.fits.json(j), True{}, hr)
           %tt.col(k, x, j, rest, hk, hj) : {Wr.Got{[TFile.REnt{k, x, j}], rest} == FTh.get_cols.go(0n, _) : Wr.Dec<List<&2, TFile.REnt>>}
           {==}
     case +y <> +u:
       match e:
         case TFile.REnt{+k, +x, +j}:
-          +hk = LLogicBool.wr_and_l(Tw.fits.str(k), Bool.and(Tw.fits.json(j), Tw.fits.cols(y <> u)), h)
-          +hr = LLogicBool.wr_and_r(Tw.fits.str(k), Bool.and(Tw.fits.json(j), Tw.fits.cols(y <> u)), h)
-          +hj = LLogicBool.wr_and_l(Tw.fits.json(j), Tw.fits.cols(y <> u), hr)
-          +ht = LLogicBool.wr_and_r(Tw.fits.json(j), Tw.fits.cols(y <> u), hr)
+          +hk = LLogicBool.and_l(Tw.fits.str(k), Bool.and(Tw.fits.json(j), Tw.fits.cols(y <> u)), h)
+          +hr = LLogicBool.and_r(Tw.fits.str(k), Bool.and(Tw.fits.json(j), Tw.fits.cols(y <> u)), h)
+          +hj = LLogicBool.and_l(Tw.fits.json(j), Tw.fits.cols(y <> u), hr)
+          +ht = LLogicBool.and_r(Tw.fits.json(j), Tw.fits.cols(y <> u), hr)
           %tt.col(k, x, j, Tw.col(y, Tw.cols.items(u, rest)), hk, hj) : {Wr.Got{TFile.REnt{k, x, j} <> y <> u, rest} == FTh.get_cols.go(1n+List.length(&2, TFile.REnt, u), _) : Wr.Dec<List<&2, TFile.REnt>>}
           %tt.cols_go(u, y, rest, ht) : {Wr.Got{TFile.REnt{k, x, j} <> y <> u, rest} == FTh.get_cols.cons(TFile.REnt{k, x, j}, _) : Wr.Dec<List<&2, TFile.REnt>>}
           {==}
@@ -155,20 +155,20 @@ def tt.file(f: TFile.RFile, +rest: String, +h: {Tw.fits.file(f) == True{} : Bool
       +b4 = Bool.and(LawsBase.wire_fits(List.length(&2, TFile.REnt, es)), b5)
       +b3 = Bool.and(Tw.fits.vars(vs), b4)
       +b2 = Bool.and(LawsBase.wire_fits(List.length(&2, TFile.Var, vs)), b3)
-      +h1 = LLogicBool.wr_and_l(Tw.fits.str(nm), b2, h)
-      +g2 = LLogicBool.wr_and_r(Tw.fits.str(nm), b2, h)
-      +h2 = LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, TFile.Var, vs)), b3, g2)
-      +g3 = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, TFile.Var, vs)), b3, g2)
-      +h3 = LLogicBool.wr_and_l(Tw.fits.vars(vs), b4, g3)
-      +g4 = LLogicBool.wr_and_r(Tw.fits.vars(vs), b4, g3)
-      +h4 = LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, TFile.REnt, es)), b5, g4)
-      +g5 = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, TFile.REnt, es)), b5, g4)
-      +h5 = LLogicBool.wr_and_l(Tw.fits.cols(es), b6, g5)
-      +g6 = LLogicBool.wr_and_r(Tw.fits.cols(es), b6, g5)
-      +h6 = LLogicBool.wr_and_l(Tw.fits.mjson(pg), b7, g6)
-      +g7 = LLogicBool.wr_and_r(Tw.fits.mjson(pg), b7, g6)
-      +h7 = LLogicBool.wr_and_l(Tw.fits.mjson(cd), b8, g7)
-      +h8 = LLogicBool.wr_and_r(Tw.fits.mjson(cd), b8, g7)
+      +h1 = LLogicBool.and_l(Tw.fits.str(nm), b2, h)
+      +g2 = LLogicBool.and_r(Tw.fits.str(nm), b2, h)
+      +h2 = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, TFile.Var, vs)), b3, g2)
+      +g3 = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, TFile.Var, vs)), b3, g2)
+      +h3 = LLogicBool.and_l(Tw.fits.vars(vs), b4, g3)
+      +g4 = LLogicBool.and_r(Tw.fits.vars(vs), b4, g3)
+      +h4 = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, TFile.REnt, es)), b5, g4)
+      +g5 = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, TFile.REnt, es)), b5, g4)
+      +h5 = LLogicBool.and_l(Tw.fits.cols(es), b6, g5)
+      +g6 = LLogicBool.and_r(Tw.fits.cols(es), b6, g5)
+      +h6 = LLogicBool.and_l(Tw.fits.mjson(pg), b7, g6)
+      +g7 = LLogicBool.and_r(Tw.fits.mjson(pg), b7, g6)
+      +h7 = LLogicBool.and_l(Tw.fits.mjson(cd), b8, g7)
+      +h8 = LLogicBool.and_r(Tw.fits.mjson(cd), b8, g7)
       +r3 = Tw.mjson(io, rest)
       +r2 = Tw.mjson(cd, r3)
       +r1 = Tw.mjson(pg, r2)
@@ -213,8 +213,8 @@ def tt.src(s: TResolve.Src, +rest: String, +h: {Tw.fits.src(s) == True{} : Bool}
               %tt.mstr(x, Tw.mfile(None{}, rest), h) : {Wr.Got{TResolve.Src{c, Some{x}, None{}}, rest} == FTh.get_src.stem(c, _) : Wr.Dec<TResolve.Src>}
               {==}
             case Some{+f}:
-              +hx = LLogicBool.wr_and_l(Tw.fits.str(x), Tw.fits.file(f), h)
-              +hf = LLogicBool.wr_and_r(Tw.fits.str(x), Tw.fits.file(f), h)
+              +hx = LLogicBool.and_l(Tw.fits.str(x), Tw.fits.file(f), h)
+              +hf = LLogicBool.and_r(Tw.fits.str(x), Tw.fits.file(f), h)
               %tt.bool(c, Tw.mstr(Some{x}, Tw.mfile(Some{f}, rest))) : {Wr.Got{TResolve.Src{c, Some{x}, Some{f}}, rest} == FTh.get_src.go(_) : Wr.Dec<TResolve.Src>}
               %tt.mstr(x, Tw.mfile(Some{f}, rest), hx) : {Wr.Got{TResolve.Src{c, Some{x}, Some{f}}, rest} == FTh.get_src.stem(c, _) : Wr.Dec<TResolve.Src>}
               %tt.mfile(f, rest, hf) : {Wr.Got{TResolve.Src{c, Some{x}, Some{f}}, rest} == FTh.get_src.body(c, Some{x}, _) : Wr.Dec<TResolve.Src>}
@@ -223,12 +223,12 @@ def tt.src(s: TResolve.Src, +rest: String, +h: {Tw.fits.src(s) == True{} : Bool}
 def tt.srcs_go(t: List<&2, TResolve.Src>, +x: TResolve.Src, +rest: String, +h: {Tw.fits.srcs(x <> t) == True{} : Bool}) -> {Wr.Got{x <> t, rest} == FTh.get_srcs.go(List.length(&2, TResolve.Src, t), FTh.get_src(Tw.src(x, Tw.srcs.items(t, rest)))) : Wr.Dec<List<&2, TResolve.Src>>}:
   match t:
     case Nil{}:
-      +hx = LLogicBool.wr_and_l(Tw.fits.src(x), True{}, h)
+      +hx = LLogicBool.and_l(Tw.fits.src(x), True{}, h)
       %tt.src(x, rest, hx) : {Wr.Got{[x], rest} == FTh.get_srcs.go(0n, _) : Wr.Dec<List<&2, TResolve.Src>>}
       {==}
     case +y <> +u:
-      +hx = LLogicBool.wr_and_l(Tw.fits.src(x), Tw.fits.srcs(y <> u), h)
-      +ht = LLogicBool.wr_and_r(Tw.fits.src(x), Tw.fits.srcs(y <> u), h)
+      +hx = LLogicBool.and_l(Tw.fits.src(x), Tw.fits.srcs(y <> u), h)
+      +ht = LLogicBool.and_r(Tw.fits.src(x), Tw.fits.srcs(y <> u), h)
       %tt.src(x, Tw.src(y, Tw.srcs.items(u, rest)), hx) : {Wr.Got{x <> y <> u, rest} == FTh.get_srcs.go(1n+List.length(&2, TResolve.Src, u), _) : Wr.Dec<List<&2, TResolve.Src>>}
       %tt.srcs_go(u, y, rest, ht) : {Wr.Got{x <> y <> u, rest} == FTh.get_srcs.cons(x, _) : Wr.Dec<List<&2, TResolve.Src>>}
       {==}
@@ -251,10 +251,10 @@ def tt.req(r: FTh.Req, +rest: String, +h: {Tw.fits(r) == True{} : Bool}) -> {Wr.
       %tt.file(f, rest, h) : {Wr.Got{FTh.Load{f}, rest} == FTh.get_load(_) : Wr.Dec<FTh.Req>}
       {==}
     case FTh.Resolve{+n, +ss}:
-      +hn = LLogicBool.wr_and_l(Tw.fits.str(n), Bool.and(LawsBase.wire_fits(List.length(&2, TResolve.Src, ss)), Tw.fits.srcs(ss)), h)
-      +hr = LLogicBool.wr_and_r(Tw.fits.str(n), Bool.and(LawsBase.wire_fits(List.length(&2, TResolve.Src, ss)), Tw.fits.srcs(ss)), h)
-      +hl = LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, TResolve.Src, ss)), Tw.fits.srcs(ss), hr)
-      +hs = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, TResolve.Src, ss)), Tw.fits.srcs(ss), hr)
+      +hn = LLogicBool.and_l(Tw.fits.str(n), Bool.and(LawsBase.wire_fits(List.length(&2, TResolve.Src, ss)), Tw.fits.srcs(ss)), h)
+      +hr = LLogicBool.and_r(Tw.fits.str(n), Bool.and(LawsBase.wire_fits(List.length(&2, TResolve.Src, ss)), Tw.fits.srcs(ss)), h)
+      +hl = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, TResolve.Src, ss)), Tw.fits.srcs(ss), hr)
+      +hs = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, TResolve.Src, ss)), Tw.fits.srcs(ss), hr)
       %tt.str(n, Wr.put_nat(List.length(&2, TResolve.Src, ss), Tw.srcs.items(ss, rest)), hn) : {Wr.Got{FTh.Resolve{n, ss}, rest} == FTh.get_resolve(_) : Wr.Dec<FTh.Req>}
       %tt.srcs(ss, rest, hl, hs) : {Wr.Got{FTh.Resolve{n, ss}, rest} == FTh.get_resolve.files(n, _) : Wr.Dec<FTh.Req>}
       {==}

@@ -26,9 +26,9 @@ def fp.fs(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>, +hf: {LLog
     case Some{s}:
       match s:
         case R.Switch{+to, +d}:
-          +d0 = LLogicBool.rp.and_l(Nat.is_eq(d, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), hf)
-          +f2 = LLogicBool.rp.and_r(Nat.is_eq(d, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), hf)
-          +ns = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), f2)
+          +d0 = LLogicBool.and_l(Nat.is_eq(d, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), hf)
+          +f2 = LLogicBool.and_r(Nat.is_eq(d, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), hf)
+          +ns = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), f2)
           %LW.fw.tried(to, ts) : {Bool.and(Bool.not(_), Nat.is_eq(d, 0n)) == True{} : Bool}
           LBool.rp.and_tt(Bool.not(R.seen(to, ts)), Nat.is_eq(d, 0n), ns, d0)
 

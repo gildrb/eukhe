@@ -159,10 +159,10 @@ def ce.ch_rt(+x: U32, +rest: String, h: {U32.is_le(x, 255) == True{} : Bool}) ->
 def ce.rgb_rt(c: Co.Rgb, +rest: String, +h: {Color.co_fits_rgb(c) == True{} : Bool}) -> {Wr.Got{c, rest} == FCo.get_rgb(Color.co_spell_rgb(c, rest)) : Wr.Dec<Co.Rgb>}:
   match c:
     case Co.Rgb{+r, +g, +b}:
-      +hr = LLogicBool.wr_and_l(U32.is_le(r, 255), Bool.and(U32.is_le(g, 255), U32.is_le(b, 255)), h)
-      +hgb = LLogicBool.wr_and_r(U32.is_le(r, 255), Bool.and(U32.is_le(g, 255), U32.is_le(b, 255)), h)
-      +hg = LLogicBool.wr_and_l(U32.is_le(g, 255), U32.is_le(b, 255), hgb)
-      +hb = LLogicBool.wr_and_r(U32.is_le(g, 255), U32.is_le(b, 255), hgb)
+      +hr = LLogicBool.and_l(U32.is_le(r, 255), Bool.and(U32.is_le(g, 255), U32.is_le(b, 255)), h)
+      +hgb = LLogicBool.and_r(U32.is_le(r, 255), Bool.and(U32.is_le(g, 255), U32.is_le(b, 255)), h)
+      +hg = LLogicBool.and_l(U32.is_le(g, 255), U32.is_le(b, 255), hgb)
+      +hb = LLogicBool.and_r(U32.is_le(g, 255), U32.is_le(b, 255), hgb)
       %ce.ch_rt(r, Wr.put_u32(g, Wr.put_u32(b, rest)), hr) : {Wr.Got{Co.Rgb{r, g, b}, rest} == FCo.get_rgb.r(_) : Wr.Dec<Co.Rgb>}
       %ce.ch_rt(g, Wr.put_u32(b, rest), hg) : {Wr.Got{Co.Rgb{r, g, b}, rest} == FCo.get_rgb.g(r, _) : Wr.Dec<Co.Rgb>}
       %ce.ch_rt(b, rest, hb) : {Wr.Got{Co.Rgb{r, g, b}, rest} == FCo.get_rgb.b(r, g, _) : Wr.Dec<Co.Rgb>}
@@ -172,12 +172,12 @@ def ce.rgb_rt(c: Co.Rgb, +rest: String, +h: {Color.co_fits_rgb(c) == True{} : Bo
 def ce.rgbs_rt(t: List<&2, Co.Rgb>, +c: Co.Rgb, +rest: String, +h: {Color.co_fits_rgbs(c <> t) == True{} : Bool}) -> {Wr.Got{c <> t, rest} == FCo.get_rgbs.go(List.length(&2, Co.Rgb, t), FCo.get_rgb(Color.co_spell_rgb(c, Color.co_spell_rgbs.items(t, rest)))) : Wr.Dec<List<&2, Co.Rgb>>}:
   match t:
     case Nil{}:
-      +hc = LLogicBool.wr_and_l(Color.co_fits_rgb(c), True{}, h)
+      +hc = LLogicBool.and_l(Color.co_fits_rgb(c), True{}, h)
       %ce.rgb_rt(c, rest, hc) : {Wr.Got{[c], rest} == FCo.get_rgbs.go(0n, _) : Wr.Dec<List<&2, Co.Rgb>>}
       {==}
     case +x <> +u:
-      +hc = LLogicBool.wr_and_l(Color.co_fits_rgb(c), Color.co_fits_rgbs(x <> u), h)
-      +ht = LLogicBool.wr_and_r(Color.co_fits_rgb(c), Color.co_fits_rgbs(x <> u), h)
+      +hc = LLogicBool.and_l(Color.co_fits_rgb(c), Color.co_fits_rgbs(x <> u), h)
+      +ht = LLogicBool.and_r(Color.co_fits_rgb(c), Color.co_fits_rgbs(x <> u), h)
       %ce.rgb_rt(c, Color.co_spell_rgb(x, Color.co_spell_rgbs.items(u, rest)), hc) : {Wr.Got{c <> x <> u, rest} == FCo.get_rgbs.go(1n+List.length(&2, Co.Rgb, u), _) : Wr.Dec<List<&2, Co.Rgb>>}
       %ce.rgbs_rt(u, x, rest, ht) : {Wr.Got{c <> x <> u, rest} == FCo.get_rgbs.cons(c, _) : Wr.Dec<List<&2, Co.Rgb>>}
       {==}

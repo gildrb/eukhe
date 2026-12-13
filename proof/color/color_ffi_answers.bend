@@ -99,15 +99,15 @@ def cp.table(+rest: String) -> {FCo.put_table(rest) == Color.co_spell_table(256n
   {==}
 
 def ca.quantize(+cs: List<&2, Co.Rgb>, +fits: {Color.co_fits(FCo.Quantize{cs}) == True{} : Bool}) -> {FCo.ffi(Color.co_spell_req(FCo.Quantize{cs}, "")) == Color.co_spell_answer(FCo.Quantize{cs}) : String}:
-  +hl = LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Co.Rgb, cs)), Color.co_fits_rgbs(cs), fits)
-  +hr = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Co.Rgb, cs)), Color.co_fits_rgbs(cs), fits)
+  +hl = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Co.Rgb, cs)), Color.co_fits_rgbs(cs), fits)
+  +hr = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Co.Rgb, cs)), Color.co_fits_rgbs(cs), fits)
   %LCo.ce.list_rt(cs, "", hl, hr) : {FCo.run(FCo.get_quantize(_)) == Color.co_spell_answer(FCo.Quantize{cs}) : String}
   %LCo.ce.idxs(cs, "") : {Wr.put_nat(List.length(&2, Co.Rgb, cs), FCo.put_idxs.items(cs, "")) == Wr.put_nat(List.length(&2, Co.Rgb, cs), _) : String}
   {==}
 
 def ca.lights(+cs: List<&2, Co.Rgb>, +fits: {Color.co_fits(FCo.Lights{cs}) == True{} : Bool}) -> {FCo.ffi(Color.co_spell_req(FCo.Lights{cs}, "")) == Color.co_spell_answer(FCo.Lights{cs}) : String}:
-  +hl = LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Co.Rgb, cs)), Color.co_fits_rgbs(cs), fits)
-  +hr = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Co.Rgb, cs)), Color.co_fits_rgbs(cs), fits)
+  +hl = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Co.Rgb, cs)), Color.co_fits_rgbs(cs), fits)
+  +hr = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Co.Rgb, cs)), Color.co_fits_rgbs(cs), fits)
   %LCo.ce.list_rt(cs, "", hl, hr) : {FCo.run(FCo.get_lights(_)) == Color.co_spell_answer(FCo.Lights{cs}) : String}
   %LCo.ce.lights_w(cs, "") : {Wr.put_nat(List.length(&2, Co.Rgb, cs), FCo.put_lights.items(cs, "")) == Wr.put_nat(List.length(&2, Co.Rgb, cs), _) : String}
   {==}

@@ -23,7 +23,7 @@ def ltf.end(+t: Nat, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: Nat, f: List
       LLogicLogic.absurd({C.line.go(1n+t, node, b, bl, C.Says{Nil{}} <> rest, input) == C.Line{1n, Some{Nil{}}} : C.Line}, fit)
     case +w <> +u:
       +n = Compactor.bytes(w <> u)
-      +le = LLogicBool.wr_and_r(Nat.is_lt(0n, n), Nat.is_le(n, node), fit)
+      +le = LLogicBool.and_r(Nat.is_lt(0n, n), Nat.is_le(n, node), fit)
       +ef = Equal.trans(Bool, Nat.is_le(C.Text.len(w <> u), node), Nat.is_le(n, node), True{}, Equal.cong(Nat, Bool, z => Nat.is_le(z, node), C.Text.len(w <> u), n, LA.lp.len(w <> u)), le)
       ltf.take(Nat.is_le(C.Text.len(w <> u), node), C.shorter(C.Text.len(w <> u), b, bl), w <> u, node, b, input, C.line.go(t, node, Some{w <> u}, C.Text.len(w <> u), rest, input), ef)
 

@@ -19,7 +19,7 @@ def vo.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +p: R.Poli
     case False{}:
       (ea, pf) = M
       +F = LW.fw.fresh_of(ts, to, w, R.order(last, len), last, LRetry.rp.order_notin(last, len), pf)
-      +ns = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), LLogicBool.rp.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
+      +ns = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), LLogicBool.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
       +sf = LW.fw.not_t(R.seen(to, ts), ns)
       LLogicLogic.absurd_true({Retry.rs.all_tried(Retry.rs.ints(len, 0n), ts) == True{} : Bool}, Equal.trans(Bool, True{}, Retry.rs.tried(to, ts), False{}, Equal.sym(Bool, Retry.rs.tried(to, ts), True{}, tried), Equal.trans(Bool, Retry.rs.tried(to, ts), R.seen(to, ts), False{}, Equal.sym(Bool, R.seen(to, ts), Retry.rs.tried(to, ts), LW.fw.tried(to, ts)), sf)))
 

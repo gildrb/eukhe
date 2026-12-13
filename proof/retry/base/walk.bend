@@ -464,7 +464,7 @@ def fw.below_app(xs: List<&2, Nat>, +ys: List<&2, Nat>, +len: Nat, +hx: {fw.belo
     case Nil{}:
       hy
     case +x <> +rest:
-      LBool.rp.and_tt(Nat.is_lt(x, len), fw.below(List.append(&2, Nat, rest, ys), len), LLogicBool.rp.and_l(Nat.is_lt(x, len), fw.below(rest, len), hx), fw.below_app(rest, ys, len, LLogicBool.rp.and_r(Nat.is_lt(x, len), fw.below(rest, len), hx), hy))
+      LBool.rp.and_tt(Nat.is_lt(x, len), fw.below(List.append(&2, Nat, rest, ys), len), LLogicBool.and_l(Nat.is_lt(x, len), fw.below(rest, len), hx), fw.below_app(rest, ys, len, LLogicBool.and_r(Nat.is_lt(x, len), fw.below(rest, len), hx), hy))
 
 def fw.seg1_below(c: Bool, +last: Nat, +len: Nat, ec: {Nat.is_le(1n+last, len) == c : Bool}) -> {fw.below(R.upto(Nat.sub(len, 1n+last), 1n+last), len) == True{} : Bool}:
   match c:
@@ -520,7 +520,7 @@ def fw.rk_app(xs: List<&2, Nat>, +ys: List<&2, Nat>, +r0: Nat, +last: Nat, +len:
     case +x <> +rest:
       +n = List.length(&2, Nat, rest)
       +hy2 = Equal.trans(Bool, fw.ranked(ys, 1n+Nat.add(r0, n), last, len), fw.ranked(ys, Nat.add(r0, 1n+n), last, len), True{}, Equal.cong(Nat, Bool, z => fw.ranked(ys, z, last, len), 1n+Nat.add(r0, n), Nat.add(r0, 1n+n), Equal.sym(Nat, Nat.add(r0, 1n+n), 1n+Nat.add(r0, n), LNat.add_succ(r0, n))), hy)
-      LBool.rp.and_tt(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(List.append(&2, Nat, rest, ys), 1n+r0, last, len), LLogicBool.rp.and_l(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hx), fw.rk_app(rest, ys, 1n+r0, last, len, LLogicBool.rp.and_r(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hx), hy2))
+      LBool.rp.and_tt(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(List.append(&2, Nat, rest, ys), 1n+r0, last, len), LLogicBool.and_l(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hx), fw.rk_app(rest, ys, 1n+r0, last, len, LLogicBool.and_r(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hx), hy2))
 
 # the order after last ranks its providers 0, 1, ... (each at its rs.rank)
 def fw.order_ranked(+last: Nat, +len: Nat) -> {fw.ranked(R.order(last, len), 0n, last, len) == True{} : Bool}:
@@ -537,13 +537,13 @@ def fw.ranked_ge(xs: List<&2, Nat>, c: Bool, +r0: Nat, +last: Nat, +len: Nat, +y
       LLogicLogic.absurd({Nat.is_le(r0, Retry.rs.rank(last, y, len)) == True{} : Bool}, hm)
     case Con{+x, rest} True{}:
       +exy = LLogicNat.rp.eq_true(x, y, ec)
-      +er = LLogicNat.rp.eq_true(Retry.rs.rank(last, x, len), r0, LLogicBool.rp.and_l(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr))
+      +er = LLogicNat.rp.eq_true(Retry.rs.rank(last, x, len), r0, LLogicBool.and_l(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr))
       %exy : {Nat.is_le(r0, Retry.rs.rank(last, _, len)) == True{} : Bool}
       %er : {Nat.is_le(_, Retry.rs.rank(last, x, len)) == True{} : Bool}
       LNat.child.pc.le_refl(Retry.rs.rank(last, x, len))
     case Con{+x, +rest} False{}:
       +hm2 = Equal.trans(Bool, fw.mem(y, rest), Bool.or(Nat.is_eq(x, y), fw.mem(y, rest)), True{}, Equal.cong(Bool, Bool, b => Bool.or(b, fw.mem(y, rest)), False{}, Nat.is_eq(x, y), Equal.sym(Bool, Nat.is_eq(x, y), False{}, ec)), hm)
-      fw.le_pred(r0, Retry.rs.rank(last, y, len), fw.ranked_ge(rest, fw.hd(rest, y), 1n+r0, last, len, y, {==}, LLogicBool.rp.and_r(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr), hm2))
+      fw.le_pred(r0, Retry.rs.rank(last, y, len), fw.ranked_ge(rest, fw.hd(rest, y), 1n+r0, last, len, y, {==}, LLogicBool.and_r(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr), hm2))
 
 # The picks
 # ---------
@@ -569,7 +569,7 @@ def fw.fresh_lt(xs: List<&2, Nat>, +ts: List<&2, R.Tried>, +len: Nat, +hb: {fw.b
     case Nil{}:
       {==}
     case +x <> +rest:
-      fw.sel_lt(Bool.not(R.seen(x, ts)), x, 0n, R.pick.fresh(rest, ts), len, LLogicBool.rp.and_l(Nat.is_lt(x, len), fw.below(rest, len), hb), fw.fresh_lt(rest, ts, len, LLogicBool.rp.and_r(Nat.is_lt(x, len), fw.below(rest, len), hb)))
+      fw.sel_lt(Bool.not(R.seen(x, ts)), x, 0n, R.pick.fresh(rest, ts), len, LLogicBool.and_l(Nat.is_lt(x, len), fw.below(rest, len), hb), fw.fresh_lt(rest, ts, len, LLogicBool.and_r(Nat.is_lt(x, len), fw.below(rest, len), hb)))
 
 def fw.back_lt(xs: List<&2, Nat>, +ts: List<&2, R.Tried>, +b: Nat, +m: Nat, +len: Nat, +hb: {fw.below(xs, len) == True{} : Bool}) -> {fw.pick_lt(R.pick.back(xs, ts, b, m), len) == True{} : Bool}:
   match xs:
@@ -577,7 +577,7 @@ def fw.back_lt(xs: List<&2, Nat>, +ts: List<&2, R.Tried>, +b: Nat, +m: Nat, +len
       {==}
     case +x <> +rest:
       +d = Nat.max(b, R.server(x, ts))
-      fw.sel_lt(Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, m)), x, d, R.pick.back(rest, ts, b, m), len, LLogicBool.rp.and_l(Nat.is_lt(x, len), fw.below(rest, len), hb), fw.back_lt(rest, ts, b, m, len, LLogicBool.rp.and_r(Nat.is_lt(x, len), fw.below(rest, len), hb)))
+      fw.sel_lt(Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, m)), x, d, R.pick.back(rest, ts, b, m), len, LLogicBool.and_l(Nat.is_lt(x, len), fw.below(rest, len), hb), fw.back_lt(rest, ts, b, m, len, LLogicBool.and_r(Nat.is_lt(x, len), fw.below(rest, len), hb)))
 
 # whether the head of xs is not tried (Nil: False)
 def fw.hs(xs: List<&2, Nat>, +ts: List<&2, R.Tried>) -> Bool:
@@ -607,7 +607,7 @@ def fw.fresh_nearest(xs: List<&2, Nat>, c: Bool, d: Bool, +r0: Nat, +last: Nat, 
     case Con{+x, +rest} c True{}:
       +hp2 = Equal.trans(Maybe<&2, R.Switch>, Some{R.Switch{x, 0n}}, R.pick.fresh(x <> rest, ts), Some{R.Switch{to, w}}, Equal.cong(Bool, Maybe<&2, R.Switch>, k => R.pick.sel(k, R.Switch{x, 0n}, R.pick.fresh(rest, ts)), True{}, Bool.not(R.seen(x, ts)), Equal.sym(Bool, Bool.not(R.seen(x, ts)), True{}, ed)), hp)
       +eto = Equal.cong(Maybe<&2, R.Switch>, Nat, k => fw.to_of(k), Some{R.Switch{x, 0n}}, Some{R.Switch{to, w}}, hp2)
-      +er = LLogicNat.rp.eq_true(Retry.rs.rank(last, x, len), r0, LLogicBool.rp.and_l(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr))
+      +er = LLogicNat.rp.eq_true(Retry.rs.rank(last, x, len), r0, LLogicBool.and_l(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr))
       %eto : {Nat.is_le(Retry.rs.rank(last, _, len), Retry.rs.rank(last, y, len)) == True{} : Bool}
       %Equal.sym(Nat, Retry.rs.rank(last, x, len), r0, er) : {Nat.is_le(_, Retry.rs.rank(last, y, len)) == True{} : Bool}
       fw.ranked_ge(x <> rest, fw.hd(x <> rest, y), r0, last, len, y, {==}, hr, hm)
@@ -618,7 +618,7 @@ def fw.fresh_nearest(xs: List<&2, Nat>, c: Bool, d: Bool, +r0: Nat, +last: Nat, 
     case Con{+x, +rest} False{} False{}:
       +hp2 = Equal.trans(Maybe<&2, R.Switch>, R.pick.fresh(rest, ts), R.pick.fresh(x <> rest, ts), Some{R.Switch{to, w}}, Equal.cong(Bool, Maybe<&2, R.Switch>, k => R.pick.sel(k, R.Switch{x, 0n}, R.pick.fresh(rest, ts)), False{}, Bool.not(R.seen(x, ts)), Equal.sym(Bool, Bool.not(R.seen(x, ts)), False{}, ed)), hp)
       +hm2 = Equal.trans(Bool, fw.mem(y, rest), Bool.or(Nat.is_eq(x, y), fw.mem(y, rest)), True{}, Equal.cong(Bool, Bool, b => Bool.or(b, fw.mem(y, rest)), False{}, Nat.is_eq(x, y), Equal.sym(Bool, Nat.is_eq(x, y), False{}, ec)), hm)
-      fw.fresh_nearest(rest, fw.hd(rest, y), fw.hs(rest, ts), 1n+r0, last, len, ts, to, w, y, {==}, {==}, LLogicBool.rp.and_r(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr), hp2, hm2, hy)
+      fw.fresh_nearest(rest, fw.hd(rest, y), fw.hs(rest, ts), 1n+r0, last, len, ts, to, w, y, {==}, {==}, LLogicBool.and_r(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr), hp2, hm2, hy)
 
 # a return pick over a ranked list is no later than any provider of it a
 # return may go to (c: whether the head is y; d: whether the head may)
@@ -630,7 +630,7 @@ def fw.back_nearest(xs: List<&2, Nat>, c: Bool, d: Bool, +r0: Nat, +last: Nat, +
       +dx = Nat.max(b, R.server(x, ts))
       +hp2 = Equal.trans(Maybe<&2, R.Switch>, Some{R.Switch{x, dx}}, R.pick.back(x <> rest, ts, b, m), Some{R.Switch{to, w}}, Equal.cong(Bool, Maybe<&2, R.Switch>, k => R.pick.sel(k, R.Switch{x, dx}, R.pick.back(rest, ts, b, m)), True{}, fw.ok(x, ts, b, m), Equal.sym(Bool, fw.ok(x, ts, b, m), True{}, ed)), hp)
       +eto = Equal.cong(Maybe<&2, R.Switch>, Nat, k => fw.to_of(k), Some{R.Switch{x, dx}}, Some{R.Switch{to, w}}, hp2)
-      +er = LLogicNat.rp.eq_true(Retry.rs.rank(last, x, len), r0, LLogicBool.rp.and_l(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr))
+      +er = LLogicNat.rp.eq_true(Retry.rs.rank(last, x, len), r0, LLogicBool.and_l(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr))
       %eto : {Nat.is_le(Retry.rs.rank(last, _, len), Retry.rs.rank(last, y, len)) == True{} : Bool}
       %Equal.sym(Nat, Retry.rs.rank(last, x, len), r0, er) : {Nat.is_le(_, Retry.rs.rank(last, y, len)) == True{} : Bool}
       fw.ranked_ge(x <> rest, fw.hd(x <> rest, y), r0, last, len, y, {==}, hr, hm)
@@ -641,7 +641,7 @@ def fw.back_nearest(xs: List<&2, Nat>, c: Bool, d: Bool, +r0: Nat, +last: Nat, +
       +dx = Nat.max(b, R.server(x, ts))
       +hp2 = Equal.trans(Maybe<&2, R.Switch>, R.pick.back(rest, ts, b, m), R.pick.back(x <> rest, ts, b, m), Some{R.Switch{to, w}}, Equal.cong(Bool, Maybe<&2, R.Switch>, k => R.pick.sel(k, R.Switch{x, dx}, R.pick.back(rest, ts, b, m)), False{}, fw.ok(x, ts, b, m), Equal.sym(Bool, fw.ok(x, ts, b, m), False{}, ed)), hp)
       +hm2 = Equal.trans(Bool, fw.mem(y, rest), Bool.or(Nat.is_eq(x, y), fw.mem(y, rest)), True{}, Equal.cong(Bool, Bool, k => Bool.or(k, fw.mem(y, rest)), False{}, Nat.is_eq(x, y), Equal.sym(Bool, Nat.is_eq(x, y), False{}, ec)), hm)
-      fw.back_nearest(rest, fw.hd(rest, y), fw.hb(rest, ts, b, m), 1n+r0, last, len, ts, b, m, to, w, y, {==}, {==}, LLogicBool.rp.and_r(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr), hp2, hm2, hy)
+      fw.back_nearest(rest, fw.hd(rest, y), fw.hb(rest, ts, b, m), 1n+r0, last, len, ts, b, m, to, w, y, {==}, {==}, LLogicBool.and_r(Nat.is_eq(Retry.rs.rank(last, x, len), r0), fw.ranked(rest, 1n+r0, last, len), hr), hp2, hm2, hy)
 
 # a fresh pick over a list holding a provider not tried is a switch
 def fw.fresh_some(xs: List<&2, Nat>, c: Bool, d: Bool, +ts: List<&2, R.Tried>, +y: Nat, ec: {fw.hd(xs, y) == c : Bool}, ed: {fw.hs(xs, ts) == d : Bool}, hm: {fw.mem(y, xs) == True{} : Bool}, hy: {R.seen(y, ts) == False{} : Bool}) -> {Retry.rs.is_switch(R.pick.fresh(xs, ts)) == True{} : Bool}:
@@ -683,9 +683,9 @@ def fw.ints_has(k: Nat, i: Nat, +a: Nat, +ts: List<&2, R.Tried>, +h: {Retry.rs.a
     case 0n i:
       LLogicLogic.absurd({Retry.rs.tried(Nat.add(i, a), ts) == True{} : Bool}, Equal.trans(Bool, False{}, Nat.is_lt(i, 0n), True{}, Equal.sym(Bool, Nat.is_lt(i, 0n), False{}, LA.rx.lt_zero(i)), hi))
     case 1n+j 0n:
-      LLogicBool.rp.and_l(Retry.rs.tried(a, ts), Retry.rs.all_tried(Retry.rs.ints(j, 1n+a), ts), h)
+      LLogicBool.and_l(Retry.rs.tried(a, ts), Retry.rs.all_tried(Retry.rs.ints(j, 1n+a), ts), h)
     case 1n+j 1n++ip:
-      +ih = fw.ints_has(j, ip, 1n+a, ts, LLogicBool.rp.and_r(Retry.rs.tried(a, ts), Retry.rs.all_tried(Retry.rs.ints(j, 1n+a), ts), h), hi)
+      +ih = fw.ints_has(j, ip, 1n+a, ts, LLogicBool.and_r(Retry.rs.tried(a, ts), Retry.rs.all_tried(Retry.rs.ints(j, 1n+a), ts), h), hi)
       Equal.trans(Bool, Retry.rs.tried(1n+Nat.add(ip, a), ts), Retry.rs.tried(Nat.add(ip, 1n+a), ts), True{}, Equal.cong(Nat, Bool, z => Retry.rs.tried(z, ts), 1n+Nat.add(ip, a), Nat.add(ip, 1n+a), Equal.sym(Nat, Nat.add(ip, 1n+a), 1n+Nat.add(ip, a), LNat.add_succ(ip, a))), ih)
 
 # every provider of the chain tried: so is x below len

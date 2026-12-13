@@ -115,8 +115,8 @@ def lea_load(+p: Dl.Proj, h: {LawsBase.proj_fits(p) == True{} : Bool}) -> {Fdl.f
 def lea_write(+p: Dl.Proj, +q: Dl.Proj, +h: {Bool.and(LawsBase.proj_fits(p), LawsBase.proj_fits(q)) == True{} : Bool}) -> {Fdl.ffi(DocLines.lines.spell_req(DocLines.lines.Write{p, q})) == DocLines.lines.answer(DocLines.lines.Write{p, q}) : String}:
   +tail = LawsBase.proj_spell(q, "")
   +ans = DocLines.lines.spell_kept(Dl.write(p, q))
-  %Equal.sym(Wr.Dec<Dl.Proj>, Fdl.get_proj(LawsBase.proj_spell(p, tail)), Wr.Got{p, tail}, LFdlRoundTrip.fdlrt_proj(p, tail, LLogicBool.wr_and_l(LawsBase.proj_fits(p), LawsBase.proj_fits(q), h))) : {Fdl.write.run(_) == ans : String}
-  %Equal.sym(Wr.Dec<Dl.Proj>, Fdl.get_proj(tail), Wr.Got{q, ""}, LFdlRoundTrip.fdlrt_proj(q, "", LLogicBool.wr_and_r(LawsBase.proj_fits(p), LawsBase.proj_fits(q), h))) : {Fdl.write.next(p, _) == ans : String}
+  %Equal.sym(Wr.Dec<Dl.Proj>, Fdl.get_proj(LawsBase.proj_spell(p, tail)), Wr.Got{p, tail}, LFdlRoundTrip.fdlrt_proj(p, tail, LLogicBool.and_l(LawsBase.proj_fits(p), LawsBase.proj_fits(q), h))) : {Fdl.write.run(_) == ans : String}
+  %Equal.sym(Wr.Dec<Dl.Proj>, Fdl.get_proj(tail), Wr.Got{q, ""}, LFdlRoundTrip.fdlrt_proj(q, "", LLogicBool.and_r(LawsBase.proj_fits(p), LawsBase.proj_fits(q), h))) : {Fdl.write.next(p, _) == ans : String}
   lea_kept(Dl.write(p, q))
 
 def DocLines.lines_entry_answers(r, h):

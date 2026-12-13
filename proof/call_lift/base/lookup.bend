@@ -112,10 +112,10 @@ def cll.wc.at(at: Bool, +o: List<&2, Cl.Op>, -f: Nat, -ss: List<&2, Cl.Step>, -c
 
 # the step the walk found arrives at y (b is y), then cll.wc.at
 def cll.wc.step(+a: String, +b: String, +o: List<&2, Cl.Op>, -f: Nat, +ss: List<&2, Cl.Step>, +cur: String, +y: String, +more: List<&2, String>, +h: {Bool.and(String.eq(b, y), CallLift.chain_ok.after(String.eq(y, cur), more, CallLift.chain_ok(more, ss, y, cur))) == True{} : Bool}, ih: {CallLift.chain_ok(more, ss, y, cur) == True{} : Bool} -> {Cl.walk(f, ss, cur, Cl.step_of(ss, y)) == Some{CallLift.chain_ops(more, ss, y)} : Maybe<&2, List<&2, Cl.Op>>}) -> {Cl.walk.join(o, String.eq(b, cur), Cl.walk(f, ss, cur, Cl.step_of(ss, b))) == Some{List.append(&2, Cl.Op, o, CallLift.chain_ops(more, ss, y))} : Maybe<&2, List<&2, Cl.Op>>}:
-  +eb = Equal.sym(String, b, y, LAuthLogic.ad.str_sound(b, y, LLogicBool.wr_and_l(String.eq(b, y), CallLift.chain_ok.after(String.eq(y, cur), more, CallLift.chain_ok(more, ss, y, cur)), h)))
+  +eb = Equal.sym(String, b, y, LAuthLogic.ad.str_sound(b, y, LLogicBool.and_l(String.eq(b, y), CallLift.chain_ok.after(String.eq(y, cur), more, CallLift.chain_ok(more, ss, y, cur)), h)))
   %eb : {Cl.walk.join(o, String.eq(_, cur), Cl.walk(f, ss, cur, Cl.step_of(ss, b))) == Some{List.append(&2, Cl.Op, o, CallLift.chain_ops(more, ss, y))} : Maybe<&2, List<&2, Cl.Op>>}
   %eb : {Cl.walk.join(o, String.eq(y, cur), Cl.walk(f, ss, cur, Cl.step_of(ss, _))) == Some{List.append(&2, Cl.Op, o, CallLift.chain_ops(more, ss, y))} : Maybe<&2, List<&2, Cl.Op>>}
-  cll.wc.at(String.eq(y, cur), o, f, ss, cur, y, more, LLogicBool.wr_and_r(String.eq(b, y), CallLift.chain_ok.after(String.eq(y, cur), more, CallLift.chain_ok(more, ss, y, cur)), h), ih)
+  cll.wc.at(String.eq(y, cur), o, f, ss, cur, y, more, LLogicBool.and_r(String.eq(b, y), CallLift.chain_ok.after(String.eq(y, cur), more, CallLift.chain_ok(more, ss, y, cur)), h), ih)
 
 # the step m the walk takes from the chain's last rev
 def cll.wc.m(m: Maybe<&2, Cl.Step>, -f: Nat, +ss: List<&2, Cl.Step>, +cur: String, +y: String, +more: List<&2, String>, h: {Bool.and(CallLift.goes_to(m, y), CallLift.chain_ok.after(String.eq(y, cur), more, CallLift.chain_ok(more, ss, y, cur))) == True{} : Bool}, ih: {CallLift.chain_ok(more, ss, y, cur) == True{} : Bool} -> {Cl.walk(f, ss, cur, Cl.step_of(ss, y)) == Some{CallLift.chain_ops(more, ss, y)} : Maybe<&2, List<&2, Cl.Op>>}) -> {Cl.walk(1n+f, ss, cur, m) == Some{List.append(&2, Cl.Op, CallLift.ops_at(m), CallLift.chain_ops(more, ss, y))} : Maybe<&2, List<&2, Cl.Op>>}:

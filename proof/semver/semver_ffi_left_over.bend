@@ -15,15 +15,15 @@ import ../base/logic/bool.bend as LLogicBool
 import ./base.bend as LASemver
 
 def slo.release(+c: String, +ts: List<&2, String>, +rest: String, +h: {Semver.release_fits(c, ts) == True{} : Bool}) -> {FSv.get_req(Semver.spell_req_then(FSv.QRelease{c, ts}, rest)) == Wr.Got{FSv.QRelease{c, ts}, rest} : Wr.Dec<FSv.Req>}:
-  +hc = LLogicBool.wr_and_l(LawsBase.wire_fits(String.length(c)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ts)), Semver.strs_all(ts)), h)
-  +ht = LLogicBool.wr_and_r(LawsBase.wire_fits(String.length(c)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ts)), Semver.strs_all(ts)), h)
+  +hc = LLogicBool.and_l(LawsBase.wire_fits(String.length(c)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ts)), Semver.strs_all(ts)), h)
+  +ht = LLogicBool.and_r(LawsBase.wire_fits(String.length(c)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ts)), Semver.strs_all(ts)), h)
   %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(c, Semver.spell_tags(ts, rest))), Wr.Got{c, Semver.spell_tags(ts, rest)}, Wire.wire_str_round_trip(c, Semver.spell_tags(ts, rest), hc)) : {FSv.get_release(_) == Wr.Got{FSv.QRelease{c, ts}, rest} : Wr.Dec<FSv.Req>}
   %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list(~String, ~Wr.get_str, Semver.spell_tags(ts, rest)), Wr.Got{ts, rest}, LASemver.sv_tags_rt(ts, rest, ht)) : {FSv.get_release.tags(c, _) == Wr.Got{FSv.QRelease{c, ts}, rest} : Wr.Dec<FSv.Req>}
   {==}
 
 def slo.series(+w: String, +r: String, +rest: String, +h: {Semver.series_fits(w, r) == True{} : Bool}) -> {FSv.get_req(Semver.spell_req_then(FSv.QSeries{w, r}, rest)) == Wr.Got{FSv.QSeries{w, r}, rest} : Wr.Dec<FSv.Req>}:
-  %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(w, Wr.put_str(r, rest))), Wr.Got{w, Wr.put_str(r, rest)}, Wire.wire_str_round_trip(w, Wr.put_str(r, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series(_) == Wr.Got{FSv.QSeries{w, r}, rest} : Wr.Dec<FSv.Req>}
-  %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(r, rest)), Wr.Got{r, rest}, Wire.wire_str_round_trip(r, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series.release(w, _) == Wr.Got{FSv.QSeries{w, r}, rest} : Wr.Dec<FSv.Req>}
+  %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(w, Wr.put_str(r, rest))), Wr.Got{w, Wr.put_str(r, rest)}, Wire.wire_str_round_trip(w, Wr.put_str(r, rest), LLogicBool.and_l(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series(_) == Wr.Got{FSv.QSeries{w, r}, rest} : Wr.Dec<FSv.Req>}
+  %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(r, rest)), Wr.Got{r, rest}, Wire.wire_str_round_trip(r, rest, LLogicBool.and_r(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series.release(w, _) == Wr.Got{FSv.QSeries{w, r}, rest} : Wr.Dec<FSv.Req>}
   {==}
 
 # a request that fits reads back whole, the rest after it untouched

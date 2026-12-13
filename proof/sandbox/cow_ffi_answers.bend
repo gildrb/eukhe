@@ -13,10 +13,10 @@ import ./base/cow.bend as LACow
 import ./cow_entry_answers_spelled.bend as PCowEntryAnswersSpelled
 
 def cowfa.go(+p: Maybe<&2, Nat>, +b: Maybe<&2, Nat>, +c: Maybe<&2, Nat>, +fits: {Sandbox.cow_req_fits(p, b, c) == True{} : Bool}) -> {FSb.ffi(Sandbox.cow_spell_req(p, b, c, "")) == Sandbox.cow_spell_plan(Sandbox.cow_plan_spec(p, b, c)) : String}:
-  +hbc = LLogicBool.wr_and_r(LawsBase.wire_mfits(p), Bool.and(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c)), fits)
-  +hp = LLogicBool.wr_and_l(LawsBase.wire_mfits(p), Bool.and(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c)), fits)
-  +hb = LLogicBool.wr_and_l(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c), hbc)
-  +hc = LLogicBool.wr_and_r(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c), hbc)
+  +hbc = LLogicBool.and_r(LawsBase.wire_mfits(p), Bool.and(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c)), fits)
+  +hp = LLogicBool.and_l(LawsBase.wire_mfits(p), Bool.and(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c)), fits)
+  +hb = LLogicBool.and_l(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c), hbc)
+  +hc = LLogicBool.and_r(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c), hbc)
   %LACow.cw.plan(p, b, c) : {FSb.ffi(Sandbox.cow_spell_req(p, b, c, "")) == Sandbox.cow_spell_plan(_) : String}
   Sandbox.cow_entry_answers_spelled(p, b, c, hp, hb, hc)
 

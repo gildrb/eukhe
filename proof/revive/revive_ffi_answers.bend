@@ -65,12 +65,12 @@ def Revive.revive_ffi_answers(f, fits):
   match f:
     case Rv.Facts{fl, a, l, b, n, m, k}:
       +h = fits
-      +hl = LLogicBool.wr_and_l(Revive.rv_lease_fits(l), Bool.and(Revive.rv_busy_fits(b), Bool.and(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k)))), h)
-      +h1 = LLogicBool.wr_and_r(Revive.rv_lease_fits(l), Bool.and(Revive.rv_busy_fits(b), Bool.and(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k)))), h)
-      +hb = LLogicBool.wr_and_l(Revive.rv_busy_fits(b), Bool.and(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k))), h1)
-      +h2 = LLogicBool.wr_and_r(Revive.rv_busy_fits(b), Bool.and(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k))), h1)
-      +hn = LLogicBool.wr_and_l(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k)), h2)
-      +h3 = LLogicBool.wr_and_r(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k)), h2)
-      +hm = LLogicBool.wr_and_l(LawsBase.wire_fits(m), LawsBase.wire_fits(k), h3)
-      +hk = LLogicBool.wr_and_r(LawsBase.wire_fits(m), LawsBase.wire_fits(k), h3)
+      +hl = LLogicBool.and_l(Revive.rv_lease_fits(l), Bool.and(Revive.rv_busy_fits(b), Bool.and(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k)))), h)
+      +h1 = LLogicBool.and_r(Revive.rv_lease_fits(l), Bool.and(Revive.rv_busy_fits(b), Bool.and(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k)))), h)
+      +hb = LLogicBool.and_l(Revive.rv_busy_fits(b), Bool.and(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k))), h1)
+      +h2 = LLogicBool.and_r(Revive.rv_busy_fits(b), Bool.and(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k))), h1)
+      +hn = LLogicBool.and_l(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k)), h2)
+      +h3 = LLogicBool.and_r(LawsBase.wire_fits(n), Bool.and(LawsBase.wire_fits(m), LawsBase.wire_fits(k)), h2)
+      +hm = LLogicBool.and_l(LawsBase.wire_fits(m), LawsBase.wire_fits(k), h3)
+      +hk = LLogicBool.and_r(LawsBase.wire_fits(m), LawsBase.wire_fits(k), h3)
       rfa.go(fl, a, l, b, n, m, k, hl, hb, hn, hm, hk)

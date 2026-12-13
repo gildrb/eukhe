@@ -139,7 +139,7 @@ def nm_none_some(-e: Cmd.Ent, h: {None{} == Some{e} : Maybe<&2, Cmd.Ent>}) -> {F
 def nm_hit_kid(+q: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, c: Cmd.Ent, h: {CommandNamed.cmd_alias_hit(q, x, c) == True{} : Bool}) -> {Command.cmd_is_kid(q, Command.cmd_ent_path(c)) == True{} : Bool}:
   match c:
     case Cmd.Ent{+p, +a, r, f, g}:
-      LLogicBool.cb_and_l(Command.cmd_is_kid(q, p), Command.cmd_in(x, a), h)
+      LLogicBool.and_l(Command.cmd_is_kid(q, p), Command.cmd_in(x, a), h)
 
 # m is none, or an entry that is a child of q
 def nm_kidm(q: List<&2, List<&2, Nat>>, m: Maybe<&2, Cmd.Ent>) -> Bool:
@@ -330,7 +330,7 @@ def nm_words_word(p: List<&2, Nat>, h: {Command.cmd_spaceless(p) == True{} : Boo
       {==}
     case Con{+c, +r}:
       +h2 = h
-      nm_ww_at(Nat.is_eq(c, 32n), c, r, h2, nm_words_word(r, LLogicBool.cb_and_r(Bool.not(Nat.is_eq(c, 32n)), Command.cmd_spaceless(r), h2)))
+      nm_ww_at(Nat.is_eq(c, 32n), c, r, h2, nm_words_word(r, LLogicBool.and_r(Bool.not(Nat.is_eq(c, 32n)), Command.cmd_spaceless(r), h2)))
 
 def nm_at_app(b: Bool, -c: Nat, ws: List<&2, List<&2, Nat>>, -y: List<&2, List<&2, Nat>>, ne: {LACommandSpace.sp_ne(ws) == True{} : Bool}) -> {Cmd.words.at(b, c, List.append(&2, List<&2, Nat>, ws, y)) == List.append(&2, List<&2, Nat>, Cmd.words.at(b, c, ws), y) : List<&2, List<&2, Nat>>}:
   match b:
@@ -606,12 +606,12 @@ def nm_flag_eq(a: Bool, b: Bool, h: {CommandNamed.cmd_flag_eq(a, b) == True{} : 
 def nm_alike_run(a: Cmd.Ent, b: Cmd.Ent, h: {CommandNamed.cmd_alike(a, b) == True{} : Bool}) -> {Cmd.Ent.run(a) == Cmd.Ent.run(b) : Bool}:
   match a b:
     case Cmd.Ent{p, x, +r, f, g} Cmd.Ent{p2, x2, +r2, f2, g2}:
-      nm_flag_eq(r, r2, LLogicBool.cb_and_l(CommandNamed.cmd_flag_eq(r, r2), CommandNamed.cmd_flag_eq(f, f2), h))
+      nm_flag_eq(r, r2, LLogicBool.and_l(CommandNamed.cmd_flag_eq(r, r2), CommandNamed.cmd_flag_eq(f, f2), h))
 
 def nm_alike_free(a: Cmd.Ent, b: Cmd.Ent, h: {CommandNamed.cmd_alike(a, b) == True{} : Bool}) -> {Cmd.Ent.free(a) == Cmd.Ent.free(b) : Bool}:
   match a b:
     case Cmd.Ent{p, x, +r, +f, g} Cmd.Ent{p2, x2, +r2, +f2, g2}:
-      nm_flag_eq(f, f2, LLogicBool.cb_and_r(CommandNamed.cmd_flag_eq(r, r2), CommandNamed.cmd_flag_eq(f, f2), h))
+      nm_flag_eq(f, f2, LLogicBool.and_r(CommandNamed.cmd_flag_eq(r, r2), CommandNamed.cmd_flag_eq(f, f2), h))
 
 # two entries of one path that run bare and take text alike finish any
 # walk alike

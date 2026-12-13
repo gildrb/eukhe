@@ -489,12 +489,12 @@ def tcf.dec_ramp(+lr: Nat, +lg: Nat, +lb: Nat, +hr: Nat, +hg: Nat, +hb: Nat, +n:
   -> {FTC.get_req(TuiColor.spell_req(FTC.QRamp{TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n}, rest)) == Wr.Got{FTC.QRamp{TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n}, rest} : Wr.Dec<FTC.Req>}:
   +pl = TuiColor.px_fits(TC.Px{lr, lg, lb})
   +ph = TuiColor.px_fits(TC.Px{hr, hg, hb})
-  +fl = LLogicBool.wr_and_l(pl, Bool.and(ph, LawsBase.wire_fits(n)), fit)
-  +fhn = LLogicBool.wr_and_r(pl, Bool.and(ph, LawsBase.wire_fits(n)), fit)
-  +fh = LLogicBool.wr_and_l(ph, LawsBase.wire_fits(n), fhn)
-  +fn = LLogicBool.wr_and_r(ph, LawsBase.wire_fits(n), fhn)
-  +flgb = LLogicBool.wr_and_r(LawsBase.wire_fits(lr), Bool.and(LawsBase.wire_fits(lg), LawsBase.wire_fits(lb)), fl)
-  +fhgb = LLogicBool.wr_and_r(LawsBase.wire_fits(hr), Bool.and(LawsBase.wire_fits(hg), LawsBase.wire_fits(hb)), fh)
+  +fl = LLogicBool.and_l(pl, Bool.and(ph, LawsBase.wire_fits(n)), fit)
+  +fhn = LLogicBool.and_r(pl, Bool.and(ph, LawsBase.wire_fits(n)), fit)
+  +fh = LLogicBool.and_l(ph, LawsBase.wire_fits(n), fhn)
+  +fn = LLogicBool.and_r(ph, LawsBase.wire_fits(n), fhn)
+  +flgb = LLogicBool.and_r(LawsBase.wire_fits(lr), Bool.and(LawsBase.wire_fits(lg), LawsBase.wire_fits(lb)), fl)
+  +fhgb = LLogicBool.and_r(LawsBase.wire_fits(hr), Bool.and(LawsBase.wire_fits(hg), LawsBase.wire_fits(hb)), fh)
   +x6 = Wr.put_nat(n, rest)
   +x5 = Wr.put_nat(hb, x6)
   +x4 = Wr.put_nat(hg, x5)
@@ -502,12 +502,12 @@ def tcf.dec_ramp(+lr: Nat, +lg: Nat, +lb: Nat, +hr: Nat, +hg: Nat, +hb: Nat, +n:
   +x2 = Wr.put_nat(lb, x3)
   +x1 = Wr.put_nat(lg, x2)
   +g = {Wr.Got{FTC.QRamp{TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, n}, rest} : Wr.Dec<FTC.Req>}
-  %LWire.pw6.nat(lr, x1, LLogicBool.wr_and_l(LawsBase.wire_fits(lr), Bool.and(LawsBase.wire_fits(lg), LawsBase.wire_fits(lb)), fl)) : {FTC.get_ramp(FTC.get_px(_)) == g : Wr.Dec<FTC.Req>}
-  %LWire.pw6.nat(lg, x2, LLogicBool.wr_and_l(LawsBase.wire_fits(lg), LawsBase.wire_fits(lb), flgb)) : {FTC.get_ramp(FTC.get_px.g(lr, _)) == g : Wr.Dec<FTC.Req>}
-  %LWire.pw6.nat(lb, x3, LLogicBool.wr_and_r(LawsBase.wire_fits(lg), LawsBase.wire_fits(lb), flgb)) : {FTC.get_ramp(FTC.get_px.b(lr, lg, _)) == g : Wr.Dec<FTC.Req>}
-  %LWire.pw6.nat(hr, x4, LLogicBool.wr_and_l(LawsBase.wire_fits(hr), Bool.and(LawsBase.wire_fits(hg), LawsBase.wire_fits(hb)), fh)) : {FTC.get_ramp.hi(TC.Px{lr, lg, lb}, FTC.get_px(_)) == g : Wr.Dec<FTC.Req>}
-  %LWire.pw6.nat(hg, x5, LLogicBool.wr_and_l(LawsBase.wire_fits(hg), LawsBase.wire_fits(hb), fhgb)) : {FTC.get_ramp.hi(TC.Px{lr, lg, lb}, FTC.get_px.g(hr, _)) == g : Wr.Dec<FTC.Req>}
-  %LWire.pw6.nat(hb, x6, LLogicBool.wr_and_r(LawsBase.wire_fits(hg), LawsBase.wire_fits(hb), fhgb)) : {FTC.get_ramp.hi(TC.Px{lr, lg, lb}, FTC.get_px.b(hr, hg, _)) == g : Wr.Dec<FTC.Req>}
+  %LWire.pw6.nat(lr, x1, LLogicBool.and_l(LawsBase.wire_fits(lr), Bool.and(LawsBase.wire_fits(lg), LawsBase.wire_fits(lb)), fl)) : {FTC.get_ramp(FTC.get_px(_)) == g : Wr.Dec<FTC.Req>}
+  %LWire.pw6.nat(lg, x2, LLogicBool.and_l(LawsBase.wire_fits(lg), LawsBase.wire_fits(lb), flgb)) : {FTC.get_ramp(FTC.get_px.g(lr, _)) == g : Wr.Dec<FTC.Req>}
+  %LWire.pw6.nat(lb, x3, LLogicBool.and_r(LawsBase.wire_fits(lg), LawsBase.wire_fits(lb), flgb)) : {FTC.get_ramp(FTC.get_px.b(lr, lg, _)) == g : Wr.Dec<FTC.Req>}
+  %LWire.pw6.nat(hr, x4, LLogicBool.and_l(LawsBase.wire_fits(hr), Bool.and(LawsBase.wire_fits(hg), LawsBase.wire_fits(hb)), fh)) : {FTC.get_ramp.hi(TC.Px{lr, lg, lb}, FTC.get_px(_)) == g : Wr.Dec<FTC.Req>}
+  %LWire.pw6.nat(hg, x5, LLogicBool.and_l(LawsBase.wire_fits(hg), LawsBase.wire_fits(hb), fhgb)) : {FTC.get_ramp.hi(TC.Px{lr, lg, lb}, FTC.get_px.g(hr, _)) == g : Wr.Dec<FTC.Req>}
+  %LWire.pw6.nat(hb, x6, LLogicBool.and_r(LawsBase.wire_fits(hg), LawsBase.wire_fits(hb), fhgb)) : {FTC.get_ramp.hi(TC.Px{lr, lg, lb}, FTC.get_px.b(hr, hg, _)) == g : Wr.Dec<FTC.Req>}
   %LWire.pw6.nat(n, rest, fn) : {FTC.get_ramp.n(TC.Px{lr, lg, lb}, TC.Px{hr, hg, hb}, _) == g : Wr.Dec<FTC.Req>}
   {==}
 
@@ -520,8 +520,8 @@ def tcf.dec(+q: FTC.Req, +rest: String, +fit: {TuiColor.req_fits(q) == True{} : 
           tcf.dec_ramp(lr, lg, lb, hr, hg, hb, n, rest, fit)
     case FTC.QBand{+t, +w}:
       +g = {Wr.Got{FTC.QBand{t, w}, rest} : Wr.Dec<FTC.Req>}
-      %LWire.pw6.nat(t, Wr.put_nat(w, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(t), LawsBase.wire_fits(w), fit)) : {FTC.get_band(_) == g : Wr.Dec<FTC.Req>}
-      %LWire.pw6.nat(w, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(t), LawsBase.wire_fits(w), fit)) : {FTC.get_band.w(t, _) == g : Wr.Dec<FTC.Req>}
+      %LWire.pw6.nat(t, Wr.put_nat(w, rest), LLogicBool.and_l(LawsBase.wire_fits(t), LawsBase.wire_fits(w), fit)) : {FTC.get_band(_) == g : Wr.Dec<FTC.Req>}
+      %LWire.pw6.nat(w, rest, LLogicBool.and_r(LawsBase.wire_fits(t), LawsBase.wire_fits(w), fit)) : {FTC.get_band.w(t, _) == g : Wr.Dec<FTC.Req>}
       {==}
     case FTC.QRoles{}:
       {==}

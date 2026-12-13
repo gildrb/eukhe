@@ -18,13 +18,13 @@ def dc.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +sw: Nat, 
       (ea, pb) = M
       +B = R.backoff(R.Policy{sw, b, m}, len, ts)
       +K = LW.fw.back_of(ts, to, w, R.order(last, len), last, B, m, LRetry.rp.order_notin(last, len), pb)
-      +k2 = LLogicBool.rp.and_r(Nat.is_eq(Nat.max(B, R.server(to, ts)), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, m))), K)
-      +k3 = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, m)), k2)
-      LLogicBool.rp.and_r(Nat.is_gt(w, 0n), Nat.is_le(w, m), k3)
+      +k2 = LLogicBool.and_r(Nat.is_eq(Nat.max(B, R.server(to, ts)), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, m))), K)
+      +k3 = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, m)), k2)
+      LLogicBool.and_r(Nat.is_gt(w, 0n), Nat.is_le(w, m), k3)
     case False{}:
       (ea, pf) = M
       +F = LW.fw.fresh_of(ts, to, w, R.order(last, len), last, LRetry.rp.order_notin(last, len), pf)
-      +w0 = LLogicNat.rp.eq_true(w, 0n, LLogicBool.rp.and_l(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
+      +w0 = LLogicNat.rp.eq_true(w, 0n, LLogicBool.and_l(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
       %Equal.sym(Nat, w, 0n, w0) : {Nat.is_le(_, m) == True{} : Bool}
       LNat.rp.le_zero(m)
 

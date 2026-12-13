@@ -166,8 +166,8 @@ def scsp.rt(q: FSc.Req, +rest: String, fits: {Screen.screen_req_fits(q) == True{
       +b = Bool.and(LawsBase.wire_fits(List.length(&2, Sc.Ev, es)), Screen.evs_fit(es))
       +y = Wr.put_list(~Sc.Ev, ~FSc.put_ev, es, rest)
       %LWire.pc.nat(0n, FSc.put_tx(t, y), {==}) : {FSc.get_req.of(_) == Wr.Got{FSc.ReqRun{t, es}, rest} : Wr.Dec<FSc.Req>}
-      %Equal.sym(Wr.Dec<Sc.Tx>, FSc.get_tx(FSc.put_tx(t, y)), Wr.Got{t, y}, PScreenFfiRun.fs.tx_rt(t, y, LLogicBool.pq.and_l(a, b, f))) : {FSc.get_run(_) == Wr.Got{FSc.ReqRun{t, es}, rest} : Wr.Dec<FSc.Req>}
-      %Equal.sym(Wr.Dec<List<&2, Sc.Ev>>, Wr.get_list(~Sc.Ev, ~FSc.get_ev, y), Wr.Got{es, rest}, PScreenFfiRun.fs.evs.rt(es, rest, LLogicBool.pq.and_r(a, b, f))) : {FSc.get_run.es(t, _) == Wr.Got{FSc.ReqRun{t, es}, rest} : Wr.Dec<FSc.Req>}
+      %Equal.sym(Wr.Dec<Sc.Tx>, FSc.get_tx(FSc.put_tx(t, y)), Wr.Got{t, y}, PScreenFfiRun.fs.tx_rt(t, y, LLogicBool.and_l(a, b, f))) : {FSc.get_run(_) == Wr.Got{FSc.ReqRun{t, es}, rest} : Wr.Dec<FSc.Req>}
+      %Equal.sym(Wr.Dec<List<&2, Sc.Ev>>, Wr.get_list(~Sc.Ev, ~FSc.get_ev, y), Wr.Got{es, rest}, PScreenFfiRun.fs.evs.rt(es, rest, LLogicBool.and_r(a, b, f))) : {FSc.get_run.es(t, _) == Wr.Got{FSc.ReqRun{t, es}, rest} : Wr.Dec<FSc.Req>}
       {==}
     case FSc.ReqPace{+min, +k, p, +n}:
       match p:
@@ -175,33 +175,33 @@ def scsp.rt(q: FSc.Req, +rest: String, fits: {Screen.screen_req_fits(q) == True{
           +f = fits
           +a = Bool.and(LawsBase.wire_fits(min), LawsBase.wire_fits(k))
           +b = Bool.and(Screen.screen_pace_fits(Sc.Pace{r, s}), LawsBase.wire_fits(n))
-          +fa = LLogicBool.pq.and_l(a, b, f)
-          +fb = LLogicBool.pq.and_r(a, b, f)
+          +fa = LLogicBool.and_l(a, b, f)
+          +fb = LLogicBool.and_r(a, b, f)
           +c = Bool.and(LawsBase.wire_fits(r), LawsBase.wire_fits(s))
-          +fc = LLogicBool.pq.and_l(c, LawsBase.wire_fits(n), fb)
+          +fc = LLogicBool.and_l(c, LawsBase.wire_fits(n), fb)
           +g = {Wr.Got{FSc.ReqPace{min, k, Sc.Pace{r, s}, n}, rest} : Wr.Dec<FSc.Req>}
           +x4 = Wr.put_nat(n, rest)
           +x3 = Wr.put_nat(s, x4)
           +x2 = Wr.put_nat(r, x3)
           +x1 = Wr.put_nat(k, x2)
           %LWire.pc.nat(1n, Wr.put_nat(min, x1), {==}) : {FSc.get_req.of(_) == g : Wr.Dec<FSc.Req>}
-          %LWire.pc.nat(min, x1, LLogicBool.pq.and_l(LawsBase.wire_fits(min), LawsBase.wire_fits(k), fa)) : {FSc.get_pacereq(_) == g : Wr.Dec<FSc.Req>}
-          %LWire.pc.nat(k, x2, LLogicBool.pq.and_r(LawsBase.wire_fits(min), LawsBase.wire_fits(k), fa)) : {FSc.get_pacereq.k(min, _) == g : Wr.Dec<FSc.Req>}
-          %LWire.pc.nat(r, x3, LLogicBool.pq.and_l(LawsBase.wire_fits(r), LawsBase.wire_fits(s), fc)) : {FSc.get_pacereq.p(min, k, FSc.get_pace.r(_)) == g : Wr.Dec<FSc.Req>}
-          %LWire.pc.nat(s, x4, LLogicBool.pq.and_r(LawsBase.wire_fits(r), LawsBase.wire_fits(s), fc)) : {FSc.get_pacereq.p(min, k, FSc.get_pace.s(r, _)) == g : Wr.Dec<FSc.Req>}
-          %LWire.pc.nat(n, rest, LLogicBool.pq.and_r(c, LawsBase.wire_fits(n), fb)) : {FSc.get_pacereq.n(min, k, Sc.Pace{r, s}, _) == g : Wr.Dec<FSc.Req>}
+          %LWire.pc.nat(min, x1, LLogicBool.and_l(LawsBase.wire_fits(min), LawsBase.wire_fits(k), fa)) : {FSc.get_pacereq(_) == g : Wr.Dec<FSc.Req>}
+          %LWire.pc.nat(k, x2, LLogicBool.and_r(LawsBase.wire_fits(min), LawsBase.wire_fits(k), fa)) : {FSc.get_pacereq.k(min, _) == g : Wr.Dec<FSc.Req>}
+          %LWire.pc.nat(r, x3, LLogicBool.and_l(LawsBase.wire_fits(r), LawsBase.wire_fits(s), fc)) : {FSc.get_pacereq.p(min, k, FSc.get_pace.r(_)) == g : Wr.Dec<FSc.Req>}
+          %LWire.pc.nat(s, x4, LLogicBool.and_r(LawsBase.wire_fits(r), LawsBase.wire_fits(s), fc)) : {FSc.get_pacereq.p(min, k, FSc.get_pace.s(r, _)) == g : Wr.Dec<FSc.Req>}
+          %LWire.pc.nat(n, rest, LLogicBool.and_r(c, LawsBase.wire_fits(n), fb)) : {FSc.get_pacereq.n(min, k, Sc.Pace{r, s}, _) == g : Wr.Dec<FSc.Req>}
           {==}
     case FSc.ReqStack{+hs, +y, +rows}:
       +f = fits
       +a = Bool.and(LawsBase.wire_fits(List.length(&2, Nat, hs)), LawsBase.wire_nats_fit(hs))
       +b = Bool.and(LawsBase.wire_fits(y), LawsBase.wire_fits(rows))
-      +fb = LLogicBool.pq.and_r(a, b, f)
+      +fb = LLogicBool.and_r(a, b, f)
       +g = {Wr.Got{FSc.ReqStack{hs, y, rows}, rest} : Wr.Dec<FSc.Req>}
       +x1 = Wr.put_nat(y, Wr.put_nat(rows, rest))
       %LWire.pc.nat(2n, Wr.put_list(~Nat, ~Wr.put_nat, hs, x1), {==}) : {FSc.get_req.of(_) == g : Wr.Dec<FSc.Req>}
-      %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, hs, x1)), Wr.Got{hs, x1}, Wire.wire_list_round_trip(hs, x1, LLogicBool.pq.and_l(a, b, f))) : {FSc.get_stack(_) == g : Wr.Dec<FSc.Req>}
-      %LWire.pc.nat(y, Wr.put_nat(rows, rest), LLogicBool.pq.and_l(LawsBase.wire_fits(y), LawsBase.wire_fits(rows), fb)) : {FSc.get_stack.y(hs, _) == g : Wr.Dec<FSc.Req>}
-      %LWire.pc.nat(rows, rest, LLogicBool.pq.and_r(LawsBase.wire_fits(y), LawsBase.wire_fits(rows), fb)) : {FSc.get_stack.rows(hs, y, _) == g : Wr.Dec<FSc.Req>}
+      %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, hs, x1)), Wr.Got{hs, x1}, Wire.wire_list_round_trip(hs, x1, LLogicBool.and_l(a, b, f))) : {FSc.get_stack(_) == g : Wr.Dec<FSc.Req>}
+      %LWire.pc.nat(y, Wr.put_nat(rows, rest), LLogicBool.and_l(LawsBase.wire_fits(y), LawsBase.wire_fits(rows), fb)) : {FSc.get_stack.y(hs, _) == g : Wr.Dec<FSc.Req>}
+      %LWire.pc.nat(rows, rest, LLogicBool.and_r(LawsBase.wire_fits(y), LawsBase.wire_fits(rows), fb)) : {FSc.get_stack.rows(hs, y, _) == g : Wr.Dec<FSc.Req>}
       {==}
     case FSc.ReqPaint{+ks}:
       %LWire.pc.nat(3n, Wr.put_list(~Bool, ~Wr.put_bool, ks, rest), {==}) : {FSc.get_req.of(_) == Wr.Got{FSc.ReqPaint{ks}, rest} : Wr.Dec<FSc.Req>}

@@ -84,20 +84,20 @@ def ppr.skill_loaded_not_failed(cs: List<&2, Sk.Cand>, +n: Nat, +d: {Sk.distinct
           match o:
             case Sk.Good{}:
               +nd = Bool.not(Sk.listed(Sk.paths(rest), p))
-              +dp = LLogicBool.ppr.not_t(Sk.listed(Sk.paths(rest), p), LLogicBool.ppr.and_l(nd, Sk.distinct(rest), d))
-              ppr.good_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, ppr.skill_loaded_not_failed(rest, n, LLogicBool.ppr.and_r(nd, Sk.distinct(rest), d)))
+              +dp = LLogicBool.not_true_implies_false(Sk.listed(Sk.paths(rest), p), LLogicBool.and_l(nd, Sk.distinct(rest), d))
+              ppr.good_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, ppr.skill_loaded_not_failed(rest, n, LLogicBool.and_r(nd, Sk.distinct(rest), d)))
             case Sk.Unreadable{}:
               +nd = Bool.not(Sk.listed(Sk.paths(rest), p))
-              +dp = LLogicBool.ppr.not_t(Sk.listed(Sk.paths(rest), p), LLogicBool.ppr.and_l(nd, Sk.distinct(rest), d))
-              ppr.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, ppr.skill_loaded_not_failed(rest, n, LLogicBool.ppr.and_r(nd, Sk.distinct(rest), d)))
+              +dp = LLogicBool.not_true_implies_false(Sk.listed(Sk.paths(rest), p), LLogicBool.and_l(nd, Sk.distinct(rest), d))
+              ppr.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, ppr.skill_loaded_not_failed(rest, n, LLogicBool.and_r(nd, Sk.distinct(rest), d)))
             case Sk.Malformed{}:
               +nd = Bool.not(Sk.listed(Sk.paths(rest), p))
-              +dp = LLogicBool.ppr.not_t(Sk.listed(Sk.paths(rest), p), LLogicBool.ppr.and_l(nd, Sk.distinct(rest), d))
-              ppr.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, ppr.skill_loaded_not_failed(rest, n, LLogicBool.ppr.and_r(nd, Sk.distinct(rest), d)))
+              +dp = LLogicBool.not_true_implies_false(Sk.listed(Sk.paths(rest), p), LLogicBool.and_l(nd, Sk.distinct(rest), d))
+              ppr.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, ppr.skill_loaded_not_failed(rest, n, LLogicBool.and_r(nd, Sk.distinct(rest), d)))
             case Sk.Incomplete{}:
               +nd = Bool.not(Sk.listed(Sk.paths(rest), p))
-              +dp = LLogicBool.ppr.not_t(Sk.listed(Sk.paths(rest), p), LLogicBool.ppr.and_l(nd, Sk.distinct(rest), d))
-              ppr.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, ppr.skill_loaded_not_failed(rest, n, LLogicBool.ppr.and_r(nd, Sk.distinct(rest), d)))
+              +dp = LLogicBool.not_true_implies_false(Sk.listed(Sk.paths(rest), p), LLogicBool.and_l(nd, Sk.distinct(rest), d))
+              ppr.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, ppr.skill_loaded_not_failed(rest, n, LLogicBool.and_r(nd, Sk.distinct(rest), d)))
 
 def SkillLoad.skill_loaded_not_failed(cs, n, d):
   ppr.skill_loaded_not_failed(cs, n, d)

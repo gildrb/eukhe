@@ -161,10 +161,10 @@ def pd.lt_all(t: List<&2, Tr.Ent>, +m: Nat) -> Bool:
 # ------------------
 
 def tf.fit_l(+o: Tr.Op, -ops: List<&2, Tr.Op>, h: {Tree.tree.ops_fit(o <> ops) == True{} : Bool}) -> {Tree.tree.op_fits(o) == True{} : Bool}:
-  LLogicBool.wr_and_l(Tree.tree.op_fits(o), Tree.tree.ops_fit(ops), h)
+  LLogicBool.and_l(Tree.tree.op_fits(o), Tree.tree.ops_fit(ops), h)
 
 def tf.fit_r(+o: Tr.Op, -ops: List<&2, Tr.Op>, h: {Tree.tree.ops_fit(o <> ops) == True{} : Bool}) -> {Tree.tree.ops_fit(ops) == True{} : Bool}:
-  LLogicBool.wr_and_r(Tree.tree.op_fits(o), Tree.tree.ops_fit(ops), h)
+  LLogicBool.and_r(Tree.tree.op_fits(o), Tree.tree.ops_fit(ops), h)
 
 def pt.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
@@ -343,7 +343,7 @@ def tc.dg_ge(hit: Bool, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +X: List<&2, Tr.Ent>, 
       ih1
 
 def tc.mpok_l(+mid: Nat, +mp: Nat, +l: Tr.KMap, +r: Tr.KMap, +h: {tc.mpok(Tr.KFork{mid, mp, l, r}) == True{} : Bool}) -> {tc.mpok(l) == True{} : Bool}:
-  LLogicBool.tree.pt.and_l(tc.mpok(l), Bool.and(tc.mpok(r), Bool.and(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r)))), h)
+  LLogicBool.and_l(tc.mpok(l), Bool.and(tc.mpok(r), Bool.and(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r)))), h)
 
 def tree.pt.none_some(-A: Type, -x: Tr.Ent, e: {None{} == Some{x} : Maybe<&2, Tr.Ent>}) -> A:
   %e : pt.MD(_, Unit, A)
@@ -356,10 +356,10 @@ def pt.some_none(-A: Type, -x: Tr.Ent, e: {Some{x} == None{} : Maybe<&2, Tr.Ent>
 def pt.ent_true(a: Tr.Ent, b: Tr.Ent, +h: {Tr.Ent.eq(a, b) == True{} : Bool}) -> {a == b : Tr.Ent}:
   match a b:
     case Tr.Ent{+ak, +ap, +av} Tr.Ent{+bk, +bp, +bv}:
-      +hk = pt.eq_true(ak, bk, LLogicBool.tree.pt.and_l(Nat.is_eq(ak, bk), Bool.and(Nat.is_eq(ap, bp), Nat.is_eq(av, bv)), h))
-      +h2 = LLogicBool.tree.pt.and_r(Nat.is_eq(ak, bk), Bool.and(Nat.is_eq(ap, bp), Nat.is_eq(av, bv)), h)
-      +hp = pt.eq_true(ap, bp, LLogicBool.tree.pt.and_l(Nat.is_eq(ap, bp), Nat.is_eq(av, bv), h2))
-      +hv = pt.eq_true(av, bv, LLogicBool.tree.pt.and_r(Nat.is_eq(ap, bp), Nat.is_eq(av, bv), h2))
+      +hk = pt.eq_true(ak, bk, LLogicBool.and_l(Nat.is_eq(ak, bk), Bool.and(Nat.is_eq(ap, bp), Nat.is_eq(av, bv)), h))
+      +h2 = LLogicBool.and_r(Nat.is_eq(ak, bk), Bool.and(Nat.is_eq(ap, bp), Nat.is_eq(av, bv)), h)
+      +hp = pt.eq_true(ap, bp, LLogicBool.and_l(Nat.is_eq(ap, bp), Nat.is_eq(av, bv), h2))
+      +hv = pt.eq_true(av, bv, LLogicBool.and_r(Nat.is_eq(ap, bp), Nat.is_eq(av, bv), h2))
       %hk : {Tr.Ent{ak, ap, av} == Tr.Ent{_, bp, bv} : Tr.Ent}
       %hp : {Tr.Ent{ak, ap, av} == Tr.Ent{ak, _, bv} : Tr.Ent}
       %hv : {Tr.Ent{ak, ap, av} == Tr.Ent{ak, ap, _} : Tr.Ent}
@@ -389,19 +389,19 @@ def tc.unsets_cons(ks: List<&2, Nat>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +gt: {tc
     case Nil{}:
       {==}
     case +z <> +rest:
-      +lt = LLogicBool.tree.pt.and_l(Nat.is_lt(Tr.Ent.k(e), z), tc.gtall(rest, Tr.Ent.k(e)), gt)
+      +lt = LLogicBool.and_l(Nat.is_lt(Tr.Ent.k(e), z), tc.gtall(rest, Tr.Ent.k(e)), gt)
       +ne = LNat.pt.lt_ne(Tr.Ent.k(e), z, lt)
       %Equal.sym(Bool, Nat.is_eq(Tr.Ent.k(e), z), False{}, ne) : {tc.unsets(rest, Tr.unset.go(e <> r, z, _)) == e <> tc.unsets(rest, Tr.unset(r, z)) : List<&2, Tr.Ent>}
-      tc.unsets_cons(rest, e, Tr.unset(r, z), LLogicBool.tree.pt.and_r(Nat.is_lt(Tr.Ent.k(e), z), tc.gtall(rest, Tr.Ent.k(e)), gt))
+      tc.unsets_cons(rest, e, Tr.unset(r, z), LLogicBool.and_r(Nat.is_lt(Tr.Ent.k(e), z), tc.gtall(rest, Tr.Ent.k(e)), gt))
 
 def tc.desc_of(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +rs: {Tr.rooted.go(s, all) == True{} : Bool}) -> {tc.desc(s) == True{} : Bool}:
   match s:
     case Nil{}:
       {==}
     case +e <> +rest:
-      +o = LLogicBool.tree.pt.and_l(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(rest, all), rs)
-      +lt = LLogicBool.tree.pt.and_l(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), Bool.or(Nat.is_eq(Tr.Ent.p(e), 0n), Tr.has(all, Tr.Ent.p(e))), o)
-      LBool.tree.pt.and_t(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), tc.desc(rest), lt, tc.desc_of(rest, all, LLogicBool.tree.pt.and_r(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(rest, all), rs)))
+      +o = LLogicBool.and_l(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(rest, all), rs)
+      +lt = LLogicBool.and_l(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), Bool.or(Nat.is_eq(Tr.Ent.p(e), 0n), Tr.has(all, Tr.Ent.p(e))), o)
+      LBool.tree.pt.and_t(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), tc.desc(rest), lt, tc.desc_of(rest, all, LLogicBool.and_r(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(rest, all), rs)))
 
 # the items of a list of ops, then rest
 def tf.items(ops: List<&2, Tr.Op>, rest: String) -> String:

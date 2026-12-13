@@ -21,8 +21,8 @@ def pw6.prior(p: Maybe<&2, Pr.Prior>, +rest: String, +h: {Progress.wire_prior_fi
       match x:
         case Pr.Prior{+s, +w}:
           %LWire.pw6.nat(1n, Wr.put_nat(s, Wr.put_nat(w, rest)), {==}) : {Wr.Got{Some{Pr.Prior{s, w}}, rest} == FPr.get_prior.go(_) : Wr.Dec<Maybe<&2, Pr.Prior>>}
-          %LWire.pw6.nat(s, Wr.put_nat(w, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(s), LawsBase.wire_fits(w), h)) : {Wr.Got{Some{Pr.Prior{s, w}}, rest} == FPr.get_prior.s(_) : Wr.Dec<Maybe<&2, Pr.Prior>>}
-          %LWire.pw6.nat(w, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(s), LawsBase.wire_fits(w), h)) : {Wr.Got{Some{Pr.Prior{s, w}}, rest} == FPr.get_prior.w(s, _) : Wr.Dec<Maybe<&2, Pr.Prior>>}
+          %LWire.pw6.nat(s, Wr.put_nat(w, rest), LLogicBool.and_l(LawsBase.wire_fits(s), LawsBase.wire_fits(w), h)) : {Wr.Got{Some{Pr.Prior{s, w}}, rest} == FPr.get_prior.s(_) : Wr.Dec<Maybe<&2, Pr.Prior>>}
+          %LWire.pw6.nat(w, rest, LLogicBool.and_r(LawsBase.wire_fits(s), LawsBase.wire_fits(w), h)) : {Wr.Got{Some{Pr.Prior{s, w}}, rest} == FPr.get_prior.w(s, _) : Wr.Dec<Maybe<&2, Pr.Prior>>}
           {==}
 
 def Progress.auto_entry(t, cap, p, work, ht, hc, hp, hw):

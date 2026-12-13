@@ -112,7 +112,7 @@ def tree.pt.and_t(+a: Bool, +b: Bool, ha: {a == True{} : Bool}, hb: {b == True{}
   hb
 
 def tc.bst_rest(+mid: Nat, +mp: Nat, +l: Tr.KMap, +r: Tr.KMap, +h: {LLogicBool.tc.bst(Tr.KFork{mid, mp, l, r}) == True{} : Bool}) -> {Bool.and(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid))) == True{} : Bool}:
-  LLogicBool.tree.pt.and_r(LLogicBool.tc.bst(l), Bool.and(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid))), h)
+  LLogicBool.and_r(LLogicBool.tc.bst(l), Bool.and(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid))), h)
 
 def supervisor.ps.and_t(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
@@ -150,7 +150,7 @@ def cb_names_app_l(a: List<&2, List<&2, Nat>>, -b: List<&2, List<&2, Nat>>, +h: 
     case Nil{}:
       {==}
     case Con{+w, +r}:
-      cb_and_intro(Command.cmd_name_ok(w), Command.cmd_names_ok(r), LLogicBool.cb_and_l(Command.cmd_name_ok(w), Command.cmd_names_ok(List.append(&2, List<&2, Nat>, r, b)), h), cb_names_app_l(r, b, LLogicBool.cb_and_r(Command.cmd_name_ok(w), Command.cmd_names_ok(List.append(&2, List<&2, Nat>, r, b)), h)))
+      cb_and_intro(Command.cmd_name_ok(w), Command.cmd_names_ok(r), LLogicBool.and_l(Command.cmd_name_ok(w), Command.cmd_names_ok(List.append(&2, List<&2, Nat>, r, b)), h), cb_names_app_l(r, b, LLogicBool.and_r(Command.cmd_name_ok(w), Command.cmd_names_ok(List.append(&2, List<&2, Nat>, r, b)), h)))
 
 def tc.pair_lt(c: Bool, +a: Tr.Ent, +b: Tr.Ent, +B: Nat, +ha: {Nat.is_lt(Tr.Ent.k(a), B) == True{} : Bool}, +hb: {Nat.is_lt(Tr.Ent.k(b), B) == True{} : Bool}) -> {LLogicBool.tc.lt(LLogicList.tc.pair(c, a, b), B) == True{} : Bool}:
   match c:
@@ -167,4 +167,4 @@ def tc.pair_ge(c: Bool, +a: Tr.Ent, +b: Tr.Ent, +B: Nat, +ha: {Nat.is_lt(Tr.Ent.
       tc.ge_cons(b, [a], B, hb, tc.ge_cons(a, Nil{}, B, ha, {==}))
 
 def tc.bst_r(+mid: Nat, +mp: Nat, +l: Tr.KMap, +r: Tr.KMap, +h: {LLogicBool.tc.bst(Tr.KFork{mid, mp, l, r}) == True{} : Bool}) -> {LLogicBool.tc.bst(r) == True{} : Bool}:
-  LLogicBool.tree.pt.and_l(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid)), tc.bst_rest(mid, mp, l, r, h))
+  LLogicBool.and_l(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid)), tc.bst_rest(mid, mp, l, r, h))

@@ -54,8 +54,8 @@ def AdmissionWire.adw_op_round_trip(o, rest, h):
     case Ad.Limit{+l, +q}:
       +r = rest
       +hh = h
-      %paw.lim(l, Wr.put_nat(q, r), LLogicBool.wr_and_l(AdmissionWire.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_op.limit(_) == Wr.Got{Ad.Limit{l, q}, r} : Wr.Dec<Ad.Op>}
-      %paw.nat(q, r, LLogicBool.wr_and_r(AdmissionWire.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_op.q(l, _) == Wr.Got{Ad.Limit{l, q}, r} : Wr.Dec<Ad.Op>}
+      %paw.lim(l, Wr.put_nat(q, r), LLogicBool.and_l(AdmissionWire.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_op.limit(_) == Wr.Got{Ad.Limit{l, q}, r} : Wr.Dec<Ad.Op>}
+      %paw.nat(q, r, LLogicBool.and_r(AdmissionWire.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_op.q(l, _) == Wr.Got{Ad.Limit{l, q}, r} : Wr.Dec<Ad.Op>}
       {==}
 
 # a op reads back (turned around for rewriting)
@@ -65,8 +65,8 @@ def paw.op(+o: Ad.Op, +rest: String, h: {AdmissionWire.adw_op_fits(o) == True{} 
 def AdmissionWire.adw_open_round_trip(l, q, rest, h):
   +r = rest
   +hh = h
-  %paw.lim(l, Wr.put_nat(q, r), LLogicBool.wr_and_l(AdmissionWire.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_open.go(_) == Wr.Got{(l, q), r} : Wr.Dec<+Sigma<Ad.Lim, x => Nat>>}
-  %paw.nat(q, r, LLogicBool.wr_and_r(AdmissionWire.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_open.q(l, _) == Wr.Got{(l, q), r} : Wr.Dec<+Sigma<Ad.Lim, x => Nat>>}
+  %paw.lim(l, Wr.put_nat(q, r), LLogicBool.and_l(AdmissionWire.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_open.go(_) == Wr.Got{(l, q), r} : Wr.Dec<+Sigma<Ad.Lim, x => Nat>>}
+  %paw.nat(q, r, LLogicBool.and_r(AdmissionWire.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_open.q(l, _) == Wr.Got{(l, q), r} : Wr.Dec<+Sigma<Ad.Lim, x => Nat>>}
   {==}
 
 # an open request that fits reads back (turned around for rewriting)
@@ -107,8 +107,8 @@ def Admission.adw_op_round_trip(o, rest, h):
     case Ad.Limit{+l, +q}:
       +r = rest
       +hh = h
-      %paw.lim_orig(l, Wr.put_nat(q, r), LLogicBool.wr_and_l(Admission.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_op.limit(_) == Wr.Got{Ad.Limit{l, q}, r} : Wr.Dec<Ad.Op>}
-      %paw.nat(q, r, LLogicBool.wr_and_r(Admission.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_op.q(l, _) == Wr.Got{Ad.Limit{l, q}, r} : Wr.Dec<Ad.Op>}
+      %paw.lim_orig(l, Wr.put_nat(q, r), LLogicBool.and_l(Admission.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_op.limit(_) == Wr.Got{Ad.Limit{l, q}, r} : Wr.Dec<Ad.Op>}
+      %paw.nat(q, r, LLogicBool.and_r(Admission.adw_lim_fits(l), LawsBase.wire_fits(q), hh)) : {FAd.get_op.q(l, _) == Wr.Got{Ad.Limit{l, q}, r} : Wr.Dec<Ad.Op>}
       {==}
 
 # a op reads back (turned around for rewriting)

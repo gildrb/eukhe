@@ -66,10 +66,10 @@ def wl.req_rt(+f: Wl.Facts, +rest: String, +fits: {WorkLeft.wl_fits(f) == True{}
       match s:
         case Pg.Go{+k}:
           +r7 = Wr.put_nat(n, SpL.w_reading(r, rest))
-          wl.req_rt.at(d, q, a, b, Pg.Go{k}, n, r, rest, wl.go_rt(k, r7, LLogicBool.wr_and_r(LawsBase.wire_fits(n), LawsBase.wire_fits(k), fits)), LLogicBool.wr_and_l(LawsBase.wire_fits(n), LawsBase.wire_fits(k), fits))
+          wl.req_rt.at(d, q, a, b, Pg.Go{k}, n, r, rest, wl.go_rt(k, r7, LLogicBool.and_r(LawsBase.wire_fits(n), LawsBase.wire_fits(k), fits)), LLogicBool.and_l(LawsBase.wire_fits(n), LawsBase.wire_fits(k), fits))
         case Pg.Stop{+k}:
           +r7 = Wr.put_nat(n, SpL.w_reading(r, rest))
-          wl.req_rt.at(d, q, a, b, Pg.Stop{k}, n, r, rest, wl.stop_rt(k, r7, LLogicBool.wr_and_r(LawsBase.wire_fits(n), LawsBase.wire_fits(k), fits)), LLogicBool.wr_and_l(LawsBase.wire_fits(n), LawsBase.wire_fits(k), fits))
+          wl.req_rt.at(d, q, a, b, Pg.Stop{k}, n, r, rest, wl.stop_rt(k, r7, LLogicBool.and_r(LawsBase.wire_fits(n), LawsBase.wire_fits(k), fits)), LLogicBool.and_l(LawsBase.wire_fits(n), LawsBase.wire_fits(k), fits))
         case Pg.Steer{+k}:
           LStg.stg.absurdF({FWl.get_facts(SpL.w_req(Wl.Facts{d, q, a, b, Pg.Steer{k}, n, r}, rest)) == Wr.Got{Wl.Facts{d, q, a, b, Pg.Steer{k}, n, r}, rest} : Wr.Dec<Wl.Facts>}, fits)
 

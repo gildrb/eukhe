@@ -137,14 +137,14 @@ def cst.fill(st: C.Lst, +r: C.Reply, +fits: {Compactor.step_fits(st, r) == True{
   match st:
     case C.Lst{+l, +m, +n, +b, +bl, +i}:
       +rest = Compactor.spell_best(b, bl, Compactor.spell_reply(r))
-      +hl = LLogicBool.wr_and_l(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(m), Bool.and(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r)))), fits)
-      +h1 = LLogicBool.wr_and_r(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(m), Bool.and(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r)))), fits)
-      +hm = LLogicBool.wr_and_l(LawsBase.wire_fits(m), Bool.and(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r))), h1)
-      +h2 = LLogicBool.wr_and_r(LawsBase.wire_fits(m), Bool.and(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r))), h1)
-      +hn = LLogicBool.wr_and_l(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r)), h2)
-      +h3 = LLogicBool.wr_and_r(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r)), h2)
-      +hb = LLogicBool.wr_and_l(Compactor.best_fits(b, bl), Compactor.reply_fits(r), h3)
-      +hr = LLogicBool.wr_and_r(Compactor.best_fits(b, bl), Compactor.reply_fits(r), h3)
+      +hl = LLogicBool.and_l(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(m), Bool.and(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r)))), fits)
+      +h1 = LLogicBool.and_r(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(m), Bool.and(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r)))), fits)
+      +hm = LLogicBool.and_l(LawsBase.wire_fits(m), Bool.and(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r))), h1)
+      +h2 = LLogicBool.and_r(LawsBase.wire_fits(m), Bool.and(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r))), h1)
+      +hn = LLogicBool.and_l(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r)), h2)
+      +h3 = LLogicBool.and_r(LawsBase.wire_fits(n), Bool.and(Compactor.best_fits(b, bl), Compactor.reply_fits(r)), h2)
+      +hb = LLogicBool.and_l(Compactor.best_fits(b, bl), Compactor.reply_fits(r), h3)
+      +hr = LLogicBool.and_r(Compactor.best_fits(b, bl), Compactor.reply_fits(r), h3)
       %LWire.pw6.nat(l, Wr.put_nat(m, Wr.put_nat(n, rest)), hl) : {FC.run(FC.get_step(_)) == Compactor.spell_next(C.line.step(C.Lst{l, m, n, b, bl, i}, r)) : String}
       %LWire.pw6.nat(m, Wr.put_nat(n, rest), hm) : {FC.run(FC.get_step.made(l, _)) == Compactor.spell_next(C.line.step(C.Lst{l, m, n, b, bl, i}, r)) : String}
       %LWire.pw6.nat(n, rest, hn) : {FC.run(FC.get_step.node(l, m, _)) == Compactor.spell_next(C.line.step(C.Lst{l, m, n, b, bl, i}, r)) : String}

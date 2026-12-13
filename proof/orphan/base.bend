@@ -45,8 +45,8 @@ def oe.req(q: FO.Req, +rest: String, fits: {Orphan.orphan_req_fits(q) == True{} 
   match q:
     case FO.Req{+m, +a, +k}:
       +fs = fits
-      %oe.window(m, Wr.put_nat(a, Orphan.orphan_spell_work(k, rest)), LLogicBool.pq.and_l(LawsBase.wire_mfits(m), LawsBase.wire_fits(a), fs)) : {Wr.Got{FO.Req{m, a, k}, rest} == FO.get_req.window(_) : Wr.Dec<FO.Req>}
-      %LWire.ps.ffi_nat(a, Orphan.orphan_spell_work(k, rest), LLogicBool.pq.and_r(LawsBase.wire_mfits(m), LawsBase.wire_fits(a), fs)) : {Wr.Got{FO.Req{m, a, k}, rest} == FO.get_req.absent(m, _) : Wr.Dec<FO.Req>}
+      %oe.window(m, Wr.put_nat(a, Orphan.orphan_spell_work(k, rest)), LLogicBool.and_l(LawsBase.wire_mfits(m), LawsBase.wire_fits(a), fs)) : {Wr.Got{FO.Req{m, a, k}, rest} == FO.get_req.window(_) : Wr.Dec<FO.Req>}
+      %LWire.ps.ffi_nat(a, Orphan.orphan_spell_work(k, rest), LLogicBool.and_r(LawsBase.wire_mfits(m), LawsBase.wire_fits(a), fs)) : {Wr.Got{FO.Req{m, a, k}, rest} == FO.get_req.absent(m, _) : Wr.Dec<FO.Req>}
       %oe.work(k, rest) : {Wr.Got{FO.Req{m, a, k}, rest} == FO.get_req.work(m, a, _) : Wr.Dec<FO.Req>}
       {==}
 

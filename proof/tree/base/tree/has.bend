@@ -50,7 +50,7 @@ def pt.has_below(X: List<&2, Tr.Ent>, +y: Nat, +al: {Tr.above(y, X) == True{} : 
     case Nil{}:
       {==}
     case +h <> +r:
-      Equal.trans(Bool, Tr.has(h <> r, y), Tr.has(r, y), False{}, pt.has_miss(h, r, y, LNat.pt.lt_ne_r(y, Tr.Ent.k(h), al)), pt.has_below(r, y, LATreeAbove.pt.above_tail(y, h, r, al, st), LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)))
+      Equal.trans(Bool, Tr.has(h <> r, y), Tr.has(r, y), False{}, pt.has_miss(h, r, y, LNat.pt.lt_ne_r(y, Tr.Ent.k(h), al)), pt.has_below(r, y, LATreeAbove.pt.above_tail(y, h, r, al, st), LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)))
 
 # A put
 # -----
@@ -89,7 +89,7 @@ def pt.cov_b(A: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +C: List<&2, Tr.Ent>, +g
       {==}
     case +a <> +r:
       +i = Bool.or(Tr.has(b, Tr.Ent.k(a)), Tr.elem(g, Tr.Ent.k(a)))
-      LBool.tree.pt.and_t(Bool.or(Tr.has(List.append(&2, Tr.Ent, b, C), Tr.Ent.k(a)), Tr.elem(g, Tr.Ent.k(a))), LALogic.pt.cov(r, List.append(&2, Tr.Ent, b, C), g), pt.or_mono_app(b, C, g, Tr.Ent.k(a), Tr.has(b, Tr.Ent.k(a)), {==}, LLogicBool.tree.pt.and_l(i, LALogic.pt.cov(r, b, g), ca)), pt.cov_b(r, b, C, g, LLogicBool.tree.pt.and_r(i, LALogic.pt.cov(r, b, g), ca)))
+      LBool.tree.pt.and_t(Bool.or(Tr.has(List.append(&2, Tr.Ent, b, C), Tr.Ent.k(a)), Tr.elem(g, Tr.Ent.k(a))), LALogic.pt.cov(r, List.append(&2, Tr.Ent, b, C), g), pt.or_mono_app(b, C, g, Tr.Ent.k(a), Tr.has(b, Tr.Ent.k(a)), {==}, LLogicBool.and_l(i, LALogic.pt.cov(r, b, g), ca)), pt.cov_b(r, b, C, g, LLogicBool.and_r(i, LALogic.pt.cov(r, b, g), ca)))
 
 def pt.cov_has_go(+e: Tr.Ent, +r: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +g: List<&2, Nat>, +y: Nat, c: Bool, ec: {Nat.is_eq(Tr.Ent.k(e), y) == c : Bool}, he: {Bool.or(Tr.has(b, Tr.Ent.k(e)), Tr.elem(g, Tr.Ent.k(e))) == True{} : Bool}, ih: {Tr.has(r, y) == True{} : Bool} -> {Bool.or(Tr.has(b, y), Tr.elem(g, y)) == True{} : Bool}, hp: {Tr.has(e <> r, y) == True{} : Bool}) -> {Bool.or(Tr.has(b, y), Tr.elem(g, y)) == True{} : Bool}:
   match c:
@@ -106,8 +106,8 @@ def pt.cov_has(pre: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +g: List<&2, Nat>, +
       hp => LLogicLogic.absurd({Bool.or(Tr.has(b, y), Tr.elem(g, y)) == True{} : Bool}, hp)
     case +e <> +r:
       +i = Bool.or(Tr.has(b, Tr.Ent.k(e)), Tr.elem(g, Tr.Ent.k(e)))
-      +he = LLogicBool.tree.pt.and_l(i, LALogic.pt.cov(r, b, g), cv)
-      ih = pt.cov_has(r, b, g, y, LLogicBool.tree.pt.and_r(i, LALogic.pt.cov(r, b, g), cv))
+      +he = LLogicBool.and_l(i, LALogic.pt.cov(r, b, g), cv)
+      ih = pt.cov_has(r, b, g, y, LLogicBool.and_r(i, LALogic.pt.cov(r, b, g), cv))
       hp => pt.cov_has_go(e, r, b, g, y, Nat.is_eq(Tr.Ent.k(e), y), {==}, he, ih, hp)
 
 def pt.ok_keep_go(c: Bool, +pre: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +gone: List<&2, Nat>, +X: List<&2, Tr.Ent>, +p: Nat, o: {Bool.or(c, Tr.has(pre, p)) == True{} : Bool}, +cv: {LALogic.pt.cov(pre, b, gone) == True{} : Bool}, ng: {Tr.elem(gone, p) == False{} : Bool}) -> {Bool.or(c, Tr.has(List.append(&2, Tr.Ent, b, X), p)) == True{} : Bool}:
@@ -124,8 +124,8 @@ def pt.allhas_cons(s: List<&2, Tr.Ent>, +h: Tr.Ent, +r: List<&2, Tr.Ent>, +ah: {
       {==}
     case +e <> +rest:
       +i = Tr.has(r, Tr.Ent.k(e))
-      +hd = Equal.trans(Bool, Tr.has(h <> r, Tr.Ent.k(e)), Bool.or(Nat.is_eq(Tr.Ent.k(h), Tr.Ent.k(e)), i), True{}, pt.has_cons(h, r, Tr.Ent.k(e)), LABool.pt.or_tr(Nat.is_eq(Tr.Ent.k(h), Tr.Ent.k(e)), i, LLogicBool.tree.pt.and_l(i, LALogic.pt.allhas(rest, r), ah)))
-      LBool.tree.pt.and_t(Tr.has(h <> r, Tr.Ent.k(e)), LALogic.pt.allhas(rest, h <> r), hd, pt.allhas_cons(rest, h, r, LLogicBool.tree.pt.and_r(i, LALogic.pt.allhas(rest, r), ah)))
+      +hd = Equal.trans(Bool, Tr.has(h <> r, Tr.Ent.k(e)), Bool.or(Nat.is_eq(Tr.Ent.k(h), Tr.Ent.k(e)), i), True{}, pt.has_cons(h, r, Tr.Ent.k(e)), LABool.pt.or_tr(Nat.is_eq(Tr.Ent.k(h), Tr.Ent.k(e)), i, LLogicBool.and_l(i, LALogic.pt.allhas(rest, r), ah)))
+      LBool.tree.pt.and_t(Tr.has(h <> r, Tr.Ent.k(e)), LALogic.pt.allhas(rest, h <> r), hd, pt.allhas_cons(rest, h, r, LLogicBool.and_r(i, LALogic.pt.allhas(rest, r), ah)))
 
 def pt.allhas_self(t: List<&2, Tr.Ent>) -> {LALogic.pt.allhas(t, t) == True{} : Bool}:
   match t:

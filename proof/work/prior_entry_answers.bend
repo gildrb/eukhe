@@ -38,4 +38,4 @@ def Work.prior_entry_answers(m, h):
       match x:
         case Pr.Last{r, +s, +w}:
           +hh = h
-          pea.flags(r, s, w, LLogicBool.wr_and_l(LawsBase.wire_fits(s), LawsBase.wire_fits(w), hh), LLogicBool.wr_and_r(LawsBase.wire_fits(s), LawsBase.wire_fits(w), hh))
+          pea.flags(r, s, w, LLogicBool.and_l(LawsBase.wire_fits(s), LawsBase.wire_fits(w), hh), LLogicBool.and_r(LawsBase.wire_fits(s), LawsBase.wire_fits(w), hh))

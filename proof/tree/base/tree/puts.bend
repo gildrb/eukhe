@@ -56,8 +56,8 @@ def pt.puts_hit(+a: List<&2, Tr.Ent>, s: List<&2, Tr.Ent>, hit: Bool, eh: {Tr.ke
     case Nil{}:
       gs => LALogic.tree.pt.none_some({LALogic.pt.look(Tr.puts.go(a, Nil{}, hit), m, x) == LALogic.tree.pt.pick(Tr.same(Tr.get(a, x), Some{z}), m, Some{z}) : Maybe<&2, Tr.Ent>}, z, gs)
     case +e <> +r:
-      ih = pt.puts_hit(a, r, Tr.kept.at(a, r), {==}, m, x, z, LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st))
-      gs => pt.ph_go(a, e, r, m, x, z, Nat.is_eq(Tr.Ent.k(e), x), {==}, hit, eh, LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st), LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st), ih, gs)
+      ih = pt.puts_hit(a, r, Tr.kept.at(a, r), {==}, m, x, z, LLogicBool.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st))
+      gs => pt.ph_go(a, e, r, m, x, z, Nat.is_eq(Tr.Ent.k(e), x), {==}, hit, eh, LLogicBool.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st), LLogicBool.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st), ih, gs)
 
 def pt.reach_go(+a: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +x: Nat, +sb: {Tr.sorted(b) == True{} : Bool}, mb: Maybe<&2, Tr.Ent>, +eb: {Tr.get(b, x) == mb : Maybe<&2, Tr.Ent>}) -> {LALogic.pt.look(Tr.puts.go(a, b, Tr.kept.at(a, b)), LALogic.pt.look(Tr.dels.go(a, b, Tr.held.at(a, b)), Tr.get(a, x), x), x) == Tr.get(b, x) : Maybe<&2, Tr.Ent>}:
   match mb:

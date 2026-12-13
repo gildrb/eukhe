@@ -19,8 +19,8 @@ def dka.lines(v: List<&2, ONode.Node>, +due: Nat, e: {S.starts_before(due, v) ==
     case +h <> +rest:
       +e2 = e
       +lt = Nat.is_lt(ONode.Node.start(h), due)
-      %Equal.sym(Bool, lt, True{}, LLogicBool.pf.and_l(lt, S.starts_before(due, rest), e2)) : {OQueue.lines.keep(_, h, OQueue.lines.before(due, rest)) == h <> rest : List<&2, ONode.Node>}
-      %Equal.sym(List<&2, ONode.Node>, OQueue.lines.before(due, rest), rest, dka.lines(rest, due, LLogicBool.pf.and_r(lt, S.starts_before(due, rest), e2))) : {h <> _ == h <> rest : List<&2, ONode.Node>}
+      %Equal.sym(Bool, lt, True{}, LLogicBool.and_l(lt, S.starts_before(due, rest), e2)) : {OQueue.lines.keep(_, h, OQueue.lines.before(due, rest)) == h <> rest : List<&2, ONode.Node>}
+      %Equal.sym(List<&2, ONode.Node>, OQueue.lines.before(due, rest), rest, dka.lines(rest, due, LLogicBool.and_r(lt, S.starts_before(due, rest), e2))) : {h <> _ == h <> rest : List<&2, ONode.Node>}
       {==}
 
 # so are the merges before it
@@ -31,8 +31,8 @@ def dka.nodes(rs: List<&2, ONode.Node>, +due: Nat, e: {S.starts_before(due, rs) 
     case +h <> +rest:
       +e2 = e
       +lt = Nat.is_lt(ONode.Node.start(h), due)
-      %Equal.sym(Bool, lt, True{}, LLogicBool.pf.and_l(lt, S.starts_before(due, rest), e2)) : {ONode.Nodes.keep(_, h, OQueue.nodes.before(due, rest)) == h <> rest : List<&2, ONode.Node>}
-      %Equal.sym(List<&2, ONode.Node>, OQueue.nodes.before(due, rest), rest, dka.nodes(rest, due, LLogicBool.pf.and_r(lt, S.starts_before(due, rest), e2))) : {h <> _ == h <> rest : List<&2, ONode.Node>}
+      %Equal.sym(Bool, lt, True{}, LLogicBool.and_l(lt, S.starts_before(due, rest), e2)) : {ONode.Nodes.keep(_, h, OQueue.nodes.before(due, rest)) == h <> rest : List<&2, ONode.Node>}
+      %Equal.sym(List<&2, ONode.Node>, OQueue.nodes.before(due, rest), rest, dka.nodes(rest, due, LLogicBool.and_r(lt, S.starts_before(due, rest), e2))) : {h <> _ == h <> rest : List<&2, ONode.Node>}
       {==}
 
 # the chat under the mark is the chat

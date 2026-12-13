@@ -120,7 +120,7 @@ def wn_okc_lt(t: List<&2, Nat>, +d: Nat, c: {LLogicBool.wn_okc(t, d) == True{} :
     case Nil{}:
       wn_nz_lt(d, c)
     case Con{e, u}:
-      LLogicBool.wn_and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c)
+      LLogicBool.and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c)
 
 # a canonical list is not worth 0
 def wn_vp(u: List<&2, Nat>, +e: Nat, -G: Type, cu: {LLogicBool.wn_okc(u, e) == True{} : Bool}, eq: {LLogicNat.wo_value(e <> u) == 0n : Nat}) -> G:
@@ -129,7 +129,7 @@ def wn_vp(u: List<&2, Nat>, +e: Nat, -G: Type, cu: {LLogicBool.wn_okc(u, e) == T
       LLogicLogic.absurd(G, Equal.trans(Bool, False{}, LLogicBool.wn_nz10(e), True{},
         Equal.sym(Bool, LLogicBool.wn_nz10(e), False{}, Equal.cong(Nat, Bool, LLogicBool.wn_nz10, e, 0n, wn_add_eq_zero_l(e, Nat.mul(10n, 0n), eq))), cu))
     case Con{+e2, +u2}:
-      wn_vp(u2, e2, G, LLogicBool.wn_and_r(LLogicBool.wn_lt10(e), LLogicBool.wn_okc(u2, e2), cu),
+      wn_vp(u2, e2, G, LLogicBool.and_r(LLogicBool.wn_lt10(e), LLogicBool.wn_okc(u2, e2), cu),
         wn_add_eq_zero_l(LLogicNat.wo_value(e2 <> u2), Nat.mul(9n, LLogicNat.wo_value(e2 <> u2)),
           wn_add_eq_zero_r(e, Nat.mul(10n, LLogicNat.wo_value(e2 <> u2)), eq)))
 
@@ -168,7 +168,7 @@ def wn_lt(t: List<&2, Nat>) -> @d: Nat -> @g: Nat -> {LLogicBool.wn_okc(t, d) ==
       d => g => c => h => LLogicList.wn_Lzero(g)
     case Con{+e, +u}:
       d => g => c => h =>
-        wn_lth(LLogicNat.wo_value(e <> u), g, e, u, {==}, LLogicBool.wn_and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c), h, wn_lt(u))
+        wn_lth(LLogicNat.wo_value(e <> u), g, e, u, {==}, LLogicBool.and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c), h, wn_lt(u))
 
 # the digits of the value of a canonical list are that list
 def wn_lv(+t: List<&2, Nat>, +d: Nat, +c: {LLogicBool.wn_okc(t, d) == True{} : Bool}) -> {LLogicList.wn_full(LLogicNat.wo_value(d <> t)) == d <> t : List<&2, Nat>}:

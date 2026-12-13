@@ -27,10 +27,10 @@ def ra.seen(s: Jb.Seen, +rest: String, +h: {Job.rw_seens_fit([s]) == True{} : Bo
     case Jb.Seen{r, +a}:
       match r:
         case True{}:
-          %ra.commit(a, rest, LLogicBool.wr_and_l(LawsBase.wire_mfits(a), True{}, h)) : {Wr.Got{Jb.Seen{True{}, a}, rest} == FJr.get_seen.after(True{}, _) : Wr.Dec<Jb.Seen>}
+          %ra.commit(a, rest, LLogicBool.and_l(LawsBase.wire_mfits(a), True{}, h)) : {Wr.Got{Jb.Seen{True{}, a}, rest} == FJr.get_seen.after(True{}, _) : Wr.Dec<Jb.Seen>}
           {==}
         case False{}:
-          %ra.commit(a, rest, LLogicBool.wr_and_l(LawsBase.wire_mfits(a), True{}, h)) : {Wr.Got{Jb.Seen{False{}, a}, rest} == FJr.get_seen.after(False{}, _) : Wr.Dec<Jb.Seen>}
+          %ra.commit(a, rest, LLogicBool.and_l(LawsBase.wire_mfits(a), True{}, h)) : {Wr.Got{Jb.Seen{False{}, a}, rest} == FJr.get_seen.after(False{}, _) : Wr.Dec<Jb.Seen>}
           {==}
 
 def ra.and_t(x: Bool, h: {x == True{} : Bool}) -> {Bool.and(x, True{}) == True{} : Bool}:
@@ -44,12 +44,12 @@ def ra.and_t(x: Bool, h: {x == True{} : Bool}) -> {Bool.and(x, True{}) == True{}
 def ra.head_fit(s: Jb.Seen, -t: List<&2, Jb.Seen>, h: {Job.rw_seens_fit(s <> t) == True{} : Bool}) -> {Job.rw_seens_fit([s]) == True{} : Bool}:
   match s:
     case Jb.Seen{r, +a}:
-      ra.and_t(LawsBase.wire_mfits(a), LLogicBool.wr_and_l(LawsBase.wire_mfits(a), Job.rw_seens_fit(t), h))
+      ra.and_t(LawsBase.wire_mfits(a), LLogicBool.and_l(LawsBase.wire_mfits(a), Job.rw_seens_fit(t), h))
 
 def ra.tail_fit(s: Jb.Seen, -t: List<&2, Jb.Seen>, h: {Job.rw_seens_fit(s <> t) == True{} : Bool}) -> {Job.rw_seens_fit(t) == True{} : Bool}:
   match s:
     case Jb.Seen{r, +a}:
-      LLogicBool.wr_and_r(LawsBase.wire_mfits(a), Job.rw_seens_fit(t), h)
+      LLogicBool.and_r(LawsBase.wire_mfits(a), Job.rw_seens_fit(t), h)
 
 # the jobs after the first read back, the first one being x
 def ra.seens(t: List<&2, Jb.Seen>, +x: Jb.Seen, +rest: String, +h: {Job.rw_seens_fit(x <> t) == True{} : Bool}) -> {Wr.Got{x <> t, rest} == FJr.get_seens.go(List.length(&2, Jb.Seen, t), FJr.get_seen(Job.rw_spell_seen(x, Job.rw_spell_seens(t, rest)))) : Wr.Dec<List<&2, Jb.Seen>>}:
@@ -85,6 +85,6 @@ def ra.jobs(+target: Maybe<&2, Nat>, js: List<&2, Jb.Seen>, +hl: {LawsBase.wire_
 
 def Job.job_rewind_entry_answers(target, js, fits):
   +rest = Bool.and(LawsBase.wire_fits(List.length(&2, Jb.Seen, js)), Job.rw_seens_fit(js))
-  +hr = LLogicBool.wr_and_r(LawsBase.wire_mfits(target), rest, fits)
-  %ra.commit(target, Wr.put_nat(List.length(&2, Jb.Seen, js), Job.rw_spell_seens(js, "")), LLogicBool.wr_and_l(LawsBase.wire_mfits(target), rest, fits)) : {FJr.run(_) == Job.rw_spell_kills(Jb.kills(js, target)) : String}
-  ra.jobs(target, js, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Jb.Seen, js)), Job.rw_seens_fit(js), hr), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Jb.Seen, js)), Job.rw_seens_fit(js), hr))
+  +hr = LLogicBool.and_r(LawsBase.wire_mfits(target), rest, fits)
+  %ra.commit(target, Wr.put_nat(List.length(&2, Jb.Seen, js), Job.rw_spell_seens(js, "")), LLogicBool.and_l(LawsBase.wire_mfits(target), rest, fits)) : {FJr.run(_) == Job.rw_spell_kills(Jb.kills(js, target)) : String}
+  ra.jobs(target, js, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Jb.Seen, js)), Job.rw_seens_fit(js), hr), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Jb.Seen, js)), Job.rw_seens_fit(js), hr))

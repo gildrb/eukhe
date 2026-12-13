@@ -24,7 +24,7 @@ def CommandNamed.command_named_word_menu_any(t, q, w, e, gs, s, ok, on, word, hi
   +dP = LACommandNamed.nm_named_decl(t, q, w, e, hit2)
   +e1 = LACommandNamed.nm_first.of(Command.cmd_lookup(t, pe), dP)
   +first = LACommandNamed.nm_first.eq(Command.cmd_lookup(t, pe), dP)
-  +ty = LLogicBool.cb_and_l(Command.cmd_typed(y), Command.cmd_eq(Command.cmd_lower(y), y), LACommandNamed.nm_canon_name(t, q, w, e, e1, ok2, hit2, first))
+  +ty = LLogicBool.and_l(Command.cmd_typed(y), Command.cmd_eq(Command.cmd_lower(y), y), LACommandNamed.nm_canon_name(t, q, w, e, e1, ok2, hit2, first))
   +hy = LACommandNamed.nm_canon_hit(t, q, w, e, e1, ok2, hit2, first)
   %Equal.sym(List<&2, List<&2, Nat>>, pe, qy, LACommandNamed.nm_path(t, q, w, e, hit2)) : {Cmd.menu(t, List.append(&2, Nat, Command.cmd_loose(List.append(&2, List<&2, Nat>, q, [w]), gs), 32n <> s)) == Cmd.menu(t, List.append(&2, Nat, Command.cmd_loose(_, gs), 32n <> s)) : Cmd.Menu}
   %Equal.sym(Cmd.Menu, Cmd.menu(t, List.append(&2, Nat, Command.cmd_loose(List.append(&2, List<&2, Nat>, q, [w]), gs), 32n <> s)), LACommandNamed.nm_menu_after(Cmd.cut(Cmd.words(s)), t, Cmd.Walk{Cmd.Ent.path(e), e}), LACommandNamed.nm_menu_line(t, q, w, e, gs, s, ok2, on2, word, hit2)) : {_ == Cmd.menu(t, List.append(&2, Nat, Command.cmd_loose(qy, gs), 32n <> s)) : Cmd.Menu}

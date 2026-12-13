@@ -79,29 +79,29 @@ def ts.reply(q: FTs.Req) -> {FTs.answer(q) == ToolSurface.spell_answer(q) : Stri
 # -----------------------------------------------
 
 def ts.rt_build(+ps: List<&2, Nat>, +v: Nat, +rest: String, +fits: {ToolSurface.req_fits(FTs.QBuild{ps, v}) == True{} : Bool}) -> {FTs.get_req(ToolSurface.spell_req(FTs.QBuild{ps, v}, rest)) == Wr.Got{FTs.QBuild{ps, v}, rest} : Wr.Dec<FTs.Req>}:
-  +hl = LLogicBool.wr_and_l(ToolSurface.ns_fit(ps), LawsBase.wire_fits(v), fits)
-  +hn = LLogicBool.wr_and_r(ToolSurface.ns_fit(ps), LawsBase.wire_fits(v), fits)
+  +hl = LLogicBool.and_l(ToolSurface.ns_fit(ps), LawsBase.wire_fits(v), fits)
+  +hn = LLogicBool.and_r(ToolSurface.ns_fit(ps), LawsBase.wire_fits(v), fits)
   %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, ToolSurface.spell_ns(ps, Wr.put_nat(v, rest))), Wr.Got{ps, Wr.put_nat(v, rest)}, Wire.wire_list_round_trip(ps, Wr.put_nat(v, rest), hl)) : {FTs.get_build(_) == Wr.Got{FTs.QBuild{ps, v}, rest} : Wr.Dec<FTs.Req>}
   %LWire.pw6.nat(v, rest, hn) : {FTs.get_build.version(ps, _) == Wr.Got{FTs.QBuild{ps, v}, rest} : Wr.Dec<FTs.Req>}
   {==}
 
 def ts.rt_join(+d: List<&2, Nat>, +t: Nat, +rest: String, +fits: {ToolSurface.req_fits(FTs.QJoin{d, t}) == True{} : Bool}) -> {FTs.get_req(ToolSurface.spell_req(FTs.QJoin{d, t}, rest)) == Wr.Got{FTs.QJoin{d, t}, rest} : Wr.Dec<FTs.Req>}:
-  +hl = LLogicBool.wr_and_l(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
-  +hn = LLogicBool.wr_and_r(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
+  +hl = LLogicBool.and_l(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
+  +hn = LLogicBool.and_r(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
   %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, ToolSurface.spell_ns(d, Wr.put_nat(t, rest))), Wr.Got{d, Wr.put_nat(t, rest)}, Wire.wire_list_round_trip(d, Wr.put_nat(t, rest), hl)) : {FTs.get_join(_) == Wr.Got{FTs.QJoin{d, t}, rest} : Wr.Dec<FTs.Req>}
   %LWire.pw6.nat(t, rest, hn) : {FTs.get_join.t(d, _) == Wr.Got{FTs.QJoin{d, t}, rest} : Wr.Dec<FTs.Req>}
   {==}
 
 def ts.rt_quit(+d: List<&2, Nat>, +t: Nat, +rest: String, +fits: {ToolSurface.req_fits(FTs.QQuit{d, t}) == True{} : Bool}) -> {FTs.get_req(ToolSurface.spell_req(FTs.QQuit{d, t}, rest)) == Wr.Got{FTs.QQuit{d, t}, rest} : Wr.Dec<FTs.Req>}:
-  +hl = LLogicBool.wr_and_l(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
-  +hn = LLogicBool.wr_and_r(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
+  +hl = LLogicBool.and_l(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
+  +hn = LLogicBool.and_r(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
   %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, ToolSurface.spell_ns(d, Wr.put_nat(t, rest))), Wr.Got{d, Wr.put_nat(t, rest)}, Wire.wire_list_round_trip(d, Wr.put_nat(t, rest), hl)) : {FTs.get_quit(_) == Wr.Got{FTs.QQuit{d, t}, rest} : Wr.Dec<FTs.Req>}
   %LWire.pw6.nat(t, rest, hn) : {FTs.get_quit.t(d, _) == Wr.Got{FTs.QQuit{d, t}, rest} : Wr.Dec<FTs.Req>}
   {==}
 
 def ts.rt_reach(+d: List<&2, Nat>, +t: Nat, +rest: String, +fits: {ToolSurface.req_fits(FTs.QReach{d, t}) == True{} : Bool}) -> {FTs.get_req(ToolSurface.spell_req(FTs.QReach{d, t}, rest)) == Wr.Got{FTs.QReach{d, t}, rest} : Wr.Dec<FTs.Req>}:
-  +hl = LLogicBool.wr_and_l(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
-  +hn = LLogicBool.wr_and_r(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
+  +hl = LLogicBool.and_l(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
+  +hn = LLogicBool.and_r(ToolSurface.ns_fit(d), LawsBase.wire_fits(t), fits)
   %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, ToolSurface.spell_ns(d, Wr.put_nat(t, rest))), Wr.Got{d, Wr.put_nat(t, rest)}, Wire.wire_list_round_trip(d, Wr.put_nat(t, rest), hl)) : {FTs.get_reach(_) == Wr.Got{FTs.QReach{d, t}, rest} : Wr.Dec<FTs.Req>}
   %LWire.pw6.nat(t, rest, hn) : {FTs.get_reach.t(d, _) == Wr.Got{FTs.QReach{d, t}, rest} : Wr.Dec<FTs.Req>}
   {==}

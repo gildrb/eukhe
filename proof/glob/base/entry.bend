@@ -43,10 +43,10 @@ def ge.req(q: FG.Req, +rest: String, h: {Glob.sp_fit_req(q) == True{} : Bool}) -
       {==}
     case FG.QMatch{+sep, +fold, +ps, +ss, +ks}:
       +h1 = h
-      +fps = LLogicBool.tree.pt.and_l(LawsBase.wire_strs_fit(ps), Bool.and(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks))), h1)
-      +h2 = LLogicBool.tree.pt.and_r(LawsBase.wire_strs_fit(ps), Bool.and(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks))), h1)
-      +fss = LLogicBool.tree.pt.and_l(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks)), h2)
-      +fks = LLogicBool.tree.pt.and_r(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks)), h2)
+      +fps = LLogicBool.and_l(LawsBase.wire_strs_fit(ps), Bool.and(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks))), h1)
+      +h2 = LLogicBool.and_r(LawsBase.wire_strs_fit(ps), Bool.and(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks))), h1)
+      +fss = LLogicBool.and_l(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks)), h2)
+      +fks = LLogicBool.and_r(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks)), h2)
       +r3 = LawsBase.wire_spell_nats(ks, rest)
       +r2 = LawsBase.wire_spell_strs(ss, r3)
       +r1 = LawsBase.wire_spell_strs(ps, r2)
@@ -61,18 +61,18 @@ def ge.req(q: FG.Req, +rest: String, h: {Glob.sp_fit_req(q) == True{} : Bool}) -
       {==}
     case FG.QAllow{+sel, +ps}:
       +h1 = h
-      +fsel = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(sel)), LawsBase.wire_strs_fit(ps), h1)
-      +fps = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(sel)), LawsBase.wire_strs_fit(ps), h1)
+      +fsel = LLogicBool.and_l(LawsBase.wire_fits(String.length(sel)), LawsBase.wire_strs_fit(ps), h1)
+      +fps = LLogicBool.and_r(LawsBase.wire_fits(String.length(sel)), LawsBase.wire_strs_fit(ps), h1)
       +r1 = LawsBase.wire_spell_strs(ps, rest)
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(sel, r1)), Wr.Got{sel, r1}, Wire.wire_str_round_trip(sel, r1, fsel)) : {FG.get_allow(_) == Wr.Got{FG.QAllow{sel, ps}, rest} : Wr.Dec<FG.Req>}
       %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list(~String, ~Wr.get_str, r1), Wr.Got{ps, rest}, Wire.wire_strs_round_trip(ps, rest, fps)) : {FG.get_allow.ps(sel, _) == Wr.Got{FG.QAllow{sel, ps}, rest} : Wr.Dec<FG.Req>}
       {==}
     case FG.QRules{+sep, +fold, +ps, +ss, +ks}:
       +h1 = h
-      +fps = LLogicBool.tree.pt.and_l(LawsBase.wire_strs_fit(ps), Bool.and(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks))), h1)
-      +h2 = LLogicBool.tree.pt.and_r(LawsBase.wire_strs_fit(ps), Bool.and(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks))), h1)
-      +fss = LLogicBool.tree.pt.and_l(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks)), h2)
-      +fks = LLogicBool.tree.pt.and_r(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks)), h2)
+      +fps = LLogicBool.and_l(LawsBase.wire_strs_fit(ps), Bool.and(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks))), h1)
+      +h2 = LLogicBool.and_r(LawsBase.wire_strs_fit(ps), Bool.and(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks))), h1)
+      +fss = LLogicBool.and_l(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks)), h2)
+      +fks = LLogicBool.and_r(LawsBase.wire_strs_fit(ss), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, ks)), LawsBase.wire_nats_fit(ks)), h2)
       +r3 = LawsBase.wire_spell_nats(ks, rest)
       +r2 = LawsBase.wire_spell_strs(ss, r3)
       +r1 = LawsBase.wire_spell_strs(ps, r2)
@@ -87,10 +87,10 @@ def ge.req(q: FG.Req, +rest: String, h: {Glob.sp_fit_req(q) == True{} : Bool}) -
       {==}
     case FG.QIgnore{+ps, +cs, +es}:
       +h1 = h
-      +fps = LLogicBool.tree.pt.and_l(LawsBase.wire_strs_fit(ps), Bool.and(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cs)), LawsBase.wire_nats_fit(cs)), LawsBase.wire_strs_fit(es)), h1)
-      +h2 = LLogicBool.tree.pt.and_r(LawsBase.wire_strs_fit(ps), Bool.and(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cs)), LawsBase.wire_nats_fit(cs)), LawsBase.wire_strs_fit(es)), h1)
-      +fcs = LLogicBool.tree.pt.and_l(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cs)), LawsBase.wire_nats_fit(cs)), LawsBase.wire_strs_fit(es), h2)
-      +fes = LLogicBool.tree.pt.and_r(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cs)), LawsBase.wire_nats_fit(cs)), LawsBase.wire_strs_fit(es), h2)
+      +fps = LLogicBool.and_l(LawsBase.wire_strs_fit(ps), Bool.and(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cs)), LawsBase.wire_nats_fit(cs)), LawsBase.wire_strs_fit(es)), h1)
+      +h2 = LLogicBool.and_r(LawsBase.wire_strs_fit(ps), Bool.and(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cs)), LawsBase.wire_nats_fit(cs)), LawsBase.wire_strs_fit(es)), h1)
+      +fcs = LLogicBool.and_l(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cs)), LawsBase.wire_nats_fit(cs)), LawsBase.wire_strs_fit(es), h2)
+      +fes = LLogicBool.and_r(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cs)), LawsBase.wire_nats_fit(cs)), LawsBase.wire_strs_fit(es), h2)
       +r2 = LawsBase.wire_spell_strs(es, rest)
       +r1 = LawsBase.wire_spell_nats(cs, r2)
       +goal = {Wr.Got{FG.QIgnore{ps, cs, es}, rest} : Wr.Dec<FG.Req>}

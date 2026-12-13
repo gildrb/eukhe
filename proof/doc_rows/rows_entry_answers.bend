@@ -31,16 +31,16 @@ def rea_mnat_rt(m: Maybe<&2, Nat>, +rest: String, h: {LawsBase.wire_mfits(m) == 
 def rea_range_rt(x: Dr.Range, -t: List<&2, Dr.Range>, +rest: String, h: {DocRows.rows.RangesFit(x <> t) == True{} : Bool}) -> {Fdr.get_range(DocRows.rows.spell_range(x, rest)) == Wr.Got{x, rest} : Wr.Dec<Dr.Range>}:
   match x:
     case Dr.Range{+st, +m}:
-      +hx = LLogicBool.wr_and_l(Bool.and(LawsBase.wire_fits(st), LawsBase.wire_mfits(m)), DocRows.rows.RangesFit(t), h)
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(st, DocRows.rows.spell_mnat(m, rest))), Wr.Got{st, DocRows.rows.spell_mnat(m, rest)}, Wire.wire_nat_round_trip(st, DocRows.rows.spell_mnat(m, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(st), LawsBase.wire_mfits(m), hx))) : {Fdr.get_range.start(_) == Wr.Got{Dr.Range{st, m}, rest} : Wr.Dec<Dr.Range>}
-      %Equal.sym(Wr.Dec<Maybe<&2, Nat>>, Fdr.get_mnat(DocRows.rows.spell_mnat(m, rest)), Wr.Got{m, rest}, rea_mnat_rt(m, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(st), LawsBase.wire_mfits(m), hx))) : {Fdr.get_range.end(st, _) == Wr.Got{Dr.Range{st, m}, rest} : Wr.Dec<Dr.Range>}
+      +hx = LLogicBool.and_l(Bool.and(LawsBase.wire_fits(st), LawsBase.wire_mfits(m)), DocRows.rows.RangesFit(t), h)
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(st, DocRows.rows.spell_mnat(m, rest))), Wr.Got{st, DocRows.rows.spell_mnat(m, rest)}, Wire.wire_nat_round_trip(st, DocRows.rows.spell_mnat(m, rest), LLogicBool.and_l(LawsBase.wire_fits(st), LawsBase.wire_mfits(m), hx))) : {Fdr.get_range.start(_) == Wr.Got{Dr.Range{st, m}, rest} : Wr.Dec<Dr.Range>}
+      %Equal.sym(Wr.Dec<Maybe<&2, Nat>>, Fdr.get_mnat(DocRows.rows.spell_mnat(m, rest)), Wr.Got{m, rest}, rea_mnat_rt(m, rest, LLogicBool.and_r(LawsBase.wire_fits(st), LawsBase.wire_mfits(m), hx))) : {Fdr.get_range.end(st, _) == Wr.Got{Dr.Range{st, m}, rest} : Wr.Dec<Dr.Range>}
       {==}
 
 # the tail of a list of ranges that fits fits
 def rea_fit_tail(x: Dr.Range, -t: List<&2, Dr.Range>, h: {DocRows.rows.RangesFit(x <> t) == True{} : Bool}) -> {DocRows.rows.RangesFit(t) == True{} : Bool}:
   match x:
     case Dr.Range{+st, +m}:
-      LLogicBool.wr_and_r(Bool.and(LawsBase.wire_fits(st), LawsBase.wire_mfits(m)), DocRows.rows.RangesFit(t), h)
+      LLogicBool.and_r(Bool.and(LawsBase.wire_fits(st), LawsBase.wire_mfits(m)), DocRows.rows.RangesFit(t), h)
 
 # the items the spec spells for a list of ranges, then rest
 def rea_items(xs: List<&2, Dr.Range>, rest: String) -> String:
@@ -101,7 +101,7 @@ def rea_sel_rt(s: Dr.Sel, +rest: String, +h: {DocRows.rows.SelFits(s) == True{} 
       +tail = Wr.put_bool(raw, rest)
       +body = Wr.put_list(~Dr.Range, ~DocRows.rows.spell_range, xs, tail)
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(2n, body)), Wr.Got{2n, body}, Wire.wire_nat_round_trip(2n, body, {==})) : {Fdr.get_sel.tag(_) == Wr.Got{Dr.Lines{xs, raw}, rest} : Wr.Dec<Dr.Sel>}
-      %Equal.sym(Wr.Dec<List<&2, Dr.Range>>, Wr.get_list(~Dr.Range, ~Fdr.get_range, body), Wr.Got{xs, tail}, rea_ranges(xs, tail, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Dr.Range, xs)), DocRows.rows.RangesFit(xs), h), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Dr.Range, xs)), DocRows.rows.RangesFit(xs), h))) : {Fdr.get_sel.ranges(_) == Wr.Got{Dr.Lines{xs, raw}, rest} : Wr.Dec<Dr.Sel>}
+      %Equal.sym(Wr.Dec<List<&2, Dr.Range>>, Wr.get_list(~Dr.Range, ~Fdr.get_range, body), Wr.Got{xs, tail}, rea_ranges(xs, tail, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Dr.Range, xs)), DocRows.rows.RangesFit(xs), h), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Dr.Range, xs)), DocRows.rows.RangesFit(xs), h))) : {Fdr.get_sel.ranges(_) == Wr.Got{Dr.Lines{xs, raw}, rest} : Wr.Dec<Dr.Sel>}
       %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(tail), Wr.Got{raw, rest}, Wire.wire_bool_round_trip(raw, rest)) : {Fdr.get_sel.raw(xs, _) == Wr.Got{Dr.Lines{xs, raw}, rest} : Wr.Dec<Dr.Sel>}
       {==}
 
@@ -215,10 +215,10 @@ def rea_view_req(+sel: Dr.Sel, +u8: Bool, +over: Bool, +p: Dl.Proj, +h: {Bool.an
   +s0 = DocRows.rows.spell_sel(sel, s1)
   +ans = DocRows.rows.spell_view(Dr.view(sel, u8, over, p))
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(1n, s0)), Wr.Got{1n, s0}, Wire.wire_nat_round_trip(1n, s0, {==})) : {Fdr.run(_) == ans : String}
-  %Equal.sym(Wr.Dec<Dr.Sel>, Fdr.get_sel(s0), Wr.Got{sel, s1}, rea_sel_rt(sel, s1, LLogicBool.wr_and_l(DocRows.rows.SelFits(sel), LawsBase.proj_fits(p), h))) : {Fdr.view.sel(_) == ans : String}
+  %Equal.sym(Wr.Dec<Dr.Sel>, Fdr.get_sel(s0), Wr.Got{sel, s1}, rea_sel_rt(sel, s1, LLogicBool.and_l(DocRows.rows.SelFits(sel), LawsBase.proj_fits(p), h))) : {Fdr.view.sel(_) == ans : String}
   %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(s1), Wr.Got{u8, s2}, Wire.wire_bool_round_trip(u8, s2)) : {Fdr.view.u8(sel, _) == ans : String}
   %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(s2), Wr.Got{over, s3}, Wire.wire_bool_round_trip(over, s3)) : {Fdr.view.over(sel, u8, _) == ans : String}
-  %Equal.sym(Wr.Dec<Dl.Proj>, Fdl.get_proj(s3), Wr.Got{p, ""}, LFdlRoundTrip.fdlrt_proj(p, "", LLogicBool.wr_and_r(DocRows.rows.SelFits(sel), LawsBase.proj_fits(p), h))) : {Fdr.view.proj(sel, u8, over, _) == ans : String}
+  %Equal.sym(Wr.Dec<Dl.Proj>, Fdl.get_proj(s3), Wr.Got{p, ""}, LFdlRoundTrip.fdlrt_proj(p, "", LLogicBool.and_r(DocRows.rows.SelFits(sel), LawsBase.proj_fits(p), h))) : {Fdr.view.proj(sel, u8, over, _) == ans : String}
   rea_view(Dr.view(sel, u8, over, p))
 
 def DocRows.rows_entry_answers(r, h):

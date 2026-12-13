@@ -20,12 +20,12 @@ def rb.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +sw: Nat, 
       +B = R.backoff(R.Policy{sw, b, m}, len, ts)
       +S = R.server(to, ts)
       +K = LW.fw.back_of(ts, to, w, R.order(last, len), last, B, m, LRetry.rp.order_notin(last, len), pb)
-      +k1 = LLogicBool.rp.and_l(Nat.is_eq(Nat.max(B, S), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, m))), K)
+      +k1 = LLogicBool.and_l(Nat.is_eq(Nat.max(B, S), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, m))), K)
       Equal.trans(Nat, w, Nat.max(B, S), Retry.rs.return_wait(to, len, ts, b, m), Equal.sym(Nat, Nat.max(B, S), w, LLogicNat.rp.eq_true(Nat.max(B, S), w, k1)), LW.fw.return_wait(to, sw, b, m, len, ts))
     case False{}:
       (ea, pf) = M
       +F = LW.fw.fresh_of(ts, to, w, R.order(last, len), last, LRetry.rp.order_notin(last, len), pf)
-      +ns = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), LLogicBool.rp.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
+      +ns = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), LLogicBool.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
       +sf = LW.fw.not_t(R.seen(to, ts), ns)
       LLogicLogic.absurd_true({w == Retry.rs.return_wait(to, len, ts, b, m) : Nat}, Equal.trans(Bool, True{}, Retry.rs.tried(to, ts), False{}, Equal.sym(Bool, Retry.rs.tried(to, ts), True{}, tried), Equal.trans(Bool, Retry.rs.tried(to, ts), R.seen(to, ts), False{}, Equal.sym(Bool, R.seen(to, ts), Retry.rs.tried(to, ts), LW.fw.tried(to, ts)), sf)))
 

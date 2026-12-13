@@ -170,8 +170,8 @@ def fr.rt(q: FFr.Req, +rest: String, +fits: {Sandbox.fr_req_fits(q) == True{} : 
   match q:
     case FFr.Req{+m, +f, +l, +k}:
       +kr = Sandbox.fr_spell_kind(k, rest)
-      +hm = LLogicBool.wr_and_l(LawsBase.wire_fits(m), LawsBase.wire_fits(l), fits)
-      +hl = LLogicBool.wr_and_r(LawsBase.wire_fits(m), LawsBase.wire_fits(l), fits)
+      +hm = LLogicBool.and_l(LawsBase.wire_fits(m), LawsBase.wire_fits(l), fits)
+      +hl = LLogicBool.and_r(LawsBase.wire_fits(m), LawsBase.wire_fits(l), fits)
       %LWire.pw6.nat(m, Wr.put_bool(f, Wr.put_nat(l, kr)), hm) : {Sandbox.fr_read_req.max(_) == Wr.Got{FFr.Req{m, f, l, k}, rest} : Wr.Dec<FFr.Req>}
       %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(f, Wr.put_nat(l, kr))), Wr.Got{f, Wr.put_nat(l, kr)}, fr.rt_bool(f, Wr.put_nat(l, kr))) : {Sandbox.fr_read_req.fresh(m, _) == Wr.Got{FFr.Req{m, f, l, k}, rest} : Wr.Dec<FFr.Req>}
       %LWire.pw6.nat(l, kr, hl) : {Sandbox.fr_read_req.len(m, f, _) == Wr.Got{FFr.Req{m, f, l, k}, rest} : Wr.Dec<FFr.Req>}

@@ -79,16 +79,16 @@ def pcf.leaf_not_both(ls: List<&2, Cf.Leaf>, +n: Nat, +d: {Cf.distinct(ls) == Tr
           match o:
             case Cf.Good{}:
               +nd = Bool.not(Cf.listed(Cf.paths(rest), p))
-              +dp = LLogicBool.ppr.not_t(Cf.listed(Cf.paths(rest), p), LLogicBool.ppr.and_l(nd, Cf.distinct(rest), d))
-              pcf.good_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, pcf.leaf_not_both(rest, n, LLogicBool.ppr.and_r(nd, Cf.distinct(rest), d)))
+              +dp = LLogicBool.not_true_implies_false(Cf.listed(Cf.paths(rest), p), LLogicBool.and_l(nd, Cf.distinct(rest), d))
+              pcf.good_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, pcf.leaf_not_both(rest, n, LLogicBool.and_r(nd, Cf.distinct(rest), d)))
             case Cf.BadType{}:
               +nd = Bool.not(Cf.listed(Cf.paths(rest), p))
-              +dp = LLogicBool.ppr.not_t(Cf.listed(Cf.paths(rest), p), LLogicBool.ppr.and_l(nd, Cf.distinct(rest), d))
-              pcf.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, pcf.leaf_not_both(rest, n, LLogicBool.ppr.and_r(nd, Cf.distinct(rest), d)))
+              +dp = LLogicBool.not_true_implies_false(Cf.listed(Cf.paths(rest), p), LLogicBool.and_l(nd, Cf.distinct(rest), d))
+              pcf.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, pcf.leaf_not_both(rest, n, LLogicBool.and_r(nd, Cf.distinct(rest), d)))
             case Cf.Undeclared{}:
               +nd = Bool.not(Cf.listed(Cf.paths(rest), p))
-              +dp = LLogicBool.ppr.not_t(Cf.listed(Cf.paths(rest), p), LLogicBool.ppr.and_l(nd, Cf.distinct(rest), d))
-              pcf.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, pcf.leaf_not_both(rest, n, LLogicBool.ppr.and_r(nd, Cf.distinct(rest), d)))
+              +dp = LLogicBool.not_true_implies_false(Cf.listed(Cf.paths(rest), p), LLogicBool.and_l(nd, Cf.distinct(rest), d))
+              pcf.bad_at(Nat.is_eq(p, n), p, n, rest, {==}, dp, pcf.leaf_not_both(rest, n, LLogicBool.and_r(nd, Cf.distinct(rest), d)))
 
 def Config.leaf_not_both(ls, n, d):
   pcf.leaf_not_both(ls, n, d)

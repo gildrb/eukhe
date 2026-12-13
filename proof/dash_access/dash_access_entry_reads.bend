@@ -24,17 +24,17 @@ def dar.req(q: FAc.Req, +rest: String, h: {DashAccess.sp_fit_req(q) == True{} : 
   match q:
     case FAc.QHost{+hh, +al}:
       +hq = h
-      +fs = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(hh)), Bool.and(LawsBase.wire_fits(List.length(&2, String, al)), DashAccess.sp_fit_strs(al)), hq)
-      +fn = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(List.length(&2, String, al)), DashAccess.sp_fit_strs(al), fs)
-      +fd = Equal.trans(Bool, DocCommit.sp_fit_strs(al), DashAccess.sp_fit_strs(al), True{}, Equal.sym(Bool, DashAccess.sp_fit_strs(al), DocCommit.sp_fit_strs(al), LA.dab.fits(al)), LLogicBool.tree.pt.and_r(LawsBase.wire_fits(List.length(&2, String, al)), DashAccess.sp_fit_strs(al), fs))
+      +fs = LLogicBool.and_r(LawsBase.wire_fits(String.length(hh)), Bool.and(LawsBase.wire_fits(List.length(&2, String, al)), DashAccess.sp_fit_strs(al)), hq)
+      +fn = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, String, al)), DashAccess.sp_fit_strs(al), fs)
+      +fd = Equal.trans(Bool, DocCommit.sp_fit_strs(al), DashAccess.sp_fit_strs(al), True{}, Equal.sym(Bool, DashAccess.sp_fit_strs(al), DocCommit.sp_fit_strs(al), LA.dab.fits(al)), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, al)), DashAccess.sp_fit_strs(al), fs))
       +l = Wr.put_list(~String, ~Wr.put_str, al, rest)
-      %dar.str(hh, l, LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(hh)), Bool.and(LawsBase.wire_fits(List.length(&2, String, al)), DashAccess.sp_fit_strs(al)), hq)) : {FAc.get_host(_) == Wr.Got{FAc.QHost{hh, al}, rest} : Wr.Dec<FAc.Req>}
+      %dar.str(hh, l, LLogicBool.and_l(LawsBase.wire_fits(String.length(hh)), Bool.and(LawsBase.wire_fits(List.length(&2, String, al)), DashAccess.sp_fit_strs(al)), hq)) : {FAc.get_host(_) == Wr.Got{FAc.QHost{hh, al}, rest} : Wr.Dec<FAc.Req>}
       %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list(~String, ~Wr.get_str, l), Wr.Got{al, rest}, LS.dcw.strs.rt(al, rest, fn, fd)) : {FAc.get_host.allowed(hh, _) == Wr.Got{FAc.QHost{hh, al}, rest} : Wr.Dec<FAc.Req>}
       {==}
     case FAc.QOrigin{+o, +hh}:
       +hq = h
-      %dar.str(o, Wr.put_str(hh, rest), LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(o)), LawsBase.wire_fits(String.length(hh)), hq)) : {FAc.get_origin(_) == Wr.Got{FAc.QOrigin{o, hh}, rest} : Wr.Dec<FAc.Req>}
-      %dar.str(hh, rest, LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(o)), LawsBase.wire_fits(String.length(hh)), hq)) : {FAc.get_origin.host(o, _) == Wr.Got{FAc.QOrigin{o, hh}, rest} : Wr.Dec<FAc.Req>}
+      %dar.str(o, Wr.put_str(hh, rest), LLogicBool.and_l(LawsBase.wire_fits(String.length(o)), LawsBase.wire_fits(String.length(hh)), hq)) : {FAc.get_origin(_) == Wr.Got{FAc.QOrigin{o, hh}, rest} : Wr.Dec<FAc.Req>}
+      %dar.str(hh, rest, LLogicBool.and_r(LawsBase.wire_fits(String.length(o)), LawsBase.wire_fits(String.length(hh)), hq)) : {FAc.get_origin.host(o, _) == Wr.Got{FAc.QOrigin{o, hh}, rest} : Wr.Dec<FAc.Req>}
       {==}
 
 def DashAccess.dash_access_entry_reads(q, rest, h):

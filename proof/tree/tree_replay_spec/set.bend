@@ -80,8 +80,8 @@ def ts.set_at(c: Cmp, +k: Nat, +p: Nat, +v: Nat, +kh: Nat, +ph: Nat, +vh: Nat, +
       Equal.sym(List<&2, Tr.Ent>, TS.ins(H <> rest, E, TS.ins.first(E, H <> rest)), E <> H <> rest, ts.ins_head(E, H <> rest, lt))
     case EQ{}:
       +keq = LALogic.pt.cmp_eq(k, kh, ec)
-      +ar = LLogicBool.tree.pt.and_l(Tr.above(kh, rest), Tr.sorted(rest), st)
-      +sr = LLogicBool.tree.pt.and_r(Tr.above(kh, rest), Tr.sorted(rest), st)
+      +ar = LLogicBool.and_l(Tr.above(kh, rest), Tr.sorted(rest), st)
+      +sr = LLogicBool.and_r(Tr.above(kh, rest), Tr.sorted(rest), st)
       %keq : {Tr.Ent{k, p, v} <> rest == TS.put(Tr.Ent{_, ph, vh} <> rest, Tr.Ent{k, p, v}) : List<&2, Tr.Ent>}
       ts.set_eq(k, p, v, ph, vh, rest, ts.above_rw(k, kh, rest, keq, ar), sr)
     case GT{}:
@@ -100,7 +100,7 @@ def ts.set(t: List<&2, Tr.Ent>, +k: Nat, +p: Nat, +v: Nat, +st: {Tr.sorted(t) ==
     case +h <> +rest:
       match h:
         case Tr.Ent{+kh, +ph, +vh}:
-          +sr = LLogicBool.tree.pt.and_r(Tr.above(kh, rest), Tr.sorted(rest), st)
+          +sr = LLogicBool.and_r(Tr.above(kh, rest), Tr.sorted(rest), st)
           ts.set_at(Nat.cmp(k, kh), k, p, v, kh, ph, vh, rest, {==}, st, ts.set(rest, k, p, v, sr))
 
 # one exact op on a sorted tree

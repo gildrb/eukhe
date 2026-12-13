@@ -20,6 +20,6 @@ def AuxFallbackWire.afw_pass_round_trip(es, ks, rest, h):
   +hh = h
   +le = Bool.and(LawsBase.wire_fits(List.length(&2, Af.Ev, es)), AuxFallbackWire.afw_evs_fit(es))
   +lk = Bool.and(LawsBase.wire_fits(List.length(&2, Af.Key, ks)), AuxFallbackWire.afw_keys_fit(ks))
-  %pfw.evs(es, Wr.put_list(~Af.Key, ~FAf.put_key, ks, z), LLogicBool.wr_and_l(le, lk, hh)) : {FAf.get_pass.go(_) == Wr.Got{(es, ks), z} : Wr.Dec<+Sigma<List<&2, Af.Ev>, x => List<&2, Af.Key>>>}
-  %LA.pfw.keys(ks, z, LLogicBool.wr_and_r(le, lk, hh)) : {FAf.get_pass.keys(es, _) == Wr.Got{(es, ks), z} : Wr.Dec<+Sigma<List<&2, Af.Ev>, x => List<&2, Af.Key>>>}
+  %pfw.evs(es, Wr.put_list(~Af.Key, ~FAf.put_key, ks, z), LLogicBool.and_l(le, lk, hh)) : {FAf.get_pass.go(_) == Wr.Got{(es, ks), z} : Wr.Dec<+Sigma<List<&2, Af.Ev>, x => List<&2, Af.Key>>>}
+  %LA.pfw.keys(ks, z, LLogicBool.and_r(le, lk, hh)) : {FAf.get_pass.keys(es, _) == Wr.Got{(es, ks), z} : Wr.Dec<+Sigma<List<&2, Af.Ev>, x => List<&2, Af.Key>>>}
   {==}

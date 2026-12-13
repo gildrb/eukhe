@@ -70,7 +70,7 @@ def pt.ng_snoc(gone: List<&2, Nat>, +B: List<&2, Tr.Ent>, +e: Tr.Ent, a: pt.All(
       (hd, tl) = a
       +ng = LALogic.pt.or_l(Nat.is_eq(g, Tr.Ent.k(e)), Tr.elem(gs, Tr.Ent.k(e)), ne)
       +nc = LATreeHas.pt.has_miss(e, Nil{}, g, LNat.pt.ne_comm(g, Tr.Ent.k(e), ng))
-      (pt.not_has_app(B, [e], g, LLogicBool.pt.not_f(Tr.has(B, g), hd), nc), pt.ng_snoc(gs, B, e, tl, LALogic.pt.or_r(Nat.is_eq(g, Tr.Ent.k(e)), Tr.elem(gs, Tr.Ent.k(e)), ne)))
+      (pt.not_has_app(B, [e], g, LLogicBool.not_true_implies_false(Tr.has(B, g), hd), nc), pt.ng_snoc(gs, B, e, tl, LALogic.pt.or_r(Nat.is_eq(g, Tr.Ent.k(e)), Tr.elem(gs, Tr.Ent.k(e)), ne)))
 
 # every kept node is below the rest of the walk
 def pt.blw(B: List<&2, Tr.Ent>, +s: List<&2, Tr.Ent>) -> Bool:
@@ -86,7 +86,7 @@ def pt.blw_tail(B: List<&2, Tr.Ent>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +bw: {pt.
       {==}
     case +b <> +bs:
       +i = Tr.above(Tr.Ent.k(b), e <> r)
-      LBool.tree.pt.and_t(Tr.above(Tr.Ent.k(b), r), pt.blw(bs, r), LATreeAbove.pt.above_tail(Tr.Ent.k(b), e, r, LLogicBool.tree.pt.and_l(i, pt.blw(bs, e <> r), bw), st), pt.blw_tail(bs, e, r, LLogicBool.tree.pt.and_r(i, pt.blw(bs, e <> r), bw), st))
+      LBool.tree.pt.and_t(Tr.above(Tr.Ent.k(b), r), pt.blw(bs, r), LATreeAbove.pt.above_tail(Tr.Ent.k(b), e, r, LLogicBool.and_l(i, pt.blw(bs, e <> r), bw), st), pt.blw_tail(bs, e, r, LLogicBool.and_r(i, pt.blw(bs, e <> r), bw), st))
 
 def pt.blw_snoc(B: List<&2, Tr.Ent>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +bw: {pt.blw(B, r) == True{} : Bool}, +ae: {Tr.above(Tr.Ent.k(e), r) == True{} : Bool}) -> {pt.blw(List.append(&2, Tr.Ent, B, [e]), r) == True{} : Bool}:
   match B:
@@ -94,7 +94,7 @@ def pt.blw_snoc(B: List<&2, Tr.Ent>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +bw: {pt.
       LBool.tree.pt.and_t(Tr.above(Tr.Ent.k(e), r), True{}, ae, {==})
     case +b <> +bs:
       +i = Tr.above(Tr.Ent.k(b), r)
-      LBool.tree.pt.and_t(i, pt.blw(List.append(&2, Tr.Ent, bs, [e]), r), LLogicBool.tree.pt.and_l(i, pt.blw(bs, r), bw), pt.blw_snoc(bs, e, r, LLogicBool.tree.pt.and_r(i, pt.blw(bs, r), bw), ae))
+      LBool.tree.pt.and_t(i, pt.blw(List.append(&2, Tr.Ent, bs, [e]), r), LLogicBool.and_l(i, pt.blw(bs, r), bw), pt.blw_snoc(bs, e, r, LLogicBool.and_r(i, pt.blw(bs, r), bw), ae))
 
 def pt.blw_has(B: List<&2, Tr.Ent>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +bw: {pt.blw(B, e <> r) == True{} : Bool}) -> {Tr.has(B, Tr.Ent.k(e)) == False{} : Bool}:
   match B:
@@ -102,8 +102,8 @@ def pt.blw_has(B: List<&2, Tr.Ent>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +bw: {pt.b
       {==}
     case +b <> +bs:
       +i = Tr.above(Tr.Ent.k(b), e <> r)
-      +ne = LNat.pt.lt_ne(Tr.Ent.k(b), Tr.Ent.k(e), LLogicBool.tree.pt.and_l(i, pt.blw(bs, e <> r), bw))
-      Equal.trans(Bool, Tr.has(b <> bs, Tr.Ent.k(e)), Tr.has(bs, Tr.Ent.k(e)), False{}, LATreeHas.pt.has_miss(b, bs, Tr.Ent.k(e), ne), pt.blw_has(bs, e, r, LLogicBool.tree.pt.and_r(i, pt.blw(bs, e <> r), bw)))
+      +ne = LNat.pt.lt_ne(Tr.Ent.k(b), Tr.Ent.k(e), LLogicBool.and_l(i, pt.blw(bs, e <> r), bw))
+      Equal.trans(Bool, Tr.has(b <> bs, Tr.Ent.k(e)), Tr.has(bs, Tr.Ent.k(e)), False{}, LATreeHas.pt.has_miss(b, bs, Tr.Ent.k(e), ne), pt.blw_has(bs, e, r, LLogicBool.and_r(i, pt.blw(bs, e <> r), bw)))
 
 # a key above a parent is not the root
 def pt.lt_nz(+p: Nat, k: Nat, lt: {Nat.is_lt(p, k) == True{} : Bool}) -> {Bool.not(Nat.is_eq(k, 0n)) == True{} : Bool}:
@@ -132,10 +132,10 @@ def pt.ob_drop(+gone: List<&2, Nat>, +x: Nat, +B: List<&2, Tr.Ent>, +e: Tr.Ent, 
       +d = Bool.and(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(R, p)))
       +nz = pt.all_hit(gone, z => Bool.not(Nat.is_eq(z, 0n)), p, i2)(eh)
       +nb = pt.all_hit(gone, z => Bool.not(Tr.has(B, z)), p, i3)(eh)
-      +sr = LLogicBool.tree.pt.and_r(Tr.above(k, r), Tr.sorted(r), st)
-      +ap = LATreeAbove.pt.above_prune_go(r, g2, Tr.gone.at(r, g2), p, LATreeAbove.pt.above_lt(p, k, r, lt, LLogicBool.tree.pt.and_l(Tr.above(k, r), Tr.sorted(r), st)), sr)
+      +sr = LLogicBool.and_r(Tr.above(k, r), Tr.sorted(r), st)
+      +ap = LATreeAbove.pt.above_prune_go(r, g2, Tr.gone.at(r, g2), p, LATreeAbove.pt.above_lt(p, k, r, lt, LLogicBool.and_l(Tr.above(k, r), Tr.sorted(r), st)), sr)
       +np = LATreeHas.pt.has_below(P, p, ap, LATreeSorted.pt.sorted_prune_go(r, g2, Tr.gone.at(r, g2), sr))
-      LABool.pt.or_tr(Nat.is_eq(k, x), d, LBool.tree.pt.and_t(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(R, p)), nz, pt.not_has_app(B, P, p, LLogicBool.pt.not_f(Tr.has(B, p), nb), np)))
+      LABool.pt.or_tr(Nat.is_eq(k, x), d, LBool.tree.pt.and_t(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(R, p)), nz, pt.not_has_app(B, P, p, LLogicBool.not_true_implies_false(Tr.has(B, p), nb), np)))
 
 def pt.ob_go(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, eh: {Tr.gone.at(s, gone) == hit : Bool}, +x: Nat, +t: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +i1: pt.All(gone, z => Bool.or(Nat.is_eq(z, x), Tr.above(z, s))), +i2: pt.All(gone, z => Bool.not(Nat.is_eq(z, 0n))), +i3: pt.All(gone, z => Bool.not(Tr.has(B, z))), +bw: {pt.blw(B, s) == True{} : Bool}, +st: {Tr.sorted(s) == True{} : Bool}, +rs: {Tr.rooted.go(s, t) == True{} : Bool}) -> {Tr.only_below(s, x, List.append(&2, Tr.Ent, B, Tr.prune.go(s, gone, hit))) == True{} : Bool}:
   match s:
@@ -148,13 +148,13 @@ def pt.ob_go(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, eh: {Tr.gone.
           +p = Tr.Ent.p(e)
           +g2 = {k <> gone : List<&2, Nat>}
           +R = List.append(&2, Tr.Ent, B, Tr.prune.go(r, g2, Tr.gone.at(r, g2)))
-          +lt = LLogicBool.tree.pt.and_l(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(t, p)), LLogicBool.tree.pt.and_l(Tr.ok(t, k, p), Tr.rooted.go(r, t), rs))
-          +ak = LLogicBool.tree.pt.and_l(Tr.above(k, r), Tr.sorted(r), st)
+          +lt = LLogicBool.and_l(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(t, p)), LLogicBool.and_l(Tr.ok(t, k, p), Tr.rooted.go(r, t), rs))
+          +ak = LLogicBool.and_l(Tr.above(k, r), Tr.sorted(r), st)
           +hd = LABool.pt.or_tr(Tr.has(R, k), Bool.or(Nat.is_eq(k, x), Bool.and(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(R, p)))), pt.ob_drop(gone, x, B, e, r, Tr.elem(gone, k), {==}, eh, i1, i2, i3, lt, st))
           +j1 = {(LABool.pt.or_tr(Nat.is_eq(k, x), Tr.above(k, r), ak), pt.gl_tail(gone, x, e, r, i1, st)) : pt.All(g2, z => Bool.or(Nat.is_eq(z, x), Tr.above(z, r)))}
           +j2 = {(pt.lt_nz(p, k, lt), i2) : pt.All(g2, z => Bool.not(Nat.is_eq(z, 0n)))}
           +j3 = {(LBool.pt.not_t(Tr.has(B, k), pt.blw_has(B, e, r, bw)), i3) : pt.All(g2, z => Bool.not(Tr.has(B, z)))}
-          +tl = pt.ob_go(r, g2, Tr.gone.at(r, g2), {==}, x, t, B, j1, j2, j3, pt.blw_tail(B, e, r, bw, st), LLogicBool.tree.pt.and_r(Tr.above(k, r), Tr.sorted(r), st), LLogicBool.tree.pt.and_r(Tr.ok(t, k, p), Tr.rooted.go(r, t), rs))
+          +tl = pt.ob_go(r, g2, Tr.gone.at(r, g2), {==}, x, t, B, j1, j2, j3, pt.blw_tail(B, e, r, bw, st), LLogicBool.and_r(Tr.above(k, r), Tr.sorted(r), st), LLogicBool.and_r(Tr.ok(t, k, p), Tr.rooted.go(r, t), rs))
           LBool.tree.pt.and_t(Bool.or(Tr.has(R, k), Bool.or(Nat.is_eq(k, x), Bool.and(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(R, p))))), Tr.only_below(r, x, R), hd, tl)
         case False{}:
           +k = Tr.Ent.k(e)
@@ -162,11 +162,11 @@ def pt.ob_go(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, eh: {Tr.gone.
           +P = Tr.prune.go(r, gone, Tr.gone.at(r, gone))
           +R = List.append(&2, Tr.Ent, B, e <> P)
           +B2 = List.append(&2, Tr.Ent, B, [e])
-          +ak = LLogicBool.tree.pt.and_l(Tr.above(k, r), Tr.sorted(r), st)
+          +ak = LLogicBool.and_l(Tr.above(k, r), Tr.sorted(r), st)
           +hd = LABool.pt.or_tl(Tr.has(R, k), Bool.or(Nat.is_eq(k, x), Bool.and(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(R, p)))), LATreeHas.pt.has_app_r(B, e <> P, k, LATreeHas.pt.has_head(e, P)))
           +j3 = pt.ng_snoc(gone, B, e, i3, LALogic.pt.or_l(Tr.elem(gone, k), Tr.elem(gone, p), eh))
           +bw2 = pt.blw_snoc(B, e, r, pt.blw_tail(B, e, r, bw, st), ak)
-          +ih = pt.ob_go(r, gone, Tr.gone.at(r, gone), {==}, x, t, B2, pt.gl_tail(gone, x, e, r, i1, st), i2, j3, bw2, LLogicBool.tree.pt.and_r(Tr.above(k, r), Tr.sorted(r), st), LLogicBool.tree.pt.and_r(Tr.ok(t, k, p), Tr.rooted.go(r, t), rs))
+          +ih = pt.ob_go(r, gone, Tr.gone.at(r, gone), {==}, x, t, B2, pt.gl_tail(gone, x, e, r, i1, st), i2, j3, bw2, LLogicBool.and_r(Tr.above(k, r), Tr.sorted(r), st), LLogicBool.and_r(Tr.ok(t, k, p), Tr.rooted.go(r, t), rs))
           +tl = Equal.trans(Bool, Tr.only_below(r, x, R), Tr.only_below(r, x, List.append(&2, Tr.Ent, B2, P)), True{}, Equal.cong(List<&2, Tr.Ent>, Bool, l => Tr.only_below(r, x, l), R, List.append(&2, Tr.Ent, B2, P), Equal.sym(List<&2, Tr.Ent>, List.append(&2, Tr.Ent, B2, P), R, LAList.pt.app_snoc(B, e, P))), ih)
           LBool.tree.pt.and_t(Bool.or(Tr.has(R, k), Bool.or(Nat.is_eq(k, x), Bool.and(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(R, p))))), Tr.only_below(r, x, R), hd, tl)
 
@@ -175,7 +175,7 @@ def pt.only_below_nz(+t: List<&2, Tr.Ent>, +good: {Tr.sound(t) == True{} : Bool}
   +i1 = {(LABool.pt.or_tl(Nat.is_eq(x, x), Tr.above(x, t), Equal.sym(Bool, True{}, Nat.is_eq(x, x), LANat.pt.eq_refl(x))), Unit{}) : pt.All([x], z => Bool.or(Nat.is_eq(z, x), Tr.above(z, t)))}
   +i2 = {(LBool.pt.not_t(Nat.is_eq(x, 0n), nz), Unit{}) : pt.All([x], z => Bool.not(Nat.is_eq(z, 0n)))}
   +i3 = {({==}, Unit{}) : pt.All([x], z => Bool.not(Tr.has(Nil{}, z)))}
-  pt.ob_go(t, [x], Tr.gone.at(t, [x]), {==}, x, t, Nil{}, i1, i2, i3, {==}, LLogicBool.tree.pt.and_l(Tr.sorted(t), Tr.rooted(t), good), LLogicBool.tree.pt.and_r(Tr.sorted(t), Tr.rooted(t), good))
+  pt.ob_go(t, [x], Tr.gone.at(t, [x]), {==}, x, t, Nil{}, i1, i2, i3, {==}, LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), good), LLogicBool.and_r(Tr.sorted(t), Tr.rooted(t), good))
 
 # a tree that keeps every node drops none
 def pt.ob_all(s: List<&2, Tr.Ent>, +x: Nat, +r: List<&2, Tr.Ent>, +ah: {LALogic.pt.allhas(s, r) == True{} : Bool}) -> {Tr.only_below(s, x, r) == True{} : Bool}:
@@ -185,7 +185,7 @@ def pt.ob_all(s: List<&2, Tr.Ent>, +x: Nat, +r: List<&2, Tr.Ent>, +ah: {LALogic.
     case +e <> +rest:
       +i = Tr.has(r, Tr.Ent.k(e))
       +o = Bool.or(Nat.is_eq(Tr.Ent.k(e), x), Bool.and(Bool.not(Nat.is_eq(Tr.Ent.p(e), 0n)), Bool.not(Tr.has(r, Tr.Ent.p(e)))))
-      LBool.tree.pt.and_t(Bool.or(i, o), Tr.only_below(rest, x, r), LABool.pt.or_tl(i, o, LLogicBool.tree.pt.and_l(i, LALogic.pt.allhas(rest, r), ah)), pt.ob_all(rest, x, r, LLogicBool.tree.pt.and_r(i, LALogic.pt.allhas(rest, r), ah)))
+      LBool.tree.pt.and_t(Bool.or(i, o), Tr.only_below(rest, x, r), LABool.pt.or_tl(i, o, LLogicBool.and_l(i, LALogic.pt.allhas(rest, r), ah)), pt.ob_all(rest, x, r, LLogicBool.and_r(i, LALogic.pt.allhas(rest, r), ah)))
 
 # a delete of the root changes nothing; of a node, removes its subtree
 def delete_only_below(+t: List<&2, Tr.Ent>, +good: {Tr.sound(t) == True{} : Bool}, +x: Nat) -> {Tr.only_below(t, x, Tr.apply(t, Tr.Do{Tr.Del{x}})) == True{} : Bool}:

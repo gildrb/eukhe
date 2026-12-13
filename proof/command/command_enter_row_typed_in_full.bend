@@ -70,7 +70,7 @@ def ef_namesm(+x: List<&2, Nat>, m: Maybe<&2, Cmd.Ent>) -> Bool:
 def ef_hit_names(+q: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, c: Cmd.Ent, h: {CommandNamed.cmd_alias_hit(q, x, c) == True{} : Bool}) -> {CommandNamed.cmd_names(x, c) == True{} : Bool}:
   match c:
     case Cmd.Ent{+p, +a, r, f, g}:
-      LBool.ppr.or_r(Command.cmd_eq(x, Command.cmd_last(p)), Command.cmd_in(x, a), LLogicBool.cb_and_r(Command.cmd_is_kid(q, p), Command.cmd_in(x, a), h))
+      LBool.ppr.or_r(Command.cmd_eq(x, Command.cmd_last(p)), Command.cmd_in(x, a), LLogicBool.and_r(Command.cmd_is_kid(q, p), Command.cmd_in(x, a), h))
 
 def ef_namesm_at(b: Bool, +c: Cmd.Ent, -m: Maybe<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, hb: {CommandNamed.cmd_alias_hit(q, x, c) == b : Bool}, ih: {ef_namesm(x, m) == True{} : Bool}) -> {ef_namesm(x, Command.cmd_first.at(b, c, m)) == True{} : Bool}:
   match b:

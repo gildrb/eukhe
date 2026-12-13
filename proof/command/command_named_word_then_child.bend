@@ -27,7 +27,7 @@ def CommandNamed.command_named_word_then_child(t, q, w, e, gs, n, x, e2, s, ok, 
   +dP = LACommandNamed.nm_named_decl(t, q, w, e, hit2)
   +e1 = LACommandNamed.nm_first.of(Command.cmd_lookup(t, pe), dP)
   +first = LACommandNamed.nm_first.eq(Command.cmd_lookup(t, pe), dP)
-  +ty = LLogicBool.cb_and_l(Command.cmd_typed(y), Command.cmd_eq(Command.cmd_lower(y), y), LACommandNamed.nm_canon_name(t, q, w, e, e1, ok2, hit2, first))
+  +ty = LLogicBool.and_l(Command.cmd_typed(y), Command.cmd_eq(Command.cmd_lower(y), y), LACommandNamed.nm_canon_name(t, q, w, e, e1, ok2, hit2, first))
   +hy = LACommandNamed.nm_canon_hit(t, q, w, e, e1, ok2, hit2, first)
   +hx = LA.cb_typed_spaceless(x, next2)
   +Y = LACommandNamed.nm_tail(s)

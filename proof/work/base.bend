@@ -18,12 +18,12 @@ import ../base/wire.bend as LWire
 def wk.blk_rt(b: Pr.Blk, +rest: String, +h: {Work.wk_blk_fits(b) == True{} : Bool}) -> {FW.get_blk(Work.wk_spell_blk(b, rest)) == Wr.Got{b, rest} : Wr.Dec<Pr.Blk>}:
   match b:
     case Pr.Call{+k, +f}:
-      %LWire.pw6.nat(k, Wr.put_nat(f, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(k), LawsBase.wire_fits(f), h)) : {FW.get_blk.call(_) == Wr.Got{Pr.Call{k, f}, rest} : Wr.Dec<Pr.Blk>}
-      %LWire.pw6.nat(f, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(k), LawsBase.wire_fits(f), h)) : {FW.get_blk.call.fp(k, _) == Wr.Got{Pr.Call{k, f}, rest} : Wr.Dec<Pr.Blk>}
+      %LWire.pw6.nat(k, Wr.put_nat(f, rest), LLogicBool.and_l(LawsBase.wire_fits(k), LawsBase.wire_fits(f), h)) : {FW.get_blk.call(_) == Wr.Got{Pr.Call{k, f}, rest} : Wr.Dec<Pr.Blk>}
+      %LWire.pw6.nat(f, rest, LLogicBool.and_r(LawsBase.wire_fits(k), LawsBase.wire_fits(f), h)) : {FW.get_blk.call.fp(k, _) == Wr.Got{Pr.Call{k, f}, rest} : Wr.Dec<Pr.Blk>}
       {==}
     case Pr.Res{+k, +f}:
-      %LWire.pw6.nat(k, Wr.put_nat(f, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(k), LawsBase.wire_fits(f), h)) : {FW.get_blk.res(_) == Wr.Got{Pr.Res{k, f}, rest} : Wr.Dec<Pr.Blk>}
-      %LWire.pw6.nat(f, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(k), LawsBase.wire_fits(f), h)) : {FW.get_blk.res.fp(k, _) == Wr.Got{Pr.Res{k, f}, rest} : Wr.Dec<Pr.Blk>}
+      %LWire.pw6.nat(k, Wr.put_nat(f, rest), LLogicBool.and_l(LawsBase.wire_fits(k), LawsBase.wire_fits(f), h)) : {FW.get_blk.res(_) == Wr.Got{Pr.Res{k, f}, rest} : Wr.Dec<Pr.Blk>}
+      %LWire.pw6.nat(f, rest, LLogicBool.and_r(LawsBase.wire_fits(k), LawsBase.wire_fits(f), h)) : {FW.get_blk.res.fp(k, _) == Wr.Got{Pr.Res{k, f}, rest} : Wr.Dec<Pr.Blk>}
       {==}
     case Pr.Txt{}:
       {==}
@@ -55,10 +55,10 @@ def wk.b.put_list(+xs: List<&2, Pr.Blk>, +rest: String) -> {Wr.put_list(~Pr.Blk,
   Equal.cong(Nat & String, String, x => Wr.put_list.fin(x), Wr.put_list.go(~Pr.Blk, ~Work.wk_spell_blk, xs, rest), (List.length(&2, Pr.Blk, xs), wk.b.items(xs, rest)), wk.b.put_go(xs, rest))
 
 def wk.b.fit_l(x: Pr.Blk, -xs: List<&2, Pr.Blk>, h: {Work.wk_blks_fit(x <> xs) == True{} : Bool}) -> {Work.wk_blk_fits(x) == True{} : Bool}:
-  LLogicBool.wr_and_l(Work.wk_blk_fits(x), Work.wk_blks_fit(xs), h)
+  LLogicBool.and_l(Work.wk_blk_fits(x), Work.wk_blks_fit(xs), h)
 
 def wk.b.fit_r(x: Pr.Blk, -xs: List<&2, Pr.Blk>, h: {Work.wk_blks_fit(x <> xs) == True{} : Bool}) -> {Work.wk_blks_fit(xs) == True{} : Bool}:
-  LLogicBool.wr_and_r(Work.wk_blk_fits(x), Work.wk_blks_fit(xs), h)
+  LLogicBool.and_r(Work.wk_blk_fits(x), Work.wk_blks_fit(xs), h)
 
 def wk.b.list_go(xs: List<&2, Pr.Blk>, +x: Pr.Blk, +rest: String, +hf: {Work.wk_blks_fit(x <> xs) == True{} : Bool}) -> {Wr.get_list.go(~Pr.Blk, ~FW.get_blk, List.length(&2, Pr.Blk, xs), FW.get_blk(Work.wk_spell_blk(x, wk.b.items(xs, rest)))) == Wr.Got{x <> xs, rest} : Wr.Dec<List<&2, Pr.Blk>>}:
   match xs:
@@ -87,9 +87,9 @@ def wk.ent_rt(e: Pr.Ent, +rest: String, +h: {Work.wk_ent_fits(e) == True{} : Boo
   match e:
     case Pr.Ent{+i, +bs}:
       +lf = Bool.and(LawsBase.wire_fits(List.length(&2, Pr.Blk, bs)), Work.wk_blks_fit(bs))
-      +hr = LLogicBool.wr_and_r(LawsBase.wire_fits(i), lf, h)
-      %LWire.pw6.nat(i, Wr.put_list(~Pr.Blk, ~Work.wk_spell_blk, bs, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(i), lf, h)) : {FW.get_ent.go(_) == Wr.Got{Pr.Ent{i, bs}, rest} : Wr.Dec<Pr.Ent>}
-      %Equal.sym(Wr.Dec<List<&2, Pr.Blk>>, Wr.get_list(~Pr.Blk, ~FW.get_blk, Wr.put_list(~Pr.Blk, ~Work.wk_spell_blk, bs, rest)), Wr.Got{bs, rest}, wk.b.list_rt(bs, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Pr.Blk, bs)), Work.wk_blks_fit(bs), hr), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Pr.Blk, bs)), Work.wk_blks_fit(bs), hr))) : {FW.get_ent.bs(i, _) == Wr.Got{Pr.Ent{i, bs}, rest} : Wr.Dec<Pr.Ent>}
+      +hr = LLogicBool.and_r(LawsBase.wire_fits(i), lf, h)
+      %LWire.pw6.nat(i, Wr.put_list(~Pr.Blk, ~Work.wk_spell_blk, bs, rest), LLogicBool.and_l(LawsBase.wire_fits(i), lf, h)) : {FW.get_ent.go(_) == Wr.Got{Pr.Ent{i, bs}, rest} : Wr.Dec<Pr.Ent>}
+      %Equal.sym(Wr.Dec<List<&2, Pr.Blk>>, Wr.get_list(~Pr.Blk, ~FW.get_blk, Wr.put_list(~Pr.Blk, ~Work.wk_spell_blk, bs, rest)), Wr.Got{bs, rest}, wk.b.list_rt(bs, rest, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Pr.Blk, bs)), Work.wk_blks_fit(bs), hr), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Pr.Blk, bs)), Work.wk_blks_fit(bs), hr))) : {FW.get_ent.bs(i, _) == Wr.Got{Pr.Ent{i, bs}, rest} : Wr.Dec<Pr.Ent>}
       {==}
 
 # the items of a list of entries, then rest
@@ -113,10 +113,10 @@ def wk.e.put_list(+xs: List<&2, Pr.Ent>, +rest: String) -> {Wr.put_list(~Pr.Ent,
   Equal.cong(Nat & String, String, x => Wr.put_list.fin(x), Wr.put_list.go(~Pr.Ent, ~Work.wk_spell_ent, xs, rest), (List.length(&2, Pr.Ent, xs), wk.e.items(xs, rest)), wk.e.put_go(xs, rest))
 
 def wk.e.fit_l(x: Pr.Ent, -xs: List<&2, Pr.Ent>, h: {Work.wk_ents_fit(x <> xs) == True{} : Bool}) -> {Work.wk_ent_fits(x) == True{} : Bool}:
-  LLogicBool.wr_and_l(Work.wk_ent_fits(x), Work.wk_ents_fit(xs), h)
+  LLogicBool.and_l(Work.wk_ent_fits(x), Work.wk_ents_fit(xs), h)
 
 def wk.e.fit_r(x: Pr.Ent, -xs: List<&2, Pr.Ent>, h: {Work.wk_ents_fit(x <> xs) == True{} : Bool}) -> {Work.wk_ents_fit(xs) == True{} : Bool}:
-  LLogicBool.wr_and_r(Work.wk_ent_fits(x), Work.wk_ents_fit(xs), h)
+  LLogicBool.and_r(Work.wk_ent_fits(x), Work.wk_ents_fit(xs), h)
 
 def wk.e.list_go(xs: List<&2, Pr.Ent>, +x: Pr.Ent, +rest: String, +hf: {Work.wk_ents_fit(x <> xs) == True{} : Bool}) -> {Wr.get_list.go(~Pr.Ent, ~FW.get_ent, List.length(&2, Pr.Ent, xs), FW.get_ent(Work.wk_spell_ent(x, wk.e.items(xs, rest)))) == Wr.Got{x <> xs, rest} : Wr.Dec<List<&2, Pr.Ent>>}:
   match xs:
@@ -155,12 +155,12 @@ def wk.ev_rt(e: Pr.Ev, +rest: String, +h: {Work.wk_ev_fits(e) == True{} : Bool})
     case Pr.View{+at, +es}:
       +x = Wr.put_list(~Pr.Ent, ~Work.wk_spell_ent, es, rest)
       +lf = Bool.and(LawsBase.wire_fits(List.length(&2, Pr.Ent, es)), Work.wk_ents_fit(es))
-      +hr = LLogicBool.wr_and_r(LawsBase.core_mfits(at), lf, h)
-      %Equal.sym(Wr.Dec<Maybe<&2, Nat>>, FW.get_at(Work.wk_spell_at(at, x)), Wr.Got{at, x}, wk.at_rt(at, x, LLogicBool.wr_and_l(LawsBase.core_mfits(at), lf, h))) : {FW.get_ev.at(_) == Wr.Got{Pr.View{at, es}, rest} : Wr.Dec<Pr.Ev>}
-      %Equal.sym(Wr.Dec<List<&2, Pr.Ent>>, Wr.get_list(~Pr.Ent, ~FW.get_ent, x), Wr.Got{es, rest}, wk.e.list_rt(es, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Pr.Ent, es)), Work.wk_ents_fit(es), hr), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Pr.Ent, es)), Work.wk_ents_fit(es), hr))) : {FW.get_ev.view(at, _) == Wr.Got{Pr.View{at, es}, rest} : Wr.Dec<Pr.Ev>}
+      +hr = LLogicBool.and_r(LawsBase.core_mfits(at), lf, h)
+      %Equal.sym(Wr.Dec<Maybe<&2, Nat>>, FW.get_at(Work.wk_spell_at(at, x)), Wr.Got{at, x}, wk.at_rt(at, x, LLogicBool.and_l(LawsBase.core_mfits(at), lf, h))) : {FW.get_ev.at(_) == Wr.Got{Pr.View{at, es}, rest} : Wr.Dec<Pr.Ev>}
+      %Equal.sym(Wr.Dec<List<&2, Pr.Ent>>, Wr.get_list(~Pr.Ent, ~FW.get_ent, x), Wr.Got{es, rest}, wk.e.list_rt(es, rest, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Pr.Ent, es)), Work.wk_ents_fit(es), hr), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Pr.Ent, es)), Work.wk_ents_fit(es), hr))) : {FW.get_ev.view(at, _) == Wr.Got{Pr.View{at, es}, rest} : Wr.Dec<Pr.Ev>}
       {==}
     case Pr.Page{+es}:
-      %Equal.sym(Wr.Dec<List<&2, Pr.Ent>>, Wr.get_list(~Pr.Ent, ~FW.get_ent, Wr.put_list(~Pr.Ent, ~Work.wk_spell_ent, es, rest)), Wr.Got{es, rest}, wk.e.list_rt(es, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Pr.Ent, es)), Work.wk_ents_fit(es), h), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Pr.Ent, es)), Work.wk_ents_fit(es), h))) : {FW.get_ev.page(_) == Wr.Got{Pr.Page{es}, rest} : Wr.Dec<Pr.Ev>}
+      %Equal.sym(Wr.Dec<List<&2, Pr.Ent>>, Wr.get_list(~Pr.Ent, ~FW.get_ent, Wr.put_list(~Pr.Ent, ~Work.wk_spell_ent, es, rest)), Wr.Got{es, rest}, wk.e.list_rt(es, rest, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Pr.Ent, es)), Work.wk_ents_fit(es), h), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Pr.Ent, es)), Work.wk_ents_fit(es), h))) : {FW.get_ev.page(_) == Wr.Got{Pr.Page{es}, rest} : Wr.Dec<Pr.Ev>}
       {==}
     case Pr.Note{+x}:
       %LWire.pw6.nat(x, rest, h) : {FW.get_ev.note(_) == Wr.Got{Pr.Note{x}, rest} : Wr.Dec<Pr.Ev>}

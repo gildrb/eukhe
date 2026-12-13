@@ -81,7 +81,7 @@ def wnm.hi_nz(e: Nat, h: {Bool.and(Nat.is_lt(0n, e), Nat.is_lt(e, 10n)) == True{
     case 0n:
       LLogicLogic.absurd({LLogicBool.wn_nz10(0n) == True{} : Bool}, h)
     case 1n++q:
-      wnm.is_lt(1n+q, LLogicBool.wn_and_r(Nat.is_lt(0n, 1n+q), Nat.is_lt(1n+q, 10n), h))
+      wnm.is_lt(1n+q, LLogicBool.and_r(Nat.is_lt(0n, 1n+q), Nat.is_lt(1n+q, 10n), h))
 
 # the table's canonical digits above the lowest are the laws' high part
 def wnm.high(u: List<&2, Nat>, +e: Nat, +c: {LLogicBool.wn_okc(u, e) == True{} : Bool}) -> {Wire.wire_numeral.high(u, e) == True{} : Bool}:
@@ -90,8 +90,8 @@ def wnm.high(u: List<&2, Nat>, +e: Nat, +c: {LLogicBool.wn_okc(u, e) == True{} :
       wnm.nz_hi(e, c)
     case Con{+f, +v}:
       wnm.and_tt(Nat.is_lt(e, 10n), Wire.wire_numeral.high(v, f),
-        wnm.lt_is(e, LLogicBool.wn_and_l(LLogicBool.wn_lt10(e), LLogicBool.wn_okc(v, f), c)),
-        wnm.high(v, f, LLogicBool.wn_and_r(LLogicBool.wn_lt10(e), LLogicBool.wn_okc(v, f), c)))
+        wnm.lt_is(e, LLogicBool.and_l(LLogicBool.wn_lt10(e), LLogicBool.wn_okc(v, f), c)),
+        wnm.high(v, f, LLogicBool.and_r(LLogicBool.wn_lt10(e), LLogicBool.wn_okc(v, f), c)))
 
 # and back
 def wnm.okc(u: List<&2, Nat>, +e: Nat, +h: {Wire.wire_numeral.high(u, e) == True{} : Bool}) -> {LLogicBool.wn_okc(u, e) == True{} : Bool}:
@@ -100,8 +100,8 @@ def wnm.okc(u: List<&2, Nat>, +e: Nat, +h: {Wire.wire_numeral.high(u, e) == True
       wnm.hi_nz(e, h)
     case Con{+f, +v}:
       wnm.and_tt(LLogicBool.wn_lt10(e), LLogicBool.wn_okc(v, f),
-        wnm.is_lt(e, LLogicBool.wn_and_l(Nat.is_lt(e, 10n), Wire.wire_numeral.high(v, f), h)),
-        wnm.okc(v, f, LLogicBool.wn_and_r(Nat.is_lt(e, 10n), Wire.wire_numeral.high(v, f), h)))
+        wnm.is_lt(e, LLogicBool.and_l(Nat.is_lt(e, 10n), Wire.wire_numeral.high(v, f), h)),
+        wnm.okc(v, f, LLogicBool.and_r(Nat.is_lt(e, 10n), Wire.wire_numeral.high(v, f), h)))
 
 # a canonical digit list of the table is a numeral of the laws
 def wnm.from(t: List<&2, Nat>, +d: Nat, +c: {LLogicBool.wn_okc(t, d) == True{} : Bool}) -> {Wire.wire_numeral.from(d, t) == True{} : Bool}:
@@ -110,14 +110,14 @@ def wnm.from(t: List<&2, Nat>, +d: Nat, +c: {LLogicBool.wn_okc(t, d) == True{} :
       wnm.lt_is(d, LAWire.wn_nz_lt(d, c))
     case Con{+e, +u}:
       wnm.and_tt(Nat.is_lt(d, 10n), Wire.wire_numeral.high(u, e),
-        wnm.lt_is(d, LLogicBool.wn_and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c)),
-        wnm.high(u, e, LLogicBool.wn_and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c)))
+        wnm.lt_is(d, LLogicBool.and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c)),
+        wnm.high(u, e, LLogicBool.and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c)))
 
 # a numeral of the laws with two digits or more is canonical in the table
 def wnm.okc_from(+d: Nat, +e: Nat, +u: List<&2, Nat>, +h: {Wire.wire_numeral.from(d, e <> u) == True{} : Bool}) -> {LLogicBool.wn_okc(e <> u, d) == True{} : Bool}:
   wnm.and_tt(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e),
-    wnm.is_lt(d, LLogicBool.wn_and_l(Nat.is_lt(d, 10n), Wire.wire_numeral.high(u, e), h)),
-    wnm.okc(u, e, LLogicBool.wn_and_r(Nat.is_lt(d, 10n), Wire.wire_numeral.high(u, e), h)))
+    wnm.is_lt(d, LLogicBool.and_l(Nat.is_lt(d, 10n), Wire.wire_numeral.high(u, e), h)),
+    wnm.okc(u, e, LLogicBool.and_r(Nat.is_lt(d, 10n), Wire.wire_numeral.high(u, e), h)))
 
 # the laws' value is the table's
 def wnm.value(ds: List<&2, Nat>) -> {Wire.wire_value(ds) == LLogicNat.wo_value(ds) : Nat}:
@@ -134,5 +134,5 @@ def wnm.emit(t: List<&2, Nat>, +d: Nat, acc: String, +c: {LLogicBool.wn_okc(t, d
       %LWireDec.wdec.char(d, LAWire.wn_nz_lt(d, c)) : {SCon{Wr.dchar(d), acc} == SCon{_, acc} : String}
       {==}
     case Con{+e, +u}:
-      %LWireDec.wdec.char(d, LLogicBool.wn_and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c)) : {LLogicString.wn_emit(e <> u, SCon{Wr.dchar(d), acc}) == Wire.wire_numeral_chars(e <> u, SCon{_, acc}) : String}
-      wnm.emit(u, e, SCon{Wr.dchar(d), acc}, LLogicBool.wn_and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c))
+      %LWireDec.wdec.char(d, LLogicBool.and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c)) : {LLogicString.wn_emit(e <> u, SCon{Wr.dchar(d), acc}) == Wire.wire_numeral_chars(e <> u, SCon{_, acc}) : String}
+      wnm.emit(u, e, SCon{Wr.dchar(d), acc}, LLogicBool.and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c))

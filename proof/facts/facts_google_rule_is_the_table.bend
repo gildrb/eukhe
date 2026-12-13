@@ -51,8 +51,8 @@ def pf.table_at(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, l: Fx.Lv, ml: {Nat.is_le
 def pf.facts_google_rule_is_the_table(+b: Fx.Budgets, +l: Fx.Lv, +ordered: {Fx.Budgets.ordered(b) == True{} : Bool}) -> {Fx.gtokens(b, Fx.Customs.none(), l) == Fx.Budgets.at(b, l) : Nat}:
   match b:
     case Fx.Budgets{+mi, +lo, +me, +hi}:
-      +rest = LLogicBool.pq.and_r(Nat.is_le(mi, lo), Bool.and(Nat.is_le(lo, me), Nat.is_le(me, hi)), ordered)
-      pf.table_at(mi, lo, me, hi, l, LLogicBool.pq.and_l(Nat.is_le(mi, lo), Bool.and(Nat.is_le(lo, me), Nat.is_le(me, hi)), ordered), LLogicBool.pq.and_l(Nat.is_le(lo, me), Nat.is_le(me, hi), rest), LLogicBool.pq.and_r(Nat.is_le(lo, me), Nat.is_le(me, hi), rest))
+      +rest = LLogicBool.and_r(Nat.is_le(mi, lo), Bool.and(Nat.is_le(lo, me), Nat.is_le(me, hi)), ordered)
+      pf.table_at(mi, lo, me, hi, l, LLogicBool.and_l(Nat.is_le(mi, lo), Bool.and(Nat.is_le(lo, me), Nat.is_le(me, hi)), ordered), LLogicBool.and_l(Nat.is_le(lo, me), Nat.is_le(me, hi), rest), LLogicBool.and_r(Nat.is_le(lo, me), Nat.is_le(me, hi), rest))
 
 def Facts.facts_google_rule_is_the_table(b, l, ordered):
   pf.facts_google_rule_is_the_table(b, l, ordered)

@@ -458,10 +458,10 @@ def pw6.mnat(m: Maybe<&2, Nat>, +rest: String, +h: {LawsBase.wire_mfits(m) == Tr
 def pw6.w(w: Ch.W, +rest: String, +h: {Child.wire_w_fits(w) == True{} : Bool}) -> {Wr.Got{w, rest} == FCh.get_w(FCh.put_w(w, rest)) : Wr.Dec<Ch.W>}:
   match w:
     case Ch.W{+t, +l, +n}:
-      +ln = LLogicBool.wr_and_r(LawsBase.wire_mfits(t), Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(n)), h)
-      %pw6.mnat(t, Wr.put_nat(l, Wr.put_nat(n, rest)), LLogicBool.wr_and_l(LawsBase.wire_mfits(t), Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(n)), h)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.t(_) : Wr.Dec<Ch.W>}
-      %LWire.pw6.nat(l, Wr.put_nat(n, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(l), LawsBase.wire_fits(n), ln)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.l(t, _) : Wr.Dec<Ch.W>}
-      %LWire.pw6.nat(n, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(l), LawsBase.wire_fits(n), ln)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.n(t, l, _) : Wr.Dec<Ch.W>}
+      +ln = LLogicBool.and_r(LawsBase.wire_mfits(t), Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(n)), h)
+      %pw6.mnat(t, Wr.put_nat(l, Wr.put_nat(n, rest)), LLogicBool.and_l(LawsBase.wire_mfits(t), Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(n)), h)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.t(_) : Wr.Dec<Ch.W>}
+      %LWire.pw6.nat(l, Wr.put_nat(n, rest), LLogicBool.and_l(LawsBase.wire_fits(l), LawsBase.wire_fits(n), ln)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.l(t, _) : Wr.Dec<Ch.W>}
+      %LWire.pw6.nat(n, rest, LLogicBool.and_r(LawsBase.wire_fits(l), LawsBase.wire_fits(n), ln)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.n(t, l, _) : Wr.Dec<Ch.W>}
       {==}
 
 # The entry's spelled wire
@@ -543,17 +543,17 @@ def rt.mnat(m: Maybe<&2, Nat>, +rest: String, +h: {LawsBase.wire_mfits(m) == Tru
 def rt.w(w: Ch.W, +rest: String, +h: {Child.wire_w_fits(w) == True{} : Bool}) -> {Wr.Got{w, rest} == FCh.get_w(Child.ch_spell_w(w, rest)) : Wr.Dec<Ch.W>}:
   match w:
     case Ch.W{+t, +l, +n}:
-      +ln = LLogicBool.wr_and_r(LawsBase.wire_mfits(t), Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(n)), h)
-      %rt.mnat(t, Wr.put_nat(l, Wr.put_nat(n, rest)), LLogicBool.wr_and_l(LawsBase.wire_mfits(t), Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(n)), h)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.t(_) : Wr.Dec<Ch.W>}
-      %LWire.pw6.nat(l, Wr.put_nat(n, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(l), LawsBase.wire_fits(n), ln)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.l(t, _) : Wr.Dec<Ch.W>}
-      %LWire.pw6.nat(n, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(l), LawsBase.wire_fits(n), ln)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.n(t, l, _) : Wr.Dec<Ch.W>}
+      +ln = LLogicBool.and_r(LawsBase.wire_mfits(t), Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(n)), h)
+      %rt.mnat(t, Wr.put_nat(l, Wr.put_nat(n, rest)), LLogicBool.and_l(LawsBase.wire_mfits(t), Bool.and(LawsBase.wire_fits(l), LawsBase.wire_fits(n)), h)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.t(_) : Wr.Dec<Ch.W>}
+      %LWire.pw6.nat(l, Wr.put_nat(n, rest), LLogicBool.and_l(LawsBase.wire_fits(l), LawsBase.wire_fits(n), ln)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.l(t, _) : Wr.Dec<Ch.W>}
+      %LWire.pw6.nat(n, rest, LLogicBool.and_r(LawsBase.wire_fits(l), LawsBase.wire_fits(n), ln)) : {Wr.Got{Ch.W{t, l, n}, rest} == FCh.get_w.n(t, l, _) : Wr.Dec<Ch.W>}
       {==}
 
 def rt.cfg(c: Ch.Cfg, +rest: String, +h: {Child.wire_cfg_fits(c) == True{} : Bool}) -> {Wr.Got{c, rest} == FCh.get_cfg(Child.ch_spell_cfg(c, rest)) : Wr.Dec<Ch.Cfg>}:
   match c:
     case Ch.Cfg{+s, +f}:
-      %LWire.pw6.nat(s, Wr.put_nat(f, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(s), LawsBase.wire_fits(f), h)) : {Wr.Got{Ch.Cfg{s, f}, rest} == FCh.get_cfg.s(_) : Wr.Dec<Ch.Cfg>}
-      %LWire.pw6.nat(f, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(s), LawsBase.wire_fits(f), h)) : {Wr.Got{Ch.Cfg{s, f}, rest} == FCh.get_cfg.f(s, _) : Wr.Dec<Ch.Cfg>}
+      %LWire.pw6.nat(s, Wr.put_nat(f, rest), LLogicBool.and_l(LawsBase.wire_fits(s), LawsBase.wire_fits(f), h)) : {Wr.Got{Ch.Cfg{s, f}, rest} == FCh.get_cfg.s(_) : Wr.Dec<Ch.Cfg>}
+      %LWire.pw6.nat(f, rest, LLogicBool.and_r(LawsBase.wire_fits(s), LawsBase.wire_fits(f), h)) : {Wr.Got{Ch.Cfg{s, f}, rest} == FCh.get_cfg.f(s, _) : Wr.Dec<Ch.Cfg>}
       {==}
 
 def rt.obs(o: Ch.Obs, +rest: String, +h: {Child.wire_obs_fits(o) == True{} : Bool}) -> {Wr.Got{o, rest} == FCh.get_obs(Child.ch_spell_obs(o, rest)) : Wr.Dec<Ch.Obs>}:
@@ -658,8 +658,8 @@ def ct.clock(k: Child.ChClockCut, +rest: String, +fit: {Child.ch_cut_clock_fits(
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(rest), Wr.Bad{}, bad) : {Wr.Bad{} == FCh.get_w.l(t, _) : Wr.Dec<Ch.W>}
       {==}
     case Child.ClkAtTries{+t, +l}:
-      %rt.mnat(t, Wr.put_nat(l, rest), LLogicBool.wr_and_l(LawsBase.wire_mfits(t), LawsBase.wire_fits(l), fit)) : {Wr.Bad{} == FCh.get_w.t(_) : Wr.Dec<Ch.W>}
-      %LWire.pw6.nat(l, rest, LLogicBool.wr_and_r(LawsBase.wire_mfits(t), LawsBase.wire_fits(l), fit)) : {Wr.Bad{} == FCh.get_w.l(t, _) : Wr.Dec<Ch.W>}
+      %rt.mnat(t, Wr.put_nat(l, rest), LLogicBool.and_l(LawsBase.wire_mfits(t), LawsBase.wire_fits(l), fit)) : {Wr.Bad{} == FCh.get_w.t(_) : Wr.Dec<Ch.W>}
+      %LWire.pw6.nat(l, rest, LLogicBool.and_r(LawsBase.wire_mfits(t), LawsBase.wire_fits(l), fit)) : {Wr.Bad{} == FCh.get_w.l(t, _) : Wr.Dec<Ch.W>}
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(rest), Wr.Bad{}, bad) : {Wr.Bad{} == FCh.get_w.n(t, l, _) : Wr.Dec<Ch.W>}
       {==}
 
@@ -677,14 +677,14 @@ def lo.fin(r: FCh.Req, left: Bool) -> String:
 def lo.run(r: FCh.Req, +rest: String, +fits: {Child.ch_req_fits(r) == True{} : Bool}) -> {FCh.ffi(Child.ch_spell_req(r, rest)) == lo.fin(r, Wr.end(rest)) : String}:
   match r:
     case FCh.AskVerdict{+c, +w, +e, +o, +m}:
-      +h1 = LLogicBool.wr_and_r(Child.wire_cfg_fits(c), Bool.and(Child.wire_w_fits(w), Bool.and(LawsBase.wire_fits(e), Child.wire_obs_fits(o))), fits)
-      +h2 = LLogicBool.wr_and_r(Child.wire_w_fits(w), Bool.and(LawsBase.wire_fits(e), Child.wire_obs_fits(o)), h1)
+      +h1 = LLogicBool.and_r(Child.wire_cfg_fits(c), Bool.and(Child.wire_w_fits(w), Bool.and(LawsBase.wire_fits(e), Child.wire_obs_fits(o))), fits)
+      +h2 = LLogicBool.and_r(Child.wire_w_fits(w), Bool.and(LawsBase.wire_fits(e), Child.wire_obs_fits(o)), h1)
       +R = FCh.verdict.fin(Wr.end(rest), c, w, e, o, m)
       %LWire.pw6.nat(0n, Child.ch_spell_cfg(c, Child.ch_spell_w(w, Wr.put_nat(e, Child.ch_spell_obs(o, Child.ch_spell_mode(m, rest))))), {==}) : {FCh.run(_) == R : String}
-      %rt.cfg(c, Child.ch_spell_w(w, Wr.put_nat(e, Child.ch_spell_obs(o, Child.ch_spell_mode(m, rest)))), LLogicBool.wr_and_l(Child.wire_cfg_fits(c), Bool.and(Child.wire_w_fits(w), Bool.and(LawsBase.wire_fits(e), Child.wire_obs_fits(o))), fits)) : {FCh.verdict.c(_) == R : String}
-      %rt.w(w, Wr.put_nat(e, Child.ch_spell_obs(o, Child.ch_spell_mode(m, rest))), LLogicBool.wr_and_l(Child.wire_w_fits(w), Bool.and(LawsBase.wire_fits(e), Child.wire_obs_fits(o)), h1)) : {FCh.verdict.w(c, _) == R : String}
-      %LWire.pw6.nat(e, Child.ch_spell_obs(o, Child.ch_spell_mode(m, rest)), LLogicBool.wr_and_l(LawsBase.wire_fits(e), Child.wire_obs_fits(o), h2)) : {FCh.verdict.e(c, w, _) == R : String}
-      %rt.obs(o, Child.ch_spell_mode(m, rest), LLogicBool.wr_and_r(LawsBase.wire_fits(e), Child.wire_obs_fits(o), h2)) : {FCh.verdict.o(c, w, e, _) == R : String}
+      %rt.cfg(c, Child.ch_spell_w(w, Wr.put_nat(e, Child.ch_spell_obs(o, Child.ch_spell_mode(m, rest)))), LLogicBool.and_l(Child.wire_cfg_fits(c), Bool.and(Child.wire_w_fits(w), Bool.and(LawsBase.wire_fits(e), Child.wire_obs_fits(o))), fits)) : {FCh.verdict.c(_) == R : String}
+      %rt.w(w, Wr.put_nat(e, Child.ch_spell_obs(o, Child.ch_spell_mode(m, rest))), LLogicBool.and_l(Child.wire_w_fits(w), Bool.and(LawsBase.wire_fits(e), Child.wire_obs_fits(o)), h1)) : {FCh.verdict.w(c, _) == R : String}
+      %LWire.pw6.nat(e, Child.ch_spell_obs(o, Child.ch_spell_mode(m, rest)), LLogicBool.and_l(LawsBase.wire_fits(e), Child.wire_obs_fits(o), h2)) : {FCh.verdict.e(c, w, _) == R : String}
+      %rt.obs(o, Child.ch_spell_mode(m, rest), LLogicBool.and_r(LawsBase.wire_fits(e), Child.wire_obs_fits(o), h2)) : {FCh.verdict.o(c, w, e, _) == R : String}
       %rt.mode(m, rest) : {FCh.verdict.m(c, w, e, o, _) == R : String}
       {==}
     case FCh.AskMove{+f, +n}:

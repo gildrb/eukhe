@@ -18,8 +18,8 @@ def pt.rooted_mono_set(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +e: Tr.Ent, 
     case Nil{}:
       {==}
     case +h <> +r:
-      +oh = LLogicBool.tree.pt.and_l(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)
-      +rr = LLogicBool.tree.pt.and_r(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)
+      +oh = LLogicBool.and_l(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)
+      +rr = LLogicBool.and_r(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)
       LBool.tree.pt.and_t(Tr.ok(Tr.set(all, e), Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, Tr.set(all, e)), LATreeOk.pt.ok_set(all, e, Tr.Ent.k(h), Tr.Ent.p(h), oh), pt.rooted_mono_set(r, all, e, rr))
 
 def pt.rooted_set_go(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +e: Tr.Ent, c: Cmp, +rs: {Tr.rooted.go(s, all) == True{} : Bool}, +oe: {Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)) == True{} : Bool}) -> {Tr.rooted.go(Tr.set.go(s, e, c), Tr.set(all, e)) == True{} : Bool}:
@@ -31,11 +31,11 @@ def pt.rooted_set_go(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +e: Tr.Ent, c:
         case LT{}:
           LBool.tree.pt.and_t(Tr.ok(Tr.set(all, e), Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(h <> r, Tr.set(all, e)), LATreeOk.pt.ok_set(all, e, Tr.Ent.k(e), Tr.Ent.p(e), oe), pt.rooted_mono_set(h <> r, all, e, rs))
         case EQ{}:
-          LBool.tree.pt.and_t(Tr.ok(Tr.set(all, e), Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, Tr.set(all, e)), LATreeOk.pt.ok_set(all, e, Tr.Ent.k(e), Tr.Ent.p(e), oe), pt.rooted_mono_set(r, all, e, LLogicBool.tree.pt.and_r(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)))
+          LBool.tree.pt.and_t(Tr.ok(Tr.set(all, e), Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, Tr.set(all, e)), LATreeOk.pt.ok_set(all, e, Tr.Ent.k(e), Tr.Ent.p(e), oe), pt.rooted_mono_set(r, all, e, LLogicBool.and_r(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)))
         case GT{}:
           +na = Tr.set(all, e)
-          +oh = LLogicBool.tree.pt.and_l(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)
-          +rr = LLogicBool.tree.pt.and_r(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)
+          +oh = LLogicBool.and_l(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)
+          +rr = LLogicBool.and_r(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)
           LBool.tree.pt.and_t(Tr.ok(na, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(Tr.set.go(r, e, Tr.first(Tr.Ent.k(e), r)), na), LATreeOk.pt.ok_set(all, e, Tr.Ent.k(h), Tr.Ent.p(h), oh), pt.rooted_set_go(r, all, e, Tr.first(Tr.Ent.k(e), r), rr, oe))
 
 # the nodes prune keeps hang under the root or under kept nodes
@@ -51,7 +51,7 @@ def pt.rooted_prune_go(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, eh:
           +pre2 = List.append(&2, Tr.Ent, pre, [e])
           +c1 = LBool.tree.pt.and_t(Bool.or(Tr.has(b, k), Tr.elem(g2, k)), True{}, LABool.pt.or_tr(Tr.has(b, k), Tr.elem(g2, k), LABool.pt.or_tl(Nat.is_eq(k, k), Tr.elem(gone, k), Equal.sym(Bool, True{}, Nat.is_eq(k, k), LANat.pt.eq_refl(k)))), {==})
           +cv2 = LAList.pt.cov_app(pre, [e], b, g2, LABool.pt.cov_gone(pre, b, gone, k, cv), c1)
-          pt.rooted_prune_go(r, g2, Tr.gone.at(r, g2), {==}, pre2, b, cv2, LLogicBool.tree.pt.and_r(Tr.ok(pre, k, Tr.Ent.p(e)), LALogic.pt.upl(r, pre2), up))
+          pt.rooted_prune_go(r, g2, Tr.gone.at(r, g2), {==}, pre2, b, cv2, LLogicBool.and_r(Tr.ok(pre, k, Tr.Ent.p(e)), LALogic.pt.upl(r, pre2), up))
         case False{}:
           +k = Tr.Ent.k(e)
           +p = Tr.Ent.p(e)
@@ -59,10 +59,10 @@ def pt.rooted_prune_go(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, eh:
           +pre2 = List.append(&2, Tr.Ent, pre, [e])
           +b2 = List.append(&2, Tr.Ent, b, [e])
           +ng = LALogic.pt.or_r(Tr.elem(gone, k), Tr.elem(gone, p), eh)
-          +ok1 = LATreeOk.pt.ok_keep(pre, b, gone, e <> P, k, p, LLogicBool.tree.pt.and_l(Tr.ok(pre, k, p), LALogic.pt.upl(r, pre2), up), cv, ng)
+          +ok1 = LATreeOk.pt.ok_keep(pre, b, gone, e <> P, k, p, LLogicBool.and_l(Tr.ok(pre, k, p), LALogic.pt.upl(r, pre2), up), cv, ng)
           +c2 = LBool.tree.pt.and_t(Bool.or(Tr.has(b2, k), Tr.elem(gone, k)), True{}, LABool.pt.or_tl(Tr.has(b2, k), Tr.elem(gone, k), LATreeHas.pt.has_app_r(b, [e], k, LATreeHas.pt.has_head(e, Nil{}))), {==})
           +cv2 = LAList.pt.cov_app(pre, [e], b2, gone, LATreeHas.pt.cov_b(pre, b, [e], gone, cv), c2)
-          +ih = pt.rooted_prune_go(r, gone, Tr.gone.at(r, gone), {==}, pre2, b2, cv2, LLogicBool.tree.pt.and_r(Tr.ok(pre, k, p), LALogic.pt.upl(r, pre2), up))
+          +ih = pt.rooted_prune_go(r, gone, Tr.gone.at(r, gone), {==}, pre2, b2, cv2, LLogicBool.and_r(Tr.ok(pre, k, p), LALogic.pt.upl(r, pre2), up))
           +eq = LAList.pt.app_snoc(b, e, P)
           +rest = Equal.trans(Bool, Tr.rooted.go(P, List.append(&2, Tr.Ent, b, e <> P)), Tr.rooted.go(P, List.append(&2, Tr.Ent, b2, P)), True{}, Equal.cong(List<&2, Tr.Ent>, Bool, l => Tr.rooted.go(P, l), List.append(&2, Tr.Ent, b, e <> P), List.append(&2, Tr.Ent, b2, P), Equal.sym(List<&2, Tr.Ent>, List.append(&2, Tr.Ent, b2, P), List.append(&2, Tr.Ent, b, e <> P), eq)), ih)
           LBool.tree.pt.and_t(Tr.ok(List.append(&2, Tr.Ent, b, e <> P), k, p), Tr.rooted.go(P, List.append(&2, Tr.Ent, b, e <> P)), ok1, rest)
@@ -72,8 +72,8 @@ def pd.rooted_app_all(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +C: List<&2, 
     case Nil{}:
       {==}
     case +e <> +r:
-      +he = LLogicBool.tree.pt.and_l(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, all), rs)
-      +hr = LLogicBool.tree.pt.and_r(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, all), rs)
+      +he = LLogicBool.and_l(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, all), rs)
+      +hr = LLogicBool.and_r(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, all), rs)
       LBool.tree.pt.and_t(Tr.ok(List.append(&2, Tr.Ent, all, C), Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, List.append(&2, Tr.Ent, all, C)), LATreeOk.pd.ok_app(all, C, Tr.Ent.k(e), Tr.Ent.p(e), he), pd.rooted_app_all(r, all, C, hr))
 
 def pd.rooted_go_app(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +ra: {Tr.rooted.go(A, all) == True{} : Bool}, rb: {Tr.rooted.go(B, all) == True{} : Bool}) -> {Tr.rooted.go(List.append(&2, Tr.Ent, A, B), all) == True{} : Bool}:
@@ -81,8 +81,8 @@ def pd.rooted_go_app(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +all: List<&2, T
     case Nil{}:
       rb
     case +e <> +r:
-      +he = LLogicBool.tree.pt.and_l(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, all), ra)
-      +hr = LLogicBool.tree.pt.and_r(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, all), ra)
+      +he = LLogicBool.and_l(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, all), ra)
+      +hr = LLogicBool.and_r(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(r, all), ra)
       LBool.tree.pt.and_t(Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)), Tr.rooted.go(List.append(&2, Tr.Ent, r, B), all), he, pd.rooted_go_app(r, B, all, hr, rb))
 
 def pd.enc_rooted(s: List<&2, Dr.Layer>) -> {Tr.rooted(Dr.encode(s)) == True{} : Bool}:

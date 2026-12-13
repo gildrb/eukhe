@@ -31,16 +31,16 @@ def ovr.req(q: FO.Req, +rest: String, h: {Overflow.sp_fit_req(q) == True{} : Boo
   match q:
     case FO.QOverflow{+st, +m, +p, +w, +i, +c, +o}:
       +h1 = h
-      +fm = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(m)), Bool.and(LawsBase.wire_fits(String.length(p)), Bool.and(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o))))), h1)
-      +h2 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(m)), Bool.and(LawsBase.wire_fits(String.length(p)), Bool.and(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o))))), h1)
-      +fp = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(p)), Bool.and(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o)))), h2)
-      +h3 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(p)), Bool.and(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o)))), h2)
-      +fw = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o))), h3)
-      +h4 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o))), h3)
-      +fi = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o)), h4)
-      +h5 = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o)), h4)
-      +fc = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(c), LawsBase.wire_fits(o), h5)
-      +fo = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(c), LawsBase.wire_fits(o), h5)
+      +fm = LLogicBool.and_l(LawsBase.wire_fits(String.length(m)), Bool.and(LawsBase.wire_fits(String.length(p)), Bool.and(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o))))), h1)
+      +h2 = LLogicBool.and_r(LawsBase.wire_fits(String.length(m)), Bool.and(LawsBase.wire_fits(String.length(p)), Bool.and(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o))))), h1)
+      +fp = LLogicBool.and_l(LawsBase.wire_fits(String.length(p)), Bool.and(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o)))), h2)
+      +h3 = LLogicBool.and_r(LawsBase.wire_fits(String.length(p)), Bool.and(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o)))), h2)
+      +fw = LLogicBool.and_l(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o))), h3)
+      +h4 = LLogicBool.and_r(LawsBase.wire_fits(w), Bool.and(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o))), h3)
+      +fi = LLogicBool.and_l(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o)), h4)
+      +h5 = LLogicBool.and_r(LawsBase.wire_fits(i), Bool.and(LawsBase.wire_fits(c), LawsBase.wire_fits(o)), h4)
+      +fc = LLogicBool.and_l(LawsBase.wire_fits(c), LawsBase.wire_fits(o), h5)
+      +fo = LLogicBool.and_r(LawsBase.wire_fits(c), LawsBase.wire_fits(o), h5)
       +r6 = Wr.put_nat(o, rest)
       +r5 = Wr.put_nat(c, r6)
       +r4 = Wr.put_nat(i, r5)
@@ -57,8 +57,8 @@ def ovr.req(q: FO.Req, +rest: String, h: {Overflow.sp_fit_req(q) == True{} : Boo
       {==}
     case FO.QRecoverable{+st, +d, +o}:
       +h1 = h
-      +fd = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(d), LawsBase.wire_fits(o), h1)
-      +fo = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(d), LawsBase.wire_fits(o), h1)
+      +fd = LLogicBool.and_l(LawsBase.wire_fits(d), LawsBase.wire_fits(o), h1)
+      +fo = LLogicBool.and_r(LawsBase.wire_fits(d), LawsBase.wire_fits(o), h1)
       +r2 = Wr.put_nat(o, rest)
       +r1 = Wr.put_nat(d, r2)
       %Equal.sym(Wr.Dec<O.Stop>, FO.get_stop(Overflow.sp_w_stop(st, r1)), Wr.Got{st, r1}, ovr.stop(st, r1)) : {FO.get_rc(_) == Wr.Got{FO.QRecoverable{st, d, o}, rest} : Wr.Dec<FO.Req>}

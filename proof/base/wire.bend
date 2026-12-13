@@ -159,8 +159,8 @@ def wn_f1(t: List<&2, Nat>, +d: Nat, +x: String, +k: Nat, +c: {LLogicBool.wn_okc
     case Nil{}:
       wn_f1_one(d, x, k, c, e)
     case Con{+e2, +u}:
-      +hd = LLogicBool.wn_and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c)
-      +ih = wn_f1(u, e2, SCon{Wr.dchar(d), x}, 1n+k, LLogicBool.wn_and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c),
+      +hd = LLogicBool.and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c)
+      +ih = wn_f1(u, e2, SCon{Wr.dchar(d), x}, 1n+k, LLogicBool.and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c),
         Equal.trans(Nat, Nat.add(List.length(&2, Nat, e2 <> u), 1n+k), 1n+Nat.add(List.length(&2, Nat, e2 <> u), k), 14n,
           LNat.wn_add_succ_r(List.length(&2, Nat, e2 <> u), k), e))
       %Equal.sym(Wr.Dec<Nat>, LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit(e2 <> u, SCon{Wr.dchar(d), x}))), LLogicWire.wo_go(1n+k, LLogicWire.wo_peek(SCon{Wr.dchar(d), x}), e2 <> u), ih) : {_ == LLogicWire.wo_go(k, LLogicWire.wo_peek(x), d <> (e2 <> u)) : Wr.Dec<Nat>}
@@ -255,24 +255,24 @@ def wr_list_go_rt(+t: List<&2, Nat>, +x: Nat, +rest: String,
   {Wr.get_list.go(~Nat, ~Wr.get_nat, List.length(&2, Nat, t), Wr.get_nat(Wr.put_nat(x, LLogicString.wr_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Nat>>}:
   match t:
     case Nil{}:
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(x, rest)), Wr.Got{x, rest}, Wire.wire_nat_round_trip(x, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(x), True{}, hf))) : {Wr.get_list.go(~Nat, ~Wr.get_nat, 0n, _) == Wr.Got{[x], rest} : Wr.Dec<List<&2, Nat>>}
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(x, rest)), Wr.Got{x, rest}, Wire.wire_nat_round_trip(x, rest, LLogicBool.and_l(LawsBase.wire_fits(x), True{}, hf))) : {Wr.get_list.go(~Nat, ~Wr.get_nat, 0n, _) == Wr.Got{[x], rest} : Wr.Dec<List<&2, Nat>>}
       {==}
     case Con{+y, +u}:
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(x, Wr.put_nat(y, LLogicString.wr_items(u, rest)))), Wr.Got{x, Wr.put_nat(y, LLogicString.wr_items(u, rest))}, Wire.wire_nat_round_trip(x, Wr.put_nat(y, LLogicString.wr_items(u, rest)), LLogicBool.wr_and_l(LawsBase.wire_fits(x), LawsBase.wire_nats_fit(y <> u), hf))) : {Wr.get_list.go(~Nat, ~Wr.get_nat, 1n+List.length(&2, Nat, u), _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Nat>>}
-      %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list.go(~Nat, ~Wr.get_nat, List.length(&2, Nat, u), Wr.get_nat(Wr.put_nat(y, LLogicString.wr_items(u, rest)))), Wr.Got{y <> u, rest}, wr_list_go_rt(u, y, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(x), LawsBase.wire_nats_fit(y <> u), hf))) : {Wr.get_list.cons(Nat, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Nat>>}
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(x, Wr.put_nat(y, LLogicString.wr_items(u, rest)))), Wr.Got{x, Wr.put_nat(y, LLogicString.wr_items(u, rest))}, Wire.wire_nat_round_trip(x, Wr.put_nat(y, LLogicString.wr_items(u, rest)), LLogicBool.and_l(LawsBase.wire_fits(x), LawsBase.wire_nats_fit(y <> u), hf))) : {Wr.get_list.go(~Nat, ~Wr.get_nat, 1n+List.length(&2, Nat, u), _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Nat>>}
+      %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list.go(~Nat, ~Wr.get_nat, List.length(&2, Nat, u), Wr.get_nat(Wr.put_nat(y, LLogicString.wr_items(u, rest)))), Wr.Got{y <> u, rest}, wr_list_go_rt(u, y, rest, LLogicBool.and_r(LawsBase.wire_fits(x), LawsBase.wire_nats_fit(y <> u), hf))) : {Wr.get_list.cons(Nat, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Nat>>}
       {==}
 
 def Wire.wire_list_round_trip(xs, rest, h):
   match xs:
     case Nil{}:
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(0n, rest)), Wr.Got{0n, rest}, Wire.wire_nat_round_trip(0n, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(0n), True{}, h))) : {Wr.get_list.start(~Nat, ~Wr.get_nat, _) == Wr.Got{Nil{}, rest} : Wr.Dec<List<&2, Nat>>}
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(0n, rest)), Wr.Got{0n, rest}, Wire.wire_nat_round_trip(0n, rest, LLogicBool.and_l(LawsBase.wire_fits(0n), True{}, h))) : {Wr.get_list.start(~Nat, ~Wr.get_nat, _) == Wr.Got{Nil{}, rest} : Wr.Dec<List<&2, Nat>>}
       {==}
     case Con{+x, +t}:
       +r = rest
       +hh = h
       %Equal.sym(String, Wr.put_list(~Nat, ~Wr.put_nat, x <> t, r), Wr.put_nat(List.length(&2, Nat, x <> t), LLogicString.wr_items(x <> t, r)), wr_put_list(x <> t, r)) : {Wr.get_list(~Nat, ~Wr.get_nat, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, Nat>>}
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Nat, x <> t), LLogicString.wr_items(x <> t, r))), Wr.Got{List.length(&2, Nat, x <> t), LLogicString.wr_items(x <> t, r)}, Wire.wire_nat_round_trip(List.length(&2, Nat, x <> t), LLogicString.wr_items(x <> t, r), LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Nat, x <> t)), LawsBase.wire_nats_fit(x <> t), hh))) : {Wr.get_list.start(~Nat, ~Wr.get_nat, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, Nat>>}
-      wr_list_go_rt(t, x, r, LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Nat, x <> t)), LawsBase.wire_nats_fit(x <> t), hh))
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Nat, x <> t), LLogicString.wr_items(x <> t, r))), Wr.Got{List.length(&2, Nat, x <> t), LLogicString.wr_items(x <> t, r)}, Wire.wire_nat_round_trip(List.length(&2, Nat, x <> t), LLogicString.wr_items(x <> t, r), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Nat, x <> t)), LawsBase.wire_nats_fit(x <> t), hh))) : {Wr.get_list.start(~Nat, ~Wr.get_nat, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, Nat>>}
+      wr_list_go_rt(t, x, r, LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Nat, x <> t)), LawsBase.wire_nats_fit(x <> t), hh))
 
 # ---- core_w6 ----
 

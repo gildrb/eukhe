@@ -21,10 +21,10 @@ def pcf.untrusted_changes_nothing_guarded(+g: List<&2, Cf.Entry>, items: List<&2
             case Cf.Pref{}:
               +ne = Bool.not(Nat.is_eq(j, k))
               +og = Cf.only_guarded(rest, k)
-              +ejk = LLogicBool.ppr.not_t(Nat.is_eq(j, k), LLogicBool.ppr.and_l(ne, og, h))
+              +ejk = LLogicBool.not_true_implies_false(Nat.is_eq(j, k), LLogicBool.and_l(ne, og, h))
               +later = Cf.lookup(Cf.effective(Cf.Untrusted{}, g, rest), k)
               %Equal.sym(Maybe<&2, Nat>, Cf.pick(Nat.is_eq(j, k), v, later), later, LA.pcf.pick_false(Nat.is_eq(j, k), v, later, ejk)) : {_ == Cf.lookup(g, k) : Maybe<&2, Nat>}
-              pcf.untrusted_changes_nothing_guarded(g, rest, k, LLogicBool.ppr.and_r(ne, og, h))
+              pcf.untrusted_changes_nothing_guarded(g, rest, k, LLogicBool.and_r(ne, og, h))
             case Cf.Limit{}:
               pcf.untrusted_changes_nothing_guarded(g, rest, k, h)
             case Cf.Prompt{}:

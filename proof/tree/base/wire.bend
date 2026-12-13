@@ -28,11 +28,11 @@ def tf.op_rt(o: Tr.Op, +rest: String, +h: {Tree.tree.op_fits(o) == True{} : Bool
   match o:
     case Tr.Put{+k, +p, +v}:
       +O = {Tr.Put{k, p, v} : Tr.Op}
-      +hpv = LLogicBool.wr_and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(p), LawsBase.wire_fits(v)), h)
+      +hpv = LLogicBool.and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(p), LawsBase.wire_fits(v)), h)
       %tf.rt(0n, Wr.put_nat(k, Wr.put_nat(p, Wr.put_nat(v, rest))), {==}) : {Ft.get_op.go(_) == Wr.Got{O, rest} : Wr.Dec<Tr.Op>}
-      %tf.rt(k, Wr.put_nat(p, Wr.put_nat(v, rest)), LLogicBool.wr_and_l(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(p), LawsBase.wire_fits(v)), h)) : {Ft.get_op.put(_) == Wr.Got{O, rest} : Wr.Dec<Tr.Op>}
-      %tf.rt(p, Wr.put_nat(v, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(p), LawsBase.wire_fits(v), hpv)) : {Ft.get_op.p(k, _) == Wr.Got{O, rest} : Wr.Dec<Tr.Op>}
-      %tf.rt(v, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(p), LawsBase.wire_fits(v), hpv)) : {Ft.get_op.v(k, p, _) == Wr.Got{O, rest} : Wr.Dec<Tr.Op>}
+      %tf.rt(k, Wr.put_nat(p, Wr.put_nat(v, rest)), LLogicBool.and_l(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(p), LawsBase.wire_fits(v)), h)) : {Ft.get_op.put(_) == Wr.Got{O, rest} : Wr.Dec<Tr.Op>}
+      %tf.rt(p, Wr.put_nat(v, rest), LLogicBool.and_l(LawsBase.wire_fits(p), LawsBase.wire_fits(v), hpv)) : {Ft.get_op.p(k, _) == Wr.Got{O, rest} : Wr.Dec<Tr.Op>}
+      %tf.rt(v, rest, LLogicBool.and_r(LawsBase.wire_fits(p), LawsBase.wire_fits(v), hpv)) : {Ft.get_op.v(k, p, _) == Wr.Got{O, rest} : Wr.Dec<Tr.Op>}
       {==}
     case Tr.Del{+k}:
       %tf.rt(1n, Wr.put_nat(k, rest), {==}) : {Ft.get_op.go(_) == Wr.Got{Tr.Del{k}, rest} : Wr.Dec<Tr.Op>}
@@ -92,7 +92,7 @@ def tf.ask_rt(q: Tr.Ask, +rest: String, +h: {Tree.tree.ask_fits(q) == True{} : B
           +s2 = Wr.put_list(~Tr.Op, ~Ft.put_op, ops, rest)
           %tf.rt(0n, Wr.put_nat(1n, s2), {==}) : {Ft.get_ask.go(_) == Wr.Got{Q, rest} : Wr.Dec<Tr.Ask>}
           %tf.rt(1n, s2, {==}) : {Ft.get_ask.note(Ft.get_rec.go(_)) == Wr.Got{Q, rest} : Wr.Dec<Tr.Ask>}
-          %Equal.sym(Wr.Dec<List<&2, Tr.Op>>, Wr.get_list(~Tr.Op, ~Ft.get_op, s2), Wr.Got{ops, rest}, tf.ops_rt(ops, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Tr.Op, ops)), Tree.tree.ops_fit(ops), h), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Tr.Op, ops)), Tree.tree.ops_fit(ops), h))) : {Ft.get_ask.note(Ft.get_rec.rewind(_)) == Wr.Got{Q, rest} : Wr.Dec<Tr.Ask>}
+          %Equal.sym(Wr.Dec<List<&2, Tr.Op>>, Wr.get_list(~Tr.Op, ~Ft.get_op, s2), Wr.Got{ops, rest}, tf.ops_rt(ops, rest, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Tr.Op, ops)), Tree.tree.ops_fit(ops), h), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Tr.Op, ops)), Tree.tree.ops_fit(ops), h))) : {Ft.get_ask.note(Ft.get_rec.rewind(_)) == Wr.Got{Q, rest} : Wr.Dec<Tr.Ask>}
           {==}
     case Tr.Plan{+n}:
       %tf.rt(1n, Wr.put_nat(n, rest), {==}) : {Ft.get_ask.go(_) == Wr.Got{Tr.Plan{n}, rest} : Wr.Dec<Tr.Ask>}

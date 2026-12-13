@@ -26,10 +26,10 @@ import ./batch.bend as LB
 # -----
 
 def oe.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
-  LLogicBool.wr_and_l(a, b, e)
+  LLogicBool.and_l(a, b, e)
 
 def oe.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True{} : Bool}:
-  LLogicBool.wr_and_r(a, b, e)
+  LLogicBool.and_r(a, b, e)
 
 # The replies
 # -----------

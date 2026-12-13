@@ -102,8 +102,8 @@ def cb_eq(+a: List<&2, Nat>, +b: List<&2, Nat>, +e: {Command.cmd_eq(a, b) == Tru
     case Con{x, xs} Nil{}:
       LLogicLogic.absurd({x <> xs == Nil{} : List<&2, Nat>}, e)
     case Con{+x, +xs} Con{+y, +ys}:
-      %cb_nat_eq(x, y, LLogicBool.cb_and_l(Nat.is_eq(x, y), Command.cmd_eq(xs, ys), e)) : {x <> xs == _ <> ys : List<&2, Nat>}
-      %cb_eq(xs, ys, LLogicBool.cb_and_r(Nat.is_eq(x, y), Command.cmd_eq(xs, ys), e)) : {x <> xs == x <> _ : List<&2, Nat>}
+      %cb_nat_eq(x, y, LLogicBool.and_l(Nat.is_eq(x, y), Command.cmd_eq(xs, ys), e)) : {x <> xs == _ <> ys : List<&2, Nat>}
+      %cb_eq(xs, ys, LLogicBool.and_r(Nat.is_eq(x, y), Command.cmd_eq(xs, ys), e)) : {x <> xs == x <> _ : List<&2, Nat>}
       {==}
 
 # cmd_path_eq true: the paths are equal
@@ -116,8 +116,8 @@ def cb_path_eq(+a: List<&2, List<&2, Nat>>, +b: List<&2, List<&2, Nat>>, +e: {Co
     case Con{x, xs} Nil{}:
       LLogicLogic.absurd({x <> xs == Nil{} : List<&2, List<&2, Nat>>}, e)
     case Con{+x, +xs} Con{+y, +ys}:
-      %cb_eq(x, y, LLogicBool.cb_and_l(Command.cmd_eq(x, y), Command.cmd_path_eq(xs, ys), e)) : {x <> xs == _ <> ys : List<&2, List<&2, Nat>>}
-      %cb_path_eq(xs, ys, LLogicBool.cb_and_r(Command.cmd_eq(x, y), Command.cmd_path_eq(xs, ys), e)) : {x <> xs == x <> _ : List<&2, List<&2, Nat>>}
+      %cb_eq(x, y, LLogicBool.and_l(Command.cmd_eq(x, y), Command.cmd_path_eq(xs, ys), e)) : {x <> xs == _ <> ys : List<&2, List<&2, Nat>>}
+      %cb_path_eq(xs, ys, LLogicBool.and_r(Command.cmd_eq(x, y), Command.cmd_path_eq(xs, ys), e)) : {x <> xs == x <> _ : List<&2, List<&2, Nat>>}
       {==}
 
 # The value of digits read last first: d0 + 10 * value(rest).

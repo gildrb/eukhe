@@ -128,8 +128,8 @@ def pc.same_eq(+xs: List<&2, Bool>, +ys: List<&2, Bool>, e: {OBits.Bits.same(xs,
 def pc.eq_start(a: ONode.Node, b: ONode.Node, +e: {ONode.Node.eq(a, b) == True{} : Bool}) -> {ONode.Node.start(a) == ONode.Node.start(b) : Nat}:
   match a b:
     case ONode.Node{+la, +ia} ONode.Node{+lb, +ib}:
-      %LA.cover.eq_of_is_eq(la, lb, LLogicBool.pf.and_l(Nat.is_eq(la, lb), OBits.Bits.same(ia, ib), e)) : {OBits.shl(la, OBits.Bits.val(ia)) == OBits.shl(_, OBits.Bits.val(ib)) : Nat}
-      %LA.cover.eq_of_is_eq(OBits.Bits.val(ia), OBits.Bits.val(ib), pc.same_eq(ia, ib, LLogicBool.pf.and_r(Nat.is_eq(la, lb), OBits.Bits.same(ia, ib), e))) : {OBits.shl(la, OBits.Bits.val(ia)) == OBits.shl(la, _) : Nat}
+      %LA.cover.eq_of_is_eq(la, lb, LLogicBool.and_l(Nat.is_eq(la, lb), OBits.Bits.same(ia, ib), e)) : {OBits.shl(la, OBits.Bits.val(ia)) == OBits.shl(_, OBits.Bits.val(ib)) : Nat}
+      %LA.cover.eq_of_is_eq(OBits.Bits.val(ia), OBits.Bits.val(ib), pc.same_eq(ia, ib, LLogicBool.and_r(Nat.is_eq(la, lb), OBits.Bits.same(ia, ib), e))) : {OBits.shl(la, OBits.Bits.val(ia)) == OBits.shl(la, _) : Nat}
       {==}
 
 # the busy calls that start at s or later

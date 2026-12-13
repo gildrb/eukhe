@@ -34,7 +34,7 @@ def tc.from_sorted(s: List<&2, Tr.Ent>, +k: Nat, lo: Bool, +st: {Tr.sorted(s) ==
     case +e <> +rest:
       match lo:
         case True{}:
-          tc.from_sorted(rest, k, Tr.below.at(rest, k), LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(e), rest), Tr.sorted(rest), st))
+          tc.from_sorted(rest, k, Tr.below.at(rest, k), LLogicBool.and_r(Tr.above(Tr.Ent.k(e), rest), Tr.sorted(rest), st))
         case False{}:
           st
 
@@ -78,8 +78,8 @@ def tc.hh_at(+f: Tr.Ent, +r: List<&2, Tr.Ent>, +k: Nat, b: Bool, +eb: {Nat.is_eq
       {==}
     case False{}:
       +lt = LNat.tc.lt_total(Tr.Ent.k(f), k, hg, eb)
-      +ar = LATreeAbove.pt.above_lt(k, Tr.Ent.k(f), r, lt, LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
-      LATreeHas.pt.has_below(r, k, ar, LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
+      +ar = LATreeAbove.pt.above_lt(k, Tr.Ent.k(f), r, lt, LLogicBool.and_l(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
+      LATreeHas.pt.has_below(r, k, ar, LLogicBool.and_r(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
 
 # in a sorted list whose first key is k or more, k is held only at the head
 def tc.has_head(c: List<&2, Tr.Ent>, +k: Nat, +hg: {tc.headge(c, k) == True{} : Bool}, +sc: {Tr.sorted(c) == True{} : Bool}) -> {Tr.has(c, k) == Tr.key.at(c, k) : Bool}:
@@ -88,7 +88,7 @@ def tc.has_head(c: List<&2, Tr.Ent>, +k: Nat, +hg: {tc.headge(c, k) == True{} : 
       {==}
     case +f <> +r:
       +b = Nat.is_eq(Tr.Ent.k(f), k)
-      Equal.trans(Bool, Tr.has(f <> r, k), Bool.or(b, Tr.has(r, k)), b, LATreeHas.pt.has_cons(f, r, k), tc.hh_at(f, r, k, b, {==}, LLogicBool.pt.not_f(Nat.is_lt(Tr.Ent.k(f), k), hg), sc))
+      Equal.trans(Bool, Tr.has(f <> r, k), Bool.or(b, Tr.has(r, k)), b, LATreeHas.pt.has_cons(f, r, k), tc.hh_at(f, r, k, b, {==}, LLogicBool.not_true_implies_false(Nat.is_lt(Tr.Ent.k(f), k), hg), sc))
 
 def tc.ent_eq_ne(f: Tr.Ent, e: Tr.Ent, +ne: {Nat.is_eq(Tr.Ent.k(f), Tr.Ent.k(e)) == False{} : Bool}) -> {Tr.Ent.eq(f, e) == False{} : Bool}:
   match f e:
@@ -102,8 +102,8 @@ def tc.hs_at(+f: Tr.Ent, +r: List<&2, Tr.Ent>, +e: Tr.Ent, b: Bool, +eb: {Nat.is
       {==}
     case False{}:
       +lt = LNat.tc.lt_total(Tr.Ent.k(f), Tr.Ent.k(e), hg, eb)
-      +ar = LATreeAbove.pt.above_lt(Tr.Ent.k(e), Tr.Ent.k(f), r, lt, LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
-      +gn = LATreeGet.pt.get_below(r, Tr.Ent.k(e), ar, LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
+      +ar = LATreeAbove.pt.above_lt(Tr.Ent.k(e), Tr.Ent.k(f), r, lt, LLogicBool.and_l(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
+      +gn = LATreeGet.pt.get_below(r, Tr.Ent.k(e), ar, LLogicBool.and_r(Tr.above(Tr.Ent.k(f), r), Tr.sorted(r), sc))
       %Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(r, Tr.Ent.k(e)), None{}, gn) : {Tr.Ent.eq(f, e) == Tr.same(_, Some{e}) : Bool}
       tc.ent_eq_ne(f, e, eb)
 
@@ -113,15 +113,15 @@ def tc.head_same(c: List<&2, Tr.Ent>, +e: Tr.Ent, +hg: {tc.headge(c, Tr.Ent.k(e)
     case Nil{}:
       {==}
     case +f <> +r:
-      tc.hs_at(f, r, e, Nat.is_eq(Tr.Ent.k(f), Tr.Ent.k(e)), {==}, LLogicBool.pt.not_f(Nat.is_lt(Tr.Ent.k(f), Tr.Ent.k(e)), hg), sc)
+      tc.hs_at(f, r, e, Nat.is_eq(Tr.Ent.k(f), Tr.Ent.k(e)), {==}, LLogicBool.not_true_implies_false(Nat.is_lt(Tr.Ent.k(f), Tr.Ent.k(e)), hg), sc)
 
 def tc.ge_above(r: List<&2, Tr.Ent>, +k: Nat, +ar: {Tr.above(k, r) == True{} : Bool}, +sr: {Tr.sorted(r) == True{} : Bool}) -> {LLogicBool.tc.ge(r, k) == True{} : Bool}:
   match r:
     case Nil{}:
       {==}
     case +f <> +r2:
-      +af = LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
-      +sr2 = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
+      +af = LLogicBool.and_l(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
+      +sr2 = LLogicBool.and_r(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
       LBool.tc.ge_cons(f, r2, k, LNat.tc.lt_asym(k, Tr.Ent.k(f), ar), tc.ge_above(r2, k, LATreeAbove.pt.above_lt(k, Tr.Ent.k(f), r2, ar, af), sr2))
 
 def tc.dc_at(hit: Bool, +f: Tr.Ent, +s2: List<&2, Tr.Ent>, +c: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +ih: {Tr.dels.go(s2, c, Tr.held.at(s2, c)) == Tr.dels.go(s2, b, Tr.held.at(s2, b)) : List<&2, Tr.Op>}) -> {Tr.dels.go(f <> s2, c, hit) == Tr.dels.go(f <> s2, b, hit) : List<&2, Tr.Op>}:
@@ -157,8 +157,8 @@ def tc.dels_m(a: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +sa: {Tr.sorted(a) == T
       +k = Tr.Ent.k(e)
       +c = Tr.from.k(b, k)
       +sc = tc.from_sorted(b, k, Tr.below.at(b, k), sb)
-      +ar = LLogicBool.tree.pt.and_l(Tr.above(k, rest), Tr.sorted(rest), sa)
-      +sr = LLogicBool.tree.pt.and_r(Tr.above(k, rest), Tr.sorted(rest), sa)
+      +ar = LLogicBool.and_l(Tr.above(k, rest), Tr.sorted(rest), sa)
+      +sr = LLogicBool.and_r(Tr.above(k, rest), Tr.sorted(rest), sa)
       +D = Tr.dels.go(rest, b, Tr.held.at(rest, b))
       +e1 = Equal.trans(List<&2, Tr.Op>, Tr.dels.m(rest, c), Tr.dels(rest, c), D, tc.dels_m(rest, c, sr, sc), tc.dels_cong(rest, b, k, tc.ge_above(rest, k, ar, sr)))
       +e2 = Equal.trans(Bool, Tr.key.at(c, k), Tr.has(c, k), Tr.has(b, k), Equal.sym(Bool, Tr.has(c, k), Tr.key.at(c, k), tc.has_head(c, k, tc.from_head(b, k, Tr.below.at(b, k), {==}), sc)), tc.from_has(b, k, k, LNat.pt.lt_irrefl(k)))
@@ -199,8 +199,8 @@ def tc.puts_m(b: List<&2, Tr.Ent>, +a: List<&2, Tr.Ent>, +sa: {Tr.sorted(a) == T
       +k = Tr.Ent.k(e)
       +c = Tr.from.k(a, k)
       +sc = tc.from_sorted(a, k, Tr.below.at(a, k), sa)
-      +ar = LLogicBool.tree.pt.and_l(Tr.above(k, rest), Tr.sorted(rest), sb)
-      +sr = LLogicBool.tree.pt.and_r(Tr.above(k, rest), Tr.sorted(rest), sb)
+      +ar = LLogicBool.and_l(Tr.above(k, rest), Tr.sorted(rest), sb)
+      +sr = LLogicBool.and_r(Tr.above(k, rest), Tr.sorted(rest), sb)
       +U = Tr.puts.go(a, rest, Tr.kept.at(a, rest))
       +H = Tr.same(Tr.get(a, k), Some{e})
       +e1 = Equal.trans(List<&2, Tr.Op>, Tr.puts.m(rest, c), Tr.puts(c, rest), U, tc.puts_m(rest, c, sc, sr), tc.puts_cong(rest, a, k, tc.ge_above(rest, k, ar, sr)))
@@ -247,8 +247,8 @@ def Tree.tree_core_plan(hs, rs, n):
   +bm = LATreeKMap.tc.live_bst(hs, rs)
   +e1 = Equal.trans(List<&2, Tr.Ent>, Tr.KMap.onto(M, Nil{}), Tr.KMap.read(M), R, LATreeKMap.tc.onto_nil(M), LATreeUnset.tc.live_read(hs, rs))
   +e2 = Equal.trans(List<&2, Tr.Ent>, Tr.KMap.onto(T, Nil{}), Tr.KMap.read(T), R2, LATreeKMap.tc.onto_nil(T), LATreeUnset.tc.at_read(hs, rs, n))
-  +sR = LLogicBool.tree.pt.and_l(Tr.sorted(R), Tr.rooted(R), LATreeSound.replay_sound(rs))
-  +sR2 = LLogicBool.tree.pt.and_l(Tr.sorted(R2), Tr.rooted(R2), LATreeSound.replay_sound(List.take(&2, Tr.Rec, rs, n)))
+  +sR = LLogicBool.and_l(Tr.sorted(R), Tr.rooted(R), LATreeSound.replay_sound(rs))
+  +sR2 = LLogicBool.and_l(Tr.sorted(R2), Tr.rooted(R2), LATreeSound.replay_sound(List.take(&2, Tr.Rec, rs, n)))
   +D = TS.diff(R, R2)
   +eD = Equal.trans(List<&2, Tr.Op>, Tr.diff.m(R, R2), Tr.diff(R, R2), D, tc.diff_m(R, R2, sR, sR2), TD.td.diff(R, R2))
   %Equal.sym(Tr.St, Tr.core.feed(hs, rs), Tr.St{M, L, hs}, LATreeCore.tc.feed(hs, rs)) : {Pair.snd(Tr.St, Tr.Ans, Tr.core.step(_, Tr.Plan{n})) == Tr.Effects{P} : Tr.Ans}

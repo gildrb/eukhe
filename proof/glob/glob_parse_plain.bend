@@ -99,13 +99,13 @@ def pl.step(c: Char, a: List<&2, GParse.Tok>, p: Maybe<&2, Char>, k: {GParse.kin
 def pl.hk(c: Char, +u: String, h: {Glob.sp_plain(SCon{c, u}) == True{} : Bool}) -> {GParse.kind(GParse.code(c)) == GParse.KLit{} : GParse.K}:
   match c:
     case Chr{+x}:
-      pl.kind(x, LLogicBool.tree.pt.and_l(Bool.not(Bool.or(U32.is_eq(x, 42), Bool.or(U32.is_eq(x, 63), Bool.or(U32.is_eq(x, 91), Bool.or(U32.is_eq(x, 123), Bool.or(U32.is_eq(x, 125), Bool.or(U32.is_eq(x, 44), U32.is_eq(x, 92)))))))), Glob.sp_plain(u), h))
+      pl.kind(x, LLogicBool.and_l(Bool.not(Bool.or(U32.is_eq(x, 42), Bool.or(U32.is_eq(x, 63), Bool.or(U32.is_eq(x, 91), Bool.or(U32.is_eq(x, 123), Bool.or(U32.is_eq(x, 125), Bool.or(U32.is_eq(x, 44), U32.is_eq(x, 92)))))))), Glob.sp_plain(u), h))
 
 # the rest of a plain text is plain
 def pl.hr(c: Char, +u: String, h: {Glob.sp_plain(SCon{c, u}) == True{} : Bool}) -> {Glob.sp_plain(u) == True{} : Bool}:
   match c:
     case Chr{+x}:
-      LLogicBool.tree.pt.and_r(Bool.not(Bool.or(U32.is_eq(x, 42), Bool.or(U32.is_eq(x, 63), Bool.or(U32.is_eq(x, 91), Bool.or(U32.is_eq(x, 123), Bool.or(U32.is_eq(x, 125), Bool.or(U32.is_eq(x, 44), U32.is_eq(x, 92)))))))), Glob.sp_plain(u), h)
+      LLogicBool.and_r(Bool.not(Bool.or(U32.is_eq(x, 42), Bool.or(U32.is_eq(x, 63), Bool.or(U32.is_eq(x, 91), Bool.or(U32.is_eq(x, 123), Bool.or(U32.is_eq(x, 125), Bool.or(U32.is_eq(x, 44), U32.is_eq(x, 92)))))))), Glob.sp_plain(u), h)
 
 # a plain text pushes its literals, last first
 def pl.go(t: String, +a: List<&2, GParse.Tok>, +p: Maybe<&2, Char>, h: {Glob.sp_plain(t) == True{} : Bool}) -> {GParse.go(t, GParse.St{GParse.Br{[a], True{}, False{}, False{}}, Nil{}, p, GParse.MNorm{}, None{}}) == GParse.St{GParse.Br{[pl.acc(t, a)], True{}, False{}, False{}}, Nil{}, pl.last(t, p), GParse.MNorm{}, None{}} : GParse.St}:

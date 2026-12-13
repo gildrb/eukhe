@@ -102,15 +102,15 @@ def hs.req_rt(+f: Hs.Facts, +rest: String, +h: {SpW.fit_settle(f) == True{} : Bo
       +r3 = Wr.put_nat(k, r4)
       +r2 = Wr.put_nat(j, r3)
       -g = {Wr.Got{Hs.Facts{b, j, k, c, w, x, u, l}, rest} : Wr.Dec<Hs.Facts>}
-      +hk = LLogicBool.wr_and_r(LawsBase.wire_fits(j), Bool.and(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x)))), h)
-      +hc = LLogicBool.wr_and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x))), hk)
-      +hw = LLogicBool.wr_and_r(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x)), hc)
-      +hx = LLogicBool.wr_and_r(LawsBase.wire_fits(w), LawsBase.wire_fits(x), hw)
+      +hk = LLogicBool.and_r(LawsBase.wire_fits(j), Bool.and(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x)))), h)
+      +hc = LLogicBool.and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x))), hk)
+      +hw = LLogicBool.and_r(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x)), hc)
+      +hx = LLogicBool.and_r(LawsBase.wire_fits(w), LawsBase.wire_fits(x), hw)
       %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(b, r2)), Wr.Got{b, r2}, Wire.wire_bool_round_trip(b, r2)) : {SpW.r_settle.busy(_) == g : Wr.Dec<Hs.Facts>}
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(r2), Wr.Got{j, r3}, Wire.wire_nat_round_trip(j, r3, LLogicBool.wr_and_l(LawsBase.wire_fits(j), Bool.and(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x)))), h))) : {SpW.r_settle.jobs(b, _) == g : Wr.Dec<Hs.Facts>}
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(r3), Wr.Got{k, r4}, Wire.wire_nat_round_trip(k, r4, LLogicBool.wr_and_l(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x))), hk))) : {SpW.r_settle.kernel(b, j, _) == g : Wr.Dec<Hs.Facts>}
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(r4), Wr.Got{c, r5}, Wire.wire_nat_round_trip(c, r5, LLogicBool.wr_and_l(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x)), hc))) : {SpW.r_settle.children(b, j, k, _) == g : Wr.Dec<Hs.Facts>}
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(r5), Wr.Got{w, r6}, Wire.wire_nat_round_trip(w, r6, LLogicBool.wr_and_l(LawsBase.wire_fits(w), LawsBase.wire_fits(x), hw))) : {SpW.r_settle.runs(b, j, k, c, _) == g : Wr.Dec<Hs.Facts>}
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(r2), Wr.Got{j, r3}, Wire.wire_nat_round_trip(j, r3, LLogicBool.and_l(LawsBase.wire_fits(j), Bool.and(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x)))), h))) : {SpW.r_settle.jobs(b, _) == g : Wr.Dec<Hs.Facts>}
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(r3), Wr.Got{k, r4}, Wire.wire_nat_round_trip(k, r4, LLogicBool.and_l(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x))), hk))) : {SpW.r_settle.kernel(b, j, _) == g : Wr.Dec<Hs.Facts>}
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(r4), Wr.Got{c, r5}, Wire.wire_nat_round_trip(c, r5, LLogicBool.and_l(LawsBase.wire_fits(c), Bool.and(LawsBase.wire_fits(w), LawsBase.wire_fits(x)), hc))) : {SpW.r_settle.children(b, j, k, _) == g : Wr.Dec<Hs.Facts>}
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(r5), Wr.Got{w, r6}, Wire.wire_nat_round_trip(w, r6, LLogicBool.and_l(LawsBase.wire_fits(w), LawsBase.wire_fits(x), hw))) : {SpW.r_settle.runs(b, j, k, c, _) == g : Wr.Dec<Hs.Facts>}
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(r6), Wr.Got{x, r7}, Wire.wire_nat_round_trip(x, r7, hx)) : {SpW.r_settle.wakes(b, j, k, c, w, _) == g : Wr.Dec<Hs.Facts>}
       %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(r7), Wr.Got{u, r8}, Wire.wire_bool_round_trip(u, r8)) : {SpW.r_settle.unknown(b, j, k, c, w, x, _) == g : Wr.Dec<Hs.Facts>}
       %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(r8), Wr.Got{l, rest}, Wire.wire_bool_round_trip(l, rest)) : {SpW.r_settle.limit(b, j, k, c, w, x, u, _) == g : Wr.Dec<Hs.Facts>}

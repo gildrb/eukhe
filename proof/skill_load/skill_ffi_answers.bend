@@ -27,10 +27,10 @@ def sfa.template(+d: Maybe<&2, String>, +b: String, hd: {SkillLoad.text_fits(d) 
 def sfa.split(+a: Sk.Ask, +fits: {SkillLoad.ask_fits(a) == True{} : Bool}) -> {FSk.ffi(SkillLoad.spell_ask(a, "")) == SkillLoad.spell_reply(a) : String}:
   match a:
     case Sk.AskSkill{+n, +p, +d}:
-      +hpd = LLogicBool.wr_and_r(SkillLoad.text_fits(n), Bool.and(LawsBase.wire_fits(String.length(p)), SkillLoad.text_fits(d)), fits)
-      sfa.skill(n, p, d, LLogicBool.wr_and_l(SkillLoad.text_fits(n), Bool.and(LawsBase.wire_fits(String.length(p)), SkillLoad.text_fits(d)), fits), LLogicBool.wr_and_l(LawsBase.wire_fits(String.length(p)), SkillLoad.text_fits(d), hpd), LLogicBool.wr_and_r(LawsBase.wire_fits(String.length(p)), SkillLoad.text_fits(d), hpd))
+      +hpd = LLogicBool.and_r(SkillLoad.text_fits(n), Bool.and(LawsBase.wire_fits(String.length(p)), SkillLoad.text_fits(d)), fits)
+      sfa.skill(n, p, d, LLogicBool.and_l(SkillLoad.text_fits(n), Bool.and(LawsBase.wire_fits(String.length(p)), SkillLoad.text_fits(d)), fits), LLogicBool.and_l(LawsBase.wire_fits(String.length(p)), SkillLoad.text_fits(d), hpd), LLogicBool.and_r(LawsBase.wire_fits(String.length(p)), SkillLoad.text_fits(d), hpd))
     case Sk.AskTemplate{+d, +b}:
-      sfa.template(d, b, LLogicBool.wr_and_l(SkillLoad.text_fits(d), LawsBase.wire_fits(String.length(b)), fits), LLogicBool.wr_and_r(SkillLoad.text_fits(d), LawsBase.wire_fits(String.length(b)), fits))
+      sfa.template(d, b, LLogicBool.and_l(SkillLoad.text_fits(d), LawsBase.wire_fits(String.length(b)), fits), LLogicBool.and_r(SkillLoad.text_fits(d), LawsBase.wire_fits(String.length(b)), fits))
 
 def SkillLoad.skill_ffi_answers(a, fits):
   sfa.split(a, fits)

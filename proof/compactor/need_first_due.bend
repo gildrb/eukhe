@@ -45,8 +45,8 @@ def nfd.needed(+info: OInfo.Info, +v: List<&2, ONode.Node>, +due: Nat, ns: List<
       +lb = OQueue.lines.before(due, v)
       +nb = Bool.not(OInfo.Info.built(info, n))
       +e2 = e
-      +ea = LLogicBool.pf.and_l(Bool.and(ONode.Nodes.has(lb, n), nb), C.needed(info, lb, rest), e2)
-      LA.pc.and_true(Bool.and(ONode.Nodes.has(v, n), nb), C.needed(info, v, rest), LA.pc.and_true(ONode.Nodes.has(v, n), nb, nfd.has(v, due, n, LLogicBool.pf.and_l(ONode.Nodes.has(lb, n), nb, ea)), LLogicBool.pf.and_r(ONode.Nodes.has(lb, n), nb, ea)), nfd.needed(info, v, due, rest, LLogicBool.pf.and_r(Bool.and(ONode.Nodes.has(lb, n), nb), C.needed(info, lb, rest), e2)))
+      +ea = LLogicBool.and_l(Bool.and(ONode.Nodes.has(lb, n), nb), C.needed(info, lb, rest), e2)
+      LA.pc.and_true(Bool.and(ONode.Nodes.has(v, n), nb), C.needed(info, v, rest), LA.pc.and_true(ONode.Nodes.has(v, n), nb, nfd.has(v, due, n, LLogicBool.and_l(ONode.Nodes.has(lb, n), nb, ea)), LLogicBool.and_r(ONode.Nodes.has(lb, n), nb, ea)), nfd.needed(info, v, due, rest, LLogicBool.and_r(Bool.and(ONode.Nodes.has(lb, n), nb), C.needed(info, lb, rest), e2)))
 
 def nfd.go(+cfg: OState.Cfg, +due: Nat, s: OState.St) -> {C.needed(OState.St.info(s), OState.St.view(s), OQueue.cands.need.due(cfg, s, due)) == True{} : Bool}:
   match s:

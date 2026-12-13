@@ -32,8 +32,8 @@ def pl.tail_spell(t: Lr.Tail) -> {FLg.put_tail(t, "") == Log.log_spell_tail(t) :
 
 def Log.log_ffi_answers_the_open(len, last, fits):
   +f = fits
-  +hl = LLogicBool.wr_and_l(LawsBase.wire_fits(len), Log.log_last_fits(last), f)
-  +hm = LLogicBool.wr_and_r(LawsBase.wire_fits(len), Log.log_last_fits(last), f)
+  +hl = LLogicBool.and_l(LawsBase.wire_fits(len), Log.log_last_fits(last), f)
+  +hm = LLogicBool.and_r(LawsBase.wire_fits(len), Log.log_last_fits(last), f)
   %LWire.pc.nat(len, Log.log_spell_last(last, ""), hl) : {FLg.ffi.go(FLg.get_req.len(_)) == Log.log_spell_tail(Lr.tail(len, last)) : String}
   %pl.last_rt(last, hm) : {FLg.ffi.go(FLg.get_req.last(len, _)) == Log.log_spell_tail(Lr.tail(len, last)) : String}
   %pl.tail_spell(Lr.tail(len, last)) : {FLg.put_tail(Lr.tail(len, last), "") == _ : String}

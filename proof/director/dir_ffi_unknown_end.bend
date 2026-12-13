@@ -32,10 +32,10 @@ def pdue.bad(+n: Nat, +rest: String) -> {FDr.get_end(Wr.put_nat(2n+n, rest)) == 
 
 def Director.dir_ffi_unknown_end(c, left, s, fits, n, rest):
   +h = fits
-  +fc = LLogicBool.wr_and_l(LawsBase.wire_fits(c), Director.dir_loop_fits(Dr.Loop{left, s, None{}}), h)
-  +fl = LLogicBool.wr_and_r(LawsBase.wire_fits(c), Director.dir_loop_fits(Dr.Loop{left, s, None{}}), h)
-  +fn = LLogicBool.wr_and_l(LawsBase.wire_fits(left), Bool.and(LawsBase.wire_fits(List.length(&2, Dr.Layer, s)), Director.dir_layers_fit(s)), fl)
-  +fs = LLogicBool.wr_and_r(LawsBase.wire_fits(left), Bool.and(LawsBase.wire_fits(List.length(&2, Dr.Layer, s)), Director.dir_layers_fit(s)), fl)
+  +fc = LLogicBool.and_l(LawsBase.wire_fits(c), Director.dir_loop_fits(Dr.Loop{left, s, None{}}), h)
+  +fl = LLogicBool.and_r(LawsBase.wire_fits(c), Director.dir_loop_fits(Dr.Loop{left, s, None{}}), h)
+  +fn = LLogicBool.and_l(LawsBase.wire_fits(left), Bool.and(LawsBase.wire_fits(List.length(&2, Dr.Layer, s)), Director.dir_layers_fit(s)), fl)
+  +fs = LLogicBool.and_r(LawsBase.wire_fits(left), Bool.and(LawsBase.wire_fits(List.length(&2, Dr.Layer, s)), Director.dir_layers_fit(s)), fl)
   +z = Wr.put_nat(2n+n, rest)
   +y = Director.dir_spell_layers(s, z)
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(c, Wr.put_nat(left, y))), Wr.Got{c, Wr.put_nat(left, y)}, Wire.wire_nat_round_trip(c, Wr.put_nat(left, y), fc)) : {FDr.ffi.go(FDr.get_req.cap(_)) == Wr.err("director: malformed request") : String}

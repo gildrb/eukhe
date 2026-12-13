@@ -22,10 +22,10 @@ def unq.step(+l: List<&2, Nat>, +b: Maybe<&2, Nat>, +e: U.Ev, +rest: String, h: 
   +y = Wr.put_nat(wb, z)
   +x = LawsBase.wire_spell_nats(l, y)
   +hq = h
-  +fl = LLogicBool.tree.pt.and_l(Undo.sp_fit_nats(l), Bool.and(LawsBase.wire_fits(wb), LawsBase.wire_fits(we)), hq)
-  +fr = LLogicBool.tree.pt.and_r(Undo.sp_fit_nats(l), Bool.and(LawsBase.wire_fits(wb), LawsBase.wire_fits(we)), hq)
-  +fb = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(wb), LawsBase.wire_fits(we), fr)
-  +fe = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(wb), LawsBase.wire_fits(we), fr)
+  +fl = LLogicBool.and_l(Undo.sp_fit_nats(l), Bool.and(LawsBase.wire_fits(wb), LawsBase.wire_fits(we)), hq)
+  +fr = LLogicBool.and_r(Undo.sp_fit_nats(l), Bool.and(LawsBase.wire_fits(wb), LawsBase.wire_fits(we)), hq)
+  +fb = LLogicBool.and_l(LawsBase.wire_fits(wb), LawsBase.wire_fits(we), fr)
+  +fe = LLogicBool.and_r(LawsBase.wire_fits(wb), LawsBase.wire_fits(we), fr)
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(0n, x)), Wr.Got{0n, x}, Wire.wire_nat_round_trip(0n, x, {==})) : {FU.get_req.tag(_) == Wr.Got{FU.QStep{U.St{l, b}, e}, rest} : Wr.Dec<FU.Req>}
   %Wire.wire_nats_spells(l, y) : {FU.get_req.live(Wr.get_list(~Nat, ~Wr.get_nat, _)) == Wr.Got{FU.QStep{U.St{l, b}, e}, rest} : Wr.Dec<FU.Req>}
   %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, l, y)), Wr.Got{l, y}, Wire.wire_list_round_trip(l, y, fl)) : {FU.get_req.live(_) == Wr.Got{FU.QStep{U.St{l, b}, e}, rest} : Wr.Dec<FU.Req>}

@@ -65,8 +65,8 @@ def wn_f2(t: List<&2, Nat>, +d: Nat, +x: String, +c: {LLogicBool.wn_okc(t, d) ==
       h => wn_absurd2({LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit([d], x))) == Wr.Bad{} : Wr.Dec<Nat>}, h)
     case Con{+e2, +u}:
       h => wn_f2h(Nat.is_le(List.length(&2, Nat, e2 <> u), 14n), u, e2, d, x, {==},
-        LLogicBool.wn_and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c), LLogicBool.wn_and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c), h,
-        wn_f2(u, e2, SCon{Wr.dchar(d), x}, LLogicBool.wn_and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c)))
+        LLogicBool.and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c), LLogicBool.and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c), h,
+        wn_f2(u, e2, SCon{Wr.dchar(d), x}, LLogicBool.and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e2), c)))
 
 def wn_tl(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == False{} : Bool}) -> {LLogicWire.wo_get_nat(Wr.put_nat(n, rest)) == Wr.Bad{} : Wr.Dec<Nat>}:
   match n:

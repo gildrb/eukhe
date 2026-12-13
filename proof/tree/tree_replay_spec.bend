@@ -39,7 +39,7 @@ def tr.apply(+t: List<&2, Tr.Ent>, r: Tr.Rec, +good: {Tr.sound(t) == True{} : Bo
       match o:
         case Tr.Put{+k, +p, +v}:
           %LB.ts.ok(t, k, p) : {Tr.put.at(Tr.ok(t, k, p), t, Tr.Ent{k, p, v}) == TS.apply.put(_, t, Tr.Ent{k, p, v}) : List<&2, Tr.Ent>}
-          tr.put_at(Tr.ok(t, k, p), t, k, p, v, LLogicBool.tree.pt.and_l(Tr.sorted(t), Tr.rooted(t), good))
+          tr.put_at(Tr.ok(t, k, p), t, k, p, v, LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), good))
         case Tr.Del{x}:
           match x:
             case 0n:
@@ -47,7 +47,7 @@ def tr.apply(+t: List<&2, Tr.Ent>, r: Tr.Rec, +good: {Tr.sound(t) == True{} : Bo
             case 1n+q:
               LP.tp.prune(t, q, good)
     case Tr.Rewind{+ops}:
-      +st = LLogicBool.tree.pt.and_l(Tr.sorted(t), Tr.rooted(t), good)
+      +st = LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), good)
       %LS.ts.patch(ops, t, st) : {Tr.keep.at(Tr.sound(Tr.patch(ops, t)), t, Tr.patch(ops, t)) == TS.apply.keep(TS.valid(_), t, _) : List<&2, Tr.Ent>}
       %LB.ts.sound(Tr.patch(ops, t)) : {Tr.keep.at(Tr.sound(Tr.patch(ops, t)), t, Tr.patch(ops, t)) == TS.apply.keep(_, t, Tr.patch(ops, t)) : List<&2, Tr.Ent>}
       tr.keep_at(Tr.sound(Tr.patch(ops, t)), t, Tr.patch(ops, t))

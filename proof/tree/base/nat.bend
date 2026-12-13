@@ -94,19 +94,19 @@ def tc.ge_lt(b: Nat, p: Nat, x: Nat, +bp: {Nat.is_ge(b, p) == True{} : Bool}, +b
       tc.ge_lt(a, q, r, bp, bx)
 
 def tc.mpok_gl(+mid: Nat, +mp: Nat, +l: Tr.KMap, +r: Tr.KMap, +h: {LALogic.tc.mpok(Tr.KFork{mid, mp, l, r}) == True{} : Bool}) -> {Nat.is_ge(mp, Tr.KMap.mp(l)) == True{} : Bool}:
-  +h2 = LLogicBool.tree.pt.and_r(LALogic.tc.mpok(r), Bool.and(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r))), LABool.tc.mpok_rest(mid, mp, l, r, h))
-  LLogicBool.tree.pt.and_l(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r)), h2)
+  +h2 = LLogicBool.and_r(LALogic.tc.mpok(r), Bool.and(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r))), LABool.tc.mpok_rest(mid, mp, l, r, h))
+  LLogicBool.and_l(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r)), h2)
 
 def tc.mpok_gr(+mid: Nat, +mp: Nat, +l: Tr.KMap, +r: Tr.KMap, +h: {LALogic.tc.mpok(Tr.KFork{mid, mp, l, r}) == True{} : Bool}) -> {Nat.is_ge(mp, Tr.KMap.mp(r)) == True{} : Bool}:
-  +h2 = LLogicBool.tree.pt.and_r(LALogic.tc.mpok(r), Bool.and(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r))), LABool.tc.mpok_rest(mid, mp, l, r, h))
-  LLogicBool.tree.pt.and_r(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r)), h2)
+  +h2 = LLogicBool.and_r(LALogic.tc.mpok(r), Bool.and(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r))), LABool.tc.mpok_rest(mid, mp, l, r, h))
+  LLogicBool.and_r(Nat.is_ge(mp, Tr.KMap.mp(l)), Nat.is_ge(mp, Tr.KMap.mp(r)), h2)
 
 def tc.ple_mono(A: List<&2, Tr.Ent>, +b: Nat, +c: Nat, +pa: {LALogic.tc.ple(A, b) == True{} : Bool}, +cb: {Nat.is_ge(c, b) == True{} : Bool}) -> {LALogic.tc.ple(A, c) == True{} : Bool}:
   match A:
     case Nil{}:
       {==}
     case +e <> +r:
-      LBool.tree.pt.and_t(Nat.is_ge(c, Tr.Ent.p(e)), LALogic.tc.ple(r, c), tc.ge_trans(c, b, Tr.Ent.p(e), cb, LLogicBool.tree.pt.and_l(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pa)), tc.ple_mono(r, b, c, LLogicBool.tree.pt.and_r(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pa), cb))
+      LBool.tree.pt.and_t(Nat.is_ge(c, Tr.Ent.p(e)), LALogic.tc.ple(r, c), tc.ge_trans(c, b, Tr.Ent.p(e), cb, LLogicBool.and_l(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pa)), tc.ple_mono(r, b, c, LLogicBool.and_r(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pa), cb))
 
 def tc.gb_hd(c: Bool, +z: Nat, +x: Nat, +k: Nat, +ec: {Nat.is_eq(z, x) == c : Bool}, +h: {Bool.or(c, Nat.is_lt(z, k)) == True{} : Bool}, +kx: {Nat.is_eq(k, x) == False{} : Bool}) -> {Nat.is_eq(z, k) == False{} : Bool}:
   match c:
@@ -136,7 +136,7 @@ def tc.kept_ge(+e: Tr.Ent, +x: Nat, c: Bool, +ec: {Nat.is_eq(Tr.Ent.k(e), x) == 
       %kx : {Nat.is_lt(Tr.Ent.k(e), _) == False{} : Bool}
       LNat.pt.lt_irrefl(Tr.Ent.k(e))
     case False{}:
-      +px = LLogicBool.pt.not_f(Nat.is_lt(Tr.Ent.p(e), x), h)
+      +px = LLogicBool.not_true_implies_false(Nat.is_lt(Tr.Ent.p(e), x), h)
       tc.nlt_up(Tr.Ent.p(e), x, Tr.Ent.k(e), pk, px)
 
 def pd.lt_add2(n: Nat) -> {Nat.is_lt(n, 2n+n) == True{} : Bool}:
@@ -153,6 +153,6 @@ def tc.fx_nil(t: List<&2, Tr.Ent>, +x: Nat, +b: Nat, +nk: {LALogic.tc.nokey(t, x
     case Nil{}:
       {==}
     case +e <> +r:
-      +ne = LLogicBool.pt.not_f(Nat.is_eq(Tr.Ent.k(e), x), LLogicBool.tree.pt.and_l(Bool.not(Nat.is_eq(Tr.Ent.k(e), x)), LALogic.tc.nokey(r, x), nk))
-      +px = tc.ge_lt(b, Tr.Ent.p(e), x, LLogicBool.tree.pt.and_l(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pb), bx)
-      Equal.trans(List<&2, Tr.Ent>, LALogic.tc.fx(e <> r, x), LALogic.tc.fx(r, x), Nil{}, LALogic.tc.fx_drop(e, r, x, ne, px), tc.fx_nil(r, x, b, LLogicBool.tree.pt.and_r(Bool.not(Nat.is_eq(Tr.Ent.k(e), x)), LALogic.tc.nokey(r, x), nk), LLogicBool.tree.pt.and_r(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pb), bx))
+      +ne = LLogicBool.not_true_implies_false(Nat.is_eq(Tr.Ent.k(e), x), LLogicBool.and_l(Bool.not(Nat.is_eq(Tr.Ent.k(e), x)), LALogic.tc.nokey(r, x), nk))
+      +px = tc.ge_lt(b, Tr.Ent.p(e), x, LLogicBool.and_l(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pb), bx)
+      Equal.trans(List<&2, Tr.Ent>, LALogic.tc.fx(e <> r, x), LALogic.tc.fx(r, x), Nil{}, LALogic.tc.fx_drop(e, r, x, ne, px), tc.fx_nil(r, x, b, LLogicBool.and_r(Bool.not(Nat.is_eq(Tr.Ent.k(e), x)), LALogic.tc.nokey(r, x), nk), LLogicBool.and_r(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pb), bx))

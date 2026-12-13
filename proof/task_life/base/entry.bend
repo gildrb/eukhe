@@ -216,8 +216,8 @@ def tle.req(q: FTl.Req, +rest: String, h: {SpW.fit_req(q) == True{} : Bool}) -> 
   match q:
     case FTl.QStep{+x, +e}:
       +hq = h
-      +hx = LLogicBool.tree.pt.and_l(SpW.fit_st(x), SpW.fit_ev(e), hq)
-      +he = LLogicBool.tree.pt.and_r(SpW.fit_st(x), SpW.fit_ev(e), hq)
+      +hx = LLogicBool.and_l(SpW.fit_st(x), SpW.fit_ev(e), hq)
+      +he = LLogicBool.and_r(SpW.fit_st(x), SpW.fit_ev(e), hq)
       %tle.st(x, SpW.w_ev(e, rest), hx) : {Wr.Got{FTl.QStep{x, e}, rest} == FTl.get_req.step(_) : Wr.Dec<FTl.Req>}
       %tle.ev(e, rest, he) : {Wr.Got{FTl.QStep{x, e}, rest} == FTl.get_req.step_e(x, _) : Wr.Dec<FTl.Req>}
       {==}
@@ -226,8 +226,8 @@ def tle.req(q: FTl.Req, +rest: String, h: {SpW.fit_req(q) == True{} : Bool}) -> 
       {==}
     case FTl.QJoin{+p, +ls, +fs}:
       +hq = h
-      +hl = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(List.length(&2, Bool, ls)), LawsBase.wire_fits(List.length(&2, Bool, fs)), hq)
-      +hf = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(List.length(&2, Bool, ls)), LawsBase.wire_fits(List.length(&2, Bool, fs)), hq)
+      +hl = LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Bool, ls)), LawsBase.wire_fits(List.length(&2, Bool, fs)), hq)
+      +hf = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Bool, ls)), LawsBase.wire_fits(List.length(&2, Bool, fs)), hq)
       %tle.policy(p, SpW.w_bools(ls, SpW.w_bools(fs, rest))) : {Wr.Got{FTl.QJoin{p, ls, fs}, rest} == FTl.get_req.join(_) : Wr.Dec<FTl.Req>}
       %tle.bools(ls, SpW.w_bools(fs, rest), hl) : {Wr.Got{FTl.QJoin{p, ls, fs}, rest} == FTl.get_req.join_l(p, _) : Wr.Dec<FTl.Req>}
       %tle.bools(fs, rest, hf) : {Wr.Got{FTl.QJoin{p, ls, fs}, rest} == FTl.get_req.join_f(p, ls, _) : Wr.Dec<FTl.Req>}
@@ -238,8 +238,8 @@ def tle.req(q: FTl.Req, +rest: String, h: {SpW.fit_req(q) == True{} : Bool}) -> 
       {==}
     case FTl.QCascade{+x, +m, +rs}:
       +hq = h
-      +hx = LLogicBool.tree.pt.and_l(SpW.fit_st(x), LawsBase.wire_fits(List.length(&2, Tl.Row, rs)), hq)
-      +hr = LLogicBool.tree.pt.and_r(SpW.fit_st(x), LawsBase.wire_fits(List.length(&2, Tl.Row, rs)), hq)
+      +hx = LLogicBool.and_l(SpW.fit_st(x), LawsBase.wire_fits(List.length(&2, Tl.Row, rs)), hq)
+      +hr = LLogicBool.and_r(SpW.fit_st(x), LawsBase.wire_fits(List.length(&2, Tl.Row, rs)), hq)
       +l = Wr.put_list(~Tl.Row, ~SpW.w_row, rs, rest)
       %tle.st(x, SpW.w_mark(m, l), hx) : {Wr.Got{FTl.QCascade{x, m, rs}, rest} == FTl.get_req.cascade(_) : Wr.Dec<FTl.Req>}
       %tle.mark(m, l) : {Wr.Got{FTl.QCascade{x, m, rs}, rest} == FTl.get_req.cascade_m(x, _) : Wr.Dec<FTl.Req>}

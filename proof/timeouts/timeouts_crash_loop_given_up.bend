@@ -36,8 +36,8 @@ def tcl.sum_le(gs: List<&2, Nat>, +m: Nat, h: {Timeouts.tw_all_le(gs, m) == True
       {==}
     case +g <> +t:
       +hh = h
-      +hg = LLogicBool.wr_and_l(Nat.is_le(g, m), Timeouts.tw_all_le(t, m), hh)
-      +ht = LLogicBool.wr_and_r(Nat.is_le(g, m), Timeouts.tw_all_le(t, m), hh)
+      +hg = LLogicBool.and_l(Nat.is_le(g, m), Timeouts.tw_all_le(t, m), hh)
+      +ht = LLogicBool.and_r(Nat.is_le(g, m), Timeouts.tw_all_le(t, m), hh)
       tcl.add_le(g, m, Supervise.restart_sum(t), Nat.mul(List.length(&2, Nat, t), m), hg, tcl.sum_le(t, m, ht))
 
 def tcl.le_k(+gs: List<&2, Nat>, +m: Nat, +k: Nat, many: {List.length(&2, Nat, gs) == k : Nat}, h: {Nat.is_le(Supervise.restart_sum(gs), Nat.mul(List.length(&2, Nat, gs), m)) == True{} : Bool}) -> {Nat.is_le(Supervise.restart_sum(gs), Nat.mul(k, m)) == True{} : Bool}:

@@ -19,13 +19,13 @@ def nt.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +p: R.Poli
       +B = R.backoff(p, len, ts)
       +X = R.Policy.max(p)
       +K = LW.fw.back_of(ts, to, w, R.order(last, len), last, B, X, LRetry.rp.order_notin(last, len), pb)
-      +k2 = LLogicBool.rp.and_r(Nat.is_eq(Nat.max(B, R.server(to, ts)), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X))), K)
-      LW.fw.not_t(Nat.is_eq(to, last), LLogicBool.rp.and_l(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X)), k2))
+      +k2 = LLogicBool.and_r(Nat.is_eq(Nat.max(B, R.server(to, ts)), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X))), K)
+      LW.fw.not_t(Nat.is_eq(to, last), LLogicBool.and_l(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X)), k2))
     case False{}:
       (ea, pf) = M
       +F = LW.fw.fresh_of(ts, to, w, R.order(last, len), last, LRetry.rp.order_notin(last, len), pf)
-      +f2 = LLogicBool.rp.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F)
-      LW.fw.not_t(Nat.is_eq(to, last), LLogicBool.rp.and_l(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), f2))
+      +f2 = LLogicBool.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F)
+      LW.fw.not_t(Nat.is_eq(to, last), LLogicBool.and_l(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), f2))
 
 def nt.split(+len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +p: R.Policy, +to: Nat, +w: Nat, sp: LW.fw.Split(len, ts, last, p, to, w)) -> {Nat.is_eq(to, last) == False{} : Bool}:
   (B, S) = sp

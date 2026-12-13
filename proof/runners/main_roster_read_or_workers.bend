@@ -31,9 +31,9 @@ def mr.each(xs: List<&2, Ru.ToolReg>, i: Nat, +t: Ru.ToolReg, all: {mr.all(xs) =
         case 0n:
           +same = Equal.cong(Maybe<&2, Ru.ToolReg>, Ru.ToolReg, m => Maybe.default(&2, Ru.ToolReg, m, t), Some{x}, Some{t}, at)
           %same : {Runners.main_ok(_) == True{} : Bool}
-          LLogicBool.pl.and_l(Runners.main_ok(x), mr.all(rest), all)
+          LLogicBool.and_l(Runners.main_ok(x), mr.all(rest), all)
         case 1n+p:
-          mr.each(rest, p, t, LLogicBool.pl.and_r(Runners.main_ok(x), mr.all(rest), all), at)
+          mr.each(rest, p, t, LLogicBool.and_r(Runners.main_ok(x), mr.all(rest), all), at)
 
 def Runners.main_roster_read_or_workers(chat, i, t, at):
   match chat:

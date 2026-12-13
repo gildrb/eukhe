@@ -165,8 +165,8 @@ def wn_tdi(+x: U32, +d2: Nat, -d: Nat, +e: {Wr.tok.code(x, d2) == Wr.Dig{d} : Wr
     wn_tokis_dig(Bool.and(Nat.is_lt(d2, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d2)))), d2, U32.is_eq(x, 44), d, e))
   +dd = Pair.snd({Bool.and(Nat.is_lt(d2, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d2)))) == True{} : Bool}, {d2 == d : Nat},
     wn_tokis_dig(Bool.and(Nat.is_lt(d2, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d2)))), d2, U32.is_eq(x, 44), d, e))
-  +lt = LLogicBool.wn_and_l(Nat.is_lt(d2, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d2))), ok)
-  +ex = wn_eq_sound(x, U32.from_nat(Nat.add(48n, d2)), LLogicBool.wn_and_r(Nat.is_lt(d2, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d2))), ok))
+  +lt = LLogicBool.and_l(Nat.is_lt(d2, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d2))), ok)
+  +ex = wn_eq_sound(x, U32.from_nat(Nat.add(48n, d2)), LLogicBool.and_r(Nat.is_lt(d2, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d2))), ok))
   %dd : {Chr{x} == Wr.dchar(_) : Char} & {LLogicBool.wn_lt10(_) == True{} : Bool}
   %Equal.sym(U32, x, U32.from_nat(Nat.add(48n, d2)), ex) : {Chr{_} == Wr.dchar(d2) : Char} & {LLogicBool.wn_lt10(d2) == True{} : Bool}
   wn_code(d2, lt)

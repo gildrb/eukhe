@@ -109,7 +109,7 @@ def pt.get_below(X: List<&2, Tr.Ent>, +y: Nat, +al: {Tr.above(y, X) == True{} : 
     case Nil{}:
       {==}
     case +h <> +r:
-      Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(h <> r, y), Tr.get(r, y), None{}, pt.get_miss(h, r, y, LNat.pt.lt_ne_r(y, Tr.Ent.k(h), al)), pt.get_below(r, y, LATreeAbove.pt.above_tail(y, h, r, al, st), LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)))
+      Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(h <> r, y), Tr.get(r, y), None{}, pt.get_miss(h, r, y, LNat.pt.lt_ne_r(y, Tr.Ent.k(h), al)), pt.get_below(r, y, LATreeAbove.pt.above_tail(y, h, r, al, st), LLogicBool.and_r(Tr.above(Tr.Ent.k(h), r), Tr.sorted(r), st)))
 
 def pt.get_put_go(+t: List<&2, Tr.Ent>, +k: Nat, +p: Nat, +v: Nat, +x: Nat, c: Bool, ec: {Nat.is_eq(k, x) == c : Bool}) -> {Tr.get(Tr.set(t, Tr.Ent{k, p, v}), x) == LALogic.tree.pt.pick(c, Some{Tr.Ent{k, p, v}}, Tr.get(t, x)) : Maybe<&2, Tr.Ent>}:
   match c:
@@ -192,7 +192,7 @@ def pt.agree_strip(es: List<&2, Tr.Ent>, +h1: Tr.Ent, +r1: List<&2, Tr.Ent>, +h2
       +ne1 = LNat.pt.lt_ne(Tr.Ent.k(h1), k, al)
       +ne2 = LANat.pt.ne_at(Tr.Ent.k(h2), Tr.Ent.k(h1), k, Equal.sym(Nat, Tr.Ent.k(h1), Tr.Ent.k(h2), keq), ne1)
       +hd = Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(r1, k), Tr.get(h1 <> r1, k), Tr.get(r2, k), Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(h1 <> r1, k), Tr.get(r1, k), pt.get_miss(h1, r1, k, ne1)), Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(h1 <> r1, k), Tr.get(h2 <> r2, k), Tr.get(r2, k), eq0, pt.get_miss(h2, r2, k, ne2)))
-      (hd, pt.agree_strip(rest, h1, r1, h2, r2, agt, LATreeAbove.pt.above_tail(Tr.Ent.k(h1), e, rest, al, st), LLogicBool.tree.pt.and_r(Tr.above(k, rest), Tr.sorted(rest), st), keq))
+      (hd, pt.agree_strip(rest, h1, r1, h2, r2, agt, LATreeAbove.pt.above_tail(Tr.Ent.k(h1), e, rest, al, st), LLogicBool.and_r(Tr.above(k, rest), Tr.sorted(rest), st), keq))
 
 # two sorted lists that agree have the same first key
 def pt.ext_head(+h1: Tr.Ent, +r1: List<&2, Tr.Ent>, +h2: Tr.Ent, +r2: List<&2, Tr.Ent>, c: Cmp, ec: {Nat.cmp(Tr.Ent.k(h1), Tr.Ent.k(h2)) == c : Cmp}, e1: {Tr.get(h1 <> r1, Tr.Ent.k(h1)) == Tr.get(h2 <> r2, Tr.Ent.k(h1)) : Maybe<&2, Tr.Ent>}, e2: {Tr.get(h1 <> r1, Tr.Ent.k(h2)) == Tr.get(h2 <> r2, Tr.Ent.k(h2)) : Maybe<&2, Tr.Ent>}, +s1: {Tr.sorted(h1 <> r1) == True{} : Bool}, +s2: {Tr.sorted(h2 <> r2) == True{} : Bool}) -> {Tr.Ent.k(h1) == Tr.Ent.k(h2) : Nat}:
@@ -282,10 +282,10 @@ def pt.ext(l1: List<&2, Tr.Ent>, l2: List<&2, Tr.Ent>, +s1: {Tr.sorted(l1) == Tr
       (+e1, t1) = A1
       (+e2, t2) = A2
       +keq = pt.ext_head(h1, r1, h2, r2, Nat.cmp(Tr.Ent.k(h1), Tr.Ent.k(h2)), {==}, e1, e2, s1, s2)
-      +s1t = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(h1), r1), Tr.sorted(r1), s1)
-      +s2t = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(h2), r2), Tr.sorted(r2), s2)
-      +al1 = LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(h1), r1), Tr.sorted(r1), s1)
-      +al2 = Equal.trans(Bool, Tr.above(Tr.Ent.k(h1), r2), Tr.above(Tr.Ent.k(h2), r2), True{}, Equal.cong(Nat, Bool, n => Tr.above(n, r2), Tr.Ent.k(h1), Tr.Ent.k(h2), keq), LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(h2), r2), Tr.sorted(r2), s2))
+      +s1t = LLogicBool.and_r(Tr.above(Tr.Ent.k(h1), r1), Tr.sorted(r1), s1)
+      +s2t = LLogicBool.and_r(Tr.above(Tr.Ent.k(h2), r2), Tr.sorted(r2), s2)
+      +al1 = LLogicBool.and_l(Tr.above(Tr.Ent.k(h1), r1), Tr.sorted(r1), s1)
+      +al2 = Equal.trans(Bool, Tr.above(Tr.Ent.k(h1), r2), Tr.above(Tr.Ent.k(h2), r2), True{}, Equal.cong(Nat, Bool, n => Tr.above(n, r2), Tr.Ent.k(h1), Tr.Ent.k(h2), keq), LLogicBool.and_l(Tr.above(Tr.Ent.k(h2), r2), Tr.sorted(r2), s2))
       +ih = pt.ext(r1, r2, s1t, s2t, pt.agree_strip(r1, h1, r1, h2, r2, t1, al1, s1t, keq), pt.agree_strip(r2, h1, r1, h2, r2, t2, al2, s2t, keq))
       +hs = Equal.trans(Maybe<&2, Tr.Ent>, Some{h1}, Tr.get(h1 <> r1, Tr.Ent.k(h1)), Some{h2}, Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(h1 <> r1, Tr.Ent.k(h1)), Some{h1}, pt.get_head(h1, r1)), Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(h1 <> r1, Tr.Ent.k(h1)), Tr.get(h2 <> r2, Tr.Ent.k(h1)), Some{h2}, e1, pt.get_hit(h2, r2, Tr.Ent.k(h1), LANat.pt.eq_of(Tr.Ent.k(h1), Tr.Ent.k(h2), keq))))
       %LALogic.tree.pt.some_inj(h1, h2, hs) : {h1 <> r1 == _ <> r2 : List<&2, Tr.Ent>}

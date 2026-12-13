@@ -42,10 +42,10 @@ def rlo_view(+sel: Dr.Sel, +u8: Bool, +over: Bool, +p: Dl.Proj, +rest: String, +
   +s0 = DocRows.rows.spell_sel(sel, s1)
   +ans = Fdr.view.done(sel, u8, over, p, Wr.end(rest))
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(1n, s0)), Wr.Got{1n, s0}, Wire.wire_nat_round_trip(1n, s0, {==})) : {Fdr.run(_) == ans : String}
-  %Equal.sym(Wr.Dec<Dr.Sel>, Fdr.get_sel(s0), Wr.Got{sel, s1}, PRowsEntryAnswers.rea_sel_rt(sel, s1, LLogicBool.wr_and_l(DocRows.rows.SelFits(sel), LawsBase.proj_fits(p), h))) : {Fdr.view.sel(_) == ans : String}
+  %Equal.sym(Wr.Dec<Dr.Sel>, Fdr.get_sel(s0), Wr.Got{sel, s1}, PRowsEntryAnswers.rea_sel_rt(sel, s1, LLogicBool.and_l(DocRows.rows.SelFits(sel), LawsBase.proj_fits(p), h))) : {Fdr.view.sel(_) == ans : String}
   %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(s1), Wr.Got{u8, s2}, Wire.wire_bool_round_trip(u8, s2)) : {Fdr.view.u8(sel, _) == ans : String}
   %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(s2), Wr.Got{over, s3}, Wire.wire_bool_round_trip(over, s3)) : {Fdr.view.over(sel, u8, _) == ans : String}
-  %Equal.sym(Wr.Dec<Dl.Proj>, Fdl.get_proj(s3), Wr.Got{p, rest}, LFdlRoundTrip.fdlrt_proj(p, rest, LLogicBool.wr_and_r(DocRows.rows.SelFits(sel), LawsBase.proj_fits(p), h))) : {Fdr.view.proj(sel, u8, over, _) == ans : String}
+  %Equal.sym(Wr.Dec<Dl.Proj>, Fdl.get_proj(s3), Wr.Got{p, rest}, LFdlRoundTrip.fdlrt_proj(p, rest, LLogicBool.and_r(DocRows.rows.SelFits(sel), LawsBase.proj_fits(p), h))) : {Fdr.view.proj(sel, u8, over, _) == ans : String}
   {==}
 
 def DocRows.rows_entry_left_over_spelled(r, h, c, t):

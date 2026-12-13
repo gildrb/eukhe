@@ -29,8 +29,8 @@ def ifa.called(+i: Nat, +r: Nat, c: Bool) -> {FF.run(FF.get_after.retries(i, Wr.
       ifa.next(M.after(i, r, False{}))
 
 def ifa.fill(+i: Nat, +r: Nat, +c: Bool, +fits: {Bool.and(LawsBase.wire_fits(i), LawsBase.wire_fits(r)) == True{} : Bool}) -> {FF.ffi(InferForce.spell_after(i, r, c)) == InferForce.spell_next(M.after(i, r, c)) : String}:
-  +hi = LLogicBool.wr_and_l(LawsBase.wire_fits(i), LawsBase.wire_fits(r), fits)
-  +hr = LLogicBool.wr_and_r(LawsBase.wire_fits(i), LawsBase.wire_fits(r), fits)
+  +hi = LLogicBool.and_l(LawsBase.wire_fits(i), LawsBase.wire_fits(r), fits)
+  +hr = LLogicBool.and_r(LawsBase.wire_fits(i), LawsBase.wire_fits(r), fits)
   %LWire.pw6.nat(i, Wr.put_nat(r, Wr.put_bool(c, "")), hi) : {FF.run(FF.get_after(_)) == InferForce.spell_next(M.after(i, r, c)) : String}
   %LWire.pw6.nat(r, Wr.put_bool(c, ""), hr) : {FF.run(FF.get_after.retries(i, _)) == InferForce.spell_next(M.after(i, r, c)) : String}
   ifa.called(i, r, c)

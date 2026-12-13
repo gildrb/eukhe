@@ -21,10 +21,10 @@ def dcw.strs.item_rt(+x: String, +rest: String, h: {LawsBase.wire_fits(String.le
   Wire.wire_str_round_trip(x, rest, h)
 
 def dcw.strs.hd(+x: String, +t: List<&2, String>, h: {DocCommit.sp_fit_strs(x <> t) == True{} : Bool}) -> {LawsBase.wire_fits(String.length(x)) == True{} : Bool}:
-  LLogicBool.tree.pt.and_l(LawsBase.wire_fits(String.length(x)), DocCommit.sp_fit_strs(t), h)
+  LLogicBool.and_l(LawsBase.wire_fits(String.length(x)), DocCommit.sp_fit_strs(t), h)
 
 def dcw.strs.tl(+x: String, +t: List<&2, String>, h: {DocCommit.sp_fit_strs(x <> t) == True{} : Bool}) -> {DocCommit.sp_fit_strs(t) == True{} : Bool}:
-  LLogicBool.tree.pt.and_r(LawsBase.wire_fits(String.length(x)), DocCommit.sp_fit_strs(t), h)
+  LLogicBool.and_r(LawsBase.wire_fits(String.length(x)), DocCommit.sp_fit_strs(t), h)
 
 def dcw.strs.cons_fit(-x: String, -t: List<&2, String>, fx: {LawsBase.wire_fits(String.length(x)) == True{} : Bool}, ft: {DocCommit.sp_fit_strs(t) == True{} : Bool}) -> {DocCommit.sp_fit_strs(x <> t) == True{} : Bool}:
   LBool.cb_and_intro(LawsBase.wire_fits(String.length(x)), DocCommit.sp_fit_strs(t), fx, ft)

@@ -60,9 +60,9 @@ def tm.gk(l: List<&2, Tr.Ent>, +y: Nat, +e: Tr.Ent, h: {Tr.get(l, y) == Some{e} 
 def tm.rm.at(b: Bool, +hh: Tr.Ent, +r: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +y: Nat, +e: Tr.Ent, +eb: {Nat.is_eq(Tr.Ent.k(hh), y) == b : Bool}, +rs: {Tr.rooted.go(hh <> r, all) == True{} : Bool}, h: {Tr.get(hh <> r, y) == Some{e} : Maybe<&2, Tr.Ent>}, ih: {Tr.rooted.go(r, all) == True{} : Bool} -> {Tr.get(r, y) == Some{e} : Maybe<&2, Tr.Ent>} -> {Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)) == True{} : Bool}) -> {Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)) == True{} : Bool}:
   match b:
     case True{}:
-      tm.ent_rw(z => {Tr.ok(all, Tr.Ent.k(z), Tr.Ent.p(z)) == True{} : Bool}, hh, e, tm.hit(hh, r, y, e, eb, h), LLogicBool.tree.pt.and_l(Tr.ok(all, Tr.Ent.k(hh), Tr.Ent.p(hh)), Tr.rooted.go(r, all), rs))
+      tm.ent_rw(z => {Tr.ok(all, Tr.Ent.k(z), Tr.Ent.p(z)) == True{} : Bool}, hh, e, tm.hit(hh, r, y, e, eb, h), LLogicBool.and_l(Tr.ok(all, Tr.Ent.k(hh), Tr.Ent.p(hh)), Tr.rooted.go(r, all), rs))
     case False{}:
-      ih(LLogicBool.tree.pt.and_r(Tr.ok(all, Tr.Ent.k(hh), Tr.Ent.p(hh)), Tr.rooted.go(r, all), rs), tm.miss(hh, r, y, e, eb, h))
+      ih(LLogicBool.and_r(Tr.ok(all, Tr.Ent.k(hh), Tr.Ent.p(hh)), Tr.rooted.go(r, all), rs), tm.miss(hh, r, y, e, eb, h))
 
 # a node of a rooted scan hangs in all
 def tm.rm(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +y: Nat, +e: Tr.Ent, +rs: {Tr.rooted.go(s, all) == True{} : Bool}, h: {Tr.get(s, y) == Some{e} : Maybe<&2, Tr.Ent>}) -> {Tr.ok(all, Tr.Ent.k(e), Tr.Ent.p(e)) == True{} : Bool}:
@@ -78,12 +78,12 @@ def tm.rm(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +y: Nat, +e: Tr.Ent, +rs:
 def tm.wm.at(b: Bool, +hh: Tr.Ent, +r: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +y: Nat, +e: Tr.Ent, +eb: {Nat.is_eq(Tr.Ent.k(hh), y) == b : Bool}, +w: {Tr.within(hh <> r, t) == True{} : Bool}, h: {Tr.get(hh <> r, y) == Some{e} : Maybe<&2, Tr.Ent>}, ih: {Tr.within(r, t) == True{} : Bool} -> {Tr.get(r, y) == Some{e} : Maybe<&2, Tr.Ent>} -> {Tr.get(t, y) == Some{e} : Maybe<&2, Tr.Ent>}) -> {Tr.get(t, y) == Some{e} : Maybe<&2, Tr.Ent>}:
   match b:
     case True{}:
-      +sm = LALogic.pt.same_some(Tr.get(t, Tr.Ent.k(hh)), hh, LLogicBool.tree.pt.and_l(Tr.same(Tr.get(t, Tr.Ent.k(hh)), Some{hh}), Tr.within(r, t), w))
+      +sm = LALogic.pt.same_some(Tr.get(t, Tr.Ent.k(hh)), hh, LLogicBool.and_l(Tr.same(Tr.get(t, Tr.Ent.k(hh)), Some{hh}), Tr.within(r, t), w))
       +ky = LALogic.pt.eq_true(Tr.Ent.k(hh), y, eb)
       +g1 = Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(t, y), Tr.get(t, Tr.Ent.k(hh)), Some{hh}, Equal.cong(Nat, Maybe<&2, Tr.Ent>, z => Tr.get(t, z), y, Tr.Ent.k(hh), Equal.sym(Nat, Tr.Ent.k(hh), y, ky)), sm)
       tm.ent_rw(z => {Tr.get(t, y) == Some{z} : Maybe<&2, Tr.Ent>}, hh, e, tm.hit(hh, r, y, e, eb, h), g1)
     case False{}:
-      ih(LLogicBool.tree.pt.and_r(Tr.same(Tr.get(t, Tr.Ent.k(hh)), Some{hh}), Tr.within(r, t), w), tm.miss(hh, r, y, e, eb, h))
+      ih(LLogicBool.and_r(Tr.same(Tr.get(t, Tr.Ent.k(hh)), Some{hh}), Tr.within(r, t), w), tm.miss(hh, r, y, e, eb, h))
 
 # a node of a scan within t is t's node at its key
 def tm.wm(r: List<&2, Tr.Ent>, +t: List<&2, Tr.Ent>, +y: Nat, +e: Tr.Ent, +w: {Tr.within(r, t) == True{} : Bool}, h: {Tr.get(r, y) == Some{e} : Maybe<&2, Tr.Ent>}) -> {Tr.get(t, y) == Some{e} : Maybe<&2, Tr.Ent>}:
@@ -104,9 +104,9 @@ def tm.OB(+e: Tr.Ent, +x: Nat, +r: List<&2, Tr.Ent>) -> Bool:
 def tm.om.at(b: Bool, +hh: Tr.Ent, +s: List<&2, Tr.Ent>, +x: Nat, +r: List<&2, Tr.Ent>, +y: Nat, +e: Tr.Ent, +eb: {Nat.is_eq(Tr.Ent.k(hh), y) == b : Bool}, +o: {Tr.only_below(hh <> s, x, r) == True{} : Bool}, h: {Tr.get(hh <> s, y) == Some{e} : Maybe<&2, Tr.Ent>}, ih: {Tr.only_below(s, x, r) == True{} : Bool} -> {Tr.get(s, y) == Some{e} : Maybe<&2, Tr.Ent>} -> {tm.OB(e, x, r) == True{} : Bool}) -> {tm.OB(e, x, r) == True{} : Bool}:
   match b:
     case True{}:
-      tm.ent_rw(z => {tm.OB(z, x, r) == True{} : Bool}, hh, e, tm.hit(hh, s, y, e, eb, h), LLogicBool.tree.pt.and_l(tm.OB(hh, x, r), Tr.only_below(s, x, r), o))
+      tm.ent_rw(z => {tm.OB(z, x, r) == True{} : Bool}, hh, e, tm.hit(hh, s, y, e, eb, h), LLogicBool.and_l(tm.OB(hh, x, r), Tr.only_below(s, x, r), o))
     case False{}:
-      ih(LLogicBool.tree.pt.and_r(tm.OB(hh, x, r), Tr.only_below(s, x, r), o), tm.miss(hh, s, y, e, eb, h))
+      ih(LLogicBool.and_r(tm.OB(hh, x, r), Tr.only_below(s, x, r), o), tm.miss(hh, s, y, e, eb, h))
 
 # a node of t that a delete of x drops from r: it is x, or its parent is
 # dropped too

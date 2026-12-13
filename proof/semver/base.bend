@@ -267,8 +267,8 @@ def ps.le3_same(a: Nat, +b: Nat, +x: Nat, +y: Nat) -> {Sv.Num.le(x, y) == Sv.Ver
 def ps.next_newer(s: Sv.Ver, +xs: List<&2, String>, +t: String, +ys: List<&2, String>, v: Sv.Ver, parsed: {Sv.Tag.ver(t) == Some{v} : Maybe<&2, Sv.Ver>}, +ins: {Sv.Ver.in_series(s, v) == True{} : Bool}) -> {Sv.Ver.lt(v, Sv.Rel.next(s, List.append(&2, String, xs, t <> ys))) == True{} : Bool}:
   match s v:
     case Sv.Ver{+a, +b, +c} Sv.Ver{+va, +vb, +vc}:
-      %LLogicNat.semver.ps.eq_true(a, va, LLogicBool.semver.ps.and_l(Nat.is_eq(a, va), Nat.is_eq(b, vb), ins)) : {Bool.not(Sv.Ver.le3(a, _, b, vb, Sv.Rel.after(Sv.Rel.top(Sv.Ver{a, b, c}, List.append(&2, String, xs, t <> ys))), vc)) == True{} : Bool}
-      %LLogicNat.semver.ps.eq_true(b, vb, LLogicBool.semver.ps.and_r(Nat.is_eq(a, va), Nat.is_eq(b, vb), ins)) : {Bool.not(Sv.Ver.le3(a, a, b, _, Sv.Rel.after(Sv.Rel.top(Sv.Ver{a, b, c}, List.append(&2, String, xs, t <> ys))), vc)) == True{} : Bool}
+      %LLogicNat.semver.ps.eq_true(a, va, LLogicBool.and_l(Nat.is_eq(a, va), Nat.is_eq(b, vb), ins)) : {Bool.not(Sv.Ver.le3(a, _, b, vb, Sv.Rel.after(Sv.Rel.top(Sv.Ver{a, b, c}, List.append(&2, String, xs, t <> ys))), vc)) == True{} : Bool}
+      %LLogicNat.semver.ps.eq_true(b, vb, LLogicBool.and_r(Nat.is_eq(a, va), Nat.is_eq(b, vb), ins)) : {Bool.not(Sv.Ver.le3(a, a, b, _, Sv.Rel.after(Sv.Rel.top(Sv.Ver{a, b, c}, List.append(&2, String, xs, t <> ys))), vc)) == True{} : Bool}
       %ps.le3_same(a, b, Sv.Rel.after(Sv.Rel.top(Sv.Ver{a, b, c}, List.append(&2, String, xs, t <> ys))), vc) : {Bool.not(_) == True{} : Bool}
       %Equal.sym(Bool, Sv.Num.le(Sv.Rel.after(Sv.Rel.top(Sv.Ver{a, b, c}, List.append(&2, String, xs, t <> ys))), vc), False{}, ps.after_gt(vc, Sv.Rel.top(Sv.Ver{a, b, c}, List.append(&2, String, xs, t <> ys)), ps.top_mid(Sv.Ver{a, b, c}, xs, t, ys, Sv.Ver{va, vb, vc}, parsed, ins))) : {Bool.not(_) == True{} : Bool}
       {==}
@@ -339,11 +339,11 @@ def sv_ss_put(+xs: List<&2, String>, -rest: String) -> {Wr.put_list(~String, ~Wr
 def sv_ss_go_rt(+t: List<&2, String>, +x: String, +rest: String, +hf: {Semver.strs_all(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, t), Wr.get_str(Wr.put_str(x, sv_ss_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, String>>}:
   match t:
     case Nil{}:
-      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(x, rest)), Wr.Got{x, rest}, Wire.wire_str_round_trip(x, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(String.length(x)), True{}, hf))) : {Wr.get_list.go(~String, ~Wr.get_str, 0n, _) == Wr.Got{[x], rest} : Wr.Dec<List<&2, String>>}
+      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(x, rest)), Wr.Got{x, rest}, Wire.wire_str_round_trip(x, rest, LLogicBool.and_l(LawsBase.wire_fits(String.length(x)), True{}, hf))) : {Wr.get_list.go(~String, ~Wr.get_str, 0n, _) == Wr.Got{[x], rest} : Wr.Dec<List<&2, String>>}
       {==}
     case Con{+y, +u}:
-      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(x, Wr.put_str(y, sv_ss_items(u, rest)))), Wr.Got{x, Wr.put_str(y, sv_ss_items(u, rest))}, Wire.wire_str_round_trip(x, Wr.put_str(y, sv_ss_items(u, rest)), LLogicBool.wr_and_l(LawsBase.wire_fits(String.length(x)), Semver.strs_all(y <> u), hf))) : {Wr.get_list.go(~String, ~Wr.get_str, 1n+List.length(&2, String, u), _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, String>>}
-      %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, u), Wr.get_str(Wr.put_str(y, sv_ss_items(u, rest)))), Wr.Got{y <> u, rest}, sv_ss_go_rt(u, y, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(String.length(x)), Semver.strs_all(y <> u), hf))) : {Wr.get_list.cons(String, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, String>>}
+      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(x, Wr.put_str(y, sv_ss_items(u, rest)))), Wr.Got{x, Wr.put_str(y, sv_ss_items(u, rest))}, Wire.wire_str_round_trip(x, Wr.put_str(y, sv_ss_items(u, rest)), LLogicBool.and_l(LawsBase.wire_fits(String.length(x)), Semver.strs_all(y <> u), hf))) : {Wr.get_list.go(~String, ~Wr.get_str, 1n+List.length(&2, String, u), _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, String>>}
+      %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, u), Wr.get_str(Wr.put_str(y, sv_ss_items(u, rest)))), Wr.Got{y <> u, rest}, sv_ss_go_rt(u, y, rest, LLogicBool.and_r(LawsBase.wire_fits(String.length(x)), Semver.strs_all(y <> u), hf))) : {Wr.get_list.cons(String, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, String>>}
       {==}
 
 # a list of strings that fits reads back
@@ -355,22 +355,22 @@ def sv_tags_rt(+xs: List<&2, String>, +rest: String, h: {Bool.and(LawsBase.wire_
       +r = rest
       +hh = h
       %Equal.sym(String, Wr.put_list(~String, ~Wr.put_str, x <> t, r), Wr.put_nat(List.length(&2, String, x <> t), sv_ss_items(x <> t, r)), sv_ss_put(x <> t, r)) : {Wr.get_list(~String, ~Wr.get_str, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, String>>}
-      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, String, x <> t), sv_ss_items(x <> t, r))), Wr.Got{List.length(&2, String, x <> t), sv_ss_items(x <> t, r)}, Wire.wire_nat_round_trip(List.length(&2, String, x <> t), sv_ss_items(x <> t, r), LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, String, x <> t)), Semver.strs_all(x <> t), hh))) : {Wr.get_list.start(~String, ~Wr.get_str, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, String>>}
-      sv_ss_go_rt(t, x, r, LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, String, x <> t)), Semver.strs_all(x <> t), hh))
+      %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, String, x <> t), sv_ss_items(x <> t, r))), Wr.Got{List.length(&2, String, x <> t), sv_ss_items(x <> t, r)}, Wire.wire_nat_round_trip(List.length(&2, String, x <> t), sv_ss_items(x <> t, r), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, String, x <> t)), Semver.strs_all(x <> t), hh))) : {Wr.get_list.start(~String, ~Wr.get_str, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, String>>}
+      sv_ss_go_rt(t, x, r, LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, x <> t)), Semver.strs_all(x <> t), hh))
 
 # Requests read back
 # ------------------
 
 def sv_dec_release(+c: String, +ts: List<&2, String>, +h: {Semver.release_fits(c, ts) == True{} : Bool}) -> {FSv.get_req(Semver.spell_release(c, ts)) == Wr.Got{FSv.QRelease{c, ts}, ""} : Wr.Dec<FSv.Req>}:
-  +hc = LLogicBool.wr_and_l(LawsBase.wire_fits(String.length(c)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ts)), Semver.strs_all(ts)), h)
-  +ht = LLogicBool.wr_and_r(LawsBase.wire_fits(String.length(c)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ts)), Semver.strs_all(ts)), h)
+  +hc = LLogicBool.and_l(LawsBase.wire_fits(String.length(c)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ts)), Semver.strs_all(ts)), h)
+  +ht = LLogicBool.and_r(LawsBase.wire_fits(String.length(c)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ts)), Semver.strs_all(ts)), h)
   %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(c, Semver.spell_tags(ts, ""))), Wr.Got{c, Semver.spell_tags(ts, "")}, Wire.wire_str_round_trip(c, Semver.spell_tags(ts, ""), hc)) : {FSv.get_release(_) == Wr.Got{FSv.QRelease{c, ts}, ""} : Wr.Dec<FSv.Req>}
   %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list(~String, ~Wr.get_str, Semver.spell_tags(ts, "")), Wr.Got{ts, ""}, sv_tags_rt(ts, "", ht)) : {FSv.get_release.tags(c, _) == Wr.Got{FSv.QRelease{c, ts}, ""} : Wr.Dec<FSv.Req>}
   {==}
 
 def sv_dec_series(+w: String, +r: String, +h: {Semver.series_fits(w, r) == True{} : Bool}) -> {FSv.get_req(Semver.spell_series(w, r)) == Wr.Got{FSv.QSeries{w, r}, ""} : Wr.Dec<FSv.Req>}:
-  %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(w, Wr.put_str(r, ""))), Wr.Got{w, Wr.put_str(r, "")}, Wire.wire_str_round_trip(w, Wr.put_str(r, ""), LLogicBool.wr_and_l(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series(_) == Wr.Got{FSv.QSeries{w, r}, ""} : Wr.Dec<FSv.Req>}
-  %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(r, "")), Wr.Got{r, ""}, Wire.wire_str_round_trip(r, "", LLogicBool.wr_and_r(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series.release(w, _) == Wr.Got{FSv.QSeries{w, r}, ""} : Wr.Dec<FSv.Req>}
+  %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(w, Wr.put_str(r, ""))), Wr.Got{w, Wr.put_str(r, "")}, Wire.wire_str_round_trip(w, Wr.put_str(r, ""), LLogicBool.and_l(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series(_) == Wr.Got{FSv.QSeries{w, r}, ""} : Wr.Dec<FSv.Req>}
+  %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(r, "")), Wr.Got{r, ""}, Wire.wire_str_round_trip(r, "", LLogicBool.and_r(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series.release(w, _) == Wr.Got{FSv.QSeries{w, r}, ""} : Wr.Dec<FSv.Req>}
   {==}
 
 # The guard is the spec's

@@ -14,6 +14,6 @@ def Workflow.wfw_limits_round_trip(l, rest, h):
     case W.Limits{+c, +m}:
       +z = rest
       +hh = h
-      %LA.pww.nat(c, Wr.put_nat(m, z), LLogicBool.wr_and_l(LawsBase.wire_fits(c), LawsBase.wire_fits(m), hh)) : {FW.get_limits.go(_) == Wr.Got{W.Limits{c, m}, z} : Wr.Dec<W.Limits>}
-      %LA.pww.nat(m, z, LLogicBool.wr_and_r(LawsBase.wire_fits(c), LawsBase.wire_fits(m), hh)) : {FW.get_limits.max(c, _) == Wr.Got{W.Limits{c, m}, z} : Wr.Dec<W.Limits>}
+      %LA.pww.nat(c, Wr.put_nat(m, z), LLogicBool.and_l(LawsBase.wire_fits(c), LawsBase.wire_fits(m), hh)) : {FW.get_limits.go(_) == Wr.Got{W.Limits{c, m}, z} : Wr.Dec<W.Limits>}
+      %LA.pww.nat(m, z, LLogicBool.and_r(LawsBase.wire_fits(c), LawsBase.wire_fits(m), hh)) : {FW.get_limits.max(c, _) == Wr.Got{W.Limits{c, m}, z} : Wr.Dec<W.Limits>}
       {==}

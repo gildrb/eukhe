@@ -333,11 +333,11 @@ def pe.spell(+t: Nat, +cap: Nat, p: Maybe<&2, Pr.Prior>, +work: Nat) -> {Progres
 
 # a spelled request that fits answers the spelled verdict of judge
 def pe.answer(+t: Nat, +cap: Nat, +p: Maybe<&2, Pr.Prior>, +work: Nat, +h: {Progress.gs_fits(Progress.gs.Req{t, cap, p, work}) == True{} : Bool}) -> {FPr.put_run(Pr.judge(t, cap, p, work), "") == FPr.ffi(Progress.gs_spell_req(Progress.gs.Req{t, cap, p, work})) : String}:
-  +r1 = LLogicBool.wr_and_r(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work))), h)
-  +r2 = LLogicBool.wr_and_r(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work)), r1)
-  +ht = LLogicBool.wr_and_l(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work))), h)
-  +hc = LLogicBool.wr_and_l(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work)), r1)
-  +hp = LLogicBool.wr_and_l(Progress.wire_prior_fits(p), LawsBase.wire_fits(work), r2)
-  +hw = LLogicBool.wr_and_r(Progress.wire_prior_fits(p), LawsBase.wire_fits(work), r2)
+  +r1 = LLogicBool.and_r(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work))), h)
+  +r2 = LLogicBool.and_r(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work)), r1)
+  +ht = LLogicBool.and_l(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work))), h)
+  +hc = LLogicBool.and_l(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work)), r1)
+  +hp = LLogicBool.and_l(Progress.wire_prior_fits(p), LawsBase.wire_fits(work), r2)
+  +hw = LLogicBool.and_r(Progress.wire_prior_fits(p), LawsBase.wire_fits(work), r2)
   %Equal.sym(String, Progress.gs_spell_req(Progress.gs.Req{t, cap, p, work}), FPr.put_req(t, cap, p, work), pe.spell(t, cap, p, work)) : {FPr.put_run(Pr.judge(t, cap, p, work), "") == FPr.ffi(_) : String}
   Equal.sym(String, FPr.ffi(FPr.put_req(t, cap, p, work)), FPr.put_run(Pr.judge(t, cap, p, work), ""), Progress.auto_entry(t, cap, p, work, ht, hc, hp, hw))

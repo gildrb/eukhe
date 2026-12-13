@@ -19,7 +19,7 @@ def pt.cov_app(A: List<&2, Tr.Ent>, +C: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, 
       cc
     case +a <> +r:
       +i = Bool.or(Tr.has(b, Tr.Ent.k(a)), Tr.elem(g, Tr.Ent.k(a)))
-      LBool.tree.pt.and_t(i, LALogic.pt.cov(List.append(&2, Tr.Ent, r, C), b, g), LLogicBool.tree.pt.and_l(i, LALogic.pt.cov(r, b, g), ca), pt.cov_app(r, C, b, g, LLogicBool.tree.pt.and_r(i, LALogic.pt.cov(r, b, g), ca), cc))
+      LBool.tree.pt.and_t(i, LALogic.pt.cov(List.append(&2, Tr.Ent, r, C), b, g), LLogicBool.and_l(i, LALogic.pt.cov(r, b, g), ca), pt.cov_app(r, C, b, g, LLogicBool.and_r(i, LALogic.pt.cov(r, b, g), ca), cc))
 
 def tc.app_assoc(a: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +c: List<&2, Tr.Ent>) -> {List.append(&2, Tr.Ent, List.append(&2, Tr.Ent, a, b), c) == List.append(&2, Tr.Ent, a, List.append(&2, Tr.Ent, b, c)) : List<&2, Tr.Ent>}:
   match a:
@@ -33,7 +33,7 @@ def tc.ple_app(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +pa: {LALogic
     case Nil{}:
       pb
     case +e <> +r:
-      LBool.tree.pt.and_t(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(List.append(&2, Tr.Ent, r, B), b), LLogicBool.tree.pt.and_l(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pa), tc.ple_app(r, B, b, LLogicBool.tree.pt.and_r(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pa), pb))
+      LBool.tree.pt.and_t(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(List.append(&2, Tr.Ent, r, B), b), LLogicBool.and_l(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pa), tc.ple_app(r, B, b, LLogicBool.and_r(Nat.is_ge(b, Tr.Ent.p(e)), LALogic.tc.ple(r, b), pa), pb))
 
 def tc.fx_at_app(c: Bool, +e: Tr.Ent, +X: List<&2, Tr.Ent>, +Y: List<&2, Tr.Ent>) -> {List.append(&2, Tr.Ent, LALogic.tc.fx.at(c, e, X), Y) == LALogic.tc.fx.at(c, e, List.append(&2, Tr.Ent, X, Y)) : List<&2, Tr.Ent>}:
   match c:
@@ -74,7 +74,7 @@ def pd.lt_all_app(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +m: Nat, +ha: {LALo
     case Nil{}:
       hb
     case +e <> +r:
-      LBool.tree.pt.and_t(Nat.is_lt(Tr.Ent.k(e), m), LALogic.pd.lt_all(List.append(&2, Tr.Ent, r, B), m), LLogicBool.tree.pt.and_l(Nat.is_lt(Tr.Ent.k(e), m), LALogic.pd.lt_all(r, m), ha), pd.lt_all_app(r, B, m, LLogicBool.tree.pt.and_r(Nat.is_lt(Tr.Ent.k(e), m), LALogic.pd.lt_all(r, m), ha), hb))
+      LBool.tree.pt.and_t(Nat.is_lt(Tr.Ent.k(e), m), LALogic.pd.lt_all(List.append(&2, Tr.Ent, r, B), m), LLogicBool.and_l(Nat.is_lt(Tr.Ent.k(e), m), LALogic.pd.lt_all(r, m), ha), pd.lt_all_app(r, B, m, LLogicBool.and_r(Nat.is_lt(Tr.Ent.k(e), m), LALogic.pd.lt_all(r, m), ha), hb))
 
 def pt.look_app(xs: List<&2, Tr.Op>, +ys: List<&2, Tr.Op>, +m: Maybe<&2, Tr.Ent>, +x: Nat) -> {LALogic.pt.look(List.append(&2, Tr.Op, xs, ys), m, x) == LALogic.pt.look(ys, LALogic.pt.look(xs, m, x), x) : Maybe<&2, Tr.Ent>}:
   match xs:

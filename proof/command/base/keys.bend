@@ -86,7 +86,7 @@ def kb_blank_words(pre: List<&2, Nat>, +p: List<&2, Nat>, hb: {CommandNamed.cmd_
       LANamed.nm_words_word(p, hp)
     case Con{+c, +r}:
       +h2 = hb
-      kb_bw_at(Nat.is_eq(c, 32n), c, Cmd.words(List.append(&2, Nat, r, p)), List.append(&2, List<&2, Nat>, kb_empties(r), [p]), LLogicBool.cb_and_l(Nat.is_eq(c, 32n), CommandNamed.cmd_blank(r), h2), kb_blank_words(r, p, LLogicBool.cb_and_r(Nat.is_eq(c, 32n), CommandNamed.cmd_blank(r), h2), hp))
+      kb_bw_at(Nat.is_eq(c, 32n), c, Cmd.words(List.append(&2, Nat, r, p)), List.append(&2, List<&2, Nat>, kb_empties(r), [p]), LLogicBool.and_l(Nat.is_eq(c, 32n), CommandNamed.cmd_blank(r), h2), kb_blank_words(r, p, LLogicBool.and_r(Nat.is_eq(c, 32n), CommandNamed.cmd_blank(r), h2), hp))
 
 # empty words leave the walk at the root
 def kb_walk_empties(pre: List<&2, Nat>, +t: List<&2, Cmd.Ent>) -> {Cmd.walk(kb_empties(pre), t, Cmd.Top{}) == Cmd.Top{} : Cmd.St}:
@@ -141,8 +141,8 @@ def kb_key.at(b: Bool, +t: List<&2, Cmd.Ent>, +pre: List<&2, Nat>, +p: List<&2, 
       {==}
     case False{}:
       +F = kb_front(pre)
-      +es = LLogicBool.cb_and_l(CommandNamed.cmd_ends_space(pre), Command.cmd_lists_kids(Cmd.menu(t, List.append(&2, Nat, pre, p)), q), below)
-      +lk = LLogicBool.cb_and_r(CommandNamed.cmd_ends_space(pre), Command.cmd_lists_kids(Cmd.menu(t, List.append(&2, Nat, pre, p)), q), below)
+      +es = LLogicBool.and_l(CommandNamed.cmd_ends_space(pre), Command.cmd_lists_kids(Cmd.menu(t, List.append(&2, Nat, pre, p)), q), below)
+      +lk = LLogicBool.and_r(CommandNamed.cmd_ends_space(pre), Command.cmd_lists_kids(Cmd.menu(t, List.append(&2, Nat, pre, p)), q), below)
       +L = List.append(&2, Nat, F, 32n <> p)
       +S = Cmd.walk(Cmd.words(F), t, Cmd.Top{})
       +fa = kb_front_app(pre, p, es)
@@ -173,8 +173,8 @@ def kb_walk.at(b: Bool, +t: List<&2, Cmd.Ent>, +pre: List<&2, Nat>, +p: List<&2,
     case False{}:
       +sp = LA.cb_typed_spaceless(p, word)
       +F = kb_front(pre)
-      +es = LLogicBool.cb_and_l(CommandNamed.cmd_ends_space(pre), Command.cmd_lists_kids(Cmd.menu(t, List.append(&2, Nat, pre, p)), q), below)
-      +lk = LLogicBool.cb_and_r(CommandNamed.cmd_ends_space(pre), Command.cmd_lists_kids(Cmd.menu(t, List.append(&2, Nat, pre, p)), q), below)
+      +es = LLogicBool.and_l(CommandNamed.cmd_ends_space(pre), Command.cmd_lists_kids(Cmd.menu(t, List.append(&2, Nat, pre, p)), q), below)
+      +lk = LLogicBool.and_r(CommandNamed.cmd_ends_space(pre), Command.cmd_lists_kids(Cmd.menu(t, List.append(&2, Nat, pre, p)), q), below)
       +L = List.append(&2, Nat, F, 32n <> p)
       +ws = Cmd.words(F)
       +S = Cmd.walk(ws, t, Cmd.Top{})
@@ -249,9 +249,9 @@ def kb_es_snoc(l: List<&2, Nat>) -> {CommandNamed.cmd_ends_space(List.append(&2,
 def kb_go_word(r: List<&2, Nat>, +c: Nat, h: {Command.cmd_spaceless(c <> r) == True{} : Bool}) -> {CommandNamed.cmd_ends_space.go(r, c) == False{} : Bool}:
   match r:
     case Nil{}:
-      LA.cb_not_true(Nat.is_eq(c, 32n), LLogicBool.cb_and_l(Bool.not(Nat.is_eq(c, 32n)), True{}, h))
+      LA.cb_not_true(Nat.is_eq(c, 32n), LLogicBool.and_l(Bool.not(Nat.is_eq(c, 32n)), True{}, h))
     case Con{+d, +m}:
-      kb_go_word(m, d, LLogicBool.cb_and_r(Bool.not(Nat.is_eq(c, 32n)), Command.cmd_spaceless(d <> m), h))
+      kb_go_word(m, d, LLogicBool.and_r(Bool.not(Nat.is_eq(c, 32n)), Command.cmd_spaceless(d <> m), h))
 
 # the end of a ++ (d <> m) is the end of d <> m
 def kb_go_app(a: List<&2, Nat>, c: Nat, -d: Nat, -m: List<&2, Nat>) -> {CommandNamed.cmd_ends_space.go(List.append(&2, Nat, a, d <> m), c) == CommandNamed.cmd_ends_space.go(m, d) : Bool}:
@@ -264,15 +264,15 @@ def kb_go_app(a: List<&2, Nat>, c: Nat, -d: Nat, -m: List<&2, Nat>) -> {CommandN
 def kb_es_render.go(rest: List<&2, List<&2, Nat>>, +xr: List<&2, Nat>, +c: Nat, h: {Command.cmd_names_ok((c <> xr) <> rest) == True{} : Bool}) -> {CommandNamed.cmd_ends_space.go(List.append(&2, Nat, xr, Command.cmd_sep(rest)), c) == False{} : Bool}:
   match rest:
     case Nil{}:
-      +hx = LLogicBool.cb_and_l(Command.cmd_typed(c <> xr), Command.cmd_eq(Command.cmd_lower(c <> xr), c <> xr), LLogicBool.cb_and_l(Command.cmd_name_ok(c <> xr), True{}, h))
+      +hx = LLogicBool.and_l(Command.cmd_typed(c <> xr), Command.cmd_eq(Command.cmd_lower(c <> xr), c <> xr), LLogicBool.and_l(Command.cmd_name_ok(c <> xr), True{}, h))
       %Equal.sym(List<&2, Nat>, List.append(&2, Nat, xr, Nil{}), xr, LA.cb_app_nil(Nat, xr)) : {CommandNamed.cmd_ends_space.go(_, c) == False{} : Bool}
       kb_go_word(xr, c, hx)
     case Con{y, +more}:
       match y:
         case Nil{}:
-          LLogicLogic.absurd({CommandNamed.cmd_ends_space.go(List.append(&2, Nat, xr, Command.cmd_sep(Nil{} <> more)), c) == False{} : Bool}, LLogicBool.cb_and_r(Command.cmd_name_ok(c <> xr), Command.cmd_names_ok(Nil{} <> more), h))
+          LLogicLogic.absurd({CommandNamed.cmd_ends_space.go(List.append(&2, Nat, xr, Command.cmd_sep(Nil{} <> more)), c) == False{} : Bool}, LLogicBool.and_r(Command.cmd_name_ok(c <> xr), Command.cmd_names_ok(Nil{} <> more), h))
         case Con{+c2, +yr}:
-          +hr = LLogicBool.cb_and_r(Command.cmd_name_ok(c <> xr), Command.cmd_names_ok((c2 <> yr) <> more), h)
+          +hr = LLogicBool.and_r(Command.cmd_name_ok(c <> xr), Command.cmd_names_ok((c2 <> yr) <> more), h)
           +X = List.append(&2, Nat, c2 <> yr, Command.cmd_sep(more))
           %Equal.sym(Bool, CommandNamed.cmd_ends_space.go(List.append(&2, Nat, xr, 32n <> X), c), CommandNamed.cmd_ends_space.go(X, 32n), kb_go_app(xr, c, 32n, X)) : {_ == False{} : Bool}
           kb_es_render.go(more, yr, c2, hr)
@@ -297,12 +297,12 @@ def kb_wf_head(c: Cmd.Ent, -rest: List<&2, Cmd.Ent>, -e: Cmd.Ent, ok: {Command.c
   match c:
     case Cmd.Ent{+p, +a, r, f, g}:
       %LANamed.nm_some_inj(Cmd.Ent{p, a, r, f, g}, e, at) : {Command.cmd_names_ok(Command.cmd_ent_path(_)) == True{} : Bool}
-      LLogicBool.cb_and_l(Command.cmd_names_ok(p), Command.cmd_names_ok(a), LLogicBool.cb_and_l(Bool.and(Command.cmd_names_ok(p), Command.cmd_names_ok(a)), Command.cmd_wf(rest), ok))
+      LLogicBool.and_l(Command.cmd_names_ok(p), Command.cmd_names_ok(a), LLogicBool.and_l(Bool.and(Command.cmd_names_ok(p), Command.cmd_names_ok(a)), Command.cmd_wf(rest), ok))
 
 def kb_wf_tail(c: Cmd.Ent, -rest: List<&2, Cmd.Ent>, ok: {Command.cmd_wf(c <> rest) == True{} : Bool}) -> {Command.cmd_wf(rest) == True{} : Bool}:
   match c:
     case Cmd.Ent{+p, +a, r, f, g}:
-      LLogicBool.cb_and_r(Bool.and(Command.cmd_names_ok(p), Command.cmd_names_ok(a)), Command.cmd_wf(rest), ok)
+      LLogicBool.and_r(Bool.and(Command.cmd_names_ok(p), Command.cmd_names_ok(a)), Command.cmd_wf(rest), ok)
 
 # in a well-formed table every name of an entry's path is a name
 def kb_wf_get(t: List<&2, Cmd.Ent>, i: Nat, -e: Cmd.Ent, ok: {Command.cmd_wf(t) == True{} : Bool}, at: {List.get(&2, Cmd.Ent, t, i) == Some{e} : Maybe<&2, Cmd.Ent>}) -> {Command.cmd_names_ok(Command.cmd_ent_path(e)) == True{} : Bool}:

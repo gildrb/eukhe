@@ -116,12 +116,12 @@ def sp_words_lsep(ws: List<&2, List<&2, Nat>>, gs: List<&2, Nat>, -s: List<&2, N
     case Con{+w, +rest}:
       match gs:
         case Nil{}:
-          %sp_words_word(w, Command.cmd_loose.sep(rest, Nil{}), s, List.append(&2, List<&2, Nat>, sp_ls(rest, Nil{}), y), LLogicBool.cb_and_l(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), sp_words_lsep(rest, Nil{}, s, y, LLogicBool.cb_and_r(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), hs)) : {Nil{} <> Cmd.words(List.append(&2, Nat, List.append(&2, Nat, w, Command.cmd_loose.sep(rest, Nil{})), s)) == Nil{} <> _ : List<&2, List<&2, Nat>>}
+          %sp_words_word(w, Command.cmd_loose.sep(rest, Nil{}), s, List.append(&2, List<&2, Nat>, sp_ls(rest, Nil{}), y), LLogicBool.and_l(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), sp_words_lsep(rest, Nil{}, s, y, LLogicBool.and_r(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), hs)) : {Nil{} <> Cmd.words(List.append(&2, Nat, List.append(&2, Nat, w, Command.cmd_loose.sep(rest, Nil{})), s)) == Nil{} <> _ : List<&2, List<&2, Nat>>}
           {==}
         case Con{+g, +more}:
           +ls = sp_ls(rest, more)
           %Equal.sym(List<&2, List<&2, Nat>>, List.append(&2, List<&2, Nat>, List.append(&2, List<&2, Nat>, sp_blanks(g), w <> ls), y), List.append(&2, List<&2, Nat>, sp_blanks(g), List.append(&2, List<&2, Nat>, w <> ls, y)), LList.cb_app_assoc(List<&2, Nat>, sp_blanks(g), w <> ls, y)) : {Nil{} <> Cmd.words(List.append(&2, Nat, List.append(&2, Nat, Command.cmd_spaces(g), List.append(&2, Nat, w, Command.cmd_loose.sep(rest, more))), s)) == Nil{} <> _ : List<&2, List<&2, Nat>>}
-          %sp_words_gap(g, w, Command.cmd_loose.sep(rest, more), s, List.append(&2, List<&2, Nat>, ls, y), LLogicBool.cb_and_l(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), sp_words_lsep(rest, more, s, y, LLogicBool.cb_and_r(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), hs)) : {Nil{} <> Cmd.words(List.append(&2, Nat, List.append(&2, Nat, Command.cmd_spaces(g), List.append(&2, Nat, w, Command.cmd_loose.sep(rest, more))), s)) == Nil{} <> _ : List<&2, List<&2, Nat>>}
+          %sp_words_gap(g, w, Command.cmd_loose.sep(rest, more), s, List.append(&2, List<&2, Nat>, ls, y), LLogicBool.and_l(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), sp_words_lsep(rest, more, s, y, LLogicBool.and_r(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), hs)) : {Nil{} <> Cmd.words(List.append(&2, Nat, List.append(&2, Nat, Command.cmd_spaces(g), List.append(&2, Nat, w, Command.cmd_loose.sep(rest, more))), s)) == Nil{} <> _ : List<&2, List<&2, Nat>>}
           {==}
 
 # the words of a loose line of the words w <> rest, then text s whose
@@ -129,11 +129,11 @@ def sp_words_lsep(ws: List<&2, List<&2, Nat>>, gs: List<&2, Nat>, -s: List<&2, N
 def sp_words_loose(+w: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, gs: List<&2, Nat>, -s: List<&2, Nat>, -y: List<&2, List<&2, Nat>>, +h: {Command.cmd_all_spaceless(w <> rest) == True{} : Bool}, hs: {Cmd.words(s) == Nil{} <> y : List<&2, List<&2, Nat>>}) -> {Cmd.words(List.append(&2, Nat, Command.cmd_loose(w <> rest, gs), s)) == List.append(&2, List<&2, Nat>, sp_ls(w <> rest, gs), y) : List<&2, List<&2, Nat>>}:
   match gs:
     case Nil{}:
-      sp_words_word(w, Command.cmd_loose.sep(rest, Nil{}), s, List.append(&2, List<&2, Nat>, sp_ls(rest, Nil{}), y), LLogicBool.cb_and_l(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), sp_words_lsep(rest, Nil{}, s, y, LLogicBool.cb_and_r(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), hs))
+      sp_words_word(w, Command.cmd_loose.sep(rest, Nil{}), s, List.append(&2, List<&2, Nat>, sp_ls(rest, Nil{}), y), LLogicBool.and_l(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), sp_words_lsep(rest, Nil{}, s, y, LLogicBool.and_r(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), hs))
     case Con{+g, +more}:
       +ls = sp_ls(rest, more)
       %Equal.sym(List<&2, List<&2, Nat>>, List.append(&2, List<&2, Nat>, List.append(&2, List<&2, Nat>, sp_blanks(g), w <> ls), y), List.append(&2, List<&2, Nat>, sp_blanks(g), List.append(&2, List<&2, Nat>, w <> ls, y)), LList.cb_app_assoc(List<&2, Nat>, sp_blanks(g), w <> ls, y)) : {Cmd.words(List.append(&2, Nat, List.append(&2, Nat, Command.cmd_spaces(g), List.append(&2, Nat, w, Command.cmd_loose.sep(rest, more))), s)) == _ : List<&2, List<&2, Nat>>}
-      sp_words_gap(g, w, Command.cmd_loose.sep(rest, more), s, List.append(&2, List<&2, Nat>, ls, y), LLogicBool.cb_and_l(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), sp_words_lsep(rest, more, s, y, LLogicBool.cb_and_r(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), hs))
+      sp_words_gap(g, w, Command.cmd_loose.sep(rest, more), s, List.append(&2, List<&2, Nat>, ls, y), LLogicBool.and_l(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), sp_words_lsep(rest, more, s, y, LLogicBool.and_r(Command.cmd_spaceless(w), Command.cmd_all_spaceless(rest), h), hs))
 
 # the same for the words q ++ [p]
 def sp_words_loose_last(q: List<&2, List<&2, Nat>>, +p: List<&2, Nat>, gs: List<&2, Nat>, -s: List<&2, Nat>, -y: List<&2, List<&2, Nat>>, h: {Command.cmd_all_spaceless(List.append(&2, List<&2, Nat>, q, [p])) == True{} : Bool}, hs: {Cmd.words(s) == Nil{} <> y : List<&2, List<&2, Nat>>}) -> {Cmd.words(List.append(&2, Nat, Command.cmd_loose(List.append(&2, List<&2, Nat>, q, [p]), gs), s)) == List.append(&2, List<&2, Nat>, sp_ls(List.append(&2, List<&2, Nat>, q, [p]), gs), y) : List<&2, List<&2, Nat>>}:
@@ -150,15 +150,15 @@ def sp_words_sep(rest: List<&2, List<&2, Nat>>, -s: List<&2, Nat>, -y: List<&2, 
     case Nil{}:
       hs
     case Con{+v, +r}:
-      +hv = LLogicBool.cb_and_l(Command.cmd_spaceless(v), Command.cmd_all_spaceless(r), h)
-      +hr = LLogicBool.cb_and_r(Command.cmd_spaceless(v), Command.cmd_all_spaceless(r), h)
+      +hv = LLogicBool.and_l(Command.cmd_spaceless(v), Command.cmd_all_spaceless(r), h)
+      +hr = LLogicBool.and_r(Command.cmd_spaceless(v), Command.cmd_all_spaceless(r), h)
       %sp_words_word(v, Command.cmd_sep(r), s, List.append(&2, List<&2, Nat>, r, y), hv, sp_words_sep(r, s, y, hr, hs)) : {Nil{} <> Cmd.words(List.append(&2, Nat, List.append(&2, Nat, v, Command.cmd_sep(r)), s)) == Nil{} <> _ : List<&2, List<&2, Nat>>}
       {==}
 
 # the words of the line of the path x <> rest, then text s whose words
 # are an empty word and y
 def sp_words_render(+x: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, -s: List<&2, Nat>, -y: List<&2, List<&2, Nat>>, +h: {Command.cmd_all_spaceless(x <> rest) == True{} : Bool}, hs: {Cmd.words(s) == Nil{} <> y : List<&2, List<&2, Nat>>}) -> {Cmd.words(List.append(&2, Nat, Command.cmd_render(x <> rest), s)) == x <> List.append(&2, List<&2, Nat>, rest, y) : List<&2, List<&2, Nat>>}:
-  sp_words_word(x, Command.cmd_sep(rest), s, List.append(&2, List<&2, Nat>, rest, y), LLogicBool.cb_and_l(Command.cmd_spaceless(x), Command.cmd_all_spaceless(rest), h), sp_words_sep(rest, s, y, LLogicBool.cb_and_r(Command.cmd_spaceless(x), Command.cmd_all_spaceless(rest), h), hs))
+  sp_words_word(x, Command.cmd_sep(rest), s, List.append(&2, List<&2, Nat>, rest, y), LLogicBool.and_l(Command.cmd_spaceless(x), Command.cmd_all_spaceless(rest), h), sp_words_sep(rest, s, y, LLogicBool.and_r(Command.cmd_spaceless(x), Command.cmd_all_spaceless(rest), h), hs))
 
 # a line's words are never none
 def sp_ne(ws: List<&2, List<&2, Nat>>) -> Bool:
@@ -228,19 +228,19 @@ def sp_walk_lsi(q: List<&2, List<&2, Nat>>, gs: List<&2, Nat>, +t: List<&2, Cmd.
       match gs:
         case Nil{}:
           +ax = List.append(&2, List<&2, Nat>, acc, [x])
-          +d = LLogicBool.cb_and_l(Command.cmd_declared(t, ax), Command.cmd_walks.go(more, t, ax), h)
+          +d = LLogicBool.and_l(Command.cmd_declared(t, ax), Command.cmd_walks.go(more, t, ax), h)
           %Equal.sym(Cmd.St, Cmd.step(LA.cb_st(t, acc), t, x), LA.cb_st(t, ax), LA.cb_step(t, acc, x, ok, at, d)) : {Cmd.walk(sp_lsi(more, Nil{}), t, _) == LA.cb_st(t, List.append(&2, List<&2, Nat>, acc, x <> more)) : Cmd.St}
           %LList.cb_app_assoc(List<&2, Nat>, acc, [x], more) : {Cmd.walk(sp_lsi(more, Nil{}), t, LA.cb_st(t, ax)) == LA.cb_st(t, _) : Cmd.St}
-          sp_walk_lsi(more, Nil{}, t, ax, ok, LA.cb_at_app(t, acc, x, d), LLogicBool.cb_and_r(Command.cmd_declared(t, ax), Command.cmd_walks.go(more, t, ax), h))
+          sp_walk_lsi(more, Nil{}, t, ax, ok, LA.cb_at_app(t, acc, x, d), LLogicBool.and_r(Command.cmd_declared(t, ax), Command.cmd_walks.go(more, t, ax), h))
         case Con{+g, +m}:
           +ax = List.append(&2, List<&2, Nat>, acc, [x])
-          +d = LLogicBool.cb_and_l(Command.cmd_declared(t, ax), Command.cmd_walks.go(more, t, ax), h)
+          +d = LLogicBool.and_l(Command.cmd_declared(t, ax), Command.cmd_walks.go(more, t, ax), h)
           +rest = {x <> sp_lsi(more, m) : List<&2, List<&2, Nat>>}
           %Equal.sym(Cmd.St, Cmd.walk(List.append(&2, List<&2, Nat>, sp_blanks(g), rest), t, LA.cb_st(t, acc)), Cmd.walk(rest, t, Cmd.walk(sp_blanks(g), t, LA.cb_st(t, acc))), LA.cb_walk_app(sp_blanks(g), rest, t, LA.cb_st(t, acc))) : {_ == LA.cb_st(t, List.append(&2, List<&2, Nat>, acc, x <> more)) : Cmd.St}
           %Equal.sym(Cmd.St, Cmd.walk(sp_blanks(g), t, LA.cb_st(t, acc)), LA.cb_st(t, acc), sp_walk_blanks(g, t, acc)) : {Cmd.walk(rest, t, _) == LA.cb_st(t, List.append(&2, List<&2, Nat>, acc, x <> more)) : Cmd.St}
           %Equal.sym(Cmd.St, Cmd.step(LA.cb_st(t, acc), t, x), LA.cb_st(t, ax), LA.cb_step(t, acc, x, ok, at, d)) : {Cmd.walk(sp_lsi(more, m), t, _) == LA.cb_st(t, List.append(&2, List<&2, Nat>, acc, x <> more)) : Cmd.St}
           %LList.cb_app_assoc(List<&2, Nat>, acc, [x], more) : {Cmd.walk(sp_lsi(more, m), t, LA.cb_st(t, ax)) == LA.cb_st(t, _) : Cmd.St}
-          sp_walk_lsi(more, m, t, ax, ok, LA.cb_at_app(t, acc, x, d), LLogicBool.cb_and_r(Command.cmd_declared(t, ax), Command.cmd_walks.go(more, t, ax), h))
+          sp_walk_lsi(more, m, t, ax, ok, LA.cb_at_app(t, acc, x, d), LLogicBool.and_r(Command.cmd_declared(t, ax), Command.cmd_walks.go(more, t, ax), h))
 
 # the loose words of a walked path q walk from the root as q does
 def sp_walk_loose(+q: List<&2, List<&2, Nat>>, +gs: List<&2, Nat>, +t: List<&2, Cmd.Ent>, +ok: {Command.cmd_wf(t) == True{} : Bool}, +on: {Command.cmd_walks(t, q) == True{} : Bool}) -> {Cmd.walk(sp_lsi(q, gs), t, Cmd.Top{}) == Cmd.walk(q, t, Cmd.Top{}) : Cmd.St}:

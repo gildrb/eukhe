@@ -559,10 +559,10 @@ def tc.lt_total(a: Nat, b: Nat, +nl: {Nat.is_lt(a, b) == False{} : Bool}, +ne: {
       tc.lt_total(p, q, nl, ne)
 
 def tc.lt_head(+e: Tr.Ent, +r: List<&2, Tr.Ent>, +b: Nat, +h: {LLogicBool.tc.lt(e <> r, b) == True{} : Bool}) -> {Nat.is_lt(Tr.Ent.k(e), b) == True{} : Bool}:
-  LLogicBool.tree.pt.and_l(Nat.is_lt(Tr.Ent.k(e), b), LLogicBool.tc.lt(r, b), h)
+  LLogicBool.and_l(Nat.is_lt(Tr.Ent.k(e), b), LLogicBool.tc.lt(r, b), h)
 
 def tc.ge_head(+e: Tr.Ent, +r: List<&2, Tr.Ent>, +b: Nat, +h: {LLogicBool.tc.ge(e <> r, b) == True{} : Bool}) -> {Nat.is_lt(Tr.Ent.k(e), b) == False{} : Bool}:
-  LLogicBool.pt.not_f(Nat.is_lt(Tr.Ent.k(e), b), LLogicBool.tree.pt.and_l(Bool.not(Nat.is_lt(Tr.Ent.k(e), b)), LLogicBool.tc.ge(r, b), h))
+  LLogicBool.not_true_implies_false(Nat.is_lt(Tr.Ent.k(e), b), LLogicBool.and_l(Bool.not(Nat.is_lt(Tr.Ent.k(e), b)), LLogicBool.tc.ge(r, b), h))
 
 # a key at or above b is no key of a list below b
 def tc.lt_miss(+e: Tr.Ent, +b: Nat, +x: Nat, +lk: {Nat.is_lt(Tr.Ent.k(e), b) == True{} : Bool}, +xb: {Nat.is_lt(x, b) == False{} : Bool}) -> {Nat.is_eq(Tr.Ent.k(e), x) == False{} : Bool}:
@@ -902,8 +902,8 @@ def rp.fresh_good(m: Maybe<&2, R.Switch>, +last: Nat, +len: Nat, +ts: List<&2, R
         case R.Switch{+to, d}:
           match d:
             case 0n:
-              nl = LLogicBool.rp.and_l(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), hf)
-              +fr = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), hf)
+              nl = LLogicBool.and_l(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), hf)
+              +fr = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), hf)
               nl2 = LBool.rp.not_eq_move(to, last, R.last_at(ts), elast, nl)
               ff = LBool.rp.or_l(Bool.not(R.seen(to, ts)), R.all_seen(len, ts), fr)
               rw = LBool.rp.or_l(Bool.not(R.seen(to, ts)), Bool.and(Nat.is_gt(0n, 0n), Nat.is_ge(0n, R.server(to, ts))), fr)
@@ -918,12 +918,12 @@ def rp.back_good(m: Maybe<&2, R.Switch>, +last: Nat, +len: Nat, +ts: List<&2, R.
     case Some{s}:
       match s:
         case R.Switch{+to, +d}:
-          +rest = LLogicBool.rp.and_r(Nat.is_eq(Nat.max(backoff, R.server(to, ts)), d), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p)))), hb)
-          deq = LLogicNat.rp.eq_true(Nat.max(backoff, R.server(to, ts)), d, LLogicBool.rp.and_l(Nat.is_eq(Nat.max(backoff, R.server(to, ts)), d), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p)))), hb))
-          nl = LLogicBool.rp.and_l(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p))), rest)
-          +wc = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p))), rest)
-          pos = LLogicBool.rp.and_l(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p)), wc)
-          cap = LLogicBool.rp.and_r(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p)), wc)
+          +rest = LLogicBool.and_r(Nat.is_eq(Nat.max(backoff, R.server(to, ts)), d), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p)))), hb)
+          deq = LLogicNat.rp.eq_true(Nat.max(backoff, R.server(to, ts)), d, LLogicBool.and_l(Nat.is_eq(Nat.max(backoff, R.server(to, ts)), d), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p)))), hb))
+          nl = LLogicBool.and_l(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p))), rest)
+          +wc = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p))), rest)
+          pos = LLogicBool.and_l(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p)), wc)
+          cap = LLogicBool.and_r(Nat.is_gt(d, 0n), Nat.is_le(d, R.Policy.max(p)), wc)
           nl2 = LBool.rp.not_eq_move(to, last, R.last_at(ts), elast, nl)
           ge = rp.ge_move(Nat.max(backoff, R.server(to, ts)), d, R.server(to, ts), deq, Nat.max_ge_r(backoff, R.server(to, ts)))
           ff = LBool.rp.or_r(Bool.not(R.seen(to, ts)), R.all_seen(len, ts), eall)

@@ -23,8 +23,8 @@ def llo.last_rt(last: Maybe<&2, Nat>, +rest: String, h: {Log.log_last_fits(last)
 
 def Log.log_ffi_left_over_spelled(len, last, fits, c, t):
   +f = fits
-  +hl = LLogicBool.wr_and_l(LawsBase.wire_fits(len), Log.log_last_fits(last), f)
-  +hm = LLogicBool.wr_and_r(LawsBase.wire_fits(len), Log.log_last_fits(last), f)
+  +hl = LLogicBool.and_l(LawsBase.wire_fits(len), Log.log_last_fits(last), f)
+  +hm = LLogicBool.and_r(LawsBase.wire_fits(len), Log.log_last_fits(last), f)
   %LWire.pc.nat(len, Log.log_spell_last(last, SCon{c, t}), hl) : {FLg.ffi.go(FLg.get_req.len(_)) == Wr.err("log: input left over") : String}
   %llo.last_rt(last, SCon{c, t}, hm) : {FLg.ffi.go(FLg.get_req.last(len, _)) == Wr.err("log: input left over") : String}
   {==}

@@ -57,9 +57,9 @@ def cl.at(+q: cl.Q, t: Co.LinT, bs: List<&2, Bool>, z: {cl.ok(q, 0) == True{} : 
         case Con{b, rest}:
           match b:
             case True{}:
-              cl.at(q, hi, rest, z, LLogicBool.wr_and_r(cl.all(q, lo), cl.all(q, hi), h))
+              cl.at(q, hi, rest, z, LLogicBool.and_r(cl.all(q, lo), cl.all(q, hi), h))
             case False{}:
-              cl.at(q, lo, rest, z, LLogicBool.wr_and_l(cl.all(q, lo), cl.all(q, hi), h))
+              cl.at(q, lo, rest, z, LLogicBool.and_l(cl.all(q, lo), cl.all(q, hi), h))
 
 # the linear value of every U32 has the fact q, once every leaf of lin's
 # table has it

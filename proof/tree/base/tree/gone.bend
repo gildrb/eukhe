@@ -16,10 +16,10 @@ def tc.drops_fx(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, +eh: {Tr.g
     case Nil{}:
       {==}
     case +e <> +r:
-      +pk = LLogicBool.tree.pt.and_l(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), LALogic.tc.desc(r), dk)
-      +dr = LLogicBool.tree.pt.and_r(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), LALogic.tc.desc(r), dk)
-      +sr = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
-      +ar = LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+      +pk = LLogicBool.and_l(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), LALogic.tc.desc(r), dk)
+      +dr = LLogicBool.and_r(Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)), LALogic.tc.desc(r), dk)
+      +sr = LLogicBool.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+      +ar = LLogicBool.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
       +g1 = LATreeAbove.tc.gb_tail(gone, x, e, r, g, st)
       +g2 = LBool.tree.pt.and_t(Bool.or(Nat.is_eq(Tr.Ent.k(e), x), Tr.above(Tr.Ent.k(e), r)), LALogic.tc.gb(gone, x, r), LABool.pt.or_tr(Nat.is_eq(Tr.Ent.k(e), x), Tr.above(Tr.Ent.k(e), r), ar), g1)
       +ih1 = tc.drops_fx(r, gone, Tr.gone.at(r, gone), {==}, x, ng, g1, sr, dr)

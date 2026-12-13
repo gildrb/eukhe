@@ -22,16 +22,16 @@ def rwt.mode(all: Bool, +len: Nat, +ts: List<&2, R.Tried>, +last: Nat, +p: R.Pol
       +X = R.Policy.max(p)
       +S = R.server(to, ts)
       +K = LW.fw.back_of(ts, to, w, R.order(last, len), last, B, X, LRetry.rp.order_notin(last, len), pb)
-      +k1 = LLogicBool.rp.and_l(Nat.is_eq(Nat.max(B, S), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X))), K)
-      +k2 = LLogicBool.rp.and_r(Nat.is_eq(Nat.max(B, S), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X))), K)
-      +k3 = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X)), k2)
-      +gt = LLogicBool.rp.and_l(Nat.is_gt(w, 0n), Nat.is_le(w, X), k3)
+      +k1 = LLogicBool.and_l(Nat.is_eq(Nat.max(B, S), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X))), K)
+      +k2 = LLogicBool.and_r(Nat.is_eq(Nat.max(B, S), w), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X))), K)
+      +k3 = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(w, 0n), Nat.is_le(w, X)), k2)
+      +gt = LLogicBool.and_l(Nat.is_gt(w, 0n), Nat.is_le(w, X), k3)
       +ge = LNat.rp.ge_move(Nat.max(B, S), w, S, LLogicNat.rp.eq_true(Nat.max(B, S), w, k1), Nat.max_ge_r(B, S))
       (gt, Equal.trans(Bool, Nat.is_ge(w, Retry.rs.wait(to, ts, 0n)), Nat.is_ge(w, S), True{}, Equal.cong(Nat, Bool, z => Nat.is_ge(w, z), Retry.rs.wait(to, ts, 0n), S, Equal.sym(Nat, S, Retry.rs.wait(to, ts, 0n), LW.fw.wait(to, ts, 0n))), ge))
     case False{}:
       (ea, pf) = M
       +F = LW.fw.fresh_of(ts, to, w, R.order(last, len), last, LRetry.rp.order_notin(last, len), pf)
-      +ns = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), LLogicBool.rp.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
+      +ns = LLogicBool.and_r(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts)), LLogicBool.and_r(Nat.is_eq(w, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))), F))
       +sf = LW.fw.not_t(R.seen(to, ts), ns)
       LLogicLogic.absurd_true({Nat.is_gt(w, 0n) == True{} : Bool} & {Nat.is_ge(w, Retry.rs.wait(to, ts, 0n)) == True{} : Bool}, Equal.trans(Bool, True{}, Retry.rs.tried(to, ts), False{}, Equal.sym(Bool, Retry.rs.tried(to, ts), True{}, tried), Equal.trans(Bool, Retry.rs.tried(to, ts), R.seen(to, ts), False{}, Equal.sym(Bool, R.seen(to, ts), Retry.rs.tried(to, ts), LW.fw.tried(to, ts)), sf)))
 

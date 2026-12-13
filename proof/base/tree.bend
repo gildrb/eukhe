@@ -10,12 +10,12 @@ import ./nat.bend as LNat
 import ./pair.bend as LPair
 
 def tc.bst_lt(+mid: Nat, +mp: Nat, +l: Tr.KMap, +r: Tr.KMap, +h: {LLogicBool.tc.bst(Tr.KFork{mid, mp, l, r}) == True{} : Bool}) -> {LLogicBool.tc.lt(Tr.KMap.read(l), mid) == True{} : Bool}:
-  +h2 = LLogicBool.tree.pt.and_r(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid)), LBool.tc.bst_rest(mid, mp, l, r, h))
-  LLogicBool.tree.pt.and_l(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid), h2)
+  +h2 = LLogicBool.and_r(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid)), LBool.tc.bst_rest(mid, mp, l, r, h))
+  LLogicBool.and_l(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid), h2)
 
 def tc.bst_ge(+mid: Nat, +mp: Nat, +l: Tr.KMap, +r: Tr.KMap, +h: {LLogicBool.tc.bst(Tr.KFork{mid, mp, l, r}) == True{} : Bool}) -> {LLogicBool.tc.ge(Tr.KMap.read(r), mid) == True{} : Bool}:
-  +h2 = LLogicBool.tree.pt.and_r(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid)), LBool.tc.bst_rest(mid, mp, l, r, h))
-  LLogicBool.tree.pt.and_r(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid), h2)
+  +h2 = LLogicBool.and_r(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid)), LBool.tc.bst_rest(mid, mp, l, r, h))
+  LLogicBool.and_r(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid), h2)
 
 def tc.bst_fork(+mid: Nat, +l: Tr.KMap, +r: Tr.KMap, +bl: {LLogicBool.tc.bst(l) == True{} : Bool}, +br: {LLogicBool.tc.bst(r) == True{} : Bool}, +ll: {LLogicBool.tc.lt(Tr.KMap.read(l), mid) == True{} : Bool}, +gr: {LLogicBool.tc.ge(Tr.KMap.read(r), mid) == True{} : Bool}) -> {LLogicBool.tc.bst(Tr.KMap.fork(mid, l, r)) == True{} : Bool}:
   LBool.tree.pt.and_t(LLogicBool.tc.bst(l), Bool.and(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid))), bl, LBool.tree.pt.and_t(LLogicBool.tc.bst(r), Bool.and(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid)), br, LBool.tree.pt.and_t(LLogicBool.tc.lt(Tr.KMap.read(l), mid), LLogicBool.tc.ge(Tr.KMap.read(r), mid), ll, gr)))

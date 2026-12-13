@@ -45,8 +45,8 @@ def w2.some_go(+ls: List<&2, If.ToolPrio>, +need: List<&2, Nat>, hit: Bool, eh: 
         case False{}:
           +a = If.ToolPrio.id(t)
           +h = w2.some_go(rest, need, If.needs.at(rest, need), {==}, i, s)
-          +hn = LLogicBool.pq.and_l(If.elem(need, i), If.elem(If.ids(rest), i), h)
-          +hr = LLogicBool.pq.and_r(If.elem(need, i), If.elem(If.ids(rest), i), h)
+          +hn = LLogicBool.and_l(If.elem(need, i), If.elem(If.ids(rest), i), h)
+          +hr = LLogicBool.and_r(If.elem(need, i), If.elem(If.ids(rest), i), h)
           %Equal.sym(Bool, If.elem(need, i), True{}, hn) : {Bool.and(_, Bool.or(Nat.is_eq(a, i), If.elem(If.ids(rest), i))) == True{} : Bool}
           %Equal.sym(Bool, If.elem(If.ids(rest), i), True{}, hr) : {Bool.and(True{}, Bool.or(Nat.is_eq(a, i), _)) == True{} : Bool}
           w2.or_t(Nat.is_eq(a, i))

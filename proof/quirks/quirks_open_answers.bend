@@ -18,8 +18,8 @@ def Quirks.quirks_open_answers(known, rs, fits):
   +ok = fits
   +xs = Quirks.qs_flat(rs)
   +r1 = Wr.put_list(~Nat, ~Wr.put_nat, xs, "")
-  +hk = LLogicBool.wr_and_l(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, known)), LawsBase.wire_nats_fit(known)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)), ok)
-  +hx = LLogicBool.wr_and_r(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, known)), LawsBase.wire_nats_fit(known)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)), ok)
+  +hk = LLogicBool.and_l(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, known)), LawsBase.wire_nats_fit(known)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)), ok)
+  +hx = LLogicBool.and_r(Bool.and(LawsBase.wire_fits(List.length(&2, Nat, known)), LawsBase.wire_nats_fit(known)), Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)), ok)
   %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, known, r1)), Wr.Got{known, r1}, Wire.wire_list_round_trip(known, r1, hk)) : {FQ.open.known(_) == (Quirks.qs_kept(If.compiles(known, rs), rs), Wr.put_bool(If.compiles(known, rs), Quirks.spell_verdicts(known, rs))) : FQ.St & String}
   %Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, r1), Wr.Got{xs, ""}, Wire.wire_list_round_trip(xs, "", hx)) : {FQ.open.rules(known, _) == (Quirks.qs_kept(If.compiles(known, rs), rs), Wr.put_bool(If.compiles(known, rs), Quirks.spell_verdicts(known, rs))) : FQ.St & String}
   %Equal.sym(Maybe<&2, List<&2, If.Rule>>, FQ.rules(xs), Some{rs}, QP.qp.rules(rs)) : {FQ.open.book(known, _) == (Quirks.qs_kept(If.compiles(known, rs), rs), Wr.put_bool(If.compiles(known, rs), Quirks.spell_verdicts(known, rs))) : FQ.St & String}

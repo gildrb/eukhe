@@ -23,7 +23,7 @@ def lmc_Ex(t: String) -> Type:
 def lmc_read(+rs: List<&2, Dl.Run>, +t: String, +fits: {DocLines.lines.WireFits(rs) == True{} : Bool}) ->
   {Wr.get_list(~Dl.Run, ~Fdl.get_run, Wr.put_list(~Dl.Run, ~DocLines.lines.spell_run, rs, t)) == Wr.Got{rs, t} : Wr.Dec<List<&2, Dl.Run>>}:
   %PLinesEntryAnswers.lea_runs(rs, t) : {Wr.get_list(~Dl.Run, ~Fdl.get_run, _) == Wr.Got{rs, t} : Wr.Dec<List<&2, Dl.Run>>}
-  PLinesEntryRefines.fln_runs(rs, t, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Dl.Run, rs)), DocLines.lines.RunsFit(rs), fits), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Dl.Run, rs)), DocLines.lines.RunsFit(rs), fits))
+  PLinesEntryRefines.fln_runs(rs, t, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Dl.Run, rs)), DocLines.lines.RunsFit(rs), fits), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Dl.Run, rs)), DocLines.lines.RunsFit(rs), fits))
 
 # the premise, after the runs read back
 def lmc_move(+rs: List<&2, Dl.Run>, +t: String, +fits: {DocLines.lines.WireFits(rs) == True{} : Bool},

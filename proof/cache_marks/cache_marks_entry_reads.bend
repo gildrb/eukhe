@@ -24,8 +24,8 @@ def cmr.req(q: FCm.Req, +rest: String, h: {CacheMarks.sp_fit_req(q) == True{} : 
       {==}
     case FCm.QGrant{+p, +ws}:
       +hq = h
-      +fp = LLogicBool.tree.pt.and_l(LawsBase.wire_fits(p), LawsBase.wire_fits(List.length(&2, Bool, ws)), hq)
-      +fn = LLogicBool.tree.pt.and_r(LawsBase.wire_fits(p), LawsBase.wire_fits(List.length(&2, Bool, ws)), hq)
+      +fp = LLogicBool.and_l(LawsBase.wire_fits(p), LawsBase.wire_fits(List.length(&2, Bool, ws)), hq)
+      +fn = LLogicBool.and_r(LawsBase.wire_fits(p), LawsBase.wire_fits(List.length(&2, Bool, ws)), hq)
       +l = Wr.put_nat(List.length(&2, Bool, ws), CacheMarks.sp_w_bools(ws, rest))
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(p, l)), Wr.Got{p, l}, Wire.wire_nat_round_trip(p, l, fp)) : {FCm.get_req.placed(_) == Wr.Got{FCm.QGrant{p, ws}, rest} : Wr.Dec<FCm.Req>}
       %LA.cmb.put_list(ws, rest) : {FCm.get_req.wants(p, Wr.get_list(~Bool, ~Wr.get_bool, _)) == Wr.Got{FCm.QGrant{p, ws}, rest} : Wr.Dec<FCm.Req>}

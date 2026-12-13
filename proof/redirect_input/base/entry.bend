@@ -63,8 +63,8 @@ def rie.fail_rt(f: Ri.Fail, +rest: String, h: {RedirectInput.ri_fit_fail(f) == T
       {==}
     case Ri.FProvider{+e, +d}:
       +h0 = h
-      +he = LLogicBool.tree.pt.and_l(RedirectInput.ri_fit_str(e), RedirectInput.ri_fit_ms(d), h0)
-      +hd = LLogicBool.tree.pt.and_r(RedirectInput.ri_fit_str(e), RedirectInput.ri_fit_ms(d), h0)
+      +he = LLogicBool.and_l(RedirectInput.ri_fit_str(e), RedirectInput.ri_fit_ms(d), h0)
+      +hd = LLogicBool.and_r(RedirectInput.ri_fit_str(e), RedirectInput.ri_fit_ms(d), h0)
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(e, RedirectInput.ri_w_ms(d, rest))), Wr.Got{e, RedirectInput.ri_w_ms(d, rest)}, Wire.wire_str_round_trip(e, RedirectInput.ri_w_ms(d, rest), he)) : {FRi.get_provider(_) == Wr.Got{Ri.FProvider{e, d}, rest} : Wr.Dec<Ri.Fail>}
       %Equal.sym(Wr.Dec<Maybe<&2, String>>, FRi.get_ms(RedirectInput.ri_w_ms(d, rest)), Wr.Got{d, rest}, rie.ms_rt(d, rest, hd)) : {FRi.get_provider.desc(e, _) == Wr.Got{Ri.FProvider{e, d}, rest} : Wr.Dec<Ri.Fail>}
       {==}
@@ -82,10 +82,10 @@ def rie.req_rt(q: FRi.Req, +rest: String, h: {RedirectInput.ri_fit_req(q) == Tru
       {==}
     case FRi.QVerify{+c, +m, +e}:
       +h0 = h
-      +hc = LLogicBool.tree.pt.and_l(RedirectInput.ri_fit_str(c), Bool.and(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e)), h0)
-      +h1 = LLogicBool.tree.pt.and_r(RedirectInput.ri_fit_str(c), Bool.and(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e)), h0)
-      +hm = LLogicBool.tree.pt.and_l(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e), h1)
-      +he = LLogicBool.tree.pt.and_r(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e), h1)
+      +hc = LLogicBool.and_l(RedirectInput.ri_fit_str(c), Bool.and(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e)), h0)
+      +h1 = LLogicBool.and_r(RedirectInput.ri_fit_str(c), Bool.and(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e)), h0)
+      +hm = LLogicBool.and_l(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e), h1)
+      +he = LLogicBool.and_r(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e), h1)
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(c, RedirectInput.ri_w_ms(m, Wr.put_str(e, rest)))), Wr.Got{c, RedirectInput.ri_w_ms(m, Wr.put_str(e, rest))}, Wire.wire_str_round_trip(c, RedirectInput.ri_w_ms(m, Wr.put_str(e, rest)), hc)) : {FRi.get_verify(_) == Wr.Got{FRi.QVerify{c, m, e}, rest} : Wr.Dec<FRi.Req>}
       %Equal.sym(Wr.Dec<Maybe<&2, String>>, FRi.get_ms(RedirectInput.ri_w_ms(m, Wr.put_str(e, rest))), Wr.Got{m, Wr.put_str(e, rest)}, rie.ms_rt(m, Wr.put_str(e, rest), hm)) : {FRi.get_verify.state(c, _) == Wr.Got{FRi.QVerify{c, m, e}, rest} : Wr.Dec<FRi.Req>}
       %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(e, rest)), Wr.Got{e, rest}, Wire.wire_str_round_trip(e, rest, he)) : {FRi.get_verify.expected(c, m, _) == Wr.Got{FRi.QVerify{c, m, e}, rest} : Wr.Dec<FRi.Req>}
@@ -225,8 +225,8 @@ def rix.vexp(-s: String, +c: String, +m: Maybe<&2, String>, -s3: String, pre: {s
   match d:
     case Wr.Got{+e, +r}:
       (e1, fe) = sp
-      +fc = LLogicBool.tree.pt.and_l(RedirectInput.ri_fit_str(c), RedirectInput.ri_fit_ms(m), fcm)
-      +fm = LLogicBool.tree.pt.and_r(RedirectInput.ri_fit_str(c), RedirectInput.ri_fit_ms(m), fcm)
+      +fc = LLogicBool.and_l(RedirectInput.ri_fit_str(c), RedirectInput.ri_fit_ms(m), fcm)
+      +fm = LLogicBool.and_r(RedirectInput.ri_fit_str(c), RedirectInput.ri_fit_ms(m), fcm)
       (Equal.trans(String, s, Wr.put_nat(2n, Wr.put_str(c, RedirectInput.ri_w_ms(m, s3))), Wr.put_nat(2n, Wr.put_str(c, RedirectInput.ri_w_ms(m, Wr.put_str(e, r)))), pre, Equal.cong(String, String, z => Wr.put_nat(2n, Wr.put_str(c, RedirectInput.ri_w_ms(m, z))), s3, Wr.put_str(e, r), e1)),
         LBool.cb_and_intro(RedirectInput.ri_fit_str(c), Bool.and(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e)), fc, LBool.cb_and_intro(RedirectInput.ri_fit_ms(m), RedirectInput.ri_fit_str(e), fm, fe)))
     case Wr.Bad{}:

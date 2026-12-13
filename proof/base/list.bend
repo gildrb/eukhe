@@ -40,11 +40,11 @@ def cb_app_assoc(-A: Data, xs: List<&2, A>, -ys: List<&2, A>, -zs: List<&2, A>) 
 def cb_walks_decl(more: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, +t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +h: {Command.cmd_walks.go(x <> more, t, q) == True{} : Bool}) -> {Command.cmd_declared(t, List.append(&2, List<&2, Nat>, q, x <> more)) == True{} : Bool}:
   match more:
     case Nil{}:
-      LLogicBool.cb_and_l(Command.cmd_declared(t, List.append(&2, List<&2, Nat>, q, [x])), True{}, h)
+      LLogicBool.and_l(Command.cmd_declared(t, List.append(&2, List<&2, Nat>, q, [x])), True{}, h)
     case Con{+y, +m2}:
       +qx = List.append(&2, List<&2, Nat>, q, [x])
       %cb_app_assoc(List<&2, Nat>, q, [x], y <> m2) : {Command.cmd_declared(t, _) == True{} : Bool}
-      cb_walks_decl(m2, y, t, qx, LLogicBool.cb_and_r(Command.cmd_declared(t, qx), Command.cmd_walks.go(y <> m2, t, qx), h))
+      cb_walks_decl(m2, y, t, qx, LLogicBool.and_r(Command.cmd_declared(t, qx), Command.cmd_walks.go(y <> m2, t, qx), h))
 
 # a path of the table is declared
 def cb_path_decl(+t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, h: {Command.cmd_path(t, q) == True{} : Bool}) -> {Command.cmd_declared(t, q) == True{} : Bool}:
@@ -87,6 +87,6 @@ def rp.notin_append(+last: Nat, xs: List<&2, Nat>, +ys: List<&2, Nat>, +hx: {LLo
     case Nil{}:
       hy
     case +x <> +rest:
-      ne = LLogicBool.rp.and_l(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), hx)
-      nr = LLogicBool.rp.and_r(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), hx)
+      ne = LLogicBool.and_l(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), hx)
+      nr = LLogicBool.and_r(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, rest), hx)
       LBool.rp.and_tt(Bool.not(Nat.is_eq(x, last)), LLogicBool.rp.notin(last, List.append(&2, Nat, rest, ys)), ne, rp.notin_append(last, rest, ys, nr, hy))

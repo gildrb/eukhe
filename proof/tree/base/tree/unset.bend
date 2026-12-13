@@ -23,8 +23,8 @@ def tc.unset_above(r: List<&2, Tr.Ent>, +k: Nat, +ar: {Tr.above(k, r) == True{} 
       {==}
     case +f <> +r2:
       +ne = LNat.pt.lt_ne_r(k, Tr.Ent.k(f), ar)
-      +af = LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
-      +sr2 = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
+      +af = LLogicBool.and_l(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
+      +sr2 = LLogicBool.and_r(Tr.above(Tr.Ent.k(f), r2), Tr.sorted(r2), sr)
       %Equal.sym(Bool, Nat.is_eq(Tr.Ent.k(f), k), False{}, ne) : {Tr.unset.go(f <> r2, k, _) == f <> r2 : List<&2, Tr.Ent>}
       Equal.cong(List<&2, Tr.Ent>, List<&2, Tr.Ent>, ys => f <> ys, Tr.unset(r2, k), r2, tc.unset_above(r2, k, LATreeAbove.pt.above_lt(k, Tr.Ent.k(f), r2, ar, af), sr2))
 
@@ -36,16 +36,16 @@ def tc.unsets_drops(t: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, +st: {
     case +e <> +r:
       match hit:
         case True{}:
-          +ar = LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
-          +sr = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+          +ar = LLogicBool.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+          +sr = LLogicBool.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
           +g2 = {Tr.Ent.k(e) <> gone : List<&2, Nat>}
           +D = LALogic.tc.dgo(r, g2, Tr.gone.at(r, g2))
           %Equal.sym(Bool, Nat.is_eq(Tr.Ent.k(e), Tr.Ent.k(e)), True{}, Equal.sym(Bool, True{}, Nat.is_eq(Tr.Ent.k(e), Tr.Ent.k(e)), LANat.pt.eq_refl(Tr.Ent.k(e)))) : {LALogic.tc.unsets(D, Tr.unset.go(e <> r, Tr.Ent.k(e), _)) == Tr.prune.go(r, g2, Tr.gone.at(r, g2)) : List<&2, Tr.Ent>}
           %Equal.sym(List<&2, Tr.Ent>, Tr.unset(r, Tr.Ent.k(e)), r, tc.unset_above(r, Tr.Ent.k(e), ar, sr)) : {LALogic.tc.unsets(D, _) == Tr.prune.go(r, g2, Tr.gone.at(r, g2)) : List<&2, Tr.Ent>}
           tc.unsets_drops(r, g2, Tr.gone.at(r, g2), sr)
         case False{}:
-          +ar = LLogicBool.tree.pt.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
-          +sr = LLogicBool.tree.pt.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+          +ar = LLogicBool.and_l(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
+          +sr = LLogicBool.and_r(Tr.above(Tr.Ent.k(e), r), Tr.sorted(r), st)
           +D = LALogic.tc.dgo(r, gone, Tr.gone.at(r, gone))
           +gt = LATreeAbove.tc.drops_gt(r, gone, Tr.gone.at(r, gone), Tr.Ent.k(e), ar, sr)
           Equal.trans(List<&2, Tr.Ent>, LALogic.tc.unsets(D, e <> r), e <> LALogic.tc.unsets(D, r), e <> Tr.prune.go(r, gone, Tr.gone.at(r, gone)), LALogic.tc.unsets_cons(D, e, r, gt), Equal.cong(List<&2, Tr.Ent>, List<&2, Tr.Ent>, ys => e <> ys, LALogic.tc.unsets(D, r), Tr.prune.go(r, gone, Tr.gone.at(r, gone)), tc.unsets_drops(r, gone, Tr.gone.at(r, gone), sr)))

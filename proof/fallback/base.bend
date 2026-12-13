@@ -65,8 +65,8 @@ def fbb.all_in_app(a: List<&2, Nat>, +b: List<&2, Nat>, +tried: List<&2, Nat>, +
     case Nil{}:
       hb
     case +x <> +t:
-      +hx = LLogicBool.wr_and_l(Fallback.fb_in(x, tried), Fallback.fb_all_in(t, tried), ha)
-      +ht = LLogicBool.wr_and_r(Fallback.fb_in(x, tried), Fallback.fb_all_in(t, tried), ha)
+      +hx = LLogicBool.and_l(Fallback.fb_in(x, tried), Fallback.fb_all_in(t, tried), ha)
+      +ht = LLogicBool.and_r(Fallback.fb_in(x, tried), Fallback.fb_all_in(t, tried), ha)
       %Equal.sym(Bool, Fallback.fb_in(x, tried), True{}, hx) : {Bool.and(_, Fallback.fb_all_in(List.append(&2, Nat, t, b), tried)) == True{} : Bool}
       fbb.all_in_app(t, b, tried, ht, hb)
 
@@ -86,8 +86,8 @@ def fbb.first_skip(cands: List<&2, Nat>, +ys: List<&2, Nat>, +tried: List<&2, Na
     case Nil{}:
       {==}
     case +c <> +t:
-      +hc = LLogicBool.wr_and_l(Fallback.fb_in(c, tried), Fallback.fb_all_in(t, tried), h)
-      +ht = LLogicBool.wr_and_r(Fallback.fb_in(c, tried), Fallback.fb_all_in(t, tried), h)
+      +hc = LLogicBool.and_l(Fallback.fb_in(c, tried), Fallback.fb_all_in(t, tried), h)
+      +ht = LLogicBool.and_r(Fallback.fb_in(c, tried), Fallback.fb_all_in(t, tried), h)
       %fbb.in_has(c, tried) : {Fb.pick(c, _, Fb.first(List.append(&2, Nat, t, ys), tried)) == Fb.first(ys, tried) : Maybe<&2, Nat>}
       %Equal.sym(Bool, Fallback.fb_in(c, tried), True{}, hc) : {Fb.pick(c, _, Fb.first(List.append(&2, Nat, t, ys), tried)) == Fb.first(ys, tried) : Maybe<&2, Nat>}
       fbb.first_skip(t, ys, tried, ht)
@@ -98,8 +98,8 @@ def fbb.first_none(cands: List<&2, Nat>, +tried: List<&2, Nat>, +h: {Fallback.fb
     case Nil{}:
       {==}
     case +c <> +t:
-      +hc = LLogicBool.wr_and_l(Fallback.fb_in(c, tried), Fallback.fb_all_in(t, tried), h)
-      +ht = LLogicBool.wr_and_r(Fallback.fb_in(c, tried), Fallback.fb_all_in(t, tried), h)
+      +hc = LLogicBool.and_l(Fallback.fb_in(c, tried), Fallback.fb_all_in(t, tried), h)
+      +ht = LLogicBool.and_r(Fallback.fb_in(c, tried), Fallback.fb_all_in(t, tried), h)
       %fbb.in_has(c, tried) : {Fb.pick(c, _, Fb.first(t, tried)) == None{} : Maybe<&2, Nat>}
       %Equal.sym(Bool, Fallback.fb_in(c, tried), True{}, hc) : {Fb.pick(c, _, Fb.first(t, tried)) == None{} : Maybe<&2, Nat>}
       fbb.first_none(t, tried, ht)
@@ -112,8 +112,8 @@ def fbb.first_after(p: List<&2, Nat>, +c: Nat, +rest: List<&2, Nat>, +tried: Lis
       %Equal.sym(Bool, Fallback.fb_in(c, tried), False{}, hc) : {Fb.pick(c, _, Fb.first(rest, tried)) == Some{c} : Maybe<&2, Nat>}
       {==}
     case +x <> +t:
-      +hx = LLogicBool.wr_and_l(Fallback.fb_in(x, tried), Fallback.fb_all_in(t, tried), hp)
-      +ht = LLogicBool.wr_and_r(Fallback.fb_in(x, tried), Fallback.fb_all_in(t, tried), hp)
+      +hx = LLogicBool.and_l(Fallback.fb_in(x, tried), Fallback.fb_all_in(t, tried), hp)
+      +ht = LLogicBool.and_r(Fallback.fb_in(x, tried), Fallback.fb_all_in(t, tried), hp)
       %fbb.in_has(x, tried) : {Fb.pick(x, _, Fb.first(List.append(&2, Nat, t, c <> rest), tried)) == Some{c} : Maybe<&2, Nat>}
       %Equal.sym(Bool, Fallback.fb_in(x, tried), True{}, hx) : {Fb.pick(x, _, Fb.first(List.append(&2, Nat, t, c <> rest), tried)) == Some{c} : Maybe<&2, Nat>}
       fbb.first_after(t, c, rest, tried, ht, hc)

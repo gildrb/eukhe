@@ -41,11 +41,11 @@ def pfs.ss_put(+xs: List<&2, String>, -rest: String) -> {Wr.put_nat(List.length(
 def pfs.ss_go_rt(u: List<&2, String>, +x: String, +rest: String, +hf: {CS.cf_fit_path(x <> u) == True{} : Bool}) -> {Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, u), Wr.get_str(Wr.put_str(x, pfs.ss_items(u, rest)))) == Wr.Got{x <> u, rest} : Wr.Dec<List<&2, String>>}:
   match u:
     case Nil{}:
-      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(x, rest)), Wr.Got{x, rest}, Wire.wire_str_round_trip(x, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(String.length(x)), True{}, hf))) : {Wr.get_list.go(~String, ~Wr.get_str, 0n, _) == Wr.Got{[x], rest} : Wr.Dec<List<&2, String>>}
+      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(x, rest)), Wr.Got{x, rest}, Wire.wire_str_round_trip(x, rest, LLogicBool.and_l(LawsBase.wire_fits(String.length(x)), True{}, hf))) : {Wr.get_list.go(~String, ~Wr.get_str, 0n, _) == Wr.Got{[x], rest} : Wr.Dec<List<&2, String>>}
       {==}
     case +y <> +v:
-      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(x, Wr.put_str(y, pfs.ss_items(v, rest)))), Wr.Got{x, Wr.put_str(y, pfs.ss_items(v, rest))}, Wire.wire_str_round_trip(x, Wr.put_str(y, pfs.ss_items(v, rest)), LLogicBool.wr_and_l(LawsBase.wire_fits(String.length(x)), CS.cf_fit_path(y <> v), hf))) : {Wr.get_list.go(~String, ~Wr.get_str, 1n+List.length(&2, String, v), _) == Wr.Got{x <> y <> v, rest} : Wr.Dec<List<&2, String>>}
-      %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, v), Wr.get_str(Wr.put_str(y, pfs.ss_items(v, rest)))), Wr.Got{y <> v, rest}, pfs.ss_go_rt(v, y, rest, LLogicBool.wr_and_r(LawsBase.wire_fits(String.length(x)), CS.cf_fit_path(y <> v), hf))) : {Wr.get_list.cons(String, x, _) == Wr.Got{x <> y <> v, rest} : Wr.Dec<List<&2, String>>}
+      %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(x, Wr.put_str(y, pfs.ss_items(v, rest)))), Wr.Got{x, Wr.put_str(y, pfs.ss_items(v, rest))}, Wire.wire_str_round_trip(x, Wr.put_str(y, pfs.ss_items(v, rest)), LLogicBool.and_l(LawsBase.wire_fits(String.length(x)), CS.cf_fit_path(y <> v), hf))) : {Wr.get_list.go(~String, ~Wr.get_str, 1n+List.length(&2, String, v), _) == Wr.Got{x <> y <> v, rest} : Wr.Dec<List<&2, String>>}
+      %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, v), Wr.get_str(Wr.put_str(y, pfs.ss_items(v, rest)))), Wr.Got{y <> v, rest}, pfs.ss_go_rt(v, y, rest, LLogicBool.and_r(LawsBase.wire_fits(String.length(x)), CS.cf_fit_path(y <> v), hf))) : {Wr.get_list.cons(String, x, _) == Wr.Got{x <> y <> v, rest} : Wr.Dec<List<&2, String>>}
       {==}
 
 def pfs.ss_items_rt(+xs: List<&2, String>, +rest: String, +hf: {CS.cf_fit_path(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == Wr.get_list.start(~String, ~Wr.get_str, Wr.Got{List.length(&2, String, xs), pfs.ss_items(xs, rest)}) : Wr.Dec<List<&2, String>>}:
@@ -68,15 +68,15 @@ def pfs.path_rt(+p: List<&2, String>, +rest: String, +hl: {LawsBase.wire_fits(Li
 def pfs.entry_rt(e: Cf.Entry, -t: List<&2, Cf.Entry>, +rest: String, +h: {CS.cf_fit_entries.all(e <> t) == True{} : Bool}) -> {Wr.Got{e, rest} == CS.cf_r_entry(CS.cf_w_entry(e, rest)) : Wr.Dec<Cf.Entry>}:
   match e:
     case Cf.Entry{+k, +v}:
-      +hv = LLogicBool.wr_and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t)), h)
-      %LWire.pw6.nat(k, Wr.put_nat(v, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t)), h)) : {Wr.Got{Cf.Entry{k, v}, rest} == CS.cf_r_entry.k(_) : Wr.Dec<Cf.Entry>}
-      %LWire.pw6.nat(v, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t), hv)) : {Wr.Got{Cf.Entry{k, v}, rest} == CS.cf_r_entry.v(k, _) : Wr.Dec<Cf.Entry>}
+      +hv = LLogicBool.and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t)), h)
+      %LWire.pw6.nat(k, Wr.put_nat(v, rest), LLogicBool.and_l(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t)), h)) : {Wr.Got{Cf.Entry{k, v}, rest} == CS.cf_r_entry.k(_) : Wr.Dec<Cf.Entry>}
+      %LWire.pw6.nat(v, rest, LLogicBool.and_l(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t), hv)) : {Wr.Got{Cf.Entry{k, v}, rest} == CS.cf_r_entry.v(k, _) : Wr.Dec<Cf.Entry>}
       {==}
 
 def pfs.entry_tail(e: Cf.Entry, +t: List<&2, Cf.Entry>, +h: {CS.cf_fit_entries.all(e <> t) == True{} : Bool}) -> {CS.cf_fit_entries.all(t) == True{} : Bool}:
   match e:
     case Cf.Entry{+k, +v}:
-      LLogicBool.wr_and_r(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t), LLogicBool.wr_and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t)), h))
+      LLogicBool.and_r(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t), LLogicBool.and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_entries.all(t)), h))
 
 # a leaf reads back, whatever follows it
 def pfs.leaf_rt(l: Cf.Leaf, -t: List<&2, Cf.Leaf>, +rest: String, +h: {CS.cf_fit_leaves(l <> t) == True{} : Bool}) -> {Wr.Got{l, rest} == CS.cf_r_leaf(CS.cf_w_leaf(l, rest)) : Wr.Dec<Cf.Leaf>}:
@@ -84,22 +84,22 @@ def pfs.leaf_rt(l: Cf.Leaf, -t: List<&2, Cf.Leaf>, +rest: String, +h: {CS.cf_fit
     case Cf.Leaf{+p, o}:
       match o:
         case Cf.Good{}:
-          %LWire.pw6.nat(p, Wr.put_nat(0n, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(p), CS.cf_fit_leaves(t), h)) : {Wr.Got{Cf.Leaf{p, Cf.Good{}}, rest} == CS.cf_r_leaf.p(_) : Wr.Dec<Cf.Leaf>}
+          %LWire.pw6.nat(p, Wr.put_nat(0n, rest), LLogicBool.and_l(LawsBase.wire_fits(p), CS.cf_fit_leaves(t), h)) : {Wr.Got{Cf.Leaf{p, Cf.Good{}}, rest} == CS.cf_r_leaf.p(_) : Wr.Dec<Cf.Leaf>}
           %LWire.pw6.nat(0n, rest, {==}) : {Wr.Got{Cf.Leaf{p, Cf.Good{}}, rest} == CS.cf_r_leaf.o(p, _) : Wr.Dec<Cf.Leaf>}
           {==}
         case Cf.BadType{}:
-          %LWire.pw6.nat(p, Wr.put_nat(1n, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(p), CS.cf_fit_leaves(t), h)) : {Wr.Got{Cf.Leaf{p, Cf.BadType{}}, rest} == CS.cf_r_leaf.p(_) : Wr.Dec<Cf.Leaf>}
+          %LWire.pw6.nat(p, Wr.put_nat(1n, rest), LLogicBool.and_l(LawsBase.wire_fits(p), CS.cf_fit_leaves(t), h)) : {Wr.Got{Cf.Leaf{p, Cf.BadType{}}, rest} == CS.cf_r_leaf.p(_) : Wr.Dec<Cf.Leaf>}
           %LWire.pw6.nat(1n, rest, {==}) : {Wr.Got{Cf.Leaf{p, Cf.BadType{}}, rest} == CS.cf_r_leaf.o(p, _) : Wr.Dec<Cf.Leaf>}
           {==}
         case Cf.Undeclared{}:
-          %LWire.pw6.nat(p, Wr.put_nat(2n, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(p), CS.cf_fit_leaves(t), h)) : {Wr.Got{Cf.Leaf{p, Cf.Undeclared{}}, rest} == CS.cf_r_leaf.p(_) : Wr.Dec<Cf.Leaf>}
+          %LWire.pw6.nat(p, Wr.put_nat(2n, rest), LLogicBool.and_l(LawsBase.wire_fits(p), CS.cf_fit_leaves(t), h)) : {Wr.Got{Cf.Leaf{p, Cf.Undeclared{}}, rest} == CS.cf_r_leaf.p(_) : Wr.Dec<Cf.Leaf>}
           %LWire.pw6.nat(2n, rest, {==}) : {Wr.Got{Cf.Leaf{p, Cf.Undeclared{}}, rest} == CS.cf_r_leaf.o(p, _) : Wr.Dec<Cf.Leaf>}
           {==}
 
 def pfs.leaf_tail(l: Cf.Leaf, +t: List<&2, Cf.Leaf>, +h: {CS.cf_fit_leaves(l <> t) == True{} : Bool}) -> {CS.cf_fit_leaves(t) == True{} : Bool}:
   match l:
     case Cf.Leaf{+p, o}:
-      LLogicBool.wr_and_r(LawsBase.wire_fits(p), CS.cf_fit_leaves(t), h)
+      LLogicBool.and_r(LawsBase.wire_fits(p), CS.cf_fit_leaves(t), h)
 
 # a slot reads back, whatever follows it
 def pfs.slot_rt(x: Cf.Slot, -t: List<&2, Cf.Slot>, +rest: String, +h: {CS.cf_fit_slots(x <> t) == True{} : Bool}) -> {Wr.Got{x, rest} == CS.cf_r_slot(CS.cf_w_slot(x, rest)) : Wr.Dec<Cf.Slot>}:
@@ -107,40 +107,40 @@ def pfs.slot_rt(x: Cf.Slot, -t: List<&2, Cf.Slot>, +rest: String, +h: {CS.cf_fit
     case Cf.Slot{+p, v}:
       match v:
         case Cf.Num{+n}:
-          +hv = LLogicBool.wr_and_r(LawsBase.wire_fits(p), Bool.and(LawsBase.wire_fits(n), CS.cf_fit_slots(t)), h)
-          %LWire.pw6.nat(p, Wr.put_nat(0n, Wr.put_nat(n, rest)), LLogicBool.wr_and_l(LawsBase.wire_fits(p), Bool.and(LawsBase.wire_fits(n), CS.cf_fit_slots(t)), h)) : {Wr.Got{Cf.Slot{p, Cf.Num{n}}, rest} == CS.cf_r_slot.p(_) : Wr.Dec<Cf.Slot>}
+          +hv = LLogicBool.and_r(LawsBase.wire_fits(p), Bool.and(LawsBase.wire_fits(n), CS.cf_fit_slots(t)), h)
+          %LWire.pw6.nat(p, Wr.put_nat(0n, Wr.put_nat(n, rest)), LLogicBool.and_l(LawsBase.wire_fits(p), Bool.and(LawsBase.wire_fits(n), CS.cf_fit_slots(t)), h)) : {Wr.Got{Cf.Slot{p, Cf.Num{n}}, rest} == CS.cf_r_slot.p(_) : Wr.Dec<Cf.Slot>}
           %LWire.pw6.nat(0n, Wr.put_nat(n, rest), {==}) : {Wr.Got{Cf.Slot{p, Cf.Num{n}}, rest} == CS.cf_r_slot.v(p, _) : Wr.Dec<Cf.Slot>}
-          %LWire.pw6.nat(n, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(n), CS.cf_fit_slots(t), hv)) : {Wr.Got{Cf.Slot{p, Cf.Num{n}}, rest} == CS.cf_r_slot.num(p, _) : Wr.Dec<Cf.Slot>}
+          %LWire.pw6.nat(n, rest, LLogicBool.and_l(LawsBase.wire_fits(n), CS.cf_fit_slots(t), hv)) : {Wr.Got{Cf.Slot{p, Cf.Num{n}}, rest} == CS.cf_r_slot.num(p, _) : Wr.Dec<Cf.Slot>}
           {==}
         case Cf.Malformed{}:
-          %LWire.pw6.nat(p, Wr.put_nat(1n, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(p), Bool.and(True{}, CS.cf_fit_slots(t)), h)) : {Wr.Got{Cf.Slot{p, Cf.Malformed{}}, rest} == CS.cf_r_slot.p(_) : Wr.Dec<Cf.Slot>}
+          %LWire.pw6.nat(p, Wr.put_nat(1n, rest), LLogicBool.and_l(LawsBase.wire_fits(p), Bool.and(True{}, CS.cf_fit_slots(t)), h)) : {Wr.Got{Cf.Slot{p, Cf.Malformed{}}, rest} == CS.cf_r_slot.p(_) : Wr.Dec<Cf.Slot>}
           %LWire.pw6.nat(1n, rest, {==}) : {Wr.Got{Cf.Slot{p, Cf.Malformed{}}, rest} == CS.cf_r_slot.v(p, _) : Wr.Dec<Cf.Slot>}
           {==}
 
 def pfs.slot_tail(x: Cf.Slot, +t: List<&2, Cf.Slot>, +h: {CS.cf_fit_slots(x <> t) == True{} : Bool}) -> {CS.cf_fit_slots(t) == True{} : Bool}:
   match x:
     case Cf.Slot{+p, +v}:
-      LLogicBool.wr_and_r(CS.cf_fit_val(v), CS.cf_fit_slots(t), LLogicBool.wr_and_r(LawsBase.wire_fits(p), Bool.and(CS.cf_fit_val(v), CS.cf_fit_slots(t)), h))
+      LLogicBool.and_r(CS.cf_fit_val(v), CS.cf_fit_slots(t), LLogicBool.and_r(LawsBase.wire_fits(p), Bool.and(CS.cf_fit_val(v), CS.cf_fit_slots(t)), h))
 
 # a key of a project document reads back, whatever follows it
 def pfs.pkey_rt(x: Cf.PKey, -t: List<&2, Cf.PKey>, +rest: String, +h: {CS.cf_fit_pkeys(x <> t) == True{} : Bool}) -> {Wr.Got{x, rest} == CS.cf_r_pkey(CS.cf_w_pkey(x, rest)) : Wr.Dec<Cf.PKey>}:
   match x:
     case Cf.PKey{+k, +p, +v}:
-      +h1 = LLogicBool.wr_and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)))), h)
-      +h2 = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t))), h1)
-      +h3 = LLogicBool.wr_and_r(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)), h2)
-      %LWire.pw6.nat(k, Wr.put_list(~String, ~Wr.put_str, p, Wr.put_nat(v, rest)), LLogicBool.wr_and_l(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)))), h)) : {Wr.Got{Cf.PKey{k, p, v}, rest} == CS.cf_r_pkey.k(_) : Wr.Dec<Cf.PKey>}
-      %pfs.path_rt(p, Wr.put_nat(v, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t))), h1), LLogicBool.wr_and_l(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)), h2)) : {Wr.Got{Cf.PKey{k, p, v}, rest} == CS.cf_r_pkey.p(k, _) : Wr.Dec<Cf.PKey>}
-      %LWire.pw6.nat(v, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t), h3)) : {Wr.Got{Cf.PKey{k, p, v}, rest} == CS.cf_r_pkey.v(k, p, _) : Wr.Dec<Cf.PKey>}
+      +h1 = LLogicBool.and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)))), h)
+      +h2 = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t))), h1)
+      +h3 = LLogicBool.and_r(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)), h2)
+      %LWire.pw6.nat(k, Wr.put_list(~String, ~Wr.put_str, p, Wr.put_nat(v, rest)), LLogicBool.and_l(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)))), h)) : {Wr.Got{Cf.PKey{k, p, v}, rest} == CS.cf_r_pkey.k(_) : Wr.Dec<Cf.PKey>}
+      %pfs.path_rt(p, Wr.put_nat(v, rest), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t))), h1), LLogicBool.and_l(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)), h2)) : {Wr.Got{Cf.PKey{k, p, v}, rest} == CS.cf_r_pkey.p(k, _) : Wr.Dec<Cf.PKey>}
+      %LWire.pw6.nat(v, rest, LLogicBool.and_l(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t), h3)) : {Wr.Got{Cf.PKey{k, p, v}, rest} == CS.cf_r_pkey.v(k, p, _) : Wr.Dec<Cf.PKey>}
       {==}
 
 def pfs.pkey_tail(x: Cf.PKey, +t: List<&2, Cf.PKey>, +h: {CS.cf_fit_pkeys(x <> t) == True{} : Bool}) -> {CS.cf_fit_pkeys(t) == True{} : Bool}:
   match x:
     case Cf.PKey{+k, +p, +v}:
-      +h1 = LLogicBool.wr_and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)))), h)
-      +h2 = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t))), h1)
-      +h3 = LLogicBool.wr_and_r(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)), h2)
-      LLogicBool.wr_and_r(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t), h3)
+      +h1 = LLogicBool.and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)))), h)
+      +h2 = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, p)), Bool.and(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t))), h1)
+      +h3 = LLogicBool.and_r(CS.cf_fit_path(p), Bool.and(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t)), h2)
+      LLogicBool.and_r(LawsBase.wire_fits(v), CS.cf_fit_pkeys(t), h3)
 
 # the entries t after x read back, x first
 def pfs.entries_go_rt(t: List<&2, Cf.Entry>, +x: Cf.Entry, +rest: String, +h: {CS.cf_fit_entries.all(x <> t) == True{} : Bool}) -> {Wr.Got{x <> t, rest} == Wr.get_list.go(~Cf.Entry, ~CS.cf_r_entry, List.length(&2, Cf.Entry, t), CS.cf_r_entry(CS.cf_w_entry(x, CS.cf_w_entries.items(t, rest)))) : Wr.Dec<List<&2, Cf.Entry>>}:
@@ -169,16 +169,16 @@ def pfs.entries_rt(+xs: List<&2, Cf.Entry>, +rest: String, +hl: {LawsBase.wire_f
 def pfs.named_rt(x: Cf.Named, -t: List<&2, Cf.Named>, +rest: String, +h: {CS.cf_fit_nameds(x <> t) == True{} : Bool}) -> {Wr.Got{x, rest} == CS.cf_r_named(CS.cf_w_named(x, rest)) : Wr.Dec<Cf.Named>}:
   match x:
     case Cf.Named{+n, +fs}:
-      +h1 = LLogicBool.wr_and_r(LawsBase.wire_fits(n), Bool.and(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t)), h)
-      +hf = LLogicBool.wr_and_l(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t), h1)
-      %LWire.pw6.nat(n, CS.cf_w_entries(fs, rest), LLogicBool.wr_and_l(LawsBase.wire_fits(n), Bool.and(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t)), h)) : {Wr.Got{Cf.Named{n, fs}, rest} == CS.cf_r_named.n(_) : Wr.Dec<Cf.Named>}
-      %pfs.entries_rt(fs, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Cf.Entry, fs)), CS.cf_fit_entries.all(fs), hf), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Cf.Entry, fs)), CS.cf_fit_entries.all(fs), hf)) : {Wr.Got{Cf.Named{n, fs}, rest} == CS.cf_r_named.fs(n, _) : Wr.Dec<Cf.Named>}
+      +h1 = LLogicBool.and_r(LawsBase.wire_fits(n), Bool.and(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t)), h)
+      +hf = LLogicBool.and_l(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t), h1)
+      %LWire.pw6.nat(n, CS.cf_w_entries(fs, rest), LLogicBool.and_l(LawsBase.wire_fits(n), Bool.and(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t)), h)) : {Wr.Got{Cf.Named{n, fs}, rest} == CS.cf_r_named.n(_) : Wr.Dec<Cf.Named>}
+      %pfs.entries_rt(fs, rest, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Cf.Entry, fs)), CS.cf_fit_entries.all(fs), hf), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Cf.Entry, fs)), CS.cf_fit_entries.all(fs), hf)) : {Wr.Got{Cf.Named{n, fs}, rest} == CS.cf_r_named.fs(n, _) : Wr.Dec<Cf.Named>}
       {==}
 
 def pfs.named_tail(x: Cf.Named, +t: List<&2, Cf.Named>, +h: {CS.cf_fit_nameds(x <> t) == True{} : Bool}) -> {CS.cf_fit_nameds(t) == True{} : Bool}:
   match x:
     case Cf.Named{+n, +fs}:
-      LLogicBool.wr_and_r(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t), LLogicBool.wr_and_r(LawsBase.wire_fits(n), Bool.and(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t)), h))
+      LLogicBool.and_r(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t), LLogicBool.and_r(LawsBase.wire_fits(n), Bool.and(CS.cf_fit_entries(fs), CS.cf_fit_nameds(t)), h))
 
 # the leaves t after x read back, x first
 def pfs.leaves_go_rt(t: List<&2, Cf.Leaf>, +x: Cf.Leaf, +rest: String, +h: {CS.cf_fit_leaves(x <> t) == True{} : Bool}) -> {Wr.Got{x <> t, rest} == Wr.get_list.go(~Cf.Leaf, ~CS.cf_r_leaf, List.length(&2, Cf.Leaf, t), CS.cf_r_leaf(CS.cf_w_leaf(x, CS.cf_w_leaves(t, rest)))) : Wr.Dec<List<&2, Cf.Leaf>>}:
@@ -283,7 +283,7 @@ def pfs.read_rt(r: Cf.Read, +rest: String, +h: {CS.cf_fit_read(r) == True{} : Bo
       {==}
     case Cf.Parsed{+d}:
       %LWire.pw6.nat(1n, CS.cf_w_entries(d, rest), {==}) : {Wr.Got{Cf.Parsed{d}, rest} == CS.cf_r_read(_) : Wr.Dec<Cf.Read>}
-      %pfs.entries_rt(d, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Cf.Entry, d)), CS.cf_fit_entries.all(d), h), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Cf.Entry, d)), CS.cf_fit_entries.all(d), h)) : {Wr.Got{Cf.Parsed{d}, rest} == CS.cf_r_read.parsed(_) : Wr.Dec<Cf.Read>}
+      %pfs.entries_rt(d, rest, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Cf.Entry, d)), CS.cf_fit_entries.all(d), h), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Cf.Entry, d)), CS.cf_fit_entries.all(d), h)) : {Wr.Got{Cf.Parsed{d}, rest} == CS.cf_r_read.parsed(_) : Wr.Dec<Cf.Read>}
       {==}
     case Cf.Broken{}:
       %LWire.pw6.nat(2n, rest, {==}) : {Wr.Got{Cf.Broken{}, rest} == CS.cf_r_read(_) : Wr.Dec<Cf.Read>}
@@ -294,8 +294,8 @@ def pfs.edit_rt(e: Cf.Edit, +h: {CS.cf_fit_edit(e) == True{} : Bool}) -> {Wr.Got
   match e:
     case Cf.Set{+k, +v}:
       %LWire.pw6.nat(0n, Wr.put_nat(k, Wr.put_nat(v, "")), {==}) : {Wr.Got{Cf.Set{k, v}, ""} == CS.cf_r_edit(_) : Wr.Dec<Cf.Edit>}
-      %LWire.pw6.nat(k, Wr.put_nat(v, ""), LLogicBool.wr_and_l(LawsBase.wire_fits(k), LawsBase.wire_fits(v), h)) : {Wr.Got{Cf.Set{k, v}, ""} == CS.cf_r_edit.setk(_) : Wr.Dec<Cf.Edit>}
-      %LWire.pw6.nat(v, "", LLogicBool.wr_and_r(LawsBase.wire_fits(k), LawsBase.wire_fits(v), h)) : {Wr.Got{Cf.Set{k, v}, ""} == CS.cf_r_edit.set(k, _) : Wr.Dec<Cf.Edit>}
+      %LWire.pw6.nat(k, Wr.put_nat(v, ""), LLogicBool.and_l(LawsBase.wire_fits(k), LawsBase.wire_fits(v), h)) : {Wr.Got{Cf.Set{k, v}, ""} == CS.cf_r_edit.setk(_) : Wr.Dec<Cf.Edit>}
+      %LWire.pw6.nat(v, "", LLogicBool.and_r(LawsBase.wire_fits(k), LawsBase.wire_fits(v), h)) : {Wr.Got{Cf.Set{k, v}, ""} == CS.cf_r_edit.set(k, _) : Wr.Dec<Cf.Edit>}
       {==}
     case Cf.Del{+k}:
       %LWire.pw6.nat(1n, Wr.put_nat(k, ""), {==}) : {Wr.Got{Cf.Del{k}, ""} == CS.cf_r_edit(_) : Wr.Dec<Cf.Edit>}
@@ -310,7 +310,7 @@ def pfs.inflight_rt(s: Cf.InFlight, +rest: String, +h: {CS.cf_fit_inflight(s) ==
       {==}
     case Cf.Entries{+es}:
       %LWire.pw6.nat(1n, Wr.put_nat(List.length(&2, Cf.Slot, es), CS.cf_w_slots(es, rest)), {==}) : {Wr.Got{Cf.Entries{es}, rest} == CS.cf_r_inflight(_) : Wr.Dec<Cf.InFlight>}
-      %pfs.slots_rt(es, rest, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Cf.Slot, es)), CS.cf_fit_slots(es), h), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Cf.Slot, es)), CS.cf_fit_slots(es), h)) : {Wr.Got{Cf.Entries{es}, rest} == CS.cf_r_inflight.map(_) : Wr.Dec<Cf.InFlight>}
+      %pfs.slots_rt(es, rest, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Cf.Slot, es)), CS.cf_fit_slots(es), h), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Cf.Slot, es)), CS.cf_fit_slots(es), h)) : {Wr.Got{Cf.Entries{es}, rest} == CS.cf_r_inflight.map(_) : Wr.Dec<Cf.InFlight>}
       {==}
     case Cf.NotMap{}:
       %LWire.pw6.nat(2n, rest, {==}) : {Wr.Got{Cf.NotMap{}, rest} == CS.cf_r_inflight(_) : Wr.Dec<Cf.InFlight>}
@@ -338,27 +338,27 @@ def pfs.ask_rt(a: FC.Ask, +h: {CS.cf_fit_ask(a) == True{} : Bool}) -> {Wr.Got{a,
   match a:
     case FC.AskRmw{+r, +e}:
       %LWire.pw6.nat(0n, CS.cf_w_read(r, CS.cf_w_edit(e)), {==}) : {Wr.Got{FC.AskRmw{r, e}, ""} == CS.cf_r_ask(_) : Wr.Dec<FC.Ask>}
-      %pfs.read_rt(r, CS.cf_w_edit(e), LLogicBool.wr_and_l(CS.cf_fit_read(r), CS.cf_fit_edit(e), h)) : {Wr.Got{FC.AskRmw{r, e}, ""} == CS.cf_r_rmw(_) : Wr.Dec<FC.Ask>}
-      %pfs.edit_rt(e, LLogicBool.wr_and_r(CS.cf_fit_read(r), CS.cf_fit_edit(e), h)) : {Wr.Got{FC.AskRmw{r, e}, ""} == CS.cf_r_rmw.e(r, _) : Wr.Dec<FC.Ask>}
+      %pfs.read_rt(r, CS.cf_w_edit(e), LLogicBool.and_l(CS.cf_fit_read(r), CS.cf_fit_edit(e), h)) : {Wr.Got{FC.AskRmw{r, e}, ""} == CS.cf_r_rmw(_) : Wr.Dec<FC.Ask>}
+      %pfs.edit_rt(e, LLogicBool.and_r(CS.cf_fit_read(r), CS.cf_fit_edit(e), h)) : {Wr.Got{FC.AskRmw{r, e}, ""} == CS.cf_r_rmw.e(r, _) : Wr.Dec<FC.Ask>}
       {==}
     case FC.AskLeaves{+ls}:
       %LWire.pw6.nat(1n, Wr.put_nat(List.length(&2, Cf.Leaf, ls), CS.cf_w_leaves(ls, "")), {==}) : {Wr.Got{FC.AskLeaves{ls}, ""} == CS.cf_r_ask(_) : Wr.Dec<FC.Ask>}
-      %pfs.leaves_rt(ls, "", LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Cf.Leaf, ls)), CS.cf_fit_leaves(ls), h), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Cf.Leaf, ls)), CS.cf_fit_leaves(ls), h)) : {Wr.Got{FC.AskLeaves{ls}, ""} == CS.cf_r_leaves(_) : Wr.Dec<FC.Ask>}
+      %pfs.leaves_rt(ls, "", LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Cf.Leaf, ls)), CS.cf_fit_leaves(ls), h), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Cf.Leaf, ls)), CS.cf_fit_leaves(ls), h)) : {Wr.Got{FC.AskLeaves{ls}, ""} == CS.cf_r_leaves(_) : Wr.Dec<FC.Ask>}
       {==}
     case FC.AskLimits{+s, +qs}:
       %LWire.pw6.nat(2n, CS.cf_w_inflight(s, CS.cf_w_qs(qs)), {==}) : {Wr.Got{FC.AskLimits{s, qs}, ""} == CS.cf_r_ask(_) : Wr.Dec<FC.Ask>}
-      %pfs.inflight_rt(s, CS.cf_w_qs(qs), LLogicBool.wr_and_l(CS.cf_fit_inflight(s), CS.cf_fit_qs(qs), h)) : {Wr.Got{FC.AskLimits{s, qs}, ""} == CS.cf_r_limits(_) : Wr.Dec<FC.Ask>}
-      %pfs.qs_rt(qs, LLogicBool.wr_and_r(CS.cf_fit_inflight(s), CS.cf_fit_qs(qs), h)) : {Wr.Got{FC.AskLimits{s, qs}, ""} == CS.cf_r_limits.qs(s, _) : Wr.Dec<FC.Ask>}
+      %pfs.inflight_rt(s, CS.cf_w_qs(qs), LLogicBool.and_l(CS.cf_fit_inflight(s), CS.cf_fit_qs(qs), h)) : {Wr.Got{FC.AskLimits{s, qs}, ""} == CS.cf_r_limits(_) : Wr.Dec<FC.Ask>}
+      %pfs.qs_rt(qs, LLogicBool.and_r(CS.cf_fit_inflight(s), CS.cf_fit_qs(qs), h)) : {Wr.Got{FC.AskLimits{s, qs}, ""} == CS.cf_r_limits.qs(s, _) : Wr.Dec<FC.Ask>}
       {==}
     case FC.AskTrust{t, +ks}:
-      pfs.trust_rt(t, ks, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Cf.PKey, ks)), CS.cf_fit_pkeys(ks), h), LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Cf.PKey, ks)), CS.cf_fit_pkeys(ks), h))
+      pfs.trust_rt(t, ks, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Cf.PKey, ks)), CS.cf_fit_pkeys(ks), h), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Cf.PKey, ks)), CS.cf_fit_pkeys(ks), h))
     case FC.AskMerge{+g, +p, +qs}:
-      +h1 = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Cf.Named, g)), Bool.and(CS.cf_fit_nameds(g), Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs)))), h)
-      +h2 = LLogicBool.wr_and_r(CS.cf_fit_nameds(g), Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs))), h1)
-      +h3 = LLogicBool.wr_and_r(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs)), h2)
+      +h1 = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Cf.Named, g)), Bool.and(CS.cf_fit_nameds(g), Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs)))), h)
+      +h2 = LLogicBool.and_r(CS.cf_fit_nameds(g), Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs))), h1)
+      +h3 = LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs)), h2)
       +X = Wr.put_nat(List.length(&2, Cf.Named, p), CS.cf_w_nameds(p, CS.cf_w_qs(qs)))
       %LWire.pw6.nat(4n, Wr.put_nat(List.length(&2, Cf.Named, g), CS.cf_w_nameds(g, X)), {==}) : {Wr.Got{FC.AskMerge{g, p, qs}, ""} == CS.cf_r_ask(_) : Wr.Dec<FC.Ask>}
-      %pfs.nameds_rt(g, X, LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Cf.Named, g)), Bool.and(CS.cf_fit_nameds(g), Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs)))), h), LLogicBool.wr_and_l(CS.cf_fit_nameds(g), Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs))), h1)) : {Wr.Got{FC.AskMerge{g, p, qs}, ""} == CS.cf_r_merge(_) : Wr.Dec<FC.Ask>}
-      %pfs.nameds_rt(p, CS.cf_w_qs(qs), LLogicBool.wr_and_l(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs)), h2), LLogicBool.wr_and_l(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs), h3)) : {Wr.Got{FC.AskMerge{g, p, qs}, ""} == CS.cf_r_merge.p(g, _) : Wr.Dec<FC.Ask>}
-      %pfs.qs_rt(qs, LLogicBool.wr_and_r(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs), h3)) : {Wr.Got{FC.AskMerge{g, p, qs}, ""} == CS.cf_r_merge.qs(g, p, _) : Wr.Dec<FC.Ask>}
+      %pfs.nameds_rt(g, X, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Cf.Named, g)), Bool.and(CS.cf_fit_nameds(g), Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs)))), h), LLogicBool.and_l(CS.cf_fit_nameds(g), Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs))), h1)) : {Wr.Got{FC.AskMerge{g, p, qs}, ""} == CS.cf_r_merge(_) : Wr.Dec<FC.Ask>}
+      %pfs.nameds_rt(p, CS.cf_w_qs(qs), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs)), h2), LLogicBool.and_l(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs), h3)) : {Wr.Got{FC.AskMerge{g, p, qs}, ""} == CS.cf_r_merge.p(g, _) : Wr.Dec<FC.Ask>}
+      %pfs.qs_rt(qs, LLogicBool.and_r(CS.cf_fit_nameds(p), CS.cf_fit_qs(qs), h3)) : {Wr.Got{FC.AskMerge{g, p, qs}, ""} == CS.cf_r_merge.qs(g, p, _) : Wr.Dec<FC.Ask>}
       {==}
