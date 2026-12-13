@@ -5,13 +5,13 @@
 //! words, and unknown words spelled letter by letter.
 
 use std::collections::HashMap;
-use std::fmt::Display;
 use std::path::Path;
 
 use eukhe_tiny::WorkerFailure;
 use serde::Deserialize;
 
 use super::numbers::{Number, NumberForm};
+use crate::runtime::read_json;
 
 /// misaki's `VOWELS`: a following word that starts with one makes `the`
 /// read `ði`.
@@ -476,12 +476,7 @@ fn expand_honorifics(pieces: Vec<Piece>) -> Vec<Piece> {
 }
 
 fn read_lexicon(path: &Path) -> Result<HashMap<String, String>, WorkerFailure> {
-    let load = |error: &dyn Display| WorkerFailure::Load {
-        message: format!("{}: {error}", path.display()),
-    };
-    let bytes = std::fs::read(path).map_err(|error| load(&error))?;
-    let entries: HashMap<String, Option<Entry>> =
-        serde_json::from_slice(&bytes).map_err(|error| load(&error))?;
+    let entries: HashMap<String, Option<Entry>> = read_json(path)?;
     Ok(entries
         .into_iter()
         .filter_map(|(word, entry)| {

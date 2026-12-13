@@ -8,8 +8,7 @@ mod mel;
 mod round_trip_tests;
 
 use std::collections::BTreeMap;
-use std::fmt::Display;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use eukhe_tiny::{
     Audio, ChatReply, ChatRequest, Engine, SpeakRequest, TranscribeRequest, Transcript,
@@ -17,25 +16,17 @@ use eukhe_tiny::{
 };
 use ort::session::Session;
 use ort::value::{DynValue, TensorRef};
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 use crate::audio::resampled_samples;
-use crate::runtime::Runtime;
+use crate::runtime::{inference, load_tokenizer, read_json, LazyModel, Runtime};
 use crate::tokenizer::Tokenizer;
 
 /// The tokens one window may generate after the prompt.
 const MAX_NEW_TOKENS: usize = 224;
 
-/// A Whisper model: its files are loaded on first use.
-pub(crate) struct WhisperEngine {
-    dir: PathBuf,
-    runtime: Runtime,
-    model: Option<Whisper>,
-}
-
-/// The loaded model.
-struct Whisper {
+/// The loaded Whisper model.
+pub(crate) struct Whisper {
     encoder: Session,
     decoder: Session,
     tokenizer: Tokenizer,
@@ -68,47 +59,22 @@ struct FeatureSettings {
     nb_max_frames: usize,
 }
 
-impl WhisperEngine {
-    pub(crate) fn new(dir: PathBuf, runtime: Runtime) -> WhisperEngine {
-        WhisperEngine {
-            dir,
-            runtime,
-            model: None,
-        }
-    }
-
-    /// The model, loaded now when it is not yet.
-    fn model(&mut self) -> Result<&mut Whisper, WorkerFailure> {
-        if self.model.is_none() {
-            let features: FeatureSettings = read_json(&self.dir.join("preprocessor_config.json"))?;
-            check_features(&features).map_err(|expected| WorkerFailure::Load {
-                message: format!(
-                    "{}: unsupported feature extractor {features:?} (expected {expected:?})",
-                    self.dir.join("preprocessor_config.json").display(),
-                ),
-            })?;
-            let tokenizer_path = self.dir.join("tokenizer.json");
-            let tokenizer =
-                Tokenizer::from_file(&tokenizer_path).map_err(|error| WorkerFailure::Load {
-                    message: format!("{}: {error}", tokenizer_path.display()),
-                })?;
-            let tokens = read_json(&self.dir.join("generation_config.json"))?;
-            let encoder = self
-                .runtime
-                .session(&self.dir.join("onnx/encoder_model_quantized.onnx"))?;
-            let decoder = self
-                .runtime
-                .session(&self.dir.join("onnx/decoder_model_quantized.onnx"))?;
-            self.model = Some(Whisper {
-                encoder,
-                decoder,
-                tokenizer,
-                tokens,
-                filters: mel::mel_filters(),
-            });
-        }
-        self.model.as_mut().ok_or_else(|| WorkerFailure::Load {
-            message: format!("{}: the model did not load", self.dir.display()),
+impl Whisper {
+    fn load(dir: &Path, runtime: &Runtime) -> Result<Self, WorkerFailure> {
+        let path = dir.join("preprocessor_config.json");
+        let features = read_json(&path)?;
+        check_features(&features).map_err(|expected| WorkerFailure::Load {
+            message: format!(
+                "{}: unsupported feature extractor {features:?} (expected {expected:?})",
+                path.display(),
+            ),
+        })?;
+        Ok(Self {
+            tokenizer: load_tokenizer(dir)?,
+            tokens: read_json(&dir.join("generation_config.json"))?,
+            encoder: runtime.session(&dir.join("onnx/encoder_model_quantized.onnx"))?,
+            decoder: runtime.session(&dir.join("onnx/decoder_model_quantized.onnx"))?,
+            filters: mel::mel_filters(),
         })
     }
 }
@@ -128,9 +94,9 @@ fn check_features(features: &FeatureSettings) -> Result<(), FeatureSettings> {
     }
 }
 
-impl Engine for WhisperEngine {
+impl Engine for LazyModel<Whisper> {
     fn load(&mut self) -> Result<(), WorkerFailure> {
-        self.model().map(|_| ())
+        self.get_or_load(Whisper::load).map(|_| ())
     }
 
     fn chat(&mut self, _request: &ChatRequest) -> Result<ChatReply, WorkerFailure> {
@@ -140,7 +106,7 @@ impl Engine for WhisperEngine {
     }
 
     fn transcribe(&mut self, request: &TranscribeRequest) -> Result<Transcript, WorkerFailure> {
-        let model = self.model()?;
+        let model = self.get_or_load(Whisper::load)?;
         let mut language = if request.language.is_empty() {
             None
         } else {
@@ -295,18 +261,4 @@ impl Whisper {
         let vocabulary = logits.len() / ids.len();
         Ok(logits[logits.len() - vocabulary..].to_vec())
     }
-}
-
-fn inference(error: impl Display) -> WorkerFailure {
-    WorkerFailure::Inference {
-        message: error.to_string(),
-    }
-}
-
-fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, WorkerFailure> {
-    let load = |error: &dyn Display| WorkerFailure::Load {
-        message: format!("{}: {error}", path.display()),
-    };
-    let text = std::fs::read(path).map_err(|error| load(&error))?;
-    serde_json::from_slice(&text).map_err(|error| load(&error))
 }

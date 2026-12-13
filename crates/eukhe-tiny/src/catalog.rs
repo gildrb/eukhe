@@ -422,17 +422,18 @@ pub(crate) fn files_state(dir: &Path, files: &[ModelFile]) -> InstallState {
     if !dir.is_dir() {
         return InstallState::Missing;
     }
-    let (missing, wrong_size) = files.iter().fold(
-        (Vec::new(), Vec::new()),
-        |(mut missing, mut wrong_size), file| {
-            match file_fact(std::fs::metadata(dir.join(file.path)), file.size) {
-                FileFact::Ok => {}
-                FileFact::WrongSize => wrong_size.push(file.path),
-                FileFact::Missing => missing.push(file.path),
+    let mut missing = Vec::new();
+    let mut wrong_size = Vec::new();
+    for file in files {
+        match std::fs::metadata(dir.join(file.path)) {
+            Ok(meta) if meta.is_file() => {
+                if meta.len() != file.size {
+                    wrong_size.push(file.path);
+                }
             }
-            (missing, wrong_size)
-        },
-    );
+            Ok(_) | Err(_) => missing.push(file.path),
+        }
+    }
     if missing.is_empty() && wrong_size.is_empty() {
         InstallState::Installed
     } else {
@@ -440,20 +441,6 @@ pub(crate) fn files_state(dir: &Path, files: &[ModelFile]) -> InstallState {
             missing,
             wrong_size,
         }
-    }
-}
-
-enum FileFact {
-    Ok,
-    WrongSize,
-    Missing,
-}
-
-fn file_fact(meta: std::io::Result<std::fs::Metadata>, size: u64) -> FileFact {
-    match meta {
-        Ok(meta) if meta.is_file() && meta.len() == size => FileFact::Ok,
-        Ok(meta) if meta.is_file() => FileFact::WrongSize,
-        Ok(_) | Err(_) => FileFact::Missing,
     }
 }
 

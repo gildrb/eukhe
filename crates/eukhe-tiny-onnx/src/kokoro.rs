@@ -7,8 +7,7 @@ mod g2p;
 mod numbers;
 
 use std::collections::HashMap;
-use std::fmt::Display;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eukhe_tiny::{
     Audio, ChatReply, ChatRequest, Engine, SpeakRequest, TranscribeRequest, Transcript,
@@ -18,7 +17,7 @@ use ort::session::Session;
 use ort::value::TensorRef;
 use serde::Deserialize;
 
-use crate::runtime::Runtime;
+use crate::runtime::{inference, read_json, LazyModel, Runtime};
 use g2p::Lexicon;
 
 /// Kokoro's output rate.
@@ -33,16 +32,8 @@ const DEFAULT_VOICE: &str = "af_heart";
 /// The padding id at both ends of the ids (`$`).
 const PAD: i64 = 0;
 
-/// A Kokoro model: its files are loaded on first use, each voice on its
-/// first request.
-pub(crate) struct KokoroEngine {
-    dir: PathBuf,
-    runtime: Runtime,
-    model: Option<Kokoro>,
-}
-
-/// The loaded model.
-struct Kokoro {
+/// The loaded Kokoro model. Each voice loads on its first request.
+pub(crate) struct Kokoro {
     session: Session,
     /// Phoneme → id, without the pad.
     vocabulary: HashMap<char, i64>,
@@ -67,61 +58,31 @@ struct TokenizerModel {
     vocab: HashMap<String, i64>,
 }
 
-impl KokoroEngine {
-    pub(crate) fn new(dir: PathBuf, runtime: Runtime) -> KokoroEngine {
-        KokoroEngine {
-            dir,
-            runtime,
-            model: None,
-        }
-    }
-
-    /// The model, loaded now when it is not yet.
-    fn model(&mut self) -> Result<&mut Kokoro, WorkerFailure> {
-        if self.model.is_none() {
-            let tokenizer_path = self.dir.join("tokenizer.json");
-            let load = |error: &dyn Display| WorkerFailure::Load {
-                message: format!("{}: {error}", tokenizer_path.display()),
-            };
-            let bytes = std::fs::read(&tokenizer_path).map_err(|error| load(&error))?;
-            let tokenizer: TokenizerFile =
-                serde_json::from_slice(&bytes).map_err(|error| load(&error))?;
-            let vocabulary = tokenizer
-                .model
-                .vocab
-                .into_iter()
-                .filter(|(_, id)| *id != PAD)
-                .filter_map(|(symbol, id)| {
-                    let mut chars = symbol.chars();
-                    match (chars.next(), chars.next()) {
-                        (Some(phoneme), None) => Some((phoneme, id)),
-                        (Some(_), Some(_)) | (None, _) => None,
-                    }
-                })
-                .collect();
-            let lexicon = Lexicon::load(&self.dir)?;
-            let session = self
-                .runtime
-                .session(&self.dir.join("onnx/model_quantized.onnx"))?;
-            self.model = Some(Kokoro {
-                session,
-                vocabulary,
-                lexicon,
-                voices: Voices {
-                    dir: self.dir.join("voices"),
-                    loaded: HashMap::new(),
-                },
-            });
-        }
-        self.model.as_mut().ok_or_else(|| WorkerFailure::Load {
-            message: format!("{}: the model did not load", self.dir.display()),
+impl Kokoro {
+    fn load(dir: &Path, runtime: &Runtime) -> Result<Self, WorkerFailure> {
+        let tokenizer: TokenizerFile = read_json(&dir.join("tokenizer.json"))?;
+        let vocabulary = tokenizer
+            .model
+            .vocab
+            .into_iter()
+            .filter(|(_, id)| *id != PAD)
+            .filter_map(|(symbol, id)| symbol.parse::<char>().ok().map(|phoneme| (phoneme, id)))
+            .collect();
+        Ok(Self {
+            vocabulary,
+            lexicon: Lexicon::load(dir)?,
+            session: runtime.session(&dir.join("onnx/model_quantized.onnx"))?,
+            voices: Voices {
+                dir: dir.join("voices"),
+                loaded: HashMap::new(),
+            },
         })
     }
 }
 
-impl Engine for KokoroEngine {
+impl Engine for LazyModel<Kokoro> {
     fn load(&mut self) -> Result<(), WorkerFailure> {
-        self.model().map(|_| ())
+        self.get_or_load(Kokoro::load).map(|_| ())
     }
 
     fn chat(&mut self, _request: &ChatRequest) -> Result<ChatReply, WorkerFailure> {
@@ -148,7 +109,7 @@ impl Engine for KokoroEngine {
         } else {
             request.voice.as_str()
         };
-        let model = self.model()?;
+        let model = self.get_or_load(Kokoro::load)?;
         let styles = model.voices.get(voice)?;
         let sentences: Vec<Vec<i64>> = model
             .lexicon
@@ -292,12 +253,6 @@ fn chunks(sentences: Vec<Vec<i64>>, space: i64) -> Vec<Vec<i64>> {
         chunks.push(current);
     }
     chunks
-}
-
-fn inference(error: impl Display) -> WorkerFailure {
-    WorkerFailure::Inference {
-        message: error.to_string(),
-    }
 }
 
 #[cfg(test)]

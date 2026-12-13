@@ -152,7 +152,9 @@ async fn live_tag(socket: &Path) -> Option<String> {
     match probe(socket).await {
         Met::Pong { tag, .. } => Some(tag),
         Met::Missing | Met::Hung => None,
-        Met::Unreachable(_) | Met::Odd(_) | Met::Garbled(_) => panic!("the socket failed"),
+        Met::Unreachable(_) | Met::Odd(_) | Met::Garbled(_) | Met::TagTooLong(_) => {
+            panic!("the socket failed")
+        }
     }
 }
 

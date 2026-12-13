@@ -15,14 +15,14 @@ use std::path::Path;
 
 use eukhe_bend::wire::{Reader, WireError, Writer, STR_MAX};
 use eukhe_bend::{expect_core, Entry, Error, Stepper};
-use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::io::BufReader;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
 
 use crate::catalog::{installed, CatalogModel};
 use crate::client::TinyError;
 use crate::paths::{Backend, TinyHome};
-use crate::protocol::{read_line, Line, Reply, Request, Response, MAX_LINE_BYTES};
+use crate::protocol::{read_line, write_line, Line, Reply, Request, Response, MAX_LINE_BYTES};
 
 /// The backend every worker runs on.
 pub(crate) const BACKEND: Backend = Backend::Onnx;
@@ -70,76 +70,30 @@ pub(crate) struct Connection {
     writer: OwnedWriteHalf,
 }
 
-/// Why a call to a worker got no response: the socket failed, the worker
-/// closed it, or its answer was no line of the protocol.
-#[derive(Debug)]
-pub(crate) enum CallError {
-    Io(io::Error),
-    Closed,
-    TooLong,
-    Garbled(serde_json::Error),
-    NotUtf8(io::Error),
-}
-
-impl std::fmt::Display for CallError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CallError::Io(error) | CallError::NotUtf8(error) => {
-                std::fmt::Display::fmt(error, formatter)
-            }
-            CallError::Closed => formatter.write_str("the worker closed the connection"),
-            CallError::TooLong => write!(
-                formatter,
-                "the response line is over {MAX_LINE_BYTES} bytes"
-            ),
-            CallError::Garbled(error) => std::fmt::Display::fmt(error, formatter),
-        }
-    }
-}
-
-impl std::error::Error for CallError {}
-
-impl CallError {
-    /// The IO error the run's callers report (same text and kind as the
-    /// call answered before it had its own error type).
-    fn into_io(self) -> io::Error {
-        match self {
-            CallError::Io(error) => error,
-            CallError::Closed => io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "the worker closed the connection",
-            ),
-            CallError::TooLong => io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("the response line is over {MAX_LINE_BYTES} bytes"),
-            ),
-            CallError::Garbled(error) => io::Error::new(io::ErrorKind::InvalidData, error),
-            CallError::NotUtf8(error) => io::Error::new(io::ErrorKind::InvalidData, error),
-        }
+/// Classify a bad line at the protocol boundary. EOF and malformed
+/// replies have the same kinds as the corresponding socket errors.
+fn response(line: Line) -> io::Result<Response> {
+    match line {
+        Line::Text(answer) => serde_json::from_str(&answer)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        Line::TooLong => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the response line is over {MAX_LINE_BYTES} bytes"),
+        )),
+        Line::End => Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "the worker closed the connection",
+        )),
     }
 }
 
 impl Connection {
-    /// Sends `request` and reads its response. EOF is
-    /// [`CallError::Closed`]; a line that is not a [`Response`], over
-    /// [`MAX_LINE_BYTES`] or not UTF-8 is `Garbled`, `TooLong` or `NotUtf8`.
+    /// Sends `request` and reads its response. A malformed, oversized
+    /// or non-UTF-8 response is `InvalidData`.
     #[tracing::instrument(level = "debug", skip_all)]
-    pub(crate) async fn call(&mut self, request: &Request) -> Result<Response, CallError> {
-        let mut line = Vec::with_capacity(256);
-        serde_json::to_writer(&mut line, request)
-            .map_err(|error| CallError::Io(io::Error::other(error)))?;
-        line.push(b'\n');
-        self.writer.write_all(&line).await.map_err(CallError::Io)?;
-        self.writer.flush().await.map_err(CallError::Io)?;
-        match read_line(&mut self.reader, MAX_LINE_BYTES).await {
-            Ok(Line::Text(answer)) => serde_json::from_str(&answer).map_err(CallError::Garbled),
-            Ok(Line::TooLong) => Err(CallError::TooLong),
-            Ok(Line::End) => Err(CallError::Closed),
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                Err(CallError::NotUtf8(error))
-            }
-            Err(error) => Err(CallError::Io(error)),
-        }
+    pub(crate) async fn call(&mut self, request: &Request) -> io::Result<Response> {
+        write_line(&mut self.writer, request).await?;
+        response(read_line(&mut self.reader, MAX_LINE_BYTES).await?)
     }
 }
 
@@ -152,27 +106,14 @@ pub(crate) enum Met {
     Unreachable(io::Error),
     /// A worker answered the ping with its launch tag.
     Pong { connection: Connection, tag: String },
+    /// Keep even this connection until the run has seen the bad tag.
+    TagTooLong(Connection),
     /// A worker answered the ping with another response.
     Odd(Response),
     /// The answer was no line of the protocol.
-    Garbled(CallError),
+    Garbled(io::Error),
     /// The connection closed or failed on the ping.
     Hung,
-}
-
-/// A pong's launch tag against what the run's wire carries.
-enum ProbeTag<'a> {
-    Fits(&'a str),
-    TooLong,
-}
-
-/// Whether `tag` fits the run's string (in chars, as the core counts).
-fn probe_tag(tag: &str) -> ProbeTag<'_> {
-    if tag.chars().count() <= STR_MAX {
-        ProbeTag::Fits(tag)
-    } else {
-        ProbeTag::TooLong
-    }
 }
 
 impl Met {
@@ -182,14 +123,11 @@ impl Met {
         match self {
             Met::Missing => ProbeWire { tag: 0, text: None },
             Met::Unreachable(_) => ProbeWire { tag: 1, text: None },
-            Met::Pong { tag, .. } => match probe_tag(tag) {
-                ProbeTag::Fits(tag) => ProbeWire {
-                    tag: 2,
-                    text: Some(tag),
-                },
-                ProbeTag::TooLong => ProbeWire { tag: 4, text: None },
+            Met::Pong { tag, .. } => ProbeWire {
+                tag: 2,
+                text: Some(tag),
             },
-            Met::Garbled(_) => ProbeWire { tag: 4, text: None },
+            Met::TagTooLong(_) | Met::Garbled(_) => ProbeWire { tag: 4, text: None },
             Met::Odd(_) => ProbeWire { tag: 3, text: None },
             Met::Hung => ProbeWire { tag: 5, text: None },
         }
@@ -197,60 +135,20 @@ impl Met {
 
     /// The IO error of a probe the run calls failed.
     fn into_error(self) -> io::Error {
-        let fault = match self {
-            Met::Unreachable(error) => ProbeFault::Connect(error),
-            Met::Garbled(error) => ProbeFault::Garbled(error),
-            Met::Odd(other) => ProbeFault::Odd(other),
-            Met::Pong { tag, .. } => match probe_tag(&tag) {
-                ProbeTag::Fits(_) => inconsistent("a failed probe"),
-                ProbeTag::TooLong => ProbeFault::TagTooLong,
-            },
-            Met::Missing | Met::Hung => inconsistent("a failed probe"),
-        };
-        fault.into_io()
-    }
-}
-
-/// Why a probe the run calls failed.
-#[derive(Debug)]
-enum ProbeFault {
-    Connect(io::Error),
-    Garbled(CallError),
-    Odd(Response),
-    TagTooLong,
-}
-
-impl std::fmt::Display for ProbeFault {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ProbeFault::Connect(error) => std::fmt::Display::fmt(error, formatter),
-            ProbeFault::Garbled(error) => std::fmt::Display::fmt(error, formatter),
-            ProbeFault::Odd(other) => {
-                write!(formatter, "the worker answered a ping with {other:?}")
-            }
-            ProbeFault::TagTooLong => {
-                formatter.write_str("the worker's launch tag is longer than the core reads")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ProbeFault {}
-
-impl ProbeFault {
-    /// The IO error with the text and kind the probe reported before.
-    fn into_io(self) -> io::Error {
-        match self {
-            ProbeFault::Connect(error) => error,
-            ProbeFault::Garbled(error) => error.into_io(),
-            ProbeFault::Odd(other) => io::Error::new(
+            Met::Unreachable(error) | Met::Garbled(error) => error,
+            Met::Odd(other) => io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("the worker answered a ping with {other:?}"),
             ),
-            ProbeFault::TagTooLong => io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the worker's launch tag is longer than the core reads",
-            ),
+            Met::TagTooLong(connection) => {
+                drop(connection);
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the worker's launch tag is longer than the core reads",
+                )
+            }
+            Met::Missing | Met::Hung | Met::Pong { .. } => inconsistent("a failed probe"),
         }
     }
 }
@@ -270,19 +168,20 @@ fn connect_failure(error: io::Error) -> Met {
 }
 
 /// What a ping's answer met.
-fn after_ping(connection: Connection, answer: Result<Response, CallError>) -> Met {
+fn after_ping(connection: Connection, answer: io::Result<Response>) -> Met {
     match answer {
         Ok(Response::Ok {
             reply: Reply::Pong { tag },
-        }) => Met::Pong { connection, tag },
+        }) => {
+            if tag.chars().count() > STR_MAX {
+                Met::TagTooLong(connection)
+            } else {
+                Met::Pong { connection, tag }
+            }
+        }
         Ok(other) => Met::Odd(other),
-        Err(error @ (CallError::Garbled(_) | CallError::TooLong | CallError::NotUtf8(_))) => {
-            Met::Garbled(error)
-        }
-        Err(CallError::Io(error)) if error.kind() == io::ErrorKind::InvalidData => {
-            Met::Garbled(CallError::Io(error))
-        }
-        Err(CallError::Io(_) | CallError::Closed) => Met::Hung,
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => Met::Garbled(error),
+        Err(_) => Met::Hung,
     }
 }
 
@@ -339,7 +238,7 @@ enum Do {
 /// An outcome Rust reports to the run (`Seen` in bend/tiny.bend).
 enum Seen<'a> {
     Pinged(&'a Met),
-    Heard(&'a Result<Response, CallError>),
+    Heard(&'a io::Result<Response>),
     Came(Launched),
     NoSpawn,
     Locked,
@@ -376,7 +275,7 @@ fn read_do(reply: &str) -> Result<Do, WireError> {
 
 /// A shutdown's answer as the run reads it (`ShutHeard`): 0 bye, 1 any
 /// other response, 2 the worker closed, 3 a failure or garbled line.
-fn heard_tag(heard: &Result<Response, CallError>) -> u32 {
+fn heard_tag(heard: &io::Result<Response>) -> u32 {
     match heard {
         Ok(Response::Ok { reply: Reply::Bye }) => 0,
         Ok(
@@ -390,11 +289,8 @@ fn heard_tag(heard: &Result<Response, CallError>) -> u32 {
             }
             | Response::Err { .. },
         ) => 1,
-        Err(CallError::Closed) => 2,
-        Err(CallError::Io(error)) if error.kind() == io::ErrorKind::UnexpectedEof => 2,
-        Err(
-            CallError::Io(_) | CallError::TooLong | CallError::Garbled(_) | CallError::NotUtf8(_),
-        ) => 3,
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => 2,
+        Err(_) => 3,
     }
 }
 
@@ -506,7 +402,7 @@ pub(crate) async fn ensure(
                 };
                 let answer = connection.call(&Request::Shutdown).await;
                 let next = run.step(&Seen::Heard(&answer));
-                left = Left::Heard(answer.map_err(CallError::into_io));
+                left = Left::Heard(answer);
                 next
             }
             Do::Launch => match launcher.launch(home, model).await {
@@ -517,19 +413,10 @@ pub(crate) async fn ensure(
                 }
             },
             Do::Use(got) => {
-                return match left {
-                    Left::Pinged(Met::Pong { connection, .. }) => Ok((connection, got)),
-                    Left::Nothing
-                    | Left::Pinged(
-                        Met::Missing
-                        | Met::Unreachable(_)
-                        | Met::Odd(_)
-                        | Met::Garbled(_)
-                        | Met::Hung,
-                    )
-                    | Left::Heard(_)
-                    | Left::NoSpawn(_) => inconsistent("a use after a pong"),
+                let Left::Pinged(Met::Pong { connection, .. }) = left else {
+                    return inconsistent("a use after a pong");
                 };
+                return Ok((connection, got));
             }
             Do::Fail(why) => return Err(failure(home, model, tag, why, left)),
             Do::Lock | Do::Adopt | Do::Take | Do::Fault | Do::Nothing => {
@@ -569,69 +456,35 @@ fn failure(
             socket.display()
         )),
         (Why::Spawn, Left::NoSpawn(error)) => error,
-        (
-            Why::Io,
-            Left::Nothing
-            | Left::NoSpawn(_)
-            | Left::Heard(Ok(
-                Response::Ok {
-                    reply:
-                        Reply::Pong { .. }
-                        | Reply::Loaded
-                        | Reply::Chat(_)
-                        | Reply::Transcript(_)
-                        | Reply::Speech(_)
-                        | Reply::Bye,
-                }
-                | Response::Err { .. },
-            )),
-        )
+        (Why::Io, Left::Nothing | Left::NoSpawn(_) | Left::Heard(Ok(_)))
         | (
             Why::Protocol,
-            Left::Nothing
-            | Left::Heard(Err(_))
-            | Left::NoSpawn(_)
-            | Left::Pinged(
-                Met::Missing
-                | Met::Unreachable(_)
-                | Met::Pong { .. }
-                | Met::Odd(_)
-                | Met::Garbled(_)
-                | Met::Hung,
-            ),
+            Left::Nothing | Left::Heard(Err(_)) | Left::NoSpawn(_) | Left::Pinged(_),
         )
         | (Why::Mistagged | Why::Vacant, Left::Nothing | Left::Heard(_) | Left::NoSpawn(_))
-        | (
-            Why::Spawn,
-            Left::Nothing
-            | Left::Heard(_)
-            | Left::Pinged(
-                Met::Missing
-                | Met::Unreachable(_)
-                | Met::Pong { .. }
-                | Met::Odd(_)
-                | Met::Garbled(_)
-                | Met::Hung,
-            ),
-        )
+        | (Why::Spawn, Left::Nothing | Left::Heard(_) | Left::Pinged(_))
         | (
             Why::Mistagged,
             Left::Pinged(
-                Met::Missing | Met::Unreachable(_) | Met::Odd(_) | Met::Garbled(_) | Met::Hung,
+                Met::Missing
+                | Met::Unreachable(_)
+                | Met::Odd(_)
+                | Met::Garbled(_)
+                | Met::TagTooLong(_)
+                | Met::Hung,
             ),
         )
         | (
             Why::Vacant,
-            Left::Pinged(Met::Unreachable(_) | Met::Pong { .. } | Met::Odd(_) | Met::Garbled(_)),
+            Left::Pinged(
+                Met::Unreachable(_)
+                | Met::Pong { .. }
+                | Met::Odd(_)
+                | Met::Garbled(_)
+                | Met::TagTooLong(_),
+            ),
         ) => inconsistent("a failure its outcomes allow"),
     }
-}
-
-/// A seat run's state: the lock not yet taken, held, held after the ping.
-enum SeatState<F, L> {
-    Unlocked(F),
-    Held(L),
-    HeldPinged(L, Met),
 }
 
 /// What a started worker does with the socket, as its seat run decides:
@@ -656,52 +509,28 @@ pub(crate) async fn seat<L, F>(socket: &Path, lock: impl FnOnce() -> F) -> io::R
 where
     F: Future<Output = io::Result<L>>,
 {
-    let (mut run, mut next) = Run::seat();
-    let mut state = SeatState::Unlocked(lock);
-    loop {
-        next = match next {
-            Do::Lock => {
-                state = match state {
-                    SeatState::Unlocked(take) => SeatState::Held(take().await?),
-                    SeatState::Held(_) | SeatState::HeldPinged(_, _) => {
-                        return inconsistent("one lock per seat")
-                    }
-                };
-                run.step(&Seen::Locked)
-            }
-            Do::Ping => {
-                let held = match state {
-                    SeatState::Held(held) => held,
-                    SeatState::Unlocked(_) | SeatState::HeldPinged(_, _) => {
-                        return inconsistent("a ping under the lock")
-                    }
-                };
-                let pinged = probe(socket).await;
-                let next = run.step(&Seen::Pinged(&pinged));
-                state = SeatState::HeldPinged(held, pinged);
-                next
-            }
-            Do::Adopt => return Ok(Seated::Adopt),
-            Do::Take => {
-                return match state {
-                    SeatState::Held(held) | SeatState::HeldPinged(held, _) => {
-                        Ok(Seated::Take(held))
-                    }
-                    SeatState::Unlocked(_) => inconsistent("a take under the lock"),
-                }
-            }
-            Do::Fault => {
-                return match state {
-                    SeatState::HeldPinged(_, met) => Err(met.into_error()),
-                    SeatState::Unlocked(_) | SeatState::Held(_) => {
-                        inconsistent("a fault after a ping")
-                    }
-                }
-            }
-            Do::Shutdown | Do::Launch | Do::Use(_) | Do::Fail(_) | Do::Nothing => {
-                return inconsistent("a seat's next step");
-            }
-        };
+    // The seat run has two fixed steps before its decision. Keep the
+    // lock live across both the probe and the decision (bend/tiny.bend).
+    let (mut run, next) = Run::seat();
+    if next != Do::Lock {
+        return inconsistent("a seat's first step");
+    }
+    let held = lock().await?;
+    if run.step(&Seen::Locked) != Do::Ping {
+        return inconsistent("a ping under the lock");
+    }
+    let pinged = probe(socket).await;
+    match run.step(&Seen::Pinged(&pinged)) {
+        Do::Adopt => Ok(Seated::Adopt),
+        Do::Take => Ok(Seated::Take(held)),
+        Do::Fault => Err(pinged.into_error()),
+        Do::Ping
+        | Do::Lock
+        | Do::Shutdown
+        | Do::Launch
+        | Do::Use(_)
+        | Do::Fail(_)
+        | Do::Nothing => inconsistent("a seat's next step"),
     }
 }
 
@@ -731,19 +560,11 @@ pub(crate) async fn request(
     match connection.call(request).await {
         Ok(Response::Ok { reply }) => Ok((reply, got)),
         Ok(Response::Err { error }) => Err(TinyError::Worker(error)),
-        Err(error @ (CallError::TooLong | CallError::Garbled(_) | CallError::NotUtf8(_))) => {
-            Err(TinyError::Protocol {
-                model: model.id,
-                message: error.to_string(),
-            })
-        }
-        Err(CallError::Io(error)) if error.kind() == io::ErrorKind::InvalidData => {
-            Err(TinyError::Protocol {
-                model: model.id,
-                message: error.to_string(),
-            })
-        }
-        Err(CallError::Io(_) | CallError::Closed) => Err(TinyError::Crashed {
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => Err(TinyError::Protocol {
+            model: model.id,
+            message: error.to_string(),
+        }),
+        Err(_) => Err(TinyError::Crashed {
             model: model.id,
             log: home.log(model.id, BACKEND),
         }),
@@ -767,20 +588,28 @@ mod tests {
     async fn pong_tag_length_uses_unicode_characters() {
         let exact = "é".repeat(STR_MAX);
         let long = format!("{exact}é");
-        let exact_met = Met::Pong {
-            connection: connection(),
-            tag: exact.clone(),
+        let pong = |tag| {
+            after_ping(
+                connection(),
+                Ok(Response::Ok {
+                    reply: Reply::Pong { tag },
+                }),
+            )
         };
+        let exact_met = pong(exact.clone());
         let exact_probe = exact_met.probe_wire();
         assert_eq!(exact_probe.tag, 2);
         assert_eq!(exact_probe.text, Some(exact.as_str()));
-        let long_met = Met::Pong {
-            connection: connection(),
-            tag: long,
-        };
+        let long_met = pong(long);
         let long_probe = long_met.probe_wire();
         assert_eq!(long_probe.tag, 4);
         assert_eq!(long_probe.text, None);
+        let error = long_met.into_error();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            error.to_string(),
+            "the worker's launch tag is longer than the core reads"
+        );
     }
 
     #[tokio::test]
@@ -797,54 +626,46 @@ mod tests {
             connect_failure(io::Error::from(io::ErrorKind::PermissionDenied)),
             Met::Unreachable(_)
         ));
-        let malformed = serde_json::from_str::<Response>("{").unwrap_err();
         assert!(matches!(
-            after_ping(connection(), Err(CallError::Garbled(malformed))),
+            after_ping(connection(), response(Line::Text("{".to_owned()))),
             Met::Garbled(_)
         ));
         assert!(matches!(
-            after_ping(connection(), Err(CallError::TooLong)),
+            after_ping(connection(), response(Line::TooLong)),
             Met::Garbled(_)
         ));
+        let invalid = read_line(&mut &b"\xff\n"[..], MAX_LINE_BYTES).await;
         assert!(matches!(
-            after_ping(
-                connection(),
-                Err(CallError::NotUtf8(io::Error::from(
-                    io::ErrorKind::InvalidData
-                )))
-            ),
+            after_ping(connection(), invalid.and_then(response)),
             Met::Garbled(_)
         ));
         assert!(matches!(
             after_ping(
                 connection(),
-                Err(CallError::Io(io::Error::from(io::ErrorKind::InvalidData)))
+                Err(io::Error::from(io::ErrorKind::InvalidData))
             ),
             Met::Garbled(_)
         ));
         assert!(matches!(
-            after_ping(connection(), Err(CallError::Closed)),
+            after_ping(connection(), response(Line::End)),
             Met::Hung
         ));
         assert!(matches!(
             after_ping(
                 connection(),
-                Err(CallError::Io(io::Error::from(io::ErrorKind::UnexpectedEof)))
-            ),
-            Met::Hung
-        ));
-        assert!(matches!(
-            after_ping(
-                connection(),
-                Err(CallError::Io(io::Error::from(io::ErrorKind::BrokenPipe)))
+                Err(io::Error::from(io::ErrorKind::UnexpectedEof))
             ),
             Met::Hung
         ));
         assert!(matches!(
             after_ping(
                 connection(),
-                Err(CallError::Io(io::Error::other("serialize")))
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
             ),
+            Met::Hung
+        ));
+        assert!(matches!(
+            after_ping(connection(), Err(io::Error::other("serialize"))),
             Met::Hung
         ));
     }
@@ -860,17 +681,10 @@ mod tests {
             })),
             1
         );
-        assert_eq!(heard_tag(&Err(CallError::Closed)), 2);
+        assert_eq!(heard_tag(&response(Line::End)), 2);
+        assert_eq!(heard_tag(&response(Line::Text("{".to_owned()))), 3);
         assert_eq!(
-            heard_tag(&Err(CallError::Garbled(
-                serde_json::from_str::<Response>("{").unwrap_err()
-            ))),
-            3
-        );
-        assert_eq!(
-            heard_tag(&Err(CallError::Io(io::Error::from(
-                io::ErrorKind::BrokenPipe
-            )))),
+            heard_tag(&Err(io::Error::from(io::ErrorKind::BrokenPipe))),
             3
         );
     }

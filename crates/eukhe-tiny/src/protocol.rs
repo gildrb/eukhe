@@ -7,7 +7,8 @@
 use std::io;
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
+use tokio::net::unix::OwnedWriteHalf;
 
 /// The longest request or response line either side reads: 256 MiB, about
 /// 20 minutes of 16 kHz audio as JSON samples.
@@ -37,61 +38,53 @@ pub(crate) async fn read_line<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     limit: usize,
 ) -> io::Result<Line> {
-    let mut reading = Reading::Nothing;
-    let mut first_chunk_capacity = None;
+    // Drop the buffer on overflow, but keep consuming until the next LF.
+    let mut buffer = Some(Vec::new());
     loop {
         let available = reader.fill_buf().await?;
         if available.is_empty() {
+            if buffer.as_ref().is_some_and(Vec::is_empty) {
+                return Ok(Line::End);
+            }
             break;
         }
-        let capacity = *first_chunk_capacity.get_or_insert(available.len());
         let (length, ended) = match available.iter().position(|byte| *byte == b'\n') {
             Some(at) => (at, true),
             None => (available.len(), false),
         };
-        reading = match reading {
-            Reading::Skipping => Reading::Skipping,
-            Reading::Nothing => {
-                if length > limit {
-                    Reading::Skipping
-                } else {
-                    let mut line = Vec::with_capacity(capacity);
-                    line.extend_from_slice(&available[..length]);
-                    Reading::Keeping(line)
-                }
+        if let Some(line) = &mut buffer {
+            if line.len() + length > limit {
+                buffer = None;
+            } else {
+                line.extend_from_slice(&available[..length]);
             }
-            Reading::Keeping(mut line) => {
-                if line.len() + length > limit {
-                    Reading::Skipping
-                } else {
-                    line.extend_from_slice(&available[..length]);
-                    Reading::Keeping(line)
-                }
-            }
-        };
+        }
         reader.consume(length + usize::from(ended));
         if ended {
             break;
         }
     }
-    match reading {
-        Reading::Nothing => Ok(Line::End),
-        Reading::Skipping => Ok(Line::TooLong),
-        Reading::Keeping(mut line) => {
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            String::from_utf8(line)
-                .map(Line::Text)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-        }
+    let Some(mut line) = buffer else {
+        return Ok(Line::TooLong);
+    };
+    if line.last() == Some(&b'\r') {
+        line.pop();
     }
+    String::from_utf8(line)
+        .map(Line::Text)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-enum Reading {
-    Nothing,
-    Keeping(Vec<u8>),
-    Skipping,
+/// Writes and flushes one request or response before reading the next line.
+pub(crate) async fn write_line(
+    write: &mut OwnedWriteHalf,
+    message: &impl Serialize,
+) -> io::Result<()> {
+    let mut line = Vec::with_capacity(256);
+    serde_json::to_writer(&mut line, message).map_err(io::Error::other)?;
+    line.push(b'\n');
+    write.write_all(&line).await?;
+    write.flush().await
 }
 
 /// A message from a client to the worker.

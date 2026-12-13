@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use eukhe_tiny::{Device, Engine, EngineOptions, SpeakRequest, TranscribeRequest};
 
 use crate::audio::{read_wav, write_wav};
-use crate::kokoro::KokoroEngine;
-use crate::runtime::Runtime;
-use crate::whisper::WhisperEngine;
+use crate::kokoro::Kokoro;
+use crate::runtime::{LazyModel, Runtime};
+use crate::whisper::Whisper;
 
 #[test]
 fn kokoro_speech_transcribes_back() {
@@ -30,7 +30,7 @@ fn kokoro_speech_transcribes_back() {
         runtime_library: PathBuf::new(),
     };
 
-    let mut speaker = KokoroEngine::new(kokoro, Runtime::new(&options).expect("runtime"));
+    let mut speaker = LazyModel::<Kokoro>::new(kokoro, Runtime::new(&options).expect("runtime"));
     let speech = speaker
         .speak(&SpeakRequest {
             text: "The quick brown fox jumps over the lazy dog.".to_owned(),
@@ -41,7 +41,7 @@ fn kokoro_speech_transcribes_back() {
     let wav = temp.path().join("fox.wav");
     write_wav(&wav, &speech).expect("write wav");
 
-    let mut listener = WhisperEngine::new(
+    let mut listener = LazyModel::<Whisper>::new(
         models.join("whisper-base"),
         Runtime::new(&options).expect("runtime"),
     );

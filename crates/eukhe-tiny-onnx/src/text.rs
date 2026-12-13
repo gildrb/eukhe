@@ -11,7 +11,7 @@ use eukhe_tiny::{
 use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor, TensorElementType, ValueType};
 
-use crate::runtime::Runtime;
+use crate::runtime::{load_tokenizer, LazyModel, Runtime};
 use crate::tokenizer::Tokenizer;
 
 /// The model graph, relative to the model directory.
@@ -20,28 +20,21 @@ const MODEL_FILE: &str = "onnx/model_q4.onnx";
 const CHAT_ML_TURN_END: &str = "<|im_end|>";
 
 pub(crate) struct TextEngine {
-    dir: PathBuf,
     template: ChatTemplate,
-    runtime: Runtime,
-    model: Option<Model>,
+    model: LazyModel<Model>,
 }
 
 impl TextEngine {
     pub(crate) fn new(dir: PathBuf, template: ChatTemplate, runtime: Runtime) -> TextEngine {
         TextEngine {
-            dir,
             template,
-            runtime,
-            model: None,
+            model: LazyModel::new(dir, runtime),
         }
     }
 
     fn model(&mut self) -> Result<&mut Model, WorkerFailure> {
-        let model = match self.model.take() {
-            Some(model) => model,
-            None => Model::load(&self.dir, self.template, &self.runtime)?,
-        };
-        Ok(self.model.insert(model))
+        self.model
+            .get_or_load(|dir, runtime| Model::load(dir, self.template, runtime))
     }
 }
 
@@ -255,9 +248,7 @@ struct Model {
 impl Model {
     fn load(dir: &Path, template: ChatTemplate, runtime: &Runtime) -> Result<Model, WorkerFailure> {
         let load = |message: String| WorkerFailure::Load { message };
-        let tokenizer_path = dir.join("tokenizer.json");
-        let tokenizer = Tokenizer::from_file(&tokenizer_path)
-            .map_err(|error| load(format!("{}: {error}", tokenizer_path.display())))?;
+        let tokenizer = load_tokenizer(dir)?;
         let mut eos = Vec::new();
         for file in ["generation_config.json", "config.json"] {
             let path = dir.join(file);
@@ -266,9 +257,9 @@ impl Model {
             let config: serde_json::Value = serde_json::from_str(&text)
                 .map_err(|error| load(format!("{}: {error}", path.display())))?;
             let ids = match config.get("eos_token_id") {
-                Some(serde_json::Value::Array(ids)) => ids.iter().collect(),
-                Some(id) => vec![id],
-                None => Vec::new(),
+                Some(serde_json::Value::Array(ids)) => ids.as_slice(),
+                Some(id) => std::slice::from_ref(id),
+                None => &[],
             };
             for id in ids {
                 let id = id

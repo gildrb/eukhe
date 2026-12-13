@@ -47,17 +47,20 @@ const fn byte_chars() -> [char; 256] {
     chars
 }
 
-/// The byte a byte-level character stands for (the inverse of
-/// [`BYTE_CHARS`]).
-fn char_byte(c: char) -> Option<u8> {
-    match u32::from(c) {
-        code @ (33..=126 | 161..=172 | 174..=255) => u8::try_from(code).ok(),
-        code @ 256..=288 => u8::try_from(code - 256).ok(),
-        code @ 289..=322 => u8::try_from(code - 289 + 127).ok(),
-        323 => Some(173),
-        0..=32 | 127..=160 | 173 | 324..=u32::MAX => None,
+/// Invert the byte alphabet once. At most 256 characters can be shifted
+/// above U+00FF; any other character is not byte-level text.
+const CHAR_BYTES: [Option<u8>; 512] = {
+    let mut inverse = [None; 512];
+    let mut byte = 0_u8;
+    loop {
+        inverse[BYTE_CHARS[byte as usize] as usize] = Some(byte);
+        if byte == u8::MAX {
+            break;
+        }
+        byte += 1;
     }
-}
+    inverse
+};
 
 /// Why a `tokenizer.json` did not load, or a text did not encode.
 #[derive(Debug, thiserror::Error)]
@@ -98,17 +101,16 @@ pub(crate) struct Tokenizer {
 enum Step {
     /// Splits each piece around the regex's matches, keeping them.
     Split(Regex),
-    /// Optionally splits like [`Step::Split`] with [`BYTE_LEVEL_PATTERN`],
-    /// then writes each byte as its byte-level character.
-    ByteLevel(Option<Regex>),
+    /// Writes each byte as its byte-level character. A requested regex
+    /// split is compiled as a preceding [`Step::Split`].
+    ByteLevel,
 }
 
 /// The file's added tokens: matched in the raw text before anything else
 /// (`normalized: false` first, then `normalized: true` in what is left, as
 /// the reference implementation does), and mapped straight to their id.
 struct AddedTokens {
-    raw: Option<Matcher>,
-    normalized: Option<Matcher>,
+    matchers: [Option<Matcher>; 2],
     ids: HashMap<String, u32>,
     contents: HashMap<u32, String>,
     special: HashSet<String>,
@@ -118,12 +120,6 @@ struct AddedTokens {
 struct Matcher {
     automaton: AhoCorasick,
     ids: Vec<u32>,
-}
-
-/// A part of the input: an added token or text between them.
-enum Segment<'a> {
-    Added(u32),
-    Text(&'a str),
 }
 
 impl Matcher {
@@ -172,33 +168,12 @@ impl AddedTokens {
             contents.insert(token.id, token.content.clone());
         }
         Ok(AddedTokens {
-            raw: Matcher::new(&raw)?,
-            normalized: Matcher::new(&normalized)?,
+            matchers: [Matcher::new(&raw)?, Matcher::new(&normalized)?],
             ids,
             contents,
             special,
         })
     }
-}
-
-/// `text` split at the added tokens `matcher` finds (one text segment
-/// when there is no matcher); empty text segments are left out.
-fn segments<'a>(matcher: Option<&Matcher>, text: &'a str) -> Vec<Segment<'a>> {
-    let mut segments = Vec::new();
-    let mut last = 0;
-    if let Some(matcher) = matcher {
-        for found in matcher.automaton.find_iter(text) {
-            if found.start() > last {
-                segments.push(Segment::Text(&text[last..found.start()]));
-            }
-            segments.push(Segment::Added(matcher.ids[found.pattern().as_usize()]));
-            last = found.end();
-        }
-    }
-    if last < text.len() {
-        segments.push(Segment::Text(&text[last..]));
-    }
-    segments
 }
 
 /// Each piece split around `pattern`'s matches, matches kept as pieces of
@@ -344,47 +319,49 @@ impl Tokenizer {
     /// (its backtracking limit).
     pub(crate) fn encode(&self, text: &str) -> Result<Vec<u32>, TokenizerError> {
         let mut ids = Vec::new();
-        for raw in segments(self.added.raw.as_ref(), text) {
-            let text = match raw {
-                Segment::Added(id) => {
-                    ids.push(id);
-                    continue;
-                }
-                Segment::Text(text) => text,
-            };
-            for segment in segments(self.added.normalized.as_ref(), text) {
-                match segment {
-                    Segment::Added(id) => ids.push(id),
-                    Segment::Text(text) => {
-                        let mut pieces = vec![text.to_owned()];
-                        for step in &self.steps {
-                            pieces = match step {
-                                Step::Split(pattern) => split_isolated(pattern, &pieces)?,
-                                Step::ByteLevel(pattern) => {
-                                    let pieces = match pattern {
-                                        Some(pattern) => split_isolated(pattern, &pieces)?,
-                                        None => pieces,
-                                    };
-                                    pieces
-                                        .iter()
-                                        .map(|piece| {
-                                            piece
-                                                .bytes()
-                                                .map(|b| BYTE_CHARS[usize::from(b)])
-                                                .collect()
-                                        })
-                                        .collect()
-                                }
-                            };
-                        }
-                        for piece in &pieces {
-                            self.merge(piece, &mut ids);
-                        }
+        self.encode_segment(text, &self.added.matchers, &mut ids)?;
+        Ok(ids)
+    }
+
+    /// Match raw tokens first, then normalized tokens in the gaps. Only
+    /// text left after both passes goes through the pre-tokenizer and BPE.
+    fn encode_segment(
+        &self,
+        text: &str,
+        matchers: &[Option<Matcher>],
+        ids: &mut Vec<u32>,
+    ) -> Result<(), TokenizerError> {
+        if let Some((matcher, rest)) = matchers.split_first() {
+            let mut last = 0;
+            if let Some(matcher) = matcher {
+                for found in matcher.automaton.find_iter(text) {
+                    if last < found.start() {
+                        self.encode_segment(&text[last..found.start()], rest, ids)?;
                     }
+                    ids.push(matcher.ids[found.pattern().as_usize()]);
+                    last = found.end();
                 }
             }
+            if last < text.len() {
+                self.encode_segment(&text[last..], rest, ids)?;
+            }
+            return Ok(());
         }
-        Ok(ids)
+
+        let mut pieces = vec![text.to_owned()];
+        for step in &self.steps {
+            pieces = match step {
+                Step::Split(pattern) => split_isolated(pattern, &pieces)?,
+                Step::ByteLevel => pieces
+                    .into_iter()
+                    .map(|piece| piece.bytes().map(|b| BYTE_CHARS[usize::from(b)]).collect())
+                    .collect(),
+            };
+        }
+        for piece in &pieces {
+            self.merge(piece, ids);
+        }
+        Ok(())
     }
 
     /// Appends the BPE ids of one pre-tokenized piece: its characters,
@@ -415,14 +392,15 @@ impl Tokenizer {
                 });
             }
         }
-        let mut queue: BinaryHeap<Reverse<(usize, usize, u32)>> = symbols
+        let candidate = |pos, left, right| {
+            self.merges
+                .get(&(left, right))
+                .map(|&(rank, merged)| Reverse((rank, pos, merged)))
+        };
+        let mut queue: BinaryHeap<_> = symbols
             .windows(2)
             .enumerate()
-            .filter_map(|(pos, pair)| {
-                self.merges
-                    .get(&(pair[0].id, pair[1].id))
-                    .map(|(rank, merged)| Reverse((*rank, pos, *merged)))
-            })
+            .filter_map(|(pos, pair)| candidate(pos, pair[0].id, pair[1].id))
             .collect();
         while let Some(Reverse((_, pos, merged))) = queue.pop() {
             let left = symbols[pos];
@@ -443,18 +421,12 @@ impl Tokenizer {
             symbols[pos].id = merged;
             symbols[pos].next = right.next;
             symbols[next].merged_away = true;
+            if let Some(prev) = left.prev {
+                queue.extend(candidate(prev, symbols[prev].id, merged));
+            }
             if let Some(after) = right.next {
                 symbols[after].prev = Some(pos);
-            }
-            if let Some(prev) = left.prev {
-                if let Some((rank, id)) = self.merges.get(&(symbols[prev].id, merged)) {
-                    queue.push(Reverse((*rank, prev, *id)));
-                }
-            }
-            if let Some(after) = right.next {
-                if let Some((rank, id)) = self.merges.get(&(merged, symbols[after].id)) {
-                    queue.push(Reverse((*rank, pos, *id)));
-                }
+                queue.extend(candidate(pos, merged, symbols[after].id));
             }
         }
         ids.extend(
@@ -478,7 +450,7 @@ impl Tokenizer {
             }
             let start = bytes.len();
             for c in token.chars() {
-                if let Some(byte) = char_byte(c) {
+                if let Some(&Some(byte)) = CHAR_BYTES.get(c as usize) {
                     bytes.push(byte);
                 } else {
                     // Not byte-level text (an added token): its own bytes.
@@ -519,12 +491,10 @@ fn push_steps(file: PreTokenizerFile, steps: &mut Vec<Step>) -> Result<(), Token
                     "ByteLevel add_prefix_space".to_owned(),
                 ));
             }
-            let pattern = if use_regex {
-                Some(Regex::new(BYTE_LEVEL_PATTERN)?)
-            } else {
-                None
-            };
-            steps.push(Step::ByteLevel(pattern));
+            if use_regex {
+                steps.push(Step::Split(Regex::new(BYTE_LEVEL_PATTERN)?));
+            }
+            steps.push(Step::ByteLevel);
         }
     }
     Ok(())

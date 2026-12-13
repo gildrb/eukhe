@@ -1,5 +1,6 @@
 //! ONNX Runtime, loaded at run time from the system library (CPU).
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -7,6 +8,9 @@ use eukhe_tiny::{Device, EngineOptions, WorkerFailure};
 use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
+use serde::de::DeserializeOwned;
+
+use crate::tokenizer::Tokenizer;
 
 /// The devices this engine runs on.
 const CPU: &str = "cpu";
@@ -83,5 +87,54 @@ fn library_path(option: &Path, env: Option<std::ffi::OsString>) -> PathBuf {
             std::env::consts::DLL_PREFIX,
             std::env::consts::DLL_SUFFIX
         )),
+    }
+}
+
+/// One worker's model. Cache only a complete load; a failed load can
+/// be retried on the next request.
+pub(crate) struct LazyModel<M> {
+    dir: PathBuf,
+    runtime: Runtime,
+    loaded: Option<M>,
+}
+
+impl<M> LazyModel<M> {
+    pub(crate) fn new(dir: PathBuf, runtime: Runtime) -> Self {
+        Self {
+            dir,
+            runtime,
+            loaded: None,
+        }
+    }
+
+    pub(crate) fn get_or_load(
+        &mut self,
+        load: impl FnOnce(&Path, &Runtime) -> Result<M, WorkerFailure>,
+    ) -> Result<&mut M, WorkerFailure> {
+        match &mut self.loaded {
+            Some(model) => Ok(model),
+            slot @ None => Ok(slot.insert(load(&self.dir, &self.runtime)?)),
+        }
+    }
+}
+
+pub(crate) fn load_tokenizer(dir: &Path) -> Result<Tokenizer, WorkerFailure> {
+    let path = dir.join("tokenizer.json");
+    Tokenizer::from_file(&path).map_err(|error| WorkerFailure::Load {
+        message: format!("{}: {error}", path.display()),
+    })
+}
+
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, WorkerFailure> {
+    let load = |error: &dyn Display| WorkerFailure::Load {
+        message: format!("{}: {error}", path.display()),
+    };
+    let bytes = std::fs::read(path).map_err(|error| load(&error))?;
+    serde_json::from_slice(&bytes).map_err(|error| load(&error))
+}
+
+pub(crate) fn inference(error: impl Display) -> WorkerFailure {
+    WorkerFailure::Inference {
+        message: error.to_string(),
     }
 }

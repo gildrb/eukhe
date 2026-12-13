@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -18,7 +18,9 @@ use crate::catalog::{find, CatalogModel};
 use crate::election::{seat, Seated};
 use crate::engine::{Device, Engine, EngineFactory, EngineOptions};
 use crate::paths::{Backend, TinyHome};
-use crate::protocol::{read_line, Line, Reply, Request, Response, WorkerFailure, MAX_LINE_BYTES};
+use crate::protocol::{
+    read_line, write_line, Line, Reply, Request, Response, WorkerFailure, MAX_LINE_BYTES,
+};
 
 /// The idle window without `--idle-secs`.
 const DEFAULT_IDLE_SECS: u64 = 900;
@@ -347,28 +349,28 @@ enum Activity {
 }
 
 impl Activity {
-    fn start(self) -> Activity {
-        match self {
-            Activity::Idle { .. } => Activity::Busy {
+    fn update(self, event: Event) -> Activity {
+        match (self, event) {
+            (Activity::Idle { .. }, Event::Started) => Activity::Busy {
                 requests: std::num::NonZeroU32::MIN,
             },
-            Activity::Busy { requests } => Activity::Busy {
-                requests: std::num::NonZeroU32::new(requests.get().saturating_add(1))
-                    .unwrap_or(std::num::NonZeroU32::MAX),
+            (Activity::Busy { requests }, Event::Started) => Activity::Busy {
+                requests: requests.saturating_add(1),
             },
+            (idle @ Activity::Idle { .. }, Event::Finished(_)) => idle,
+            (Activity::Busy { requests }, Event::Finished(since)) => {
+                match std::num::NonZeroU32::new(requests.get() - 1) {
+                    Some(requests) => Activity::Busy { requests },
+                    None => Activity::Idle { since },
+                }
+            }
         }
     }
 
-    fn finish(self, now: Instant) -> Activity {
+    fn idle_since(&self) -> Option<Instant> {
         match self {
-            Activity::Idle { since } => Activity::Idle { since },
-            Activity::Busy { requests } => match requests.get() {
-                1 => Activity::Idle { since: now },
-                count => Activity::Busy {
-                    requests: std::num::NonZeroU32::new(count - 1)
-                        .unwrap_or(std::num::NonZeroU32::MIN),
-                },
-            },
+            Activity::Idle { since } => Some(*since),
+            Activity::Busy { .. } => None,
         }
     }
 }
@@ -424,17 +426,19 @@ impl Shared {
 /// When the worker goes idle: `idle` after the last request finished, or
 /// `idle` from `now` while requests are in flight.
 fn deadline(activity: &Activity, idle: Duration, now: Instant) -> Instant {
-    match activity {
-        Activity::Idle { since } => *since + idle,
-        Activity::Busy { .. } => now + idle,
-    }
+    activity.idle_since().unwrap_or(now) + idle
 }
 
 /// Whether the worker has been idle for `idle` at `now`.
 fn is_idle(activity: &Activity, idle: Duration, now: Instant) -> bool {
-    match activity {
-        Activity::Idle { since } => *since + idle <= now,
-        Activity::Busy { .. } => false,
+    activity
+        .idle_since()
+        .is_some_and(|since| since + idle <= now)
+}
+
+fn connection_finished(result: Result<(), tokio::task::JoinError>) {
+    if let Err(error) = result {
+        tracing::warn!("worker connection task failed: {error}");
     }
 }
 
@@ -479,36 +483,22 @@ pub(crate) async fn serve(
                 Err(error) => { remove_socket(&shared.socket)?; return Err(error); }
             },
             _ = closing.wait_for(|state| *state == Serving::Closing) => break,
-            Some(event) = events.recv() => {
-                activity = match event {
-                    Event::Started => activity.start(),
-                    Event::Finished(at) => activity.finish(at),
-                };
-            }
+            Some(event) = events.recv() => activity = activity.update(event),
             () = tokio::time::sleep_until(deadline) => {
                 while let Ok(event) = events.try_recv() {
-                    activity = match event {
-                        Event::Started => activity.start(),
-                        Event::Finished(at) => activity.finish(at),
-                    };
+                    activity = activity.update(event);
                 }
                 if is_idle(&activity, idle, Instant::now()) {
                     remove_socket(&shared.socket)?;
                     return Ok(Exit::Idle);
                 }
             },
-            Some(result) = connections.join_next() => match result {
-                Ok(()) => {}
-                Err(error) => tracing::warn!("worker connection task failed: {error}"),
-            }
+            Some(result) = connections.join_next() => connection_finished(result),
         }
     }
     drop(listener);
     while let Some(result) = connections.join_next().await {
-        match result {
-            Ok(()) => {}
-            Err(error) => tracing::warn!("worker connection task failed: {error}"),
-        }
+        connection_finished(result);
     }
     Ok(Exit::Shutdown)
 }
@@ -532,66 +522,46 @@ async fn answer(
     shared: &Arc<Shared>,
     request: Result<Request, RequestLineError>,
 ) -> (Response, After) {
-    match request {
-        Err(error) => (
-            Response::Err {
-                error: WorkerFailure::BadRequest {
-                    message: error.to_string(),
-                },
+    let response = match request {
+        Err(error) => Response::Err {
+            error: WorkerFailure::BadRequest {
+                message: error.to_string(),
             },
-            After::Continue,
-        ),
-        Ok(Request::Ping) => (
-            Response::Ok {
-                reply: Reply::Pong {
-                    tag: shared.tag.clone(),
-                },
+        },
+        Ok(Request::Ping) => Response::Ok {
+            reply: Reply::Pong {
+                tag: shared.tag.clone(),
             },
-            After::Continue,
-        ),
+        },
+
         Ok(Request::Shutdown) => {
             if let Err(error) = remove_socket(&shared.socket) {
                 tracing::warn!("cannot unlink {}: {error}", shared.socket.display());
             }
-            (Response::Ok { reply: Reply::Bye }, After::Close)
+            return (Response::Ok { reply: Reply::Bye }, After::Close);
         }
-        Ok(Request::Load) => (
+        Ok(Request::Load) => {
             shared
                 .infer(|engine| engine.load().map(|()| Reply::Loaded))
-                .await,
-            After::Continue,
-        ),
-        Ok(Request::Chat(request)) => (
+                .await
+        }
+        Ok(Request::Chat(request)) => {
             shared
                 .infer(move |engine| engine.chat(&request).map(Reply::Chat))
-                .await,
-            After::Continue,
-        ),
-        Ok(Request::Transcribe(request)) => (
+                .await
+        }
+        Ok(Request::Transcribe(request)) => {
             shared
                 .infer(move |engine| engine.transcribe(&request).map(Reply::Transcript))
-                .await,
-            After::Continue,
-        ),
-        Ok(Request::Speak(request)) => (
+                .await
+        }
+        Ok(Request::Speak(request)) => {
             shared
                 .infer(move |engine| engine.speak(&request).map(Reply::Speech))
-                .await,
-            After::Continue,
-        ),
-    }
-}
-
-/// Writes `response` as one line.
-async fn write_response(
-    write: &mut tokio::net::unix::OwnedWriteHalf,
-    response: &Response,
-) -> io::Result<()> {
-    let mut line = Vec::with_capacity(256);
-    serde_json::to_writer(&mut line, response).map_err(io::Error::other)?;
-    line.push(b'\n');
-    write.write_all(&line).await?;
-    write.flush().await
+                .await
+        }
+    };
+    (response, After::Continue)
 }
 
 /// Serves one client connection: one response line per request line, in
@@ -616,14 +586,11 @@ async fn connection(shared: Arc<Shared>, stream: UnixStream) {
         // connection, so a failed send only means the worker is exiting.
         let _ = shared.events.send(Event::Started);
         let (response, after) = answer(&shared, parse_request(line)).await;
-        let written = write_response(&mut write, &response).await;
+        let written = write_line(&mut write, &response).await;
         let _ = shared.events.send(Event::Finished(Instant::now()));
-        match after {
-            After::Close => {
-                shared.closing.send_replace(Serving::Closing);
-                return;
-            }
-            After::Continue => {}
+        if after == After::Close {
+            shared.closing.send_replace(Serving::Closing);
+            return;
         }
         if let Err(error) = written {
             tracing::debug!("cannot answer the client: {error}");
@@ -750,7 +717,12 @@ mod tests {
     async fn connect(socket: &std::path::Path) -> crate::election::Connection {
         match probe(socket).await {
             Met::Pong { connection, .. } => connection,
-            Met::Missing | Met::Unreachable(_) | Met::Odd(_) | Met::Garbled(_) | Met::Hung => {
+            Met::Missing
+            | Met::Unreachable(_)
+            | Met::Odd(_)
+            | Met::Garbled(_)
+            | Met::TagTooLong(_)
+            | Met::Hung => {
                 panic!("no worker on {}", socket.display())
             }
         }
@@ -941,19 +913,19 @@ mod tests {
             deadline(&idle, Duration::from_secs(2), now),
             now + Duration::from_secs(2)
         );
-        let busy = idle.start();
+        let busy = idle.update(Event::Started);
         assert_eq!(
             deadline(&busy, Duration::from_secs(2), now),
             now + Duration::from_secs(2)
         );
-        let twice = busy.start();
-        let once = twice.finish(now + Duration::from_secs(1));
+        let twice = busy.update(Event::Started);
+        let once = twice.update(Event::Finished(now + Duration::from_secs(1)));
         assert!(!is_idle(
             &once,
             Duration::from_secs(2),
             now + Duration::from_secs(3)
         ));
-        let finished = once.finish(now + Duration::from_secs(2));
+        let finished = once.update(Event::Finished(now + Duration::from_secs(2)));
         assert!(is_idle(
             &finished,
             Duration::from_secs(2),
