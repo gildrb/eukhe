@@ -7,7 +7,7 @@ use super::idna;
 use super::regexp::{static_regexp, JsRegExp};
 use crate::utils::js::utf16_len;
 
-static_regexp!(DATE, r"^(\d\d\d\d)-(\d\d)-(\d\d)$", "");
+static_regexp!(DATE, r"^\d{4}-\d\d-\d\d$", "");
 static_regexp!(
     DURATION,
     r"^P((\d+Y(\d+M(\d+D)?)?|\d+M(\d+D)?|\d+D)(T(\d+H(\d+M(\d+S)?)?|\d+M(\d+S)?|\d+S))?|T(\d+H(\d+M(\d+S)?)?|\d+M(\d+S)?|\d+S)|\d+W)$",
@@ -23,19 +23,25 @@ static_regexp!(
     r#"^(?:[A-Za-z0-9!#$%&'*+\/=?^_`{|}~\u{0080}-\u{10FFFF}-]+(?:\.[A-Za-z0-9!#$%&'*+\/=?^_`{|}~\u{0080}-\u{10FFFF}-]+)*|"(?:[^"\\]|\\.)*")@[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,62})(?<!-)(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,62})(?<!-))*$"#,
     "iu"
 );
+const IPV4_ADDRESS: &str =
+    r"(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)";
+static_regexp!(IPV4, &format!("^{IPV4_ADDRESS}$"), "");
+
+// Six groups (possibly compressed), then two groups or an IPv4 address.
+// The remaining forms compress all but one or zero trailing groups.
+const IPV6_PREFIX: &str = r"(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:)?[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)";
+const IPV6_TAIL: &str = r"(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::";
+const IPV6_PAIR: &str = r"[0-9a-f]{1,4}:[0-9a-f]{1,4}";
+fn ipv6_address() -> String {
+    format!("(?:{IPV6_PREFIX}(?:{IPV6_PAIR}|{IPV4_ADDRESS})|{IPV6_TAIL})")
+}
+static_regexp!(IPV6, &format!("^{}$", ipv6_address()), "i");
+static_regexp!(IRI_IPV_FUTURE_MATCH, r"\[[vV][0-9a-fA-F]+\.[^\]]+\]", "");
 static_regexp!(
-    IPV4,
-    r"^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$",
+    IRI_INVALID_IRI_CHARS,
+    r"[\x00-\x20<>\^`{|}\\]|%(?![0-9a-fA-F]{2})",
     ""
 );
-static_regexp!(
-    IPV6,
-    r"^(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:)?[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)$",
-    "i"
-);
-static_regexp!(IRI_IPV_FUTURE_MATCH, r"\[[vV][0-9a-fA-F]+\.[^\]]+\]", "");
-static_regexp!(IRI_INVALID_IRI_CHARS, r"[\x00-\x20<>\^`{|}\\]", "");
-static_regexp!(IRI_INVALID_PERCENT_ENCODING, r"%(?![0-9a-fA-F]{2})", "");
 static_regexp!(
     IRI_REFERENCE_INVALID_IRI_CHARS,
     r"[\x00-\x20\x7F\\]|%(?![0-9a-fA-F]{2})",
@@ -57,19 +63,28 @@ static_regexp!(
     r"^(?:0|[1-9][0-9]*)(?:#|(?:\/(?:[^~/]|~0|~1)*)*)$",
     ""
 );
+const HOUR_MINUTE: &str = r"(?:[01]\d|2[0-3]):[0-5]\d";
 static_regexp!(
     TIME,
-    r"^(\d\d):(\d\d):(\d\d)(?:\.\d+)?(?:([Zz])|([+-])(\d\d):(\d\d))?$",
+    &format!(r"^{HOUR_MINUTE}:(?:[0-5]\d|60)(?:\.\d+)?(?:[Zz]|[+-]{HOUR_MINUTE})$"),
     ""
 );
-static_regexp!(
-    URI,
-    r"^[a-z][a-z0-9+\-.]*:(?:\/\/(?:(?:[-a-z0-9._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:[\da-f]{1,4}:){6}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|::(?:[\da-f]{1,4}:){5}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:[\da-f]{1,4})?::(?:[\da-f]{1,4}:){4}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,1}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){3}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,2}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){2}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,3}[\da-f]{1,4})?::[\da-f]{1,4}:(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,4}[\da-f]{1,4})?::(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,5}[\da-f]{1,4})?::[\da-f]{1,4}|(?:(?:[\da-f]{1,4}:){0,6}[\da-f]{1,4})?::)|v[0-9a-f]+\.[-a-z0-9._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|(?:[-a-z0-9._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?(?:\?(?:[-a-z0-9._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[-a-z0-9._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$",
-    "i"
-);
+
+// Only a scheme may introduce a colon in the first path segment. A leading
+// `//` requires an authority, where a registered name also covers IPv4.
+const SCHEME: &str = r"[a-z][a-z0-9+\-.]*:";
+const USER_INFO: &str = r"(?:[-a-z0-9._~!$&'()*+,;=:]|%[0-9a-f]{2})*";
+const REGISTERED_NAME: &str = r"(?:[-a-z0-9._~!$&'()*+,;=]|%[0-9a-f]{2})*";
+const IPV_FUTURE: &str = r"v[0-9a-f]+\.[-a-z0-9._~!$&'()*+,;=:]+";
+const PATH: &str = r"(?:[-a-z0-9._~!$&'()*+,;=:@/]|%[0-9a-f]{2})*";
+const QUERY_OR_FRAGMENT: &str = r"(?:[-a-z0-9._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*";
+static_regexp!(URI_SCHEME, &format!("^{SCHEME}"), "i");
 static_regexp!(
     URI_REFERENCE,
-    r"^(?:[a-z][a-z0-9+\-.]*:(?:\/\/(?:(?:[-a-z0-9._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:[\da-f]{1,4}:){6}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|::(?:[\da-f]{1,4}:){5}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:[\da-f]{1,4})?::(?:[\da-f]{1,4}:){4}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,1}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){3}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,2}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){2}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,3}[\da-f]{1,4})?::[\da-f]{1,4}:(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,4}[\da-f]{1,4})?::(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,5}[\da-f]{1,4})?::[\da-f]{1,4}|(?:(?:[\da-f]{1,4}:){0,6}[\da-f]{1,4})?::)|v[0-9a-f]+\.[-a-z0-9._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|(?:[-a-z0-9._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:\/\/(?:(?:[-a-z0-9._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:[\da-f]{1,4}:){6}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|::(?:[\da-f]{1,4}:){5}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:[\da-f]{1,4})?::(?:[\da-f]{1,4}:){4}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,1}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){3}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,2}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){2}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,3}[\da-f]{1,4})?::[\da-f]{1,4}:(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,4}[\da-f]{1,4})?::(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,5}[\da-f]{1,4})?::[\da-f]{1,4}|(?:(?:[\da-f]{1,4}:){0,6}[\da-f]{1,4})?::)|v[0-9a-f]+\.[-a-z0-9._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|(?:[-a-z0-9._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[-a-z0-9._~!$&'()*+,;=@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?)(?:\?(?:[-a-z0-9._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[-a-z0-9._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$",
+    &format!(
+        r"^(?:{SCHEME}|(?![^/?#]*:))(?://(?:{USER_INFO}@)?(?:\[(?:{}|{IPV_FUTURE})\]|{REGISTERED_NAME})(?::\d*)?(?=[/?#]|$)|(?!//)){PATH}(?:\?{QUERY_OR_FRAGMENT})?(?:#{QUERY_OR_FRAGMENT})?$",
+        ipv6_address()
+    ),
     "i"
 );
 static_regexp!(
@@ -82,7 +97,9 @@ static_regexp!(UUID, r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$", "i");
 /// `Format.Test(format, value)`: unregistered formats pass.
 pub(crate) fn test(format: &str, value: &str) -> bool {
     match format {
-        "date-time" => is_date_time(value),
+        "date-time" => value
+            .split_once(['T', 't'])
+            .is_some_and(|(date, time)| is_date(date) && is_time(time)),
         "date" => is_date(value),
         "duration" => DURATION.test(value),
         "email" => EMAIL.test(value),
@@ -91,7 +108,13 @@ pub(crate) fn test(format: &str, value: &str) -> bool {
         "idn-hostname" => idna::is_idn_hostname(value),
         "ipv4" => IPV4.test(value),
         "ipv6" => IPV6.test(value),
-        "iri-reference" => is_iri_reference(value),
+        "iri-reference" => {
+            !IRI_REFERENCE_INVALID_IRI_CHARS.test(value)
+                && !IRI_REFERENCE_MALFORMED_SCHEME.test(value)
+                && url::Url::parse("http://example.com")
+                    .and_then(|base| base.join(value))
+                    .is_ok()
+        }
         "iri" => is_iri(value),
         "json-pointer-uri-fragment" => JSON_POINTER_URI_FRAGMENT.test(value),
         "json-pointer" => JSON_POINTER.test(value),
@@ -100,7 +123,7 @@ pub(crate) fn test(format: &str, value: &str) -> bool {
         "time" => is_time(value),
         "uri-reference" => URI_REFERENCE.test(value),
         "uri-template" => URI_TEMPLATE.test(value),
-        "uri" => URI.test(value),
+        "uri" => URI_SCHEME.test(value) && URI_REFERENCE.test(value),
         "url" => url::Url::parse(value).is_ok(),
         "uuid" => UUID.test(value),
         _ => true,
@@ -109,83 +132,58 @@ pub(crate) fn test(format: &str, value: &str) -> bool {
 
 const DAYS: [u32; 13] = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
-fn is_leap_year(year: u32) -> bool {
-    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
-}
-
-/// `+match` of a `\d\d...` group.
-fn digits(group: Option<&str>) -> u32 {
-    group.and_then(|text| text.parse().ok()).unwrap_or(0)
+/// Both grammars check ASCII digits and field widths before conversion.
+fn digits(group: &str) -> u32 {
+    group
+        .bytes()
+        .fold(0, |value, digit| value * 10 + u32::from(digit - b'0'))
 }
 
 fn is_date(value: &str) -> bool {
-    let Some(groups) = DATE.captures(value) else {
+    if !DATE.test(value) {
         return false;
-    };
-    let year = digits(groups.get(1).copied().flatten());
-    let month = digits(groups.get(2).copied().flatten());
-    let day = digits(groups.get(3).copied().flatten());
-    let limit = if month == 2 && is_leap_year(year) {
-        29
-    } else {
-        DAYS.get(month as usize).copied().unwrap_or(0)
-    };
-    (1..=12).contains(&month) && day >= 1 && day <= limit
-}
-
-fn is_date_time(value: &str) -> bool {
-    let parts: Vec<&str> = value.split(['T', 't']).collect();
-    parts.len() == 2 && is_date(parts[0]) && is_time(parts[1])
+    }
+    let year = digits(&value[..4]);
+    let month = digits(&value[5..7]) as usize;
+    let day = digits(&value[8..]);
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let limit = DAYS.get(month).copied().unwrap_or(0) + u32::from(month == 2 && leap);
+    (1..=limit).contains(&day)
 }
 
 /// `IsTime(value, strictTimeZone = true)`.
 fn is_time(value: &str) -> bool {
-    let Some(groups) = TIME.captures(value) else {
-        return false;
-    };
-    let group = |index: usize| groups.get(index).copied().flatten();
-    if group(4).is_none() && group(5).is_none() {
+    if !TIME.test(value) {
         return false;
     }
-    let hour = digits(group(1));
-    let minute = digits(group(2));
-    let second = digits(group(3));
-    if hour > 23 || minute > 59 || second > 60 {
-        return false;
-    }
-    if group(5).is_some() && (digits(group(6)) > 23 || digits(group(7)) > 59) {
-        return false;
-    }
-    if second < 60 {
+    if &value[6..8] != "60" {
         return true;
     }
-    let sign: i64 = if group(5) == Some("-") { -1 } else { 1 };
-    let offset = i64::from(digits(group(6)) * 60 + digits(group(7)));
-    let total_utc_minutes = i64::from(hour * 60 + minute) - sign * offset;
-    (total_utc_minutes % 1440 + 1440) % 1440 == 1439
+    let minutes = |text: &str| digits(&text[..2]) * 60 + digits(&text[3..5]);
+    let offset = value.find(['+', '-']).map_or(0, |sign| {
+        let magnitude = i64::from(minutes(&value[sign + 1..]));
+        if value.as_bytes()[sign] == b'-' {
+            -magnitude
+        } else {
+            magnitude
+        }
+    });
+    (i64::from(minutes(value)) - offset).rem_euclid(1440) == 1439
 }
 
 const IPV_FUTURE_MATCH_MAX_LENGTH: usize = 2048;
 
 fn is_iri(value: &str) -> bool {
-    if IRI_INVALID_IRI_CHARS.test(value) || IRI_INVALID_PERCENT_ENCODING.test(value) {
+    if IRI_INVALID_IRI_CHARS.test(value) {
         return false;
     }
-    let narrowed = match IRI_IPV_FUTURE_MATCH.find_range(value) {
+    match IRI_IPV_FUTURE_MATCH.find_range(value) {
         Some(range) if utf16_len(value) < IPV_FUTURE_MATCH_MAX_LENGTH => {
-            format!("{}[::1]{}", &value[..range.start], &value[range.end..])
+            let narrowed = format!("{}[::1]{}", &value[..range.start], &value[range.end..]);
+            url::Url::parse(&narrowed).is_ok()
         }
-        _ => value.to_owned(),
-    };
-    url::Url::parse(&narrowed).is_ok()
-}
-
-fn is_iri_reference(value: &str) -> bool {
-    !IRI_REFERENCE_INVALID_IRI_CHARS.test(value)
-        && !IRI_REFERENCE_MALFORMED_SCHEME.test(value)
-        && url::Url::parse("http://example.com")
-            .and_then(|base| base.join(value))
-            .is_ok()
+        _ => url::Url::parse(value).is_ok(),
+    }
 }
 
 #[cfg(test)]
@@ -203,14 +201,13 @@ mod tests {
             &IPV6,
             &IRI_IPV_FUTURE_MATCH,
             &IRI_INVALID_IRI_CHARS,
-            &IRI_INVALID_PERCENT_ENCODING,
             &IRI_REFERENCE_INVALID_IRI_CHARS,
             &IRI_REFERENCE_MALFORMED_SCHEME,
             &JSON_POINTER,
             &JSON_POINTER_URI_FRAGMENT,
             &RELATIVE_JSON_POINTER,
             &TIME,
-            &URI,
+            &URI_SCHEME,
             &URI_REFERENCE,
             &URI_TEMPLATE,
             &UUID,

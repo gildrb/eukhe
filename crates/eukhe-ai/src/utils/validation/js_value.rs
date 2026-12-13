@@ -148,6 +148,16 @@ pub(crate) struct JsObject {
     entries: Vec<(String, JsValue)>,
 }
 
+/// JS enumeration order for schema entries and live property slots:
+/// array-index keys ascending, then the remaining keys in creation order.
+pub(super) fn ordered_entries<'a, V>(
+    entries: impl Iterator<Item = (&'a str, V)>,
+) -> Vec<(&'a str, V)> {
+    let mut entries: Vec<_> = entries.collect();
+    entries.sort_by_key(|(key, _)| array_index_key(key).unwrap_or(u32::MAX));
+    entries
+}
+
 impl JsObject {
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
@@ -196,20 +206,19 @@ impl JsObject {
     /// `Object.getOwnPropertyNames`): array-index keys ascending, then the
     /// remaining keys in creation order.
     pub(crate) fn entries(&self) -> Vec<(&str, &JsValue)> {
-        let mut indexed: Vec<(u32, &str, &JsValue)> = Vec::new();
-        let mut named: Vec<(&str, &JsValue)> = Vec::new();
-        for (key, value) in &self.entries {
-            match array_index_key(key) {
-                Some(index) => indexed.push((index, key, value)),
-                None => named.push((key, value)),
-            }
-        }
-        indexed.sort_by_key(|(index, _, _)| *index);
-        indexed
-            .into_iter()
-            .map(|(_, key, value)| (key, value))
-            .chain(named)
-            .collect()
+        ordered_entries(
+            self.entries
+                .iter()
+                .map(|(key, value)| (key.as_str(), value)),
+        )
+    }
+
+    pub(super) fn entries_mut(&mut self) -> Vec<(&str, &mut JsValue)> {
+        ordered_entries(
+            self.entries
+                .iter_mut()
+                .map(|(key, value)| (key.as_str(), value)),
+        )
     }
 
     /// Own keys in JS enumeration order.
@@ -377,67 +386,18 @@ pub(crate) fn strict_equals(left: &JsValue, right: &JsValue) -> bool {
 /// `Number(text)`: ECMAScript `StringToNumber`.
 pub(crate) fn string_to_number(text: &str) -> f64 {
     let trimmed = js_trim(text);
-    if trimmed.is_empty() {
-        return 0.0;
+    match trimmed.as_bytes() {
+        b"" => 0.0,
+        b"Infinity" | b"+Infinity" => f64::INFINITY,
+        b"-Infinity" => f64::NEG_INFINITY,
+        [b'0', b'x' | b'X', _, ..] => parse_radix_integer(&trimmed[2..], 16),
+        [b'0', b'o' | b'O', _, ..] => parse_radix_integer(&trimmed[2..], 8),
+        [b'0', b'b' | b'B', _, ..] => parse_radix_integer(&trimmed[2..], 2),
+        // Rust accepts case-insensitive inf, infinity and NaN in addition
+        // to the signed decimal grammar. JS only accepts Infinity as above.
+        _ if trimmed.contains(['i', 'I', 'n', 'N']) => f64::NAN,
+        _ => trimmed.parse().unwrap_or(f64::NAN),
     }
-    match trimmed {
-        "Infinity" | "+Infinity" => return f64::INFINITY,
-        "-Infinity" => return f64::NEG_INFINITY,
-        _ => {}
-    }
-    let bytes = trimmed.as_bytes();
-    if bytes.len() > 2 && bytes[0] == b'0' {
-        let radix = match bytes[1] {
-            b'x' | b'X' => Some(16),
-            b'o' | b'O' => Some(8),
-            b'b' | b'B' => Some(2),
-            _ => None,
-        };
-        if let Some(radix) = radix {
-            return parse_radix_integer(&trimmed[2..], radix);
-        }
-    }
-    if !is_str_decimal_literal(trimmed) {
-        return f64::NAN;
-    }
-    trimmed.parse::<f64>().unwrap_or(f64::NAN)
-}
-
-/// `StrUnsignedDecimalLiteral` with an optional sign (no `Infinity`, which
-/// the caller handles): digits with an optional fraction and exponent.
-fn is_str_decimal_literal(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut index = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-    let integer_start = index;
-    while index < bytes.len() && bytes[index].is_ascii_digit() {
-        index += 1;
-    }
-    let mut digits = index - integer_start;
-    if index < bytes.len() && bytes[index] == b'.' {
-        index += 1;
-        let fraction_start = index;
-        while index < bytes.len() && bytes[index].is_ascii_digit() {
-            index += 1;
-        }
-        digits += index - fraction_start;
-    }
-    if digits == 0 {
-        return false;
-    }
-    if index < bytes.len() && matches!(bytes[index], b'e' | b'E') {
-        index += 1;
-        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
-            index += 1;
-        }
-        let exponent_start = index;
-        while index < bytes.len() && bytes[index].is_ascii_digit() {
-            index += 1;
-        }
-        if index == exponent_start {
-            return false;
-        }
-    }
-    index == bytes.len()
 }
 
 /// `0x`/`0o`/`0b` literal digits (no sign, no separators), rounded once to
@@ -494,44 +454,24 @@ pub(crate) fn compare_utf16(left: &str, right: &str) -> std::cmp::Ordering {
 /// `decodeURIComponent(text)`.
 pub(crate) fn decode_uri_component(text: &str) -> Result<String, JsError> {
     let malformed = || JsError::new(JsErrorKind::UriError, "URI malformed");
-    let bytes = text.as_bytes();
-    let mut decoded: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != b'%' {
-            decoded.push(bytes[index]);
-            index += 1;
-            continue;
+    let mut bytes = text.bytes();
+    let mut decoded = Vec::with_capacity(text.len());
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let mut hex = || {
+                bytes
+                    .next()
+                    .and_then(|byte| char::from(byte).to_digit(16))
+                    .ok_or_else(malformed)
+            };
+            decoded.push(u8::try_from(hex()? * 16 + hex()?).map_err(|_| malformed())?);
+        } else {
+            decoded.push(byte);
         }
-        let byte = percent_byte(bytes, index).ok_or_else(malformed)?;
-        index += 3;
-        let continuation = match byte {
-            0x00..=0x7F => 0,
-            0xC2..=0xDF => 1,
-            0xE0..=0xEF => 2,
-            0xF0..=0xF4 => 3,
-            _ => return Err(malformed()),
-        };
-        let mut sequence = vec![byte];
-        for _ in 0..continuation {
-            if bytes.get(index) != Some(&b'%') {
-                return Err(malformed());
-            }
-            let next = percent_byte(bytes, index).ok_or_else(malformed)?;
-            index += 3;
-            sequence.push(next);
-        }
-        // Overlong forms, surrogates, and out-of-range scalars are rejected.
-        let text = std::str::from_utf8(&sequence).map_err(|_| malformed())?;
-        decoded.extend_from_slice(text.as_bytes());
     }
+    // Raw text is already UTF-8. A broken escape sequence cannot be
+    // completed by a raw continuation byte at a character boundary.
     String::from_utf8(decoded).map_err(|_| malformed())
-}
-
-fn percent_byte(bytes: &[u8], index: usize) -> Option<u8> {
-    let high = char::from(*bytes.get(index + 1)?).to_digit(16)?;
-    let low = char::from(*bytes.get(index + 2)?).to_digit(16)?;
-    u8::try_from(high * 16 + low).ok()
 }
 
 #[cfg(test)]

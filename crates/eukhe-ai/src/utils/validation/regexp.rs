@@ -57,17 +57,6 @@ impl JsRegExp {
     pub(crate) fn find_range(&self, text: &str) -> Option<std::ops::Range<usize>> {
         self.regex.find(text).map(|found| found.range())
     }
-
-    /// `regexp.exec(text)` capture groups (`None` for unmatched groups).
-    pub(crate) fn captures<'t>(&self, text: &'t str) -> Option<Vec<Option<&'t str>>> {
-        let found = self.regex.find(text)?;
-        Some(
-            found
-                .groups()
-                .map(|range| range.map(|range| &text[range]))
-                .collect(),
-        )
-    }
 }
 
 /// Compiled `UnicodeRegExp` patterns shared by one validator's checks.

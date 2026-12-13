@@ -17,7 +17,7 @@ use eukhe_types::pi_ai::JsonValue;
 use super::context::CheckContext;
 use super::engine::{Engine, Mode};
 use super::js_value::{
-    is_unsafe_property_key, strict_equals, string_to_number, JsError, JsErrorKind, JsObject,
+    is_unsafe_property_key, ordered_entries, strict_equals, string_to_number, JsError, JsErrorKind,
     JsValue,
 };
 use super::regexp::{JsRegExp, RegExpCache};
@@ -56,8 +56,8 @@ impl Converter {
             Some("Literal") => from_literal(type_, value),
             Some("Null") => Ok(try_null(value).then_some(JsValue::Null)),
             Some("Number") => Ok(try_number(value).map(JsValue::Number)),
-            Some("Object") => self.convert_object(type_, value).map(|()| None),
-            Some("Record") => self.convert_record(type_, value).map(|()| None),
+            Some("Object") => self.convert_object(type_, value, "properties"),
+            Some("Record") => self.convert_object(type_, value, "patternProperties"),
             Some("String") => Ok(try_string(value).map(JsValue::String)),
             Some("Tuple") => self.convert_tuple(type_, value).map(|()| None),
             Some("Union") => self.convert_union(type_, value),
@@ -65,17 +65,10 @@ impl Converter {
         }
     }
 
-    /// Converts `value[key]` in place (`value[key] = FromType(type, value[key])`).
-    fn convert_property(
-        &self,
-        type_: &JsonValue,
-        object: &mut JsObject,
-        key: &str,
-    ) -> Result<(), JsError> {
-        if let Some(property) = object.get_own_mut(key) {
-            if let Some(replacement) = self.convert_type(type_, property)? {
-                *property = replacement;
-            }
+    /// `value[key] = FromType(type, value[key])`.
+    fn convert_member(&self, type_: &JsonValue, member: &mut JsValue) -> Result<(), JsError> {
+        if let Some(replacement) = self.convert_type(type_, member)? {
+            *member = replacement;
         }
         Ok(())
     }
@@ -83,86 +76,57 @@ impl Converter {
     /// `FromArray`: `TryArray` wraps a non-array, then maps the items.
     fn convert_array(&self, type_: &JsonValue, value: &mut JsValue) -> Converted {
         let items_type = type_.get("items").unwrap_or(&JsonValue::Null);
-        let convert_item = |item: &mut JsValue| -> Result<JsValue, JsError> {
-            Ok(match self.convert_type(items_type, item)? {
-                Some(replacement) => replacement,
-                None => item.clone(),
-            })
+        let items = if let JsValue::Array(items) = value {
+            items.as_mut_slice()
+        } else {
+            std::slice::from_mut(value)
         };
-        let mapped = match value {
-            JsValue::Array(items) => items
-                .iter_mut()
-                .map(convert_item)
-                .collect::<Result<Vec<_>, _>>()?,
-            JsValue::Null
-            | JsValue::Bool(_)
-            | JsValue::Number(_)
-            | JsValue::String(_)
-            | JsValue::Object(_)
-            | JsValue::Function(_) => {
-                vec![convert_item(value)?]
-            }
-        };
+        let mut mapped = Vec::with_capacity(items.len());
+        for item in items {
+            mapped.push(
+                self.convert_type(items_type, item)?
+                    .unwrap_or_else(|| item.clone()),
+            );
+        }
         Ok(Some(JsValue::Array(mapped)))
     }
 
-    /// `FromObject`: property keys act as anchored regexps (`^key$`, no flags).
-    fn convert_object(&self, type_: &JsonValue, value: &mut JsValue) -> Result<(), JsError> {
-        let JsValue::Object(object) = value else {
-            return Ok(());
+    /// `FromObject` and `FromRecord`: keys in `properties` or `patternProperties`
+    /// act as anchored regexps (`^key$`, no flags).
+    fn convert_object(&self, type_: &JsonValue, value: &mut JsValue, field: &str) -> Converted {
+        let (JsValue::Object(object), Some(JsonValue::Object(map))) = (value, type_.get(field))
+        else {
+            return Ok(None);
         };
-        let entries = entries_regexp(type_.get("properties"))?;
-        let keys: Vec<String> = object.keys().into_iter().map(str::to_owned).collect();
-        for (regexp, property) in &entries {
-            for key in &keys {
+        // `Guard.EntriesRegExp` compiles every key before converting any values.
+        let mut patterns = Vec::with_capacity(map.len());
+        for (key, property) in ordered_entries(map.iter().map(|(key, value)| (key.as_str(), value)))
+        {
+            patterns.push((JsRegExp::new(&format!("^{key}$"), "")?, property));
+        }
+        let mut entries = object.entries_mut();
+        for (regexp, property) in &patterns {
+            for (key, member) in &mut entries {
                 // `IsOptionalUndefined`: own values are never `undefined`.
                 if regexp.test(key) {
-                    self.convert_property(property, object, key)?;
+                    self.convert_member(property, member)?;
                 }
             }
         }
-        self.convert_additional_properties(type_, &entries, object)
-    }
-
-    /// `FromRecord`: `patternProperties` keys as anchored regexps.
-    fn convert_record(&self, type_: &JsonValue, value: &mut JsValue) -> Result<(), JsError> {
-        let JsValue::Object(object) = value else {
-            return Ok(());
-        };
-        let entries = entries_regexp(type_.get("patternProperties"))?;
-        let keys: Vec<String> = object.keys().into_iter().map(str::to_owned).collect();
-        for (regexp, property) in &entries {
-            for key in &keys {
-                if regexp.test(key) {
-                    self.convert_property(property, object, key)?;
-                }
-            }
-        }
-        self.convert_additional_properties(type_, &entries, object)
-    }
-
-    /// `FromAdditionalProperties`: once per entry, every key that entry does
-    /// not match converts through `additionalProperties` (when it is an object).
-    fn convert_additional_properties(
-        &self,
-        type_: &JsonValue,
-        entries: &[(JsRegExp, JsonValue)],
-        object: &mut JsObject,
-    ) -> Result<(), JsError> {
-        let Some(additional @ (JsonValue::Object(_) | JsonValue::Array(_))) =
+        // `FromAdditionalProperties` runs once per nonmatching pattern, after
+        // all matched conversions, even for keys another pattern matched.
+        if let Some(additional @ (JsonValue::Object(_) | JsonValue::Array(_))) =
             type_.get("additionalProperties")
-        else {
-            return Ok(());
-        };
-        let keys: Vec<String> = object.keys().into_iter().map(str::to_owned).collect();
-        for (regexp, _) in entries {
-            for key in &keys {
-                if !regexp.test(key) {
-                    self.convert_property(additional, object, key)?;
+        {
+            for (regexp, _) in patterns {
+                for (key, member) in &mut entries {
+                    if !regexp.test(key) {
+                        self.convert_member(additional, member)?;
+                    }
                 }
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// `FromTuple`: converts the leading items in place.
@@ -175,9 +139,7 @@ impl Converter {
             .and_then(JsonValue::as_array)
             .map_or(&[][..], Vec::as_slice);
         for (item_type, item) in item_types.iter().zip(items.iter_mut()) {
-            if let Some(replacement) = self.convert_type(item_type, item)? {
-                *item = replacement;
-            }
+            self.convert_member(item_type, item)?;
         }
         Ok(())
     }
@@ -197,9 +159,7 @@ impl Converter {
         let mut conversions = Vec::with_capacity(members.len());
         for member in members {
             let mut converted = typebox_clone(value);
-            if let Some(replacement) = self.convert_type(member, &mut converted)? {
-                converted = replacement;
-            }
+            self.convert_member(member, &mut converted)?;
             conversions.push(converted);
         }
         for converted in conversions {
@@ -216,17 +176,6 @@ impl Converter {
         let mut engine = Engine::new(&root, &self.regexps, Mode::Interpreted);
         engine.check_schema(&mut CheckContext::new(), &root, value)
     }
-}
-
-/// `Guard.EntriesRegExp(map)`: `[new RegExp(`^${key}$`), map[key]]`.
-fn entries_regexp(map: Option<&JsonValue>) -> Result<Vec<(JsRegExp, JsonValue)>, JsError> {
-    let Some(JsonValue::Object(map)) = map else {
-        return Ok(Vec::new());
-    };
-    algebra::js_ordered(map.clone())
-        .into_iter()
-        .map(|(key, value)| Ok((JsRegExp::new(&format!("^{key}$"), "")?, value)))
-        .collect()
 }
 
 /// `Clone(value)` (`system/memory/clone.mjs`): plain objects drop the unsafe
@@ -270,35 +219,35 @@ fn from_literal(type_: &JsonValue, value: &JsValue) -> Converted {
     Ok(converted.filter(|converted| strict_equals(&constant, converted)))
 }
 
+fn text_boolean(text: &str) -> Option<bool> {
+    if text.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if text.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// `TryBoolean`.
 fn try_boolean(value: &JsValue) -> Option<bool> {
     match value {
         JsValue::Bool(flag) => Some(*flag),
-        JsValue::Number(number) if *number == 0.0 => Some(false),
-        JsValue::Number(number) if is_one(*number) => Some(true),
-        JsValue::Null => Some(false),
-        JsValue::String(text) => match text.to_lowercase().as_str() {
-            "false" => Some(false),
-            "true" => Some(true),
-            _ => match text.as_ref() {
-                "0" => Some(false),
-                "1" => Some(true),
-                _ => None,
-            },
+        JsValue::Number(0.0) | JsValue::Null => Some(false),
+        JsValue::Number(1.0) => Some(true),
+        JsValue::String(text) => match text.as_str() {
+            "0" => Some(false),
+            "1" => Some(true),
+            _ => text_boolean(text),
         },
         JsValue::Number(_) | JsValue::Array(_) | JsValue::Object(_) | JsValue::Function(_) => None,
     }
 }
 
-#[allow(clippy::float_cmp)] // JS `value === 1`.
-fn is_one(number: f64) -> bool {
-    number == 1.0
-}
-
 /// `TryNumber`.
 fn try_number(value: &JsValue) -> Option<f64> {
     match value {
-        JsValue::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
+        JsValue::Bool(flag) => Some(f64::from(*flag)),
         JsValue::Number(number) => number.is_finite().then_some(*number),
         JsValue::Null => Some(0.0),
         JsValue::String(text) => number_from_string(text),
@@ -313,10 +262,8 @@ fn number_from_string(text: &str) -> Option<f64> {
     if coerced.is_finite() {
         return Some(coerced);
     }
-    match text.to_lowercase().as_str() {
-        "false" => return Some(0.0),
-        "true" => return Some(1.0),
-        _ => {}
+    if let Some(flag) = text_boolean(text) {
+        return Some(f64::from(flag));
     }
     // `+value` already parsed every finite decimal or integer string, so only
     // the `<digits>n` form can land in the safe range.
@@ -348,8 +295,10 @@ fn try_null(value: &JsValue) -> bool {
         JsValue::Number(number) => *number == 0.0,
         JsValue::Null => true,
         JsValue::String(text) => {
-            let lowercase = text.to_lowercase();
-            lowercase == "undefined" || lowercase == "null" || text.is_empty() || text == "0"
+            text.is_empty()
+                || text == "0"
+                || text.eq_ignore_ascii_case("undefined")
+                || text.eq_ignore_ascii_case("null")
         }
         JsValue::Array(_) | JsValue::Object(_) | JsValue::Function(_) => false,
     }
