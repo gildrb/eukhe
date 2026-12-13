@@ -7,7 +7,7 @@ pub mod frontmatter;
 pub mod loader;
 pub mod prompt_templates;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -46,14 +46,43 @@ pub enum SourceOrigin {
     TopLevel,
 }
 
+/// Both resource kinds search the user directory before the project.
+fn resource_roots(agent_dir: &Path, cwd: &Path, folder: &str) -> [(&'static str, PathBuf); 2] {
+    [
+        ("user", agent_dir.join(folder)),
+        ("project", cwd.join(loader::CONFIG_DIR_NAME).join(folder)),
+    ]
+}
+
+/// Sources that pick up a synthetic scope.
+fn scope_for_source(source: &str) -> SourceScope {
+    match source {
+        "user" => SourceScope::User,
+        "project" => SourceScope::Project,
+        _ => SourceScope::Temporary,
+    }
+}
+
+/// Both loaders expand `~`, but without a home skills use `.` and templates
+/// use an empty path. Preserve the spelling in provenance and diagnostics.
+fn resource_path(input: &str, cwd: &Path, missing_home: &str) -> PathBuf {
+    let path = input.trim();
+    let Some(rest) = path.strip_prefix('~') else {
+        return cwd.join(path);
+    };
+    let mut home = eukhe_types::platform::home_dir().unwrap_or_else(|| PathBuf::from(missing_home));
+    if !rest.is_empty() {
+        home.push(rest.strip_prefix('/').unwrap_or(rest));
+    }
+    cwd.join(home)
+}
+
 /// Markdown entry test: the file name carries a lowercase `.md` extension
 /// (TS `endsWith('.md')` parity: mixed-case suffixes stay undiscovered, and a
 /// bare `.md` name has no extension and does not count).
 #[must_use]
 pub fn skill_markdown_name(name: &str) -> bool {
-    std::path::Path::new(name)
-        .extension()
-        .is_some_and(|ext| ext == "md")
+    Path::new(name).extension().is_some_and(|ext| ext == "md")
 }
 
 pub fn create_synthetic_source_info(
@@ -189,13 +218,13 @@ pub fn format_skills_for_prompt(skills: &[Skill]) -> String {
 #[must_use]
 pub(crate) fn skill_block(skill: &Skill) -> Option<String> {
     let content = std::fs::read_to_string(&skill.file_path).ok()?;
-    let body = frontmatter::strip_frontmatter(&content).trim().to_string();
+    let body = frontmatter::strip_frontmatter(&content);
     Some(format!(
         "<skill name=\"{}\" location=\"{}\">\nReferences are relative to {}.\n\n{}\n</skill>",
         skill.name,
         skill.file_path.display(),
         skill.base_dir.display(),
-        body
+        body.trim()
     ))
 }
 
@@ -207,24 +236,31 @@ pub(crate) fn skill_block(skill: &Skill) -> Option<String> {
 /// the caller can report the invocation.
 #[must_use]
 pub fn expand_skill_command<'a>(text: &str, skills: &'a [Skill]) -> (String, Option<&'a Skill>) {
-    let Some((name, args)) = parse_slash_command(text) else {
+    let Some((skill, args)) = command_resource(text, "skill:", skills, |skill| &skill.name) else {
         return (text.to_string(), None);
     };
-    let Some(skill_name) = name.strip_prefix("skill:") else {
+    let Some(mut block) = skill_block(skill) else {
         return (text.to_string(), None);
     };
-    let Some(skill) = skills.iter().find(|skill| skill.name == skill_name) else {
-        return (text.to_string(), None);
-    };
-    let Some(block) = skill_block(skill) else {
-        return (text.to_string(), None);
-    };
-    let expanded = if args.is_empty() {
-        block
-    } else {
-        format!("{block}\n\n{args}")
-    };
-    (expanded, Some(skill))
+    if !args.is_empty() {
+        block.push_str("\n\n");
+        block.push_str(&args);
+    }
+    (block, Some(skill))
+}
+
+/// The first resource with the command's name wins. Arguments remain
+/// literal for skills; only a template parses them as words.
+fn command_resource<'a, T>(
+    text: &str,
+    prefix: &str,
+    resources: &'a [T],
+    name: impl Fn(&T) -> &str,
+) -> Option<(&'a T, String)> {
+    let (command, args) = parse_slash_command(text)?;
+    let target = command.strip_prefix(prefix)?;
+    let resource = resources.iter().find(|resource| name(resource) == target)?;
+    Some((resource, args))
 }
 
 #[cfg(test)]

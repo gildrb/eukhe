@@ -31,3 +31,10 @@ pub enum ResourceDiagnostic {
         collision: ResourceCollision,
     },
 }
+
+pub(super) fn warning(path: &std::path::Path, message: impl Into<String>) -> ResourceDiagnostic {
+    ResourceDiagnostic::Warning {
+        message: message.into(),
+        path: Some(path.display().to_string()),
+    }
+}

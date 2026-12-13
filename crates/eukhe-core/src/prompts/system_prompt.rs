@@ -176,16 +176,11 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> String {
 /// Build the system prompt with its per-layer breakdown.
 pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemPromptBreakdown {
     let mut segments: Vec<PromptSegment> = Vec::new();
-    let harness_memory = match options.memory {
-        Some(_) => crate::refinement::HarnessMemory::Chat,
-        None => crate::refinement::HarnessMemory::Harness,
-    };
-
     // The chat memory layer leads (`OptChat` §5, the user's instructions
     // after it). It is
     // static and survives a replaced prompt: the model must know how to
     // read the view either way.
-    if let Some(role) = options.memory {
+    let harness_memory = if let Some(role) = options.memory {
         segments.push(PromptSegment::static_segment(
             "memory",
             "chat memory (OptChat)",
@@ -202,31 +197,30 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
                 (crate::memory::MemoryRole::Subagent, _) => crate::memory::subagent_system_layer(),
             },
         ));
-    }
+        crate::refinement::HarnessMemory::Chat
+    } else {
+        crate::refinement::HarnessMemory::Harness
+    };
     // The static prefix: the user's replacement prompt, or the layered
     // files rendered for the session's memory.
-    let custom = options
-        .custom_prompt
-        .as_ref()
-        .filter(|custom| !custom.text.is_empty());
-    if let Some(custom) = custom {
+    if let Some(custom) = replacement_prompt(options.custom_prompt.as_ref()) {
         segments.push(PromptSegment::static_segment(
             "custom",
             custom.origin.to_string(),
             custom.text.clone(),
         ));
     } else {
-        for (name, text) in layers::constant_layers(harness_memory) {
+        for (layer, text) in layers::rendered_prefix(harness_memory) {
             segments.push(PromptSegment::static_segment(
-                name,
-                layers::layer_source(name).unwrap_or_default(),
+                layer.name,
+                layer.source,
                 text,
             ));
         }
         if let Some(extras) = options.model_prompt_extras {
             segments.push(PromptSegment::static_segment(
-                "model-prompts",
-                layers::layer_source("model-prompts").unwrap_or_default(),
+                layers::MODEL_PROMPTS.name,
+                layers::MODEL_PROMPTS.source,
                 extras.to_string(),
             ));
         }
@@ -255,38 +249,30 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
         ));
     }
 
-    let any_visible_skill = options
-        .skills
-        .iter()
-        .any(|skill| !skill.disable_model_invocation);
-    if has_file_access && any_visible_skill {
-        let inventory = format_skills_for_prompt(&options.skills).trim().to_string();
-        segments.push(PromptSegment::dynamic_segment(
-            "skills-inventory",
-            "skill discovery",
-            inventory,
-        ));
-    }
-
-    if has_python {
-        let mcp = format_generic_mcp_guidance(&options.generic_mcp_servers);
-        if !mcp.is_empty() {
+    if has_file_access {
+        let inventory = format_skills_for_prompt(&options.skills);
+        if !inventory.is_empty() {
             segments.push(PromptSegment::dynamic_segment(
-                "mcp-servers",
-                "generic MCP settings",
-                mcp,
+                "skills-inventory",
+                "skill discovery",
+                inventory,
             ));
         }
     }
 
-    let role = session_role_section(options, has_python);
-    if !role.is_empty() {
+    if has_python && !options.generic_mcp_servers.is_empty() {
         segments.push(PromptSegment::dynamic_segment(
-            "session-role",
-            "RLM recursion state",
-            role,
+            "mcp-servers",
+            "generic MCP settings",
+            format_generic_mcp_guidance(&options.generic_mcp_servers),
         ));
     }
+
+    segments.push(PromptSegment::dynamic_segment(
+        "session-role",
+        "RLM recursion state",
+        session_role_section(options, has_python),
+    ));
 
     let guidelines = options
         .prompt_guidelines
@@ -323,16 +309,15 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
     if let Some(critical) = closing_block(options.custom_prompt.as_ref()) {
         segments.push(PromptSegment::dynamic_segment(
             CLOSING_SEGMENT,
-            layers::layer_source(CLOSING_SEGMENT).unwrap_or_default(),
+            layers::CRITICAL.source,
             critical.to_string(),
         ));
     }
-    let context = context_files_section(&options.context_files);
-    if !context.is_empty() {
+    if !options.context_files.is_empty() {
         segments.push(PromptSegment::dynamic_segment(
             "project-context",
             "AGENTS.md discovery",
-            context,
+            context_files_section(&options.context_files),
         ));
     }
     segments.push(PromptSegment::dynamic_segment(
@@ -354,7 +339,11 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
 }
 
 /// The name of the segment the closing `<critical>` block forms.
-pub const CLOSING_SEGMENT: &str = "critical";
+pub const CLOSING_SEGMENT: &str = layers::CRITICAL.name;
+
+fn replacement_prompt(custom: Option<&SourcedPrompt>) -> Option<&SourcedPrompt> {
+    custom.filter(|prompt| !prompt.text.is_empty())
+}
 
 /// The `<critical>` block (`layers/critical.md`) that closes the
 /// install-stable part of the prompt, absent when the user's prompt
@@ -362,8 +351,8 @@ pub const CLOSING_SEGMENT: &str = "critical";
 /// environment follow it.
 #[must_use]
 pub fn closing_block(custom_prompt: Option<&SourcedPrompt>) -> Option<&'static str> {
-    custom_prompt
-        .is_none_or(|custom| custom.text.is_empty())
+    replacement_prompt(custom_prompt)
+        .is_none()
         .then(|| layers::CRITICAL_LAYER.trim())
 }
 
@@ -379,9 +368,6 @@ fn packages_section() -> String {
 }
 
 fn context_files_section(context_files: &[(String, String)]) -> String {
-    if context_files.is_empty() {
-        return String::new();
-    }
     let mut lines = vec![
         "# Project Context".to_string(),
         String::new(),
@@ -466,14 +452,19 @@ fn session_role_section(options: &BuildSystemPromptOptions, has_python: bool) ->
 /// The session's node of the agent tree: its scope, and whether it may
 /// split and how much room is left below it.
 fn tree_line(place: &TreePlace) -> String {
-    if place.role == TreeRole::Help {
-        return "Agent tree: you are a read-only help leaf: never write files or split."
-            .to_string();
-    }
-    let node = if place.role == TreeRole::Root {
-        "the root".to_string()
-    } else {
-        format!("node {}", place.path)
+    // A split child and a workflow's node work in their own copy, a git
+    // repository whose one commit is the copy at their start.
+    let (node, copy) = match place.role {
+        TreeRole::Help => {
+            return "Agent tree: you are a read-only help leaf: never write files or split."
+                .to_string()
+        }
+        TreeRole::Root => ("the root".to_string(), ""),
+        TreeRole::Left | TreeRole::Right | TreeRole::Integrator => (
+            format!("node {}", place.path),
+            " Your workspace is your own copy: `git status` and `git diff` show your changes \
+             since your start.",
+        ),
     };
     let scope = if place.scope.iter().any(String::is_empty) {
         "whole workspace".to_string()
@@ -487,15 +478,6 @@ fn tree_line(place: &TreePlace) -> String {
         }
         None => "You may not split: do your scope yourself.".to_string(),
     };
-    // A split child and a workflow's node work in their own copy, a git
-    // repository whose one commit is the copy at their start.
-    let copy = match place.role {
-        TreeRole::Left | TreeRole::Right | TreeRole::Integrator => {
-            " Your workspace is your own copy: `git status` and `git diff` show your changes \
-             since your start."
-        }
-        TreeRole::Root | TreeRole::Help => "",
-    };
     format!("Agent tree: you are {node} ({scope}). {room}{copy}")
 }
 
@@ -506,7 +488,7 @@ pub(crate) fn today() -> String {
         .map_or(0, |duration| duration.as_secs() / 86_400);
     // Civil-from-days algorithm (Howard Hinnant).
     let z = days as i64 + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let era = z / 146_097;
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let y = yoe + era * 400;
@@ -531,17 +513,7 @@ fn format_prompt_guidelines(guidelines: &[String]) -> String {
 }
 
 fn format_generic_mcp_guidance(servers: &[String]) -> String {
-    let mut enabled: Vec<&String> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for server in servers {
-        if seen.insert(server) {
-            enabled.push(server);
-        }
-    }
-    enabled.sort();
-    if enabled.is_empty() {
-        return String::new();
-    }
+    let enabled: std::collections::BTreeSet<_> = servers.iter().collect();
     let mut lines = vec![
         "# Generic MCP Connections".to_string(),
         String::new(),

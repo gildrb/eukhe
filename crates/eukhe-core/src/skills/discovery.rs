@@ -4,32 +4,20 @@ use std::path::{Path, PathBuf};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use super::check::check_skill;
-use super::diagnostics::ResourceDiagnostic;
-use super::frontmatter::parse_frontmatter;
-use super::skill_markdown_name;
-use super::{create_synthetic_source_info, Skill, SkillKind, SkillPythonMetadata, SourceScope};
-
-/// Sources that pick up a synthetic scope.
-fn scope_for_source(source: &str) -> SourceScope {
-    match source {
-        "user" => SourceScope::User,
-        "project" => SourceScope::Project,
-        _ => SourceScope::Temporary,
-    }
-}
-
-fn python_import_name_for_skill(name: &str) -> String {
-    name.replace('-', "_")
-}
+use super::check::{check_skill, SkillCheck};
+use super::diagnostics::{warning, ResourceDiagnostic};
+use super::frontmatter::read_markdown;
+use super::{
+    create_synthetic_source_info, scope_for_source, skill_markdown_name, Skill, SkillKind,
+    SkillPythonMetadata,
+};
 
 fn is_valid_python_import_name(name: &str) -> bool {
     let mut chars = name.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
-        _ => return false,
-    }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn detect_python_skill(
@@ -41,27 +29,41 @@ fn detect_python_skill(
     if !pyproject_path.is_file() {
         return None;
     }
-    let import_name = python_import_name_for_skill(name);
-    if !is_valid_python_import_name(&import_name) {
-        diagnostics.push(ResourceDiagnostic::Warning {
-            message: format!("python skill import name \"{import_name}\" is invalid"),
-            path: Some(pyproject_path.display().to_string()),
+    let import_name = name.replace('-', "_");
+    let problem = if !is_valid_python_import_name(&import_name) {
+        format!("python skill import name \"{import_name}\" is invalid")
+    } else if !skill_dir
+        .join("src")
+        .join(&import_name)
+        .join("__init__.py")
+        .is_file()
+    {
+        format!("python skill package src/{import_name}/__init__.py not found")
+    } else {
+        return Some(SkillPythonMetadata {
+            import_name,
+            package_path: skill_dir.to_path_buf(),
+            pyproject_path,
         });
-        return None;
-    }
-    let package_init_path = skill_dir.join("src").join(&import_name).join("__init__.py");
-    if !package_init_path.is_file() {
-        diagnostics.push(ResourceDiagnostic::Warning {
-            message: format!("python skill package src/{import_name}/__init__.py not found"),
-            path: Some(pyproject_path.display().to_string()),
-        });
-        return None;
-    }
-    Some(SkillPythonMetadata {
-        import_name,
-        package_path: skill_dir.to_path_buf(),
-        pyproject_path,
-    })
+    };
+    diagnostics.push(warning(&pyproject_path, problem));
+    None
+}
+
+fn checked_skill(
+    file_path: &Path,
+    skill_dir: &Path,
+) -> Result<(serde_json::Value, SkillCheck), String> {
+    let (frontmatter, _) = read_markdown(file_path, |error| error.to_string())?;
+    let parent = skill_dir
+        .file_name()
+        .map_or_default(|name| name.to_string_lossy());
+    let text = |key: &str| frontmatter.get(key).and_then(serde_json::Value::as_str);
+    // The name (TS `frontmatter.name || parentDirName`), whether the skill
+    // loads and its messages are the compiled core's.
+    let check = check_skill(text("name"), &parent, text("description"))
+        .map_err(|error| format!("skill file not checked: {error}"))?;
+    Ok((frontmatter, check))
 }
 
 /// Load a single skill file (SKILL.md or root .md).
@@ -69,51 +71,25 @@ pub(crate) fn load_skill_from_file(
     file_path: &Path,
     source: &str,
 ) -> (Option<Skill>, Vec<ResourceDiagnostic>) {
-    let mut diagnostics = Vec::new();
-    let raw_content = match std::fs::read_to_string(file_path) {
-        Ok(content) => content,
-        Err(error) => {
-            diagnostics.push(ResourceDiagnostic::Warning {
-                message: error.to_string(),
-                path: Some(file_path.display().to_string()),
-            });
-            return (None, diagnostics);
-        }
-    };
-    let frontmatter = match parse_frontmatter(&raw_content) {
-        Ok((frontmatter, _body)) => frontmatter,
-        Err(error) => {
-            diagnostics.push(ResourceDiagnostic::Warning {
-                message: error.to_string(),
-                path: Some(file_path.display().to_string()),
-            });
-            return (None, diagnostics);
-        }
-    };
     let skill_dir = file_path.parent().unwrap_or_else(|| Path::new("."));
-    let parent_dir_name = skill_dir
-        .file_name()
-        .map_or_default(|name| name.to_string_lossy().into_owned());
-    let text = |key: &str| frontmatter.get(key).and_then(|value| value.as_str());
-    let warning = |message: String| ResourceDiagnostic::Warning {
-        message,
-        path: Some(file_path.display().to_string()),
+    let (frontmatter, check) = match checked_skill(file_path, skill_dir) {
+        Ok(checked) => checked,
+        Err(message) => return (None, vec![warning(file_path, message)]),
     };
-    // The name (TS `frontmatter.name || parentDirName`), whether the skill
-    // loads and its messages are the compiled core's.
-    let check = match check_skill(text("name"), &parent_dir_name, text("description")) {
-        Ok(check) => check,
-        Err(error) => {
-            diagnostics.push(warning(format!("skill file not checked: {error}")));
-            return (None, diagnostics);
-        }
-    };
-    diagnostics.extend(check.messages.into_iter().map(warning));
+    let mut diagnostics: Vec<_> = check
+        .messages
+        .into_iter()
+        .map(|message| warning(file_path, message))
+        .collect();
     if !check.loaded {
         return (None, diagnostics);
     }
     let name = check.name;
-    let description = text("description").unwrap_or_default().to_string();
+    let description = frontmatter
+        .get("description")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
 
     let python = if file_path.file_name().is_some_and(|n| n == "SKILL.md") {
         detect_python_skill(skill_dir, &name, &mut diagnostics)
@@ -159,12 +135,10 @@ impl DiscoveryState {
     /// that do not build into a matcher are reported in `diagnostics`; the
     /// other rules still apply.
     fn add_ignore_rules(&mut self, dir: &Path, diagnostics: &mut Vec<ResourceDiagnostic>) {
-        let relative = dir.strip_prefix(&self.root).unwrap_or(dir);
-        let prefix = if relative.as_os_str().is_empty() {
-            String::new()
-        } else {
-            format!("{}/", relative.to_string_lossy().replace('\\', "/"))
-        };
+        let mut prefix = relative_to(dir, &self.root);
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
         let mut added = false;
         for filename in [".gitignore", ".ignore", ".fdignore"] {
             let ignore_path = dir.join(filename);
@@ -172,10 +146,10 @@ impl DiscoveryState {
                 Ok(content) => content,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => {
-                    diagnostics.push(ResourceDiagnostic::Warning {
-                        message: format!("ignore file not read: {error}"),
-                        path: Some(ignore_path.display().to_string()),
-                    });
+                    diagnostics.push(warning(
+                        &ignore_path,
+                        format!("ignore file not read: {error}"),
+                    ));
                     continue;
                 }
             };
@@ -185,10 +159,10 @@ impl DiscoveryState {
             {
                 match self.builder.add_line(Some(ignore_path.clone()), &pattern) {
                     Ok(_) => added = true,
-                    Err(error) => diagnostics.push(ResourceDiagnostic::Warning {
-                        message: format!("ignore rule \"{pattern}\" not used: {error}"),
-                        path: Some(ignore_path.display().to_string()),
-                    }),
+                    Err(error) => diagnostics.push(warning(
+                        &ignore_path,
+                        format!("ignore rule \"{pattern}\" not used: {error}"),
+                    )),
                 }
             }
         }
@@ -197,10 +171,7 @@ impl DiscoveryState {
         }
         match self.builder.build() {
             Ok(matcher) => self.matcher = matcher,
-            Err(error) => diagnostics.push(ResourceDiagnostic::Warning {
-                message: format!("ignore rules not used: {error}"),
-                path: Some(dir.display().to_string()),
-            }),
+            Err(error) => diagnostics.push(warning(dir, format!("ignore rules not used: {error}"))),
         }
     }
 
@@ -214,29 +185,16 @@ impl DiscoveryState {
 
 fn prefix_ignore_pattern(line: &str, prefix: &str) -> Option<String> {
     let trimmed = line.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
     }
-    if trimmed.starts_with('#') && !trimmed.starts_with("\\#") {
-        return None;
-    }
-    let mut pattern = line.to_string();
-    let mut negated = false;
-    if pattern.starts_with('!') {
-        negated = true;
-        pattern = pattern[1..].to_string();
-    } else if pattern.starts_with("\\!") {
-        pattern = pattern[1..].to_string();
-    }
-    if pattern.starts_with('/') {
-        pattern = pattern[1..].to_string();
-    }
-    let prefixed = format!("{prefix}{pattern}");
-    Some(if negated {
-        format!("!{prefixed}")
-    } else {
-        prefixed
-    })
+    let (negation, pattern) = match line.strip_prefix('!') {
+        Some(pattern) => ("!", pattern),
+        None if line.starts_with("\\!") => ("", &line[1..]),
+        None => ("", line),
+    };
+    let pattern = pattern.strip_prefix('/').unwrap_or(pattern);
+    Some(format!("{negation}{prefix}{pattern}"))
 }
 
 pub struct LoadSkillsFromDirResult {
@@ -285,10 +243,9 @@ fn load_skills_from_dir_internal(
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
-            result.diagnostics.push(ResourceDiagnostic::Warning {
-                message: format!("skill directory not read: {error}"),
-                path: Some(dir.display().to_string()),
-            });
+            result
+                .diagnostics
+                .push(warning(dir, format!("skill directory not read: {error}")));
             return (result, state);
         }
     };
@@ -305,67 +262,52 @@ fn load_skills_from_dir_internal(
                     metadata,
                 ));
             }
-            Err(error) => result.diagnostics.push(ResourceDiagnostic::Warning {
-                message: format!("skill directory entry not read: {error}"),
-                path: Some(dir.display().to_string()),
-            }),
+            Err(error) => result.diagnostics.push(warning(
+                dir,
+                format!("skill directory entry not read: {error}"),
+            )),
         }
     }
-    // SKILL.md in this directory: stop after loading it.
-    if let Some((_, path, metadata)) = children.iter().find(|(name, ..)| name == "SKILL.md") {
-        if !state.ignores(&relative_to(path, &state.root), false) {
-            match metadata {
-                Ok(metadata) if metadata.is_file() => {
-                    let (skill, file_diagnostics) = load_skill_from_file(path, source);
-                    result.skills.extend(skill);
-                    result.diagnostics.extend(file_diagnostics);
-                }
-                // A directory named SKILL.md is no skill file.
-                Ok(_) => {}
-                Err(error) => result.diagnostics.push(ResourceDiagnostic::Warning {
-                    message: format!("skill file not read: {error}"),
-                    path: Some(path.display().to_string()),
-                }),
-            }
-        }
-        return (result, state);
-    }
-
-    for (name, path, metadata) in children {
+    // SKILL.md in this directory: stop after loading it. Even an ignored
+    // marker, a dangling link or a directory named SKILL.md stops descent.
+    let marker = children.iter().find(|(name, ..)| name == "SKILL.md");
+    let selected = marker.map_or(children.as_slice(), std::slice::from_ref);
+    for (name, path, metadata) in selected {
         if name.starts_with('.') || name == "node_modules" {
             continue;
         }
-        let rel = relative_to(&path, &state.root);
+        let is_dir = marker.is_none() && metadata.as_ref().is_ok_and(std::fs::Metadata::is_dir);
+        let mut rel = relative_to(path, &state.root);
+        if is_dir {
+            rel.push('/');
+        }
+        if state.ignores(&rel, is_dir) {
+            continue;
+        }
         let metadata = match metadata {
             Ok(metadata) => metadata,
             Err(error) => {
-                if !state.ignores(&rel, false) {
-                    result.diagnostics.push(ResourceDiagnostic::Warning {
-                        message: format!("skill entry not read: {error}"),
-                        path: Some(path.display().to_string()),
-                    });
-                }
+                let kind = if marker.is_some() { "file" } else { "entry" };
+                result
+                    .diagnostics
+                    .push(warning(path, format!("skill {kind} not read: {error}")));
                 continue;
             }
         };
-        let is_dir = metadata.is_dir();
-        let ignore_path = if is_dir { format!("{rel}/") } else { rel };
-        if state.ignores(&ignore_path, is_dir) {
-            continue;
-        }
         if is_dir {
             // Recurse: children inherit this dir's ignore rules; sibling
             // directories see rules children discovered too (TS shares one ig).
-            let (sub, returned) = load_skills_from_dir_internal(&path, source, false, state);
+            let (sub, returned) = load_skills_from_dir_internal(path, source, false, state);
             state = returned;
             result.skills.extend(sub.skills);
             result.diagnostics.extend(sub.diagnostics);
             continue;
         }
-        if !metadata.is_file() || !include_root_files || !skill_markdown_name(&name) {
+        let is_skill = marker.is_some() || (include_root_files && skill_markdown_name(name));
+        if !metadata.is_file() || !is_skill {
             continue;
         }
-        let (skill, file_diagnostics) = load_skill_from_file(&path, source);
+        let (skill, file_diagnostics) = load_skill_from_file(path, source);
         result.skills.extend(skill);
         result.diagnostics.extend(file_diagnostics);
     }
@@ -374,6 +316,7 @@ fn load_skills_from_dir_internal(
 
 #[cfg(test)]
 mod tests {
+    use super::super::frontmatter::parse_frontmatter;
     use super::*;
 
     /// Every skill file or ignore rule that fails is a diagnostic with its

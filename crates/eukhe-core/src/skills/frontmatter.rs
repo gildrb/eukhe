@@ -11,26 +11,20 @@ fn normalize_newlines(value: &str) -> String {
 
 fn extract_frontmatter(content: &str) -> (Option<String>, String) {
     let normalized = normalize_newlines(content);
-    if !normalized.starts_with("---") {
-        return (None, normalized);
-    }
-    let Some(end_index) = normalized[3..].find("\n---") else {
-        return (None, normalized);
-    };
-    // end_index is relative to offset 3; the yaml block runs from offset 4 to
-    // the absolute close, the body starts after "\n---" (4 chars from the
-    // find position). An EMPTY block (the close follows the open, e.g.
-    // `---\n---`) is NO frontmatter on the TS side (`!yamlString`), and its
-    // slice bounds are inverted (4 > 3) — fall back to the whole document
-    // instead of slicing.
-    let Some(yaml) = normalized.get(4..end_index + 3) else {
+    let Some((header, body)) = normalized
+        .strip_prefix("---")
+        .and_then(|rest| rest.split_once("\n---"))
+    else {
         return (None, normalized);
     };
-    if yaml.is_empty() {
-        return (None, normalized);
+    // The YAML starts at byte 4, skipping one more byte after `---`.
+    // An EMPTY block (the close follows the open, e.g. `---\n---`) is NO
+    // frontmatter on the TS side (`!yamlString`). Fall back to the whole
+    // document when that byte is missing or not a character boundary.
+    if let Some(yaml) = header.get(1..).filter(|yaml| !yaml.is_empty()) {
+        return (Some(yaml.to_string()), body.trim().to_string());
     }
-    let body = normalized[end_index + 3 + 4..].trim().to_string();
-    (Some(yaml.to_string()), body)
+    (None, normalized)
 }
 
 /// The frontmatter block is not valid YAML (TS `yaml.parse` throws, and
@@ -60,6 +54,15 @@ pub fn parse_frontmatter(content: &str) -> Result<(Value, String), FrontmatterEr
         converted
     };
     Ok((frontmatter, body))
+}
+
+/// Both loaders report YAML errors verbatim, but label read errors differently.
+pub(super) fn read_markdown(
+    path: &std::path::Path,
+    read_error: impl FnOnce(std::io::Error) -> String,
+) -> Result<(Value, String), String> {
+    let content = std::fs::read_to_string(path).map_err(read_error)?;
+    parse_frontmatter(&content).map_err(|error| error.to_string())
 }
 
 /// The body with frontmatter stripped (the YAML block is not parsed).

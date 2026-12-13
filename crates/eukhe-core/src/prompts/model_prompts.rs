@@ -2,7 +2,7 @@
 //! Shipped rules run before the user's `<agent_dir>/model-prompts.toml` rules; any problem in
 //! either layer disables all additions for the session and is reported, never blocking.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Component, Path};
 
@@ -46,55 +46,48 @@ struct ModelPromptsDoc {
 
 /// A rule's patterns are globs globset accepts, with literal separators,
 /// matched case-insensitively (the compiled core decides).
-struct ParsedRule {
-    patterns: Vec<String>,
-    files: Vec<String>,
-}
-
 const RULE_GLOB: GlobOptions = GlobOptions {
     literal_separator: true,
     case_insensitive: true,
 };
 
-fn parse_layer(toml_text: &str, source: &str) -> (Vec<ParsedRule>, Vec<String>) {
+fn parse_layer(toml_text: &str, source: &str) -> (Vec<Rule>, Vec<String>) {
     let doc = match toml::from_str::<ModelPromptsDoc>(toml_text) {
         Ok(doc) => doc,
         Err(error) => return (Vec::new(), vec![format!("{source}: {error}")]),
     };
-    let mut rules = Vec::new();
+    let mut rules = doc.rule;
     let mut errors = Vec::new();
-    for rule in doc.rule {
-        let mut patterns = Vec::new();
-        for pattern in rule.r#match {
-            // The layer's diagnostic renders the core's refusal once.
-            match expect_core(Entry::Glob, glob::check(&pattern)) {
-                Ok(()) => patterns.push(pattern),
-                Err(error) => errors.push(format!("{source}: pattern {pattern:?}: {error}")),
+    for rule in &mut rules {
+        // The layer's diagnostic renders the core's refusal once.
+        // A single error disables all matching, so keep the original patterns.
+        for pattern in &rule.r#match {
+            if let Err(error) = expect_core(Entry::Glob, glob::check(pattern)) {
+                errors.push(format!("{source}: pattern {pattern:?}: {error}"));
             }
         }
-        let mut files = Vec::new();
-        for name in rule.files {
-            if Path::new(&name).components().all(|c| {
+        rule.files.retain_mut(|name| {
+            if Path::new(name).components().all(|c| {
                 !matches!(
                     c,
                     Component::ParentDir | Component::RootDir | Component::Prefix(_)
                 )
             }) {
                 // Normalize equivalent spellings before resolution and deduplication.
-                let normalized = Path::new(&name)
+                *name = Path::new(name)
                     .components()
                     .filter(|component| !matches!(component, Component::CurDir))
                     .map(|component| component.as_os_str().to_string_lossy())
                     .collect::<Vec<_>>()
                     .join("/");
-                files.push(normalized);
+                true
             } else {
                 errors.push(format!(
                     "{source}: file {name:?} must be a relative path inside the agent directory"
                 ));
+                false
             }
-        }
-        rules.push(ParsedRule { patterns, files });
+        });
     }
     (rules, errors)
 }
@@ -108,13 +101,13 @@ fn selector_segments(selector: &str) -> Vec<&str> {
 
 /// Per rule, whether one of its patterns matches the selector's final
 /// segments (any number of them, joined by `/`); one core call for all.
-fn rules_applying(rules: &[&ParsedRule], segments: &[&str]) -> Vec<bool> {
+fn rules_applying(rules: &[&Rule], segments: &[&str]) -> Vec<bool> {
     let texts: Vec<String> = (1..=segments.len())
         .map(|count| segments[segments.len() - count..].join("/"))
         .collect();
     let patterns: Vec<Vec<&str>> = rules
         .iter()
-        .map(|rule| rule.patterns.iter().map(String::as_str).collect())
+        .map(|rule| rule.r#match.iter().map(String::as_str).collect())
         .collect();
     expect_core(Entry::Glob, glob::match_rules(RULE_GLOB, &patterns, &texts))
 }
@@ -130,17 +123,17 @@ fn read_regular_file(path: &Path) -> io::Result<String> {
     std::fs::read_to_string(path)
 }
 
-fn resolve_layer_files(
-    rules: &[ParsedRule],
+fn resolve_layer_files<'a>(
+    rules: &'a [Rule],
     source: &str,
     agent_dir: &Path,
     shipped_files: &[(&str, &str)],
-    contents: &mut BTreeMap<String, String>,
+    contents: &mut BTreeMap<&'a str, String>,
 ) -> Vec<String> {
     let mut errors = Vec::new();
     for rule in rules {
         for name in &rule.files {
-            if contents.contains_key(name) {
+            if contents.contains_key(name.as_str()) {
                 continue;
             }
             let user_file = agent_dir.join(name);
@@ -156,14 +149,14 @@ fn resolve_layer_files(
             });
             match content {
                 Ok(content) => {
-                    contents.insert(name.clone(), content);
+                    contents.insert(name, content);
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     if let Some((_, content)) = shipped_files
                         .iter()
                         .find(|(shipped_name, _)| shipped_name == &name.as_str())
                     {
-                        contents.insert(name.clone(), (*content).to_string());
+                        contents.insert(name, (*content).to_string());
                     } else {
                         errors.push(format!("{source}: missing file {name:?}"));
                     }
@@ -187,10 +180,7 @@ fn resolve_model_prompts(
     // rules match, so `eukhe prompt` with no `--model` still reports
     // a broken map.
     let segments = selector.map(selector_segments);
-    let mut errors = Vec::new();
-
-    let (shipped_rules, mut layer_errors) = parse_layer(shipped_toml, SHIPPED_SOURCE);
-    errors.append(&mut layer_errors);
+    let (shipped_rules, mut errors) = parse_layer(shipped_toml, SHIPPED_SOURCE);
     let user_path = agent_dir.join(USER_MODEL_PROMPTS_TOML);
     let user_layer = user_path.display().to_string();
     let user_rules = match read_regular_file(&user_path) {
@@ -201,12 +191,12 @@ fn resolve_model_prompts(
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => {
-            errors.push(format!("{}: {error}", user_path.display()));
+            errors.push(format!("{user_layer}: {error}"));
             Vec::new()
         }
     };
 
-    let mut contents: BTreeMap<String, String> = BTreeMap::new();
+    let mut contents = BTreeMap::new();
     for (rules, source) in [
         (&shipped_rules, SHIPPED_SOURCE),
         (&user_rules, user_layer.as_str()),
@@ -219,31 +209,23 @@ fn resolve_model_prompts(
             &mut contents,
         ));
     }
-    if !errors.is_empty() {
+    let Some(segments) = segments.filter(|_| errors.is_empty()) else {
         return ModelPromptResolution {
             extras: None,
             errors,
         };
-    }
+    };
 
-    let mut included: Vec<&str> = Vec::new();
-    let rules: Vec<&ParsedRule> = shipped_rules.iter().chain(user_rules.iter()).collect();
-    let applying = segments.as_deref().map_or_else(
-        || vec![false; rules.len()],
-        |segments| rules_applying(&rules, segments),
-    );
-    for (rule, applies) in rules.iter().zip(applying) {
-        if applies {
-            for name in &rule.files {
-                if !included.contains(&name.as_str()) {
-                    included.push(name.as_str());
-                }
-            }
-        }
-    }
-    let parts = included
-        .iter()
-        .map(|name| contents[*name].trim())
+    let rules: Vec<_> = shipped_rules.iter().chain(&user_rules).collect();
+    let applying = rules_applying(&rules, &segments);
+    let mut included = HashSet::new();
+    let parts = rules
+        .into_iter()
+        .zip(applying)
+        .filter(|(_, applies)| *applies)
+        .flat_map(|(rule, _)| &rule.files)
+        .filter(|name| included.insert(name.as_str()))
+        .map(|name| contents[name.as_str()].trim())
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>();
     let extras = (!parts.is_empty()).then(|| parts.join("\n\n"));

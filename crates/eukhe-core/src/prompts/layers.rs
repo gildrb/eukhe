@@ -66,29 +66,65 @@ pub fn render_layer(layer: &str, memory: HarnessMemory) -> String {
     rendered
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Layer {
+    pub name: &'static str,
+    pub source: &'static str,
+}
+
+const PREFIX: [(Layer, &str); 3] = [
+    (
+        Layer {
+            name: "core",
+            source: "prompts/layers/core.md",
+        },
+        CORE_LAYER,
+    ),
+    (
+        Layer {
+            name: "usage",
+            source: "prompts/layers/usage.md",
+        },
+        USAGE_LAYER,
+    ),
+    (
+        Layer {
+            name: "opinionated",
+            source: "prompts/layers/opinionated.md",
+        },
+        OPINIONATED_LAYER,
+    ),
+];
+
+pub(super) const CRITICAL: Layer = Layer {
+    name: "critical",
+    source: "prompts/layers/critical.md",
+};
+pub(super) const MODEL_PROMPTS: Layer = Layer {
+    name: "model-prompts",
+    source: "prompts/layers/model_prompts.toml",
+};
+
+pub(super) fn rendered_prefix(memory: HarnessMemory) -> [(Layer, String); 3] {
+    PREFIX.map(|(layer, text)| (layer, render_layer(text, memory).trim().to_string()))
+}
+
 /// The three constant layers (core, usage, opinionated) rendered for
 /// `memory` and trimmed, with their names, in assembly order.
 #[must_use]
 pub fn constant_layers(memory: HarnessMemory) -> [(&'static str, String); 3] {
-    [
-        ("core", CORE_LAYER),
-        ("usage", USAGE_LAYER),
-        ("opinionated", OPINIONATED_LAYER),
-    ]
-    .map(|(name, layer)| (name, render_layer(layer, memory).trim().to_string()))
+    rendered_prefix(memory).map(|(layer, text)| (layer.name, text))
 }
 
 /// Source file of one layer (breakdown provenance).
 #[must_use]
 pub fn layer_source(name: &str) -> Option<&'static str> {
-    match name {
-        "core" => Some("prompts/layers/core.md"),
-        "usage" => Some("prompts/layers/usage.md"),
-        "opinionated" => Some("prompts/layers/opinionated.md"),
-        "critical" => Some("prompts/layers/critical.md"),
-        "model-prompts" => Some("prompts/layers/model_prompts.toml"),
-        _ => None,
-    }
+    PREFIX
+        .into_iter()
+        .map(|(layer, _)| layer)
+        .chain([CRITICAL, MODEL_PROMPTS])
+        .find(|layer| layer.name == name)
+        .map(|layer| layer.source)
 }
 
 /// The cache-stable layered prefix for `memory` without per-model

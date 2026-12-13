@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::check::template_description;
-use super::diagnostics::ResourceDiagnostic;
-use super::frontmatter::parse_frontmatter;
-use super::{create_synthetic_source_info, skill_markdown_name, SourceInfo, SourceScope};
+use super::diagnostics::{warning, ResourceDiagnostic};
+use super::frontmatter::read_markdown;
+use super::{
+    command_resource, create_synthetic_source_info, resource_path, resource_roots,
+    scope_for_source, skill_markdown_name, SourceInfo, SourceScope,
+};
 pub use eukhe_types::slash_commands::parse_slash_command;
 
 /// A prompt template loaded from a markdown file.
@@ -25,6 +28,7 @@ pub struct PromptTemplate {
 
 /// Substitute `$1`, `$@`, `$ARGUMENTS`, and `${@:N:L}` placeholders.
 /// No recursive substitution of argument values.
+#[must_use]
 pub fn substitute_args(content: &str, args: &[String]) -> String {
     let all_args = args.join(" ");
     let mut out = String::with_capacity(content.len());
@@ -48,19 +52,18 @@ pub fn substitute_args(content: &str, args: &[String]) -> String {
                 let inner: String = bytes[i + 2..i + 2 + close].iter().collect();
                 if let Some(rest) = inner.strip_prefix("@:") {
                     let mut parts = rest.splitn(2, ':');
-                    let start = parts.next().unwrap_or("0").parse::<usize>().unwrap_or(1);
-                    let start = start.saturating_sub1_or_zero();
-                    let length = parts.next().and_then(|l| l.parse::<usize>().ok());
-                    let slice: Vec<&str> = match length {
-                        Some(length) => args
-                            .iter()
-                            .skip(start)
-                            .take(length)
-                            .map(String::as_str)
-                            .collect(),
-                        None => args.iter().skip(start).map(String::as_str).collect(),
-                    };
-                    out.push_str(&slice.join(" "));
+                    let start = parts
+                        .next()
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(1)
+                        .saturating_sub(1);
+                    let remaining = args.get(start..).unwrap_or_default();
+                    let length = parts
+                        .next()
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(remaining.len())
+                        .min(remaining.len());
+                    out.push_str(&remaining[..length].join(" "));
                     i += 2 + close + 1;
                     continue;
                 }
@@ -99,19 +102,6 @@ pub fn substitute_args(content: &str, args: &[String]) -> String {
     out
 }
 
-trait SaturatingSub1OrZero {
-    fn saturating_sub1_or_zero(self) -> usize;
-}
-impl SaturatingSub1OrZero for usize {
-    fn saturating_sub1_or_zero(self) -> usize {
-        if self == 0 {
-            0
-        } else {
-            self - 1
-        }
-    }
-}
-
 /// Load one template file.
 ///
 /// # Errors
@@ -121,20 +111,13 @@ impl SaturatingSub1OrZero for usize {
 fn load_template_from_file(
     file_path: &Path,
     source_info: SourceInfo,
-) -> Result<PromptTemplate, Box<ResourceDiagnostic>> {
-    let failed = |message: String| {
-        Box::new(ResourceDiagnostic::Warning {
-            message,
-            path: Some(file_path.display().to_string()),
-        })
-    };
-    let raw_content = std::fs::read_to_string(file_path)
-        .map_err(|error| failed(format!("prompt template not read: {error}")))?;
-    let (frontmatter, body) =
-        parse_frontmatter(&raw_content).map_err(|error| failed(error.to_string()))?;
+) -> Result<PromptTemplate, String> {
+    let (frontmatter, body) = read_markdown(file_path, |error| {
+        format!("prompt template not read: {error}")
+    })?;
     let name = file_path
         .file_name()
-        .ok_or_else(|| failed("prompt template path has no file name".to_owned()))?
+        .ok_or_else(|| "prompt template path has no file name".to_owned())?
         .to_string_lossy()
         .trim_end_matches(".md")
         .to_string();
@@ -147,7 +130,7 @@ fn load_template_from_file(
             .and_then(|value| value.as_str()),
         &body,
     )
-    .map_err(|error| failed(format!("prompt template not checked: {error}")))?;
+    .map_err(|error| format!("prompt template not checked: {error}"))?;
     let argument_hint = frontmatter
         .get("argument-hint")
         .and_then(|value| value.as_str())
@@ -173,10 +156,10 @@ fn load_templates_from_dir(
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
         Err(error) => {
-            result.diagnostics.push(ResourceDiagnostic::Warning {
-                message: format!("prompt template directory not read: {error}"),
-                path: Some(dir.display().to_string()),
-            });
+            result.diagnostics.push(warning(
+                dir,
+                format!("prompt template directory not read: {error}"),
+            ));
             return;
         }
     };
@@ -184,31 +167,24 @@ fn load_templates_from_dir(
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                result.diagnostics.push(ResourceDiagnostic::Warning {
-                    message: format!("prompt template directory entry not read: {error}"),
-                    path: Some(dir.display().to_string()),
-                });
+                result.diagnostics.push(warning(
+                    dir,
+                    format!("prompt template directory entry not read: {error}"),
+                ));
                 continue;
             }
         };
         let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !skill_markdown_name(&name) {
+        if !skill_markdown_name(&entry.file_name().to_string_lossy()) {
             continue;
         }
         match std::fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => {
-                match load_template_from_file(&path, get_source_info(&path)) {
-                    Ok(template) => result.templates.push(template),
-                    Err(diagnostic) => result.diagnostics.push(*diagnostic),
-                }
-            }
+            Ok(metadata) if metadata.is_file() => result.load_file(&path, get_source_info(&path)),
             // A directory named `*.md` is no template file.
             Ok(_) => {}
-            Err(error) => result.diagnostics.push(ResourceDiagnostic::Warning {
-                message: format!("prompt template not read: {error}"),
-                path: Some(path.display().to_string()),
-            }),
+            Err(error) => result
+                .diagnostics
+                .push(warning(&path, format!("prompt template not read: {error}"))),
         }
     }
 }
@@ -221,36 +197,21 @@ pub struct LoadPromptTemplatesResult {
     pub diagnostics: Vec<ResourceDiagnostic>,
 }
 
+impl LoadPromptTemplatesResult {
+    fn load_file(&mut self, path: &Path, source: SourceInfo) {
+        match load_template_from_file(path, source) {
+            Ok(template) => self.templates.push(template),
+            Err(message) => self.diagnostics.push(warning(path, message)),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct LoadPromptTemplatesOptions {
     pub cwd: PathBuf,
     pub agent_dir: PathBuf,
     pub prompt_paths: Vec<String>,
     pub include_defaults: bool,
-}
-
-fn normalize_path(input: &str) -> PathBuf {
-    let trimmed = input.trim();
-    let home = || eukhe_types::platform::home_dir().unwrap_or_default();
-    if trimmed == "~" {
-        return home();
-    }
-    if let Some(rest) = trimmed.strip_prefix("~/") {
-        return home().join(rest);
-    }
-    if let Some(rest) = trimmed.strip_prefix('~') {
-        return home().join(rest);
-    }
-    PathBuf::from(trimmed)
-}
-
-fn resolve_prompt_path(path: &str, cwd: &Path) -> PathBuf {
-    let normalized = normalize_path(path);
-    if normalized.is_absolute() {
-        normalized
-    } else {
-        cwd.join(normalized)
-    }
 }
 
 /// Load templates from agentDir/prompts/, `cwd/{CONFIG_DIR_NAME}/prompts/`, and
@@ -260,83 +221,56 @@ fn resolve_prompt_path(path: &str, cwd: &Path) -> PathBuf {
 #[must_use]
 pub fn load_prompt_templates(options: &LoadPromptTemplatesOptions) -> LoadPromptTemplatesResult {
     let mut result = LoadPromptTemplatesResult::default();
-    let global_prompts_dir = options.agent_dir.join("prompts");
-    let project_prompts_dir = options
-        .cwd
-        .join(super::loader::CONFIG_DIR_NAME)
-        .join("prompts");
-
-    let is_under = |target: &Path, root: &Path| -> bool {
-        std::fs::canonicalize(root).is_ok_and(|root| target == root || target.starts_with(root))
-            || target == root
-            || target.starts_with(root)
-    };
-
+    let roots = resource_roots(&options.agent_dir, &options.cwd, "prompts");
     let get_source_info = |path: &Path| -> SourceInfo {
-        if is_under(path, &global_prompts_dir) {
-            return create_synthetic_source_info(
-                &path.display().to_string(),
-                "local",
-                SourceScope::User,
-                Some(&global_prompts_dir.display().to_string()),
-            );
-        }
-        if is_under(path, &project_prompts_dir) {
-            return create_synthetic_source_info(
-                &path.display().to_string(),
-                "local",
-                SourceScope::Project,
-                Some(&project_prompts_dir.display().to_string()),
-            );
-        }
-        let base: &Path = if path.is_dir() {
-            path
+        let (scope, base) = if let Some((source, root)) = roots.iter().find(|(_, root)| {
+            std::fs::canonicalize(root).is_ok_and(|real| path.starts_with(real))
+                || path.starts_with(root)
+        }) {
+            (scope_for_source(source), root.as_path())
         } else {
-            path.parent().unwrap_or(path)
+            let base = if path.is_dir() {
+                path
+            } else {
+                path.parent().unwrap_or(path)
+            };
+            (SourceScope::Temporary, base)
         };
         create_synthetic_source_info(
             &path.display().to_string(),
             "local",
-            SourceScope::Temporary,
+            scope,
             Some(&base.display().to_string()),
         )
     };
 
     if options.include_defaults {
-        load_templates_from_dir(&global_prompts_dir, &get_source_info, &mut result);
-        load_templates_from_dir(&project_prompts_dir, &get_source_info, &mut result);
+        for (_, dir) in &roots {
+            load_templates_from_dir(dir, &get_source_info, &mut result);
+        }
     }
     for raw_path in &options.prompt_paths {
-        let resolved = resolve_prompt_path(raw_path, &options.cwd);
-        let failed = |message: String| ResourceDiagnostic::Warning {
-            message,
-            path: Some(resolved.display().to_string()),
-        };
+        let resolved = resource_path(raw_path, &options.cwd, "");
         let metadata = match std::fs::metadata(&resolved) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                result
-                    .diagnostics
-                    .push(failed("prompt template path does not exist".to_owned()));
-                continue;
-            }
             Err(error) => {
-                result
-                    .diagnostics
-                    .push(failed(format!("prompt template path not read: {error}")));
+                let message = if error.kind() == std::io::ErrorKind::NotFound {
+                    "prompt template path does not exist".to_owned()
+                } else {
+                    format!("prompt template path not read: {error}")
+                };
+                result.diagnostics.push(warning(&resolved, message));
                 continue;
             }
         };
         if metadata.is_dir() {
             load_templates_from_dir(&resolved, &get_source_info, &mut result);
         } else if metadata.is_file() && resolved.to_string_lossy().ends_with(".md") {
-            match load_template_from_file(&resolved, get_source_info(&resolved)) {
-                Ok(template) => result.templates.push(template),
-                Err(diagnostic) => result.diagnostics.push(*diagnostic),
-            }
+            result.load_file(&resolved, get_source_info(&resolved));
         } else {
-            result.diagnostics.push(failed(
-                "prompt template path is not a markdown file".to_owned(),
+            result.diagnostics.push(warning(
+                &resolved,
+                "prompt template path is not a markdown file",
             ));
         }
     }
@@ -346,14 +280,13 @@ pub fn load_prompt_templates(options: &LoadPromptTemplatesOptions) -> LoadPrompt
 /// Expand `/name args...` into the matching template, else return the text.
 #[must_use]
 pub fn expand_prompt_template(text: &str, templates: &[PromptTemplate]) -> String {
-    let Some(parsed) = parse_slash_command(text) else {
+    let Some((template, arguments)) =
+        command_resource(text, "", templates, |template| &template.name)
+    else {
         return text.to_string();
     };
-    if let Some(template) = templates.iter().find(|t| t.name == parsed.0) {
-        let args = eukhe_bend::rules::slash_args::words(&parsed.1);
-        return substitute_args(&template.content, &args);
-    }
-    text.to_string()
+    let args = eukhe_bend::rules::slash_args::words(&arguments);
+    substitute_args(&template.content, &args)
 }
 
 // `parseSlashCommand` (name, args for `/name args...`) is shared vocabulary:
@@ -361,6 +294,7 @@ pub fn expand_prompt_template(text: &str, templates: &[PromptTemplate]) -> Strin
 
 #[cfg(test)]
 mod tests {
+    use super::super::frontmatter::parse_frontmatter;
     use super::*;
 
     #[test]
