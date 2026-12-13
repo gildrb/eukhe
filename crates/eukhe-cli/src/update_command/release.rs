@@ -111,6 +111,21 @@ impl Releases {
         })
     }
 
+    /// Fetch and decode errors make the optional pin unavailable. A pin
+    /// we could read must still pass all the checks below.
+    async fn read_pin(&self) -> Result<PinJson, String> {
+        let url = &self.pin;
+        let body = self
+            .get(url)
+            .await
+            .map_err(|error| format!("{error:#}"))?
+            .bytes()
+            .await
+            .map_err(|error| format!("cannot read {url}: {error}"))?;
+        serde_json::from_slice(&body)
+            .map_err(|error| format!("{url} is not a release.json: {error}"))
+    }
+
     /// Checks `sha256`, the sum SHA256SUMS lists for `file` of `release`,
     /// against the hash `nix/release.json` on main pins, as install.sh
     /// does: a pin of this release with another hash fails; a pin of
@@ -118,20 +133,9 @@ impl Releases {
     #[tracing::instrument(skip_all, fields(file))]
     pub(super) async fn pin(&self, release: &Release, file: &str, sha256: &str) -> Result<Pin> {
         let url = &self.pin;
-        let body = match self.get(url).await {
-            Ok(response) => match response.bytes().await {
-                Ok(body) => body,
-                Err(error) => return Ok(Pin::Unavailable(format!("cannot read {url}: {error}"))),
-            },
-            Err(error) => return Ok(Pin::Unavailable(format!("{error:#}"))),
-        };
-        let json: PinJson = match serde_json::from_slice(&body) {
+        let json = match self.read_pin().await {
             Ok(json) => json,
-            Err(error) => {
-                return Ok(Pin::Unavailable(format!(
-                    "{url} is not a release.json: {error}"
-                )))
-            }
+            Err(reason) => return Ok(Pin::Unavailable(reason)),
         };
         if json.version != release.version {
             return Ok(Pin::OtherVersion(json.version));

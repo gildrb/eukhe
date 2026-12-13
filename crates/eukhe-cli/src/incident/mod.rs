@@ -62,45 +62,26 @@ pub(crate) fn parse_incident_options(
     args: &[String],
 ) -> Result<IncidentCommandOptions, IncidentUsageError> {
     let mut options = IncidentCommandOptions::default();
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
-        let mut name = arg;
-        let mut value: Option<String> = None;
-        if arg.starts_with("--") {
-            if let Some(equals_index) = arg.find('=') {
-                name = &arg[..equals_index];
-                value = Some(arg[equals_index + 1..].to_string());
-            }
-        }
-        if !matches!(name, "--since" | "--until" | "--session") {
-            return Err(IncidentUsageError(format!(
-                "Unknown option for incident: {arg}"
-            )));
-        }
-        let value = if let Some(value) = value {
-            value
-        } else {
-            let Some(next) = args.get(index + 1) else {
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        let (name, attached) = arg
+            .split_once('=')
+            .map_or((arg, None), |(name, value)| (name, Some(value)));
+        let field = match name {
+            "--since" => &mut options.since,
+            "--until" => &mut options.until,
+            "--session" => &mut options.session,
+            _ => {
                 return Err(IncidentUsageError(format!(
-                    "Option {name} requires a value."
-                )));
-            };
-            index += 1;
-            next.clone()
+                    "Unknown option for incident: {arg}"
+                )))
+            }
         };
-        if value.trim().is_empty() {
-            return Err(IncidentUsageError(format!(
-                "Option {name} requires a value."
-            )));
-        }
-        match name {
-            "--since" => options.since = Some(value),
-            "--until" => options.until = Some(value),
-            "--session" => options.session = Some(value),
-            _ => unreachable!("the option names are matched above"),
-        }
-        index += 1;
+        let value = attached
+            .or_else(|| args.next())
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| IncidentUsageError(format!("Option {name} requires a value.")))?;
+        *field = Some(value.to_owned());
     }
     Ok(options)
 }
@@ -140,14 +121,6 @@ pub(crate) struct IncidentLogSource {
     pub(crate) source: String,
 }
 
-/// One log file to scan, with its line format.
-enum IncidentLogFileKind {
-    /// `agent.jsonl` (and its `.old` rotation): one JSON object per line.
-    Jsonl,
-    /// A per-daemon log: `[<ISO>] supervisor: <msg>` plain-text lines.
-    Daemon,
-}
-
 /// The agent log directory (`getLogsDir`).
 fn incident_logs_dir() -> PathBuf {
     get_agent_dir().join("logs")
@@ -162,12 +135,11 @@ pub(crate) fn read_incident_log_entries() -> IncidentLogSource {
     let logs_dir = incident_logs_dir();
     let agent_log_path = logs_dir.join("agent.jsonl");
     let agent_log_old = PathBuf::from(format!("{}.old", agent_log_path.display()));
-    let structured_files = [&agent_log_old, &agent_log_path]
+    let structured_files = [agent_log_old, agent_log_path]
         .into_iter()
         .filter(|path| path.exists())
-        .map(|path| (path.clone(), IncidentLogFileKind::Jsonl))
         .collect::<Vec<_>>();
-    let structured = scan_incident_log_files(&structured_files);
+    let structured = scan_incident_log_files(&structured_files, parse_incident_log_line);
     if !structured.entries.is_empty() {
         return structured;
     }
@@ -177,7 +149,9 @@ pub(crate) fn read_incident_log_entries() -> IncidentLogSource {
     let Some(fallback_path) = newest_daemon_log_path(&logs_dir) else {
         return structured;
     };
-    let fallback = scan_incident_log_files(&[(fallback_path, IncidentLogFileKind::Daemon)]);
+    let fallback = scan_incident_log_files(&[fallback_path], |line| {
+        parse_incident_daemon_log_line(INCIDENT_RULES, line)
+    });
     if fallback.entries.is_empty() {
         structured
     } else {
@@ -187,11 +161,13 @@ pub(crate) fn read_incident_log_entries() -> IncidentLogSource {
 
 /// Scan every non-empty line of the files; unreadable files are skipped
 /// whole (TS `scanIncidentLogFiles`).
-fn scan_incident_log_files(files: &[(PathBuf, IncidentLogFileKind)]) -> IncidentLogSource {
-    let mut entries: Vec<IncidentLogEntry> = Vec::new();
+fn scan_incident_log_files(
+    files: &[PathBuf],
+    parse: impl Fn(&str) -> Option<IncidentLogEntry>,
+) -> IncidentLogSource {
+    let mut entries = Vec::new();
     let mut scanned_count = 0;
-    let mut skipped_count = 0;
-    for (path, kind) in files {
+    for path in files {
         // A torn multi-byte write at the live log's tail must not cost
         // the whole scan (TS readFile + toString keeps it as replacement
         // characters -- the agents-view reader's own lossy rule): decode
@@ -207,23 +183,16 @@ fn scan_incident_log_files(files: &[(PathBuf, IncidentLogFileKind)]) -> Incident
                 continue;
             }
             scanned_count += 1;
-            let entry = match kind {
-                IncidentLogFileKind::Jsonl => parse_incident_log_line(line),
-                IncidentLogFileKind::Daemon => parse_incident_daemon_log_line(INCIDENT_RULES, line),
-            };
-            match entry {
-                Some(entry) => entries.push(entry),
-                None => skipped_count += 1,
-            }
+            entries.extend(parse(line));
         }
     }
     IncidentLogSource {
+        skipped_count: scanned_count - entries.len(),
         entries,
         scanned_count,
-        skipped_count,
         source: files
             .iter()
-            .map(|(path, _)| path.display().to_string())
+            .map(|path| path.display().to_string())
             .collect::<Vec<_>>()
             .join(", "),
     }
@@ -234,32 +203,23 @@ fn scan_incident_log_files(files: &[(PathBuf, IncidentLogFileKind)]) -> Incident
 /// name matches the log pattern would otherwise be picked as the
 /// fallback and hide older valid daemon logs.
 fn newest_daemon_log_path(logs_dir: &Path) -> Option<PathBuf> {
-    let names = std::fs::read_dir(logs_dir).ok()?;
-    let mut candidates: Vec<(PathBuf, i128)> = Vec::new();
-    for name in names {
-        let Ok(name) = name else {
-            continue;
-        };
-        let file_name = name.file_name();
-        if !is_daemon_log_file_name(&file_name.to_string_lossy()) {
-            continue;
-        }
-        let path = logs_dir.join(&file_name);
-        let Ok(stat) = std::fs::metadata(&path) else {
+    std::fs::read_dir(logs_dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| is_daemon_log_file_name(&entry.file_name().to_string_lossy()))
+        .filter_map(|entry| {
+            let path = entry.path();
             // Lost a race with log rotation or permissions; skip the
             // candidate.
-            continue;
-        };
-        if !stat.is_file() {
-            continue;
-        }
-        let Some(mtime) = mtime_ms(&stat) else {
-            continue;
-        };
-        candidates.push((path, mtime));
-    }
-    candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
-    candidates.first().map(|(path, _)| path.clone())
+            let stat = std::fs::metadata(&path).ok()?;
+            if !stat.is_file() {
+                return None;
+            }
+            Some((path, mtime_ms(&stat)?))
+        })
+        // As with a stable sort, the first entry wins millisecond ties.
+        .min_by_key(|(_, mtime)| std::cmp::Reverse(*mtime))
+        .map(|(path, _)| path)
 }
 
 /// `<socket basename>.<hash8>.log` (TS `DAEMON_LOG_FILE_PATTERN`): the
@@ -304,7 +264,7 @@ pub(crate) fn incident_report_text(
         None => resolve_incident_window(options, now_ms)?,
     };
     let log_source = read_incident_log_entries();
-    if log_source.entries.is_empty() && log_source.scanned_count == 0 {
+    if log_source.scanned_count == 0 {
         return Ok(None);
     }
     let report = build_incident_report(
@@ -313,7 +273,7 @@ pub(crate) fn incident_report_text(
             since_ms,
             until_ms,
             session: options.session.clone(),
-            source: Some(log_source.source.clone()),
+            source: Some(log_source.source),
             scanned_count: Some(log_source.scanned_count),
             skipped_count: Some(log_source.skipped_count),
             styling: crate::styling::Styling::for_stdout(),

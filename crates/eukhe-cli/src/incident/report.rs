@@ -44,9 +44,9 @@ fn colorize_severity(styling: Styling, severity: IncidentSeverity, label: &str) 
 
 /// One aggregated timeline row: identical events collapse to a count with
 /// their first and last timestamps (TS `AggregatedEvent`).
-struct AggregatedEvent {
-    first: IncidentEvent,
-    last: IncidentEvent,
+struct AggregatedEvent<'a> {
+    first: &'a IncidentEvent,
+    last_ms: i64,
     count: usize,
     /// The section-arrival index, breaking exact first-time ties the way
     /// the TS `Map` insertion order does.
@@ -57,39 +57,26 @@ struct AggregatedEvent {
 /// and last time and the repeat count, ordered by first timestamp (TS
 /// `aggregateIncidentEvents`; the arrival order breaks exact-time ties
 /// the way the TS `Map` insertion order does).
-fn aggregate_incident_events(events: &[IncidentEvent]) -> Vec<AggregatedEvent> {
-    let mut groups: HashMap<String, AggregatedEvent> = HashMap::new();
-    for (arrival, incident) in events.iter().enumerate() {
-        let key = format!(
-            "{}|{}|{}",
-            incident.category.as_str(),
-            incident.subject,
-            incident.summary
-        );
-        match groups.get_mut(&key) {
-            Some(existing) => {
-                existing.count += 1;
-                if incident.time_ms > existing.last.time_ms {
-                    existing.last = incident.clone();
-                }
-                if incident.time_ms < existing.first.time_ms {
-                    existing.first = incident.clone();
-                }
-            }
-            None => {
-                groups.insert(
-                    key,
-                    AggregatedEvent {
-                        first: incident.clone(),
-                        last: incident.clone(),
-                        count: 1,
-                        arrival: arrival + 1,
-                    },
-                );
-            }
+fn aggregate_incident_events<'a>(
+    events: impl Iterator<Item = &'a IncidentEvent>,
+) -> Vec<AggregatedEvent<'a>> {
+    let mut groups = HashMap::new();
+    for (arrival, incident) in events.enumerate() {
+        // A section already fixes the category.
+        let key = format!("{}|{}", incident.subject, incident.summary);
+        let group = groups.entry(key).or_insert(AggregatedEvent {
+            first: incident,
+            last_ms: incident.time_ms,
+            count: 0,
+            arrival,
+        });
+        group.count += 1;
+        group.last_ms = group.last_ms.max(incident.time_ms);
+        if incident.time_ms < group.first.time_ms {
+            group.first = incident;
         }
     }
-    let mut aggregated: Vec<AggregatedEvent> = groups.into_values().collect();
+    let mut aggregated: Vec<_> = groups.into_values().collect();
     aggregated.sort_by_key(|group| (group.first.time_ms, group.arrival));
     aggregated
 }
@@ -114,22 +101,13 @@ pub(crate) fn build_incident_report(
     options: &IncidentReportOptions,
 ) -> IncidentReport {
     let worker_pids = collect_worker_pid_map(INCIDENT_RULES, entries);
-    let all_events = collect_incident_events(INCIDENT_RULES, entries, &worker_pids);
-    let mut events: Vec<IncidentEvent> = all_events
-        .iter()
-        .filter(|incident| {
-            incident.time_ms >= options.since_ms && incident.time_ms <= options.until_ms
-        })
-        .cloned()
-        .collect();
-    let mut filtered_session: Option<&str> = None;
+    let mut events = collect_incident_events(INCIDENT_RULES, entries, &worker_pids);
+    let window = options.since_ms..=options.until_ms;
+    events.retain(|incident| window.contains(&incident.time_ms));
+    let in_window = events.len();
     if let Some(session) = options.session.as_deref() {
-        let matching: Vec<IncidentEvent> = events
-            .iter()
-            .filter(|incident| session_matches(incident, session))
-            .cloned()
-            .collect();
-        if matching.is_empty() && !events.is_empty() {
+        events.retain(|incident| session_matches(incident, session));
+        if events.is_empty() && in_window != 0 {
             return IncidentReport {
                 text: format!(
                     "No daemon events between {} and {} UTC reference session \"{session}\".",
@@ -138,59 +116,16 @@ pub(crate) fn build_incident_report(
                 ),
             };
         }
-        events = matching;
-        filtered_session = Some(session);
     }
-    let reportable: Vec<IncidentEvent> = events
-        .iter()
-        .filter(|incident| incident.category != IncidentCategory::Anomaly)
-        .cloned()
+    // Keep each section's order; only non-anomalies feed the detector.
+    let logged_anomalies: Vec<_> = events
+        .extract_if(.., |incident| {
+            incident.category == IncidentCategory::Anomaly
+        })
         .collect();
-    let anomalies = compute_incident_anomalies(&reportable);
-    let mut timeline_events = events;
-    timeline_events.extend(anomalies);
-
-    let mut sections: Vec<Vec<String>> = Vec::new();
-    for (title, category) in [
-        ("Supervisor events", IncidentCategory::Supervisor),
-        ("Session anomalies", IncidentCategory::Anomaly),
-        ("Recovery", IncidentCategory::Recovery),
-    ] {
-        let section_events: Vec<IncidentEvent> = timeline_events
-            .iter()
-            .filter(|incident| incident.category == category)
-            .cloned()
-            .collect();
-        let mut lines: Vec<String> = aggregate_incident_events(&section_events)
-            .iter()
-            .map(|group| {
-                let suffix = if group.count > 1 {
-                    format!(
-                        " (x{}, until {})",
-                        group.count,
-                        format_incident_time(group.last.time_ms)
-                    )
-                } else {
-                    String::new()
-                };
-                format!(
-                    "  {}  {}  {}{}",
-                    format_incident_time(group.first.time_ms),
-                    colorize_severity(
-                        options.styling,
-                        group.first.severity,
-                        &format!("{:<8}", group.first.severity)
-                    ),
-                    group.first.summary,
-                    suffix
-                )
-            })
-            .collect();
-        if lines.is_empty() {
-            lines.push(format!("  {}", options.styling.paint(Sgr::Dim, "(none)")));
-        }
-        sections.push(vec![title.to_string()].into_iter().chain(lines).collect());
-    }
+    let anomalies = compute_incident_anomalies(&events);
+    events.extend(logged_anomalies);
+    events.extend(anomalies);
 
     let mut header = vec!["Eukhe incident timeline".to_string()];
     header.push(format!(
@@ -200,12 +135,6 @@ pub(crate) fn build_incident_report(
         format_incident_duration(options.until_ms - options.since_ms)
     ));
     if let Some(source) = options.source.as_deref() {
-        let in_window = all_events
-            .iter()
-            .filter(|incident| {
-                incident.time_ms >= options.since_ms && incident.time_ms <= options.until_ms
-            })
-            .count();
         let skipped = options.skipped_count.unwrap_or(0);
         let skipped_text = if skipped > 0 {
             format!(", {skipped} unreadable skipped")
@@ -217,17 +146,49 @@ pub(crate) fn build_incident_report(
             options.scanned_count.unwrap_or(entries.len())
         ));
     }
-    if let Some(session) = filtered_session {
+    if let Some(session) = &options.session {
         header.push(format!("Session filter: {session}"));
     }
 
     // `[...header, "", ...sections.flatMap(section => [section.title,
     // ...section.lines, ""])]` joined and trimmed.
     let mut lines = header;
-    lines.push(String::new());
-    for section in &sections {
-        lines.extend(section.iter().cloned());
+    for (title, category) in [
+        ("Supervisor events", IncidentCategory::Supervisor),
+        ("Session anomalies", IncidentCategory::Anomaly),
+        ("Recovery", IncidentCategory::Recovery),
+    ] {
         lines.push(String::new());
+        lines.push(title.to_string());
+        let section_events = events
+            .iter()
+            .filter(|incident| incident.category == category);
+        let groups = aggregate_incident_events(section_events);
+        if groups.is_empty() {
+            lines.push(format!("  {}", options.styling.paint(Sgr::Dim, "(none)")));
+        }
+        lines.extend(groups.into_iter().map(|group| {
+            let suffix = if group.count > 1 {
+                format!(
+                    " (x{}, until {})",
+                    group.count,
+                    format_incident_time(group.last_ms)
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "  {}  {}  {}{}",
+                format_incident_time(group.first.time_ms),
+                colorize_severity(
+                    options.styling,
+                    group.first.severity,
+                    &format!("{:<8}", group.first.severity)
+                ),
+                group.first.summary,
+                suffix
+            )
+        }));
     }
     let text = lines.join("\n").trim_end().to_string();
     IncidentReport { text }

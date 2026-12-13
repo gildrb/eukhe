@@ -53,8 +53,20 @@ struct Facts {
     offline: bool,
     /// The release platform of this build.
     platform: Option<&'static str>,
-    /// The running install.
-    install: InstallKind,
+    /// The running install, if the release installer owns it and it is writable.
+    install: Option<Installer>,
+}
+
+fn writable_install(kind: InstallKind) -> Option<Installer> {
+    match kind {
+        InstallKind::Installer(install) => Some(install),
+        InstallKind::ReadOnly { .. }
+        | InstallKind::Nix { .. }
+        | InstallKind::Mise { .. }
+        | InstallKind::AppBundle { .. }
+        | InstallKind::DevBuild { .. }
+        | InstallKind::Unknown { .. } => None,
+    }
 }
 
 /// Whether and where a launch checks.
@@ -73,37 +85,23 @@ fn decide(facts: Facts) -> Check {
     let Some(platform) = facts.platform else {
         return Check::Skip(Skip::NoRelease);
     };
-    match facts.install {
-        InstallKind::Installer(install) => Check::Run { install, platform },
-        InstallKind::ReadOnly { .. }
-        | InstallKind::Nix { .. }
-        | InstallKind::Mise { .. }
-        | InstallKind::AppBundle { .. }
-        | InstallKind::DevBuild { .. }
-        | InstallKind::Unknown { .. } => Check::Skip(Skip::NotOurs),
-    }
+    let Some(install) = facts.install else {
+        return Check::Skip(Skip::NotOurs);
+    };
+    Check::Run { install, platform }
 }
 
 /// The `/restart` seam of an interactive launch, with the launch's update
 /// check started behind it when the launch checks.
 pub(crate) fn launch_restarter(auto_download: bool) -> SharedRestarter {
     let install = match detect() {
-        Ok(install) => install,
+        Ok(install) => writable_install(install),
         Err(error) => {
             tracing::warn!("cannot read the running install: {error:#}");
             return Arc::new(InstallRestarter::new(None));
         }
     };
-    let writable = match &install {
-        InstallKind::Installer(install) => Some(install.clone()),
-        InstallKind::ReadOnly { .. }
-        | InstallKind::Nix { .. }
-        | InstallKind::Mise { .. }
-        | InstallKind::AppBundle { .. }
-        | InstallKind::DevBuild { .. }
-        | InstallKind::Unknown { .. } => None,
-    };
-    let restarter = Arc::new(InstallRestarter::new(writable));
+    let restarter = Arc::new(InstallRestarter::new(install.clone()));
     let check = decide(Facts {
         auto_download,
         ci: crate::config::is_truthy_env_flag(std::env::var("CI").ok().as_deref()),
@@ -194,7 +192,7 @@ mod tests {
             ci: false,
             offline: false,
             platform: Some("linux-x64"),
-            install,
+            install: writable_install(install),
         }
     }
 

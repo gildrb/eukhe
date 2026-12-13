@@ -16,7 +16,7 @@ mod swap;
 
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use eukhe_client::daemon_build::{relation, Build, Relation};
 
 use crate::daemon_discovery::{current_state_root, discover_daemons, DaemonStatus};
@@ -75,44 +75,29 @@ pub(crate) enum Mode {
 
 /// Runs `eukhe update`; returns the exit code.
 pub(crate) fn run(mode: Mode) -> i32 {
+    if let Err(error) = run_update(mode) {
+        eprintln!("Error: {error:#}");
+        return 1;
+    }
+    0
+}
+
+fn run_update(mode: Mode) -> Result<()> {
     let running = crate::config::version();
     let install = match mode {
         Mode::Check => None,
-        Mode::Install => match detect() {
-            Ok(InstallKind::Installer(install)) => Some(install),
-            Ok(other) => {
-                eprintln!("{}", refusal(&other));
-                return 1;
-            }
-            Err(error) => {
-                eprintln!("Error: {error:#}");
-                return 1;
-            }
-        },
+        Mode::Install => Some(require_installer(detect()?)?),
     };
-    let runtime = match tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("Error: cannot start the async runtime: {error}");
-            return 1;
-        }
-    };
-    match runtime.block_on(update(running, install.as_ref())) {
-        Ok(installed) => {
-            // Outside the runtime: the daemon probe runs one of its own.
-            if let Some(note) = installed.as_deref().and_then(daemon_note) {
-                println!("{note}");
-            }
-            0
-        }
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            1
-        }
+        .map_err(|error| anyhow!("cannot start the async runtime: {error}"))?;
+    let installed = runtime.block_on(update(running, install.as_ref()))?;
+    // Outside the runtime: the daemon probe runs one of its own.
+    if let Some(note) = installed.as_deref().and_then(daemon_note) {
+        println!("{note}");
     }
+    Ok(())
 }
 
 /// The kind of the running install.
@@ -225,16 +210,7 @@ async fn stage_release(
     download?;
     voice.say(&format!("Verified sha256 {sha256} against {verified}"));
     let staged = swap::unpack(&stage, &archive, &latest.version)?;
-    let (payload, placed) = swap::place(&stage, &staged, install, &latest.version)?;
-    match placed {
-        swap::Placed::Moved => {}
-        swap::Placed::Kept => voice.say(&format!(
-            "eukhe {} is already unpacked: kept {}",
-            latest.version,
-            payload.display()
-        )),
-    }
-    Ok(payload)
+    swap::place(&stage, &staged, install, &latest.version)
 }
 
 /// The note for running daemons of another version: they keep running the
@@ -259,38 +235,35 @@ fn daemon_note(version: &str) -> Option<String> {
 
 /// The refusal for an install this command does not change: what owns it
 /// and the command that updates it.
-fn refusal(kind: &InstallKind) -> String {
+fn require_installer(kind: InstallKind) -> Result<Installer> {
     match kind {
-        InstallKind::Installer(install) => format!(
-            "Error: {} is an install of the release installer",
-            install.payload.display()
-        ),
-        InstallKind::ReadOnly { dir, install } => format!(
-            "Error: {} is not writable by this user. Update the install as a user that can write it:\n  curl -fsSL https://eukhe.com/install | EUKHE_INSTALL_ROOT={} EUKHE_INSTALL_BIN_DIR={} sh",
+        InstallKind::Installer(install) => Ok(install),
+        InstallKind::ReadOnly { dir, install } => bail!(
+            "{} is not writable by this user. Update the install as a user that can write it:\n  curl -fsSL https://eukhe.com/install | EUKHE_INSTALL_ROOT={} EUKHE_INSTALL_BIN_DIR={} sh",
             dir.display(),
             shell_word(&install.root),
-            shell_word(launcher_dir(install)),
+            shell_word(launcher_dir(&install)),
         ),
-        InstallKind::Nix { exe } => format!(
-            "Error: Nix manages this eukhe ({}). Update the flake input that provides it, then rebuild:\n  nix flake update eukhe\nA nix profile install: nix profile upgrade eukhe",
+        InstallKind::Nix { exe } => bail!(
+            "Nix manages this eukhe ({}). Update the flake input that provides it, then rebuild:\n  nix flake update eukhe\nA nix profile install: nix profile upgrade eukhe",
             exe.display()
         ),
-        InstallKind::Mise { exe } => format!(
-            "Error: mise manages this eukhe ({}). Update it with:\n  mise upgrade github:gildrb/eukhe",
+        InstallKind::Mise { exe } => bail!(
+            "mise manages this eukhe ({}). Update it with:\n  mise upgrade github:gildrb/eukhe",
             exe.display()
         ),
-        InstallKind::AppBundle { app } => format!(
-            "Error: this eukhe ships inside {}. Update the app to update it.",
+        InstallKind::AppBundle { app } => bail!(
+            "this eukhe ships inside {}. Update the app to update it.",
             app.display()
         ),
-        InstallKind::DevBuild { workspace } => format!(
-            "Error: this eukhe is a cargo build of {}. Update it with:\n  git -C {} pull && cargo build --release --manifest-path {}",
+        InstallKind::DevBuild { workspace } => bail!(
+            "this eukhe is a cargo build of {}. Update it with:\n  git -C {} pull && cargo build --release --manifest-path {}",
             workspace.display(),
-            shell_word(workspace),
+            shell_word(&workspace),
             shell_word(&workspace.join("Cargo.toml")),
         ),
-        InstallKind::Unknown { exe } => format!(
-            "Error: {} is not an install of the release installer. Install eukhe with:\n  {INSTALL_COMMAND}",
+        InstallKind::Unknown { exe } => bail!(
+            "{} is not an install of the release installer. Install eukhe with:\n  {INSTALL_COMMAND}",
             exe.display()
         ),
     }
