@@ -48,28 +48,27 @@ pub(super) fn config_root(path: &Path) -> Option<PathBuf> {
         .collect::<Option<_>>()?;
     let (file, dirs) = names.split_last()?;
     let file = file.to_str()?;
-    let up = match (dirs, file) {
-        ([.., config, mise, conf], _)
+    let root = match (dirs, file) {
+        ([root @ .., config, mise, conf], _)
             if *config == ".config" && *mise == "mise" && *conf == "conf.d" && is_toml(file) =>
         {
-            3
+            root
         }
-        ([.., config, mise], "config.toml" | "config.local.toml")
+        ([root @ .., config, mise], "config.toml" | "config.local.toml")
             if *config == ".config" && *mise == "mise" =>
         {
-            2
+            root
         }
-        ([.., config], "mise.toml") if *config == ".config" => 1,
-        ([.., mise], "config.toml" | "config.local.toml")
+        ([root @ .., config], "mise.toml") if *config == ".config" => root,
+        ([root @ .., mise], "config.toml" | "config.local.toml")
             if *mise == "mise" || *mise == ".mise" =>
         {
-            1
+            root
         }
-        (_, file) if is_root_config(file) => 0,
+        (_, file) if is_root_config(file) => dirs,
         _ => return None,
     };
-    let root: PathBuf = dirs.get(..dirs.len().checked_sub(up)?)?.iter().collect();
-    Some(root)
+    Some(root.iter().collect())
 }
 
 fn is_toml(name: &str) -> bool {

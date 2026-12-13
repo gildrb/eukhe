@@ -145,16 +145,8 @@ fn stats(dir: &Path, paths: BTreeSet<PathBuf>) -> TreeStamp {
         if path.starts_with(EUKHE_DIR) {
             continue;
         }
-        let stat = match fs::symlink_metadata(dir.join(&path)) {
-            Ok(meta) => Some(Stat::of(&meta)),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
-            {
-                None
-            }
+        let stat = match files::listed(fs::symlink_metadata(dir.join(&path))) {
+            Ok(meta) => meta.as_ref().map(Stat::of),
             Err(error) => {
                 return TreeStamp::Missing(format!("{} cannot be read: {error}", path.display()))
             }

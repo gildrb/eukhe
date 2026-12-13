@@ -84,6 +84,11 @@ const CONFLICTS: &str = "conflicts";
 /// home directory without git must not clone it whole.
 pub const MAX_WORKSPACE_FILES: usize = 100_000;
 
+fn tree_root(dir: &Path) -> Option<&Path> {
+    dir.parent()
+        .filter(|_| dir.file_name() == Some(OsStr::new(TREE)))
+}
+
 /// The variable a command run in `dir` gets so mise trusts there what the
 /// parent's workspace trusts, when `dir` is a child's live copy (the
 /// `tree/` of a created workspace not yet closed): its name
@@ -92,9 +97,7 @@ pub const MAX_WORKSPACE_FILES: usize = 100_000;
 /// whose parent trusts no mise config.
 #[must_use]
 pub fn tool_env(dir: &Path) -> Option<(&'static str, String)> {
-    let root = dir
-        .parent()
-        .filter(|_| dir.file_name() == Some(OsStr::new(TREE)))?;
+    let root = tree_root(dir)?;
     if !fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
         return None;
     }
@@ -237,10 +240,7 @@ impl ChildWorkspace {
     /// The workspace whose child copy is `dir`, its copies there (handed
     /// back or not); `None` when `dir` is no child's copy.
     pub(crate) fn copy_at(dir: &Path) -> Option<Self> {
-        let root = dir
-            .parent()
-            .filter(|_| dir.file_name() == Some(TREE.as_ref()))?;
-        let workspace = Self::at(root.to_path_buf());
+        let workspace = Self::at(tree_root(dir)?.to_path_buf());
         workspace.has_copies().then_some(workspace)
     }
 
@@ -387,16 +387,11 @@ impl ChildWorkspace {
     pub async fn close(&self) -> anyhow::Result<()> {
         let root = self.root.clone();
         tokio::task::spawn_blocking(move || {
-            let Some(manifest) = read_json::<Manifest>(&root.join(MANIFEST))? else {
-                anyhow::bail!(
-                    "{} is not a child workspace (no {MANIFEST})",
-                    root.display()
-                );
-            };
+            let parent = workspace_parent(&root)?;
             if !root.join(HANDBACK).is_file() {
                 anyhow::bail!("{} is not handed back (no {HANDBACK})", root.display());
             }
-            Ok(finish(&root, &manifest.parent)?)
+            Ok(finish(&root, &parent)?)
         })
         .await?
     }
@@ -409,22 +404,27 @@ impl ChildWorkspace {
     #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
     pub async fn remove(&self) -> anyhow::Result<()> {
         let root = self.root.clone();
-        tokio::task::spawn_blocking(move || match fs::remove_dir_all(&root) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            removed => removed,
-        })
-        .await??;
+        tokio::task::spawn_blocking(move || files::if_present(fs::remove_dir_all(&root))).await??;
         Ok(())
     }
 }
 
 /// `path`'s JSON value; `None` when there is no file.
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<Option<T>> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
+    let Some(bytes) = files::if_present(fs::read(path))? else {
+        return Ok(None);
+    };
+    Ok(Some(serde_json::from_slice(&bytes)?))
+}
+
+fn workspace_parent(root: &Path) -> anyhow::Result<PathBuf> {
+    let Some(manifest) = read_json::<Manifest>(&root.join(MANIFEST))? else {
+        anyhow::bail!(
+            "{} is not a child workspace (no {MANIFEST})",
+            root.display()
+        );
+    };
+    Ok(manifest.parent)
 }
 
 /// Write `value` to `path` in one rename, synced.
@@ -479,28 +479,25 @@ fn copy_in(
     paths: &BTreeSet<PathBuf>,
 ) -> anyhow::Result<CopyReport> {
     for dir in [root, staging] {
-        match fs::remove_dir_all(dir) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            removed => removed?,
-        }
+        files::if_present(fs::remove_dir_all(dir))?;
     }
-    fs::create_dir_all(staging.join(BASE))?;
-    fs::create_dir_all(staging.join(TREE))?;
+    let base_dir = staging.join(BASE);
+    let tree = staging.join(TREE);
+    fs::create_dir_all(&base_dir)?;
+    fs::create_dir_all(&tree)?;
     let mut report = CopyReport {
         files: 0,
         cloned: 0,
         copied: 0,
     };
     for path in paths {
-        let base = staging.join(BASE).join(path);
+        let base = base_dir.join(path);
         // The child's copy clones the base, not the parent: when the
         // parent sits on another filesystem only the base is a plain copy.
-        let copies = [
-            (parent.join(path), base.clone()),
-            (base, staging.join(TREE).join(path)),
-        ];
-        for (from, to) in copies {
-            match files::copy_entry(&from, &to)? {
+        let source = parent.join(path);
+        let target = tree.join(path);
+        for (from, to) in [(&source, &base), (&base, &target)] {
+            match files::copy_entry(from, to)? {
                 Copied::Cloned => report.cloned += 1,
                 Copied::Plain => report.copied += 1,
                 // Gone since the listing, or a directory (a submodule).
@@ -508,7 +505,7 @@ fn copy_in(
             }
         }
     }
-    report.files = files::walk(&staging.join(BASE), Listing::All)?.len() as u64;
+    report.files = files::walk(&base_dir, Listing::All)?.len() as u64;
     Ok(report)
 }
 
@@ -547,11 +544,10 @@ fn blocked(parent: &Path, path: &Path) -> io::Result<bool> {
         if dir.as_os_str().is_empty() {
             continue;
         }
-        match fs::symlink_metadata(parent.join(dir)) {
-            Ok(meta) if !meta.is_dir() => return Ok(true),
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        if files::if_present(fs::symlink_metadata(parent.join(dir)))?
+            .is_some_and(|meta| !meta.is_dir())
+        {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -571,13 +567,7 @@ fn hand_back_at(
             units.len()
         );
     }
-    let Some(manifest) = read_json::<Manifest>(&root.join(MANIFEST))? else {
-        anyhow::bail!(
-            "{} is not a child workspace (no {MANIFEST})",
-            root.display()
-        );
-    };
-    let parent = manifest.parent;
+    let parent = workspace_parent(root)?;
     if let Some(done) = read_json::<ScopedHandback>(&root.join(HANDBACK))? {
         return Ok(done);
     }
@@ -646,18 +636,12 @@ fn hand_back_at(
 fn finish(root: &Path, parent: &Path) -> io::Result<()> {
     let tree = root.join(TREE);
     for dir in [&root.join(BASE), &tree] {
-        match fs::symlink_metadata(dir) {
-            Ok(meta) if meta.file_type().is_dir() => fs::remove_dir_all(dir)?,
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        if files::if_present(fs::symlink_metadata(dir))?.is_some_and(|meta| meta.is_dir()) {
+            fs::remove_dir_all(dir)?;
         }
     }
-    match fs::symlink_metadata(&tree) {
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            std::os::unix::fs::symlink(parent, &tree)
-        }
-        Err(error) => Err(error),
+    if files::if_present(fs::symlink_metadata(&tree))?.is_none() {
+        std::os::unix::fs::symlink(parent, &tree)?;
     }
+    Ok(())
 }

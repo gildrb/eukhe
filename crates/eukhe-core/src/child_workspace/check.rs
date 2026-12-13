@@ -105,7 +105,7 @@ impl CheckRun {
                     }
                 };
                 let verdict = outcome.verdict();
-                let head = if lines.is_empty() {
+                let mut text = if lines.is_empty() {
                     format!("Check `{command}`: {verdict} in {seconds}.{tenths} s.")
                 } else {
                     format!(
@@ -113,15 +113,15 @@ impl CheckRun {
                         lines.join(" | ")
                     )
                 };
-                let head = match workspace.text("the check") {
-                    Some(drift) => format!("{head}\n{drift}"),
-                    None => head,
-                };
-                if output.is_empty() {
-                    head
-                } else {
-                    format!("{head}\n{output}")
+                if let Some(drift) = workspace.text("the check") {
+                    text.push('\n');
+                    text.push_str(&drift);
                 }
+                if !output.is_empty() {
+                    text.push('\n');
+                    text.push_str(output);
+                }
+                text
             }
         }
     }
@@ -162,12 +162,8 @@ pub async fn run_check(
     config: &CheckConfig,
     report: &(dyn Fn(CheckReport) + Sync),
 ) -> CheckRun {
-    let command = match &config.command {
-        Some(command) => command.clone(),
-        None => match detect(dir, touched) {
-            Some(command) => command,
-            None => return CheckRun::None,
-        },
+    let Some(command) = config.command.clone().or_else(|| detect(dir, touched)) else {
+        return CheckRun::None;
     };
     let before = TreeStamp::take(dir).await;
     let started = Instant::now();

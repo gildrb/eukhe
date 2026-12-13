@@ -296,8 +296,6 @@ fn build_manifest(
     crate::platform::perms::create_dir_all_private(&blobs_dir)
         .map_err(|error| io_error(&blobs_dir, error))?;
     tighten_private(&blobs_dir)?;
-    let mut captured: Vec<CapturedEntry> = Vec::new();
-    let mut excluded: Vec<ExcludedEntry> = Vec::new();
     let mut total_bytes: u64 = 0;
     // One path, one row: `git rm --cached` leaves a tracked deletion and
     // the same path back as untracked in one `git status` run. The later
@@ -312,80 +310,13 @@ fn build_manifest(
         }
     }
     delta_rows.reverse();
-    for entry in delta_rows {
-        let path = entry.path();
-        if !is_safe_relative_path(path) {
-            return Err(SnapshotError::MalformedStatus {
-                detail: format!("unsafe path {path:?}"),
-            });
-        }
-        if is_secret_path(path) {
-            excluded.push(ExcludedEntry {
-                path: path.to_string(),
-                reason: ExcludeReason::Secret,
-            });
-            continue;
-        }
-        let gitlink = matches!(entry, StatusEntry::Tracked { gitlink: true, .. });
-        if gitlink {
-            // A submodule reference's content is never captured; only its
-            // absence from the worktree is recorded (as a deletion). The
-            // probe refuses symlinked ancestors like every other read and
-            // classifies the leaf kind WITHOUT reading content: the
-            // bytes a replaced gitlink's stand-in file would cost are
-            // discarded anyway, so they never touch the read budget.
-            match open_leaf(worktree_root, path, 0, true) {
-                Ok(OpenLeaf::Missing) => captured.push(CapturedEntry::Deleted {
-                    path: path.to_string(),
-                    status: entry_status(entry),
-                }),
-                Ok(OpenLeaf::AncestorSymlink) => excluded.push(ExcludedEntry {
-                    path: path.to_string(),
-                    reason: ExcludeReason::SymlinkedAncestor,
-                }),
-                Ok(OpenLeaf::File { .. } | OpenLeaf::Symlink { .. } | OpenLeaf::NotRegularFile) => {
-                    excluded.push(ExcludedEntry {
-                        path: path.to_string(),
-                        reason: ExcludeReason::Submodule,
-                    });
-                }
-                Err(error) => return Err(io_error(&worktree_root.join(path), error)),
-            }
-            continue;
-        }
-        let is_untracked = matches!(entry, StatusEntry::Untracked { .. });
-        if is_untracked && path.ends_with('/') {
-            // A directory git declined to recurse into: a nested
-            // repository, shipped whole by other means or not at all.
-            excluded.push(ExcludedEntry {
-                path: path.to_string(),
-                reason: ExcludeReason::NestedRepository,
-            });
-            continue;
-        }
-        match capture_leaf(
-            worktree_root,
-            &blobs_dir,
-            path,
-            &entry_status(entry),
-            None,
-            limits,
-            &mut total_bytes,
-        )? {
-            LeafOutcome::Entry(entry) => captured.push(entry),
-            LeafOutcome::Excluded(reason) => excluded.push(ExcludedEntry {
-                path: path.to_string(),
-                reason,
-            }),
-            // A tracked path missing from the worktree is a deletion; an
-            // untracked path that vanished mid-capture never existed.
-            LeafOutcome::Missing if !is_untracked => captured.push(CapturedEntry::Deleted {
-                path: path.to_string(),
-                status: entry_status(entry),
-            }),
-            LeafOutcome::Missing => {}
-        }
-    }
+    let (captured, excluded) = capture_layer(
+        worktree_root,
+        &blobs_dir,
+        delta_rows.into_iter().map(Source::Delta),
+        limits,
+        &mut total_bytes,
+    )?;
     let baseline = match (&status.head_commit, baseline_mode) {
         (None, _) => None,
         (Some(_), BaselineMode::External) => Some(Baseline::External),
@@ -396,58 +327,18 @@ fn build_manifest(
             // No history ships and the same secret denylist applies; a
             // credential under an innocuous name still stages, in either
             // layer.
-            let covered: HashSet<&str> = status.entries.iter().map(StatusEntry::path).collect();
-            let mut entries: Vec<CapturedEntry> = Vec::new();
-            let mut baseline_excluded: Vec<ExcludedEntry> = Vec::new();
-            for tree_entry in head_tree {
-                if covered.contains(tree_entry.path.as_str()) {
-                    continue;
-                }
-                if tree_entry.gitlink {
-                    baseline_excluded.push(ExcludedEntry {
-                        path: tree_entry.path.clone(),
-                        reason: ExcludeReason::Submodule,
-                    });
-                    continue;
-                }
-                match capture_leaf(
-                    worktree_root,
-                    &blobs_dir,
-                    &tree_entry.path,
-                    &tree_entry.mode,
-                    Some(tree_entry),
-                    limits,
-                    &mut total_bytes,
-                )? {
-                    LeafOutcome::Entry(entry) => entries.push(entry),
-                    LeafOutcome::Excluded(reason) => baseline_excluded.push(ExcludedEntry {
-                        path: tree_entry.path.clone(),
-                        reason,
-                    }),
-                    LeafOutcome::Missing if tree_entry.skip_worktree => {
-                        baseline_excluded.push(ExcludedEntry {
-                            path: tree_entry.path.clone(),
-                            reason: ExcludeReason::SkipWorktree,
-                        });
-                    }
-                    // The path HEAD records is absent from the worktree
-                    // (or turned into something unreadable): the baseline
-                    // can no longer be the stated commit, so the snapshot
-                    // fails loudly rather than omitting silently.
-                    LeafOutcome::Missing => {
-                        return Err(SnapshotError::ConcurrentMutation {
-                            detail: format!(
-                                "{:?} vanished from the worktree during capture",
-                                tree_entry.path
-                            ),
-                        })
-                    }
-                }
-            }
-            Some(Baseline::HeadTree {
-                entries,
-                excluded: baseline_excluded,
-            })
+            let uncovered = head_tree
+                .iter()
+                .filter(|entry| !seen.contains(entry.path.as_str()))
+                .map(Source::Head);
+            let (entries, excluded) = capture_layer(
+                worktree_root,
+                &blobs_dir,
+                uncovered,
+                limits,
+                &mut total_bytes,
+            )?;
+            Some(Baseline::HeadTree { entries, excluded })
         }
     };
     Ok(SnapshotManifest {
@@ -457,6 +348,25 @@ fn build_manifest(
         captured,
         excluded,
     })
+}
+
+/// Both child workspaces and the offline verifier hash a file to EOF.
+/// A read failure, even after some content, invalidates the digest.
+pub(crate) fn file_digest(
+    path: &Path,
+    buffer_size: usize,
+) -> std::io::Result<sha2::digest::Output<Sha256>> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; buffer_size];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(hasher.finalize());
+        }
+        hasher.update(&buffer[..read]);
+    }
 }
 
 /// The git blob object id of `content` (`git hash-object` equivalent):
@@ -480,12 +390,39 @@ pub(crate) fn git_blob_oid(content: &[u8], sha256: bool) -> String {
     digest
 }
 
+/// The git record determines what an absent or replaced leaf means.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Delta(&'a StatusEntry),
+    Head(&'a HeadTreeEntry),
+}
+
 /// What a single path's worktree leaf turned out to be.
 #[derive(Debug)]
 enum LeafOutcome {
     Entry(CapturedEntry),
-    Excluded(ExcludeReason),
+    Excluded(ExcludedEntry),
+    /// An untracked path that vanished before capture.
     Missing,
+}
+
+fn capture_layer<'a>(
+    worktree_root: &Path,
+    blobs_dir: &Path,
+    sources: impl Iterator<Item = Source<'a>>,
+    limits: &SnapshotLimits,
+    total_bytes: &mut u64,
+) -> Result<(Vec<CapturedEntry>, Vec<ExcludedEntry>), SnapshotError> {
+    let mut entries = Vec::new();
+    let mut excluded = Vec::new();
+    for source in sources {
+        match capture_leaf(worktree_root, blobs_dir, source, limits, total_bytes)? {
+            LeafOutcome::Entry(entry) => entries.push(entry),
+            LeafOutcome::Excluded(entry) => excluded.push(entry),
+            LeafOutcome::Missing => {}
+        }
+    }
+    Ok((entries, excluded))
 }
 
 /// What a path's leaf opened as, with every component walked via
@@ -531,9 +468,9 @@ fn open_leaf(
     let dir_flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
     let root = openat(None, root, dir_flags, Mode::empty()).map_err(io_from_errno)?;
     let mut dir = FdGuard(root);
-    let components: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
-    for component in &components[..components.len().saturating_sub(1)] {
-        let component = *component;
+    let mut components = path.split('/').filter(|component| !component.is_empty());
+    let leaf = components.next_back();
+    for component in components {
         let fd = match openat(Some(dir.0), component, dir_flags, Mode::empty()) {
             Ok(fd) => FdGuard(fd),
             // The O_DIRECTORY|O_NOFOLLOW open of a symlink fails ELOOP
@@ -557,8 +494,7 @@ fn open_leaf(
         };
         dir = fd;
     }
-    if let Some(leaf) = components.last() {
-        let leaf = *leaf;
+    if let Some(leaf) = leaf {
         // O_NONBLOCK: opening a FIFO (or a device) read-only blocks
         // until a writer or driver appears - an untracked FIFO in
         // the worktree would otherwise hang the whole capture. Regular
@@ -575,36 +511,26 @@ fn open_leaf(
                 let metadata = fstat(fd.0).map_err(io_from_errno)?;
                 let mode = nix::sys::stat::SFlag::from_bits_truncate(metadata.st_mode);
                 if mode.contains(nix::sys::stat::SFlag::S_IFREG) {
-                    if classify_only {
-                        // A kind-only probe (the replaced-gitlink path):
-                        // the leaf is classified from the fstat alone, so
-                        // discarded bytes never reach the read budget.
-                        return Ok(OpenLeaf::File {
-                            content: Vec::new(),
-                            executable: metadata.st_mode & 0o111 != 0,
-                        });
-                    }
+                    // A replaced gitlink is classified from the fstat
+                    // alone: discarded bytes never reach the read budget.
                     let mut content = Vec::new();
-                    let mut buffer = vec![0u8; 128 * 1024];
-                    loop {
-                        let read = nix::unistd::read(fd.0, &mut buffer).map_err(io_from_errno)?;
-                        if read == 0 {
-                            return Ok(OpenLeaf::File {
-                                content,
-                                executable: metadata.st_mode & 0o111 != 0,
-                            });
-                        }
-                        content.extend_from_slice(&buffer[..read]);
-                        // Past the caller's cap, stop reading: the size
-                        // check errors on the oversized capture instead
-                        // of buffering an unbounded raced-grown file.
-                        if content.len() > max_bytes {
-                            return Ok(OpenLeaf::File {
-                                content,
-                                executable: metadata.st_mode & 0o111 != 0,
-                            });
+                    if !classify_only {
+                        let mut buffer = vec![0u8; 128 * 1024];
+                        // Keep the first chunk past the cap for the size
+                        // diagnostic, then stop even if the file grows.
+                        while content.len() <= max_bytes {
+                            let read =
+                                nix::unistd::read(fd.0, &mut buffer).map_err(io_from_errno)?;
+                            if read == 0 {
+                                break;
+                            }
+                            content.extend_from_slice(&buffer[..read]);
                         }
                     }
+                    return Ok(OpenLeaf::File {
+                        content,
+                        executable: metadata.st_mode & 0o111 != 0,
+                    });
                 }
                 // A directory, fifo, socket, or device: not portable
                 // content.
@@ -639,53 +565,84 @@ fn io_from_errno(errno: nix::errno::Errno) -> std::io::Error {
 /// Classify and stage one path's worktree leaf: a regular file becomes a
 /// content-addressed blob (owner-only mode), an in-root symlink a link
 /// entry, and anything deliberately uncaptured an exclusion reason.
-/// `expected`, when present, is HEAD's `ls-tree` record for the path: the
-/// captured bytes and mode are verified against it, so a worktree that
-/// mutates under the capture fails loudly instead of shipping a baseline
-/// that is not the stated commit.
+/// A baseline capture checks both the bytes and mode against HEAD's
+/// `ls-tree` record before it ships.
 fn capture_leaf(
     worktree_root: &Path,
     blobs_dir: &Path,
-    path: &str,
-    status: &str,
-    expected: Option<&HeadTreeEntry>,
+    source: Source<'_>,
     limits: &SnapshotLimits,
     total_bytes: &mut u64,
 ) -> Result<LeafOutcome, SnapshotError> {
+    let (path, status, gitlink, expected) = match source {
+        Source::Delta(StatusEntry::Tracked { path, xy, gitlink }) => {
+            (path, xy.as_str(), *gitlink, None)
+        }
+        Source::Delta(StatusEntry::Untracked { path }) => (path, "??", false, None),
+        Source::Head(entry) => (&entry.path, entry.mode.as_str(), false, Some(entry)),
+    };
+    let exclude = |reason| {
+        Ok(LeafOutcome::Excluded(ExcludedEntry {
+            path: path.clone(),
+            reason,
+        }))
+    };
+    if expected.is_none() && !is_safe_relative_path(path) {
+        return Err(SnapshotError::MalformedStatus {
+            detail: format!("unsafe path {path:?}"),
+        });
+    }
+    // HEAD gitlinks are never probed. Delta gitlinks, like every
+    // other changed path, are filtered for secrets before any probe.
+    if expected.is_some_and(|entry| entry.gitlink) {
+        return exclude(ExcludeReason::Submodule);
+    }
     if is_secret_path(path) {
-        return Ok(LeafOutcome::Excluded(ExcludeReason::Secret));
+        return exclude(ExcludeReason::Secret);
+    }
+    if matches!(source, Source::Delta(StatusEntry::Untracked { .. })) && path.ends_with('/') {
+        return exclude(ExcludeReason::NestedRepository);
     }
     let cap = usize::try_from(limits.max_file_bytes).unwrap_or(usize::MAX);
-    let absolute = worktree_root.join(path);
-    match open_leaf(worktree_root, path, cap, false) {
-        Ok(OpenLeaf::AncestorSymlink) => {
-            Ok(LeafOutcome::Excluded(ExcludeReason::SymlinkedAncestor))
+    let leaf = open_leaf(worktree_root, path, cap, gitlink)
+        .map_err(|error| io_error(&worktree_root.join(path), error))?;
+    match leaf {
+        OpenLeaf::AncestorSymlink => exclude(ExcludeReason::SymlinkedAncestor),
+        OpenLeaf::Missing => match source {
+            Source::Delta(StatusEntry::Untracked { .. }) => Ok(LeafOutcome::Missing),
+            Source::Delta(StatusEntry::Tracked { .. }) => {
+                Ok(LeafOutcome::Entry(CapturedEntry::Deleted {
+                    path: path.clone(),
+                    status: status.to_string(),
+                }))
+            }
+            Source::Head(entry) if entry.skip_worktree => exclude(ExcludeReason::SkipWorktree),
+            Source::Head(_) => Err(SnapshotError::ConcurrentMutation {
+                detail: format!("{path:?} vanished from the worktree during capture"),
+            }),
+        },
+        OpenLeaf::NotRegularFile | OpenLeaf::Symlink { .. } | OpenLeaf::File { .. } if gitlink => {
+            exclude(ExcludeReason::Submodule)
         }
-        Ok(OpenLeaf::Missing) => Ok(LeafOutcome::Missing),
-        Ok(OpenLeaf::NotRegularFile) => Ok(LeafOutcome::Excluded(ExcludeReason::NotRegularFile)),
-        Ok(OpenLeaf::Symlink { target }) => {
+        OpenLeaf::NotRegularFile => exclude(ExcludeReason::NotRegularFile),
+        OpenLeaf::Symlink { target } => {
             if symlink_target_stays_inside(path, &target) {
                 if let Some(expected) = expected {
-                    verify_against_head(
-                        path,
-                        "120000",
-                        &git_blob_oid(target.as_bytes(), expected.oid.len() == SHA256_OID_HEX_LEN),
-                        expected,
-                    )?;
+                    verify_against_head(expected, "120000", target.as_bytes())?;
                 }
                 Ok(LeafOutcome::Entry(CapturedEntry::Symlink {
-                    path: path.to_string(),
+                    path: path.clone(),
                     status: status.to_string(),
                     target,
                 }))
             } else {
-                Ok(LeafOutcome::Excluded(ExcludeReason::EscapingSymlink))
+                exclude(ExcludeReason::EscapingSymlink)
             }
         }
-        Ok(OpenLeaf::File {
+        OpenLeaf::File {
             content,
-            executable,
-        }) => {
+            mut executable,
+        } => {
             if content.len() as u64 > limits.max_file_bytes {
                 return Err(limit_error(
                     "max_file_bytes",
@@ -706,22 +663,12 @@ fn capture_leaf(
                     ),
                 ));
             }
-            let mut executable = executable;
             if let Some(expected) = expected {
-                let oid = git_blob_oid(&content, expected.oid.len() == SHA256_OID_HEX_LEN);
-                if expected.oid == oid {
-                    // A clean leaf restates HEAD's own mode: the object
-                    // id is the mutation check, and the filesystem bit
-                    // is not git's truth under core.filemode=false
-                    // (FAT/exFAT and other mounts without mode bits).
-                    executable = expected.mode == "100755";
-                }
-                verify_against_head(
-                    path,
-                    if executable { "100755" } else { "100644" },
-                    &oid,
-                    expected,
-                )?;
+                // Restate HEAD's mode even on core.filemode=false mounts.
+                // The object id is checked before the mode.
+                executable = expected.mode == "100755";
+                let mode = if executable { "100755" } else { "100644" };
+                verify_against_head(expected, mode, &content)?;
             }
             let sha256 = format!("{:x}", Sha256::digest(&content));
             let blob = blobs_dir.join(&sha256);
@@ -730,14 +677,13 @@ fn capture_leaf(
                 tighten_private_file(&blob)?;
             }
             Ok(LeafOutcome::Entry(CapturedEntry::File {
-                path: path.to_string(),
+                path: path.clone(),
                 status: status.to_string(),
                 sha256,
                 bytes: content.len() as u64,
                 executable,
             }))
         }
-        Err(error) => Err(io_error(&absolute, error)),
     }
 }
 
@@ -746,11 +692,12 @@ fn capture_leaf(
 /// object id. Any mismatch is a concurrent worktree mutation, a loud
 /// error rather than a silently wrong baseline.
 fn verify_against_head(
-    path: &str,
-    mode: &str,
-    oid: &str,
     expected: &HeadTreeEntry,
+    mode: &str,
+    content: &[u8],
 ) -> Result<(), SnapshotError> {
+    let path = &expected.path;
+    let oid = git_blob_oid(content, expected.oid.len() == SHA256_OID_HEX_LEN);
     // The object id is the primary mutation detector; the mode is
     // secondary (a host without an observable executable bit reports
     // its derived mode as 100644, so a mutated file must fail on the
@@ -831,15 +778,6 @@ fn write_manifest(
     Ok(manifest_path)
 }
 
-/// The `git status` XY pair for an entry, or `"??"` for untracked paths;
-/// recorded in the manifest for diagnostics.
-fn entry_status(entry: &StatusEntry) -> String {
-    match entry {
-        StatusEntry::Tracked { xy, .. } => xy.clone(),
-        StatusEntry::Untracked { .. } => "??".to_string(),
-    }
-}
-
 /// File names never captured, tracked or not: credential-shaped locals
 /// that must not ride along to a remote staging area. Deliberately small
 /// and exact - broadening the list is a policy decision, not a drive-by.
@@ -856,10 +794,7 @@ pub(crate) fn is_secret_path(path: &str) -> bool {
         "id_ed25519",
     ];
     const SECRET_SUFFIXES: &[&str] = &[".pem", ".key", ".p12", ".pfx"];
-    let name = match path.rsplit_once('/') {
-        Some((_, name)) => name,
-        None => path,
-    };
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
     EXACT_NAMES.contains(&name)
         || name.starts_with(".env.")
         || SECRET_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))

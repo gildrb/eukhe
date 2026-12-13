@@ -12,7 +12,7 @@ use super::manifest::{is_safe_relative_path, symlink_target_stays_inside};
 use super::{
     build_manifest, capture_leaf, create_workspace_snapshot, git_blob_oid, is_secret_path,
     verify_workspace_snapshot, Baseline, BaselineMode, CapturedEntry, ExcludeReason, ExcludedEntry,
-    LeafOutcome, SnapshotError, SnapshotLimits, SnapshotManifest,
+    LeafOutcome, SnapshotError, SnapshotLimits, SnapshotManifest, Source,
 };
 use super::{open_leaf, OpenLeaf};
 
@@ -841,9 +841,7 @@ fn baseline_rejects_concurrent_mutation_loudly() {
     let outcome = capture_leaf(
         root.path(),
         &blobs,
-        "a.txt",
-        "100644",
-        Some(&expected),
+        Source::Head(&expected),
         &limits,
         &mut total_bytes,
     )
@@ -854,9 +852,7 @@ fn baseline_rejects_concurrent_mutation_loudly() {
     let error = capture_leaf(
         root.path(),
         &blobs,
-        "a.txt",
-        "100644",
-        Some(&mutated),
+        Source::Head(&mutated),
         &limits,
         &mut total_bytes,
     )

@@ -73,11 +73,8 @@ pub(super) async fn make(root: &Path, base: &Path, tree: &Path) -> anyhow::Resul
         Ok(None) => Ok(GitView::NoGit),
         Err(error) => Err(error),
     };
-    match tokio::fs::remove_dir_all(&staging).await {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            tracing::warn!(%error, staging = %staging.display(), "cannot remove a git staging dir");
-        }
-        Ok(()) | Err(_) => {}
+    if let Err(error) = super::files::if_present(tokio::fs::remove_dir_all(&staging).await) {
+        tracing::warn!(%error, staging = %staging.display(), "cannot remove a git staging dir");
     }
     view
 }

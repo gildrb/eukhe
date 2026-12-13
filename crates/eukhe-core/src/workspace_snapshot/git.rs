@@ -365,8 +365,11 @@ fn parse_tracked_record(record: &str) -> Result<StatusEntry, SnapshotError> {
     let malformed = |detail: String| SnapshotError::MalformedStatus {
         detail: format!("malformed status record {record:?}: {detail}"),
     };
-    let conflict = record.starts_with("u ");
-    let field_count = if conflict { 11 } else { 9 };
+    let (field_count, gitlink_modes) = if record.starts_with("u ") {
+        (11, 5..=6)
+    } else {
+        (9, 4..=5)
+    };
     let fields: Vec<&str> = record.splitn(field_count, ' ').collect();
     if fields.len() != field_count {
         return Err(malformed(format!(
@@ -384,11 +387,7 @@ fn parse_tracked_record(record: &str) -> Result<StatusEntry, SnapshotError> {
     }
     // Field 2 is the submodule state; the mode fields follow, ending at
     // the worktree mode right before the hash fields.
-    let gitlink = if conflict {
-        fields[5] == GITLINK_MODE || fields[6] == GITLINK_MODE
-    } else {
-        fields[4] == GITLINK_MODE || fields[5] == GITLINK_MODE
-    };
+    let gitlink = fields[gitlink_modes].contains(&GITLINK_MODE);
     Ok(StatusEntry::Tracked {
         path: path.to_string(),
         xy: xy.to_string(),

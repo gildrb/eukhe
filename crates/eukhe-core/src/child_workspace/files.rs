@@ -5,17 +5,33 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-
-use sha2::{Digest, Sha256};
 
 use crate::workspace_snapshot::git::git_command;
 
 /// The suffix of the copy [`replace`] stages beside its target.
 pub(super) const STAGED_SUFFIX: &str = ".eukhe-handback";
+
+/// An absent entry is fine during cleanup. A non-directory ancestor
+/// still blocks the operation and must surface as an error.
+pub(super) fn if_present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        other => other.map(Some),
+    }
+}
+
+/// A listed source may disappear or lose an ancestor directory before
+/// it is copied, compared or stamped.
+pub(super) fn listed<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Err(error) if gone(&error) => Ok(None),
+        other => other.map(Some),
+    }
+}
 
 /// The content of one path: a file (the digest of its bytes and its
 /// executable bit) or a symlink (its target). A directory is no content.
@@ -28,17 +44,8 @@ pub(super) enum Content {
 /// The content of `path`; `None` when there is no file or symlink (also
 /// when one of its directories is a file).
 pub(super) fn content(path: &Path) -> io::Result<Option<Content>> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return Ok(None)
-        }
-        Err(error) => return Err(error),
+    let Some(meta) = listed(fs::symlink_metadata(path))? else {
+        return Ok(None);
     };
     if meta.file_type().is_symlink() {
         return Ok(Some(Content::Link(fs::read_link(path)?)));
@@ -46,18 +53,8 @@ pub(super) fn content(path: &Path) -> io::Result<Option<Content>> {
     if !meta.is_file() {
         return Ok(None);
     }
-    let mut file = fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buffer[..n]);
-    }
     Ok(Some(Content::File {
-        digest: hasher.finalize().into(),
+        digest: crate::workspace_snapshot::file_digest(path, 64 * 1024)?.into(),
         executable: meta.permissions().mode() & 0o111 != 0,
     }))
 }
@@ -79,19 +76,15 @@ pub(super) enum Copied {
 /// directories. A file is cloned (FICLONE on Linux, clonefile on macOS)
 /// where the filesystem shares extents, else copied.
 pub(super) fn copy_entry(from: &Path, to: &Path) -> io::Result<Copied> {
-    let meta = match fs::symlink_metadata(from) {
-        Ok(meta) => meta,
-        Err(error) if gone(&error) => return Ok(Copied::Skipped),
-        Err(error) => return Err(error),
+    let Some(meta) = listed(fs::symlink_metadata(from))? else {
+        return Ok(Copied::Skipped);
     };
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir)?;
     }
     if meta.file_type().is_symlink() {
-        let target = match fs::read_link(from) {
-            Ok(target) => target,
-            Err(error) if gone(&error) => return Ok(Copied::Skipped),
-            Err(error) => return Err(error),
+        let Some(target) = listed(fs::read_link(from))? else {
+            return Ok(Copied::Skipped);
         };
         std::os::unix::fs::symlink(target, to)?;
         return Ok(Copied::Cloned);
@@ -104,11 +97,7 @@ pub(super) fn copy_entry(from: &Path, to: &Path) -> io::Result<Copied> {
     }
     // `fs::copy` opens `from` before it creates `to`: a source gone since
     // its metadata leaves no file behind.
-    match fs::copy(from, to) {
-        Ok(_) => Ok(Copied::Plain),
-        Err(error) if gone(&error) => Ok(Copied::Skipped),
-        Err(error) => Err(error),
-    }
+    Ok(listed(fs::copy(from, to))?.map_or(Copied::Skipped, |_| Copied::Plain))
 }
 
 /// `error` says the path is not there (any more): no entry, or one of its
@@ -177,10 +166,8 @@ pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
     staged_name.push(name);
     staged_name.push(STAGED_SUFFIX);
     let staged = dir.join(staged_name);
-    match fs::symlink_metadata(&staged) {
-        Ok(_) => fs::remove_file(&staged)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+    if if_present(fs::symlink_metadata(&staged))?.is_some() {
+        fs::remove_file(&staged)?;
     }
     match copy_entry(from, &staged)? {
         Copied::Cloned | Copied::Plain => {
@@ -189,10 +176,7 @@ pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
             }
             fs::rename(&staged, to)
         }
-        Copied::Skipped => match fs::remove_file(to) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            removed => removed,
-        },
+        Copied::Skipped => if_present(fs::remove_file(to)).map(drop),
     }
 }
 

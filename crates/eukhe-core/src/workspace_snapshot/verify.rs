@@ -7,8 +7,6 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use super::manifest::{
     is_safe_relative_path, symlink_target_stays_inside, Baseline, CapturedEntry, ExcludedEntry,
     SnapshotManifest, BLOBS_DIR, MANIFEST_FILE, MANIFEST_VERSION,
@@ -36,6 +34,44 @@ pub(crate) const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 enum Deletions {
     Allowed,
     Forbidden,
+}
+
+/// The same lists, names and traversal order govern every verification
+/// pass. Only a staged HEAD tree contributes a second layer.
+struct Layer<'a> {
+    entries: &'a [CapturedEntry],
+    list: &'static str,
+    deletions: Deletions,
+    excluded: &'a [ExcludedEntry],
+    excluded_list: &'static str,
+}
+
+fn layers(manifest: &SnapshotManifest) -> impl Iterator<Item = Layer<'_>> {
+    let delta = Layer {
+        entries: &manifest.captured,
+        list: "captured",
+        deletions: Deletions::Allowed,
+        excluded: &manifest.excluded,
+        excluded_list: "excluded",
+    };
+    let baseline = match &manifest.baseline {
+        Some(Baseline::HeadTree { entries, excluded }) => Some(Layer {
+            entries,
+            list: "baseline",
+            deletions: Deletions::Forbidden,
+            excluded,
+            excluded_list: "baseline excluded",
+        }),
+        Some(Baseline::External) | None => None,
+    };
+    std::iter::once(delta).chain(baseline)
+}
+
+fn rejection(staging_dir: &Path) -> impl Fn(String) -> SnapshotError + '_ {
+    |detail| SnapshotError::Verification {
+        staging_dir: staging_dir.to_path_buf(),
+        detail,
+    }
 }
 
 /// Verify a staged snapshot: parse the manifest, re-hash every blob
@@ -100,10 +136,7 @@ fn read_manifest(path: &Path) -> Result<SnapshotManifest, SnapshotError> {
 /// proven offline from a commit string alone; that guarantee remains a
 /// creator invariant, not a verified manifest property.
 fn verify_structure(staging_dir: &Path, manifest: &SnapshotManifest) -> Result<(), SnapshotError> {
-    let reject = |detail: String| SnapshotError::Verification {
-        staging_dir: staging_dir.to_path_buf(),
-        detail,
-    };
+    let reject = rejection(staging_dir);
     if let Some(head) = &manifest.head_commit {
         // Either object format's id is a well-formed commit: SHA-1 (40)
         // or SHA-256 (64) repositories both publish a branch.oid here.
@@ -111,19 +144,10 @@ fn verify_structure(staging_dir: &Path, manifest: &SnapshotManifest) -> Result<(
             return Err(reject(format!("malformed head commit {head:?}")));
         }
     }
-    verify_captured_list(
-        staging_dir,
-        &manifest.captured,
-        "captured",
-        Deletions::Allowed,
-    )?;
-    verify_excluded_list(staging_dir, &manifest.excluded, "excluded")?;
-    if let Some(Baseline::HeadTree { entries, excluded }) = &manifest.baseline {
-        verify_captured_list(staging_dir, entries, "baseline", Deletions::Forbidden)?;
-        verify_excluded_list(staging_dir, excluded, "baseline excluded")?;
+    for layer in layers(manifest) {
+        verify_layer(staging_dir, &layer)?;
     }
-    verify_disjoint_paths(staging_dir, manifest)?;
-    Ok(())
+    verify_disjoint_paths(staging_dir, manifest)
 }
 
 /// Cross-list path disjointness: every path is stated by at most one of
@@ -138,32 +162,19 @@ fn verify_disjoint_paths(
     staging_dir: &Path,
     manifest: &SnapshotManifest,
 ) -> Result<(), SnapshotError> {
-    let reject = |detail: String| SnapshotError::Verification {
-        staging_dir: staging_dir.to_path_buf(),
-        detail,
-    };
-    // Gather every (path, list) claim, then reject the first path a
-    // second list also claims.
-    let mut claims: Vec<(&str, &str)> = manifest
-        .captured
-        .iter()
-        .map(|entry| (entry.path(), "captured"))
-        .chain(
-            manifest
-                .excluded
-                .iter()
-                .map(|entry| (entry.path.as_str(), "excluded")),
-        )
-        .collect();
-    if let Some(Baseline::HeadTree { entries, excluded }) = &manifest.baseline {
-        claims.extend(entries.iter().map(|entry| (entry.path(), "baseline")));
-        claims.extend(
-            excluded
-                .iter()
-                .map(|entry| (entry.path.as_str(), "baseline excluded")),
-        );
-    }
-    let mut claimed: HashMap<&str, &str> = HashMap::new();
+    let reject = rejection(staging_dir);
+    let mut claimed = HashMap::new();
+    let claims = layers(manifest).flat_map(|layer| {
+        let captured = layer
+            .entries
+            .iter()
+            .map(move |entry| (entry.path(), layer.list));
+        let excluded = layer
+            .excluded
+            .iter()
+            .map(move |entry| (entry.path.as_str(), layer.excluded_list));
+        captured.chain(excluded)
+    });
     for (path, list) in claims {
         if let Some(prior) = claimed.insert(path, list) {
             return Err(reject(format!(
@@ -174,19 +185,9 @@ fn verify_disjoint_paths(
     Ok(())
 }
 
-fn verify_captured_list(
-    staging_dir: &Path,
-    entries: &[CapturedEntry],
-    list: &str,
-    deletions: Deletions,
-) -> Result<(), SnapshotError> {
-    let reject = |detail: String| SnapshotError::Verification {
-        staging_dir: staging_dir.to_path_buf(),
-        detail,
-    };
-    let mut previous: Option<&str> = None;
-    for entry in entries {
-        let path = entry.path();
+fn verify_layer(staging_dir: &Path, layer: &Layer<'_>) -> Result<(), SnapshotError> {
+    let reject = rejection(staging_dir);
+    let check_path = |list: &str, previous: Option<&str>, path: &str| {
         if !is_safe_relative_path(path) {
             return Err(reject(format!("unsafe {list} path {path:?}")));
         }
@@ -195,6 +196,13 @@ fn verify_captured_list(
                 "{list} entries out of order or duplicated at {path:?}"
             )));
         }
+        Ok(())
+    };
+    let list = layer.list;
+    let mut previous = None;
+    for entry in layer.entries {
+        let path = entry.path();
+        check_path(list, previous, path)?;
         previous = Some(path);
         match entry {
             CapturedEntry::File { sha256, .. } => {
@@ -210,7 +218,7 @@ fn verify_captured_list(
                 }
             }
             CapturedEntry::Deleted { .. } => {
-                if deletions == Deletions::Forbidden {
+                if layer.deletions == Deletions::Forbidden {
                     return Err(reject(format!(
                         "deletion in {list} at {path:?}: baseline entries must be files or symlinks"
                     )));
@@ -218,29 +226,9 @@ fn verify_captured_list(
             }
         }
     }
-    Ok(())
-}
-
-fn verify_excluded_list(
-    staging_dir: &Path,
-    entries: &[ExcludedEntry],
-    list: &str,
-) -> Result<(), SnapshotError> {
-    let reject = |detail: String| SnapshotError::Verification {
-        staging_dir: staging_dir.to_path_buf(),
-        detail,
-    };
-    let mut previous: Option<&str> = None;
-    for entry in entries {
-        if !is_safe_relative_path(&entry.path) {
-            return Err(reject(format!("unsafe {list} path {:?}", entry.path)));
-        }
-        if previous.is_some_and(|prior| prior >= entry.path.as_str()) {
-            return Err(reject(format!(
-                "{list} entries out of order or duplicated at {:?}",
-                entry.path
-            )));
-        }
+    let mut previous = None;
+    for entry in layer.excluded {
+        check_path(layer.excluded_list, previous, &entry.path)?;
         previous = Some(entry.path.as_str());
     }
     Ok(())
@@ -254,10 +242,7 @@ fn verify_baseline_invariant(
     staging_dir: &Path,
     manifest: &SnapshotManifest,
 ) -> Result<(), SnapshotError> {
-    let reject = |detail: String| SnapshotError::Verification {
-        staging_dir: staging_dir.to_path_buf(),
-        detail,
-    };
+    let reject = rejection(staging_dir);
     match (&manifest.head_commit, &manifest.baseline) {
         // No commits need no baseline; a committed repository states
         // which baseline it ships either way.
@@ -273,21 +258,11 @@ fn verify_baseline_invariant(
 /// with the recorded size and hash, and the blob directory holds nothing
 /// unreferenced.
 fn verify_blobs(staging_dir: &Path, manifest: &SnapshotManifest) -> Result<(), SnapshotError> {
-    let reject = |detail: String| SnapshotError::Verification {
-        staging_dir: staging_dir.to_path_buf(),
-        detail,
-    };
+    let reject = rejection(staging_dir);
     let blobs_dir = staging_dir.join(BLOBS_DIR);
     let mut referenced: HashSet<&str> = HashSet::new();
-    let mut file_entries: Vec<(&str, &CapturedEntry)> = Vec::new();
-    for entry in &manifest.captured {
-        file_entries.push(("captured", entry));
-    }
-    if let Some(Baseline::HeadTree { entries, .. }) = &manifest.baseline {
-        for entry in entries {
-            file_entries.push(("baseline", entry));
-        }
-    }
+    let file_entries = layers(manifest)
+        .flat_map(|layer| layer.entries.iter().map(move |entry| (layer.list, entry)));
     for (list, entry) in file_entries {
         let CapturedEntry::File {
             path,
@@ -321,19 +296,9 @@ fn verify_blobs(staging_dir: &Path, manifest: &SnapshotManifest) -> Result<(), S
         if !first_reference {
             continue;
         }
-        let mut blob = std::fs::File::open(&blob)
+        let digest = super::file_digest(&blob, 128 * 1024)
             .map_err(|error| reject(format!("unreadable blob {sha256}: {error}")))?;
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0u8; 128 * 1024];
-        loop {
-            let read = std::io::Read::read(&mut blob, &mut buffer)
-                .map_err(|error| reject(format!("unreadable blob {sha256}: {error}")))?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-        }
-        let digest = format!("{:x}", hasher.finalize());
+        let digest = format!("{digest:x}");
         if digest != *sha256 {
             return Err(reject(format!(
                 "blob {sha256} for {list} {path:?} hashes to {digest}"
@@ -345,14 +310,13 @@ fn verify_blobs(staging_dir: &Path, manifest: &SnapshotManifest) -> Result<(), S
         .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
         .collect::<Result<HashSet<_>, _>>()
         .map_err(|error| reject(format!("unreadable blobs directory: {error}")))?;
-    let referenced: HashSet<String> = referenced
+    if let Some(unreferenced) = staged
         .iter()
-        .map(|sha256| (*sha256).to_string())
-        .collect();
-    if let Some(unreferenced) = staged.difference(&referenced).next() {
+        .find(|name| !referenced.contains(name.as_str()))
+    {
         return Err(reject(format!("unreferenced blob {unreferenced}")));
     }
-    if let Some(missing) = referenced.difference(&staged).next() {
+    if let Some(missing) = referenced.iter().find(|name| !staged.contains(**name)) {
         return Err(reject(format!("missing blob {missing}")));
     }
     Ok(())
