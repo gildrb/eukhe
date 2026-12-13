@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::compat::{is_custom_qwen_template_model, model_compat, ResolvedCompat};
 use super::convert::{
-    convert_messages, convert_tools, request_strict_plan, ConvertCompletionsMessagesOptions,
+    convert_tools, convert_transcript, ConvertCompletionsMessagesOptions, ConvertedTranscript,
 };
 use super::tags::PartType;
 use super::OpenAICompletionsOptions;
@@ -19,12 +19,11 @@ use crate::api::simple_options::{
 use crate::models::{get_supported_thinking_levels, thinking_level_map};
 use crate::types::{
     AssistantContentBlock, CacheControlFormat, CacheRetention, ChatTemplateKwargValue,
-    ChatTemplateVar, JsonObject, JsonValue, MaxTokensField, Message, Model, ModelThinkingLevel,
+    ChatTemplateVar, JsonObject, JsonValue, Message, Model, ModelThinkingLevel,
     ReasoningDisableMode, ThinkingFormat, ThinkingLevel, ThinkingTokenBudgetField,
     TranscriptContext,
 };
 use crate::utils::diagnostics::Thrown;
-use crate::utils::transcript::resolve_transcript_tools;
 use crate::utils::wire_type::wire_type;
 
 /// Check if conversation messages contain tool calls or tool results:
@@ -49,11 +48,17 @@ fn level_map(model: &Model, level: ModelThinkingLevel) -> Option<Option<&str>> {
     thinking_level_map(model)?.get(&level).map(Option::as_deref)
 }
 
-/// `model.thinkingLevelMap?.[effort] ?? effort`.
-fn mapped_effort_or_default(model: &Model, effort: ThinkingLevel) -> String {
+/// An enabled effort falls back to its own spelling, even for an explicit null.
+fn mapped_effort_or_default(model: &Model, effort: ThinkingLevel) -> &str {
     level_map(model, effort.into())
         .flatten()
-        .map_or_else(|| effort.as_str().to_owned(), str::to_owned)
+        .unwrap_or_else(|| effort.as_str())
+}
+
+/// Templates and Z.AI honor explicit nulls. Only a missing entry gets a default.
+fn template_effort(model: &Model, effort: Option<ThinkingLevel>) -> Option<&str> {
+    let level = effort.map_or(ModelThinkingLevel::Off, ModelThinkingLevel::from);
+    level_map(model, level).unwrap_or_else(|| effort.map(ThinkingLevel::as_str))
 }
 
 fn insert(params: &mut JsonObject, key: &str, value: JsonValue) {
@@ -77,13 +82,12 @@ pub(crate) fn build_params(
     grammar_tool_input_properties: &IndexMap<String, String>,
 ) -> Result<JsonObject, Thrown> {
     let stream_options = &options.stream;
-    let transcript_tools = resolve_transcript_tools(
-        context.messages(),
-        compat.supports_mid_convo_system_messages == Some(true)
-            && compat.supports_mid_convo_tool_additions == Some(true),
-    );
     let cache_control = get_compat_cache_control(compat, cache_retention);
-    let mut messages = convert_messages(
+    let ConvertedTranscript {
+        mut messages,
+        request_tools,
+        strict_plan,
+    } = convert_transcript(
         model,
         context,
         compat,
@@ -93,13 +97,16 @@ pub(crate) fn build_params(
             system_cache_breakpoint: stream_options.system_cache_breakpoint.as_deref(),
         },
     )?;
+    let mut tools = convert_tools(&request_tools, compat, &strict_plan)?;
+    if let Some(mark) = &cache_control {
+        apply_anthropic_cache_control(&mut messages, &mut tools, mark);
+    }
 
     let long_retention =
         cache_retention == CacheRetention::Long && compat.supports_long_cache_retention;
     let mut params = JsonObject::new();
     insert(&mut params, "model", json!(model.id));
-    // `messages` is placed here and filled once cache marks are applied.
-    insert(&mut params, "messages", JsonValue::Null);
+    insert(&mut params, "messages", JsonValue::Array(messages));
     insert(&mut params, "stream", json!(true));
     if (model.base_url.contains("api.openai.com") && cache_retention != CacheRetention::None)
         || long_retention
@@ -128,15 +135,12 @@ pub(crate) fn build_params(
         insert(&mut params, "store", json!(false));
     }
 
-    if let Some(max_tokens) = stream_options.max_tokens.filter(|tokens| *tokens != 0) {
-        let max_tokens = openai_output_cap(model, max_tokens, compat.clamp_output_to_model_max);
-        match compat.max_tokens_field {
-            // Deprecated by OpenAI, but some OpenAI-compatible providers only accept max_tokens.
-            MaxTokensField::MaxTokens => insert(&mut params, "max_tokens", json!(max_tokens)),
-            MaxTokensField::MaxCompletionTokens => {
-                insert(&mut params, "max_completion_tokens", json!(max_tokens));
-            }
-        }
+    let output_cap = stream_options
+        .max_tokens
+        .filter(|tokens| *tokens != 0)
+        .map(|tokens| openai_output_cap(model, tokens, compat.clamp_output_to_model_max));
+    if let Some(cap) = output_cap {
+        insert(&mut params, compat.max_tokens_field.as_str(), json!(cap));
     }
 
     if let Some(temperature) = stream_options.temperature {
@@ -147,37 +151,14 @@ pub(crate) fn build_params(
         );
     }
 
-    let mut tools: Option<Vec<JsonValue>> = None;
-    let mut tools_present = false;
-    if !transcript_tools.request_tools.is_empty() {
-        let strict_plan = request_strict_plan(context.messages(), &transcript_tools, compat)?;
-        tools = Some(convert_tools(
-            &transcript_tools.request_tools,
-            compat,
-            &strict_plan,
-        )?);
-        tools_present = true;
-        insert(&mut params, "tools", JsonValue::Null);
-        if compat.zai_tool_stream {
-            insert(&mut params, "tool_stream", json!(true));
-        }
-    } else if has_tool_history(context.messages()) {
-        // Anthropic (via LiteLLM/proxy) requires tools param when conversation has tool_calls/tool_results.
-        tools = Some(Vec::new());
-        tools_present = true;
-        insert(&mut params, "tools", JsonValue::Null);
+    // Anthropic proxies require even an empty tools array after tool use.
+    // Z.AI streams tools only when declarations accompany the request.
+    let stream_tools = compat.zai_tool_stream && !tools.is_empty();
+    if !tools.is_empty() || has_tool_history(context.messages()) {
+        insert(&mut params, "tools", JsonValue::Array(tools));
     }
-
-    if let Some(cache_control) = &cache_control {
-        apply_anthropic_cache_control(&mut messages, tools.as_mut(), cache_control);
-    }
-    insert(&mut params, "messages", JsonValue::Array(messages));
-    if tools_present {
-        insert(
-            &mut params,
-            "tools",
-            JsonValue::Array(tools.unwrap_or_default()),
-        );
+    if stream_tools {
+        insert(&mut params, "tool_stream", json!(true));
     }
 
     if let Some(tool_choice) = options
@@ -196,18 +177,28 @@ pub(crate) fn build_params(
         );
     }
 
-    let thinking_token_budget_field = resolve_thinking_token_budget_field(compat);
-    let thinking_budget = resolve_clamped_thinking_budget(model, options, &params);
-
     if model.reasoning {
+        let ceiling = output_cap.unwrap_or(model.max_tokens);
+        let thinking_budget = options
+            .reasoning_effort
+            .map(|effort| {
+                clamp_thinking_budget_to_answer_room(
+                    thinking_budget_for_level(effort, options.thinking_budgets.as_ref()),
+                    ceiling,
+                )
+            })
+            .filter(|budget| *budget > 0);
         apply_thinking_format(model, options, compat, thinking_budget, &mut params);
-    }
 
-    // Cap reasoning with a top-level budget field. Independent of
-    // thinkingFormat: reasoning and the answer share max_tokens here, so an
-    // uncapped reasoning phase can consume the whole response.
-    if let (Some(field), Some(budget)) = (thinking_token_budget_field, thinking_budget) {
-        insert(&mut params, field.as_str(), json!(budget));
+        // A top-level budget can accompany any format. Reasoning and the answer
+        // share the cap, so reserve answer room before projecting either field.
+        let field = compat.thinking_token_budget_field.or_else(|| {
+            (compat.supports_thinking_token_budget == Some(true))
+                .then_some(ThinkingTokenBudgetField::ThinkingTokenBudget)
+        });
+        if let (Some(field), Some(budget)) = (field, thinking_budget) {
+            insert(&mut params, field.as_str(), json!(budget));
+        }
     }
 
     // eukhe addition: a provider with a service tier table entry for this
@@ -226,9 +217,8 @@ pub(crate) fn build_params(
     }
 
     // OpenRouter provider routing preferences.
-    if let Some(routing) =
-        model_compat(model).and_then(|compat| compat.open_router_routing.as_ref())
-    {
+    let routing = model_compat(model);
+    if let Some(routing) = routing.and_then(|compat| compat.open_router_routing.as_ref()) {
         insert(
             &mut params,
             "provider",
@@ -237,23 +227,15 @@ pub(crate) fn build_params(
     }
 
     // Vercel AI Gateway provider routing preferences.
-    if let Some(routing) =
-        model_compat(model).and_then(|compat| compat.vercel_gateway_routing.as_ref())
+    if let Some(gateway) = routing
+        .and_then(|compat| compat.vercel_gateway_routing.as_ref())
+        .filter(|gateway| gateway.only.is_some() || gateway.order.is_some())
     {
-        if routing.only.is_some() || routing.order.is_some() {
-            let mut gateway = JsonObject::new();
-            if let Some(only) = &routing.only {
-                insert(&mut gateway, "only", json!(only));
-            }
-            if let Some(order) = &routing.order {
-                insert(&mut gateway, "order", json!(order));
-            }
-            insert(
-                &mut params,
-                "providerOptions",
-                json!({ "gateway": gateway }),
-            );
-        }
+        insert(
+            &mut params,
+            "providerOptions",
+            json!({ "gateway": gateway }),
+        );
     }
 
     // Last so model and request sampling parameters override named request fields.
@@ -273,9 +255,7 @@ pub(crate) fn build_params(
     Ok(params)
 }
 
-/// The `thinkingFormat` branches of `buildParams` (all require `model.reasoning`).
-// One match arm per TS `thinkingFormat` branch.
-#[allow(clippy::too_many_lines)]
+/// Each dialect emits its own fields, then the optional top-level effort.
 fn apply_thinking_format(
     model: &Model,
     options: &OpenAICompletionsOptions,
@@ -284,35 +264,32 @@ fn apply_thinking_format(
     params: &mut JsonObject,
 ) {
     let effort = options.reasoning_effort;
-    match compat.thinking_format {
-        ThinkingFormat::Zai => {
-            // Thinking on is the bare `{type: enabled}` (plus `keep` where
-            // the model keeps earlier thinking); Z.AI's `clear_thinking`
-            // flag is not sent.
-            let thinking = if effort.is_some() {
+    let supported = effort.filter(|_| compat.supports_reasoning_effort);
+    let wire_effort = match compat.thinking_format {
+        ThinkingFormat::Zai | ThinkingFormat::Deepseek => {
+            let zai = compat.thinking_format == ThinkingFormat::Zai;
+            if effort.is_some() {
                 let mut thinking = json!({ "type": "enabled" });
                 if let Some(keep) = &compat.thinking_keep {
                     thinking["keep"] = json!(keep);
                 }
-                thinking
-            } else {
-                json!({ "type": "disabled" })
-            };
-            insert(params, "thinking", thinking);
-            if let Some(effort) = effort.filter(|_| compat.supports_reasoning_effort) {
-                let value = match level_map(model, effort.into()) {
-                    None => Some(effort.as_str()),
-                    Some(mapped) => mapped,
-                };
-                if let Some(value) = value {
-                    insert(params, "reasoning_effort", json!(value));
-                }
+                insert(params, "thinking", thinking);
+            } else if zai || level_map(model, ModelThinkingLevel::Off) != Some(None) {
+                insert(params, "thinking", json!({ "type": "disabled" }));
             }
+            supported.and_then(|level| {
+                if zai {
+                    template_effort(model, Some(level))
+                } else {
+                    Some(mapped_effort_or_default(model, level))
+                }
+            })
         }
         ThinkingFormat::Qwen => {
             // The Qwen dialect's level is the toggle alone: no
             // `reasoning_effort` rides along (its template reads none).
             insert(params, "enable_thinking", json!(effort.is_some()));
+            None
         }
         ThinkingFormat::QwenChatTemplate => {
             insert(
@@ -320,120 +297,54 @@ fn apply_thinking_format(
                 "chat_template_kwargs",
                 json!({ "enable_thinking": effort.is_some(), "preserve_thinking": true }),
             );
+            None
         }
-        ThinkingFormat::ChatTemplate => {
-            if let Some(kwargs) = build_chat_template_values(
-                model,
-                options,
-                &compat.chat_template_kwargs,
-                thinking_budget,
-            ) {
-                insert(params, "chat_template_kwargs", JsonValue::Object(kwargs));
-            }
-        }
-        ThinkingFormat::Baseten => {
-            if let Some(args) = build_chat_template_values(
-                model,
-                options,
-                &compat.chat_template_args,
-                thinking_budget,
-            ) {
-                insert(params, "chat_template_args", JsonValue::Object(args));
-            }
-            if compat.supports_reasoning_effort {
-                let mapped = match effort {
-                    Some(effort) => level_map(model, effort.into()),
-                    None => level_map(model, ModelThinkingLevel::Off),
-                };
-                let value = match mapped {
-                    None => effort.map(ThinkingLevel::as_str),
-                    Some(mapped) => mapped,
-                };
-                if let Some(value) = value {
-                    insert(params, "reasoning_effort", json!(value));
-                }
-            }
-        }
-        ThinkingFormat::Deepseek => {
-            if effort.is_some() {
-                // `thinkingKeep` rides the enabled thinking object
-                // (Moonshot Kimi K2.6 preserved thinking).
-                let mut thinking = json!({ "type": "enabled" });
-                if let Some(keep) = &compat.thinking_keep {
-                    thinking["keep"] = json!(keep);
-                }
-                insert(params, "thinking", thinking);
-            } else if level_map(model, ModelThinkingLevel::Off) != Some(None) {
-                insert(params, "thinking", json!({ "type": "disabled" }));
-            }
-            if let Some(effort) = effort.filter(|_| compat.supports_reasoning_effort) {
-                insert(
-                    params,
-                    "reasoning_effort",
-                    json!(mapped_effort_or_default(model, effort)),
-                );
-            }
-        }
-        ThinkingFormat::OpenRouter => {
-            // OpenRouter normalizes reasoning across providers via a nested reasoning object.
-            if let Some(effort) = effort {
-                insert(
-                    params,
-                    "reasoning",
-                    json!({ "effort": mapped_effort_or_default(model, effort) }),
-                );
+        ThinkingFormat::ChatTemplate | ThinkingFormat::Baseten => {
+            let baseten = compat.thinking_format == ThinkingFormat::Baseten;
+            let (field, template) = if baseten {
+                ("chat_template_args", &compat.chat_template_args)
             } else {
-                let off = level_map(model, ModelThinkingLevel::Off);
-                if off != Some(None) {
-                    insert(
-                        params,
-                        "reasoning",
-                        json!({ "effort": off.flatten().unwrap_or("none") }),
-                    );
+                ("chat_template_kwargs", &compat.chat_template_kwargs)
+            };
+            let mapped = template_effort(model, effort);
+            let mut values = JsonObject::new();
+            for (key, value) in template {
+                if let Some(value) = template_value(value, effort, mapped, thinking_budget) {
+                    values.insert(key.clone(), value);
                 }
             }
+            if !values.is_empty() {
+                insert(params, field, JsonValue::Object(values));
+            }
+            mapped.filter(|_| baseten && compat.supports_reasoning_effort)
         }
-        ThinkingFormat::AntLing => match effort {
-            Some(effort) => {
-                if let Some(Some(mapped)) = level_map(model, effort.into()) {
+        ThinkingFormat::OpenRouter | ThinkingFormat::StringThinking => {
+            let value = match effort {
+                Some(level) => Some(mapped_effort_or_default(model, level)),
+                None => level_map(model, ModelThinkingLevel::Off).unwrap_or(Some("none")),
+            };
+            if let Some(value) = value {
+                if compat.thinking_format == ThinkingFormat::OpenRouter {
+                    insert(params, "reasoning", json!({ "effort": value }));
+                } else {
+                    insert(params, "thinking", json!(value));
+                }
+            }
+            None
+        }
+        ThinkingFormat::AntLing => {
+            if let Some(level) = effort {
+                if let Some(Some(mapped)) = level_map(model, level.into()) {
                     insert(params, "reasoning", json!({ "effort": mapped }));
                 }
-            }
-            // TS: the ant-ling branch requires an effort; without one the
-            // OpenAI-style fallback branches apply.
-            None => {
-                apply_openai_reasoning_effort(
-                    model,
-                    None,
-                    options.disable_reasoning,
-                    compat,
-                    params,
-                );
-            }
-        },
-        ThinkingFormat::Together => {
-            insert(params, "reasoning", json!({ "enabled": effort.is_some() }));
-            if let Some(effort) = effort.filter(|_| compat.supports_reasoning_effort) {
-                insert(
-                    params,
-                    "reasoning_effort",
-                    json!(mapped_effort_or_default(model, effort)),
-                );
+                None
+            } else {
+                openai_effort(model, options, compat, params)
             }
         }
-        ThinkingFormat::StringThinking => {
-            if let Some(effort) = effort {
-                insert(
-                    params,
-                    "thinking",
-                    json!(mapped_effort_or_default(model, effort)),
-                );
-            } else {
-                let off = level_map(model, ModelThinkingLevel::Off);
-                if off != Some(None) {
-                    insert(params, "thinking", json!(off.flatten().unwrap_or("none")));
-                }
-            }
+        ThinkingFormat::Together => {
+            insert(params, "reasoning", json!({ "enabled": effort.is_some() }));
+            supported.map(|level| mapped_effort_or_default(model, level))
         }
         ThinkingFormat::OpenAI => {
             // eukhe addition: a self-hosted Qwen template thinks by default,
@@ -449,160 +360,65 @@ fn apply_thinking_format(
             }
             // The template toggle is that model's off control (the qwen
             // dialect: off sends the toggle and no effort).
-            if effort.is_some() || !template_toggle {
-                apply_openai_reasoning_effort(
-                    model,
-                    effort,
-                    options.disable_reasoning,
-                    compat,
-                    params,
-                );
+            if template_toggle && effort.is_none() {
+                return;
             }
+            openai_effort(model, options, compat, params)
         }
+    };
+    if let Some(value) = wire_effort {
+        insert(params, "reasoning_effort", json!(value));
     }
 }
 
-/// The OpenAI-style `reasoning_effort` fallback branches of `buildParams`.
-/// Without an effort, only a request whose caller turned reasoning off
-/// (`disabled`) sends the model's disable control: `reasoning: {enabled:
-/// false}` under the `openrouter-enabled-false` disable mode, else its `off`
-/// entry when that names an effort, else the lowest effort it offers. A
-/// request that names no level and does not turn reasoning off sends no
-/// effort.
-fn apply_openai_reasoning_effort(
-    model: &Model,
-    effort: Option<ThinkingLevel>,
-    disabled: bool,
+/// Explicit disable takes precedence over the lowest-effort fallback.
+fn openai_effort<'a>(
+    model: &'a Model,
+    options: &OpenAICompletionsOptions,
     compat: &ResolvedCompat,
     params: &mut JsonObject,
-) {
-    if effort.is_none()
-        && disabled
-        && compat.reasoning_disable_mode == Some(ReasoningDisableMode::OpenRouterEnabledFalse)
-    {
+) -> Option<&'a str> {
+    if let Some(level) = options.reasoning_effort {
+        return compat
+            .supports_reasoning_effort
+            .then(|| mapped_effort_or_default(model, level));
+    }
+    if !options.disable_reasoning {
+        return None;
+    }
+    if compat.reasoning_disable_mode == Some(ReasoningDisableMode::OpenRouterEnabledFalse) {
         insert(params, "reasoning", json!({ "enabled": false }));
-        return;
+        return None;
     }
     if !compat.supports_reasoning_effort {
-        return;
+        return None;
     }
-    match effort {
-        Some(effort) => {
-            insert(
-                params,
-                "reasoning_effort",
-                json!(mapped_effort_or_default(model, effort)),
-            );
-        }
-        None if !disabled => {}
-        None => match level_map(model, ModelThinkingLevel::Off) {
-            Some(Some(off)) => insert(params, "reasoning_effort", json!(off)),
-            Some(None) => {}
-            // The `lowest-effort` disable mode: a model with no `off` entry
-            // sends its lowest offered effort.
-            None => {
-                if let Some(lowest) = get_supported_thinking_levels(model)
-                    .into_iter()
-                    .find(|level| *level != ModelThinkingLevel::Off)
-                {
-                    let value = level_map(model, lowest)
-                        .flatten()
-                        .unwrap_or_else(|| lowest.as_str());
-                    insert(params, "reasoning_effort", json!(value));
-                }
-            }
-        },
-    }
+    level_map(model, ModelThinkingLevel::Off).unwrap_or_else(|| {
+        get_supported_thinking_levels(model)
+            .into_iter()
+            .find_map(ModelThinkingLevel::reasoning)
+            .map(|level| mapped_effort_or_default(model, level))
+    })
 }
 
-/// TS `resolveThinkingTokenBudgetField`.
-fn resolve_thinking_token_budget_field(
-    compat: &ResolvedCompat,
-) -> Option<ThinkingTokenBudgetField> {
-    if compat.thinking_token_budget_field.is_some() {
-        return compat.thinking_token_budget_field;
-    }
-    if compat.supports_thinking_token_budget == Some(true) {
-        return Some(ThinkingTokenBudgetField::ThinkingTokenBudget);
-    }
-    None
-}
-
-/// TS `resolveClampedThinkingBudget`.
-fn resolve_clamped_thinking_budget(
-    model: &Model,
-    options: &OpenAICompletionsOptions,
-    params: &JsonObject,
-) -> Option<u64> {
-    let effort = options.reasoning_effort.filter(|_| model.reasoning)?;
-    let ceiling = params
-        .get("max_tokens")
-        .and_then(JsonValue::as_u64)
-        .or_else(|| {
-            params
-                .get("max_completion_tokens")
-                .and_then(JsonValue::as_u64)
-        })
-        .unwrap_or(model.max_tokens);
-    let budget = clamp_thinking_budget_to_answer_room(
-        thinking_budget_for_level(effort, options.thinking_budgets.as_ref()),
-        ceiling,
-    );
-    (budget > 0).then_some(budget)
-}
-
-/// TS `buildChatTemplateValues`.
-fn build_chat_template_values(
-    model: &Model,
-    options: &OpenAICompletionsOptions,
-    values: &IndexMap<String, ChatTemplateKwargValue>,
-    thinking_budget: Option<u64>,
-) -> Option<JsonObject> {
-    let mut resolved_values = JsonObject::new();
-    for (key, value) in values {
-        if let Some(resolved) =
-            resolve_chat_template_kwarg_value(model, options, value, thinking_budget)
-        {
-            resolved_values.insert(key.clone(), resolved);
-        }
-    }
-    (!resolved_values.is_empty()).then_some(resolved_values)
-}
-
-/// TS `resolveChatTemplateKwargValue`; `None` is `undefined`.
-fn resolve_chat_template_kwarg_value(
-    model: &Model,
-    options: &OpenAICompletionsOptions,
+/// Literal values already serialize in wire form. A variable can be omitted
+/// even when present in the template.
+fn template_value(
     value: &ChatTemplateKwargValue,
-    thinking_budget: Option<u64>,
+    effort: Option<ThinkingLevel>,
+    mapped: Option<&str>,
+    budget: Option<u64>,
 ) -> Option<JsonValue> {
-    let var = match value {
-        ChatTemplateKwargValue::String(text) => return Some(json!(text)),
-        ChatTemplateKwargValue::Number(number) => {
-            return Some(crate::utils::js::js_number_value(*number));
-        }
-        ChatTemplateKwargValue::Bool(flag) => return Some(json!(flag)),
-        ChatTemplateKwargValue::Null => return Some(JsonValue::Null),
-        ChatTemplateKwargValue::Var(var) => var,
+    let ChatTemplateKwargValue::Var(var) = value else {
+        return Some(json!(value));
     };
-
-    let reasoning_effort = options.reasoning_effort;
-    if reasoning_effort.is_none() && var.omit_when_off == Some(true) {
+    if effort.is_none() && var.omit_when_off == Some(true) {
         return None;
     }
     match var.var {
-        ChatTemplateVar::ThinkingEnabled => Some(json!(reasoning_effort.is_some())),
-        ChatTemplateVar::ThinkingBudget => thinking_budget.map(|budget| json!(budget)),
-        ChatTemplateVar::ThinkingEffort => {
-            let mapped = match reasoning_effort {
-                Some(effort) => level_map(model, effort.into()),
-                None => level_map(model, ModelThinkingLevel::Off),
-            };
-            match mapped {
-                None => reasoning_effort.map(|effort| json!(effort.as_str())),
-                Some(mapped) => mapped.map(|mapped| json!(mapped)),
-            }
-        }
+        ChatTemplateVar::ThinkingEnabled => Some(json!(effort.is_some())),
+        ChatTemplateVar::ThinkingBudget => budget.map(JsonValue::from),
+        ChatTemplateVar::ThinkingEffort => mapped.map(JsonValue::from),
     }
 }
 
@@ -634,7 +450,7 @@ pub(crate) fn get_compat_cache_control(
 /// then the tool, then the tail.
 fn apply_anthropic_cache_control(
     messages: &mut [JsonValue],
-    tools: Option<&mut Vec<JsonValue>>,
+    tools: &mut [JsonValue],
     cache_control: &JsonValue,
 ) {
     add_cache_control_to_last_conversation_message(messages, cache_control);
@@ -647,7 +463,7 @@ fn apply_anthropic_cache_control(
         .and_then(|system| system.get("content"))
         .and_then(JsonValue::as_array)
         .is_some_and(|parts| parts.len() > 1);
-    let last_tool = tools.and_then(|tools| tools.last_mut());
+    let last_tool = tools.last_mut();
     let [system_mark, tool_mark, tail_mark] = eukhe_bend::rules::cache_marks::grant(
         placed,
         [system.is_some(), last_tool.is_some(), split],
@@ -657,8 +473,8 @@ fn apply_anthropic_cache_control(
             Some(parts) if split => {
                 let len = parts.len();
                 for (at, marked) in [(0, system_mark), (len - 1, tail_mark)] {
-                    if let Some(part) = parts[at].as_object_mut().filter(|_| marked) {
-                        part.insert("cache_control".into(), cache_control.clone());
+                    if marked {
+                        parts[at]["cache_control"] = cache_control.clone();
                     }
                 }
             }
@@ -668,11 +484,8 @@ fn apply_anthropic_cache_control(
             _ => {}
         }
     }
-    if let Some(last_tool) = last_tool
-        .filter(|_| tool_mark)
-        .and_then(JsonValue::as_object_mut)
-    {
-        last_tool.insert("cache_control".into(), cache_control.clone());
+    if let Some(last_tool) = last_tool.filter(|_| tool_mark) {
+        last_tool["cache_control"] = cache_control.clone();
     }
 }
 
@@ -694,31 +507,23 @@ fn add_cache_control_to_last_conversation_message(
 }
 
 fn add_cache_control_to_text_content(message: &mut JsonValue, cache_control: &JsonValue) -> bool {
-    let Some(message) = message.as_object_mut() else {
-        return false;
-    };
     match message.get_mut("content") {
-        Some(JsonValue::String(content)) => {
-            if content.is_empty() {
-                return false;
-            }
+        Some(JsonValue::String(content)) if !content.is_empty() => {
             let text = std::mem::take(content);
-            message.insert(
-                "content".into(),
-                json!([{ "type": "text", "text": text, "cache_control": cache_control }]),
-            );
+            message["content"] =
+                json!([{ "type": "text", "text": text, "cache_control": cache_control }]);
             true
         }
         Some(JsonValue::Array(parts)) => {
-            for part in parts.iter_mut().rev() {
-                if wire_type(part) == Some(PartType::Text) {
-                    if let Some(part) = part.as_object_mut() {
-                        part.insert("cache_control".into(), cache_control.clone());
-                    }
-                    return true;
-                }
-            }
-            false
+            let Some(part) = parts
+                .iter_mut()
+                .rev()
+                .find(|part| wire_type(part) == Some(PartType::Text))
+            else {
+                return false;
+            };
+            part["cache_control"] = cache_control.clone();
+            true
         }
         _ => false,
     }

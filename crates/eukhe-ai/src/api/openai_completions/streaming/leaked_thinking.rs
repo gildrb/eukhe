@@ -107,15 +107,8 @@ impl LeakedThinkingScanner {
     /// The stream ended: release what was held back. An unterminated
     /// reasoning section is reasoning.
     pub(crate) fn flush(&mut self) -> Vec<Scanned> {
-        let mut out = self.consume(/*at_end*/ true);
-        let rest = std::mem::take(&mut self.buffer);
-        if !rest.is_empty() {
-            out.push(if self.close.is_some() {
-                Scanned::Thinking(rest)
-            } else {
-                Scanned::Text(rest)
-            });
-        }
+        // At end the scanner holds neither a delimiter prefix nor a code tail.
+        let out = self.consume(/*at_end*/ true);
         self.close = None;
         out
     }
@@ -191,52 +184,35 @@ impl LeakedThinkingScanner {
     /// the first backtick run of exactly the opener's length. `true` when
     /// the region closed and scanning goes on, `false` when it held back.
     fn emit_code(&mut self, at_end: bool, out: &mut Vec<Scanned>) -> bool {
-        if self.code_fenced {
-            if let Some(end) = fence_close_end(&self.buffer, self.code_ticks, at_end) {
-                let rest = self.buffer.split_off(end);
-                let block = std::mem::replace(&mut self.buffer, rest);
-                self.push_text(out, block);
-                self.code_ticks = 0;
-                self.code_fenced = false;
-                return true;
-            }
-            if at_end {
-                let block = std::mem::take(&mut self.buffer);
-                self.push_text(out, block);
-                self.code_ticks = 0;
-                self.code_fenced = false;
-            } else if let Some(newline) = self.buffer.rfind('\n') {
-                // Stream whole lines; hold the last (possibly partial) one.
-                let rest = self.buffer.split_off(newline + 1);
-                let lines = std::mem::replace(&mut self.buffer, rest);
-                self.push_text(out, lines);
-            }
-            return false;
-        }
         let ticks = self.code_ticks;
-        let close = backtick_run_of(&self.buffer, ticks)
-            .filter(|close| at_end || close + ticks < self.buffer.len());
-        if let Some(close) = close {
-            let rest = self.buffer.split_off(close + ticks);
-            let span = std::mem::replace(&mut self.buffer, rest);
-            self.push_text(out, span);
-            self.code_ticks = 0;
-            return true;
-        }
-        // No settled close yet: hold a trailing backtick run that may still
-        // grow into, or past, the closing delimiter.
-        let kept = if at_end {
-            0
+        let close_end = if self.code_fenced {
+            fence_close_end(&self.buffer, ticks, at_end)
         } else {
-            self.buffer.len() - self.buffer.trim_end_matches('`').len()
+            backtick_run_of(&self.buffer, ticks)
+                .map(|start| start + ticks)
+                .filter(|&end| at_end || end < self.buffer.len())
         };
-        let tail = self.buffer.split_off(self.buffer.len() - kept);
-        let text = std::mem::replace(&mut self.buffer, tail);
-        self.push_text(out, text);
-        if at_end {
-            self.code_ticks = 0;
+        // A fence holds its last partial line; a span holds an unfinished
+        // backtick run. At end both release the entire remaining buffer.
+        let end = if let Some(end) = close_end {
+            end
+        } else if at_end {
+            self.buffer.len()
+        } else if self.code_fenced {
+            self.buffer.rfind('\n').map_or(0, |newline| newline + 1)
+        } else {
+            self.buffer.trim_end_matches('`').len()
+        };
+        if end > 0 {
+            let rest = self.buffer.split_off(end);
+            let code = std::mem::replace(&mut self.buffer, rest);
+            self.push_text(out, code);
         }
-        false
+        if close_end.is_some() || at_end {
+            self.code_ticks = 0;
+            self.code_fenced = false;
+        }
+        close_end.is_some()
     }
 
     fn push_text(&mut self, out: &mut Vec<Scanned>, text: String) {

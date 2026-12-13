@@ -252,7 +252,7 @@ fn classify_failure(
         let error_stop = output
             .raw_stop_reason
             .as_deref()
-            .filter(|reason| streaming::map_stop_reason(reason).0 == StopReason::Error);
+            .filter(|_| output.stop_reason == StopReason::Error);
         stream_failure_of(error, error_stop, None)
     })
 }
@@ -330,10 +330,17 @@ async fn run_stream(
     }
 
     state.finish_blocks()?;
-    if request.aborted() || state.output.stop_reason == StopReason::Aborted {
+    if request.aborted() {
         return Err(error_message("Request was aborted").into());
     }
-    if !state.has_finish_reason && !compat.supports_finish_reason {
+    // Only a nonempty finish_reason moves the pending message to a stop.
+    if state.output.stop_reason == StopReason::Pending {
+        if compat.supports_finish_reason {
+            return Err(RunError {
+                error: error_message("Stream ended without finish_reason"),
+                stream_drop: Some(open_stream_block(&state.output)),
+            });
+        }
         state.output.stop_reason = if state
             .output
             .content
@@ -349,18 +356,9 @@ async fn run_stream(
         let message = state
             .output
             .error_message
-            .clone()
-            .filter(|message| !message.is_empty())
-            .unwrap_or_else(|| "Provider returned an error stop reason".to_owned());
-        return Err(error_message(&message).into());
-    }
-    if (compat.supports_finish_reason && !state.has_finish_reason)
-        || state.output.stop_reason == StopReason::Pending
-    {
-        return Err(RunError {
-            error: error_message("Stream ended without finish_reason"),
-            stream_drop: Some(open_stream_block(&state.output)),
-        });
+            .as_deref()
+            .unwrap_or("Provider returned an error stop reason");
+        return Err(error_message(message).into());
     }
     Ok(())
 }
@@ -422,9 +420,9 @@ pub fn stream_simple(
         OpenAICompletionsOptions {
             stream: base,
             tool_choice: options.tool_choice.map(|choice| match choice {
-                ToolChoice::Auto => JsonValue::String("auto".to_owned()),
-                ToolChoice::None => JsonValue::String("none".to_owned()),
-                ToolChoice::Required => JsonValue::String("required".to_owned()),
+                ToolChoice::Auto | ToolChoice::None | ToolChoice::Required => {
+                    serde_json::json!(choice)
+                }
                 ToolChoice::Tool(name) => {
                     serde_json::json!({ "type": "function", "function": { "name": name } })
                 }

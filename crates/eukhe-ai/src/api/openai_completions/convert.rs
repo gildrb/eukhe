@@ -7,7 +7,6 @@ use serde_json::json;
 
 use super::compat::ResolvedCompat;
 use super::tags::ReasoningDetailType;
-use crate::api::cache_breakpoints::has_assistant_cache_breakpoint;
 use crate::api::constrained_sampling::{
     get_grammar_tool_input, get_json_schema_tool_parameters, resolve_grammar_constrained_sampling,
     ConstrainedSamplingError, StrictPlan, StrictSupport, StrictToolParameters,
@@ -16,13 +15,15 @@ use crate::api::transform_messages::transform_messages;
 use crate::quirks::Quirks;
 use crate::types::{
     AssistantContentBlock, AssistantMessage, JsonObject, JsonValue, Message, Modality, Model,
-    ThinkingContent, Tool, ToolCall, TranscriptContext, UserContent, UserContentBlock,
+    TextContent, Tool, TranscriptContext, UserContent, UserContentBlock,
 };
 use crate::utils::diagnostics::Thrown;
 use crate::utils::hash::short_hash;
 use crate::utils::js::{js_trim, js_truthy, json_stringify, utf16_len, utf16_prefix};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
-use crate::utils::text::{join_with, render_system_message_update, split_system_prompt};
+use crate::utils::text::{
+    join_with, render_system_message_update, split_system_prompt, MessageContent,
+};
 use crate::utils::transcript::{resolve_transcript, resolve_transcript_tools, TranscriptTools};
 use crate::utils::wire_type::{parse_tag, wire_type};
 
@@ -43,9 +44,19 @@ pub struct ConvertCompletionsMessagesOptions<'a> {
     pub system_cache_breakpoint: Option<&'a str>,
 }
 
-/// The reasoning fields an assistant replay can carry, in TS declaration order.
-const OPENAI_COMPLETIONS_REASONING_FIELDS: [&str; 3] =
-    ["reasoning", "reasoning_content", "reasoning_text"];
+/// Both directions use the same fields, in streamed delta priority order.
+pub(super) const REASONING_FIELDS: [&str; 3] = ["reasoning_content", "reasoning", "reasoning_text"];
+
+/// Some hosts sign `reasoning` as `reasoning_content` and expect that name on replay.
+pub(super) fn reasoning_signature<'a>(model: &Model, field: &'a str) -> &'a str {
+    if field == "reasoning"
+        && model_facts::flag(Quirks::of(model).reasoning_content_signature(), false)
+    {
+        "reasoning_content"
+    } else {
+        field
+    }
+}
 
 fn has_valid_common_reasoning_detail_fields(candidate: &JsonObject) -> bool {
     matches!(
@@ -82,9 +93,7 @@ pub(crate) fn is_openai_reasoning_detail(detail: &JsonValue) -> bool {
 }
 
 fn parse_openai_reasoning_details(signature: Option<&str>) -> Option<Vec<JsonValue>> {
-    let signature = signature.filter(|signature| !signature.is_empty())?;
-    let parsed: JsonValue = serde_json::from_str(signature).ok()?;
-    match parsed {
+    match serde_json::from_str(signature?).ok()? {
         JsonValue::Array(details)
             if !details.is_empty() && details.iter().all(is_openai_reasoning_detail) =>
         {
@@ -95,18 +104,15 @@ fn parse_openai_reasoning_details(signature: Option<&str>) -> Option<Vec<JsonVal
 }
 
 fn parse_legacy_encrypted_reasoning_detail(signature: Option<&str>) -> Option<JsonValue> {
-    let signature = signature.filter(|signature| !signature.is_empty())?;
-    let parsed: JsonValue = serde_json::from_str(signature).ok()?;
-    let valid = is_openai_reasoning_detail(&parsed)
-        && wire_type(&parsed) == Some(ReasoningDetailType::Encrypted)
-        && parsed
-            .get("id")
-            .and_then(JsonValue::as_str)
-            .is_some_and(|id| !id.is_empty())
-        && parsed
-            .get("data")
-            .and_then(JsonValue::as_str)
-            .is_some_and(|data| !data.is_empty());
+    let parsed: JsonValue = serde_json::from_str(signature?).ok()?;
+    let valid = wire_type(&parsed) == Some(ReasoningDetailType::Encrypted)
+        && ["id", "data"].iter().all(|key| {
+            parsed
+                .get(*key)
+                .and_then(JsonValue::as_str)
+                .is_some_and(|text| !text.is_empty())
+        })
+        && is_openai_reasoning_detail(&parsed);
     valid.then_some(parsed)
 }
 
@@ -201,21 +207,22 @@ fn normalize_tool_call_id(model: &Model, id: &str) -> String {
         }
         out
     }
-    if let Some(separator_index) = id.find('|') {
-        let call_id = sanitize(&id[..separator_index]);
-        let item_id = sanitize(&id[separator_index + 1..]);
-        let combined_id = if item_id.is_empty() {
-            call_id.clone()
-        } else {
-            format!("{call_id}_{item_id}")
-        };
+    if let Some((call, item)) = id.split_once('|') {
+        let mut combined_id = sanitize(call);
+        let call_len = combined_id.len();
+        if !item.is_empty() {
+            combined_id.push('_');
+            combined_id.push_str(&sanitize(item));
+        }
         if combined_id.len() <= 40 {
             return combined_id;
         }
         let hash: String = short_hash(id).chars().take(8).collect();
-        let prefix_len = 40usize.saturating_sub(hash.len() + 1).max(1);
-        let prefix: String = call_id.chars().take(prefix_len).collect();
-        return format!("{prefix}_{hash}");
+        // Sanitized ids are ASCII; the prefix comes from the call alone.
+        combined_id.truncate(call_len.min(40 - hash.len() - 1));
+        combined_id.push('_');
+        combined_id.push_str(&hash);
+        return combined_id;
     }
     // The host's longest tool-call id (rulebook `tool_call_id_limit`).
     if let Some(limit) = Quirks::of(model)
@@ -235,14 +242,27 @@ fn image_url(mime_type: &str, data: &str) -> JsonValue {
     })
 }
 
+fn text_part(text: &TextContent, cache_control: Option<&JsonValue>) -> JsonValue {
+    let mut part = json!({ "type": "text", "text": sanitize_surrogates(&text.text) });
+    if let Some(mark) = cache_control.filter(|_| text.cache_breakpoint.is_some()) {
+        part["cache_control"] = mark.clone();
+    }
+    part
+}
+
+/// The same strict budget covers top-level and mid-conversation tools.
+pub(super) struct ConvertedTranscript {
+    pub messages: Vec<JsonValue>,
+    pub request_tools: Vec<Tool>,
+    pub strict_plan: StrictPlan,
+}
+
 /// TS `convertMessages`.
 ///
 /// # Errors
 ///
 /// Fails when a grammar tool call cannot be replayed (non-string input) or
 /// a tool added mid-conversation has an invalid constrained-sampling config.
-// One linear loop over the transcript, kept in TS statement order.
-#[allow(clippy::too_many_lines)]
 pub(crate) fn convert_messages(
     model: &Model,
     context: &TranscriptContext,
@@ -251,6 +271,17 @@ pub(crate) fn convert_messages(
 ) -> Result<Vec<JsonValue>, Thrown> {
     let normalized_context =
         resolve_transcript(context.clone(), compat.supports_mid_convo_system_messages);
+    Ok(convert_transcript(model, &normalized_context, compat, options)?.messages)
+}
+
+/// The stream has already resolved system updates before setting up grammar tools.
+#[allow(clippy::too_many_lines)] // One ordered pass over transcript roles.
+pub(super) fn convert_transcript(
+    model: &Model,
+    normalized_context: &TranscriptContext,
+    compat: &ResolvedCompat,
+    options: &ConvertCompletionsMessagesOptions<'_>,
+) -> Result<ConvertedTranscript, Thrown> {
     let mut params: Vec<JsonValue> = Vec::new();
 
     let normalize = |id: &str, _: &Model, _: &AssistantMessage| normalize_tool_call_id(model, id);
@@ -269,19 +300,21 @@ pub(crate) fn convert_messages(
         "system"
     };
 
-    let mut last_role: Option<&'static str> = None;
-    let mut i = 0;
-    while i < transformed_messages.len() {
-        let msg = &transformed_messages[i];
+    let bridge = || {
+        json!({
+            "role": "assistant",
+            "content": "I have processed the tool results.",
+        })
+    };
+    let mut previous: Option<&Message> = None;
+    let mut image_blocks = Vec::new();
+    for (i, msg) in transformed_messages.iter().enumerate() {
         // Some providers don't allow user messages directly after tool results.
         if compat.requires_assistant_after_tool_result
-            && last_role == Some("toolResult")
+            && matches!(previous, Some(Message::ToolResult(_)))
             && matches!(msg, Message::User(_))
         {
-            params.push(json!({
-                "role": "assistant",
-                "content": "I have processed the tool results.",
-            }));
+            params.push(bridge());
         }
 
         match msg {
@@ -327,33 +360,15 @@ pub(crate) fn convert_messages(
                 UserContent::Blocks(blocks) => {
                     let parts: Vec<JsonValue> = blocks
                         .iter()
-                        .filter(|item| match item {
-                            UserContentBlock::Text(text) => !text.text.is_empty(),
-                            UserContentBlock::Image(_) => true,
-                        })
-                        .map(|item| match item {
-                            UserContentBlock::Text(text) => {
-                                let mut part = json!({
-                                    "type": "text",
-                                    "text": sanitize_surrogates(&text.text),
-                                });
-                                // eukhe addition: a marked block ends a cacheable prefix.
-                                if let (Some(cache_control), Some(_)) =
-                                    (options.cache_control, text.cache_breakpoint)
-                                {
-                                    if let Some(part) = part.as_object_mut() {
-                                        part.insert("cache_control".into(), cache_control.clone());
-                                    }
-                                }
-                                part
-                            }
+                        .filter_map(|item| match item {
+                            UserContentBlock::Text(text) => (!text.text.is_empty())
+                                .then(|| text_part(text, options.cache_control)),
                             UserContentBlock::Image(image) => {
-                                image_url(&image.mime_type, &image.data)
+                                Some(image_url(&image.mime_type, &image.data))
                             }
                         })
                         .collect();
                     if parts.is_empty() {
-                        i += 1;
                         continue;
                     }
                     params.push(json!({ "role": "user", "content": parts }));
@@ -361,84 +376,71 @@ pub(crate) fn convert_messages(
             },
             Message::Assistant(assistant) => {
                 let Some(message) = convert_assistant(model, compat, options, assistant)? else {
-                    i += 1;
                     continue;
                 };
                 params.push(message);
             }
-            Message::ToolResult(_) => {
-                let mut image_blocks: Vec<JsonValue> = Vec::new();
-                let mut j = i;
-                while let Some(Message::ToolResult(tool_msg)) = transformed_messages.get(j) {
-                    let text_result = tool_msg
-                        .content
-                        .iter()
-                        .filter_map(|block| match block {
-                            UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                            UserContentBlock::Image(_) => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let has_images = tool_msg
-                        .content
-                        .iter()
-                        .any(|block| matches!(block, UserContentBlock::Image(_)));
-                    let tool_result_text = if !text_result.is_empty() {
-                        text_result.as_str()
-                    } else if has_images {
-                        "(see attached image)"
-                    } else {
-                        "(no tool output)"
-                    };
-                    let mut tool_result_msg = json!({
-                        "role": "tool",
-                        "content": sanitize_surrogates(tool_result_text),
-                        "tool_call_id": tool_msg.tool_call_id,
-                    });
-                    if compat.requires_tool_result_name && !tool_msg.tool_name.is_empty() {
-                        if let Some(object) = tool_result_msg.as_object_mut() {
-                            object.insert("name".into(), json!(tool_msg.tool_name));
-                        }
-                    }
-                    params.push(tool_result_msg);
-
-                    if has_images && model.input.contains(&Modality::Image) {
-                        for block in &tool_msg.content {
-                            if let UserContentBlock::Image(image) = block {
-                                image_blocks.push(image_url(&image.mime_type, &image.data));
-                            }
-                        }
-                    }
-                    j += 1;
-                }
-                i = j;
-
-                if image_blocks.is_empty() {
-                    last_role = Some("toolResult");
+            Message::ToolResult(tool_msg) => {
+                let text_result = tool_msg.content.content_text("\n");
+                let has_images = tool_msg
+                    .content
+                    .iter()
+                    .any(|block| matches!(block, UserContentBlock::Image(_)));
+                let tool_result_text = if !text_result.is_empty() {
+                    text_result.as_ref()
+                } else if has_images {
+                    "(see attached image)"
                 } else {
+                    "(no tool output)"
+                };
+                let mut tool_result_msg = json!({
+                    "role": "tool",
+                    "content": sanitize_surrogates(tool_result_text),
+                    "tool_call_id": tool_msg.tool_call_id,
+                });
+                if compat.requires_tool_result_name && !tool_msg.tool_name.is_empty() {
+                    tool_result_msg["name"] = json!(tool_msg.tool_name);
+                }
+                params.push(tool_result_msg);
+
+                if has_images && model.input.contains(&Modality::Image) {
+                    for block in &tool_msg.content {
+                        if let UserContentBlock::Image(image) = block {
+                            image_blocks.push(image_url(&image.mime_type, &image.data));
+                        }
+                    }
+                }
+
+                // Batch a run's images after the last result, before the next role.
+                if !image_blocks.is_empty()
+                    && !matches!(
+                        transformed_messages.get(i + 1),
+                        Some(Message::ToolResult(_))
+                    )
+                {
                     if compat.requires_assistant_after_tool_result {
-                        params.push(json!({
-                            "role": "assistant",
-                            "content": "I have processed the tool results.",
-                        }));
+                        params.push(bridge());
                     }
                     let mut parts = vec![json!({
                         "type": "text",
                         "text": "Attached image(s) from tool result:",
                     })];
-                    parts.extend(image_blocks);
+                    parts.append(&mut image_blocks);
                     params.push(json!({ "role": "user", "content": parts }));
-                    last_role = Some("user");
+                    previous = None;
+                    continue;
                 }
-                continue;
             }
         }
 
-        last_role = Some(msg.role());
-        i += 1;
+        previous = Some(msg);
     }
 
-    Ok(params)
+    Ok(ConvertedTranscript {
+        messages: params,
+        request_tools: transcript_tools.request_tools,
+        strict_plan,
+    })
 }
 
 /// The assistant branch of `convertMessages`; `None` when the message has no
@@ -451,131 +453,85 @@ fn convert_assistant(
     options: &ConvertCompletionsMessagesOptions<'_>,
     msg: &AssistantMessage,
 ) -> Result<Option<JsonValue>, Thrown> {
-    let mut assistant_msg = JsonObject::new();
-    assistant_msg.insert("role".into(), json!("assistant"));
-    // Some providers don't accept null content, use empty string instead.
-    assistant_msg.insert(
-        "content".into(),
-        if compat.requires_assistant_after_tool_result {
-            json!("")
-        } else {
-            JsonValue::Null
-        },
-    );
-
-    // eukhe addition: each sent text part with the mark of its block.
-    let assistant_text_parts: Vec<(String, Option<&JsonValue>)> = msg
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::Text(text) if !js_trim(&text.text).is_empty() => Some((
-                sanitize_surrogates(&text.text).into_owned(),
-                options
-                    .cache_control
-                    .filter(|_| has_assistant_cache_breakpoint(block)),
-            )),
-            AssistantContentBlock::Text(_)
-            | AssistantContentBlock::Thinking(_)
-            | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect();
-    let assistant_text: String = assistant_text_parts
-        .iter()
-        .map(|(text, _)| text.as_str())
-        .collect();
-    let text_part = |(text, mark): &(String, Option<&JsonValue>)| {
-        let mut part = json!({ "type": "text", "text": text });
-        if let Some(mark) = *mark {
-            part["cache_control"] = mark.clone();
+    let mut texts = Vec::new();
+    let mut thinking = Vec::new();
+    let mut tool_calls = Vec::new();
+    let mut signed_details = None;
+    for block in &msg.content {
+        match block {
+            AssistantContentBlock::Text(text) => {
+                if !js_trim(&text.text).is_empty() {
+                    texts.push(text);
+                }
+            }
+            AssistantContentBlock::Thinking(block) => {
+                // An empty thinking block can still carry signed replay data.
+                signed_details = signed_details.or_else(|| {
+                    parse_openai_reasoning_details(block.thinking_signature.as_deref())
+                });
+                if !js_trim(&block.thinking).is_empty() {
+                    thinking.push(block);
+                }
+            }
+            AssistantContentBlock::ToolCall(call) => tool_calls.push(call),
         }
-        part
-    };
-    // eukhe addition: a marked text block ends a cacheable prefix, and its
-    // mark needs the text as parts; unmarked text stays one string.
-    let text_content = || {
-        if assistant_text_parts.iter().any(|(_, mark)| mark.is_some()) {
-            JsonValue::Array(assistant_text_parts.iter().map(text_part).collect())
-        } else {
-            json!(assistant_text)
-        }
-    };
+    }
 
-    let thinking_blocks: Vec<&ThinkingContent> = msg
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::Thinking(thinking) => Some(thinking),
-            AssistantContentBlock::Text(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect();
-    let tool_calls: Vec<&ToolCall> = msg
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            AssistantContentBlock::ToolCall(tool_call) => Some(tool_call),
-            AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-        })
-        .collect();
-    let signed_reasoning_details = thinking_blocks
-        .iter()
-        .find_map(|block| parse_openai_reasoning_details(block.thinking_signature.as_deref()));
-    let legacy_reasoning_details: Vec<JsonValue> = tool_calls
-        .iter()
-        .filter_map(|tool_call| {
-            parse_legacy_encrypted_reasoning_detail(tool_call.thought_signature.as_deref())
-        })
-        .collect();
-    let preserved_reasoning_details = signed_reasoning_details
-        .or_else(|| (!legacy_reasoning_details.is_empty()).then_some(legacy_reasoning_details));
+    let thinking_as_text = compat.requires_thinking_as_text && !thinking.is_empty();
+    if texts.is_empty() && !thinking_as_text && tool_calls.is_empty() {
+        return Ok(None);
+    }
+    let preserved_reasoning_details = signed_details.or_else(|| {
+        let legacy: Vec<_> = tool_calls
+            .iter()
+            .filter_map(|call| {
+                parse_legacy_encrypted_reasoning_detail(call.thought_signature.as_deref())
+            })
+            .collect();
+        (!legacy.is_empty()).then_some(legacy)
+    });
 
-    let non_empty_thinking_blocks: Vec<&ThinkingContent> = thinking_blocks
-        .iter()
-        .copied()
-        .filter(|block| !js_trim(&block.thinking).is_empty())
-        .collect();
-    if let Some(first_thinking) = non_empty_thinking_blocks.first() {
-        if compat.requires_thinking_as_text {
-            // Convert thinking blocks to plain text (no tags to avoid model mimicking them).
-            let thinking_text = join_with(
+    // A replayed answer stays a string unless thinking or a cache mark needs parts.
+    let marked =
+        options.cache_control.is_some() && texts.iter().any(|text| text.cache_breakpoint.is_some());
+    let content = if thinking_as_text || marked {
+        let mut parts = Vec::with_capacity(texts.len() + usize::from(thinking_as_text));
+        if thinking_as_text {
+            let joined = join_with(
                 "\n\n",
-                non_empty_thinking_blocks
+                thinking
                     .iter()
                     .map(|block| sanitize_surrogates(&block.thinking)),
             );
-            let mut content = vec![json!({ "type": "text", "text": thinking_text })];
-            content.extend(assistant_text_parts.iter().map(text_part));
-            assistant_msg.insert("content".into(), JsonValue::Array(content));
-        } else {
-            // Always send assistant content as a plain string (the Chat
-            // Completions standard); arrays make some models mirror the block
-            // structure literally. eukhe addition: a marked block needs parts.
-            if !assistant_text.is_empty() {
-                assistant_msg.insert("content".into(), text_content());
-            }
-            // reasoning_details is the structured alternative to a raw reasoning field.
-            if preserved_reasoning_details.is_none() {
-                let mut signature = first_thinking.thinking_signature.as_deref();
-                // A host that signs `reasoning` as `reasoning_content`
-                // (rulebook `reasoning_content_signature`) replays it so.
-                if signature == Some("reasoning")
-                    && model_facts::flag(Quirks::of(model).reasoning_content_signature(), false)
-                {
-                    signature = Some("reasoning_content");
-                }
-                if let Some(field) =
-                    signature.filter(|field| OPENAI_COMPLETIONS_REASONING_FIELDS.contains(field))
-                {
-                    let joined = non_empty_thinking_blocks
-                        .iter()
-                        .map(|block| block.thinking.as_ref())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    assistant_msg.insert(field.to_owned(), json!(joined));
-                }
-            }
+            parts.push(json!({ "type": "text", "text": joined }));
         }
-    } else if !assistant_text.is_empty() {
-        assistant_msg.insert("content".into(), text_content());
+        parts.extend(
+            texts
+                .iter()
+                .map(|text| text_part(text, options.cache_control)),
+        );
+        JsonValue::Array(parts)
+    } else if !texts.is_empty() || compat.requires_assistant_after_tool_result {
+        JsonValue::String(texts.iter().map(|text| text.text.as_ref()).collect())
+    } else {
+        JsonValue::Null
+    };
+    let mut assistant_msg = JsonObject::new();
+    assistant_msg.insert("role".into(), json!("assistant"));
+    assistant_msg.insert("content".into(), content);
+
+    // Structured replay data replaces the raw reasoning field.
+    if let Some(field) = thinking
+        .first()
+        .filter(|_| !thinking_as_text && preserved_reasoning_details.is_none())
+        .and_then(|block| block.thinking_signature.as_deref())
+        .filter(|field| REASONING_FIELDS.contains(field))
+    {
+        let joined = join_with("\n", thinking.iter().map(|block| &block.thinking));
+        assistant_msg.insert(
+            reasoning_signature(model, field).into(),
+            JsonValue::String(joined),
+        );
     }
 
     if !tool_calls.is_empty() {
@@ -617,15 +573,6 @@ fn convert_assistant(
         && !assistant_msg.contains_key("reasoning_content")
     {
         assistant_msg.insert("reasoning_content".into(), json!(""));
-    }
-    // Skip assistant messages that have no content and no tool calls.
-    let has_content = match assistant_msg.get("content") {
-        Some(JsonValue::String(text)) => !text.is_empty(),
-        Some(JsonValue::Array(parts)) => !parts.is_empty(),
-        _ => false,
-    };
-    if !has_content && !assistant_msg.contains_key("tool_calls") {
-        return Ok(None);
     }
     Ok(Some(JsonValue::Object(assistant_msg)))
 }
@@ -708,9 +655,7 @@ pub(crate) fn convert_tools(
             });
             // Only include strict if provider supports it. Some reject unknown fields.
             if compat.supports_strict_mode {
-                if let Some(function) = function.as_object_mut() {
-                    function.insert("strict".into(), json!(strict.unwrap_or(false)));
-                }
+                function["strict"] = json!(strict.unwrap_or(false));
             }
             Ok(json!({ "type": "function", "function": function }))
         })
