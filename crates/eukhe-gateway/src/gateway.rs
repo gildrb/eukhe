@@ -218,9 +218,15 @@ impl<L: DaemonLauncher> Gateway<L> {
         Ok(gateway)
     }
 
+    /// Where the phone's messages go when nothing is pinned: the root
+    /// session with `gateway.rootHeartbeat` set, else the newest session.
+    fn home_route(&self) -> Route {
+        home_route(self.config.root_heartbeat.as_deref())
+    }
+
     /// Where `/latest` sends messages.
     fn home_session(&self) -> &'static str {
-        match home_route(self.config.root_heartbeat.as_deref()) {
+        match self.home_route() {
             Route::Root => "the root session",
             Route::Follow | Route::Pinned(_) => "the newest session",
         }
