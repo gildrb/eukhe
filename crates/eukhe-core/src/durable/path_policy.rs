@@ -319,6 +319,16 @@ pub(crate) enum DocumentsRefusal {
     Editor { effects: ShellEffects },
 }
 
+fn access_command(access: Access, real: &RealPath) -> String {
+    let verb = match access {
+        Access::Read => "read",
+        Access::List => "list",
+        Access::Search => "search",
+        Access::Write => "write",
+    };
+    eukhe_shell::visible(&format!("{verb} {}", real.path().display()))
+}
+
 impl AccessGate for DocumentsGate {
     fn check(&self, access: Access, real: &RealPath, _display: &str) -> Result<(), AccessRefusal> {
         if access == Access::Write {
@@ -334,18 +344,12 @@ impl AccessGate for DocumentsGate {
             return Ok(());
         };
         let effects = effects(&self.policy, access, real);
-        let verb = match access {
-            Access::Read => "read",
-            Access::List => "list",
-            Access::Search => "search",
-            Access::Write => "write",
-        };
         let asked = editor.asked.fetch_add(1, Ordering::Relaxed);
         let allowed = editor.runtime.block_on(editor_permission::allows(
             Some(std::sync::Arc::clone(&editor.sink)),
             format!("{}:fs{asked}", editor.prefix),
             editor.call.clone(),
-            eukhe_shell::visible(&format!("{verb} {}", real.path().display())),
+            access_command(access, real),
             EffectClass::of_shell(effects),
         ));
         if allowed {
@@ -392,17 +396,11 @@ impl AccessGate for RecordingGate {
         self.gate.check(access, real, display)?;
         let classes = EffectClass::of_shell(effects(&self.gate.policy, access, real));
         if eukhe_bend::rules::irreversible::is_irreversible(&classes) {
-            let verb = match access {
-                Access::Read => "read",
-                Access::List => "list",
-                Access::Search => "search",
-                Access::Write => "write",
-            };
             self.ran
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(AccessRan {
-                    command: eukhe_shell::visible(&format!("{verb} {}", real.path().display())),
+                    command: access_command(access, real),
                     classes,
                 });
         }
