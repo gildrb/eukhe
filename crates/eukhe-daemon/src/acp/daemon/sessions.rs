@@ -680,20 +680,18 @@ pub(super) async fn handle_session_delete(
     };
     let hosted = {
         let mut guard = state.lock().await;
-        match guard.session.as_ref() {
-            Some(hosted) if hosted.acp_session_id == session_id => {
-                if hosted.turn.is_some() || hosted.cancelling || guard.session_close_done.is_some()
-                {
-                    drop(guard);
-                    let _ = tx.send(crate::acp::internal_error(
-                        &id,
-                        &format!("ACP session is busy: {session_id}; close it first"),
-                    ));
-                    return;
-                }
-                guard.session.take()
+        if let Some(hosted) = guard.hosted(session_id) {
+            if hosted.turn.is_some() || hosted.cancelling || guard.session_close_done.is_some() {
+                drop(guard);
+                let _ = tx.send(crate::acp::internal_error(
+                    &id,
+                    &format!("ACP session is busy: {session_id}; close it first"),
+                ));
+                return;
             }
-            Some(_) | None => None,
+            guard.session.take()
+        } else {
+            None
         }
     };
     let outcome = match hosted {

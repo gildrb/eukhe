@@ -48,17 +48,13 @@ pub(super) async fn handle_set_config_option(
     // The session resolves before the queue (TS reads `session?.id`).
     let resolved = {
         let guard = state.lock().await;
-        guard
-            .session
-            .as_ref()
-            .filter(|hosted| hosted.acp_session_id == params.session_id)
-            .map(|hosted| {
-                (
-                    hosted.daemon_active_session_id.clone(),
-                    Arc::clone(&hosted.config),
-                    Arc::clone(&hosted.producer),
-                )
-            })
+        guard.hosted(&params.session_id).map(|hosted| {
+            (
+                hosted.daemon_active_session_id.clone(),
+                Arc::clone(&hosted.config),
+                Arc::clone(&hosted.producer),
+            )
+        })
     };
     let Some((daemon_session_id, config, producer)) = resolved else {
         let _ = tx.send(jsonrpc::session_not_found(&id, &params.session_id));
@@ -71,11 +67,7 @@ pub(super) async fn handle_set_config_option(
     // `sessionCloseInFlight`).
     let live = {
         let guard = state.lock().await;
-        guard.session_close_done.is_none()
-            && guard
-                .session
-                .as_ref()
-                .is_some_and(|hosted| hosted.acp_session_id == params.session_id)
+        guard.session_close_done.is_none() && guard.hosted(&params.session_id).is_some()
     };
     let outcome = async {
         if !live {

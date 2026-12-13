@@ -19,7 +19,9 @@ use serde_json::{json, Value};
 use eukhe_types::daemon::DaemonWorkerLifecycle;
 
 use crate::backpressure::RouteAdmission;
-use crate::protocol::{response_failure, response_line, response_success, DaemonResponse};
+use crate::protocol::{
+    local_reply, response_failure, response_line, response_success, DaemonResponse,
+};
 use crate::registry::ResidentWorker;
 use crate::supervisor::{client_command_payload, Supervisor, ROUTE_TIMEOUT_MS};
 
@@ -97,7 +99,7 @@ impl Supervisor {
         if let Some(first) = residents.first() {
             let mut response = self.forward_client_command(first, command, client_id).await;
             response.id = Some(command_id.to_string());
-            return (vec![response_line(&response)], false);
+            return local_reply(&response);
         }
         (
             vec![response_line(&response_success(

@@ -42,7 +42,7 @@ use serde_json::{json, Value};
 use eukhe_types::daemon::DaemonCommand;
 
 use crate::lease::canonical_session_path;
-use crate::protocol::{response_failure, response_line, response_success};
+use crate::protocol::{local_reply, response_failure, response_success};
 use crate::session_store::{is_durable_storage, read_session_info};
 use crate::supervisor::Supervisor;
 use crate::worker::durable_host::meta::SESSION_META_DOC;
@@ -58,12 +58,12 @@ struct CatalogReply<'a> {
 impl CatalogReply<'_> {
     fn failure(&self, message: &str) -> (Vec<Value>, bool) {
         let response = response_failure(Some(self.command_id), self.type_name, message, None);
-        (vec![response_line(&response)], false)
+        local_reply(&response)
     }
 
     fn success(&self, data: Option<Value>) -> (Vec<Value>, bool) {
         let response = response_success(Some(self.command_id), self.type_name, data);
-        (vec![response_line(&response)], false)
+        local_reply(&response)
     }
 }
 
@@ -930,7 +930,7 @@ impl Supervisor {
                 if response.data.as_ref().is_some_and(deletion_succeeded) {
                     self.session_bindings.forget_file(&canonical);
                 }
-                return (vec![response_line(&response)], false);
+                return local_reply(&response);
             }
             return reply
                 .failure("Session worker is recovering; retry the delete once it is reachable");

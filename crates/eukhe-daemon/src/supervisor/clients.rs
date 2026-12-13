@@ -2,11 +2,12 @@
 //! and the parsed-command execution surface.
 use super::{
     broadcast, current_protocol_info, daemon_closing_shutdown_event, input_admission_id, json,
-    parse_supervisor_command_line, response_failure, response_line, response_success, subscribers,
-    util, Arc, AsyncBufReadExt, AsyncWriteExt, BufReader, ClientRouting, DaemonCommand,
-    DaemonOutbound, DaemonRuntimeIdentity, Duration, EnvelopeParseError, Map, Ordering, Outbound,
-    ResidentWorker, Result, RouteAdmission, Supervisor, TransportStream, TypedCreateRejection,
-    Value, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION, ROUTE_TIMEOUT_MS,
+    local_reply, parse_supervisor_command_line, response_failure, response_line, response_success,
+    subscribers, util, Arc, AsyncBufReadExt, AsyncWriteExt, BufReader, ClientRouting,
+    DaemonCommand, DaemonOutbound, DaemonRuntimeIdentity, Duration, EnvelopeParseError, Map,
+    Ordering, Outbound, ResidentWorker, Result, RouteAdmission, Supervisor, TransportStream,
+    TypedCreateRejection, Value, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION,
+    ROUTE_TIMEOUT_MS,
 };
 
 /// TS `OWNED_WORKER_DISCONNECT_GRACE_MS`: how long a client-owned worker
@@ -688,7 +689,7 @@ impl Supervisor {
                         &type_name,
                     )
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::HeadlessParentReceipt { .. } => {
                 let response = self.handle_headless_parent_receipt(
@@ -697,7 +698,7 @@ impl Supervisor {
                     &command_id,
                     &type_name,
                 );
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::RelayRanEffect {
                 active_session_id, ..
@@ -707,7 +708,7 @@ impl Supervisor {
                 let response = self
                     .relay_ran_effect_to_headless_parent(command, &command_id, &type_name)
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::Restart { .. } | DaemonCommand::Shutdown { .. } => {
                 // `ifIdle`: the supervisor decides, atomically with the
@@ -730,7 +731,7 @@ impl Supervisor {
                                 "The daemon has work in flight; nothing was stopped",
                                 Some(eukhe_types::daemon::DaemonErrorInfo::DaemonBusy),
                             );
-                            return (vec![response_line(&response)], false);
+                            return local_reply(&response);
                         }
                     }
                 }
@@ -791,7 +792,7 @@ impl Supervisor {
                         session_dir.clone(),
                     )
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::ListSavedSessions { .. } => {
                 let lines = self
@@ -802,7 +803,7 @@ impl Supervisor {
             DaemonCommand::RosterSubscribe { .. } => {
                 roster_subscribed.store(true, std::sync::atomic::Ordering::SeqCst);
                 let response = self.handle_roster_subscribe(&command_id, &type_name).await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::SubscribeStateTree {
                 active_session_id, ..
@@ -835,12 +836,12 @@ impl Supervisor {
             } => {
                 tree_subscriptions.detach(&self.state_tree_subscribers, active_session_id);
                 let response = response_success(Some(&command_id), &type_name, None);
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::RosterUnsubscribe { .. } => {
                 roster_subscribed.store(false, std::sync::atomic::Ordering::SeqCst);
                 let response = Self::handle_roster_unsubscribe(&command_id, &type_name);
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::WorkerIdlePassivation {
                 worker_token,
@@ -855,7 +856,7 @@ impl Supervisor {
                         *idle_minutes,
                     )
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::WorkerRosterDelta {
                 worker_token,
@@ -878,7 +879,7 @@ impl Supervisor {
                         },
                     )
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::ProviderAdmissionAcquire {
                 worker_token,
@@ -899,7 +900,7 @@ impl Supervisor {
                         stream,
                     )
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::Create { .. } => {
                 let client_id = effective_client_id.lock().unwrap().clone();
@@ -945,7 +946,7 @@ impl Supervisor {
                 let response = self
                     .handle_get_direct_worker_transport(&command_id, &type_name, active_session_id)
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::GetWorkerLiveness {
                 active_session_id, ..
@@ -955,14 +956,14 @@ impl Supervisor {
                 let response = self
                     .handle_get_worker_liveness(&command_id, &type_name, active_session_id)
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::SendMessage { .. } => {
                 let client_id = effective_client_id.lock().unwrap().clone();
                 let response = self
                     .handle_send_message(&command_id, &client_id, command)
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::GetWorkerPeerTransport {
                 worker_token,
@@ -980,7 +981,7 @@ impl Supervisor {
                         target_active_session_id,
                     )
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::WorkerRegister { .. } => {
                 // Worker self-registration: rebuilds the roster entry from
@@ -988,7 +989,7 @@ impl Supervisor {
                 let response = self
                     .handle_worker_register(&command_id, &type_name, command)
                     .await;
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             DaemonCommand::Prompt {
                 active_session_id, ..

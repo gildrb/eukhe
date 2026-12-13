@@ -21,7 +21,7 @@ use eukhe_types::daemon::{DaemonCommand, DaemonWorkerLifecycle};
 
 use crate::backpressure::RouteAdmission;
 use crate::descriptor::persist_worker;
-use crate::protocol::{response_failure, response_line, response_success};
+use crate::protocol::{local_reply, response_failure, response_success};
 use crate::registry::ResidentWorker;
 use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS};
 
@@ -112,14 +112,7 @@ impl Supervisor {
                 &format!("Failed to persist the session stop: {error:#}"),
             );
         }
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                None,
-            ))],
-            false,
-        )
+        local_reply(&response_success(Some(command_id), type_name, None))
     }
 
     /// `promote_owned_session`: the owner clears the ownership so the
@@ -178,14 +171,7 @@ impl Supervisor {
         }
         // The fresh public summary (TS `publicSummary`).
         let summary = self.retry_summary(&resident).await;
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                summary,
-            ))],
-            false,
-        )
+        local_reply(&response_success(Some(command_id), type_name, summary))
     }
 
     /// `retry_worker`: the supervisor's manual recovery trigger (TS
@@ -271,14 +257,7 @@ impl Supervisor {
             );
         }
         let summary = self.retry_summary(&resident).await;
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                summary,
-            ))],
-            false,
-        )
+        local_reply(&response_success(Some(command_id), type_name, summary))
     }
 
     /// The worker's current summary via `get_state` (`None` when the
@@ -300,15 +279,7 @@ impl Supervisor {
     }
 
     fn owned_failure(command_id: &str, type_name: &str, error: &str) -> (Vec<Value>, bool) {
-        (
-            vec![response_line(&response_failure(
-                Some(command_id),
-                type_name,
-                error,
-                None,
-            ))],
-            false,
-        )
+        local_reply(&response_failure(Some(command_id), type_name, error, None))
     }
 }
 

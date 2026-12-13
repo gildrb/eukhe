@@ -210,7 +210,8 @@ impl SessionCore {
     }
 
     /// The work the session holds: a run, a compaction, or a queued
-    /// input is [`Work::Ongoing`](crate::work_gate::Work::Ongoing).
+    /// input is [`Work::Ongoing`](crate::work_gate::Work::Ongoing). An
+    /// admitted run start counts even before its input is visible.
     pub(crate) fn work(&self) -> crate::work_gate::Work {
         let queued = self
             .view
@@ -220,6 +221,16 @@ impl SessionCore {
             crate::work_gate::Work::Ongoing
         } else {
             crate::work_gate::Work::Idle
+        }
+    }
+
+    /// The work the session shows from the core alone: an admitted run
+    /// start is ongoing whatever the view says, else [`Self::work`].
+    pub(crate) fn shown_work(&self) -> crate::work_gate::Work {
+        if self.run_gate.admitted() {
+            crate::work_gate::Work::Ongoing
+        } else {
+            self.work()
         }
     }
 

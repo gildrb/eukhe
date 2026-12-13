@@ -21,7 +21,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::backpressure::RouteAdmission;
-use crate::protocol::{response_failure, response_line, response_success};
+use crate::protocol::{local_reply, response_failure, response_success};
 use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS};
 
 /// Per-client-connection state the pause leases read (TS
@@ -204,7 +204,7 @@ impl Supervisor {
         };
         response.id = Some(command_id.to_string());
         if !response.success {
-            return (vec![response_line(&response)], false);
+            return local_reply(&response);
         }
         let Some(pause_id) = response
             .data
@@ -241,7 +241,7 @@ impl Supervisor {
                 "Session input pause acquisition was invalidated before completion",
             );
         }
-        (vec![response_line(&response)], false)
+        local_reply(&response)
     }
 
     /// `release_session_input_pause`: the TS outcome ladder - an unknown
@@ -321,7 +321,7 @@ impl Supervisor {
             pauses.remove(pause_id);
         }
         drop(pauses);
-        (vec![response_line(&response)], false)
+        local_reply(&response)
     }
 
     /// The detach bookkeeping around a client `detach` (TS supervisor
@@ -413,37 +413,19 @@ impl Supervisor {
     }
 
     fn pause_failure(command_id: &str, type_name: &str, error: &str) -> (Vec<Value>, bool) {
-        (
-            vec![response_line(&response_failure(
-                Some(command_id),
-                type_name,
-                error,
-                None,
-            ))],
-            false,
-        )
+        local_reply(&response_failure(Some(command_id), type_name, error, None))
     }
 
     fn pause_success(command_id: &str, type_name: &str, pause_id: &str) -> (Vec<Value>, bool) {
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                Some(json!({ "pauseId": pause_id })),
-            ))],
-            false,
-        )
+        local_reply(&response_success(
+            Some(command_id),
+            type_name,
+            Some(json!({ "pauseId": pause_id })),
+        ))
     }
 
     fn pause_plain_success(command_id: &str, type_name: &str) -> (Vec<Value>, bool) {
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                None,
-            ))],
-            false,
-        )
+        local_reply(&response_success(Some(command_id), type_name, None))
     }
 }
 

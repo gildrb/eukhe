@@ -509,6 +509,13 @@ pub fn response_failure(
     }
 }
 
+/// A supervisor arm's local answer: one response line, and the client
+/// connection stays open (the dispatch tuple's `false`).
+#[must_use]
+pub(crate) fn local_reply(response: &DaemonResponse) -> (Vec<Value>, bool) {
+    (vec![response_line(response)], false)
+}
+
 /// Serialize a standalone response line (`type: "response"`).
 ///
 /// The key order matches the TS wire bytes (`daemon-protocol.ts` `success`/

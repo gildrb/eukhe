@@ -41,6 +41,12 @@ impl RunGate {
         self.gate.release();
         self.opened.notify_waiters();
     }
+
+    /// Whether a run start passed the gate and has not finished its
+    /// admission: the work the core cannot show yet.
+    pub(crate) fn admitted(&self) -> bool {
+        self.admissions > 0
+    }
 }
 
 /// The run-start gate is quiesced: a supervisor replacement is deciding.
@@ -110,11 +116,7 @@ impl Worker {
         let busy = || response_failure(None, COMMAND, "Session has work in flight", None);
         let epoch = {
             let mut core = lock_core(&self.core);
-            let work = if core.run_gate.admissions > 0 {
-                Work::Ongoing
-            } else {
-                core.work()
-            };
+            let work = core.shown_work();
             match core.run_gate.gate.quiesce(work) {
                 QuiesceAnswer::Busy => return busy(),
                 QuiesceAnswer::Quiesced => {
@@ -165,14 +167,7 @@ impl Worker {
     /// park): what the core shows (a run, a compaction, a queued view
     /// input), an admitted run, then [`background_work`].
     pub(crate) async fn session_work(&self) -> Work {
-        let shown = {
-            let core = lock_core(&self.core);
-            if core.run_gate.admissions > 0 {
-                Work::Ongoing
-            } else {
-                core.work()
-            }
-        };
+        let shown = lock_core(&self.core).shown_work();
         match shown {
             Work::Ongoing => Work::Ongoing,
             Work::Idle => background_work(&self.session, &self.user_bash).await,

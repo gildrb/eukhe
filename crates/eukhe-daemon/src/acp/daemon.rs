@@ -408,6 +408,31 @@ pub(crate) struct DaemonAcpState {
     pub(crate) turn_lost: Arc<tokio::sync::Notify>,
 }
 
+impl DaemonAcpState {
+    /// The hosted session `acp_session_id` names. The connection hosts one
+    /// session at a time, so the id either names it or nothing is hosted
+    /// for that id.
+    pub(crate) fn hosted(&self, acp_session_id: &str) -> Option<&HostedSession> {
+        self.session
+            .as_ref()
+            .filter(|hosted| hosted.acp_session_id == acp_session_id)
+    }
+
+    /// [`Self::hosted`], mutably.
+    pub(crate) fn hosted_mut(&mut self, acp_session_id: &str) -> Option<&mut HostedSession> {
+        self.session
+            .as_mut()
+            .filter(|hosted| hosted.acp_session_id == acp_session_id)
+    }
+
+    /// Take the hosted session `acp_session_id` names, leaving the
+    /// connection without one.
+    pub(crate) fn take_hosted(&mut self, acp_session_id: &str) -> Option<HostedSession> {
+        self.session
+            .take_if(|hosted| hosted.acp_session_id == acp_session_id)
+    }
+}
+
 /// Serve the daemon-attached ACP mode until stdin closes. The caller
 /// guarantees the socket answers (the composition spawns a supervisor
 /// when none is listening).
@@ -849,11 +874,7 @@ async fn admit_prompt(
         .unwrap_or_default();
     let mut guard = state.lock().await;
     let session_closing = guard.session_close_done.is_some();
-    let Some(hosted) = guard
-        .session
-        .as_mut()
-        .filter(|hosted| hosted.acp_session_id == session_id)
-    else {
+    let Some(hosted) = guard.hosted_mut(session_id) else {
         return Err(AcpRefusal::UnknownSession {
             session_id: session_id.to_string(),
         });
@@ -947,9 +968,7 @@ async fn handle_extension(
     let daemon_session_id = state
         .lock()
         .await
-        .session
-        .as_ref()
-        .filter(|hosted| hosted.acp_session_id == session_id)
+        .hosted(session_id)
         .map(|hosted| hosted.daemon_active_session_id.clone());
     let Some(daemon_session_id) = daemon_session_id else {
         let _ = tx.send(jsonrpc::session_not_found(&id, session_id));
@@ -1022,16 +1041,12 @@ async fn handle_session_prompt(
     let params = types::PromptParams::parse(&params);
     let hosted = {
         let guard = state.lock().await;
-        guard
-            .session
-            .as_ref()
-            .filter(|hosted| hosted.acp_session_id == params.session_id)
-            .map(|hosted| {
-                (
-                    Arc::clone(&hosted.producer),
-                    hosted.daemon_active_session_id.clone(),
-                )
-            })
+        guard.hosted(&params.session_id).map(|hosted| {
+            (
+                Arc::clone(&hosted.producer),
+                hosted.daemon_active_session_id.clone(),
+            )
+        })
     };
     let reply = match (types::AdmittedPrompt::parse(&params.prompt), hosted) {
         (Err(error), _) => jsonrpc::invalid_params(&id, &error.to_string()),
@@ -1049,9 +1064,7 @@ async fn handle_session_prompt(
             let answer = state
                 .lock()
                 .await
-                .session
-                .as_mut()
-                .filter(|hosted| hosted.acp_session_id == params.session_id)
+                .hosted_mut(&params.session_id)
                 .and_then(|hosted| hosted.turn_answer.take());
             let report = run_report::report(
                 link,

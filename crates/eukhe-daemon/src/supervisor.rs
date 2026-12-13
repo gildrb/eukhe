@@ -78,8 +78,8 @@ use crate::framing::{write_frame, PrivateFrameReader, DEFAULT_PRIVATE_FRAME_LIMI
 use crate::paths;
 use crate::prompt_admission::input_admission_id;
 use crate::protocol::{
-    current_protocol_info, parse_supervisor_command_line, response_failure, response_line,
-    response_success, DaemonResponse, DaemonRuntimeIdentity, EnvelopeParseError,
+    current_protocol_info, local_reply, parse_supervisor_command_line, response_failure,
+    response_line, response_success, DaemonResponse, DaemonRuntimeIdentity, EnvelopeParseError,
     TypedCreateRejection, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION,
 };
 use crate::registry::{

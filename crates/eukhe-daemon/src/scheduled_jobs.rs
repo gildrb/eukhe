@@ -93,6 +93,41 @@ fn fire_request_prefix(job: &AgentCronJob) -> String {
     format!("{kind}:{}:", job.id)
 }
 
+/// The heartbeat-management action a wire `action` names, or `None` for a
+/// string outside the vocabulary. The two arms that read it differ only in
+/// their default (`heartbeat_manage` resumes, `heartbeat_update` clears),
+/// so each names its own.
+pub(crate) fn wire_heartbeat_action(action: Option<&str>) -> Option<HeartbeatManagementAction> {
+    match action {
+        Some("pause") => Some(HeartbeatManagementAction::Pause),
+        Some("resume") => Some(HeartbeatManagementAction::Resume),
+        Some("stop") => Some(HeartbeatManagementAction::Stop),
+        _ => None,
+    }
+}
+
+/// Whether a job is live (active or paused) rather than finished or
+/// cancelled: the cut both catalogs list by default.
+pub(crate) fn job_is_live(job: &AgentCronJob) -> bool {
+    matches!(job.status, JobStatus::Active | JobStatus::Paused)
+}
+
+/// One job's wire row. A job always serializes, so the fallback never runs;
+/// the signature keeps the projection total.
+pub(crate) fn job_wire(job: &AgentCronJob) -> Value {
+    serde_json::to_value(job).unwrap_or(Value::Null)
+}
+
+/// A payload string field. The scheduling commands carry theirs as optional
+/// strings, so an absent or non-string field reads as the empty string.
+pub(crate) fn payload_text(payload: &Value, key: &str) -> String {
+    payload
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// The scheduler hooks: how a claimed job reaches this session.
 pub(crate) struct QueueHooks {
     core: Arc<Mutex<SessionCore>>,
@@ -522,6 +557,15 @@ impl Worker {
                 .store()
                 .register_session_artifact(&core.session_id, &artifacts);
         }
+    }
+
+    /// The session core with this session's store partition bound: the
+    /// guard every store read starts from, so a read cannot be served
+    /// another session's jobs.
+    fn bound_core(&self) -> std::sync::MutexGuard<'_, SessionCore> {
+        let core = lock(&self.core);
+        self.bind_store_artifact(&core);
+        core
     }
 
     /// TS `cancelScheduledJobsForSession(state)` (the killed close's

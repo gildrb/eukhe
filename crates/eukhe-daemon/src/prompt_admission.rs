@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 
 use crate::backpressure::RouteAdmission;
-use crate::protocol::{response_failure, response_line, response_success, DaemonResponse};
+use crate::protocol::{local_reply, response_failure, response_success, DaemonResponse};
 use crate::supervisor::{
     client_command_payload, client_route_admission, client_route_timeout, Supervisor,
     ROUTE_TIMEOUT_MS,
@@ -363,7 +363,7 @@ impl Supervisor {
         // a cancel that raced it already recorded its own outcome.
         connection.prompt_admissions.remove(&key);
         response.id = Some(command_id);
-        (vec![response_line(&response)], false)
+        local_reply(&response)
     }
 
     /// `cancel_prompt_admission` (the TS supervisor arm): the status
@@ -497,32 +497,21 @@ impl Supervisor {
                         }
                     });
                 response.id = Some(command_id.to_string());
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
         }
     }
 
     fn admission_failure(command_id: &str, type_name: &str, error: &str) -> (Vec<Value>, bool) {
-        (
-            vec![response_line(&response_failure(
-                Some(command_id),
-                type_name,
-                error,
-                None,
-            ))],
-            false,
-        )
+        local_reply(&response_failure(Some(command_id), type_name, error, None))
     }
 
     fn admission_status(command_id: &str, type_name: &str, status: &str) -> (Vec<Value>, bool) {
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                Some(json!({ "status": status })),
-            ))],
-            false,
-        )
+        local_reply(&response_success(
+            Some(command_id),
+            type_name,
+            Some(json!({ "status": status })),
+        ))
     }
 }
 

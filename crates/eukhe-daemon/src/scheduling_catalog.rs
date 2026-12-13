@@ -23,9 +23,9 @@ use eukhe_core::cron::{is_heartbeat_cron_job, AgentCronJob, JobStatus};
 use eukhe_types::daemon::DaemonCommand;
 
 use crate::backpressure::RouteAdmission;
-use crate::protocol::{response_failure, response_line, response_success, DaemonResponse};
+use crate::protocol::{local_reply, response_failure, response_success, DaemonResponse};
 use crate::registry::{canonical_session_file_string, ResidentWorker};
-use crate::scheduled_jobs::session_artifact_dir;
+use crate::scheduled_jobs::{job_is_live, job_wire, session_artifact_dir, wire_heartbeat_action};
 use crate::session_store::read_session_info;
 use crate::supervisor::{client_command_payload, Supervisor};
 
@@ -86,7 +86,7 @@ impl PassiveCatalogSnapshot {
 
 /// The default listing and passive management cut, before deduplication.
 fn listed_job(job: &AgentCronJob, include_inactive: bool) -> bool {
-    include_inactive || matches!(job.status, JobStatus::Active | JobStatus::Paused)
+    include_inactive || job_is_live(job)
 }
 
 /// A worker's unfiltered catalog serves both listing and owner search.
@@ -126,26 +126,11 @@ async fn current_heartbeats(resident: &ResidentWorker) -> Option<Vec<Value>> {
 }
 
 fn catalog_failure(command_id: &str, type_name: &str, error: &str) -> (Vec<Value>, bool) {
-    (
-        vec![response_line(&response_failure(
-            Some(command_id),
-            type_name,
-            error,
-            None,
-        ))],
-        false,
-    )
+    local_reply(&response_failure(Some(command_id), type_name, error, None))
 }
 
 fn catalog_success(command_id: &str, type_name: &str, data: Value) -> (Vec<Value>, bool) {
-    (
-        vec![response_line(&response_success(
-            Some(command_id),
-            type_name,
-            Some(data),
-        ))],
-        false,
-    )
+    local_reply(&response_success(Some(command_id), type_name, Some(data)))
 }
 
 /// TS `sortCronJobs`: by next run time, jobs without one last. The ISO
@@ -156,16 +141,6 @@ fn sort_cron_jobs(jobs: &mut [AgentCronJob]) {
         (job.next_run_at.is_none(), job.next_run_at.as_deref())
     }
     jobs.sort_by(|left, right| key(left).cmp(&key(right)));
-}
-
-/// The TS heartbeat-management action vocabulary: pause/stop are explicit,
-/// anything else resumes.
-fn heartbeat_manage_action(action: &Value) -> HeartbeatManagementAction {
-    match action.as_str() {
-        Some("pause") => HeartbeatManagementAction::Pause,
-        Some("stop") => HeartbeatManagementAction::Stop,
-        _ => HeartbeatManagementAction::Resume,
-    }
 }
 
 /// Every scheduled job in the agent's session artifacts (per-session and
@@ -600,10 +575,7 @@ impl Supervisor {
             add_job(passive.job);
         }
         sort_cron_jobs(&mut jobs);
-        let jobs: Vec<Value> = jobs
-            .into_iter()
-            .map(|job| serde_json::to_value(&job).unwrap_or(Value::Null))
-            .collect();
+        let jobs: Vec<Value> = jobs.into_iter().map(|job| job_wire(&job)).collect();
         catalog_success(command_id, type_name, json!({ "jobs": jobs }))
     }
 
@@ -695,7 +667,7 @@ impl Supervisor {
         // partial merge as an emptied one.
         if let Some(mut response) = failed {
             response.id = Some(command_id.to_string());
-            return (vec![response_line(&response)], false);
+            return local_reply(&response);
         }
         // Passivated sessions keep their armed heartbeats; no worker can
         // list them (the snapshot-served passive rows, TS #2487: the scan
@@ -705,7 +677,7 @@ impl Supervisor {
                 continue;
             }
             let mut heartbeat = json!({
-                "job": serde_json::to_value(&passive.job).unwrap_or(Value::Null),
+                "job": job_wire(&passive.job),
             });
             if let Some(name) = passive.info.name.as_deref() {
                 heartbeat["sessionName"] = json!(name);
@@ -759,7 +731,10 @@ impl Supervisor {
                 if let Ok(Some(heartbeat)) = store.manage_heartbeat(
                     active_session_id,
                     job_id,
-                    heartbeat_manage_action(action),
+                    // The TS store treats any non-pause/non-stop action
+                    // as resume.
+                    wire_heartbeat_action(action.as_str())
+                        .unwrap_or(HeartbeatManagementAction::Resume),
                     crate::util::now_ms(),
                 ) {
                     self.broadcast_heartbeats_changed();
@@ -767,7 +742,7 @@ impl Supervisor {
                         command_id,
                         type_name,
                         json!({
-                            "heartbeat": serde_json::to_value(&heartbeat).unwrap_or(Value::Null),
+                            "heartbeat": job_wire(&heartbeat),
                         }),
                     );
                 }
@@ -919,7 +894,7 @@ impl Supervisor {
                 .forward_with_catalog_timeout(&resident, command, client_id)
                 .await;
             response.id = Some(command_id.to_string());
-            return (vec![response_line(&response)], false);
+            return local_reply(&response);
         }
         let passive = self
             .collect_passive_scheduled_jobs(true)
@@ -935,7 +910,7 @@ impl Supervisor {
                         command_id,
                         type_name,
                         json!({
-                            "job": serde_json::to_value(&job).unwrap_or(Value::Null),
+                            "job": job_wire(&job),
                         }),
                     );
                 }

@@ -226,13 +226,7 @@ pub(crate) async fn answer(
                 return;
             };
             if verdict == EditorVerdict::Unsupported {
-                if let Some(hosted) = state
-                    .lock()
-                    .await
-                    .session
-                    .as_mut()
-                    .filter(|hosted| hosted.acp_session_id == asked.acp_session_id)
-                {
+                if let Some(hosted) = state.lock().await.hosted_mut(&asked.acp_session_id) {
                     hosted.editor_unsupported = true;
                 }
             }

@@ -3,12 +3,11 @@
 //! `heartbeat_set`, `heartbeat_update`): payload validation and the store
 //! calls behind each `scheduled`-surface command.
 use super::{
-    is_heartbeat_cron_job, json, normalize_heartbeat_delivery_mode, normalize_heartbeat_schedule,
-    response_failure, response_success, CreateAgentCronJobInput, DaemonResponse,
-    HeartbeatManagementAction, JobStatus, Value, Worker,
+    is_heartbeat_cron_job, job_is_live, job_wire, json, normalize_heartbeat_delivery_mode,
+    normalize_heartbeat_schedule, payload_text, response_failure, response_success,
+    wire_heartbeat_action, CreateAgentCronJobInput, DaemonResponse, HeartbeatManagementAction,
+    Value, Worker,
 };
-
-use crate::worker::lock_core;
 
 impl Worker {
     /// `cron_list` (TS daemon-mode case): the store's jobs filtered by the
@@ -22,18 +21,14 @@ impl Worker {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let selector = payload.get("activeSessionId").and_then(Value::as_str);
-        {
-            let core = lock_core(&self.core);
-            self.bind_store_artifact(&core);
-        }
+        drop(self.bound_core());
         let jobs: Vec<Value> = self
             .scheduled
             .store()
             .list()
             .into_iter()
             .filter(|job| {
-                if !include_inactive && !matches!(job.status, JobStatus::Active | JobStatus::Paused)
-                {
+                if !include_inactive && !job_is_live(job) {
                     return false;
                 }
                 match selector {
@@ -41,7 +36,7 @@ impl Worker {
                     None => true,
                 }
             })
-            .filter_map(|job| serde_json::to_value(&job).ok())
+            .map(|job| job_wire(&job))
             .collect();
         response_success(None, "cron_list", Some(json!({ "jobs": jobs })))
     }
@@ -53,8 +48,7 @@ impl Worker {
             return response;
         }
         let summary = {
-            let core = lock_core(&self.core);
-            self.bind_store_artifact(&core);
+            let core = self.bound_core();
             self.summary_locked(&core)
         };
         let heartbeats: Vec<Value> = self
@@ -62,14 +56,9 @@ impl Worker {
             .store()
             .list()
             .into_iter()
-            .filter(|job| {
-                is_heartbeat_cron_job(job)
-                    && matches!(job.status, JobStatus::Active | JobStatus::Paused)
-            })
+            .filter(|job| is_heartbeat_cron_job(job) && job_is_live(job))
             .map(|job| {
-                let mut heartbeat = json!({
-                    "job": serde_json::to_value(&job).unwrap_or(Value::Null),
-                });
+                let mut heartbeat = json!({ "job": job_wire(&job) });
                 if let Some(name) = summary.session_name.as_deref() {
                     heartbeat["sessionName"] = json!(name);
                 }
@@ -93,26 +82,12 @@ impl Worker {
         if let Err(response) = self.require_created("heartbeat_manage") {
             return response;
         }
-        let active_session_id = payload
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let job_id = payload
-            .get("jobId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let active_session_id = payload_text(payload, "activeSessionId");
+        let job_id = payload_text(payload, "jobId");
         // The TS store treats any non-pause/non-stop action as resume.
-        let action = match payload.get("action").and_then(Value::as_str) {
-            Some("pause") => HeartbeatManagementAction::Pause,
-            Some("stop") => HeartbeatManagementAction::Stop,
-            _ => HeartbeatManagementAction::Resume,
-        };
-        {
-            let core = lock_core(&self.core);
-            self.bind_store_artifact(&core);
-        }
+        let action = wire_heartbeat_action(payload.get("action").and_then(Value::as_str))
+            .unwrap_or(HeartbeatManagementAction::Resume);
+        drop(self.bound_core());
         let managed = self.scheduled.store().manage_heartbeat(
             &active_session_id,
             &job_id,
@@ -134,7 +109,7 @@ impl Worker {
         response_success(
             None,
             "heartbeat_manage",
-            Some(json!({ "heartbeat": serde_json::to_value(&job).unwrap_or(Value::Null) })),
+            Some(json!({ "heartbeat": job_wire(&job) })),
         )
     }
 
@@ -144,8 +119,7 @@ impl Worker {
             return response;
         }
         let input = {
-            let core = lock_core(&self.core);
-            self.bind_store_artifact(&core);
+            let core = self.bound_core();
             let Some(session_file) = core.session_file() else {
                 return response_failure(
                     None,
@@ -160,27 +134,15 @@ impl Worker {
                 session_file,
                 cwd: core.cwd.clone(),
                 runtime_kind: Some(core.runtime_kind.as_str().to_owned()),
-                prompt: payload
-                    .get("prompt")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                schedule_text: payload
-                    .get("schedule")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                prompt: payload_text(payload, "prompt"),
+                schedule_text: payload_text(payload, "schedule"),
                 ..Default::default()
             }
         };
         match self.scheduled.store().create(&input) {
             Ok(job) => {
                 self.scheduled.wake().await;
-                response_success(
-                    None,
-                    "cron_add",
-                    Some(json!({ "job": serde_json::to_value(&job).unwrap_or(Value::Null) })),
-                )
+                response_success(None, "cron_add", Some(json!({ "job": job_wire(&job) })))
             }
             Err(error) => response_failure(None, "cron_add", &error.to_string(), None),
         }
@@ -192,15 +154,8 @@ impl Worker {
         if let Err(response) = self.require_created("cron_cancel") {
             return response;
         }
-        let job_id = payload
-            .get("jobId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        {
-            let core = lock_core(&self.core);
-            self.bind_store_artifact(&core);
-        }
+        let job_id = payload_text(payload, "jobId");
+        drop(self.bound_core());
         match self
             .scheduled
             .store()
@@ -209,11 +164,7 @@ impl Worker {
             Ok(Some(job)) => {
                 self.scheduled.remove_queued_heartbeat_follow_up(&job).await;
                 self.scheduled.wake().await;
-                response_success(
-                    None,
-                    "cron_cancel",
-                    Some(json!({ "job": serde_json::to_value(&job).unwrap_or(Value::Null) })),
-                )
+                response_success(None, "cron_cancel", Some(json!({ "job": job_wire(&job) })))
             }
             Ok(None) => response_failure(
                 None,
@@ -231,20 +182,13 @@ impl Worker {
         if let Err(response) = self.require_created("heartbeat_get") {
             return response;
         }
-        let active_session_id = payload
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        {
-            let core = lock_core(&self.core);
-            self.bind_store_artifact(&core);
-        }
+        let active_session_id = payload_text(payload, "activeSessionId");
+        drop(self.bound_core());
         let heartbeat = self
             .scheduled
             .store()
             .get_heartbeat(&active_session_id)
-            .and_then(|job| serde_json::to_value(&job).ok());
+            .map(|job| job_wire(&job));
         response_success(
             None,
             "heartbeat_get",
@@ -265,8 +209,7 @@ impl Worker {
             Err(error) => return response_failure(None, "heartbeat_set", &error.to_string(), None),
         };
         let (previous, input) = {
-            let core = lock_core(&self.core);
-            self.bind_store_artifact(&core);
+            let core = self.bound_core();
             let Some(session_file) = core.session_file() else {
                 return response_failure(
                     None,
@@ -292,17 +235,10 @@ impl Worker {
                     cwd: core.cwd.clone(),
                     runtime_kind: Some(core.runtime_kind.as_str().to_owned()),
                     delivery_mode,
-                    schedule_text: normalize_heartbeat_schedule(Some(
-                        payload
-                            .get("schedule")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default(),
-                    )),
-                    prompt: payload
-                        .get("prompt")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
+                    schedule_text: normalize_heartbeat_schedule(Some(&payload_text(
+                        payload, "schedule",
+                    ))),
+                    prompt: payload_text(payload, "prompt"),
                     ..Default::default()
                 },
             )
@@ -318,7 +254,7 @@ impl Worker {
                 response_success(
                     None,
                     "heartbeat_set",
-                    Some(json!({ "heartbeat": serde_json::to_value(&job).unwrap_or(Value::Null) })),
+                    Some(json!({ "heartbeat": job_wire(&job) })),
                 )
             }
             Err(error) => response_failure(None, "heartbeat_set", &error.to_string(), None),
@@ -332,29 +268,24 @@ impl Worker {
         if let Err(response) = self.require_created("heartbeat_update") {
             return response;
         }
-        let active_session_id = payload
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let resume = payload.get("action").and_then(Value::as_str) == Some("resume");
+        let active_session_id = payload_text(payload, "activeSessionId");
+        // TS `updateHeartbeatForState`: anything but pause/resume clears
+        // the heartbeat.
+        let action = wire_heartbeat_action(payload.get("action").and_then(Value::as_str))
+            .unwrap_or(HeartbeatManagementAction::Stop);
+        let resume = action == HeartbeatManagementAction::Resume;
         let now = crate::util::now_ms();
-        {
-            let core = lock_core(&self.core);
-            self.bind_store_artifact(&core);
-        }
-        let outcome = match payload.get("action").and_then(Value::as_str) {
-            Some("pause") => self
+        drop(self.bound_core());
+        let outcome = match action {
+            HeartbeatManagementAction::Pause => self
                 .scheduled
                 .store()
                 .pause_heartbeat(&active_session_id, now),
-            Some("resume") => self
+            HeartbeatManagementAction::Resume => self
                 .scheduled
                 .store()
                 .resume_heartbeat(&active_session_id, now),
-            // TS `updateHeartbeatForState`: anything but pause/resume
-            // clears the heartbeat.
-            _ => self
+            HeartbeatManagementAction::Stop => self
                 .scheduled
                 .store()
                 .clear_heartbeat(&active_session_id, now),
@@ -371,9 +302,7 @@ impl Worker {
             }
         }
         self.scheduled.wake().await;
-        let heartbeat = outcome
-            .and_then(|job| serde_json::to_value(&job).ok())
-            .unwrap_or(Value::Null);
+        let heartbeat = outcome.map_or(Value::Null, |job| job_wire(&job));
         response_success(
             None,
             "heartbeat_update",

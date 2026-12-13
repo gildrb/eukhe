@@ -1,8 +1,8 @@
 //! Command routing between clients and workers: the route tables, the
 //! per-request deadlines, and the worker-not-connected refusal.
 use super::{
-    anyhow, attach_client_capabilities, bail, client_command_payload, json, mpsc, oneshot,
-    response_failure, response_line, response_success, stream_attach, wants_chunked, Arc,
+    anyhow, attach_client_capabilities, bail, client_command_payload, json, local_reply, mpsc,
+    oneshot, response_failure, response_line, response_success, stream_attach, wants_chunked, Arc,
     DaemonCommand, DaemonResponse, Duration, Outbound, ResidentWorker, Result, RouteAdmission,
     SnapshotPurpose, Supervisor, Value, WorkerReply, WorkerRequest,
 };
@@ -112,25 +112,29 @@ fn prompt_runs_session_command(command: &DaemonCommand) -> bool {
         && eukhe_core::durable::classify_session_command(message).is_some()
 }
 
+/// Whether a command's answer settles only with turn-long work: a whole
+/// autonomous run, a summarizer or branch-summary model call, a prompt the
+/// worker runs as a session command, or an editor question parked until it
+/// answers. Its route waits the worker-request budget and watches
+/// settlement rather than holding an in-flight permit.
+fn settles_with_turn_long_work(command: &DaemonCommand) -> bool {
+    matches!(
+        command,
+        DaemonCommand::PromptAndWait { .. }
+            | DaemonCommand::WaitForIdle { .. }
+            | DaemonCommand::WaitForHeadlessCompletion { .. }
+            | DaemonCommand::Compact { .. }
+            | DaemonCommand::NavigateTree { .. }
+            | DaemonCommand::RelayEditorPermission { .. }
+    ) || prompt_runs_session_command(command)
+}
+
 /// The route budget of a client command: turn-long waits ride TS's 24 h
 /// worker-request budget, a kill rides the stop grace
 /// ([`crate::timeouts::Derived::stop_grace_ms`]), everything else is a short
 /// control route.
 pub(crate) fn client_route_timeout(command: &DaemonCommand) -> u64 {
-    if matches!(
-        command,
-        DaemonCommand::PromptAndWait { .. }
-            | DaemonCommand::WaitForIdle { .. }
-            // Headless completion settles a whole autonomous run.
-            | DaemonCommand::WaitForHeadlessCompletion { .. }
-            // Compaction runs a summarizer model call, like a turn.
-            | DaemonCommand::Compact { .. }
-            // A tree navigation may run a branch-summary model call.
-            | DaemonCommand::NavigateTree { .. }
-            // A relayed editor permission question waits for the editor.
-            | DaemonCommand::RelayEditorPermission { .. }
-    ) || prompt_runs_session_command(command)
-    {
+    if settles_with_turn_long_work(command) {
         WORKER_REQUEST_TIMEOUT_MS
     } else if matches!(command, DaemonCommand::Kill { .. }) {
         crate::timeouts::derived().stop_grace_ms
@@ -144,19 +148,7 @@ pub(crate) fn client_route_timeout(command: &DaemonCommand) -> u64 {
 /// in-flight permit and are never refused as overloaded; everything else
 /// is a bounded client request.
 pub(crate) fn client_route_admission(command: &DaemonCommand) -> RouteAdmission {
-    if matches!(
-        command,
-        DaemonCommand::PromptAndWait { .. }
-            | DaemonCommand::WaitForIdle { .. }
-            | DaemonCommand::WaitForHeadlessCompletion { .. }
-            // Turn-long model work (a summarizer, a branch summary):
-            // holding a permit for its whole run would starve the bound.
-            | DaemonCommand::Compact { .. }
-            | DaemonCommand::NavigateTree { .. }
-            // A question parked on the editor, like a turn-long wait.
-            | DaemonCommand::RelayEditorPermission { .. }
-    ) || prompt_runs_session_command(command)
-    {
+    if settles_with_turn_long_work(command) {
         RouteAdmission::Watch
     } else if matches!(
         command,
@@ -195,7 +187,7 @@ fn streamed_attach_lines(
     purpose: SnapshotPurpose,
 ) -> (Vec<Value>, bool) {
     let Some(data) = response.data.take() else {
-        return (vec![response_line(&response)], false);
+        return local_reply(&response);
     };
     match stream_attach(data, active_session_id, purpose) {
         Ok((streamed, events)) => {
@@ -1041,10 +1033,10 @@ impl Supervisor {
                                 };
                                 return streamed_attach_lines(response, &active_id, purpose);
                             }
-                            return (vec![response_line(&response)], false);
+                            return local_reply(&response);
                         }
                     }
-                    return (vec![response_line(&response)], false);
+                    return local_reply(&response);
                 }
                 if let DaemonCommand::Detach { .. } = command {
                     if response.success {
@@ -1133,7 +1125,7 @@ impl Supervisor {
                         }
                     }
                 }
-                (vec![response_line(&response)], false)
+                local_reply(&response)
             }
             Err(error) => {
                 // ADR 0011's kill boundary: a kill whose cooperative route

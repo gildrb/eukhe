@@ -33,11 +33,7 @@ pub(super) async fn cancel_order(
 }
 
 pub(super) fn arm_cancel_locked(session_id: &str, guard: &mut DaemonAcpState) -> CancelOrder {
-    let Some(hosted) = guard
-        .session
-        .as_mut()
-        .filter(|hosted| hosted.acp_session_id == session_id)
-    else {
+    let Some(hosted) = guard.hosted_mut(session_id) else {
         return CancelOrder::None;
     };
     if hosted.cancelling {
@@ -92,11 +88,7 @@ pub(super) async fn run_cancel_stop(
     .map_err(Arc::new);
     {
         let mut guard = state.lock().await;
-        if let Some(hosted) = guard
-            .session
-            .as_mut()
-            .filter(|hosted| hosted.acp_session_id == stop.acp_session_id)
-        {
+        if let Some(hosted) = guard.hosted_mut(&stop.acp_session_id) {
             hosted.cancelling = false;
             hosted.cancel_task = None;
             match &outcome {
@@ -209,11 +201,7 @@ async fn acquire_stop_input_pause(
 ) -> Result<InputPauseLease, DaemonCommandError> {
     let (daemon_session_id, lease_key) = {
         let mut guard = state.lock().await;
-        let Some(hosted) = guard
-            .session
-            .as_mut()
-            .filter(|hosted| hosted.acp_session_id == acp_session_id)
-        else {
+        let Some(hosted) = guard.hosted_mut(acp_session_id) else {
             return Err(DaemonCommandError::UnknownSession {
                 session_id: acp_session_id.to_string(),
             });
@@ -240,11 +228,7 @@ async fn acquire_stop_input_pause(
         .ok_or(DaemonCommandError::NoPauseId)?;
     {
         let mut guard = state.lock().await;
-        if let Some(hosted) = guard
-            .session
-            .as_mut()
-            .filter(|hosted| hosted.acp_session_id == acp_session_id)
-        {
+        if let Some(hosted) = guard.hosted_mut(acp_session_id) {
             hosted.input_pause_id = Some(pause_id.clone());
         }
     }
@@ -280,9 +264,7 @@ pub(super) async fn handle_session_close(
     let cancel_task = {
         let guard = state.lock().await;
         guard
-            .session
-            .as_ref()
-            .filter(|hosted| hosted.acp_session_id == session_id)
+            .hosted(&session_id)
             .and_then(|hosted| hosted.cancel_task.clone())
     };
     if let Some(mut cancel_task) = cancel_task {
@@ -290,11 +272,7 @@ pub(super) async fn handle_session_close(
     }
     let (daemon_session_id, config, producer, admission_id) = {
         let mut guard = state.lock().await;
-        let Some(hosted) = guard
-            .session
-            .as_mut()
-            .filter(|hosted| hosted.acp_session_id == session_id)
-        else {
+        let Some(hosted) = guard.hosted_mut(&session_id) else {
             drop(guard);
             state.lock().await.session_close_done = None;
             let _ = close_done.send(true);
@@ -327,12 +305,7 @@ pub(super) async fn handle_session_close(
         // producer fences (TS `await configTask`).
         let _ = config.queue.lock().await;
         producer.close().await;
-        let released = {
-            let mut guard = state.lock().await;
-            guard
-                .session
-                .take_if(|hosted| hosted.acp_session_id == session_id)
-        };
+        let released = state.lock().await.take_hosted(&session_id);
         // The stop's pause ends with the attachment: the
         // session stays resumable by id.
         let unpaused = release_session_input_pause(link, &daemon_session_id, &lease.pause_id).await;
@@ -345,11 +318,7 @@ pub(super) async fn handle_session_close(
     .map_err(Arc::new);
     {
         let mut guard = state.lock().await;
-        if let Some(hosted) = guard
-            .session
-            .as_mut()
-            .filter(|hosted| hosted.acp_session_id == session_id)
-        {
+        if let Some(hosted) = guard.hosted_mut(&session_id) {
             hosted.cancelling = false;
             if let Err(error) = &close_result {
                 hosted.stop_failure = Some(Arc::clone(error));
