@@ -18,7 +18,7 @@ use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context};
@@ -258,7 +258,7 @@ pub(crate) fn ready(lock: &Path) -> anyhow::Result<Option<Toolchain>> {
 static STAGE: Mutex<String> = Mutex::new(String::new());
 
 fn set_stage(message: &str) {
-    message.clone_into(&mut STAGE.lock().unwrap_or_else(PoisonError::into_inner));
+    message.clone_into(&mut crate::kernel::shared::lock(&STAGE));
 }
 
 /// Clears the stage when the setup ends, on every path.
@@ -348,7 +348,7 @@ async fn wait_for_setup_lock(
         tokio::select! {
             lock = &mut acquire => return lock,
             () = tokio::time::sleep(STAGE_POLL) => {
-                let mut stage = STAGE.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let mut stage = crate::kernel::shared::lock(&STAGE).clone();
                 if stage.is_empty() {
                     "Waiting for another Eukhe process to set up the Python kernel...".clone_into(&mut stage);
                 }

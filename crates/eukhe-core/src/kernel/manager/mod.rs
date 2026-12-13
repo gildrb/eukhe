@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use std::io::Write;
@@ -136,9 +136,7 @@ pub struct KernelStartOptions {
 
 /// Lock a mutex, surviving poisoning: the guarded state is plain data, and a
 /// panicked reader must not cascade into an unusable kernel.
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) use crate::kernel::shared::lock;
 
 /// The summed `outputBytes` of the running rows of a `bash_activity`
 /// list (finished rows are left out: the list drops them first when it
@@ -155,6 +153,11 @@ fn running_output_bytes(list: &Value) -> u64 {
 
 fn reply_status(fields: &Value) -> Option<&str> {
     fields.get("status").and_then(Value::as_str)
+}
+
+/// A done frame's `status` is `ok`: every other value (or none) is a failure.
+fn reply_succeeded(fields: &Value) -> bool {
+    reply_status(fields) == Some("ok")
 }
 
 /// A dedicated lane settles independently of the cell queue. A dropped
@@ -587,9 +590,7 @@ impl Inner {
         let reply = match self.write_line(&frame(&id)).await {
             Err(error) => LaneReply::Unreachable(error),
             Ok(()) => match tokio::time::timeout(Duration::from_millis(bound_ms), rx).await {
-                Ok(Ok(fields)) if reply_status(&fields) == Some("ok") => {
-                    return LaneReply::Success(fields)
-                }
+                Ok(Ok(fields)) if reply_succeeded(&fields) => return LaneReply::Success(fields),
                 Ok(Ok(fields)) => return LaneReply::Failed(fields),
                 Ok(Err(_)) => return LaneReply::Stopped,
                 Err(_) => LaneReply::TimedOut,

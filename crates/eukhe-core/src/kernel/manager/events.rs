@@ -111,9 +111,7 @@ impl Inner {
                 if let Some(execution) = self.execution_for(Some(&id)) {
                     {
                         let mut buffers = lock(&execution.buffers);
-                        if super::reply_status(&fields) != Some("ok")
-                            && buffers.status == ExecuteStatus::Ok
-                        {
+                        if !super::reply_succeeded(&fields) && buffers.status == ExecuteStatus::Ok {
                             buffers.status = ExecuteStatus::Error;
                             // State requests report failures as a done reason
                             // without an error event.

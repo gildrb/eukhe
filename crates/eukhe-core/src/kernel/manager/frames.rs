@@ -28,6 +28,7 @@ use eukhe_bend::rules::frames::{self, Id, Length, Typed, Verdict};
 use serde_json::Value;
 
 use crate::kernel::protocol::{parse_event, Event, ProtocolLineError};
+use crate::kernel::shared::host_request_type;
 
 /// The largest protocol line. The largest legit frame is an attachment
 /// display event, base64 capped at `MAX_ATTACHMENT_DATA_CHARS`, and the
@@ -248,9 +249,7 @@ impl Gate {
                         let fresh = if self.fresh(&id) { Id::Fresh } else { Id::Seen };
                         let kind = data
                             .as_object()
-                            .and_then(|map| map.get("type"))
-                            .and_then(Value::as_str)
-                            .filter(|kind| !kind.is_empty())
+                            .and_then(host_request_type)
                             .map(str::to_owned);
                         let typed = match &kind {
                             Some(kind) if serves(kind) => Typed::Served,

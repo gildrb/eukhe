@@ -23,9 +23,7 @@ fn registry() -> &'static Registry {
 /// kernel that is still booting. Entries are weak: dropping the manager
 /// deregisters implicitly even if `remove` was not called.
 pub(crate) fn add(inner: &std::sync::Arc<Inner>) {
-    let mut entries = registry()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut entries = crate::kernel::shared::lock(registry());
     entries.retain(|weak| weak.strong_count() > 0);
     if !contains(&entries, inner) {
         entries.push(Arc::downgrade(inner));
@@ -34,9 +32,7 @@ pub(crate) fn add(inner: &std::sync::Arc<Inner>) {
 
 /// Stop tracking a kernel: teardown or defunct transition.
 pub(crate) fn remove(inner: &Inner) {
-    let mut entries = registry()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut entries = crate::kernel::shared::lock(registry());
     entries.retain(|weak| {
         weak.strong_count() == 0
             || !std::ptr::eq(
@@ -59,9 +55,7 @@ fn contains(entries: &[Weak<Inner>], inner: &std::sync::Arc<Inner>) -> bool {
 /// drain) run before process exit.
 pub async fn shutdown_all_live_kernels() {
     let snapshots: Vec<std::sync::Arc<Inner>> = {
-        let mut entries = registry()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entries = crate::kernel::shared::lock(registry());
         entries.retain(|weak| weak.strong_count() > 0);
         entries.iter().filter_map(Weak::upgrade).collect()
     };
@@ -82,10 +76,9 @@ pub async fn shutdown_all_live_kernels() {
 }
 
 /// The sessions the registry currently serves.
+#[must_use]
 pub fn live_kernel_count() -> usize {
-    let mut entries = registry()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut entries = crate::kernel::shared::lock(registry());
     entries.retain(|weak| weak.strong_count() > 0);
     entries.len()
 }

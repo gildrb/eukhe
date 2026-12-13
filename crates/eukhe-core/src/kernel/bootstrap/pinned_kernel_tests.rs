@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eukhe_ai::providers::faux::{
@@ -122,9 +122,7 @@ fn recorded(seen: &Seen) -> FauxResponseStep {
             }
         }
         let prompt = sections.into_values().collect::<Vec<_>>().join("\n\n");
-        seen.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((tools, prompt));
+        crate::kernel::shared::lock(&seen).push((tools, prompt));
         Ok(reply.clone())
     })
 }
@@ -177,9 +175,7 @@ async fn open_and_ask(
     let rows = notices(&session).await;
     session.close(cx()).await.expect("close");
     assert_eq!(rows, Vec::new(), "the notice is no session entry");
-    let (tools, prompt) = seen
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    let (tools, prompt) = crate::kernel::shared::lock(seen)
         .pop()
         .expect("one model request");
     assert_eq!(tools.iter().any(|tool| tool == "python"), offered);

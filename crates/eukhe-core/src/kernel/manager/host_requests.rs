@@ -4,7 +4,7 @@
 use super::frames::Refusal;
 use super::{anyhow, json, lock, ActiveExecution, Arc, Duration, HostRequestPayload, Inner, Value};
 use crate::kernel::protocol::RequestOrigin;
-use crate::kernel::shared::{host_request_unavailable, CellJob, KernelHostRequest};
+use crate::kernel::shared::{host_request_type, host_request_unavailable, KernelHostRequest};
 use crate::kernel::transport::KernelTransport;
 
 /// The `version` of an `fs.*` rejection the kernel transport answers: a
@@ -49,7 +49,7 @@ impl BlockingWait {
         let executing = lock(&inner.guarded)
             .active_execution
             .as_ref()
-            .is_some_and(|e| !e.opts.job.as_ref().is_some_and(CellJob::is_detached));
+            .is_some_and(|e| !e.opts.call_detached());
         (blocking && executing).then(|| {
             inner.blocking_waits.send_modify(|held| *held += 1);
             Self(Arc::clone(inner))
@@ -132,10 +132,7 @@ impl Inner {
         let Value::Object(mut payload) = data else {
             return Err(anyhow!("host request payload must be an object"));
         };
-        let request_type = payload
-            .get("type")
-            .and_then(Value::as_str)
-            .filter(|t| !t.is_empty())
+        let request_type = host_request_type(&payload)
             .ok_or_else(|| anyhow!("host request payload must have a string type"))?
             .to_owned();
         // Tag the request with the cell that triggered it. A blocking call is
@@ -152,7 +149,7 @@ impl Inner {
             let g = lock(&self.guarded);
             let active = g.active_execution.as_ref();
             let attached = active
-                .filter(|e| !e.opts.job.as_ref().is_some_and(CellJob::is_detached))
+                .filter(|e| !e.opts.call_detached())
                 .filter(|e| e.opts.call.is_some());
             let sent_by_it = |e: &&Arc<ActiveExecution>| match origin {
                 RequestOrigin::Unstated => true,

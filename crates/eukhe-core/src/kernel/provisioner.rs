@@ -26,7 +26,7 @@ use crate::kernel::cancellation::AbortSignal;
 use crate::kernel::manager::{KernelStartOptions, ReplKernelManager};
 use crate::kernel::shared::ExecuteStatus;
 use crate::kernel::shared::{
-    ExecuteOptions, HostRequestHandlers, KernelManagerOptions, KernelShutdownOptions,
+    tail_chars, ExecuteOptions, HostRequestHandlers, KernelManagerOptions, KernelShutdownOptions,
     KernelSnapshotConfig, BOOTSTRAP_EXECUTION_TIMEOUT_MS,
 };
 use crate::kernel::state_snapshot::RestoreResult;
@@ -63,9 +63,7 @@ where
     Fut: std::future::Future,
 {
     let permits = {
-        let mut guard = BOOT_PERMITS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = crate::kernel::shared::lock(&BOOT_PERMITS);
         guard
             .get_or_insert_with(|| {
                 Arc::new(tokio::sync::Semaphore::new(
@@ -258,10 +256,7 @@ impl IpythonKernelProvisioner {
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, ProvisionerState> {
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        crate::kernel::shared::lock(&self.inner.state)
     }
 
     /// The kernel manager, once a startup has completed successfully.
@@ -375,10 +370,7 @@ impl IpythonKernelProvisioner {
                     // into a provisioner that already reported itself torn
                     // down.
                     let settle = {
-                        let mut state = inner
-                            .state
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let mut state = crate::kernel::shared::lock(&inner.state);
                         let mine = state
                             .startup
                             .as_ref()
@@ -447,10 +439,7 @@ impl IpythonKernelProvisioner {
                     // and another ensure() defunct-clears it and arms a NEWER
                     // memo already; an unconditional clear would wipe that
                     // memo mid-boot and arm a transient duplicate kernel.
-                    let mut state = inner
-                        .state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut state = crate::kernel::shared::lock(&inner.state);
                     if state
                         .startup
                         .as_ref()
@@ -552,12 +541,7 @@ impl IpythonKernelProvisioner {
                         if let Some(mut startup) = startup {
                             let _ = startup.wait_for(Option::is_some).await;
                         }
-                        inner
-                            .state
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .manager
-                            .take()
+                        crate::kernel::shared::lock(&inner.state).manager.take()
                     };
                     if let Some(manager) = manager {
                         let _ = manager
@@ -779,10 +763,7 @@ fn hold_snapshot_flush_gate(
     inner: &Arc<ProvisionerInner>,
     memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
 ) -> (bool, Option<tokio::sync::watch::Sender<bool>>) {
-    let mut state = inner
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = crate::kernel::shared::lock(&inner.state);
     let flush = state
         .startup
         .as_ref()
@@ -805,6 +786,26 @@ fn hold_snapshot_flush_gate(
     (flush, Some(gate_tx))
 }
 
+/// Tear a failed boot's kernel down: never leave the process resident, and
+/// never let a later boot of this provisioner read the snapshot back before
+/// this teardown's flush settles. The gate [`hold_snapshot_flush_gate`]
+/// returns is held across the shutdown — dropping it opens the gate — and
+/// the snapshot policy is the one that helper derived from the boot's
+/// generation.
+async fn tear_down_failed_boot(
+    inner: &Arc<ProvisionerInner>,
+    memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
+    manager: &ReplKernelManager,
+) {
+    let (snapshot, _teardown_gate) = hold_snapshot_flush_gate(inner, memo);
+    let _ = manager
+        .shutdown(KernelShutdownOptions {
+            snapshot,
+            drain_host_requests: true,
+        })
+        .await;
+}
+
 /// The boot's memo is still the armed startup generation AND the
 /// provisioner is not disposed: a failed attempt may retry, and a
 /// restore may surface. `kill()` (or a newer boot's defunct-clear)
@@ -814,10 +815,7 @@ fn boot_generation_is_live(
     inner: &Arc<ProvisionerInner>,
     memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
 ) -> bool {
-    let state = inner
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let state = crate::kernel::shared::lock(&inner.state);
     !state.disposed
         && state
             .startup
@@ -831,10 +829,7 @@ fn emit_startup_progress(
     memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
     message: &str,
 ) {
-    let mut state = inner
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = crate::kernel::shared::lock(&inner.state);
     // The shared stage belongs to the ACTIVE memo generation: a boot
     // kill() invalidated must not overwrite the newer boot's replayed
     // stage nor fire the newer generation's listeners with its own
@@ -1097,23 +1092,13 @@ async fn start_kernel(
         // Never leak the kernel process if startup fails after spawn — and
         // never surface the failure before the teardown (final snapshot flush
         // included) finished.
-        let (snapshot_policy, _teardown_gate) = hold_snapshot_flush_gate(inner, memo);
-        let _ = manager
-            .shutdown(KernelShutdownOptions {
-                snapshot: snapshot_policy,
-                drain_host_requests: true,
-            })
-            .await;
+        tear_down_failed_boot(inner, memo, &manager).await;
         // The drained stderr tail is the only extra evidence a failed boot
         // leaves behind; attach it to the cause so `ensure()` callers see it.
         // Cap the tail: the in-memory buffer holds up to 8 KiB, but the
         // surfaced error must stay readable.
-        let stderr_tail = {
-            let tail = manager.kernel_stderr();
-            let chars: Vec<char> = tail.chars().collect();
-            let start = chars.len().saturating_sub(2048);
-            chars[start..].iter().collect::<String>()
-        };
+        let stderr = manager.kernel_stderr();
+        let stderr_tail = tail_chars(&stderr, 2048);
         let error = if stderr_tail.trim().is_empty() {
             error.context("kernel start")
         } else {
@@ -1155,13 +1140,7 @@ async fn start_kernel(
             // The cell completed, but the provisioner was disposed under it:
             // the same teardown as the aborted-status arm, with the honest
             // disposed-startup cause (TS startKernel's abort error).
-            let (snapshot_policy, _teardown_gate) = hold_snapshot_flush_gate(inner, memo);
-            let _ = manager
-                .shutdown(KernelShutdownOptions {
-                    snapshot: snapshot_policy,
-                    drain_host_requests: true,
-                })
-                .await;
+            tear_down_failed_boot(inner, memo, &manager).await;
             return Err(anyhow!("Kernel provisioner disposed during startup"));
         }
         Ok(bootstrap) if bootstrap.status == ExecuteStatus::Ok => {
@@ -1183,10 +1162,7 @@ async fn start_kernel(
             // the callbacks must not re-enter the provisioner.
             let unavailable = parse_unavailable_python_skills(&bootstrap.stdout);
             if let Some(errors) = unavailable {
-                let state = inner
-                    .state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let state = crate::kernel::shared::lock(&inner.state);
                 if !state.disposed
                     && state
                         .startup
@@ -1209,13 +1185,7 @@ async fn start_kernel(
                 .join("\n");
             // TS startKernel's catch shuts the failed boot down with the
             // dispose snapshot policy (default true), not `false`.
-            let (snapshot_policy, _teardown_gate) = hold_snapshot_flush_gate(inner, memo);
-            let _ = manager
-                .shutdown(KernelShutdownOptions {
-                    snapshot: snapshot_policy,
-                    drain_host_requests: true,
-                })
-                .await;
+            tear_down_failed_boot(inner, memo, &manager).await;
             // An aborted bootstrap with a live dispose signal is the bound
             // firing on a kernel that stopped answering: name the lost
             // bootstrap instead of a bare runtime failure.
@@ -1234,13 +1204,7 @@ async fn start_kernel(
             return Err(error);
         }
         Err(error) => {
-            let (snapshot_policy, _teardown_gate) = hold_snapshot_flush_gate(inner, memo);
-            let _ = manager
-                .shutdown(KernelShutdownOptions {
-                    snapshot: snapshot_policy,
-                    drain_host_requests: true,
-                })
-                .await;
+            tear_down_failed_boot(inner, memo, &manager).await;
             return Err(error);
         }
     }
@@ -1256,10 +1220,7 @@ async fn start_kernel(
     // already do - and they must not re-enter the provisioner), so a
     // kill() can no longer slip between the check and the notice.
     if let Some(restore) = pending_restore {
-        let mut state = inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = crate::kernel::shared::lock(&inner.state);
         if !state.disposed
             && state
                 .startup

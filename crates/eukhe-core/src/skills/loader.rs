@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::diagnostics::{warning, ResourceCollision, ResourceDiagnostic};
 use super::discovery::{load_skill_from_file, load_skills_from_dir};
-use super::{resource_path, resource_roots, Skill};
+use super::{markdown_file, resource_path, resource_roots, Skill};
 
 pub struct LoadSkillsOptions {
     /// Working directory for project-local skills.
@@ -108,7 +108,7 @@ pub fn load_skills(options: &LoadSkillsOptions) -> LoadSkillsResult {
             let result = load_skills_from_dir(&resolved_path, source);
             diagnostics.extend(result.diagnostics);
             result.skills.into_iter().for_each(&mut add_skill);
-        } else if meta.is_file() && resolved_path.extension().is_some_and(|ext| ext == "md") {
+        } else if meta.is_file() && markdown_file(&resolved_path) {
             let (skill, messages) = load_skill_from_file(&resolved_path, source);
             diagnostics.extend(messages);
             if let Some(skill) = skill {

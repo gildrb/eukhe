@@ -13,6 +13,36 @@ use serde_json::Value;
 
 use crate::kernel::bootstrap::KernelPythonSkill;
 
+/// Lock a mutex, surviving poisoning: the guarded state is plain data, and a
+/// panicked reader must not cascade into an unusable kernel.
+pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The last `max_chars` Unicode scalars of `text`, never splitting a
+/// character; a shorter text is returned whole.
+#[must_use]
+pub(crate) fn tail_chars(text: &str, max_chars: usize) -> &str {
+    let start = text
+        .char_indices()
+        .rev()
+        .take(max_chars)
+        .last()
+        .map_or(text.len(), |(at, _)| at);
+    &text[start..]
+}
+
+/// The type a host request payload names: its `type`, when it is a
+/// non-empty string. A frame without one is malformed for the gate, and
+/// the handler refuses it.
+#[must_use]
+pub(crate) fn host_request_type(payload: &serde_json::Map<String, Value>) -> Option<&str> {
+    payload
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|kind| !kind.is_empty())
+}
+
 pub const HOST_REQUEST_SHUTDOWN_TIMEOUT_MS: u64 = 5_000;
 pub const KERNEL_SHUTDOWN_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_SNAPSHOT_DEBOUNCE_MS: u64 = 1_500;
@@ -294,6 +324,15 @@ pub struct ExecuteOptions {
     /// The job this cell becomes when its call detaches at the blocking
     /// budget (ADR 0010).
     pub job: Option<CellJob>,
+}
+
+impl ExecuteOptions {
+    /// The cell's call already settled (its job detached at the blocking
+    /// budget): nothing holds the cell any more.
+    #[must_use]
+    pub(crate) fn call_detached(&self) -> bool {
+        self.job.as_ref().is_some_and(CellJob::is_detached)
+    }
 }
 
 /// The job identity of a cell whose call may detach at the runtime's

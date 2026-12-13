@@ -77,12 +77,18 @@ fn resource_path(input: &str, cwd: &Path, missing_home: &str) -> PathBuf {
     cwd.join(home)
 }
 
-/// Markdown entry test: the file name carries a lowercase `.md` extension
+/// Markdown entry test: the file carries a lowercase `.md` extension
 /// (TS `endsWith('.md')` parity: mixed-case suffixes stay undiscovered, and a
 /// bare `.md` name has no extension and does not count).
 #[must_use]
+pub(crate) fn markdown_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "md")
+}
+
+/// [`markdown_file`] for an entry name the directory listing gives as text.
+#[must_use]
 pub fn skill_markdown_name(name: &str) -> bool {
-    Path::new(name).extension().is_some_and(|ext| ext == "md")
+    markdown_file(Path::new(name))
 }
 
 pub fn create_synthetic_source_info(

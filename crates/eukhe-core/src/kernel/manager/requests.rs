@@ -4,7 +4,7 @@
 use super::{
     anyhow, json, lock, merge_signals, oneshot, AbortSignal, ActiveExecution, Arc, AsyncWriteExt,
     Duration, ExecBuffers, ExecuteOptions, ExecuteResult, ExecuteStatus, Instant,
-    InternalExecuteResult, KernelStartOptions, KernelState, Mutex, ReplKernelManager, Request,
+    InternalExecuteResult, KernelStartOptions, Mutex, ReplKernelManager, Request,
     KERNEL_ABORT_GRACE_MS,
 };
 
@@ -74,7 +74,7 @@ impl ReplKernelManager {
             on_bootstrap_progress: None,
         })
         .await?;
-        if self.state() == KernelState::Shutdown {
+        if self.is_defunct() {
             return Err(anyhow!("Kernel has been shut down"));
         }
         if lock(&self.inner.guarded).flushing_snapshot_for_dispose && !opts.internal {
@@ -107,7 +107,7 @@ impl ReplKernelManager {
             return Box::pin(self.enqueue_request(request, opts, execution_timeout_ms)).await;
         }
 
-        if self.state() == KernelState::Shutdown {
+        if self.is_defunct() {
             return Err(anyhow!("Kernel has been shut down"));
         }
 
@@ -129,10 +129,6 @@ impl ReplKernelManager {
             signal.abort();
         }
         result
-    }
-
-    fn state(&self) -> KernelState {
-        lock(&self.inner.guarded).state
     }
 
     #[allow(clippy::too_many_lines)]
