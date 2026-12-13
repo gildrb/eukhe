@@ -66,7 +66,7 @@ use crate::utils::transcript::{
 };
 use crate::utils::wire_type::{parse_tag, wire_tag};
 
-/// A `ConverseStream` output member name.
+/// An ordinary `ConverseStream` event. The decoder already separates exceptions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum StreamMember {
@@ -76,11 +76,6 @@ enum StreamMember {
     ContentBlockStop,
     MessageStop,
     Metadata,
-    InternalServerException,
-    ModelStreamErrorException,
-    ValidationException,
-    ThrottlingException,
-    ServiceUnavailableException,
 }
 
 /// A `messageStart` event's `role`.
@@ -492,8 +487,6 @@ struct StreamRun<'a> {
 
 impl StreamRun<'_> {
     /// The body of the TS `try` block up to `done`.
-    // A 1:1 port of the TS stream loop, kept in one piece like the source.
-    #[allow(clippy::too_many_lines)]
     async fn run(&mut self, context: &TranscriptContext) -> Result<DoneReason, BedrockFailure> {
         let config = client_config::resolve_client_config(self.model, self.options)
             .map_err(|proxy_error| error(proxy_error.to_string()))?;
@@ -539,26 +532,8 @@ impl StreamRun<'_> {
                 on_event(&item.to_json(), self.model).await?;
             }
             let data = match item.value {
-                StreamValue::Exception(error, _) => match parse_tag(&item.member) {
-                    Some(
-                        StreamMember::InternalServerException
-                        | StreamMember::ModelStreamErrorException
-                        | StreamMember::ValidationException
-                        | StreamMember::ThrottlingException
-                        | StreamMember::ServiceUnavailableException,
-                    ) => {
-                        return Err(BedrockFailure::Sdk(error));
-                    }
-                    Some(
-                        StreamMember::MessageStart
-                        | StreamMember::ContentBlockStart
-                        | StreamMember::ContentBlockDelta
-                        | StreamMember::ContentBlockStop
-                        | StreamMember::MessageStop
-                        | StreamMember::Metadata,
-                    )
-                    | None => continue,
-                },
+                // Modeled exceptions carried as events reach the hook before failing.
+                StreamValue::Exception(error, _) => return Err(BedrockFailure::Sdk(error)),
                 StreamValue::Data(data) => data,
             };
             if !js_truthy(&data) {
@@ -604,15 +579,7 @@ impl StreamRun<'_> {
                 Some(StreamMember::Metadata) => {
                     handle_metadata(event, self.model, &mut self.output);
                 }
-                // Exception members arrive as `StreamValue::Exception`.
-                Some(
-                    StreamMember::InternalServerException
-                    | StreamMember::ModelStreamErrorException
-                    | StreamMember::ValidationException
-                    | StreamMember::ThrottlingException
-                    | StreamMember::ServiceUnavailableException,
-                )
-                | None => {}
+                None => {}
             }
         }
 
@@ -661,7 +628,7 @@ pub fn stream(
         let result = run.run(&normalized_context).await;
         let StreamRun {
             mut output,
-            mut blocks,
+            blocks,
             response_request_id,
             ..
         } = run;

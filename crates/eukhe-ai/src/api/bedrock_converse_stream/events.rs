@@ -6,7 +6,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonObject, JsonValue, Model,
-    TextContent, ThinkingContent, ToolCall,
+    Partial, TextContent, ThinkingContent, ToolCall,
 };
 use std::sync::Arc;
 
@@ -25,8 +25,19 @@ pub(crate) const REDACTED_THINKING_PLACEHOLDER: &str = "[Reasoning redacted]";
 struct BlockScratch {
     /// `block.index`; `None` once deleted (or created from an absent index).
     index: Option<JsonValue>,
-    partial_json: Option<String>,
-    redacted_chunks: Option<Vec<Vec<u8>>>,
+    partial_json: String,
+    redacted_bytes: Vec<u8>,
+}
+
+impl BlockScratch {
+    /// Encode the buffered encrypted reasoning and drop the buffer, both
+    /// on a block stop and when the stream ends without one.
+    fn flush_redacted_content(&mut self, block: &mut ThinkingContent) {
+        if !self.redacted_bytes.is_empty() {
+            block.thinking_signature =
+                Some(STANDARD.encode(std::mem::take(&mut self.redacted_bytes)));
+        }
+    }
 }
 
 /// The scratch state parallel to `output.content`.
@@ -38,23 +49,18 @@ pub(crate) struct StreamBlocks {
 /// JS `===` between two optional JSON values (`undefined` when `None`).
 fn strict_equals(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool {
     match (left, right) {
-        (None, None) | (Some(JsonValue::Null), Some(JsonValue::Null)) => true,
+        // Different frames never share a JS object identity.
+        (Some(JsonValue::Array(_) | JsonValue::Object(_)), _) => false,
         (Some(JsonValue::Number(left)), Some(JsonValue::Number(right))) => {
             left.as_f64() == right.as_f64()
         }
-        (Some(JsonValue::String(left)), Some(JsonValue::String(right))) => left == right,
-        (Some(JsonValue::Bool(left)), Some(JsonValue::Bool(right))) => left == right,
-        _ => false,
+        _ => left == right,
     }
 }
 
-/// JS `value || ""` for a string-typed member.
-fn string_or_empty(value: Option<&JsonValue>) -> String {
-    if value.is_some_and(js_truthy) {
-        value.map_or_default(js_to_string)
-    } else {
-        String::new()
-    }
+/// JS `value && String(value)` for a string-typed member.
+fn truthy_string(value: Option<&JsonValue>) -> Option<String> {
+    value.filter(|value| js_truthy(value)).map(js_to_string)
 }
 
 /// JS `value || 0` for a token count.
@@ -88,15 +94,22 @@ impl StreamBlocks {
             .position(|block| strict_equals(block.index.as_ref(), index))
     }
 
-    fn push(
+    fn start(
         &mut self,
         output: &mut AssistantMessage,
+        stream: &AssistantMessageEventStream,
+        index: Option<&JsonValue>,
         block: AssistantContentBlock,
-        scratch: BlockScratch,
+        event: impl FnOnce(usize, Partial) -> AssistantMessageEvent,
     ) -> usize {
+        let content_index = output.content.len();
         output.content.push(block);
-        self.scratch.push(scratch);
-        output.content.len() - 1
+        self.scratch.push(BlockScratch {
+            index: index.cloned(),
+            ..BlockScratch::default()
+        });
+        stream.push_partial(output, |partial| event(content_index, partial));
+        content_index
     }
 
     /// TS `handleContentBlockStart`.
@@ -114,30 +127,25 @@ impl StreamBlocks {
         else {
             return;
         };
-        let content_index = self.push(
+        self.start(
             output,
+            stream,
+            index,
             AssistantContentBlock::ToolCall(ToolCall {
-                id: string_or_empty(tool_use.get("toolUseId")),
-                name: string_or_empty(tool_use.get("name")),
+                id: truthy_string(tool_use.get("toolUseId")).unwrap_or_default(),
+                name: truthy_string(tool_use.get("name")).unwrap_or_default(),
                 arguments: JsonObject::new(),
                 thought_signature: None,
                 namespace: None,
             }),
-            BlockScratch {
-                index: index.cloned(),
-                partial_json: Some(String::new()),
-                redacted_chunks: None,
+            |content_index, partial| AssistantMessageEvent::ToolCallStart {
+                content_index,
+                partial,
             },
         );
-        stream.push_partial(output, |partial| AssistantMessageEvent::ToolCallStart {
-            content_index,
-            partial,
-        });
     }
 
     /// TS `handleContentBlockDelta`.
-    // A 1:1 port of the TS handler's three delta branches.
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn handle_content_block_delta(
         &mut self,
         event: &JsonObject,
@@ -145,56 +153,44 @@ impl StreamBlocks {
         stream: &AssistantMessageEventStream,
     ) {
         let content_block_index = event.get("contentBlockIndex");
-        let delta = event.get("delta");
-        let mut index = self.find(content_block_index);
+        let Some(delta) = event.get("delta") else {
+            return;
+        };
+        let index = self.find(content_block_index);
 
-        if let Some(text) = delta.and_then(|delta| delta.get("text")) {
+        if let Some(text) = delta.get("text") {
             // No `contentBlockStart` is sent for text blocks.
-            if index.is_none() {
-                let content_index = self.push(
+            let content_index = index.unwrap_or_else(|| {
+                self.start(
                     output,
+                    stream,
+                    content_block_index,
                     AssistantContentBlock::Text(TextContent::new("")),
-                    BlockScratch {
-                        index: content_block_index.cloned(),
-                        ..BlockScratch::default()
+                    |content_index, partial| AssistantMessageEvent::TextStart {
+                        content_index,
+                        partial,
                     },
-                );
-                index = Some(content_index);
-                stream.push_partial(output, |partial| AssistantMessageEvent::TextStart {
+                )
+            });
+            if let AssistantContentBlock::Text(block) = &mut output.content[content_index] {
+                let text = js_to_string(text);
+                block.text = format!("{}{text}", block.text).into();
+                stream.push_partial(output, |partial| AssistantMessageEvent::TextDelta {
                     content_index,
+                    delta: text,
                     partial,
                 });
-            }
-            if let Some(content_index) = index {
-                if let AssistantContentBlock::Text(block) = &mut output.content[content_index] {
-                    let text = js_to_string(text);
-                    block.text = format!("{}{text}", block.text).into();
-                    stream.push_partial(output, |partial| AssistantMessageEvent::TextDelta {
-                        content_index,
-                        delta: text,
-                        partial,
-                    });
-                }
             }
             return;
         }
 
-        let tool_use = delta
-            .and_then(|delta| delta.get("toolUse"))
-            .filter(|tool_use| js_truthy(tool_use));
+        let tool_use = delta.get("toolUse").filter(|tool_use| js_truthy(tool_use));
         if let (Some(tool_use), Some(content_index)) = (tool_use, index) {
-            if matches!(
-                output.content[content_index],
-                AssistantContentBlock::ToolCall(_)
-            ) {
-                let input = string_or_empty(tool_use.get("input"));
-                let scratch = &mut self.scratch[content_index];
-                let partial_json = scratch.partial_json.get_or_insert_with(String::new);
+            if let AssistantContentBlock::ToolCall(block) = &mut output.content[content_index] {
+                let input = truthy_string(tool_use.get("input")).unwrap_or_default();
+                let partial_json = &mut self.scratch[content_index].partial_json;
                 partial_json.push_str(&input);
-                let arguments = parse_streaming_json_object(Some(partial_json));
-                if let AssistantContentBlock::ToolCall(block) = &mut output.content[content_index] {
-                    block.arguments = arguments;
-                }
+                block.arguments = parse_streaming_json_object(Some(partial_json));
                 stream.push_partial(output, |partial| AssistantMessageEvent::ToolCallDelta {
                     content_index,
                     delta: input,
@@ -205,107 +201,88 @@ impl StreamBlocks {
         }
 
         let Some(reasoning) = delta
-            .and_then(|delta| delta.get("reasoningContent"))
+            .get("reasoningContent")
             .filter(|reasoning| js_truthy(reasoning))
         else {
             return;
         };
-        let thinking_index = if let Some(existing) = index {
-            existing
-        } else {
-            let content_index = self.push(
+        let content_index = index.unwrap_or_else(|| {
+            self.start(
                 output,
+                stream,
+                content_block_index,
                 AssistantContentBlock::Thinking(ThinkingContent {
                     thinking: Arc::from(""),
                     thinking_signature: Some(String::new()),
                     redacted: None,
                 }),
-                BlockScratch {
-                    index: content_block_index.cloned(),
-                    ..BlockScratch::default()
+                |content_index, partial| AssistantMessageEvent::ThinkingStart {
+                    content_index,
+                    partial,
                 },
-            );
-            stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingStart {
-                content_index,
-                partial,
-            });
-            content_index
-        };
-        if !matches!(
-            output.content[thinking_index],
-            AssistantContentBlock::Thinking(_)
-        ) {
-            return;
-        }
-        if reasoning.get("text").is_some_and(js_truthy) {
-            let text = string_or_empty(reasoning.get("text"));
-            if let AssistantContentBlock::Thinking(block) = &mut output.content[thinking_index] {
-                block.thinking = format!("{}{text}", block.thinking).into();
-            }
+            )
+        });
+        self.apply_reasoning(reasoning, content_index, output, stream);
+    }
+
+    fn apply_reasoning(
+        &mut self,
+        reasoning: &JsonValue,
+        content_index: usize,
+        output: &mut AssistantMessage,
+        stream: &AssistantMessageEventStream,
+    ) {
+        // Publish the text delta before changing its signature or redaction.
+        if let Some(text) = reasoning.get("text").filter(|text| js_truthy(text)) {
+            let AssistantContentBlock::Thinking(block) = &mut output.content[content_index] else {
+                return;
+            };
+            let text = js_to_string(text);
+            block.thinking = format!("{}{text}", block.thinking).into();
             stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingDelta {
-                content_index: thinking_index,
+                content_index,
                 delta: text,
                 partial,
             });
         }
-        // `thinkingSignature` holds either an Anthropic signature or an
-        // opaque redacted payload, never both.
-        if reasoning.get("signature").is_some_and(js_truthy) {
-            let signature = string_or_empty(reasoning.get("signature"));
-            if let AssistantContentBlock::Thinking(block) = &mut output.content[thinking_index] {
-                if block.redacted != Some(true) {
-                    block
-                        .thinking_signature
-                        .get_or_insert_with(String::new)
-                        .push_str(&signature);
-                }
-            }
-        }
-        let redacted = blob_bytes(reasoning.get("redactedContent"));
-        if !redacted.is_empty() {
-            // Encrypted reasoning from non-Anthropic models (e.g. OpenAI
-            // GPT-5.6): kept verbatim and replayed on the next turn.
-            let mut placeholder_added = false;
-            if let AssistantContentBlock::Thinking(block) = &mut output.content[thinking_index] {
-                if block.redacted != Some(true) {
-                    block.redacted = Some(true);
-                    block.thinking_signature = Some(String::new());
-                    block.thinking =
-                        format!("{}{REDACTED_THINKING_PLACEHOLDER}", block.thinking).into();
-                    placeholder_added = true;
-                }
-            }
-            if placeholder_added {
-                stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingDelta {
-                    content_index: thinking_index,
-                    delta: REDACTED_THINKING_PLACEHOLDER.to_owned(),
-                    partial,
-                });
-            }
-            self.scratch[thinking_index]
-                .redacted_chunks
-                .get_or_insert_with(Vec::new)
-                .push(redacted);
-        }
-    }
-
-    /// TS `flushRedactedContent`: encodes the buffered encrypted reasoning
-    /// into `thinkingSignature` and drops the buffer.
-    fn flush_redacted_content(&mut self, output: &mut AssistantMessage, content_index: usize) {
-        let Some(chunks) = self.scratch[content_index].redacted_chunks.take() else {
+        let AssistantContentBlock::Thinking(block) = &mut output.content[content_index] else {
             return;
         };
-        if let AssistantContentBlock::Thinking(block) = &mut output.content[content_index] {
-            block.thinking_signature = Some(STANDARD.encode(chunks.concat()));
+        let redacted = blob_bytes(reasoning.get("redactedContent"));
+        // `thinkingSignature` holds either an Anthropic signature or an
+        // opaque redacted payload, never both.
+        if block.redacted == Some(true) {
+            self.scratch[content_index].redacted_bytes.extend(redacted);
+            return;
         }
+        if redacted.is_empty() {
+            if let Some(signature) = truthy_string(reasoning.get("signature")) {
+                block
+                    .thinking_signature
+                    .get_or_insert_with(String::new)
+                    .push_str(&signature);
+            }
+            return;
+        }
+        // Encrypted reasoning from non-Anthropic models (e.g. OpenAI
+        // GPT-5.6): kept verbatim and replayed on the next turn.
+        block.redacted = Some(true);
+        block.thinking_signature = Some(String::new());
+        block.thinking = format!("{}{REDACTED_THINKING_PLACEHOLDER}", block.thinking).into();
+        stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingDelta {
+            content_index,
+            delta: REDACTED_THINKING_PLACEHOLDER.to_owned(),
+            partial,
+        });
+        self.scratch[content_index].redacted_bytes = redacted;
     }
 
     /// TS `finalizeStreamingBlock` for every block: strips the scratch state.
-    pub(crate) fn finalize(&mut self, output: &mut AssistantMessage) {
-        for content_index in 0..self.scratch.len() {
-            self.scratch[content_index].index = None;
-            self.scratch[content_index].partial_json = None;
-            self.flush_redacted_content(output, content_index);
+    pub(crate) fn finalize(self, output: &mut AssistantMessage) {
+        for (mut scratch, block) in self.scratch.into_iter().zip(&mut output.content) {
+            if let AssistantContentBlock::Thinking(thinking) = block {
+                scratch.flush_redacted_content(thinking);
+            }
         }
     }
 
@@ -319,8 +296,9 @@ impl StreamBlocks {
         let Some(content_index) = self.find(event.get("contentBlockIndex")) else {
             return;
         };
-        self.scratch[content_index].index = None;
-        match &output.content[content_index] {
+        let scratch = &mut self.scratch[content_index];
+        scratch.index = None;
+        match &mut output.content[content_index] {
             AssistantContentBlock::Text(block) => {
                 let content = block.text.clone();
                 stream.push_partial(output, |partial| AssistantMessageEvent::TextEnd {
@@ -329,11 +307,8 @@ impl StreamBlocks {
                     partial,
                 });
             }
-            AssistantContentBlock::Thinking(_) => {
-                self.flush_redacted_content(output, content_index);
-                let AssistantContentBlock::Thinking(block) = &output.content[content_index] else {
-                    return;
-                };
+            AssistantContentBlock::Thinking(block) => {
+                scratch.flush_redacted_content(block);
                 let content = block.thinking.clone();
                 stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingEnd {
                     content_index,
@@ -341,16 +316,11 @@ impl StreamBlocks {
                     partial,
                 });
             }
-            AssistantContentBlock::ToolCall(_) => {
+            AssistantContentBlock::ToolCall(block) => {
                 // Finalize in place and strip the scratch buffer so replay only
                 // carries parsed arguments.
-                let partial_json = self.scratch[content_index].partial_json.take();
-                let arguments = parse_tool_call_arguments(partial_json.as_deref());
-                let AssistantContentBlock::ToolCall(block) = &mut output.content[content_index]
-                else {
-                    return;
-                };
-                block.arguments = arguments;
+                let partial_json = std::mem::take(&mut scratch.partial_json);
+                block.arguments = parse_tool_call_arguments(Some(&partial_json));
                 let tool_call = block.clone();
                 stream.push_partial(output, |partial| AssistantMessageEvent::ToolCallEnd {
                     content_index,

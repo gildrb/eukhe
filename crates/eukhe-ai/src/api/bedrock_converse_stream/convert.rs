@@ -10,14 +10,13 @@ use eukhe_bend::rules::model_facts::{
 };
 use eukhe_types::pi_ai::{
     AssistantContentBlock, CacheRetention, JsonObject, JsonValue, Message, Model,
-    ModelThinkingLevel, ProviderEnv, StopReason, ThinkingLevel, Tool, UserContent,
-    UserContentBlock,
+    ModelThinkingLevel, ProviderEnv, StopReason, TextContent, ThinkingLevel, Tool,
+    ToolResultMessage, UserContent, UserContentBlock,
 };
 use serde_json::json;
 
 use super::client_config::get_configured_bedrock_region;
 use super::{BedrockOptions, BedrockThinkingDisplay, BedrockToolChoice};
-use crate::api::cache_breakpoints::{has_assistant_cache_breakpoint, has_cache_breakpoint};
 use crate::api::constrained_sampling::{
     get_json_schema_tool_parameters, ConstrainedSamplingError, StrictPlan, StrictSupport,
     StrictToolParameters,
@@ -117,12 +116,6 @@ pub fn supports_prompt_caching(model: &Model, env: Option<&ProviderEnv>) -> bool
     model_facts::flag(Quirks::of(model).prompt_caching(), forced)
 }
 
-/// TS `supportsThinkingSignature`: only Claude accepts
-/// `reasoningContent.reasoningText.signature`.
-fn supports_thinking_signature(model: &Model) -> bool {
-    is_anthropic_claude_model(model)
-}
-
 /// A `cachePoint` content block (TS `{ type: CachePointType.DEFAULT, ttl? }`).
 fn cache_point(cache_retention: CacheRetention) -> JsonValue {
     let mut point = JsonObject::new();
@@ -131,12 +124,6 @@ fn cache_point(cache_retention: CacheRetention) -> JsonValue {
         point.insert("ttl".to_owned(), "1h".into());
     }
     json!({ "cachePoint": point })
-}
-
-/// eukhe addition: the cache point after a block marked with
-/// `TextContent::cache_breakpoint` (the provider default, shortest TTL).
-fn breakpoint_cache_point() -> JsonValue {
-    json!({ "cachePoint": { "type": "default" } })
 }
 
 /// TS `buildSystemPrompt`. eukhe addition: with marked blocks the system
@@ -190,19 +177,31 @@ pub(crate) fn normalize_tool_call_id(id: &str) -> String {
     sanitized
 }
 
-/// TS `createNonBlankTextBlock`.
-fn create_non_blank_text_block(text: &str) -> Option<JsonValue> {
-    let sanitized = sanitize_surrogates(text);
-    if js_trim(&sanitized).is_empty() {
-        None
-    } else {
-        Some(json!({ "text": sanitized }))
+/// An existing Rust string is already valid Unicode. Trim only for the
+/// emptiness check; Bedrock receives the original whitespace.
+fn non_blank_text(text: &str) -> Option<&str> {
+    (!js_trim(text).is_empty()).then_some(text)
+}
+
+/// User and assistant text share the same filtering and mark placement.
+/// A tool result uses the same filter but never carries a mark.
+fn append_text(blocks: &mut Vec<JsonValue>, text: &TextContent, breakpoints: bool) {
+    let Some(content) = non_blank_text(&text.text) else {
+        return;
+    };
+    blocks.push(json!({ "text": content }));
+    if breakpoints && text.cache_breakpoint.is_some() {
+        // Explicit marks always use the provider's shortest TTL.
+        blocks.push(cache_point(CacheRetention::Short));
     }
 }
 
-/// TS `createRequiredTextBlock`.
-fn create_required_text_block(text: &str) -> JsonValue {
-    create_non_blank_text_block(text).unwrap_or_else(|| json!({ "text": EMPTY_TEXT_PLACEHOLDER }))
+fn sanitize_bedrock_object(object: &JsonObject) -> JsonObject {
+    object
+        .iter()
+        .filter(|(key, _)| !key.is_empty())
+        .map(|(key, nested)| (key.clone(), sanitize_bedrock_document(nested)))
+        .collect()
 }
 
 /// TS `sanitizeBedrockDocument`: drops empty property names at any depth.
@@ -211,13 +210,7 @@ fn sanitize_bedrock_document(value: &JsonValue) -> JsonValue {
         JsonValue::Array(items) => {
             JsonValue::Array(items.iter().map(sanitize_bedrock_document).collect())
         }
-        JsonValue::Object(object) => JsonValue::Object(
-            object
-                .iter()
-                .filter(|(key, _)| !key.is_empty())
-                .map(|(key, nested)| (key.clone(), sanitize_bedrock_document(nested)))
-                .collect(),
-        ),
+        JsonValue::Object(object) => JsonValue::Object(sanitize_bedrock_object(object)),
         other => other.clone(),
     }
 }
@@ -286,15 +279,9 @@ fn create_image_block(mime_type: &str, data: &str) -> Result<JsonValue, Thrown> 
 /// TS `decodeRedactedContent`: a stored signature that is not base64 drops
 /// the block instead of failing the request.
 fn decode_redacted_content(signature: Option<&str>) -> Option<String> {
-    let signature = signature.filter(|signature| !signature.is_empty())?;
-    atob(signature).ok().map(|bytes| STANDARD.encode(bytes))
-}
-
-/// Whether a tool result failed: its images then go as text lines.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ResultStatus {
-    Success,
-    Error,
+    base64_to_wire_bytes(signature?)
+        .ok()
+        .filter(|encoded| !encoded.is_empty())
 }
 
 /// TS `convertToolResultContent`. eukhe addition: the blocks sent are the
@@ -302,19 +289,34 @@ enum ResultStatus {
 /// lines, as Anthropic models take only text in an error tool result.
 fn convert_tool_result_content(
     content: &[UserContentBlock],
-    status: ResultStatus,
+    is_error: bool,
+) -> Result<Vec<JsonValue>, Thrown> {
+    let sent = sent_blocks(content, is_error);
+    convert_user_blocks(sent.iter().map(AsRef::as_ref), /*breakpoints*/ false)
+}
+
+fn convert_tool_result(result: &ToolResultMessage) -> Result<JsonValue, Thrown> {
+    Ok(json!({
+        "toolResult": {
+            "toolUseId": result.tool_call_id,
+            "content": convert_tool_result_content(&result.content, result.is_error)?,
+            "status": if result.is_error { "error" } else { "success" },
+        }
+    }))
+}
+
+/// User and tool-result arrays both require at least one block.
+fn convert_user_blocks<'a>(
+    content: impl IntoIterator<Item = &'a UserContentBlock>,
+    breakpoints: bool,
 ) -> Result<Vec<JsonValue>, Thrown> {
     let mut result = Vec::new();
-    for block in sent_blocks(content, status == ResultStatus::Error) {
-        match block.as_ref() {
+    for block in content {
+        match block {
             UserContentBlock::Image(image) => {
                 result.push(json!({ "image": create_image_block(&image.mime_type, &image.data)? }));
             }
-            UserContentBlock::Text(text) => {
-                if let Some(text_block) = create_non_blank_text_block(&text.text) {
-                    result.push(text_block);
-                }
-            }
+            UserContentBlock::Text(text) => append_text(&mut result, text, breakpoints),
         }
     }
     if result.is_empty() {
@@ -334,20 +336,13 @@ fn convert_assistant_content(
     let mut blocks = Vec::new();
     for block in content {
         match block {
-            AssistantContentBlock::Text(text) => {
-                if let Some(text_block) = create_non_blank_text_block(&text.text) {
-                    blocks.push(text_block);
-                    if breakpoints && has_assistant_cache_breakpoint(block) {
-                        blocks.push(breakpoint_cache_point());
-                    }
-                }
-            }
+            AssistantContentBlock::Text(text) => append_text(&mut blocks, text, breakpoints),
             AssistantContentBlock::ToolCall(call) => {
                 blocks.push(json!({
                     "toolUse": {
                         "toolUseId": call.id,
                         "name": call.name,
-                        "input": sanitize_bedrock_document(&JsonValue::Object(call.arguments.clone())),
+                        "input": sanitize_bedrock_object(&call.arguments),
                     }
                 }));
             }
@@ -357,17 +352,16 @@ fn convert_assistant_content(
                 if thinking.redacted == Some(true) {
                     if let Some(redacted) =
                         decode_redacted_content(thinking.thinking_signature.as_deref())
-                            .filter(|redacted| !redacted.is_empty())
                     {
                         blocks.push(json!({ "reasoningContent": { "redactedContent": redacted } }));
                     }
                     continue;
                 }
-                let text = sanitize_surrogates(&thinking.thinking);
-                if js_trim(&text).is_empty() {
+                let Some(text) = non_blank_text(&thinking.thinking) else {
                     continue;
-                }
-                if supports_thinking_signature(model) {
+                };
+                // Only Claude accepts `reasoningText.signature`.
+                if is_anthropic_claude_model(model) {
                     // A partial or externally persisted message without a
                     // signature replays as plain text, matching Anthropic.
                     match thinking
@@ -399,31 +393,13 @@ fn convert_user_content(
     content: &UserContent,
     breakpoints: bool,
 ) -> Result<Vec<JsonValue>, Thrown> {
-    let blocks = match content {
-        UserContent::Text(text) => return Ok(vec![create_required_text_block(text)]),
-        UserContent::Blocks(blocks) => blocks,
-    };
-    let mut converted = Vec::new();
-    for block in blocks {
-        match block {
-            UserContentBlock::Text(text) => {
-                if let Some(text_block) = create_non_blank_text_block(&text.text) {
-                    converted.push(text_block);
-                    if breakpoints && has_cache_breakpoint(block) {
-                        converted.push(breakpoint_cache_point());
-                    }
-                }
-            }
-            UserContentBlock::Image(image) => {
-                converted
-                    .push(json!({ "image": create_image_block(&image.mime_type, &image.data)? }));
-            }
+    match content {
+        UserContent::Text(text) => {
+            let required = non_blank_text(text).unwrap_or(EMPTY_TEXT_PLACEHOLDER);
+            Ok(vec![json!({ "text": required })])
         }
+        UserContent::Blocks(blocks) => convert_user_blocks(blocks, breakpoints),
     }
-    if converted.is_empty() {
-        converted.push(json!({ "text": EMPTY_TEXT_PLACEHOLDER }));
-    }
-    Ok(converted)
 }
 
 /// TS `convertMessages`.
@@ -443,64 +419,48 @@ pub(crate) fn convert_messages(
     let caching = cache_retention != CacheRetention::None && supports_prompt_caching(model, env);
 
     let mut result: Vec<JsonValue> = Vec::new();
-    let mut i = 0;
-    while i < transformed.len() {
-        match &transformed[i] {
-            Message::User(user) => {
-                let content = convert_user_content(&user.content, caching)?;
-                result.push(json!({ "role": "user", "content": content }));
-            }
+    let mut messages = transformed.iter().peekable();
+    while let Some(message) = messages.next() {
+        let (role, content) = match message {
+            Message::User(user) => ("user", convert_user_content(&user.content, caching)?),
             Message::Assistant(assistant) => {
                 // Bedrock rejects messages with empty content arrays.
-                if !assistant.content.is_empty() {
-                    let content = convert_assistant_content(&assistant.content, model, caching);
-                    if !content.is_empty() {
-                        result.push(json!({ "role": "assistant", "content": content }));
-                    }
+                let content = convert_assistant_content(&assistant.content, model, caching);
+                if content.is_empty() {
+                    continue;
                 }
+                ("assistant", content)
             }
-            Message::ToolResult(_) => {
+            Message::ToolResult(first) => {
                 // Bedrock requires all consecutive tool results in one user message.
-                let mut tool_results = Vec::new();
-                let mut j = i;
-                while let Some(Message::ToolResult(next)) = transformed.get(j) {
-                    tool_results.push(json!({
-                        "toolResult": {
-                            "toolUseId": next.tool_call_id,
-                            "content": convert_tool_result_content(
-                                &next.content,
-                                if next.is_error {
-                                    ResultStatus::Error
-                                } else {
-                                    ResultStatus::Success
-                                },
-                            )?,
-                            "status": if next.is_error { "error" } else { "success" },
-                        }
-                    }));
-                    j += 1;
+                let mut tool_results = vec![convert_tool_result(first)?];
+                while let Some(Message::ToolResult(next)) = messages.peek() {
+                    tool_results.push(convert_tool_result(next)?);
+                    messages.next();
                 }
-                i = j - 1;
-                result.push(json!({ "role": "user", "content": tool_results }));
+                ("user", tool_results)
             }
-            Message::System(_) => {}
-        }
-        i += 1;
+            Message::System(_) => continue,
+        };
+        let mut converted = JsonObject::new();
+        converted.insert("role".to_owned(), role.into());
+        converted.insert("content".to_owned(), JsonValue::Array(content));
+        result.push(JsonValue::Object(converted));
     }
 
     // Add a cache point to the last user message. eukhe addition: a marked
     // last block already ends with one.
     if caching {
-        if let Some(JsonValue::Object(last)) = result.last_mut() {
-            if last.get("role").and_then(JsonValue::as_str) == Some("user") {
-                if let Some(JsonValue::Array(content)) = last.get_mut("content") {
-                    if content
-                        .last()
-                        .is_none_or(|block| block.get("cachePoint").is_none())
-                    {
-                        content.push(cache_point(cache_retention));
-                    }
-                }
+        let last_user_content = result
+            .last_mut()
+            .filter(|message| message["role"] == "user")
+            .and_then(|message| message["content"].as_array_mut());
+        if let Some(content) = last_user_content {
+            if content
+                .last()
+                .is_none_or(|block| block.get("cachePoint").is_none())
+            {
+                content.push(cache_point(cache_retention));
             }
         }
     }
@@ -718,8 +678,8 @@ mod tests {
         ];
         assert_eq!(
             (
-                convert_tool_result_content(&content, ResultStatus::Error).unwrap(),
-                convert_tool_result_content(&content, ResultStatus::Success)
+                convert_tool_result_content(&content, /*is_error*/ true).unwrap(),
+                convert_tool_result_content(&content, /*is_error*/ false)
                     .unwrap()
                     .len(),
             ),

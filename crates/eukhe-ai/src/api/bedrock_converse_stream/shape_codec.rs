@@ -48,33 +48,51 @@ impl StructShape {
             .find(|(member, _)| *member == name)
             .map(|(_, shape)| shape)
     }
+
+    /// Both directions visit only non-null members, in schema order.
+    fn present<'a>(
+        &self,
+        record: &'a JsonObject,
+    ) -> impl Iterator<Item = (&'static str, &'static Shape, &'a JsonValue)> + 'a {
+        self.members.iter().filter_map(move |(name, shape)| {
+            record
+                .get(*name)
+                .filter(|value| !value.is_null())
+                .map(|value| (*name, shape, value))
+        })
+    }
+}
+
+/// A string `__type` retains unshaped fields after the modeled fields.
+fn copy_extensions(record: &JsonObject, out: &mut JsonObject) {
+    if matches!(record.get("__type"), Some(JsonValue::String(_))) {
+        for (key, item) in record {
+            if !out.contains_key(key) {
+                out.insert(key.clone(), item.clone());
+            }
+        }
+    }
 }
 
 /// `JsonShapeSerializer2.writeValue` for a structure root.
 pub(crate) fn serialize_struct(shape: &StructShape, union: bool, value: &JsonObject) -> JsonObject {
     let mut out = JsonObject::new();
-    for (name, member) in shape.members {
-        match value.get(*name) {
-            None | Some(JsonValue::Null) => {}
-            Some(item) => {
-                out.insert((*name).to_owned(), serialize(member, item));
-            }
-        }
+    for (name, member, item) in shape.present(value) {
+        out.insert(name.to_owned(), serialize(member, item));
     }
     if out.is_empty() && union {
-        if let Some(JsonValue::Array(unknown)) = value.get("$unknown") {
-            if let [JsonValue::String(key), item, ..] = unknown.as_slice() {
-                out.insert(key.clone(), item.clone());
-            } else if let [JsonValue::String(key)] = unknown.as_slice() {
-                out.insert(key.clone(), JsonValue::Null);
-            }
+        if let Some([JsonValue::String(key), items @ ..]) = value
+            .get("$unknown")
+            .and_then(JsonValue::as_array)
+            .map(Vec::as_slice)
+        {
+            out.insert(
+                key.clone(),
+                items.first().cloned().unwrap_or(JsonValue::Null),
+            );
         }
-    } else if matches!(value.get("__type"), Some(JsonValue::String(_))) {
-        for (key, item) in value {
-            if !out.contains_key(key) {
-                out.insert(key.clone(), item.clone());
-            }
-        }
+    } else {
+        copy_extensions(value, &mut out);
     }
     out
 }
@@ -118,31 +136,22 @@ pub(crate) fn deserialize_struct(
     record: &JsonObject,
 ) -> Result<JsonObject, ErrorObject> {
     let mut out = JsonObject::new();
-    let mut unmarked: Vec<&String> = record.keys().filter(|key| *key != "__type").collect();
-    for (name, member) in shape.members {
-        unmarked.retain(|key| key.as_str() != *name);
-        match record.get(*name) {
-            None | Some(JsonValue::Null) => {}
-            Some(item) => {
-                out.insert((*name).to_owned(), deserialize(member, item)?);
-            }
-        }
+    for (name, member, item) in shape.present(record) {
+        out.insert(name.to_owned(), deserialize(member, item)?);
     }
-    if union {
-        if let [key] = unmarked.as_slice() {
-            if out.is_empty() {
-                let item = record.get(key.as_str()).cloned().unwrap_or(JsonValue::Null);
-                out.insert(
-                    "$unknown".to_owned(),
-                    JsonValue::Array(vec![JsonValue::String((*key).clone()), item]),
-                );
-            }
-        }
-    } else if matches!(record.get("__type"), Some(JsonValue::String(_))) {
-        for (key, item) in record {
-            if !out.contains_key(key) {
-                out.insert(key.clone(), item.clone());
-            }
+    if !union {
+        copy_extensions(record, &mut out);
+    } else if out.is_empty() {
+        // A null known member is still known. Only a single unknown key
+        // other than `__type` becomes `$unknown`.
+        let mut unknown = record
+            .iter()
+            .filter(|(key, _)| *key != "__type" && shape.member(key).is_none());
+        if let (Some((key, item)), None) = (unknown.next(), unknown.next()) {
+            out.insert(
+                "$unknown".to_owned(),
+                JsonValue::Array(vec![JsonValue::String(key.clone()), item.clone()]),
+            );
         }
     }
     Ok(out)

@@ -620,8 +620,33 @@ fn required_header<'a>(message: &'a EventMessage, name: &str) -> Result<&'a Head
     })
 }
 
-fn header_string(value: &HeaderValue) -> String {
-    value.to_js_string()
+/// Both frame kinds carry the same modeled members. Unknown members must
+/// be identified before parsing: an exception can have a non-JSON body.
+fn read_event_member(name: &str, body: &[u8]) -> Result<Option<StreamValue>, SdkError> {
+    let Some(Shape::Struct(shape)) = STREAM_OUTPUT.member(name) else {
+        return Ok(None);
+    };
+    let value = match parse_body(body)? {
+        JsonValue::Object(object) => JsonValue::Object(
+            deserialize_struct(shape, false, &object)
+                .map_err(|error| SdkError::plain(error.name, error.message))?,
+        ),
+        other => other,
+    };
+    Ok(Some(if is_exception_shape(shape.name) {
+        let data = exception_data(value);
+        StreamValue::Exception(stream_exception(shape.name, &data), data)
+    } else {
+        StreamValue::Data(value)
+    }))
+}
+
+/// A thrown structure has no fields when its payload is not an object.
+fn exception_data(value: JsonValue) -> JsonObject {
+    match value {
+        JsonValue::Object(data) => data,
+        _ => JsonObject::new(),
+    }
 }
 
 /// `JSON.parse` of an event body (`{}` for an empty body).
@@ -664,8 +689,8 @@ fn unmarshal_message(message: &EventMessage) -> Result<Option<StreamItem>, Bedro
     };
     match message_type {
         Some(MessageType::Error) => {
-            let error_message = header_string(required_header(message, ":error-message")?);
-            let code = header_string(required_header(message, ":error-code")?);
+            let error_message = required_header(message, ":error-message")?.to_js_string();
+            let code = required_header(message, ":error-code")?.to_js_string();
             let error_message = if error_message.is_empty() {
                 "UnknownError".to_owned()
             } else {
@@ -674,65 +699,31 @@ fn unmarshal_message(message: &EventMessage) -> Result<Option<StreamItem>, Bedro
             Err(BedrockFailure::Sdk(SdkError::plain(code, error_message)))
         }
         Some(MessageType::Exception) => {
-            let code = header_string(required_header(message, ":exception-type")?);
-            match STREAM_OUTPUT.member(&code) {
-                Some(Shape::Struct(shape)) => {
-                    let data = parse_body(&message.body)?;
-                    let data = match &data {
-                        JsonValue::Object(object) => deserialize_struct(shape, false, object)
-                            .map_err(|error| SdkError::plain(error.name, error.message))?,
-                        _ => JsonObject::new(),
-                    };
-                    if is_exception_shape(shape.name) {
-                        Err(BedrockFailure::Sdk(stream_exception(shape.name, &data)))
-                    } else {
-                        // A non-error member thrown as a bare object.
-                        Err(BedrockFailure::Thrown(
-                            ThrownValue(JsonValue::Object(data)).thrown(),
-                        ))
-                    }
-                }
-                _ => Err(BedrockFailure::Sdk(SdkError::plain(
+            let code = required_header(message, ":exception-type")?.to_js_string();
+            Err(match read_event_member(&code, &message.body)? {
+                Some(StreamValue::Exception(error, _)) => BedrockFailure::Sdk(error),
+                // A non-error member thrown as a bare object.
+                Some(StreamValue::Data(value)) => BedrockFailure::Thrown(
+                    ThrownValue(JsonValue::Object(exception_data(value))).thrown(),
+                ),
+                None => BedrockFailure::Sdk(SdkError::plain(
                     code,
                     String::from_utf8_lossy(&message.body).into_owned(),
-                ))),
-            }
+                )),
+            })
         }
         Some(MessageType::Event) => {
-            let event_type = header_string(required_header(message, ":event-type")?);
-            let Some(Shape::Struct(shape)) = STREAM_OUTPUT.member(&event_type) else {
-                return Ok(None);
-            };
-            let data = parse_body(&message.body)?;
-            if is_exception_shape(shape.name) {
-                let data = match &data {
-                    JsonValue::Object(object) => deserialize_struct(shape, false, object)
-                        .map_err(|error| SdkError::plain(error.name, error.message))?,
-                    _ => JsonObject::new(),
-                };
-                let error = stream_exception(shape.name, &data);
-                return Ok(Some(StreamItem {
-                    member: event_type,
-                    value: StreamValue::Exception(error, data),
-                }));
-            }
-            let value = match &data {
-                JsonValue::Object(object) => JsonValue::Object(
-                    deserialize_struct(shape, false, object)
-                        .map_err(|error| SdkError::plain(error.name, error.message))?,
-                ),
-                other => other.clone(),
-            };
-            Ok(Some(StreamItem {
-                member: event_type,
-                value: StreamValue::Data(value),
-            }))
+            let member = required_header(message, ":event-type")?.to_js_string();
+            Ok(
+                read_event_member(&member, &message.body)?
+                    .map(|value| StreamItem { member, value }),
+            )
         }
         None => {
             let event_type = message
                 .headers
                 .get(":event-type")
-                .map_or_else(|| "undefined".to_owned(), header_string);
+                .map_or_else(|| "undefined".to_owned(), HeaderValue::to_js_string);
             Err(BedrockFailure::Sdk(SdkError::plain(
                 "Error",
                 format!("Unrecognizable event type: {event_type}"),

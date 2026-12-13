@@ -69,8 +69,9 @@ fn range_error() -> ErrorObject {
 /// by their length prelude.
 #[derive(Default)]
 pub(crate) struct MessageChunker {
-    length_buffer: Vec<u8>,
-    message: Option<Vec<u8>>,
+    prefix: [u8; PRELUDE_MEMBER_LENGTH],
+    prefix_len: usize,
+    message: Vec<u8>,
     total_length: usize,
 }
 
@@ -81,43 +82,33 @@ impl MessageChunker {
         let mut out = Vec::new();
         let mut offset = 0;
         while offset < chunk.len() {
-            if self.message.is_none() {
-                let wanted = 4 - self.length_buffer.len();
+            if self.message.is_empty() {
+                let wanted = PRELUDE_MEMBER_LENGTH - self.prefix_len;
                 let take = wanted.min(chunk.len() - offset);
-                self.length_buffer
-                    .extend_from_slice(&chunk[offset..offset + take]);
+                self.prefix[self.prefix_len..self.prefix_len + take]
+                    .copy_from_slice(&chunk[offset..offset + take]);
+                self.prefix_len += take;
                 offset += take;
-                if self.length_buffer.len() < 4 {
+                if self.prefix_len < PRELUDE_MEMBER_LENGTH {
                     break;
                 }
-                let prefix = [
-                    self.length_buffer[0],
-                    self.length_buffer[1],
-                    self.length_buffer[2],
-                    self.length_buffer[3],
-                ];
-                let size = u32::from_be_bytes(prefix) as usize;
-                self.length_buffer.clear();
-                if size < 4 {
+                self.prefix_len = 0;
+                let size = u32::from_be_bytes(self.prefix) as usize;
+                if size < PRELUDE_MEMBER_LENGTH {
                     // `new DataView(new Uint8Array(size).buffer).setUint32(0, …)`.
                     out.push(Err(range_error()));
                     return out;
                 }
-                let mut message = Vec::with_capacity(size);
-                message.extend_from_slice(&prefix);
-                self.message = Some(message);
+                self.message = Vec::with_capacity(size);
+                self.message.extend_from_slice(&self.prefix);
                 self.total_length = size;
             }
-            let Some(message) = self.message.as_mut() else {
-                break;
-            };
-            let take = (self.total_length - message.len()).min(chunk.len() - offset);
-            message.extend_from_slice(&chunk[offset..offset + take]);
+            let take = (self.total_length - self.message.len()).min(chunk.len() - offset);
+            self.message
+                .extend_from_slice(&chunk[offset..offset + take]);
             offset += take;
-            if message.len() == self.total_length {
-                out.push(Ok(std::mem::take(message)));
-                self.message = None;
-                self.total_length = 0;
+            if self.message.len() == self.total_length {
+                out.push(Ok(std::mem::take(&mut self.message)));
             }
         }
         out
@@ -125,12 +116,12 @@ impl MessageChunker {
 
     /// The end of the body: an incomplete message is a truncation.
     pub(crate) fn finish(&self) -> Result<(), ErrorObject> {
-        match &self.message {
-            Some(message) if message.len() != self.total_length => {
-                Err(ErrorObject::new("Truncated event message received."))
-            }
-            Some(_) | None => Ok(()),
+        // The SDK ignores a partial prefix. Once the length is known a
+        // complete message has already been emitted by `push`.
+        if !self.message.is_empty() {
+            return Err(ErrorObject::new("Truncated event message received."));
         }
+        Ok(())
     }
 }
 
@@ -170,16 +161,10 @@ pub(crate) fn decode_message(message: &[u8]) -> Result<EventMessage, ErrorObject
             "The message checksum ({message_checksum}) did not match the expected value of {expected_message_checksum}"
         )));
     }
-    let headers_start = PRELUDE_LENGTH + CHECKSUM_LENGTH;
-    let body_length = message_length
-        .checked_sub(header_length + PRELUDE_LENGTH + CHECKSUM_LENGTH + CHECKSUM_LENGTH)
+    let payload = &message[PRELUDE_LENGTH + CHECKSUM_LENGTH..byte_length - CHECKSUM_LENGTH];
+    let (headers, body) = payload
+        .split_at_checked(header_length)
         .ok_or_else(|| ErrorObject::named("RangeError", "Invalid typed array length"))?;
-    let headers = message
-        .get(headers_start..headers_start + header_length)
-        .ok_or_else(range_error)?;
-    let body = message
-        .get(headers_start + header_length..headers_start + header_length + body_length)
-        .ok_or_else(range_error)?;
     Ok(EventMessage {
         headers: parse_headers(headers)?,
         body: body.to_vec(),
@@ -187,67 +172,47 @@ pub(crate) fn decode_message(message: &[u8]) -> Result<EventMessage, ErrorObject
 }
 
 /// A bounds-checked reader over the header section.
-struct HeaderReader<'a> {
-    bytes: &'a [u8],
-    position: usize,
-}
+struct HeaderReader<'a>(&'a [u8]);
 
 impl HeaderReader<'_> {
+    fn read<const N: usize>(&mut self) -> Result<[u8; N], ErrorObject> {
+        let (bytes, rest) = self.0.split_first_chunk().ok_or_else(range_error)?;
+        self.0 = rest;
+        Ok(*bytes)
+    }
+
     fn take(&mut self, length: usize) -> Result<&[u8], ErrorObject> {
-        let slice = self
-            .bytes
-            .get(self.position..self.position + length)
-            .ok_or_else(range_error)?;
-        self.position += length;
-        Ok(slice)
+        let (bytes, rest) = self.0.split_at_checked(length).ok_or_else(range_error)?;
+        self.0 = rest;
+        Ok(bytes)
     }
 
-    fn u8(&mut self) -> Result<u8, ErrorObject> {
-        Ok(self.take(1)?[0])
-    }
-
-    fn u16(&mut self) -> Result<u16, ErrorObject> {
-        let bytes = self.take(2)?;
-        Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
-    }
-
-    fn i64(&mut self) -> Result<i64, ErrorObject> {
-        let bytes = self.take(8)?;
-        let mut array = [0u8; 8];
-        array.copy_from_slice(bytes);
-        Ok(i64::from_be_bytes(array))
+    fn length_prefixed(&mut self) -> Result<&[u8], ErrorObject> {
+        let length = usize::from(u16::from_be_bytes(self.read()?));
+        self.take(length)
     }
 }
 
 /// `HeaderMarshaller.parse`.
 fn parse_headers(bytes: &[u8]) -> Result<IndexMap<String, HeaderValue>, ErrorObject> {
     let mut out = IndexMap::new();
-    let mut reader = HeaderReader { bytes, position: 0 };
-    while reader.position < bytes.len() {
-        let name_length = usize::from(reader.u8()?);
-        let name = String::from_utf8_lossy(reader.take(name_length)?).into_owned();
-        let value = match reader.u8()? {
+    let mut reader = HeaderReader(bytes);
+    while !reader.0.is_empty() {
+        let [name_length] = reader.read()?;
+        let name = String::from_utf8_lossy(reader.take(usize::from(name_length))?).into_owned();
+        let [tag] = reader.read()?;
+        let value = match tag {
             0 => HeaderValue::Bool(true),
             1 => HeaderValue::Bool(false),
-            2 => HeaderValue::Byte(i8::from_be_bytes([reader.u8()?])),
-            3 => {
-                let value = reader.take(2)?;
-                HeaderValue::Short(i16::from_be_bytes([value[0], value[1]]))
-            }
-            4 => {
-                let value = reader.take(4)?;
-                HeaderValue::Integer(i32::from_be_bytes([value[0], value[1], value[2], value[3]]))
-            }
-            5 => HeaderValue::Long(reader.i64()?),
-            6 => {
-                let length = usize::from(reader.u16()?);
-                HeaderValue::Binary(reader.take(length)?.to_vec())
-            }
+            2 => HeaderValue::Byte(i8::from_be_bytes(reader.read()?)),
+            3 => HeaderValue::Short(i16::from_be_bytes(reader.read()?)),
+            4 => HeaderValue::Integer(i32::from_be_bytes(reader.read()?)),
+            5 => HeaderValue::Long(i64::from_be_bytes(reader.read()?)),
+            6 => HeaderValue::Binary(reader.length_prefixed()?.to_vec()),
             7 => {
-                let length = usize::from(reader.u16()?);
-                HeaderValue::String(String::from_utf8_lossy(reader.take(length)?).into_owned())
+                HeaderValue::String(String::from_utf8_lossy(reader.length_prefixed()?).into_owned())
             }
-            8 => HeaderValue::Timestamp(reader.i64()?),
+            8 => HeaderValue::Timestamp(i64::from_be_bytes(reader.read()?)),
             9 => {
                 let uuid = hex::encode(reader.take(16)?);
                 HeaderValue::Uuid(format!(
