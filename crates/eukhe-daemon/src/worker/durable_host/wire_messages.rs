@@ -24,6 +24,12 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+/// The entry's model message the wire shows (its first), when it has one.
+#[must_use]
+pub(crate) fn entry_model_message(entry: &EntryRecord) -> Option<&Message> {
+    entry.model.as_deref().and_then(<[Message]>::first)
+}
+
 /// The wire `AgentMessage` for one entry (attach snapshot, `get_messages`,
 /// `message_start`/`message_end`), or None for entries the transcript does not show.
 ///
@@ -127,7 +133,7 @@ where
 /// [`entry_wire_message`] with the `tokensBefore` a compaction summary shows.
 pub(crate) fn entry_wire_message_with(entry: &EntryRecord, tokens_before: u64) -> Option<Value> {
     let kind = entry.kind.as_str();
-    let first = entry.model.as_deref().and_then(<[Message]>::first);
+    let first = entry_model_message(entry);
     if let Some(hidden) = hidden_input(entry) {
         return Some(hidden_message(&hidden));
     }
@@ -183,11 +189,7 @@ pub(crate) fn assistant_context_tokens(entry: &EntryRecord) -> Option<u64> {
     if entry.kind != ASSISTANT_ENTRY.kind() {
         return None;
     }
-    let message = entry
-        .model
-        .as_deref()
-        .and_then(<[Message]>::first)
-        .and_then(Message::as_assistant)?;
+    let message = entry_model_message(entry).and_then(Message::as_assistant)?;
     let usage = &message.usage;
     Some(if usage.total_tokens > 0 {
         usage.total_tokens
@@ -258,7 +260,7 @@ pub(crate) fn entry_data<T: DeserializeOwned>(entry: &EntryRecord) -> Option<T> 
 
 /// The model message's timestamp when present, else the data's, else 0.
 fn entry_timestamp(entry: &EntryRecord) -> u64 {
-    if let Some(message) = entry.model.as_deref().and_then(<[Message]>::first) {
+    if let Some(message) = entry_model_message(entry) {
         return message.timestamp();
     }
     entry

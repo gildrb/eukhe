@@ -163,19 +163,34 @@ pub(crate) fn client_route_admission(command: &DaemonCommand) -> RouteAdmission 
     }
 }
 
-/// Whether an attach (or reattach) is an editor's: it asked for the
+/// What an attach (or reattach) declares: the client's own capabilities
+/// (the frame header's chunking hint, and the set the attach result echoes
+/// back) and whether it is an editor's — it asked for the
 /// `editor_permission` capability (an ACP attach), so its connection gets
 /// the session's `editor_permission` frames.
-fn attaches_an_editor(command: &DaemonCommand) -> bool {
-    match command {
+struct AttachTarget {
+    client_capabilities: Vec<String>,
+    editor: bool,
+}
+
+/// The declared capabilities of an attach (or reattach); `None` for every
+/// other command. One parse answers all three questions the route asks of
+/// them: the chunked-snapshot choice, the editor subscription, and the
+/// attach result's echo.
+fn attach_target(command: &DaemonCommand) -> Option<AttachTarget> {
+    let capabilities = match command {
         DaemonCommand::Attach { capabilities, .. }
-        | DaemonCommand::Reattach { capabilities, .. } => {
-            attach_client_capabilities(capabilities.as_deref())
-                .iter()
-                .any(|cap| cap == crate::editor_permission::EDITOR_PERMISSION_CAPABILITY)
-        }
-        _ => false,
-    }
+        | DaemonCommand::Reattach { capabilities, .. } => capabilities.as_deref(),
+        _ => return None,
+    };
+    let client_capabilities = attach_client_capabilities(capabilities);
+    let editor = client_capabilities
+        .iter()
+        .any(|cap| cap == crate::editor_permission::EDITOR_PERMISSION_CAPABILITY);
+    Some(AttachTarget {
+        client_capabilities,
+        editor,
+    })
 }
 
 /// The routed attach's response lines: the snapshot reply re-chunked into
@@ -516,6 +531,35 @@ impl Supervisor {
         }
     }
 
+    /// A successful attach's supervisor-side bookkeeping, one implementation
+    /// for the relayed and the typed path: the binding table learns the id
+    /// the worker reports (a durable-id or file-stem attach resolves to the
+    /// worker's current id), keyed by the session's durable identity; the
+    /// client attaches to it; and an editor's attach takes the session's
+    /// `editor_permission` frames while any other attach gives them up.
+    async fn record_attach(
+        &self,
+        resident: &Arc<ResidentWorker>,
+        active_id: &str,
+        attach: &AttachTarget,
+        attached: &Arc<crate::supervisor::subscribers::ClientSubscriptions>,
+    ) {
+        let (session_id, session_file) = {
+            let descriptor = resident.descriptor.lock().await;
+            (
+                descriptor.root_session_id.clone(),
+                descriptor.session_file.clone(),
+            )
+        };
+        self.record_session_binding(active_id, session_id.as_deref(), session_file.as_deref());
+        attached.attach(&self.session_subscribers, active_id);
+        if attach.editor {
+            attached.subscribe(&self.editor_subscribers, active_id);
+        } else {
+            attached.unsubscribe(&self.editor_subscribers, active_id);
+        }
+    }
+
     pub(crate) async fn route_client_command(
         self: &Arc<Self>,
         command: &DaemonCommand,
@@ -530,6 +574,20 @@ impl Supervisor {
         // responses are small and their callers read the returned lines.
         raw_out: Option<&tokio::sync::mpsc::Sender<(Vec<Outbound>, bool)>>,
     ) -> (Vec<Value>, bool) {
+        // A route-level answer: one response line under the client's own
+        // command id, the connection left open.
+        let failure = |message: &str| {
+            local_reply(&response_failure(
+                Some(command_id),
+                type_name,
+                message,
+                None,
+            ))
+        };
+        let success = || local_reply(&response_success(Some(command_id), type_name, None));
+        // An attach's declared capabilities, parsed once for the chunking
+        // hint, the bookkeeping, and the echo.
+        let attach = attach_target(command);
         // TS routing gate: the generic forward requires the
         // `activeSessionId` field (present-but-empty is an unknown session,
         // the same error TS `findWorkerForClient` produces). A command that
@@ -538,15 +596,9 @@ impl Supervisor {
         // (agent_messages_*, cron_*, heartbeats_list, detach-all,
         // saved-session renames/deletes) land with their breadth waves.
         let Some(selector) = command.active_session_id() else {
-            return (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    &format!("Supervisor cannot route daemon command: {type_name}"),
-                    None,
-                ))],
-                false,
-            );
+            return failure(&format!(
+                "Supervisor cannot route daemon command: {type_name}"
+            ));
         };
         let selector = selector.to_string();
         // The rebind target when the selector addresses a superseded id: a
@@ -577,14 +629,7 @@ impl Supervisor {
                     if matches!(command, DaemonCommand::Detach { .. }) {
                         attached.unsubscribe(&self.editor_subscribers, &selector);
                         attached.detach(&self.session_subscribers, &selector);
-                        return (
-                            vec![response_line(&response_success(
-                                Some(command_id),
-                                type_name,
-                                None,
-                            ))],
-                            false,
-                        );
+                        return success();
                     }
                     rebound_to = Some(self.rebind_connection(&selector, &resident, attached).await);
                     resident
@@ -601,54 +646,7 @@ impl Supervisor {
                     // parent-directed rename must hydrate its target
                     // the same way (TS `renameAgentFamilySession`
                     // resolves through the hydrated target).
-                    if matches!(
-                        command,
-                        DaemonCommand::Prompt { .. }
-                            | DaemonCommand::PromptAndWait { .. }
-                            | DaemonCommand::Steer { .. }
-                            | DaemonCommand::FollowUp { .. }
-                            | DaemonCommand::Attach { .. }
-                            | DaemonCommand::Reattach { .. }
-                            | DaemonCommand::Rename { .. }
-                            | DaemonCommand::WaitForIdle { .. }
-                    ) {
-                        // An attach names the faux script of a scripted
-                        // client in its `recoveryConfig` (the verification
-                        // seam of a create's `script`).
-                        let script = if let DaemonCommand::Attach {
-                            recovery_config, ..
-                        }
-                        | DaemonCommand::Reattach {
-                            recovery_config, ..
-                        } = &command
-                        {
-                            recovery_config
-                                .as_ref()
-                                .and_then(|config| config.get("script"))
-                                .and_then(Value::as_str)
-                        } else {
-                            None
-                        };
-                        match self.wake_saved_session(&selector, script).await {
-                            WakeRoute::Woken(resident) => {
-                                rebound_to = Some(
-                                    self.rebind_connection(&selector, &resident, attached).await,
-                                );
-                                resident
-                            }
-                            WakeRoute::Fallthrough(message) => {
-                                return (
-                                    vec![response_line(&response_failure(
-                                        Some(command_id),
-                                        type_name,
-                                        &message,
-                                        None,
-                                    ))],
-                                    false,
-                                );
-                            }
-                        }
-                    } else if let DaemonCommand::Kill { rest, .. } = command {
+                    if let DaemonCommand::Kill { rest, .. } = command {
                         if let Some(reason) = rest
                             .get("rlmLedgerDelete")
                             .and_then(Value::as_str)
@@ -667,54 +665,55 @@ impl Supervisor {
                                 .tombstone_saved_rlm_child(&selector, child_id.as_deref(), reason)
                                 .await
                             {
-                                Ok(()) => {
-                                    return (
-                                        vec![response_line(&response_success(
-                                            Some(command_id),
-                                            type_name,
-                                            None,
-                                        ))],
-                                        false,
-                                    );
-                                }
+                                Ok(()) => return success(),
                                 Err(error) => {
-                                    return (
-                                        vec![response_line(&response_failure(
-                                            Some(command_id),
-                                            type_name,
-                                            &format!("Failed to delete RLM subagent: {error:#}"),
-                                            None,
-                                        ))],
-                                        false,
-                                    );
+                                    return failure(&format!(
+                                        "Failed to delete RLM subagent: {error:#}"
+                                    ));
                                 }
                             }
                         }
-                        // The fallthrough (no delete marker): the plain
-                        // unknown-session error — a kill of a stopped
-                        // session without the marker stays an error,
-                        // nothing to kill.
-                        let message = format!("Unknown active session: {selector}");
-                        return (
-                            vec![response_line(&response_failure(
-                                Some(command_id),
-                                type_name,
-                                &message,
-                                None,
-                            ))],
-                            false,
-                        );
+                    }
+                    // A command that wakes no saved session has no worker
+                    // to reach: a kill of a stopped session without the
+                    // delete marker stays an error, nothing to kill.
+                    if !matches!(
+                        command,
+                        DaemonCommand::Prompt { .. }
+                            | DaemonCommand::PromptAndWait { .. }
+                            | DaemonCommand::Steer { .. }
+                            | DaemonCommand::FollowUp { .. }
+                            | DaemonCommand::Attach { .. }
+                            | DaemonCommand::Reattach { .. }
+                            | DaemonCommand::Rename { .. }
+                            | DaemonCommand::WaitForIdle { .. }
+                    ) {
+                        return failure(&format!("Unknown active session: {selector}"));
+                    }
+                    // An attach names the faux script of a scripted
+                    // client in its `recoveryConfig` (the verification
+                    // seam of a create's `script`).
+                    let script = if let DaemonCommand::Attach {
+                        recovery_config, ..
+                    }
+                    | DaemonCommand::Reattach {
+                        recovery_config, ..
+                    } = &command
+                    {
+                        recovery_config
+                            .as_ref()
+                            .and_then(|config| config.get("script"))
+                            .and_then(Value::as_str)
                     } else {
-                        let message = format!("Unknown active session: {selector}");
-                        return (
-                            vec![response_line(&response_failure(
-                                Some(command_id),
-                                type_name,
-                                &message,
-                                None,
-                            ))],
-                            false,
-                        );
+                        None
+                    };
+                    match self.wake_saved_session(&selector, script).await {
+                        WakeRoute::Woken(resident) => {
+                            rebound_to =
+                                Some(self.rebind_connection(&selector, &resident, attached).await);
+                            resident
+                        }
+                        WakeRoute::Fallthrough(message) => return failure(&message),
                     }
                 }
             }
@@ -752,15 +751,7 @@ impl Supervisor {
         };
         if plain_kill {
             if let Err(error) = self.persist_stop_tombstone(&resident).await {
-                return (
-                    vec![response_line(&response_failure(
-                        Some(command_id),
-                        type_name,
-                        &format!("Failed to persist the session stop: {error:#}"),
-                        None,
-                    ))],
-                    false,
-                );
+                return failure(&format!("Failed to persist the session stop: {error:#}"));
             }
         }
         // A delete flows through the kill route with the `rlmLedgerDelete`
@@ -783,32 +774,14 @@ impl Supervisor {
                     .tombstone_rlm_child(&resident, child_id.as_deref(), reason)
                     .await
                 {
-                    return (
-                        vec![response_line(&response_failure(
-                            Some(command_id),
-                            type_name,
-                            &format!("Failed to delete RLM subagent: {error:#}"),
-                            None,
-                        ))],
-                        false,
-                    );
+                    return failure(&format!("Failed to delete RLM subagent: {error:#}"));
                 }
             }
         }
         let timeout = client_route_timeout(command);
         let (worker_command, mut payload) = match client_command_payload(command, client_id) {
             Ok(payload) => payload,
-            Err(error) => {
-                return (
-                    vec![response_line(&response_failure(
-                        Some(command_id),
-                        type_name,
-                        &error.to_string(),
-                        None,
-                    ))],
-                    false,
-                )
-            }
+            Err(error) => return failure(&error.to_string()),
         };
         // A rebind retargets the routed frame: the worker reads the session
         // selector the payload carries, and the superseded id is not one it
@@ -888,17 +861,10 @@ impl Supervisor {
         // success/activeSessionId hints for the
         // supervisor's own bookkeeping; a hint-less one falls back to the
         // typed parse so the bookkeeping never silently changes shape.
-        let client_wants_chunked = match command {
-            DaemonCommand::Attach { capabilities, .. }
-            | DaemonCommand::Reattach { capabilities, .. } => {
-                wants_chunked(&attach_client_capabilities(capabilities.as_deref()))
-            }
-            _ => false,
-        };
-        let attach_family = matches!(
-            command,
-            DaemonCommand::Attach { .. } | DaemonCommand::Reattach { .. }
-        );
+        let client_wants_chunked = attach
+            .as_ref()
+            .is_some_and(|attach| wants_chunked(&attach.client_capabilities));
+        let attach_family = attach.is_some();
         let echo = match (&rebound_to, command) {
             (Some(_), DaemonCommand::Reattach { .. }) => SpliceEcho::Reattach,
             _ => SpliceEcho::Worker,
@@ -944,27 +910,13 @@ impl Supervisor {
             _ => None,
         };
         if let Some((reply, line)) = spliced {
-            if reply.relayed_success() == Some(true) && attach_family {
-                let active_id = reply
-                    .relayed_active_session_id()
-                    .map_or_else(|| resident.worker_id.clone(), str::to_string);
-                let (session_id, session_file) = {
-                    let descriptor = resident.descriptor.lock().await;
-                    (
-                        descriptor.root_session_id.clone(),
-                        descriptor.session_file.clone(),
-                    )
-                };
-                self.record_session_binding(
-                    &active_id,
-                    session_id.as_deref(),
-                    session_file.as_deref(),
-                );
-                attached.attach(&self.session_subscribers, &active_id);
-                if attaches_an_editor(command) {
-                    attached.subscribe(&self.editor_subscribers, &active_id);
-                } else {
-                    attached.unsubscribe(&self.editor_subscribers, &active_id);
+            if reply.relayed_success() == Some(true) {
+                if let Some(attach) = &attach {
+                    let active_id = reply
+                        .relayed_active_session_id()
+                        .map_or_else(|| resident.worker_id.clone(), str::to_string);
+                    self.record_attach(&resident, &active_id, attach, attached)
+                        .await;
                 }
             }
             if let Some(raw_out) = raw_out {
@@ -986,46 +938,22 @@ impl Supervisor {
                 if rebound_to.is_some() && matches!(command, DaemonCommand::Reattach { .. }) {
                     response.command = type_name.to_owned();
                 }
-                if let DaemonCommand::Attach { capabilities, .. }
-                | DaemonCommand::Reattach { capabilities, .. } = command
-                {
+                if let Some(attach) = &attach {
                     if response.success {
                         if let Some(data) = response.data.as_mut() {
                             let active_id = data
                                 .get("activeSessionId")
                                 .and_then(Value::as_str)
                                 .map_or_else(|| resident.worker_id.clone(), str::to_string);
-                            // The binding table learns the id the worker
-                            // reports (a durable-id or file-stem attach
-                            // resolves to the worker's current id), keyed
-                            // by the session's durable identity.
-                            let (session_id, session_file) = {
-                                let descriptor = resident.descriptor.lock().await;
-                                (
-                                    descriptor.root_session_id.clone(),
-                                    descriptor.session_file.clone(),
-                                )
-                            };
-                            self.record_session_binding(
-                                &active_id,
-                                session_id.as_deref(),
-                                session_file.as_deref(),
-                            );
-                            attached.attach(&self.session_subscribers, &active_id);
-                            if attaches_an_editor(command) {
-                                attached.subscribe(&self.editor_subscribers, &active_id);
-                            } else {
-                                attached.unsubscribe(&self.editor_subscribers, &active_id);
-                            }
+                            self.record_attach(&resident, &active_id, attach, attached)
+                                .await;
                             // The client's own capability set, not the
                             // supervisor's worker-facing one, is echoed in
                             // the attach result.
-                            let client_capabilities =
-                                attach_client_capabilities(capabilities.as_deref());
                             if let Some(client) = data.get_mut("client") {
-                                client["capabilities"] = json!(client_capabilities);
+                                client["capabilities"] = json!(attach.client_capabilities);
                             }
-                            if wants_chunked(&client_capabilities) {
+                            if wants_chunked(&attach.client_capabilities) {
                                 let purpose = if matches!(command, DaemonCommand::Reattach { .. }) {
                                     SnapshotPurpose::Replacement
                                 } else {
@@ -1145,25 +1073,14 @@ impl Supervisor {
                         outcome @ (StopOutcome::Settled | StopOutcome::ForcedEffectsUnknown),
                     ) = stopped
                     {
-                        return (
-                            vec![response_line(&response_success(
-                                Some(command_id),
-                                type_name,
-                                Some(json!({ "stopOutcome": outcome })),
-                            ))],
-                            false,
-                        );
+                        return local_reply(&response_success(
+                            Some(command_id),
+                            type_name,
+                            Some(json!({ "stopOutcome": outcome })),
+                        ));
                     }
                 }
-                (
-                    vec![response_line(&response_failure(
-                        Some(command_id),
-                        type_name,
-                        &error.to_string(),
-                        None,
-                    ))],
-                    false,
-                )
+                failure(&error.to_string())
             }
         }
     }
