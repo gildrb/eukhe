@@ -85,3 +85,61 @@ def wl.put(s: Wl.Step, -rest: String) -> {FWl.put_step(s, rest) == SpL.w_step(s,
       {==}
     case Wl.Ask{}:
       {==}
+
+# Classify the facts once for the ask, cost and continue_due laws.
+
+def work.Outcomes(+f: Wl.Facts) -> Type:
+  {SpL.asks(Wl.decide(f)) == SpL.ask_due(f) : Bool} &
+  ({SpL.steps_before(f, Wl.decide(f)) == SpL.left_of(f) : Nat} &
+  ({SpL.continues(Wl.decide(f)) == SpL.continue_due(f) : Bool}))
+
+def work.outcomes(f: Wl.Facts) -> work.Outcomes(f):
+  match f:
+    case Wl.Facts{d, q, a, b, s, n, r}:
+      match d:
+        case True{}:
+          ({==}, ({==}, {==}))
+        case False{}:
+          match q:
+            case True{}:
+              ({==}, ({==}, {==}))
+            case False{}:
+              match a:
+                case False{}:
+                  ({==}, ({==}, {==}))
+                case True{}:
+                  match b:
+                    case False{}:
+                      ({==}, ({==}, {==}))
+                    case True{}:
+                      match s:
+                        case Pg.Stop{k}:
+                          ({==}, ({==}, {==}))
+                        case Pg.Go{k}:
+                          match n:
+                            case 0n:
+                              ({==}, ({==}, {==}))
+                            case 1n+m:
+                              match r:
+                                case Wl.Unread{}:
+                                  ({==}, ({==}, {==}))
+                                case Wl.Finished{}:
+                                  ({==}, ({==}, {==}))
+                                case Wl.Left{}:
+                                  ({==}, ({==}, {==}))
+                                case Wl.Unjudged{}:
+                                  ({==}, ({==}, {==}))
+                        case Pg.Steer{k}:
+                          match n:
+                            case 0n:
+                              ({==}, ({==}, {==}))
+                            case 1n+m:
+                              match r:
+                                case Wl.Unread{}:
+                                  ({==}, ({==}, {==}))
+                                case Wl.Finished{}:
+                                  ({==}, ({==}, {==}))
+                                case Wl.Left{}:
+                                  ({==}, ({==}, {==}))
+                                case Wl.Unjudged{}:
+                                  ({==}, ({==}, {==}))

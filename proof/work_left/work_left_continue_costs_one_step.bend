@@ -1,60 +1,17 @@
 # eukhe: the proof of LAW work_left_continue_costs_one_step
 #
-# PROOF: case analysis on each fact in the order the rule reads it: a step that does not go on leaves the steps as they were; a continuation of 1 + m steps leaves m.
+# PROOF: project the cost result from the shared case analysis.
 
 import Base
-import ../../bend/progress.bend as Pg
 import ../../bend/work_left.bend as Wl
 import ../../spec/agents/work_left.bend as SpL
 import ../../laws/work_left.bend as WorkLeft
+import ./base.bend as WorkBase
+
+def work.cost(+f: Wl.Facts, outcomes: WorkBase.work.Outcomes(f)) -> {SpL.steps_before(f, Wl.decide(f)) == SpL.left_of(f) : Nat}:
+  (_, remaining) = outcomes
+  (cost, _) = remaining
+  cost
 
 def WorkLeft.work_left_continue_costs_one_step(f):
-  match f:
-    case Wl.Facts{d, q, a, b, s, n, r}:
-      match d:
-        case True{}:
-          {==}
-        case False{}:
-          match q:
-            case True{}:
-              {==}
-            case False{}:
-              match a:
-                case False{}:
-                  {==}
-                case True{}:
-                  match b:
-                    case False{}:
-                      {==}
-                    case True{}:
-                      match s:
-                        case Pg.Stop{k}:
-                          {==}
-                        case Pg.Go{k}:
-                          match n:
-                            case 0n:
-                              {==}
-                            case 1n+m:
-                              match r:
-                                case Wl.Unread{}:
-                                  {==}
-                                case Wl.Finished{}:
-                                  {==}
-                                case Wl.Left{}:
-                                  {==}
-                                case Wl.Unjudged{}:
-                                  {==}
-                        case Pg.Steer{k}:
-                          match n:
-                            case 0n:
-                              {==}
-                            case 1n+m:
-                              match r:
-                                case Wl.Unread{}:
-                                  {==}
-                                case Wl.Finished{}:
-                                  {==}
-                                case Wl.Left{}:
-                                  {==}
-                                case Wl.Unjudged{}:
-                                  {==}
+  work.cost(f, WorkBase.work.outcomes(f))
