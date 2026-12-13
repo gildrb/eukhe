@@ -27,12 +27,16 @@ fn delivery_label(entry: &HeartbeatEntry) -> &'static str {
 /// The detail drill-in's labeled pairs (the `/model` picker's
 /// detail-block idiom): who created the heartbeat and the structured
 /// schedule facts.
-pub(super) fn detail_pairs(entry: &HeartbeatEntry, now_ms: u64) -> Vec<(&'static str, String)> {
+pub(super) fn detail_pairs(
+    entry: &HeartbeatEntry,
+    schedule: String,
+    now_ms: u64,
+) -> Vec<(&'static str, String)> {
     let mut pairs = vec![
         ("created", source_label(entry).to_string()),
         ("session", session_label(entry)),
         ("delivery", delivery_label(entry).to_string()),
-        ("schedule", human_schedule_pair(entry)),
+        ("schedule", human_schedule_pair(entry, schedule)),
         (
             "next run",
             next_run_label(entry.job.next_run_at.as_deref(), now_ms),
@@ -51,9 +55,8 @@ pub(super) fn detail_pairs(entry: &HeartbeatEntry, now_ms: u64) -> Vec<(&'static
 /// The schedule fact for the drill-in's pairs: the human-readable form,
 /// with the raw cron riding beside it whenever the interpretation covers
 /// it (the storage format stays reachable, "every 2 minutes (*/2 * * * *)").
-fn human_schedule_pair(entry: &HeartbeatEntry) -> String {
+fn human_schedule_pair(entry: &HeartbeatEntry, human: String) -> String {
     let expression = entry.job.schedule_expression.trim();
-    let human = human_schedule(expression);
     if human == expression {
         human
     } else {
@@ -68,9 +71,6 @@ pub(super) fn detail_block_lines(
     width: usize,
     pairs: &[(&'static str, String)],
 ) -> Vec<Line> {
-    if pairs.is_empty() {
-        return Vec::new();
-    }
     let label_width = pairs
         .iter()
         .map(|(label, _)| label.chars().count())
@@ -98,10 +98,7 @@ pub(super) fn detail_block_lines(
 fn row_primary(entry: &HeartbeatEntry) -> String {
     entry
         .job
-        .label
-        .as_deref()
-        .map(str::trim)
-        .filter(|label| !label.is_empty())
+        .display_label()
         .map(str::to_string)
         .or_else(|| {
             let prompt = single_line(&entry.job.prompt);
@@ -185,11 +182,13 @@ impl Columns {
         } else {
             ThemeColor::Warning
         };
-        let mut row = vec![Span::raw(if selected {
-            crate::glyphs::POINTER
+        let label = plain_cell(&row_primary(entry), self.label);
+        let (marker, label) = if selected {
+            (crate::glyphs::POINTER, theme.bold(Span::raw(label)))
         } else {
-            " "
-        })];
+            (" ", theme.fg_span(ThemeColor::Text, label))
+        };
+        let mut row = vec![Span::raw(marker)];
         row.push(Span::raw(" "));
         row.push(theme.fg_span(
             ThemeColor::Muted,
@@ -199,14 +198,7 @@ impl Columns {
             ),
         ));
         row.push(Span::raw("  "));
-        if selected {
-            row.push(theme.bold(Span::raw(plain_cell(&row_primary(entry), self.label))));
-        } else {
-            row.push(theme.fg_span(
-                ThemeColor::Text,
-                plain_cell(&row_primary(entry), self.label),
-            ));
-        }
+        row.push(label);
         row.push(Span::raw("  "));
         row.push(theme.fg_span(
             ThemeColor::Muted,

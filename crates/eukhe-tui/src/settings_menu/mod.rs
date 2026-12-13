@@ -161,9 +161,20 @@ pub struct SettingsMenu {
     /// The active tab (its rows render under the strip).
     tab: usize,
     sub: Option<SubmenuState>,
-    /// TS `SettingsList` maxVisible (the component is constructed with 10).
-    max_visible: usize,
 }
+
+fn horizontal_step(key: &str, previous: &str, next: &str) -> Option<isize> {
+    if key == previous {
+        Some(-1)
+    } else if key == next {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// TS `SettingsList` maxVisible (10). Only a submenu can exceed it.
+const MAX_VISIBLE: usize = 10;
 
 /// One tab: the settings rows it groups (as indices into
 /// `SettingsMenu::rows`) with its own search input, filtered window, and
@@ -180,19 +191,26 @@ struct SettingsTab {
     selected: usize,
 }
 
+impl SettingsTab {
+    fn selected_row(&self) -> Option<usize> {
+        self.filtered.get(self.selected).copied()
+    }
+}
+
 /// The TS settings-menu rows in the TS order, with the current values the
 /// caller assembled (daemon state plus the settings seam).
 pub fn settings_menu_rows(current: &SettingsCurrentValues) -> Vec<SettingsMenuRow> {
     let bool_value = || vec!["true".to_string(), "false".to_string()];
-    let mut idle_values: Vec<String> = ["off"]
-        .iter()
-        .map(ToString::to_string)
-        .chain([30, 60, 90, 180, 360].iter().map(ToString::to_string))
+    let presets = [30, 60, 90, 180, 360];
+    let mut idle_values: Vec<_> = std::iter::once("off".to_string())
+        .chain(presets.iter().map(ToString::to_string))
         .collect();
-    if let Ok(minutes) = current.idle_eviction_minutes.parse::<u32>() {
-        if minutes > 0 && !idle_values.contains(&minutes.to_string()) {
-            idle_values.push(minutes.to_string());
-            idle_values[1..].sort_by_key(|value| value.parse::<u32>().unwrap_or(0));
+    if let Ok(minutes) = current
+        .idle_eviction_minutes
+        .parse::<std::num::NonZeroU32>()
+    {
+        if let Err(index) = presets.binary_search(&minutes.get()) {
+            idle_values.insert(1 + index, minutes.to_string());
         }
     }
     vec![
@@ -458,17 +476,13 @@ impl SettingsMenu {
             tab: 0,
             rows,
             sub: None,
-            max_visible: 10,
         }
-    }
-
-    /// The active tab, mutably.
-    fn active_mut(&mut self) -> &mut SettingsTab {
-        &mut self.tabs[self.tab]
     }
 
     /// One key id (TS `SettingsList.handleInput`, submenu first).
     pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> SettingsMenuAction {
+        let cancel = || kb.matches(key, "tui.select.cancel") || key == "ctrl+c";
+        let confirm = || key == "space" || kb.matches(key, "tui.select.confirm");
         if let Some(sub) = &mut self.sub {
             let row = &mut self.rows[sub.row];
             let (_, _, count) = sub.kind.header();
@@ -483,7 +497,7 @@ impl SettingsMenu {
                 }
                 return SettingsMenuAction::None;
             }
-            if kb.matches(key, "tui.select.confirm") || key == "space" {
+            if confirm() {
                 if count == 0 {
                     return SettingsMenuAction::None;
                 }
@@ -497,7 +511,7 @@ impl SettingsMenu {
                 self.sub = None;
                 return action;
             }
-            if kb.matches(key, "tui.select.cancel") || key == "ctrl+c" {
+            if cancel() {
                 // Theme: Esc restores the row's theme; every other submenu
                 // just goes back. The parent menu stays open.
                 let action = if matches!(sub.kind, SettingsSubmenu::Theme { .. }) {
@@ -514,28 +528,25 @@ impl SettingsMenu {
         }
         // An empty row set carries no tabs (the menu renders its empty
         // state): only the close keys act.
-        if self.tabs.is_empty() {
-            if kb.matches(key, "tui.select.cancel") || key == "ctrl+c" {
-                return SettingsMenuAction::Cancel;
-            }
-            return SettingsMenuAction::None;
-        }
+        let tab_count = self.tabs.len();
+        let Some(tab) = self.tabs.get_mut(self.tab) else {
+            return if cancel() {
+                SettingsMenuAction::Cancel
+            } else {
+                SettingsMenuAction::None
+            };
+        };
         // Tab switching (the operator's 2026-09-28 rebind: the tabs move
         // with Tab and the number keys ONLY, freeing the arrows for the
         // value cycling below): Tab and Shift+Tab always switch; digits
         // jump straight to their tab while the search field is empty (an
         // active query takes digits as search text, so type-to-search is
         // never blocked).
-        match key {
-            "shift+tab" => {
-                self.switch_tab((self.tab + self.tabs.len() - 1) % self.tabs.len());
-                return SettingsMenuAction::None;
-            }
-            "tab" => {
-                self.switch_tab((self.tab + 1) % self.tabs.len());
-                return SettingsMenuAction::None;
-            }
-            _ => {}
+        // A tab switch only moves focus; the tab's own query and
+        // selection survive a round trip.
+        if let Some(step) = horizontal_step(key, "shift+tab", "tab") {
+            self.tab = wrapped_index(self.tab, step, tab_count);
+            return SettingsMenuAction::None;
         }
         // The value cycling (the operator's 2026-09-28 directive): the
         // arrows cycle the focused setting's value in place -- left the
@@ -543,28 +554,24 @@ impl SettingsMenu {
         // multi-option rows walk their list; a submenu row has no inline
         // values, so the arrows no-op there). Enter keeps its own
         // cycle/open behavior below.
-        if key == "left" {
-            return self.cycle_selected(-1);
-        }
-        if key == "right" {
-            return self.cycle_selected(1);
+        if let Some(step) = horizontal_step(key, "left", "right") {
+            return self.change_selected(Some(step));
         }
         if let [digit @ b'1'..=b'9'] = *key.as_bytes() {
-            let tab = usize::from(digit - b'1');
-            if tab < self.tabs.len() && self.tabs[self.tab].search.value().is_empty() {
-                self.switch_tab(tab);
+            let target = usize::from(digit - b'1');
+            if target < tab_count && tab.search.value().is_empty() {
+                self.tab = target;
                 return SettingsMenuAction::None;
             }
         }
         if let Some(step) = selection_step(kb, key) {
-            let tab = self.active_mut();
             tab.selected = wrapped_index(tab.selected, step, tab.filtered.len());
             return SettingsMenuAction::None;
         }
-        if key == "space" || kb.matches(key, "tui.select.confirm") {
-            return self.activate_selected();
+        if confirm() {
+            return self.change_selected(/*cycle_step*/ None);
         }
-        if kb.matches(key, "tui.select.cancel") || key == "ctrl+c" {
+        if cancel() {
             return SettingsMenuAction::Cancel;
         }
         // TS `SettingsList.handleInput`: Space stays the row activation
@@ -583,12 +590,8 @@ impl SettingsMenu {
     pub fn paste(&mut self, text: &str) {
         // The submenu owns the frame while open (its key dispatch takes
         // every key first): a paste never edits the hidden parent list.
-        if self.sub.is_some() {
-            return;
-        }
-        // An empty row set carries no tabs (the menu renders its empty
-        // state): nothing to paste into.
-        if self.tabs.is_empty() {
+        // An empty row set carries no tabs: nothing to paste into.
+        if self.sub.is_some() || self.tabs.is_empty() {
             return;
         }
         self.edit_search(|search| search.paste(&text.replace(' ', "")));
@@ -609,16 +612,17 @@ impl SettingsMenu {
 
     /// Enter/Space on the selection (TS `activateItem`): submenus open;
     /// value rows cycle to the next value.
-    fn activate_selected(&mut self) -> SettingsMenuAction {
-        let tab = &self.tabs[self.tab];
-        let Some(&row_index) = tab.filtered.get(tab.selected) else {
+    /// Arrow keys only cycle inline values, even on a custom row that
+    /// also offers a submenu.
+    fn change_selected(&mut self, cycle_step: Option<isize>) -> SettingsMenuAction {
+        let Some(row_index) = self.tabs[self.tab].selected_row() else {
             return SettingsMenuAction::None;
         };
         let row = &mut self.rows[row_index];
-        if let Some(kind) = row.submenu.clone() {
+        if let (None, Some(kind)) = (cycle_step, &row.submenu) {
             // TS `SelectSubmenu` preselects the current value (the tier
             // submenu opens on the row's current tier).
-            let selected = if kind == SettingsSubmenu::ServiceTier {
+            let selected = if *kind == SettingsSubmenu::ServiceTier {
                 SERVICE_TIER_CHOICES
                     .iter()
                     .position(|tier| *tier == row.current)
@@ -628,28 +632,12 @@ impl SettingsMenu {
             };
             self.sub = Some(SubmenuState {
                 row: row_index,
-                kind,
+                kind: kind.clone(),
                 selected,
             });
             return SettingsMenuAction::None;
         }
-        Self::cycle_value(row, 1)
-    }
-
-    /// Cycle the selected row's value by `delta` steps (right/Enter +1,
-    /// left -1), wrapping at the list's ends, and report the change: the
-    /// caller's apply arm persists it through the same write path Enter's
-    /// cycle always used. A submenu row (no inline values) and a missing
-    /// selection no-op.
-    fn cycle_selected(&mut self, delta: isize) -> SettingsMenuAction {
-        let tab = &self.tabs[self.tab];
-        let Some(&row_index) = tab.filtered.get(tab.selected) else {
-            return SettingsMenuAction::None;
-        };
-        Self::cycle_value(&mut self.rows[row_index], delta)
-    }
-
-    fn cycle_value(row: &mut SettingsMenuRow, delta: isize) -> SettingsMenuAction {
+        let delta = cycle_step.unwrap_or(1);
         let Some(values) = &row.values else {
             return SettingsMenuAction::None;
         };
@@ -662,13 +650,6 @@ impl SettingsMenu {
         SettingsMenuAction::Change { id: row.id, value }
     }
 
-    /// Switch to a tab: a pure focus move -- every tab keeps its own
-    /// search input, filtered window, and selection, so nothing resets
-    /// on the way back.
-    fn switch_tab(&mut self, tab: usize) {
-        self.tab = tab;
-    }
-
     /// Render (TS `render`): the shared menu panel over the settings rows
     /// -- the bordered search field, the windowed label/value rows, the
     /// scroll indicator, the selected row's description, and the hint
@@ -678,27 +659,30 @@ impl SettingsMenu {
         if let Some(sub) = &self.sub {
             return self.render_submenu(sub, theme, width, kb);
         }
-        let mut lines: Vec<crate::Line> = Vec::new();
-        if self.rows.is_empty() {
-            lines.push(crate::menu_panel::no_match_row(
+        let mut lines = if let Some(tab) = self.tabs.get(self.tab) {
+            self.render_tab(tab, theme, width)
+        } else {
+            vec![crate::menu_panel::no_match_row(
                 theme,
                 width,
                 "No settings available",
-            ));
-            lines.push(hint_row(theme, width, &hint(kb, 0)));
-            return lines;
-        }
-        let tab = &self.tabs[self.tab];
+            )]
+        };
+        lines.push(hint_row(theme, width, &hint(kb, self.tabs.len())));
+        lines
+    }
+
+    fn render_tab(&self, tab: &SettingsTab, theme: &Theme, width: usize) -> Vec<crate::Line> {
         // The search field: the shared bordered field with its
         // placeholder, over the active tab's own query.
-        lines.extend(crate::menu_panel::search_field_lines(
+        let mut lines = crate::menu_panel::search_field_lines(
             theme,
             width,
             tab.search.value(),
             tab.search.cursor(),
             true,
             "Search settings",
-        ));
+        );
         // The tab strip sits under the search field with a blank row on
         // either side (the operator's 2026-09-28 spacing pass: the header
         // area breathes away from the strip, and the strip away from the
@@ -707,20 +691,18 @@ impl SettingsMenu {
         let names: Vec<&'static str> = self.tabs.iter().map(|tab| tab.name).collect();
         lines.push(tabs::strip_row(theme, width, &names, self.tab));
         lines.push(Vec::new());
-        if tab.filtered.is_empty() {
+        let Some(selected) = tab.selected_row() else {
             lines.push(crate::menu_panel::no_match_row(
                 theme,
                 width,
                 "No matching settings",
             ));
-            lines.push(hint_row(theme, width, &hint(kb, self.tabs.len())));
             return lines;
-        }
-        let (start, end) = list_window(tab.selected, tab.filtered.len(), self.max_visible);
-        for (position, &row_index) in tab.filtered[start..end].iter().enumerate() {
-            let position = start + position;
+        };
+        // Every tab fits (at most six rows), and filtering only removes rows.
+        for &row_index in &tab.filtered {
             let row = &self.rows[row_index];
-            let selected = position == tab.selected;
+            let selected = row_index == selected;
             lines.push(crate::menu_panel::menu_row(
                 theme,
                 width,
@@ -729,15 +711,7 @@ impl SettingsMenu {
                 selected,
             ));
         }
-        if tab.filtered.len() > self.max_visible {
-            lines.push(crate::menu_panel::scroll_row(
-                theme,
-                width,
-                tab.selected + 1,
-                tab.filtered.len(),
-            ));
-        }
-        let row = &self.rows[tab.filtered[tab.selected]];
+        let row = &self.rows[selected];
         if !row.description.is_empty() {
             lines.push(Vec::new());
             for line in wrap_text(row.description, width.saturating_sub(4)) {
@@ -757,7 +731,6 @@ impl SettingsMenu {
             // search field's rules carry, closing the detail block.
             lines.push(crate::menu_panel::rule_row(theme, width));
         }
-        lines.push(hint_row(theme, width, &hint(kb, self.tabs.len())));
         lines
     }
 
@@ -793,7 +766,7 @@ impl SettingsMenu {
             padded(ThemeColor::Muted, description),
             Vec::new(),
         ];
-        let (start, end) = list_window(sub.selected, count, self.max_visible);
+        let (start, end) = list_window(sub.selected, count, MAX_VISIBLE);
         for position in start..end {
             let choice = sub.kind.choice(self.rows[sub.row].id, position);
             let trailing = choice

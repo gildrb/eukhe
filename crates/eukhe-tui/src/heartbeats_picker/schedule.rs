@@ -29,16 +29,17 @@ fn parse_cron_field(field: &str) -> CronField {
 /// The day name for one cron day-of-week value (`0`/`7` Sunday through
 /// `6` Saturday).
 fn cron_day_name(value: u32) -> Option<&'static str> {
-    Some(match value {
-        0 | 7 => "Sunday",
-        1 => "Monday",
-        2 => "Tuesday",
-        3 => "Wednesday",
-        4 => "Thursday",
-        5 => "Friday",
-        6 => "Saturday",
-        _ => return None,
-    })
+    const DAYS: [&str; 8] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    DAYS.get(value as usize).copied()
 }
 
 /// The human-readable form of one schedule expression for the interval
@@ -54,6 +55,7 @@ fn cron_day_name(value: u32) -> Option<&'static str> {
 /// back to the raw expression.
 #[must_use]
 pub fn human_schedule(expression: &str) -> String {
+    use CronField::{Any, Step, Value};
     let trimmed = expression.trim();
     match trimmed {
         "@hourly" => return "hourly".to_string(),
@@ -63,48 +65,30 @@ pub fn human_schedule(expression: &str) -> String {
         "@yearly" | "@annually" => return "yearly".to_string(),
         _ => {}
     }
-    let fields: Vec<&str> = trimmed.split_whitespace().collect();
-    if fields.len() != 5 {
+    // Exactly five fields, with no restriction on the month.
+    let mut fields = trimmed.split_whitespace();
+    let [Some(minute), Some(hour), Some(day), Some("*"), Some(weekday), None] =
+        std::array::from_fn(|_| fields.next())
+    else {
         // The passthrough stays the expression itself (a natural-language
         // schedule already reads), trimmed: a whitespace-padded wire value
         // must never render its padding into the column (or twice, via
         // the pair's raw-append fallback).
         return trimmed.to_string();
+    };
+    let fields = [minute, hour, day, weekday].map(parse_cron_field);
+    match fields {
+        [Any | Step(1), Any, Any, Any] => "every minute".to_string(),
+        [Step(n), Any, Any, Any] => format!("every {n} minutes"),
+        [Value(0), Step(1) | Any, Any, Any] => "hourly".to_string(),
+        [Value(0), Step(n), Any, Any] => format!("every {n} hours"),
+        [Value(m), Any, Any, Any] => format!("hourly at :{m:02}"),
+        [Value(m), Value(h), Any, Any] => format!("daily {h:02}:{m:02}"),
+        [Value(m), Value(h), Value(1), Any] => format!("monthly {h:02}:{m:02}"),
+        [Value(m), Value(h), Any, Value(d)] => cron_day_name(d).map_or_else(
+            || trimmed.to_string(),
+            |day| format!("{day}s {h:02}:{m:02}"),
+        ),
+        _ => trimmed.to_string(),
     }
-    let minute = parse_cron_field(fields[0]);
-    let hour = parse_cron_field(fields[1]);
-    let dom = parse_cron_field(fields[2]);
-    let month = parse_cron_field(fields[3]);
-    let dow = parse_cron_field(fields[4]);
-    if month != CronField::Any {
-        return trimmed.to_string();
-    }
-    let at = |h: u32, m: u32| format!("{h:02}:{m:02}");
-    if dom == CronField::Any && dow == CronField::Any {
-        return match (hour, minute) {
-            (CronField::Any, CronField::Any | CronField::Step(1)) => "every minute".to_string(),
-            (CronField::Any, CronField::Step(n)) => format!("every {n} minutes"),
-            (CronField::Step(1) | CronField::Any, CronField::Value(0)) => "hourly".to_string(),
-            (CronField::Step(n), CronField::Value(0)) => format!("every {n} hours"),
-            (CronField::Any, CronField::Value(m)) => format!("hourly at :{m:02}"),
-            (CronField::Value(h), CronField::Value(m)) => format!("daily {}", at(h, m)),
-            _ => trimmed.to_string(),
-        };
-    }
-    if dom == CronField::Any {
-        if let (CronField::Value(d), CronField::Value(h), CronField::Value(m)) = (dow, hour, minute)
-        {
-            if let Some(day) = cron_day_name(d) {
-                return format!("{day}s {}", at(h, m));
-            }
-        }
-        return trimmed.to_string();
-    }
-    if dow == CronField::Any {
-        if let (CronField::Value(1), CronField::Value(h), CronField::Value(m)) = (dom, hour, minute)
-        {
-            return format!("monthly {}", at(h, m));
-        }
-    }
-    trimmed.to_string()
 }

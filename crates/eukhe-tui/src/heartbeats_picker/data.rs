@@ -95,6 +95,13 @@ impl DeliveryMode {
 }
 
 impl HeartbeatJob {
+    pub(super) fn display_label(&self) -> Option<&str> {
+        self.label
+            .as_deref()
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         self.status == JobStatus::Active
     }
@@ -218,17 +225,11 @@ pub fn scope_heartbeats(
 /// user-created before agent-created, then creation time.
 pub fn sort_heartbeats(entries: &mut [HeartbeatEntry]) {
     entries.sort_by(|left, right| {
-        let session_order = session_label(left).cmp(&session_label(right));
-        if session_order != std::cmp::Ordering::Equal {
-            return session_order;
-        }
-        // User-created (`heartbeat`) rows first: `false` sorts before
-        // `true`, so `!user_created` orders user rows ahead of agent rows.
-        let source_order = (!left.job.is_user_created()).cmp(&!right.job.is_user_created());
-        if source_order != std::cmp::Ordering::Equal {
-            return source_order;
-        }
-        left.job.created_at.cmp(&right.job.created_at)
+        session_label(left)
+            .cmp(&session_label(right))
+            // User-created (`heartbeat`) rows first.
+            .then_with(|| right.job.is_user_created().cmp(&left.job.is_user_created()))
+            .then_with(|| left.job.created_at.cmp(&right.job.created_at))
     });
 }
 
@@ -284,7 +285,7 @@ pub fn format_timestamp(value: &str) -> String {
         return value.to_string();
     };
     let formatted = cut.replacen('T', " ", 1);
-    if formatted.contains(' ') && formatted.len() == 16 {
+    if formatted.contains(' ') {
         formatted
     } else {
         value.to_string()
@@ -308,18 +309,12 @@ pub fn next_run_label(next_run_at: Option<&str>, now_ms: u64) -> String {
         return value.to_string();
     };
     let delta = ((at - now_ms as i64).max(0) as f64) / 1000.0;
-    let seconds = (delta.round() as i64).max(1);
-    if seconds < 60 {
-        return format!("in {seconds}s");
+    let mut count = (delta.round() as i64).max(1);
+    for (unit, threshold) in [("s", 60), ("m", 60), ("h", 24)] {
+        if count < threshold {
+            return format!("in {count}{unit}");
+        }
+        count = (count as f64 / threshold as f64).round() as i64;
     }
-    let minutes = ((seconds as f64) / 60.0).round() as i64;
-    if minutes < 60 {
-        return format!("in {minutes}m");
-    }
-    let hours = ((minutes as f64) / 60.0).round() as i64;
-    if hours < 24 {
-        return format!("in {hours}h");
-    }
-    let days = ((hours as f64) / 24.0).round() as i64;
-    format!("in {days}d")
+    format!("in {count}d")
 }

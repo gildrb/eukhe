@@ -314,7 +314,7 @@ fn the_current_model_leads_and_matches_only_by_provider_and_id() {
     let picker = ModelPicker::new(picker_options(battery_catalog()));
     let model = picker.selected_model().expect("selection");
     assert_eq!(&*model.id, "mock-1");
-    assert_eq!(picker.selected_index(), 0);
+    assert_eq!(picker.selected, 0);
 }
 
 #[test]
@@ -422,8 +422,11 @@ fn left_right_adjust_the_selected_effort_and_enter_carries_it() {
     picker.handle_key("down", &kb());
     // The empty filter keeps arrows on the effort cluster.
     assert_eq!(picker.handle_key("left", &kb()), ModelPickerAction::None);
-    let model = picker.selected_model().expect("selection").clone();
-    assert_eq!(picker.effort_of(&model), Some(ModelThinkingLevel::Low));
+    let selected = picker.row_at(picker.filtered[picker.selected]);
+    assert_eq!(
+        selected.effort.map(|(_, level)| level),
+        Some(ModelThinkingLevel::Low)
+    );
     assert_eq!(
         picker.handle_key("enter", &kb()),
         ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
@@ -485,23 +488,18 @@ fn models_the_account_is_not_offered_read_unavailable() {
         ..model("local-inference", "mock-2", "Mock 2", false, None)
     };
     let not_refreshed = model("local-inference", "mock-3", "Mock 3", false, None);
-    let mut options = picker_options(vec![
-        offered.clone(),
-        not_offered.clone(),
-        not_refreshed.clone(),
-    ]);
+    let mut options = picker_options(vec![offered, not_offered, not_refreshed]);
     options.current = None;
     let mut picker = ModelPicker::new(options);
     assert_eq!(
+        [0, 1, 2].map(|index| picker.row_at(index).trailing),
         [
-            picker.trailing_segments(&offered.model),
-            picker.trailing_segments(&not_offered.model),
-            picker.trailing_segments(&not_refreshed.model),
-        ],
-        [
-            vec!["local-inference".to_owned()],
-            vec!["unavailable".to_owned(), "local-inference".to_owned()],
-            vec!["local-inference".to_owned()],
+            vec![MenuSegment::muted("local-inference")],
+            vec![
+                MenuSegment::muted("unavailable"),
+                MenuSegment::muted("local-inference")
+            ],
+            vec![MenuSegment::muted("local-inference")],
         ]
     );
     let marked: Vec<bool> = ["Mock 1", "Mock 2", "Mock 3"]
@@ -547,9 +545,12 @@ fn the_effort_seed_clamps_to_the_model_levels() {
         ),
     ];
     let picker = ModelPicker::new(picker_options(catalog));
-    let haiku = picker.model_at(1).expect("catalog").clone();
+    let haiku = picker.row_at(1);
     // Medium clamps up to the only supported level.
-    assert_eq!(picker.effort_of(&haiku), Some(ModelThinkingLevel::High));
+    assert_eq!(
+        haiku.effort.map(|(_, level)| level),
+        Some(ModelThinkingLevel::High)
+    );
 }
 
 #[test]
@@ -564,8 +565,11 @@ fn the_effort_seed_takes_the_next_lower_served_level_without_a_higher_one() {
     let mut options = picker_options(catalog);
     options.thinking_level = Some(ModelThinkingLevel::Max);
     let picker = ModelPicker::new(options);
-    let haiku = picker.model_at(0).expect("catalog").clone();
-    assert_eq!(picker.effort_of(&haiku), Some(ModelThinkingLevel::High));
+    let haiku = picker.row_at(0);
+    assert_eq!(
+        haiku.effort.map(|(_, level)| level),
+        Some(ModelThinkingLevel::High)
+    );
 }
 
 #[test]
@@ -587,7 +591,7 @@ fn paging_moves_by_the_visible_window() {
         picker.handle_key("pageDown", &kb()),
         ModelPickerAction::None
     );
-    assert_eq!(picker.selected_index(), picker.visible_items());
+    assert_eq!(picker.selected, picker.visible_items());
 }
 
 #[test]

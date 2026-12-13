@@ -378,13 +378,8 @@ fn enter_opens_the_detail_drill_in_and_runs_the_resume_action() {
         picker.handle_key("enter", &kb()),
         HeartbeatsPickerAction::None
     );
-    assert_eq!(
-        picker.mode,
-        Mode::Detail {
-            heartbeat_id: "user-1".to_string(),
-            action_index: 0,
-        }
-    );
+    assert_eq!(picker.mode, Mode::Detail { action_index: 0 });
+    assert_eq!(picker.selected_heartbeat_id.as_deref(), Some("user-1"));
     assert_eq!(
         picker.handle_key("enter", &kb()),
         HeartbeatsPickerAction::Manage {
@@ -484,21 +479,11 @@ fn the_detail_pane_walks_its_action_rows() {
         picker.handle_key("down", &kb()),
         HeartbeatsPickerAction::None
     );
-    assert_eq!(
-        picker.mode,
-        Mode::Detail {
-            heartbeat_id: "user-1".to_string(),
-            action_index: 1,
-        }
-    );
+    assert_eq!(picker.mode, Mode::Detail { action_index: 1 });
+    assert_eq!(picker.selected_heartbeat_id.as_deref(), Some("user-1"));
     assert_eq!(picker.handle_key("up", &kb()), HeartbeatsPickerAction::None);
-    assert_eq!(
-        picker.mode,
-        Mode::Detail {
-            heartbeat_id: "user-1".to_string(),
-            action_index: 0,
-        }
-    );
+    assert_eq!(picker.mode, Mode::Detail { action_index: 0 });
+    assert_eq!(picker.selected_heartbeat_id.as_deref(), Some("user-1"));
 }
 
 #[test]

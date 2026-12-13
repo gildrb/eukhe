@@ -9,7 +9,9 @@ use std::fmt::Write;
 
 use super::{EffortLayout, ModelPicker};
 use crate::keybindings::{format_key_text, KeybindingsManager};
-use crate::menu_panel::{hint_row, menu_row, no_match_row, scroll_row, search_field_lines};
+use crate::menu_panel::{
+    hint_row, menu_row, no_match_row, scroll_row, search_field_lines, MenuSegment,
+};
 use crate::model_labels as labels;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::str_width;
@@ -32,8 +34,8 @@ pub(super) fn render(
     width: usize,
     kb: &KeybindingsManager,
 ) -> Vec<Line> {
-    picker.set_render_width(width);
-    picker.set_visible_items(picker.list_layout());
+    picker.render_width = width;
+    picker.visible_items = picker.list_layout();
 
     // TS model-selector v0.9.7: the headerHelpContainer (the scope row,
     // :794-807) mounts before the search input, so the scope row renders
@@ -79,51 +81,28 @@ pub(super) fn render(
     ));
 
     let (start, end) = picker.filtered_window();
-    let effort_layout = picker.effort_layout(start, end);
-    let window = (start..end).filter_map(|index| {
-        let catalog_index = picker.filtered_index(index)?;
-        Some((
-            index,
-            picker.model_at(catalog_index)?,
-            picker.label_at(catalog_index),
-        ))
-    });
-    let window_labels: Vec<_> = window.clone().map(|(_, _, label)| label).collect();
-    let shared = labels::shared_prefixes(&window_labels);
-    for ((index, model, label), shared) in window.zip(shared) {
+    let window: Vec<_> = picker.filtered[start..end]
+        .iter()
+        .map(|&index| picker.row_at(index))
+        .collect();
+    let effort_layout = picker.effort_layout(&window);
+    let labels: Vec<_> = window.iter().map(|model| model.label).collect();
+    let shared = labels::shared_prefixes(&labels);
+    for (offset, (model, shared)) in window.iter().zip(shared).enumerate() {
         let row = Row {
-            label,
+            label: model.label,
+            trailing: &model.trailing,
             shared,
-            selected: index == picker.selected_index(),
+            selected: start + offset == picker.selected,
         };
-        let (primary, trailing_shown) =
-            row_primary(picker, theme, model, &row, effort_layout, width);
-        let trailing = match trailing_shown {
-            Trailing::Shown => picker.trailing_segments(model),
-            Trailing::Hidden => Vec::new(),
-        };
-        let trailing_refs: Vec<crate::menu_panel::MenuSegment> = trailing
-            .iter()
-            .map(|segment| crate::menu_panel::MenuSegment::muted(segment))
-            .collect();
-        lines.push(menu_row(
-            theme,
-            width,
-            primary,
-            &trailing_refs,
-            row.selected,
-        ));
+        let (primary, trailing) = row_primary(theme, &row, model.effort, effort_layout, width);
+        lines.push(menu_row(theme, width, primary, trailing, row.selected));
     }
 
     let filtered_len = picker.filtered_len();
     // The scroll indicator shows the selection's position in the full list.
-    if start > 0 || end < filtered_len {
-        lines.push(scroll_row(
-            theme,
-            width,
-            picker.selected_index() + 1,
-            filtered_len,
-        ));
+    if window.len() < filtered_len {
+        lines.push(scroll_row(theme, width, picker.selected + 1, filtered_len));
     }
 
     if let Some(model) = picker.selected_model() {
@@ -143,19 +122,12 @@ pub(super) fn render(
     lines
 }
 
-/// Whether a row shows its trailing segments: the selected row gives them
-/// up when its full name needs their columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Trailing {
-    Shown,
-    Hidden,
-}
-
 /// One listed row's facts: its label, the graphemes the label shares with
 /// the most similar other visible label ([`labels::shared_prefixes`]), and
 /// whether the row is selected.
 struct Row<'a> {
     label: &'a str,
+    trailing: &'a [MenuSegment<'a>],
     shared: usize,
     selected: bool,
 }
@@ -166,29 +138,23 @@ struct Row<'a> {
 /// differ ([`labels::cut_label`]); the selected row shows its label whole
 /// when the row has the room, taking the trailing segments' columns for
 /// it.
-fn row_primary(
-    picker: &ModelPicker,
+fn row_primary<'a>(
     theme: &Theme,
-    model: &Model,
-    row: &Row<'_>,
+    row: &Row<'a>,
+    effort: Option<(&[ModelThinkingLevel], ModelThinkingLevel)>,
     layout: EffortLayout,
     width: usize,
-) -> (Line, Trailing) {
-    let label_width = str_width(row.label);
+) -> (Line, &'a [MenuSegment<'a>]) {
     // The row inside the marker column.
     let inner = width.saturating_sub(2).max(1);
-    let levels = picker.selectable_levels(model);
-    let effort = picker.effort_of(model);
-    let Some(effort) = effort.filter(|_| layout.show_cluster) else {
-        if label_width <= layout.name_room {
-            return (vec![Span::raw(row.label.to_string())], Trailing::Shown);
-        }
-        if row.selected {
-            let name = labels::cut_label(row.label, row.shared, inner);
-            return (vec![Span::raw(name)], Trailing::Hidden);
-        }
-        let name = labels::cut_label(row.label, row.shared, layout.name_room);
-        return (vec![Span::raw(name)], Trailing::Shown);
+    let Some((levels, effort)) = effort.filter(|_| layout.show_cluster) else {
+        let (room, trailing) = if row.selected && str_width(row.label) > layout.name_room {
+            (inner, &[][..])
+        } else {
+            (layout.name_room, row.trailing)
+        };
+        let name = labels::cut_label(row.label, row.shared, room);
+        return (vec![Span::raw(name)], trailing);
     };
     let RowName {
         text: name,
@@ -233,9 +199,9 @@ fn row_primary(
 
 /// The name cell of a row with the effort cluster and what the rest of
 /// the row keeps.
-struct RowName {
+struct RowName<'a> {
     text: String,
-    trailing: Trailing,
+    trailing: &'a [MenuSegment<'a>],
     /// The row shows the level label after the squares.
     show_label: bool,
 }
@@ -244,7 +210,7 @@ struct RowName {
 /// past the column into the trailing segments' columns, and gives up its
 /// level label (the squares still show the level) when that lets the
 /// whole label show. Any other label is cut to the column.
-fn cluster_row_name(row: &Row<'_>, layout: EffortLayout, inner: usize) -> RowName {
+fn cluster_row_name<'a>(row: &Row<'a>, layout: EffortLayout, inner: usize) -> RowName<'a> {
     let cut = |room| labels::cut_label(row.label, row.shared, room).into_owned();
     let label_width = str_width(row.label);
     // The name's room beside the cluster, one space between them.
@@ -256,7 +222,7 @@ fn cluster_row_name(row: &Row<'_>, layout: EffortLayout, inner: usize) -> RowNam
     if row.selected && room(show_label) > layout.name_column {
         return RowName {
             text: cut(room(show_label)),
-            trailing: Trailing::Hidden,
+            trailing: &[],
             show_label,
         };
     }
@@ -265,7 +231,7 @@ fn cluster_row_name(row: &Row<'_>, layout: EffortLayout, inner: usize) -> RowNam
     text.extend(std::iter::repeat_n(' ', pad));
     RowName {
         text,
-        trailing: Trailing::Shown,
+        trailing: row.trailing,
         show_label: layout.show_label,
     }
 }

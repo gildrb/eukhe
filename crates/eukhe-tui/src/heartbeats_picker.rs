@@ -89,7 +89,6 @@ enum Mode {
     /// the created-by facts, and the action rows (`action_index` in
     /// their selection).
     Detail {
-        heartbeat_id: String,
         action_index: usize,
     },
 }
@@ -198,26 +197,16 @@ impl HeartbeatsPicker {
     fn conform_selection(&mut self) {
         // A detail pane always belongs to the selected job. If it vanishes
         // on refresh, go back to the list without clearing any error.
-        if self
-            .selected_heartbeat_id
-            .as_deref()
-            .is_none_or(|id| self.find_entry(id).is_none())
-        {
+        if self.selected_index().is_none() {
             self.selected_heartbeat_id = self.heartbeats.first().map(|entry| entry.job.id.clone());
             self.mode = Mode::List;
         }
     }
 
-    /// The selected row's index (TS `getSelectedIndex`, first when unset).
-    fn selected_index(&self) -> usize {
-        self.heartbeats
-            .iter()
-            .position(|entry| Some(&entry.job.id) == self.selected_heartbeat_id.as_ref())
-            .unwrap_or(0)
-    }
-
-    fn find_entry(&self, id: &str) -> Option<&HeartbeatEntry> {
-        self.heartbeats.iter().find(|entry| entry.job.id == id)
+    /// Resolve the selection by id. Duplicate ids select their first row.
+    fn selected_index(&self) -> Option<usize> {
+        let id = self.selected_heartbeat_id.as_deref()?;
+        self.heartbeats.iter().position(|entry| entry.job.id == id)
     }
 
     /// The action rows of one heartbeat (TS `availableActions`): the
@@ -280,53 +269,45 @@ impl HeartbeatsPicker {
     /// Move the selection (TS `moveSelection`): the list walks rows by job
     /// id, the detail pane walks its action rows by index.
     fn move_selection(&mut self, delta: isize) {
+        let next = |index: usize, count: usize| {
+            index
+                .saturating_add_signed(delta)
+                .min(count.saturating_sub(1))
+        };
         match &mut self.mode {
             Mode::List => {
-                if self.heartbeats.is_empty() {
-                    return;
-                }
-                let index = self.selected_index() as isize;
-                let next = (index + delta).clamp(0, self.heartbeats.len() as isize - 1) as usize;
-                self.selected_heartbeat_id = Some(self.heartbeats[next].job.id.clone());
+                let index = next(self.selected_index().unwrap_or(0), self.heartbeats.len());
+                self.selected_heartbeat_id =
+                    self.heartbeats.get(index).map(|entry| entry.job.id.clone());
             }
-            Mode::Detail { action_index, .. } => {
-                *action_index = action_index
-                    .saturating_add_signed(delta)
-                    .min(ACTION_COUNT - 1);
-            }
+            Mode::Detail { action_index } => *action_index = next(*action_index, ACTION_COUNT),
         }
     }
 
     /// Enter on the list opens the selected heartbeat's detail drill-in;
     /// Enter on an action row runs it (TS `confirmSelection`).
     fn confirm_selection(&mut self) -> HeartbeatsPickerAction {
-        match &self.mode {
-            Mode::List => {
-                if let Some(id) = &self.selected_heartbeat_id {
-                    self.mode = Mode::Detail {
-                        heartbeat_id: id.clone(),
-                        action_index: 0,
-                    };
-                }
-                HeartbeatsPickerAction::None
+        let Mode::Detail { action_index } = self.mode else {
+            if self.selected_heartbeat_id.is_some() {
+                self.mode = Mode::Detail { action_index: 0 };
             }
-            Mode::Detail {
-                heartbeat_id,
-                action_index,
-            } => {
-                let Some(entry) = self.find_entry(heartbeat_id) else {
-                    self.mode = Mode::List;
-                    return HeartbeatsPickerAction::None;
-                };
-                let actions = Self::available_actions(entry);
-                let (_, action, _) = actions[*action_index];
-                HeartbeatsPickerAction::Manage {
-                    active_session_id: entry.job.active_session_id.clone(),
-                    job_id: entry.job.id.clone(),
-                    action,
-                }
-            }
+            return HeartbeatsPickerAction::None;
+        };
+        let entry = self.detail_entry();
+        let (_, action, _) = Self::available_actions(entry)[action_index];
+        HeartbeatsPickerAction::Manage {
+            active_session_id: entry.job.active_session_id.clone(),
+            job_id: entry.job.id.clone(),
+            action,
         }
+    }
+
+    /// Detail opens only on a selected row. Every catalog mutation
+    /// conforms the selection before another key or render can observe it.
+    fn detail_entry(&self) -> &HeartbeatEntry {
+        &self.heartbeats[self
+            .selected_index()
+            .expect("detail has a selected heartbeat")]
     }
 
     /// Fetch and management errors each add a blank and a message to the footer.
@@ -356,31 +337,31 @@ impl HeartbeatsPicker {
     /// Render the view's frame: the columned list or the detail drill-in.
     #[must_use]
     pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
-        match &self.mode {
-            Mode::List => self.render_list(theme, width, kb),
-            Mode::Detail {
-                heartbeat_id,
-                action_index,
-            } => self.render_detail(theme, width, kb, heartbeat_id, *action_index),
-        }
+        let (body, hint) = match self.mode {
+            Mode::List => (self.render_list(theme, width), Self::list_hint(kb)),
+            Mode::Detail { action_index } => (
+                self.render_detail(theme, width, action_index),
+                Self::detail_hint(kb),
+            ),
+        };
+        let mut lines = self.finish_pane(body, theme, width, &hint);
+        // The budget math keeps every normal viewport exact; a terminal
+        // shorter than the frame itself degrades by truncation -- the
+        // pane never renders past its allocated rows.
+        lines.truncate(self.viewport_rows.max(1));
+        lines
     }
 
     /// The list pane (the `/model` picker idiom over a columned table):
     /// the title line with the status counts, the dim column header, one
     /// row per heartbeat, the scroll indicator, and a single bottom hint
     /// line.
-    fn render_list(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
+    fn render_list(&self, theme: &Theme, width: usize) -> Vec<Line> {
         let counts: Vec<(ThemeColor, String)> = self.status_counts();
         let mut lines = pane_header_lines(theme, width, "Heartbeats", &counts, None);
-        if self.heartbeats.is_empty() {
-            lines.push(vec![
-                Span::raw("  "),
-                theme.fg_span(ThemeColor::Muted, "No running or paused heartbeats"),
-            ]);
-        } else {
+        if let Some(selected) = self.selected_index() {
             let columns = Columns::new(width, &self.heartbeats);
             lines.push(columns.header_row(theme, width));
-            let selected = self.selected_index();
             let visible = self.visible_items();
             let (start, end) = list_window(selected, self.heartbeats.len(), visible);
             let now = crate::agents_view_state::now_ms();
@@ -397,12 +378,12 @@ impl HeartbeatsPicker {
                     ),
                 ]);
             }
+        } else {
+            lines.push(vec![
+                Span::raw("  "),
+                theme.fg_span(ThemeColor::Muted, "No running or paused heartbeats"),
+            ]);
         }
-        lines = self.finish_pane(lines, theme, width, &Self::list_hint(kb));
-        // The budget math keeps every normal viewport exact; a terminal
-        // shorter than the frame itself degrades by truncation -- the
-        // pane never renders past its allocated rows.
-        lines.truncate(self.viewport_rows.max(1));
         lines
     }
 
@@ -428,38 +409,17 @@ impl HeartbeatsPicker {
     /// The detail drill-in: the heartbeat's name and schedule, the full
     /// prompt text (wrapped, never single-lined), the created-by facts,
     /// and the action rows in the `/mcp` view's control pattern.
-    fn render_detail(
-        &self,
-        theme: &Theme,
-        width: usize,
-        kb: &KeybindingsManager,
-        heartbeat_id: &str,
-        action_index: usize,
-    ) -> Vec<Line> {
-        let Some(entry) = self.find_entry(heartbeat_id) else {
-            // The heartbeat vanished: the TS panel degrades to this text.
-            let mut lines = pane_header_lines(theme, width, "Heartbeats", &[], None);
-            lines.push(vec![
-                Span::raw("  "),
-                theme.fg_span(ThemeColor::Muted, "This heartbeat is no longer available."),
-            ]);
-            return self.finish_pane(lines, theme, width, &Self::detail_hint(kb));
-        };
+    fn render_detail(&self, theme: &Theme, width: usize, action_index: usize) -> Vec<Line> {
+        let entry = self.detail_entry();
         let name = entry
             .job
-            .label
-            .as_deref()
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map_or_else(|| default_heartbeat_name(entry).to_string(), str::to_string);
-        let subtitle = format!(
-            "{} - {}",
-            human_schedule(&entry.job.schedule_expression),
-            entry.job.status
-        );
-        let mut lines = pane_header_lines(theme, width, &name, &[], Some(&subtitle));
+            .display_label()
+            .unwrap_or_else(|| default_heartbeat_name(entry));
+        let schedule = human_schedule(&entry.job.schedule_expression);
+        let subtitle = format!("{schedule} - {}", entry.job.status);
+        let mut lines = pane_header_lines(theme, width, name, &[], Some(&subtitle));
         let actions = Self::available_actions(entry);
-        let pairs = detail_pairs(entry, crate::agents_view_state::now_ms());
+        let pairs = detail_pairs(entry, schedule, crate::agents_view_state::now_ms());
         // The pane's fixed rows: the header block (rule, title, subtitle,
         // blank), the blank before the actions, the action rows, the
         // footer (blank, hint, blank), and the error rows when present.
@@ -490,13 +450,9 @@ impl HeartbeatsPicker {
                 Span::raw("  "),
                 theme.fg_span(ThemeColor::Dim, "Prompt".to_string()),
             ]);
-            let mut shown = wrapped.len().min(prompt_budget);
-            let mut clipped = false;
-            if wrapped.len() > shown && shown > 1 {
-                shown -= 1;
-                clipped = true;
-            }
-            for line in &wrapped[..shown] {
+            let clipped = wrapped.len() > prompt_budget && prompt_budget > 1;
+            let shown = prompt_budget - usize::from(clipped);
+            for line in wrapped.iter().take(shown) {
                 let mut row = vec![Span::raw("  ")];
                 row.extend(line.iter().cloned());
                 lines.push(truncate_line(&row, width, ""));
@@ -522,8 +478,6 @@ impl HeartbeatsPicker {
                 index == action_index,
             ));
         }
-        lines = self.finish_pane(lines, theme, width, &Self::detail_hint(kb));
-        lines.truncate(self.viewport_rows.max(1));
         lines
     }
 
@@ -540,14 +494,15 @@ impl HeartbeatsPicker {
                 .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
         };
         let bound = |binding: &str| kb.first_key(binding).map(|key| format_key_text(&key));
-        let open = match bound("app.heartbeats.openSelected") {
-            Some(detail) => format!("{}/{}", key("tui.select.confirm", "Enter"), detail),
-            None => key("tui.select.confirm", "Enter"),
-        };
-        let close = match bound("app.modal.back") {
-            Some(back) => format!("{}/{}", back, key("tui.select.cancel", "Esc")),
-            None => key("tui.select.cancel", "Esc"),
-        };
+        let mut open = key("tui.select.confirm", "Enter");
+        if let Some(detail) = bound("app.heartbeats.openSelected") {
+            open.push('/');
+            open.push_str(&detail);
+        }
+        let mut close = key("tui.select.cancel", "Esc");
+        if let Some(back) = bound("app.modal.back") {
+            close = format!("{back}/{close}");
+        }
         format!(
             "{}/{} move - {open} open - {close} close",
             key("tui.select.up", crate::glyphs::KEY_UP),
