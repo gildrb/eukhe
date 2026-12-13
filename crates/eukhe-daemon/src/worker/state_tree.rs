@@ -52,16 +52,7 @@ impl Worker {
                     Arc::clone(&self.events),
                 ))
             });
-        let previous = std::mem::replace(
-            &mut *self
-                .state_tree_updates
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            task,
-        );
-        if let Some(previous) = previous {
-            previous.abort();
-        }
+        super::lifecycle::replace_forwarder(&self.state_tree_updates, task);
     }
 
     /// `get_state_tree { since? }` and `subscribe_state_tree { since? }`

@@ -195,44 +195,20 @@ impl CreateParams {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         };
-        let strings = |key: &'static str| -> Result<Vec<String>, CreatePayloadError> {
-            match payload.get(key) {
-                None | Some(Value::Null) => Ok(Vec::new()),
-                Some(value) => field(key, value),
-            }
-        };
         // A string is prompt text; `{"file": "<path>"}` is a file to read.
-        let custom_system_prompt = match payload.get("systemPrompt") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(field("systemPrompt", value)?),
-        };
-        let append_system_prompt = match payload.get("appendSystemPrompt") {
-            None | Some(Value::Null) => Vec::new(),
-            Some(value) => field("appendSystemPrompt", value)?,
-        };
+        let custom_system_prompt = field(payload, "systemPrompt")?;
+        let append_system_prompt = field(payload, "appendSystemPrompt")?.unwrap_or_default();
         let prompt = PromptConfig {
             custom_system_prompt,
             append_system_prompt,
-            additional_skill_paths: strings("skills")?,
-            additional_prompt_paths: strings("promptTemplates")?,
+            additional_skill_paths: field(payload, "skills")?.unwrap_or_default(),
+            additional_prompt_paths: field(payload, "promptTemplates")?.unwrap_or_default(),
             ..PromptConfig::default()
         };
-        let autonomous = match payload.get("autonomous") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(field("autonomous", value)?),
-        };
-        let acceptance = match payload.get("acceptance") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(field("acceptance", value)?),
-        };
-        let cvar_family = match payload.get("cvarFamily") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(field("cvarFamily", value)?),
-        };
-        let budget = match payload.get("budget") {
-            None | Some(Value::Null) => CreateBudget::Keep,
-            Some(value) => CreateBudget::Set(field("budget", value)?),
-        };
+        let autonomous = field(payload, "autonomous")?;
+        let acceptance = field(payload, "acceptance")?;
+        let cvar_family = field(payload, "cvarFamily")?;
+        let budget = field(payload, "budget")?.map_or(CreateBudget::Keep, CreateBudget::Set);
         Ok(Self {
             session_path,
             no_session,
@@ -560,14 +536,13 @@ impl Worker {
         super::interrupted_run::resume(&hosted.main()?, &interrupted, cx).await
     }
 
-    /// The eukhe session config for `params` (cwd, id, storage, role,
-    /// model, thinking, chat memory, turn-wait sink).
-    pub(crate) async fn session_config(
+    /// The session config and the same scripted models its compactor uses.
+    async fn host_request(
         &self,
         params: &CreateParams,
         session_id: String,
         storage: SessionStorage,
-    ) -> anyhow::Result<SessionConfig> {
+    ) -> anyhow::Result<HostRequest> {
         let mut config = SessionConfig::new(
             self.config.agent_dir.clone(),
             PathBuf::from(&params.cwd),
@@ -762,7 +737,7 @@ impl Worker {
             .job_notices
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(notices);
-        Ok(config)
+        Ok(HostRequest { config, scripted })
     }
 
     /// The supervisor's provider admission over this worker's link; `None`
@@ -848,14 +823,18 @@ impl Worker {
         let (session_id, storage) = params.storage();
         let existed = params.reopens();
         let imported_legacy = legacy_import_source(&session_id, &storage);
-        let config = self
-            .session_config(params, session_id, storage)
+        let request = self
+            .host_request(params, session_id, storage)
             .await
             .map_err(|error| fail(format!("{error:#}")))?;
-        let scripted = self
-            .scripted_models()
-            .map_err(|error| fail(format!("invalid create script: {error}")))?;
-        let request = HostRequest { config, scripted };
+        // A scripted open overrides an off-catalog selector. Reconfigure
+        // only a model this same script can resolve.
+        let model = params.model.as_ref().filter(|model| {
+            !request
+                .scripted
+                .as_ref()
+                .is_some_and(|script| script.overrides(Some(model)))
+        });
         let hosted = match HostedSession::open(request, &self.config.agent_dir, cx).await {
             Ok(hosted) => Arc::new(hosted),
             Err(durable_host::HostError::Lease(error)) => {
@@ -865,53 +844,33 @@ impl Worker {
             }
             Err(error) => return Err(fail(error.to_string())),
         };
-        if let Some(legacy) = &imported_legacy {
-            if let Err(error) = adopt_legacy_session_name(&hosted, legacy, cx).await {
-                let _ = hosted.close(cx).await;
-                return Err(fail(error.to_string()));
+        let configured = async {
+            if let Some(legacy) = &imported_legacy {
+                adopt_legacy_session_name(&hosted, legacy, cx).await?;
             }
+            if existed && (model.is_some() || params.thinking.is_some()) {
+                reconfigure_main(&hosted, model, params.thinking, cx).await?;
+            }
+            // The create's budget is the session's before its first turn (and
+            // before the autonomous limits, which fill only the dimensions it
+            // leaves unlimited). A budget that cannot be applied fails the
+            // create: the session would spend without the limit its creator
+            // gave it.
+            apply_create_budget(&hosted, &params.budget)
+                .await
+                .map_err(|error| anyhow::anyhow!("the session's budget was not set: {error}"))?;
+            if let Some(autonomous) = &params.autonomous {
+                enable_autonomous(&hosted, autonomous, cx).await?;
+            }
+            if let Some(acceptance) = &params.acceptance {
+                seed_checks(&hosted, acceptance, cx).await?;
+            }
+            Ok::<_, anyhow::Error>(())
         }
-        // A scripted worker's open already put the script's model in place
-        // of a request it overrides (a replay's off-catalog selector), so
-        // the reopen reconfigures only a model the script can resolve.
-        let scripted = match self.scripted_models() {
-            Ok(scripted) => scripted,
-            Err(error) => {
-                let _ = hosted.close(cx).await;
-                return Err(fail(format!("invalid create script: {error}")));
-            }
-        };
-        let model = params.model.as_ref().filter(|request| {
-            !scripted
-                .as_ref()
-                .is_some_and(|s| s.overrides(Some(request)))
-        });
-        if existed && (model.is_some() || params.thinking.is_some()) {
-            if let Err(error) = reconfigure_main(&hosted, model, params.thinking, cx).await {
-                let _ = hosted.close(cx).await;
-                return Err(fail(error.to_string()));
-            }
-        }
-        // The create's budget is the session's before its first turn (and
-        // before the autonomous limits, which fill only the dimensions it
-        // leaves unlimited). A budget that cannot be applied fails the
-        // create: the session would spend without the limit its creator
-        // gave it.
-        if let Err(error) = apply_create_budget(&hosted, &params.budget).await {
+        .await;
+        if let Err(error) = configured {
             let _ = hosted.close(cx).await;
-            return Err(fail(format!("the session's budget was not set: {error}")));
-        }
-        if let Some(autonomous) = &params.autonomous {
-            if let Err(error) = enable_autonomous(&hosted, autonomous, cx).await {
-                let _ = hosted.close(cx).await;
-                return Err(fail(error.to_string()));
-            }
-        }
-        if let Some(acceptance) = &params.acceptance {
-            if let Err(error) = seed_checks(&hosted, acceptance, cx).await {
-                let _ = hosted.close(cx).await;
-                return Err(fail(error.to_string()));
-            }
+            return Err(fail(error.to_string()));
         }
         Ok(hosted)
     }
@@ -1230,12 +1189,16 @@ fn create_payload_rlm_depth(
     Ok((depth, max_depth))
 }
 
-/// The create payload field `key`, decoded from `value`.
+/// Optional typed create fields: absent and null both leave the default.
 fn field<T: serde::de::DeserializeOwned>(
+    payload: &Value,
     key: &'static str,
-    value: &Value,
-) -> Result<T, CreatePayloadError> {
-    serde_json::from_value(value.clone())
+) -> Result<Option<T>, CreatePayloadError> {
+    payload
+        .get(key)
+        .filter(|value| !value.is_null())
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
         .map_err(|source| CreatePayloadError::Field { key, source })
 }
 

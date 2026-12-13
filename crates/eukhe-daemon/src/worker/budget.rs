@@ -106,16 +106,7 @@ impl Worker {
                     tokio::join!(budget, checks);
                 })
             });
-        let previous = std::mem::replace(
-            &mut *self
-                .budget_updates
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            task,
-        );
-        if let Some(previous) = previous {
-            previous.abort();
-        }
+        super::lifecycle::replace_forwarder(&self.budget_updates, task);
     }
 
     /// A message of the principal (`text`; empty for one that carries no

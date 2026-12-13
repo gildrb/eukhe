@@ -23,16 +23,7 @@ impl Worker {
                 Arc::clone(&self.events),
             ))
         });
-        let previous = std::mem::replace(
-            &mut *self
-                .memory_updates
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            task,
-        );
-        if let Some(previous) = previous {
-            previous.abort();
-        }
+        super::lifecycle::replace_forwarder(&self.memory_updates, task);
     }
 
     /// Stop forwarding memory updates (the session closed).

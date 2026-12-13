@@ -721,11 +721,11 @@ pub(crate) fn session_summary(
 ) -> SessionSummary {
     let streaming = core.is_busy();
     let compacting = core.is_compacting();
-    let queued = queued_inputs(core);
+    let working = streaming || compacting;
+    let active = working || queued_inputs(core) > 0;
     let messages = message_count(core);
     let view = core.view.as_ref();
     let mirror = view.map(|view| view.translator.mirror());
-    let running_tools = mirror.is_some_and(|mirror| !mirror.tools.is_empty());
     let last_activity_at = view
         .and_then(last_timestamp_ms)
         .map(crate::util::iso_from_unix_ms)
@@ -752,13 +752,8 @@ pub(crate) fn session_summary(
     SessionSummary {
         id: core.active_session_id.clone(),
         lifecycle: active_lifecycle(core.runtime_kind, messages == 0, streaming).to_string(),
-        activity: if streaming || compacting {
-            "working"
-        } else {
-            "idle"
-        }
-        .to_string(),
-        is_session_active: streaming || compacting || queued > 0,
+        activity: if working { "working" } else { "idle" }.to_string(),
+        is_session_active: active,
         has_registered_cron_job: Some(false),
         last_activity_at: last_activity_at.clone(),
         rlm_depth: Some(core.rlm_depth),
@@ -772,11 +767,11 @@ pub(crate) fn session_summary(
         is_compacting: compacting,
         is_quota_parked: Some(quota_park.is_some()),
         quota_park,
+        is_running_tools: streaming && current_tool.is_some(),
         current_tool,
         retry,
         context_usage,
         is_bash_running: Some(bash_running),
-        is_running_tools: streaming && running_tools,
         has_running_subagents: false,
         waiting_on: core.waiting_on.clone(),
         left: None,
@@ -801,12 +796,10 @@ pub(crate) fn session_summary(
         tree_role: core.tree.as_ref().map(|place| place.role),
         tree_scope: core.tree.as_ref().map(|place| place.scope.clone()),
         tree_path: core.tree.as_ref().map(|place| place.path.clone()),
-        tree_status: core.tree.as_ref().map(|_| {
-            tree_status(
-                streaming || compacting || queued > 0 || core.waiting_on.is_some(),
-                last_assistant(core),
-            )
-        }),
+        tree_status: core
+            .tree
+            .as_ref()
+            .map(|_| tree_status(active || core.waiting_on.is_some(), last_assistant(core))),
         usage: view
             .and_then(|view| usage_summary(&view.translator.mirror().usage))
             .map(|usage| json!(usage)),
@@ -850,7 +843,7 @@ pub(crate) fn session_snapshot(core: &SessionCore) -> SessionActionSnapshot {
             .collect::<Vec<QueuedItem>>()
     };
     SessionActionSnapshot {
-        queued_count: u32::try_from(queued().count()).unwrap_or(u32::MAX),
+        queued_count: u32::try_from(queued_inputs(core)).unwrap_or(u32::MAX),
         steering: lane(QueuedMode::Steer),
         follow_ups: lane(QueuedMode::FollowUp),
         active: core.view.as_ref().and_then(|view| view.active.clone()),

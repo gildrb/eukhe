@@ -14,6 +14,23 @@ use serde_json::Value;
 
 use super::{lock_core, response_failure, response_success, DaemonResponse, Worker};
 
+/// Replace the installed session's forwarder, releasing the slot lock
+/// before aborting the previous task. Closing installs no successor.
+pub(super) fn replace_forwarder(
+    slot: &std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+) {
+    let previous = std::mem::replace(
+        &mut *slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        task,
+    );
+    if let Some(previous) = previous {
+        previous.abort();
+    }
+}
+
 /// Why an idle wait ended without the session settling.
 #[derive(Debug, thiserror::Error)]
 enum IdleWaitError {
@@ -196,25 +213,17 @@ impl Worker {
         payload: &Value,
     ) -> DaemonResponse {
         const COMMAND: &str = "wait_for_headless_completion";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        if let Err(error) = self.wait_until_idle(payload).await {
-            return response_failure(None, COMMAND, &error.to_string(), None);
-        }
-        let main = match hosted.main() {
-            Ok(main) => main,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
-        let cx = &BACKGROUND_CONTEXT;
         let status = async {
+            let hosted = self.ready_session()?;
+            self.wait_until_idle(payload).await?;
+            let main = hosted.main()?;
+            let cx = &BACKGROUND_CONTEXT;
             let state =
                 eukhe_core::durable::autonomous::autonomous_state(hosted.harness(), main.id(), cx)
                     .await?;
             let budget =
                 eukhe_core::durable::autonomous::budget_report(&hosted.deps().budget).await?;
-            Ok::<_, eukhe_durable::session::SessionError>(state.status(budget))
+            Ok::<_, anyhow::Error>(state.status(budget))
         };
         match status.await {
             Ok(status) => response_success(

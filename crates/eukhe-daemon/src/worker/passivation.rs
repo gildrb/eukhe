@@ -77,28 +77,25 @@ impl ParkGates {
             compacting: core.is_compacting(),
             shutdown: core.shutdown_requested,
             busy: core.is_busy(),
-            queued: core
-                .view
-                .as_ref()
-                .is_some_and(|view| !view.inbox.is_empty())
-                || !core.suspended.is_empty()
-                || !core.held.is_empty(),
+            queued: super::summary::queued_inputs(core) > 0,
             paused,
             bash,
             child: core.rlm_depth > 0,
         }
     }
 
-    /// The park state both behaviors require: unattached, not compacting,
-    /// not shutting down, no run, no queued input, no pause lease, no
-    /// live bash.
-    pub(crate) fn parked(self) -> bool {
+    /// A held run starts nothing, even with inputs waiting at its boundary.
+    fn parked_for(self, run: RunPark) -> bool {
         !self.attached
             && !self.compacting
             && !self.shutdown
-            && !self.busy
-            && !self.queued
+            && !self.paused
+            && (run == RunPark::Held || (!self.busy && !self.queued))
             && !self.bash
+    }
+
+    fn idle_root(self) -> bool {
+        !self.child && self.parked_for(RunPark::Free)
     }
 }
 
@@ -118,12 +115,7 @@ pub(crate) enum RunPark {
 /// scheduled-jobs gate lives with the fire (a store read cannot run under
 /// the core lock).
 pub(crate) fn child_release_due(gates: ParkGates, run: RunPark) -> bool {
-    gates.child
-        && !gates.paused
-        && match run {
-            RunPark::Free => gates.parked(),
-            RunPark::Held => !gates.attached && !gates.compacting && !gates.shutdown && !gates.bash,
-        }
+    gates.child && gates.parked_for(run)
 }
 
 /// How long a session its last client left for another one stays
@@ -166,23 +158,26 @@ pub(crate) fn idle_window(
     now_ms: u64,
     eviction: IdleEviction,
 ) -> Option<Duration> {
-    if !gates.parked() || gates.paused || gates.child {
+    if !gates.idle_root() {
         return None;
     }
-    let minutes = match eviction {
-        IdleEviction::Off => return None,
-        IdleEviction::Minutes(minutes) => minutes,
+    let IdleEviction::Minutes(minutes) = eviction else {
+        return None;
     };
+    Some(remaining_idle_time(activity, now_ms, minutes))
+}
+
+fn remaining_idle_time(activity: Activity, now_ms: u64, minutes: u64) -> Duration {
     let idle_ms = now_ms.saturating_sub(activity.last_ms);
     let threshold_ms = minutes.saturating_mul(60_000);
     let threshold = Duration::from_millis(threshold_ms.saturating_sub(idle_ms));
-    Some(match activity.left_ms {
+    match activity.left_ms {
         Some(left_ms) => {
             let since = now_ms.saturating_sub(left_ms.max(activity.last_ms));
             threshold.min(LEFT_SESSION_GRACE.saturating_sub(Duration::from_millis(since)))
         }
         None => threshold,
-    })
+    }
 }
 
 /// Whether the session still owns a registered active or paused
@@ -300,11 +295,7 @@ async fn maybe_request_idle_passivation(context: &ParkContext, cwd: String) {
             core.active_session_id.clone(),
         )
     };
-    if !gates.parked()
-        || gates.paused
-        || gates.child
-        || has_registered_job(&context.scheduled, &active_session_id)
-    {
+    if !gates.idle_root() || has_registered_job(&context.scheduled, &active_session_id) {
         return;
     }
     // The work the core does not show (a background job, an unsettled
@@ -322,13 +313,9 @@ async fn maybe_request_idle_passivation(context: &ParkContext, cwd: String) {
     // The window ran out on the fresh clock (the threshold, or the grace).
     // A fire that finds a remainder (the wall clock behind the timer)
     // re-arms the park: nothing else wakes an idle session's loop.
-    match idle_window(gates, activity, crate::util::now_ms(), eviction) {
-        Some(Duration::ZERO) => {}
-        Some(_) => {
-            context.park_notify.notify_one();
-            return;
-        }
-        None => return,
+    if !remaining_idle_time(activity, crate::util::now_ms(), minutes).is_zero() {
+        context.park_notify.notify_one();
+        return;
     }
     let command = json!({
         "type": "worker_idle_passivation",
