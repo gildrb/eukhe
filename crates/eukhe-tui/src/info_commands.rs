@@ -242,51 +242,37 @@ pub fn system_prompt_body_rows(prompt: &str) -> Vec<ClientLine> {
 /// a blank line, or the empty-state text.
 #[must_use]
 pub fn changelog_markdown(changelog_path: &Path) -> String {
-    let entries = parse_changelog(changelog_path);
+    let content = std::fs::read_to_string(changelog_path).unwrap_or_default();
+    let entries = parse_changelog(&content);
     if entries.is_empty() {
         return "No changelog entries found.".to_string();
     }
-    entries
-        .iter()
-        .rev()
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    entries.join("\n\n")
 }
 
 /// Parse the shipped CHANGELOG.md (TS `parseChangelog`): sections under
 /// `## ` headers, each entry the trimmed section text including its header
 /// line. A `## ` header without a parsable `x.y.z` version resets collection;
 /// lines before the first version header stay dropped.
-fn parse_changelog(changelog_path: &Path) -> Vec<String> {
-    let Ok(content) = std::fs::read_to_string(changelog_path) else {
-        return Vec::new();
-    };
-    let mut entries: Vec<String> = Vec::new();
-    let mut current: Option<Vec<String>> = None;
-    for line in content.split('\n') {
-        if let Some(rest) = line.strip_prefix("## ") {
-            if let Some(lines) = current.take() {
-                push_entry(&mut entries, &lines);
-            }
-            if is_version_header(rest) {
-                current = Some(vec![line.to_string()]);
-            }
-        } else if let Some(lines) = current.as_mut() {
-            lines.push(line.to_string());
+fn parse_changelog(content: &str) -> Vec<&str> {
+    // Visit section boundaries newest first. Even a non-version heading
+    // ends the previous entry; only the heading line can supply a version.
+    let starts = content.rmatch_indices("\n## ").map(|(index, _)| index + 1);
+    let mut end = content.len();
+    let mut entries = Vec::new();
+    for start in starts.chain([0]) {
+        let section = &content[start..end];
+        end = start;
+        if section
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("## "))
+            .is_some_and(is_version_header)
+        {
+            entries.push(section.trim_end());
         }
     }
-    if let Some(lines) = current {
-        push_entry(&mut entries, &lines);
-    }
     entries
-}
-
-fn push_entry(entries: &mut Vec<String>, lines: &[String]) {
-    let trimmed = lines.join("\n").trim().to_string();
-    if !trimmed.is_empty() {
-        entries.push(trimmed);
-    }
 }
 
 /// Whether a `## ` header rest carries an `x.y.z` version (TS

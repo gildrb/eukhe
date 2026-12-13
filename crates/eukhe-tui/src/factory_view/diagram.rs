@@ -131,34 +131,27 @@ pub struct FactoryNodeState {
 
 impl FactoryNodeState {
     pub fn parse(value: &Value) -> Option<Self> {
-        let entries = value
-            .get("entries")
-            .and_then(Value::as_array)
-            .map_or_default(|rows| {
-                rows.iter()
-                    .filter_map(|entry| entry.get("status").and_then(Value::as_str))
-                    .map(scrubbed)
-                    .collect()
-            });
+        let statuses = |key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_array)
+                .map_or_default(|rows| {
+                    rows.iter()
+                        .filter_map(|row| row.get("status").and_then(Value::as_str))
+                        .map(scrubbed)
+                        .collect()
+                })
+        };
         Some(Self {
             status: scrubbed(value.get("status")?.as_str()?),
-            entries,
+            entries: statuses("entries"),
             entries_used: get_either(value, "entries_used", "entriesUsed")
                 .and_then(Value::as_u64)
                 .unwrap_or_default(),
             max_entries: get_either(value, "max_entries", "maxEntries")
                 .and_then(Value::as_u64)
                 .unwrap_or(1),
-            instances: value
-                .get("instances")
-                .and_then(Value::as_array)
-                .map_or_default(|instances| {
-                    instances
-                        .iter()
-                        .filter_map(|instance| instance.get("status").and_then(Value::as_str))
-                        .map(scrubbed)
-                        .collect()
-                }),
+            instances: statuses("instances"),
             error: value.get("error").and_then(Value::as_str).map(scrubbed),
             running: value.get("running").and_then(Value::as_u64),
             queued: value.get("queued").and_then(Value::as_u64),
@@ -186,15 +179,14 @@ impl FactoryNodeState {
     /// occupancy label can be nonzero. A never-entered node (no entries)
     /// is not active: the diagram paints it dim, not bright.
     pub fn is_active(&self) -> bool {
-        if self.entries.is_empty() {
-            return self.status == "running";
-        }
-        self.entries
-            .iter()
-            .any(|status| status == "pending" || status == "running")
-            || self.status == "running"
-            || self.running_agents() > 0
-            || self.queued_agents() > 0
+        self.status == "running"
+            || (!self.entries.is_empty()
+                && (self
+                    .entries
+                    .iter()
+                    .any(|status| status == "pending" || status == "running")
+                    || self.running_agents() > 0
+                    || self.queued_agents() > 0))
     }
 
     /// Agents at this stage in flight (admitted children still
@@ -355,21 +347,19 @@ pub fn edge_marker(
 /// The compact guard rendering: `verdict.approved eq false`.
 #[must_use]
 pub fn format_guard(when: &Value) -> Option<String> {
-    let object = when.as_object()?;
-    let output = object.get("output").and_then(Value::as_str)?;
-    let path = object
+    let output = when.get("output").and_then(Value::as_str)?;
+    let path = when
         .get("path")
         .and_then(Value::as_str)
         .map_or_default(|path| format!(".{path}"));
-    let op = object.get("op").and_then(Value::as_str).unwrap_or("eq");
-    match object.get("value") {
-        Some(value) => Some(format!(
-            "{output}{path} {op} {}",
-            serde_json::to_string(value).ok()?
-        )),
-        // The valueless form reads `output.path op` (the same shape as the
-        // valued form minus the comparison target -- `verdict exists`, not
-        // `verdictexists`).
-        None => Some(format!("{output}{path} {op}")),
+    let op = when.get("op").and_then(Value::as_str).unwrap_or("eq");
+    // The valueless form reads `output.path op` (the same shape as the
+    // valued form minus the comparison target -- `verdict exists`, not
+    // `verdictexists`).
+    let mut guard = format!("{output}{path} {op}");
+    if let Some(value) = when.get("value") {
+        guard.push(' ');
+        guard.push_str(&serde_json::to_string(value).ok()?);
     }
+    Some(guard)
 }

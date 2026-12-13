@@ -132,6 +132,16 @@ impl FactoryRunSnapshot {
             Some("running" | "stopping" | "paused")
         ) || self.children_in_flight()
     }
+
+    fn actions(&self) -> &'static [FactoryAction] {
+        if self.run_id.is_empty() || !self.is_live() {
+            &[]
+        } else if self.state.as_deref() == Some("paused") {
+            &[FactoryAction::Resume, FactoryAction::Stop]
+        } else {
+            &[FactoryAction::Stop]
+        }
+    }
 }
 
 /// One run-level action the page offers on a live run (the heartbeats
@@ -194,10 +204,9 @@ pub fn factory_reply_lists_runs(data: &Value) -> bool {
 /// zero runs.
 pub const MALFORMED_REPLY_ERROR: &str = "malformed factory reply (no runs list)";
 
-fn opt_string(value: Option<&Value>) -> Option<String> {
+fn opt_string(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
-        .map(str::to_string)
         .filter(|text| !text.is_empty())
 }
 
@@ -211,7 +220,7 @@ fn opt_string(value: Option<&Value>) -> Option<String> {
 /// never reaches a span and must round-trip the kernel's registry as
 /// the stop/resume/watch identity.
 fn scrubbed_string(value: Option<&Value>) -> Option<String> {
-    opt_string(value).map(|text| crate::menu_panel::scrub_controls(&text))
+    opt_string(value).map(crate::menu_panel::scrub_controls)
 }
 
 /// One field read that tolerates both spellings: the kernel's
@@ -271,7 +280,7 @@ fn parse_run(run: &Value) -> Option<FactoryRunSnapshot> {
         .filter_map(|event| scrubbed_string(event.get("milestone")))
         .collect();
     Some(FactoryRunSnapshot {
-        run_id,
+        run_id: run_id.to_string(),
         spec_id,
         name: scrubbed_string(run.get("name")),
         state: scrubbed_string(run.get("state")),
@@ -370,17 +379,7 @@ impl FactoryView {
     /// can never leave a stale action offered.
     #[must_use]
     pub fn available_actions(run: &FactoryRunSnapshot) -> Vec<FactoryAction> {
-        let mut actions = Vec::with_capacity(2);
-        if run.run_id.is_empty() {
-            return actions;
-        }
-        if run.state.as_deref() == Some("paused") {
-            actions.push(FactoryAction::Resume);
-        }
-        if run.is_live() {
-            actions.push(FactoryAction::Stop);
-        }
-        actions
+        run.actions().to_vec()
     }
 
     /// Mount the view from the poll cache (the open path's builder): the
@@ -414,9 +413,7 @@ impl FactoryView {
                 .find(|old| old.run_id == run.run_id)
                 .is_some_and(|old| old.signature() != run.signature());
             recent_change.push(is_new);
-            if is_new {
-                changed = true;
-            }
+            changed |= is_new;
         }
         // Keep the selection on the same run id, never the same index:
         // the list reads newest-first, so a newer run folding in moves
@@ -425,17 +422,12 @@ impl FactoryView {
         // cleared registry) returns the selection to the feed's head --
         // the newest run -- because the same slot names a different run
         // in the reversed order.
-        let selected_id = self.runs.get(self.selected).map(|run| run.run_id.clone());
+        let selected = self
+            .selected_run()
+            .and_then(|previous| runs.iter().position(|run| run.run_id == previous.run_id));
+        self.selected = selected.unwrap_or_default();
         self.runs = runs;
         self.recent_change = recent_change;
-        self.selected = match selected_id {
-            Some(selected_id) => self
-                .runs
-                .iter()
-                .position(|run| run.run_id == selected_id)
-                .unwrap_or(0),
-            None => 0,
-        };
         // The open action rows ride the same fold discipline as the
         // feed's selection: a run that left the batch closes the rows,
         // and a state change under them re-reads the offered set -- a
@@ -443,21 +435,16 @@ impl FactoryView {
         // and the tracked action clamps to what the run still offers
         // (never a stale target: the rows confirm against the folded
         // snapshot, not the one they opened on).
-        if let Mode::Actions { run_id, action } = self.mode.clone() {
-            let offered = self
-                .runs
-                .iter()
-                .find(|run| run.run_id == run_id)
-                .map_or_default(Self::available_actions);
-            match offered.first().copied() {
-                None => self.mode = Mode::Feed,
-                Some(first) if !offered.contains(&action) => {
-                    self.mode = Mode::Actions {
-                        run_id,
-                        action: first,
-                    };
+        if let Mode::Actions { action, .. } = &mut self.mode {
+            // The arrows never move the feed while actions are open,
+            // so the identity lookup above also resolves the action target.
+            let offered = selected.map_or(&[][..], |index| self.runs[index].actions());
+            if let Some(first) = offered.first() {
+                if !offered.contains(action) {
+                    *action = *first;
                 }
-                Some(_) => {}
+            } else {
+                self.mode = Mode::Feed;
             }
         }
         changed
@@ -497,16 +484,11 @@ impl FactoryView {
             }
             return FactoryViewAction::Close;
         }
-        if kb.matches(key, "tui.select.up") || kb.matches(key, "tui.select.down") {
-            let delta: isize = if kb.matches(key, "tui.select.up") {
-                -1
-            } else {
-                1
-            };
-            self.move_selection(delta);
-            return FactoryViewAction::None;
-        }
-        if kb.matches(key, "tui.select.confirm") {
+        if kb.matches(key, "tui.select.up") {
+            self.move_selection(-1);
+        } else if kb.matches(key, "tui.select.down") {
+            self.move_selection(1);
+        } else if kb.matches(key, "tui.select.confirm") {
             return self.confirm_selection();
         }
         FactoryViewAction::None
@@ -514,35 +496,38 @@ impl FactoryView {
 
     /// One arrow step: the feed walks the run selection (newest-first --
     /// down the feed reads OLDER), the open action rows walk their
-    /// offered set. A run that left the batch under open rows closes
-    /// them (the fold's own hand-back, reached from the key path too).
+    /// offered set. The fold closes the rows if their run leaves.
     fn move_selection(&mut self, delta: isize) {
-        match self.mode.clone() {
-            Mode::Feed => {
-                if self.runs.is_empty() {
-                    return;
-                }
-                let next = (self.selected as isize + delta).clamp(0, self.runs.len() as isize - 1)
-                    as usize;
-                self.selected = next;
-            }
+        let step = |current: usize, len: usize| {
+            current
+                .saturating_add_signed(delta)
+                .min(len.saturating_sub(1))
+        };
+        match &mut self.mode {
+            Mode::Feed => self.selected = step(self.selected, self.runs.len()),
             Mode::Actions { run_id, action } => {
-                let Some(run) = self.runs.iter().find(|run| run.run_id == run_id) else {
-                    self.mode = Mode::Feed;
-                    return;
-                };
-                let actions = Self::available_actions(run);
-                let Some(current) = actions.iter().position(|candidate| *candidate == action)
-                else {
-                    return;
-                };
-                let next = (current as isize + delta).clamp(0, actions.len() as isize - 1) as usize;
-                self.mode = Mode::Actions {
-                    run_id,
-                    action: actions[next],
-                };
+                let actions = Self::actions_for(&self.runs, run_id);
+                if let Some(current) = actions.iter().position(|candidate| candidate == action) {
+                    *action = actions[step(current, actions.len())];
+                }
             }
         }
+    }
+
+    fn actions_for(runs: &[FactoryRunSnapshot], run_id: &str) -> &'static [FactoryAction] {
+        runs.iter()
+            .find(|run| run.run_id == run_id)
+            .map_or(&[], FactoryRunSnapshot::actions)
+    }
+
+    /// Open on the selected row's first offer. Confirmation, like the
+    /// arrows and the paint, resolves the target by its wire identity.
+    fn open_actions(run: &FactoryRunSnapshot) -> Option<Mode> {
+        let action = *run.actions().first()?;
+        Some(Mode::Actions {
+            run_id: run.run_id.clone(),
+            action,
+        })
     }
 
     /// Enter: the feed opens the selected run's action rows (when the
@@ -553,26 +538,16 @@ impl FactoryView {
     /// dropped the run, while the rows were open -- so the action lands
     /// on the folded truth, never a stale target.
     fn confirm_selection(&mut self) -> FactoryViewAction {
-        match self.mode.clone() {
+        match std::mem::replace(&mut self.mode, Mode::Feed) {
             Mode::Feed => {
-                if let Some(run) = self.selected_run() {
-                    if let Some(action) = Self::available_actions(run).first().copied() {
-                        self.mode = Mode::Actions {
-                            run_id: run.run_id.clone(),
-                            action,
-                        };
-                    }
-                }
+                self.mode = self
+                    .selected_run()
+                    .and_then(Self::open_actions)
+                    .unwrap_or(Mode::Feed);
                 FactoryViewAction::None
             }
             Mode::Actions { run_id, action } => {
-                let offered = self
-                    .runs
-                    .iter()
-                    .find(|run| run.run_id == run_id)
-                    .map_or_default(Self::available_actions);
-                self.mode = Mode::Feed;
-                if offered.contains(&action) {
+                if Self::actions_for(&self.runs, &run_id).contains(&action) {
                     match action {
                         FactoryAction::Stop => FactoryViewAction::Stop { run_id },
                         FactoryAction::Resume => FactoryViewAction::Resume { run_id },
@@ -589,10 +564,9 @@ impl FactoryView {
     /// trailing key hint.
     #[must_use]
     pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
-        // The panel area: one panel per run, each panel's row range
-        // recorded for the budget window below.
+        // The panel window only needs the starting row of each panel.
         let mut panels: Vec<Line> = Vec::new();
-        let mut panel_ranges: Vec<(usize, usize)> = Vec::new();
+        let mut panel_starts = Vec::with_capacity(self.runs.len());
         if self.runs.is_empty() {
             panels.push(vec![Span::raw("")]);
             panels.push(vec![
@@ -611,19 +585,40 @@ impl FactoryView {
             if index > 0 {
                 panels.push(vec![Span::raw("")]);
             }
-            let panel_start = panels.len();
+            panel_starts.push(panels.len());
             self.render_panel(theme, width, run, index, &mut panels);
-            panel_ranges.push((panel_start, panels.len()));
         }
         // The chrome area: the open action rows, the error line from the
         // last failed refresh, and the trailing key hint. The chrome
         // always renders -- the hint is the view's only key legend, and
         // the action rows are the page's only action surface.
-        let action_rows = self.action_block(theme);
-        let mut chrome_rows = 2 + action_rows.len();
-        if self.error.is_some() {
-            chrome_rows += 2;
+        let mut chrome = Vec::new();
+        let (focus, labels) = match &self.mode {
+            Mode::Feed => (self.selected, ("move", "actions", "close")),
+            Mode::Actions { run_id, action } => {
+                // The fold closes a departed run. Resolve by identity
+                // once for both the panel window and the action rows.
+                let index = self
+                    .runs
+                    .iter()
+                    .position(|run| &run.run_id == run_id)
+                    .unwrap_or(self.selected);
+                chrome = Self::action_block(theme, &self.runs[index], *action);
+                (index, ("action", "run", "back"))
+            }
+        };
+        if let Some(error) = &self.error {
+            chrome.push(vec![Span::raw("")]);
+            chrome.push(vec![
+                Span::raw("  "),
+                theme.fg_span(ThemeColor::Error, format!("Error: {error}")),
+            ]);
         }
+        chrome.push(vec![Span::raw("")]);
+        chrome.push(vec![
+            Span::raw("  "),
+            theme.fg_span(ThemeColor::Dim, Self::hint(kb, labels)),
+        ]);
         // The dock's frame budget owns the final trim; the view never
         // renders more rows than the viewport asked for. A tall view
         // windows over the panel area: the leading window keeps the top
@@ -633,79 +628,31 @@ impl FactoryView {
         // the feed's selection, or the run whose action rows are
         // open -- so a stop/resume target never hides behind the
         // budget); the chrome stays pinned at the end either way.
-        let focus = match &self.mode {
-            Mode::Actions { run_id, .. } => self
-                .runs
-                .iter()
-                .position(|run| &run.run_id == run_id)
-                .unwrap_or(self.selected),
-            Mode::Feed => self.selected,
-        };
         let budget = self.viewport_rows.max(1);
-        let panel_budget = budget.saturating_sub(chrome_rows);
-        if panels.len() > panel_budget {
-            let mut start = 0;
-            if let Some((focus_start, _)) = panel_ranges.get(focus) {
-                if *focus_start >= panel_budget {
-                    start = *focus_start;
-                }
-            }
-            if start > 0 {
-                panels.drain(..start);
-            }
-            panels.truncate(panel_budget);
+        let panel_budget = budget.saturating_sub(chrome.len());
+        let focus_start = panel_starts.get(focus).copied().unwrap_or_default();
+        if focus_start >= panel_budget {
+            panels.drain(..focus_start);
         }
-        let mut rows = panels;
-        rows.extend(action_rows);
-        if let Some(error) = &self.error {
-            rows.push(vec![Span::raw("")]);
-            rows.push(vec![
-                Span::raw("  "),
-                theme.fg_span(ThemeColor::Error, format!("Error: {error}")),
-            ]);
-        }
-        rows.push(vec![Span::raw("")]);
-        let hint = match self.mode {
-            Mode::Feed => Self::feed_hint(kb),
-            Mode::Actions { .. } => Self::actions_hint(kb),
-        };
-        rows.push(vec![Span::raw("  "), theme.fg_span(ThemeColor::Dim, hint)]);
+        panels.truncate(panel_budget);
         // A degenerate budget (a sub-chrome viewport on a short terminal)
         // tail-clips: the hint is the chrome's last row and always survives.
-        if rows.len() > budget {
-            rows.drain(..rows.len() - budget);
-        }
-        rows.into_iter()
+        let skip = chrome.len().saturating_sub(budget);
+        panels
+            .into_iter()
+            .chain(chrome.into_iter().skip(skip))
             .map(|row| truncate_line(&row, width, ""))
             .collect()
     }
 
-    /// The feed's bottom hint line (the heartbeats/bash pages' grammar):
-    /// the arrows move, Enter opens the selected run's action rows, Esc
-    /// closes.
-    fn feed_hint(kb: &KeybindingsManager) -> String {
+    /// Both modes use the same remappable keys; only the verbs change.
+    fn hint(kb: &KeybindingsManager, (arrows, enter, esc): (&str, &str, &str)) -> String {
         let key = |binding: &str, fallback: &str| {
             kb.first_key(binding)
                 .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
         };
         format!(
-            "{}/{} move - {} actions - {} close",
-            key("tui.select.up", crate::glyphs::KEY_UP),
-            key("tui.select.down", crate::glyphs::KEY_DOWN),
-            key("tui.select.confirm", "Enter"),
-            key("tui.select.cancel", "Esc"),
-        )
-    }
-
-    /// The open action rows' hint line: the arrows walk the actions,
-    /// Enter runs the tracked one, Esc backs out to the feed.
-    fn actions_hint(kb: &KeybindingsManager) -> String {
-        let key = |binding: &str, fallback: &str| {
-            kb.first_key(binding)
-                .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
-        };
-        format!(
-            "{}/{} action - {} run - {} back",
+            "{}/{} {arrows} - {} {enter} - {} {esc}",
             key("tui.select.up", crate::glyphs::KEY_UP),
             key("tui.select.down", crate::glyphs::KEY_DOWN),
             key("tui.select.confirm", "Enter"),
@@ -718,31 +665,23 @@ impl FactoryView {
     /// action with the tracked one marked. The block rides the
     /// trailing chrome -- the panel window's budget keeps it and the
     /// hint painted together.
-    fn action_block(&self, theme: &Theme) -> Vec<Line> {
-        let Mode::Actions { run_id, action } = &self.mode else {
-            return Vec::new();
-        };
-        let Some(run) = self.runs.iter().find(|run| &run.run_id == run_id) else {
-            return Vec::new();
-        };
+    fn action_block(theme: &Theme, run: &FactoryRunSnapshot, action: FactoryAction) -> Vec<Line> {
         let mut rows = vec![vec![Span::raw("")]];
         let mut header: Line = vec![Span::raw("  ")];
         header.push(theme.fg_span(ThemeColor::ToolTitle, "actions: "));
         header.push(theme.fg_span(ThemeColor::Text, run.display_name()));
         rows.push(header);
-        for offered in Self::available_actions(run) {
-            let tracked = offered == *action;
-            let mut row: Line = vec![Span::raw("  ")];
-            row.push(Span::raw(if tracked { "> " } else { "  " }));
-            row.push(theme.fg_span(
-                if tracked {
-                    ThemeColor::Text
-                } else {
-                    ThemeColor::Muted
-                },
-                offered.label().to_string(),
-            ));
-            rows.push(row);
+        for &offered in run.actions() {
+            let (marker, color) = if offered == action {
+                ("> ", ThemeColor::Text)
+            } else {
+                ("  ", ThemeColor::Muted)
+            };
+            rows.push(vec![
+                Span::raw("  "),
+                Span::raw(marker),
+                theme.fg_span(color, offered.label()),
+            ]);
         }
         rows
     }
@@ -759,39 +698,29 @@ impl FactoryView {
         rows: &mut Vec<Line>,
     ) {
         let selected = index == self.selected;
-        let changed = self.recent_change.get(index).copied().unwrap_or(false);
+        let changed = self.recent_change[index];
         // The header: the selection marker, the run's name, its state.
         let mut header: Line = vec![Span::raw(if selected { "> " } else { "  " })];
         header.push(theme.fg_span(ThemeColor::ToolTitle, "factory: "));
         header.push(theme.fg_span(ThemeColor::Text, run.display_name()));
-        let state_text = match run.state.as_deref() {
-            Some(state) => format!(" -- {state}"),
-            None => " -- not running".to_string(),
-        };
-        header.push(theme.fg_span(run_state_color(run.state.as_deref()), state_text));
+        let run_state = run.state.as_deref();
+        let state_text = run_state.unwrap_or("not running");
+        header.push(theme.fg_span(run_state_color(run_state), format!(" -- {state_text}")));
         if changed {
             header.push(theme.fg_span(ThemeColor::Accent, "  * changed"));
         }
         // The stats tail: elapsed, budget, parallel, instances.
-        let running = run.usage.as_ref().map_or_default(|usage| usage.running);
         let stats = vec![
             Span::raw("  "),
-            theme.fg_span(ThemeColor::Muted, Self::stats_line(run, running)),
+            theme.fg_span(ThemeColor::Muted, Self::stats_line(run)),
         ];
         rows.push(header);
         rows.push(truncate_line(&stats, width, ""));
         rows.push(vec![Span::raw("")]);
         Self::render_diagram(theme, run, rows);
         if !run.milestones.is_empty() {
-            let tail = run
-                .milestones
-                .iter()
-                .rev()
-                .take(MILESTONE_TAIL)
-                .rev()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(crate::glyphs::SEP);
+            let start = run.milestones.len().saturating_sub(MILESTONE_TAIL);
+            let tail = run.milestones[start..].join(crate::glyphs::SEP);
             rows.push(vec![
                 Span::raw("  "),
                 theme.fg_span(ThemeColor::MdQuote, "milestones: "),
@@ -800,22 +729,25 @@ impl FactoryView {
         }
     }
 
-    fn stats_line(run: &FactoryRunSnapshot, running: u64) -> String {
+    fn stats_line(run: &FactoryRunSnapshot) -> String {
         let elapsed = format_duration(run.elapsed_ms);
         let budget = match run.budget_limit_ms {
             Some(limit) => format!("budget {}/{}", elapsed, format_duration(limit)),
             None => format!("elapsed {elapsed}"),
         };
         let mut parts = vec![budget];
-        if let Some(usage) = &run.usage {
+        let running = if let Some(usage) = &run.usage {
             parts.push(format!(
                 "{}/{} parallel",
-                running.min(usage.max_parallel),
+                usage.running.min(usage.max_parallel),
                 usage.max_parallel
             ));
             parts.push(format!("{} settled", usage.settled));
             parts.push(format!("{} transitions", usage.transitions_fired));
-        }
+            usage.running
+        } else {
+            0
+        };
         let queued = run
             .nodes
             .values()
@@ -839,7 +771,7 @@ impl FactoryView {
             // an earlier one still runs stays bright (is_active covers
             // every entry's status, not just the newest).
             let (glyph, color) = match node {
-                Some(node) if node.is_active() => (crate::glyphs::DOT_ON, ThemeColor::Accent),
+                Some(node) if node.is_active() => node_glyph("running"),
                 Some(node) => node_glyph(&node.status),
                 None => (crate::glyphs::DOT_OFF, ThemeColor::Dim),
             };
@@ -888,17 +820,13 @@ impl FactoryView {
                     .any(|candidate| candidate.matches(edge));
                 let (marker, marker_color) = edge_marker(edge, &order, position);
                 let mut row: Line = vec![Span::raw("   "), Span::raw("| ")];
-                if fired {
-                    row.push(theme.fg_span(ThemeColor::Success, crate::glyphs::FIRED.to_string()));
-                }
-                row.push(theme.fg_span(
-                    if fired {
-                        ThemeColor::Success
-                    } else {
-                        marker_color
-                    },
-                    format!("{marker}{} ", crate::glyphs::ARROW),
-                ));
+                let color = if fired {
+                    row.push(theme.fg_span(ThemeColor::Success, crate::glyphs::FIRED));
+                    ThemeColor::Success
+                } else {
+                    marker_color
+                };
+                row.push(theme.fg_span(color, format!("{marker}{} ", crate::glyphs::ARROW)));
                 row.push(theme.fg_span(ThemeColor::MdLink, edge.to.clone()));
                 if edge.from.len() > 1 {
                     row.push(
