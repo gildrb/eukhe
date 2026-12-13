@@ -6,57 +6,21 @@
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
-import ../base/nat.bend as LNat
 import ./base.bend as LA
-
-# a cut fits its room
-def pc.cut_le(t: List<&2, C.W>, room: Nat) -> {Nat.is_le(Compactor.bytes(C.cut(t, room)), room) == True{} : Bool}:
-  match t:
-    case Nil{}:
-      LNat.compactor.pc.le_zero(room)
-    case c <> rest:
-      match c room:
-        case C.W1{} 0n:
-          {==}
-        case C.W1{} 1n+r:
-          pc.cut_le(rest, r)
-        case C.W2{} 0n:
-          {==}
-        case C.W2{} 1n:
-          {==}
-        case C.W2{} 2n+r:
-          pc.cut_le(rest, r)
-        case C.W3{} 0n:
-          {==}
-        case C.W3{} 1n:
-          {==}
-        case C.W3{} 2n:
-          {==}
-        case C.W3{} 3n+r:
-          pc.cut_le(rest, r)
-        case C.W4{} 0n:
-          {==}
-        case C.W4{} 1n:
-          {==}
-        case C.W4{} 2n:
-          {==}
-        case C.W4{} 3n:
-          {==}
-        case C.W4{} 4n+r:
-          pc.cut_le(rest, r)
+import ./cut_is_a_start_within.bend as Cut
 
 # a text that is not empty, cut to at least 4 bytes, keeps its first
 # character: 1 to 4+k bytes
 def pc.cut_fits(c: C.W, t: List<&2, C.W>, k: Nat) -> {Compactor.within(4n+k, Some{C.cut(c <> t, 4n+k)}) == True{} : Bool}:
   match c:
     case C.W1{}:
-      pc.cut_le(t, 3n+k)
+      Cut.ccs.le(t, 3n+k)
     case C.W2{}:
-      pc.cut_le(t, 2n+k)
+      Cut.ccs.le(t, 2n+k)
     case C.W3{}:
-      pc.cut_le(t, 1n+k)
+      Cut.ccs.le(t, 1n+k)
     case C.W4{}:
-      pc.cut_le(t, k)
+      Cut.ccs.le(t, k)
 
 # the best reply so far is never empty
 def pc.NE(m: Maybe<&2, List<&2, C.W>>) -> Type:
