@@ -10,184 +10,60 @@ use super::discovery::{collect_resource_files, read_pi_manifest};
 use super::manager::collect_files_from_paths;
 use super::patterns::{apply_patterns, has_glob_pattern, is_override_pattern};
 use super::{
-    resource_type_dir_name, PackageFilter, PathMetadata, PiManifest, ResourceAccumulator,
-    ResourceType, RESOURCE_TYPES,
+    resource_type_dir_name, PathMetadata, ResourceAccumulator, ResourceLists, ResourceType,
+    RESOURCE_TYPES,
 };
 
 impl PackageManager {
-    /// Collect a package's resources. True when the package contributes any
-    /// resources (filter patterns always count as contributing). A
-    /// `package.json` that is broken is reported, and the package then
-    /// contributes nothing.
+    /// A broken manifest is reported and contributes nothing. Otherwise the
+    /// manifest controls what is offered and user filters control enablement.
     pub(super) fn collect_package_resources(
         package_root: &Path,
         accumulator: &mut ResourceAccumulator,
-        filter: Option<&PackageFilter>,
+        filter: Option<&ResourceLists>,
         metadata: &PathMetadata,
-    ) -> bool {
+    ) {
         let manifest = match read_pi_manifest(package_root) {
             Ok(manifest) => manifest,
             Err(diagnostic) => {
                 accumulator.diagnostics.push(*diagnostic);
-                return false;
+                return;
             }
         };
 
-        if let Some(filter) = filter {
-            // Without a manifest, every kind uses its convention directory.
-            let manifest = manifest.unwrap_or_default();
-            for resource_type in RESOURCE_TYPES {
-                match filter.get(resource_type) {
-                    Some(patterns) => Self::apply_package_filter(
-                        package_root,
-                        &manifest,
-                        patterns,
-                        resource_type,
-                        accumulator,
-                        metadata,
-                    ),
-                    None => Self::collect_default_resources(
-                        package_root,
-                        &manifest,
-                        resource_type,
-                        accumulator,
-                        metadata,
-                    ),
-                }
-            }
-            return true;
-        }
-
-        if let Some(manifest) = manifest {
-            for resource_type in RESOURCE_TYPES {
-                let entries = manifest.entries(resource_type);
-                Self::add_manifest_entries(
-                    entries.as_deref(),
-                    package_root,
-                    resource_type,
-                    accumulator,
-                    metadata,
-                );
-            }
-            return true;
-        }
-
-        let mut has_any_dir = false;
         for resource_type in RESOURCE_TYPES {
-            let dir = package_root.join(resource_type_dir_name(resource_type));
-            if dir.exists() {
-                let files =
-                    collect_resource_files(&dir, resource_type, &mut accumulator.diagnostics);
-                for file in files {
-                    accumulator
-                        .map(resource_type)
-                        .add(&file, metadata.clone(), true);
+            let entries = manifest.as_ref().and_then(|lists| lists.get(resource_type));
+            let patterns = filter.and_then(|lists| lists.get(resource_type));
+            // A plain source with a manifest only exposes listed kinds.
+            // Object entries fall back for omitted kinds, and for empty
+            // manifest lists only when the user explicitly filters that kind.
+            let files = match entries {
+                None if manifest.is_some() && filter.is_none() => continue,
+                Some(entries) if !entries.is_empty() || patterns.is_none() => {
+                    Self::collect_files_from_manifest_entries(
+                        entries,
+                        package_root,
+                        resource_type,
+                        &mut accumulator.diagnostics,
+                        patterns,
+                    )
                 }
-                has_any_dir = true;
-            }
-        }
-        has_any_dir
-    }
-
-    /// One resource kind of a package with user filter patterns applied on
-    /// top of the package's own manifest patterns.
-    fn apply_package_filter(
-        package_root: &Path,
-        manifest: &PiManifest,
-        user_patterns: &[String],
-        resource_type: ResourceType,
-        accumulator: &mut ResourceAccumulator,
-        metadata: &PathMetadata,
-    ) {
-        let all_files = Self::collect_manifest_files(
-            package_root,
-            manifest,
-            resource_type,
-            &mut accumulator.diagnostics,
-        );
-        // An explicit empty list disables this resource type.
-        if user_patterns.is_empty() {
-            for file in &all_files {
-                accumulator
-                    .map(resource_type)
-                    .add(file, metadata.clone(), false);
-            }
-            return;
-        }
-        let enabled_by_user = apply_patterns(&all_files, user_patterns, package_root);
-        for file in &all_files {
-            let enabled = enabled_by_user.contains(file);
-            accumulator
-                .map(resource_type)
-                .add(file, metadata.clone(), enabled);
-        }
-    }
-
-    /// All files a package offers for one kind: manifest entries (filtered by
-    /// the manifest's own override patterns) or the convention directory.
-    fn collect_manifest_files(
-        package_root: &Path,
-        manifest: &PiManifest,
-        resource_type: ResourceType,
-        diagnostics: &mut Vec<ResourceDiagnostic>,
-    ) -> Vec<PathBuf> {
-        let entries = manifest.entries(resource_type).unwrap_or_default();
-        if !entries.is_empty() {
-            let all_files = Self::collect_files_from_manifest_entries(
-                &entries,
-                package_root,
-                resource_type,
-                diagnostics,
-            );
-            let manifest_patterns: Vec<String> = entries
-                .iter()
-                .filter(|entry| is_override_pattern(entry))
-                .cloned()
-                .collect();
-            let enabled_by_manifest = if manifest_patterns.is_empty() {
-                all_files
-            } else {
-                apply_patterns(&all_files, &manifest_patterns, package_root)
+                None | Some(_) => {
+                    let dir = package_root.join(resource_type_dir_name(resource_type));
+                    collect_resource_files(&dir, resource_type, &mut accumulator.diagnostics)
+                }
             };
-            return enabled_by_manifest;
-        }
-
-        let convention_dir = package_root.join(resource_type_dir_name(resource_type));
-        if !convention_dir.exists() {
-            return Vec::new();
-        }
-        collect_resource_files(&convention_dir, resource_type, diagnostics)
-    }
-
-    /// Manifest entries of one kind: non-override entries resolve to paths
-    /// (plain or glob), override patterns filter them.
-    fn add_manifest_entries(
-        entries: Option<&[String]>,
-        root: &Path,
-        resource_type: ResourceType,
-        accumulator: &mut ResourceAccumulator,
-        metadata: &PathMetadata,
-    ) {
-        let Some(entries) = entries else {
-            return;
-        };
-        let all_files = Self::collect_files_from_manifest_entries(
-            entries,
-            root,
-            resource_type,
-            &mut accumulator.diagnostics,
-        );
-        let patterns: Vec<String> = entries
-            .iter()
-            .filter(|entry| is_override_pattern(entry))
-            .cloned()
-            .collect();
-        let enabled_paths = apply_patterns(&all_files, &patterns, root);
-        for file in all_files {
-            if enabled_paths.contains(&file) {
-                accumulator
-                    .map(resource_type)
-                    .add(&file, metadata.clone(), true);
+            let enabled = patterns.map(|patterns| {
+                if patterns.is_empty() {
+                    Vec::new()
+                } else {
+                    apply_patterns(&files, patterns, package_root)
+                }
+            });
+            let resources = accumulator.map(resource_type);
+            for file in files {
+                let include = enabled.as_ref().is_none_or(|paths| paths.contains(&file));
+                resources.add(file, metadata, include);
             }
         }
     }
@@ -197,6 +73,7 @@ impl PackageManager {
         root: &Path,
         resource_type: ResourceType,
         diagnostics: &mut Vec<ResourceDiagnostic>,
+        user_patterns: Option<&[String]>,
     ) -> Vec<PathBuf> {
         let mut resolved: Vec<PathBuf> = Vec::new();
         for entry in entries.iter().filter(|entry| !is_override_pattern(entry)) {
@@ -206,36 +83,22 @@ impl PackageManager {
                 resolved.push(super::super::source::lexical_resolve(root, entry));
             }
         }
-        collect_files_from_paths(&resolved, resource_type, diagnostics)
-    }
-
-    /// Default collection for one kind of a filtered package: manifest
-    /// entries when present, else the convention directory.
-    fn collect_default_resources(
-        package_root: &Path,
-        manifest: &PiManifest,
-        resource_type: ResourceType,
-        accumulator: &mut ResourceAccumulator,
-        metadata: &PathMetadata,
-    ) {
-        let entries = manifest.entries(resource_type);
-        if entries.is_some() {
-            Self::add_manifest_entries(
-                entries.as_deref(),
-                package_root,
-                resource_type,
-                accumulator,
-                metadata,
-            );
-            return;
+        let mut files = collect_files_from_paths(&resolved, resource_type, diagnostics);
+        let overrides: Vec<_> = entries
+            .iter()
+            .filter(|entry| is_override_pattern(entry))
+            .cloned()
+            .collect();
+        if overrides.is_empty() {
+            return files;
         }
-        let dir = package_root.join(resource_type_dir_name(resource_type));
-        if dir.exists() {
-            for file in collect_resource_files(&dir, resource_type, &mut accumulator.diagnostics) {
-                accumulator
-                    .map(resource_type)
-                    .add(&file, metadata.clone(), true);
-            }
+        let enabled = apply_patterns(&files, &overrides, root);
+        // Force-includes append to the pattern result. Only a subsequent
+        // user filter consumes that reordered list.
+        if user_patterns.is_some() {
+            return enabled;
         }
+        files.retain(|file| enabled.contains(file));
+        files
     }
 }

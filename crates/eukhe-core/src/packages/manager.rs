@@ -97,7 +97,6 @@ pub struct PackageManager {
     agent_dir: PathBuf,
     settings: SettingsManager,
     progress: Option<ProgressCallback>,
-    global_npm_root: Option<PathBuf>,
     /// `None` disables built-in skills entirely.
     bundled_skills_dir: Option<PathBuf>,
     extra_builtin_skill_overrides: Vec<String>,
@@ -130,7 +129,6 @@ impl PackageManager {
             agent_dir: options.agent_dir,
             settings: options.settings,
             progress: None,
-            global_npm_root: None,
             bundled_skills_dir,
             extra_builtin_skill_overrides: options.extra_builtin_skill_overrides,
         }
@@ -181,45 +179,30 @@ impl PackageManager {
         self.progress = Some(callback);
     }
 
-    fn emit_progress(&self, event: &ProgressEvent) {
-        if let Some(callback) = &self.progress {
-            callback(event);
-        }
-    }
-
     pub(super) fn with_progress(
-        &mut self,
+        &self,
         action: ProgressAction,
         source: &str,
-        message: &str,
-        operation: impl FnOnce(&mut Self) -> Result<()>,
+        message: String,
+        operation: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        self.emit_progress(&ProgressEvent {
+        let Some(callback) = &self.progress else {
+            return operation();
+        };
+        let mut event = ProgressEvent {
             kind: ProgressEventKind::Start,
             action,
             source: source.to_string(),
-            message: Some(message.to_string()),
-        });
-        match operation(self) {
-            Ok(()) => {
-                self.emit_progress(&ProgressEvent {
-                    kind: ProgressEventKind::Complete,
-                    action,
-                    source: source.to_string(),
-                    message: None,
-                });
-                Ok(())
-            }
-            Err(error) => {
-                self.emit_progress(&ProgressEvent {
-                    kind: ProgressEventKind::Error,
-                    action,
-                    source: source.to_string(),
-                    message: Some(error.to_string()),
-                });
-                Err(error)
-            }
-        }
+            message: Some(message),
+        };
+        callback(&event);
+        let result = operation();
+        (event.kind, event.message) = match &result {
+            Ok(()) => (ProgressEventKind::Complete, None),
+            Err(error) => (ProgressEventKind::Error, Some(error.to_string())),
+        };
+        callback(&event);
+        result
     }
 
     /// Install a source and add it to settings.
@@ -245,20 +228,25 @@ impl PackageManager {
         self.with_progress(
             ProgressAction::Install,
             source,
-            &format!("Installing {source}..."),
-            |manager| match &parsed {
+            format!("Installing {source}..."),
+            || match &parsed {
                 ParsedSource::Npm(npm_source) => {
-                    manager.install_npm(npm_source, SourceScope::from(scope))
+                    // A direct project install probes the configured npm command
+                    // before bootstrapping its prefix. Updates already probed it.
+                    if scope == UserOrProject::Project {
+                        self.global_npm_root()?;
+                    }
+                    self.install_npm_batch(std::slice::from_ref(&npm_source.spec), scope)
                 }
                 ParsedSource::Git(git_source) => git::install_git(
                     git_source,
                     SourceScope::from(scope),
-                    &manager.cwd,
-                    &manager.agent_dir,
-                    manager.settings.get_npm_command().as_deref(),
+                    &self.cwd,
+                    &self.agent_dir,
+                    self.settings.get_npm_command().as_deref(),
                 ),
                 ParsedSource::Local(local) => {
-                    let resolved = manager.resolve_path(&local.path);
+                    let resolved = Self::resolve_path_from_base(&local.path, &self.cwd);
                     if !resolved.exists() {
                         bail!("Path does not exist: {}", resolved.display());
                     }
@@ -280,16 +268,14 @@ impl PackageManager {
         self.with_progress(
             ProgressAction::Remove,
             source,
-            &format!("Removing {source}..."),
-            |manager| match &parsed {
-                ParsedSource::Npm(npm_source) => {
-                    manager.uninstall_npm(npm_source, SourceScope::from(scope))
-                }
+            format!("Removing {source}..."),
+            || match &parsed {
+                ParsedSource::Npm(npm_source) => self.uninstall_npm(npm_source, scope),
                 ParsedSource::Git(git_source) => git::remove_git(
                     git_source,
                     SourceScope::from(scope),
-                    &manager.cwd,
-                    &manager.agent_dir,
+                    &self.cwd,
+                    &self.agent_dir,
                 ),
                 ParsedSource::Local(_) => Ok(()),
             },
@@ -316,16 +302,23 @@ impl PackageManager {
     /// The settings file cannot be read, parsed or written, or a higher
     /// layer sets `packages`.
     pub fn add_source_to_settings(&mut self, source: &str, scope: UserOrProject) -> Result<bool> {
-        let current: Vec<serde_json::Value> =
-            self.document_packages_for_scope(scope).unwrap_or_default();
-        let normalized = self.normalize_package_source_for_settings(source, scope);
-        let exists = current
+        let current = self.document_packages_for_scope(scope);
+        let parsed = parse_source(source);
+        let base = self.base_dir_for_scope(scope.into());
+        let identity = source_identity(&parsed, &self.cwd);
+        if current
             .iter()
-            .any(|existing| self.package_sources_match(existing, source, scope));
-        if exists {
+            .any(|entry| entry_identity(entry, &base) == identity)
+        {
             return Ok(false);
         }
-        let mut next = current;
+        let normalized = if matches!(parsed, Ok(ParsedSource::Local(_))) {
+            let resolved = Self::resolve_path_from_base(source, &self.cwd);
+            super::resource_config::relative_path(&base, &resolved)
+        } else {
+            source.to_string()
+        };
+        let mut next = current.to_vec();
         next.push(serde_json::Value::String(normalized));
         self.set_packages_for_scope(scope, next)?;
         Ok(true)
@@ -342,14 +335,15 @@ impl PackageManager {
         source: &str,
         scope: UserOrProject,
     ) -> Result<bool> {
-        let current: Vec<serde_json::Value> =
-            self.document_packages_for_scope(scope).unwrap_or_default();
-        let current_len = current.len();
-        let next: Vec<serde_json::Value> = current
-            .into_iter()
-            .filter(|existing| !self.package_sources_match(existing, source, scope))
+        let current = self.document_packages_for_scope(scope);
+        let base = self.base_dir_for_scope(scope.into());
+        let identity = source_identity(&parse_source(source), &self.cwd);
+        let next: Vec<_> = current
+            .iter()
+            .filter(|entry| entry_identity(entry, &base) != identity)
+            .cloned()
             .collect();
-        if next.len() == current_len {
+        if next.len() == current.len() {
             return Ok(false);
         }
         self.set_packages_for_scope(scope, next)?;
@@ -362,13 +356,13 @@ impl PackageManager {
     pub fn list_configured_packages(&self) -> Vec<ConfiguredPackage> {
         let mut packages = Vec::new();
         for scope in [UserOrProject::User, UserOrProject::Project] {
-            for entry in self.document_packages_for_scope(scope).unwrap_or_default() {
-                let (source, filtered) = split_entry(&entry);
+            for entry in self.document_packages_for_scope(scope) {
+                let source = entry_source(entry).unwrap_or_default().to_string();
                 let installed_path = self.get_installed_path(&source, scope);
                 packages.push(ConfiguredPackage {
                     source,
                     scope,
-                    filtered,
+                    filtered: entry.is_object(),
                     installed_path,
                 });
             }
@@ -380,49 +374,43 @@ impl PackageManager {
     /// (invalid sources have none).
     #[must_use]
     pub fn get_installed_path(&self, source: &str, scope: UserOrProject) -> Option<PathBuf> {
-        match parse_source(source).ok()? {
-            ParsedSource::Npm(npm_source) => {
-                let global_root = self.global_npm_root().ok()?;
-                let path =
-                    npm::npm_install_path(&npm_source, scope.into(), &self.cwd, &global_root);
-                path.exists().then_some(path)
-            }
+        let path = match parse_source(source).ok()? {
+            ParsedSource::Npm(npm_source) => npm::npm_install_path(
+                &npm_source,
+                scope.into(),
+                &self.cwd,
+                &self.global_npm_root().ok()?,
+            ),
             ParsedSource::Git(git_source) => {
-                let path =
-                    git::git_install_path(&git_source, scope.into(), &self.cwd, &self.agent_dir)
-                        .ok()?;
-                path.exists().then_some(path)
+                git::git_install_path(&git_source, scope.into(), &self.cwd, &self.agent_dir).ok()?
             }
             ParsedSource::Local(local) => {
-                let base = self.base_dir_for_scope(SourceScope::from(scope));
-                let path = Self::resolve_path_from_base(&local.path, &base);
-                path.exists().then_some(path)
+                Self::resolve_path_from_base(&local.path, &self.base_dir_for_scope(scope.into()))
             }
-        }
+        };
+        path.exists().then_some(path)
     }
 
     // -- scoped settings helpers --------------------------------------------
 
-    /// The packages that apply in a scope (an untrusted project's are
-    /// withheld): the input to installs, updates, and resolution.
-    pub(super) fn packages_for_scope(
-        &self,
-        scope: UserOrProject,
-    ) -> Option<Vec<serde_json::Value>> {
-        match scope {
-            UserOrProject::User => self.settings.global_settings().packages.clone(),
-            UserOrProject::Project => self.settings.project_settings().packages.clone(),
-        }
+    /// Effective packages, user first. Untrusted project entries are withheld.
+    pub(super) fn effective_packages(&self) -> [(UserOrProject, &[serde_json::Value]); 2] {
+        [
+            (UserOrProject::User, self.settings.global_settings()),
+            (UserOrProject::Project, self.settings.project_settings()),
+        ]
+        .map(|(scope, settings)| (scope, settings.packages.as_deref().unwrap_or_default()))
     }
 
     /// The packages a scope's document lists, withheld or not: what the
     /// configured list shows and the base an add/remove rewrites, so the
     /// edit never drops entries.
-    fn document_packages_for_scope(&self, scope: UserOrProject) -> Option<Vec<serde_json::Value>> {
-        match scope {
-            UserOrProject::User => self.settings.global_settings().packages.clone(),
-            UserOrProject::Project => self.settings.project_document().packages.clone(),
-        }
+    fn document_packages_for_scope(&self, scope: UserOrProject) -> &[serde_json::Value] {
+        let settings = match scope {
+            UserOrProject::User => self.settings.global_settings(),
+            UserOrProject::Project => self.settings.project_document(),
+        };
+        settings.packages.as_deref().unwrap_or_default()
     }
 
     fn set_packages_for_scope(
@@ -445,78 +433,6 @@ impl PackageManager {
         }
     }
 
-    /// Local sources persist relative to their settings base (git/npm sources
-    /// persist verbatim).
-    fn normalize_package_source_for_settings(&self, source: &str, scope: UserOrProject) -> String {
-        if !matches!(parse_source(source), Ok(ParsedSource::Local(_))) {
-            return source.to_string();
-        }
-        let base = self.base_dir_for_scope(scope.into());
-        let resolved = self.resolve_path(source);
-        let relative = super::source::path_relative(&base, &resolved);
-        if relative.is_empty() {
-            ".".to_string()
-        } else {
-            relative
-        }
-    }
-
-    /// Identity-based source comparison: an input matches a configured entry
-    /// when they resolve to the same package (npm name, git host/path, or
-    /// absolute local path).
-    fn package_sources_match(
-        &self,
-        existing: &serde_json::Value,
-        input_source: &str,
-        scope: UserOrProject,
-    ) -> bool {
-        let (existing_source, _) = split_entry(existing);
-        self.get_source_match_key_for_settings(&existing_source, scope)
-            == self.get_source_match_key_for_input(input_source)
-    }
-
-    pub(super) fn get_source_match_key_for_input(&self, source: &str) -> String {
-        match parse_source(source) {
-            Ok(ParsedSource::Npm(npm_source)) => format!("npm:{}", npm_source.name),
-            Ok(ParsedSource::Git(git_source)) => {
-                format!("git:{}/{}", git_source.host, git_source.path)
-            }
-            Ok(ParsedSource::Local(local)) => {
-                format!("local:{}", self.resolve_path(&local.path).display())
-            }
-            Err(error) => format!("invalid:{}", error.input),
-        }
-    }
-
-    pub(super) fn get_source_match_key_for_settings(
-        &self,
-        source: &str,
-        scope: UserOrProject,
-    ) -> String {
-        match parse_source(source) {
-            Ok(ParsedSource::Npm(npm_source)) => format!("npm:{}", npm_source.name),
-            Ok(ParsedSource::Git(git_source)) => {
-                format!("git:{}/{}", git_source.host, git_source.path)
-            }
-            Ok(ParsedSource::Local(local)) => {
-                let base = self.base_dir_for_scope(scope.into());
-                format!(
-                    "local:{}",
-                    Self::resolve_path_from_base(&local.path, &base).display()
-                )
-            }
-            Err(error) => format!("invalid:{}", error.input),
-        }
-    }
-
-    pub(super) fn resolve_path(&self, input: &str) -> PathBuf {
-        let trimmed = input.trim();
-        if let Some(path) = expand_tilde(trimmed) {
-            return path;
-        }
-        super::source::lexical_resolve(&self.cwd, trimmed)
-    }
-
     pub(super) fn resolve_path_from_base(input: &str, base: &Path) -> PathBuf {
         let trimmed = input.trim();
         if let Some(path) = expand_tilde(trimmed) {
@@ -528,45 +444,22 @@ impl PackageManager {
     // -- npm ------------------------------------------------------------------
 
     pub(super) fn global_npm_root(&self) -> Result<PathBuf> {
-        if let Some(root) = &self.global_npm_root {
-            return Ok(root.clone());
-        }
+        // The configured command can change when settings reload.
         let configured = self.settings.get_npm_command();
         let (program, args) = npm::npm_command(configured.as_deref());
-        let root = npm::discover_global_npm_root(program, args)?;
-        Ok(root)
+        npm::discover_global_npm_root(program, args)
     }
 
-    fn install_npm(&self, source: &NpmSource, scope: SourceScope) -> Result<()> {
-        if scope == SourceScope::User {
-            self.run_npm_command(&["install", "-g", &source.spec], None)?;
-            return Ok(());
-        }
-        let install_root = npm::npm_install_root(scope, &self.cwd, &self.global_npm_root()?);
-        npm::ensure_npm_project(&install_root)?;
-        let install_root_str = install_root.display().to_string();
-        self.run_npm_command(
-            &["install", &source.spec, "--prefix", &install_root_str],
-            None,
-        )?;
-        Ok(())
-    }
-
-    fn uninstall_npm(&self, source: &NpmSource, scope: SourceScope) -> Result<()> {
-        if scope == SourceScope::User {
-            self.run_npm_command(&["uninstall", "-g", &source.name], None)?;
-            return Ok(());
+    fn uninstall_npm(&self, source: &NpmSource, scope: UserOrProject) -> Result<()> {
+        if scope == UserOrProject::User {
+            return self.run_npm_command(&["uninstall", "-g", &source.name]);
         }
         let install_root = npm::project_npm_root(&self.cwd);
         if !install_root.exists() {
             return Ok(());
         }
         let install_root_str = install_root.display().to_string();
-        self.run_npm_command(
-            &["uninstall", &source.name, "--prefix", &install_root_str],
-            None,
-        )?;
-        Ok(())
+        self.run_npm_command(&["uninstall", &source.name, "--prefix", &install_root_str])
     }
 
     /// Install location for an npm package in a scope (no existence check).
@@ -584,45 +477,55 @@ impl PackageManager {
 
     /// Batched npm install (`install -g specs` / project `--prefix` install).
     pub(super) fn install_npm_batch(&self, specs: &[String], scope: UserOrProject) -> Result<()> {
-        if scope == UserOrProject::User {
-            let mut args = Vec::with_capacity(specs.len() + 2);
-            args.extend(["install", "-g"]);
-            args.extend(specs.iter().map(String::as_str));
-            self.run_npm_command(&args, None)?;
-            return Ok(());
-        }
-        let install_root = npm::project_npm_root(&self.cwd);
-        npm::ensure_npm_project(&install_root)?;
-        let install_root_str = install_root.display().to_string();
         let mut args = Vec::with_capacity(specs.len() + 3);
         args.push("install");
-        args.extend(specs.iter().map(String::as_str));
-        args.extend(["--prefix", &install_root_str]);
-        self.run_npm_command(&args, None)?;
-        Ok(())
+        let prefix;
+        if scope == UserOrProject::User {
+            args.push("-g");
+            args.extend(specs.iter().map(String::as_str));
+        } else {
+            let install_root = npm::project_npm_root(&self.cwd);
+            npm::ensure_npm_project(&install_root)?;
+            prefix = install_root.display().to_string();
+            args.extend(specs.iter().map(String::as_str));
+            args.extend(["--prefix", &prefix]);
+        }
+        self.run_npm_command(&args)
     }
 
-    fn run_npm_command(&self, args: &[&str], cwd: Option<&Path>) -> Result<()> {
+    fn run_npm_command(&self, args: &[&str]) -> Result<()> {
         let configured = self.settings.get_npm_command();
         let (program, prefix) = npm::npm_command(configured.as_deref());
-        super::process::run_command(program, &npm::argv(prefix, args), cwd)
+        super::process::run_command(program, &npm::argv(prefix, args), None)
     }
 }
 
 /// A settings `packages` entry: a plain source string or the filter object
 /// form (`{ source, skills?, prompts?, themes? }`).
-pub(super) fn split_entry(entry: &serde_json::Value) -> (String, bool) {
-    match entry {
-        serde_json::Value::String(source) => (source.clone(), false),
-        serde_json::Value::Object(_) => (
-            entry
-                .get("source")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            true,
-        ),
-        _ => (String::new(), false),
+pub(super) fn entry_source(entry: &serde_json::Value) -> Option<&str> {
+    entry
+        .as_str()
+        .or_else(|| entry.get("source").and_then(serde_json::Value::as_str))
+}
+
+fn entry_identity(entry: &serde_json::Value, base: &Path) -> String {
+    source_identity(&parse_source(entry_source(entry).unwrap_or_default()), base)
+}
+
+/// Versions and refs do not distinguish packages. Local paths are relative
+/// to the caller's cwd for input, or to the settings document for entries.
+pub(super) fn source_identity(
+    parsed: &Result<ParsedSource, super::SourceParseError>,
+    base: &Path,
+) -> String {
+    match parsed {
+        Ok(ParsedSource::Npm(npm)) => format!("npm:{}", npm.name),
+        Ok(ParsedSource::Git(git)) => format!("git:{}/{}", git.host, git.path),
+        Ok(ParsedSource::Local(local)) => {
+            let path = PackageManager::resolve_path_from_base(&local.path, base);
+            format!("local:{}", path.display())
+        }
+        Err(error) => format!("invalid:{}", error.input),
     }
 }
 

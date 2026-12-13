@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use super::resolve::{
-    MetadataSource, PathMetadata, ResolvedPaths, ResolvedResource, ResourceOrigin, ResourceType,
+    resource_type_dir_name, settings_array, MetadataSource, PathMetadata, ResolvedPaths,
+    ResolvedResource, ResourceOrigin, ResourceType,
 };
 use super::SourceScope;
 use crate::settings::SettingsManager;
@@ -203,173 +204,80 @@ pub fn toggle_resource(
     item: &ResourceItem,
     enabled: bool,
 ) -> Result<String> {
-    match item.metadata.origin {
-        ResourceOrigin::TopLevel => toggle_top_level(settings, cwd, agent_dir, item, enabled),
-        ResourceOrigin::Package => toggle_package_resource(settings, item, enabled),
-    }
-}
-
-fn toggle_top_level(
-    settings: &mut SettingsManager,
-    cwd: &Path,
-    agent_dir: &Path,
-    item: &ResourceItem,
-    enabled: bool,
-) -> Result<String> {
-    let project = item.metadata.scope == SourceScope::Project;
-    let pattern = top_level_pattern(cwd, agent_dir, item);
-    let disable = format!("-{pattern}");
-    let enable = format!("+{pattern}");
-    let existing = |settings: &SettingsManager| -> Vec<String> {
-        let scope = if project {
-            settings.project_document()
-        } else {
-            settings.global_settings()
-        };
-        resource_array(scope, item.resource_type)
-            .unwrap_or_default()
-            .to_vec()
+    let (scope, document) = if item.metadata.scope == SourceScope::Project {
+        (
+            crate::settings::SettingsScope::Project,
+            settings.project_document(),
+        )
+    } else {
+        (
+            crate::settings::SettingsScope::Global,
+            settings.global_settings(),
+        )
     };
-    let mut updated: Vec<String> = existing(settings)
-        .into_iter()
-        .filter(|entry| strip_pattern_marker(entry) != pattern)
-        .collect();
-    let written = if enabled { enable } else { disable };
-    updated.push(written.clone());
-    write_resource_array(settings, project, item.resource_type, updated)?;
+    let pattern = resource_pattern(cwd, agent_dir, item);
+    let marker = if enabled { '+' } else { '-' };
+    let written = format!("{marker}{pattern}");
+    let key = resource_type_dir_name(item.resource_type);
+    let keep = |entry: &str| strip_pattern_marker(entry) != pattern;
+    match item.metadata.origin {
+        ResourceOrigin::TopLevel => {
+            let mut updated: Vec<_> = settings_array(document, item.resource_type)
+                .iter()
+                .filter(|entry| keep(entry))
+                .cloned()
+                .collect();
+            updated.push(written.clone());
+            settings.set_scope_resource_array(scope, key, updated)?;
+        }
+        ResourceOrigin::Package => {
+            let source = item.metadata.source.source_label();
+            let packages = document.packages.as_deref().unwrap_or_default();
+            let Some(index) = packages
+                .iter()
+                .position(|entry| super::manager::entry_source(entry) == Some(source.as_str()))
+            else {
+                return Ok(String::new());
+            };
+            let mut updated = packages.to_vec();
+            let entry = &mut updated[index];
+            // A match is a source string or a filter object. Writing the
+            // marker always leaves at least one filter on the object.
+            if entry.is_string() {
+                *entry = serde_json::json!({ "source": source });
+            }
+            let mut patterns = match entry.get_mut(key) {
+                Some(serde_json::Value::Array(values)) => std::mem::take(values),
+                _ => Vec::new(),
+            };
+            patterns.retain(|value| value.as_str().is_none_or(keep));
+            patterns.push(serde_json::Value::String(written.clone()));
+            entry[key] = serde_json::Value::Array(patterns);
+            settings.set_scope_packages(scope, updated)?;
+        }
+    }
     Ok(written)
 }
 
-/// The settings-array pattern for a top-level resource: relative to the
-/// scope's base directory, with built-ins keyed off their package dir (TS
-/// `getResourcePattern`).
-fn top_level_pattern(cwd: &Path, agent_dir: &Path, item: &ResourceItem) -> String {
-    let base = if item.metadata.source == MetadataSource::Builtin {
+/// Package and built-in resources use their package root. Other paths are
+/// relative to the settings document.
+fn resource_pattern(cwd: &Path, agent_dir: &Path, item: &ResourceItem) -> String {
+    let project_base;
+    let base = if item.metadata.origin == ResourceOrigin::Package
+        || item.metadata.source == MetadataSource::Builtin
+    {
         item.metadata
             .base_dir
             .as_deref()
-            .unwrap_or_else(|| item.path.parent().unwrap_or_else(|| Path::new("")))
-            .to_path_buf()
-    } else if item.metadata.scope == SourceScope::Project {
-        cwd.join(crate::settings::CONFIG_DIR_NAME)
-    } else {
-        agent_dir.to_path_buf()
-    };
-    relative_path(&base, &item.path)
-}
-
-fn toggle_package_resource(
-    settings: &mut SettingsManager,
-    item: &ResourceItem,
-    enabled: bool,
-) -> Result<String> {
-    let project = item.metadata.scope == SourceScope::Project;
-    let scope = if project {
-        settings.project_document()
-    } else {
-        settings.global_settings()
-    };
-    let packages = scope.packages.clone().unwrap_or_default();
-    let source = item.metadata.source.source_label();
-    let index = packages.iter().position(|entry| {
-        entry
-            .get("source")
-            .and_then(serde_json::Value::as_str)
-            .map_or_else(
-                || entry.as_str() == Some(source.as_str()),
-                |entry_source| entry_source == source,
-            )
-    });
-    let Some(index) = index else {
-        return Ok(String::new());
-    };
-    let mut entry = packages[index].clone();
-    if entry.is_string() {
-        entry = serde_json::json!({ "source": source });
-    }
-    let base = item.metadata.base_dir.clone().unwrap_or_else(|| {
-        item.path
-            .parent()
+            .or_else(|| item.path.parent())
             .unwrap_or_else(|| Path::new(""))
-            .to_path_buf()
-    });
-    let pattern = relative_path(&base, &item.path);
-    let array_key = resource_array_key(item.resource_type);
-    let current = entry
-        .get(array_key)
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut updated: Vec<serde_json::Value> = current
-        .into_iter()
-        .filter(|value| {
-            value
-                .as_str()
-                .is_none_or(|entry| strip_pattern_marker(entry) != pattern)
-        })
-        .collect();
-    let written = if enabled {
-        format!("+{pattern}")
+    } else if item.metadata.scope == SourceScope::Project {
+        project_base = cwd.join(crate::settings::CONFIG_DIR_NAME);
+        &project_base
     } else {
-        format!("-{pattern}")
+        agent_dir
     };
-    updated.push(serde_json::Value::String(written.clone()));
-    if let Some(object) = entry.as_object_mut() {
-        object.insert(array_key.to_string(), serde_json::Value::Array(updated));
-        let has_filters = ["skills", "prompts", "themes"]
-            .iter()
-            .any(|key| object.contains_key(*key));
-        if !has_filters {
-            // A filter-less package collapses back to its source string.
-            entry = serde_json::Value::String(source);
-        }
-    }
-    let mut updated_packages = packages;
-    updated_packages[index] = entry;
-    settings.set_scope_packages(settings_scope(project), updated_packages)?;
-    Ok(written)
-}
-
-fn resource_array(
-    scope: &crate::settings::Settings,
-    resource_type: ResourceType,
-) -> Option<&[String]> {
-    match resource_type {
-        ResourceType::Skills => scope.skills.as_deref(),
-        ResourceType::Prompts => scope.prompts.as_deref(),
-        ResourceType::Themes => scope.themes.as_deref(),
-    }
-}
-
-fn resource_array_key(resource_type: ResourceType) -> &'static str {
-    match resource_type {
-        ResourceType::Skills => "skills",
-        ResourceType::Prompts => "prompts",
-        ResourceType::Themes => "themes",
-    }
-}
-
-/// Replace one scope's resource-path array in the settings store.
-fn write_resource_array(
-    settings: &mut SettingsManager,
-    project: bool,
-    resource_type: ResourceType,
-    values: Vec<String>,
-) -> Result<()> {
-    settings.set_scope_resource_array(
-        settings_scope(project),
-        resource_array_key(resource_type),
-        values,
-    )
-}
-
-/// The settings scope of a resource (`project`: the project scope).
-fn settings_scope(project: bool) -> crate::settings::SettingsScope {
-    if project {
-        crate::settings::SettingsScope::Project
-    } else {
-        crate::settings::SettingsScope::Global
-    }
+    relative_path(base, &item.path)
 }
 
 /// Strip the enable/disable marker from one settings pattern entry.
@@ -383,27 +291,13 @@ fn strip_pattern_marker(entry: &str) -> &str {
 
 /// `path.relative(base, target)` for absolute-or-cwd-relative paths: the
 /// shared prefix is dropped, remaining base components become `..`.
-fn relative_path(base: &Path, target: &Path) -> String {
-    let base_components: Vec<std::path::Component> = base.components().collect();
-    let target_components: Vec<std::path::Component> = target.components().collect();
-    let mut shared = 0usize;
-    while shared < base_components.len()
-        && shared < target_components.len()
-        && base_components[shared] == target_components[shared]
-    {
-        shared += 1;
+pub(super) fn relative_path(base: &Path, target: &Path) -> String {
+    let relative = super::source::path_relative(base, target);
+    if relative.is_empty() {
+        ".".to_string()
+    } else {
+        relative
     }
-    let mut parts: Vec<String> = Vec::new();
-    for _ in shared..base_components.len() {
-        parts.push("..".to_string());
-    }
-    for component in &target_components[shared..] {
-        parts.push(component.as_os_str().to_string_lossy().into_owned());
-    }
-    if parts.is_empty() {
-        return ".".to_string();
-    }
-    parts.join("/")
 }
 
 #[cfg(test)]

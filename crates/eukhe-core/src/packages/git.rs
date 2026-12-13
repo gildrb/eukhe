@@ -92,13 +92,16 @@ pub fn install_git(
         // pathspec; branch names still DWIM to their `origin/` tracking ref.
         run_command("git", &["checkout", git_ref, "--"], Some(&target_dir))?;
     }
-    let package_json = target_dir.join("package.json");
-    if package_json.exists() {
+    install_dependencies(&target_dir, npm_command)
+}
+
+fn install_dependencies(target_dir: &Path, npm_command: Option<&[String]>) -> Result<()> {
+    if target_dir.join("package.json").exists() {
         let (program, args) = npm::npm_command(npm_command);
         run_command(
             program,
             &npm::argv(args, npm::git_dependency_install_args(npm_command)),
-            Some(&target_dir),
+            Some(target_dir),
         )?;
     }
     Ok(())
@@ -107,8 +110,12 @@ pub fn install_git(
 /// The upstream target a git package updates against: the tracking branch
 /// when one exists, otherwise the remote HEAD after refreshing it.
 struct GitUpdateTarget {
-    git_ref: String,
-    fetch_args: Vec<String>,
+    git_ref: &'static str,
+    refspec: String,
+}
+
+fn branch_refspec(branch: &str) -> String {
+    format!("+refs/heads/{branch}:refs/remotes/origin/{branch}")
 }
 
 fn get_local_git_update_target(installed_path: &Path) -> GitUpdateTarget {
@@ -120,19 +127,14 @@ fn get_local_git_update_target(installed_path: &Path) -> GitUpdateTarget {
         &[],
     );
     let trimmed_upstream = upstream.unwrap_or_default();
-    if let Some(branch) = trimmed_upstream.strip_prefix("origin/") {
-        if !branch.is_empty() {
-            return GitUpdateTarget {
-                git_ref: "@{upstream}".to_string(),
-                fetch_args: vec![
-                    "fetch".into(),
-                    "--prune".into(),
-                    "--no-tags".into(),
-                    "origin".into(),
-                    format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"),
-                ],
-            };
-        }
+    if let Some(branch) = trimmed_upstream
+        .strip_prefix("origin/")
+        .filter(|branch| !branch.is_empty())
+    {
+        return GitUpdateTarget {
+            git_ref: "@{upstream}",
+            refspec: branch_refspec(branch),
+        };
     }
 
     // No usable upstream branch: re-detect the remote HEAD and fetch it.
@@ -152,27 +154,13 @@ fn get_local_git_update_target(installed_path: &Path) -> GitUpdateTarget {
     let branch = origin_head_ref
         .trim()
         .trim_start_matches("refs/remotes/origin/");
-    if !branch.is_empty() {
-        return GitUpdateTarget {
-            git_ref: "origin/HEAD".to_string(),
-            fetch_args: vec![
-                "fetch".into(),
-                "--prune".into(),
-                "--no-tags".into(),
-                "origin".into(),
-                format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"),
-            ],
-        };
-    }
     GitUpdateTarget {
-        git_ref: "origin/HEAD".to_string(),
-        fetch_args: vec![
-            "fetch".into(),
-            "--prune".into(),
-            "--no-tags".into(),
-            "origin".into(),
-            "+HEAD:refs/remotes/origin/HEAD".into(),
-        ],
+        git_ref: "origin/HEAD",
+        refspec: if branch.is_empty() {
+            "+HEAD:refs/remotes/origin/HEAD".into()
+        } else {
+            branch_refspec(branch)
+        },
     }
 }
 
@@ -192,10 +180,9 @@ pub fn update_git(
 
     let target = get_local_git_update_target(&target_dir);
 
-    let fetch_args: Vec<String> = target.fetch_args;
     run_command(
         "git",
-        &fetch_args.iter().map(String::as_str).collect::<Vec<_>>(),
+        &["fetch", "--prune", "--no-tags", "origin", &target.refspec],
         Some(&target_dir),
     )?;
 
@@ -209,7 +196,7 @@ pub fn update_git(
     )?;
     let target_head = run_command_capture(
         "git",
-        &["rev-parse", &target.git_ref],
+        &["rev-parse", target.git_ref],
         Some(&target_dir),
         timeout,
         &[],
@@ -220,21 +207,13 @@ pub fn update_git(
 
     run_command(
         "git",
-        &["reset", "--hard", &target.git_ref],
+        &["reset", "--hard", target.git_ref],
         Some(&target_dir),
     )?;
     // Package checkouts must be pristine after an update.
     run_command("git", &["clean", "-fdx"], Some(&target_dir))?;
 
-    if target_dir.join("package.json").exists() {
-        let (program, args) = npm::npm_command(npm_command);
-        run_command(
-            program,
-            &npm::argv(args, npm::git_dependency_install_args(npm_command)),
-            Some(&target_dir),
-        )?;
-    }
-    Ok(())
+    install_dependencies(&target_dir, npm_command)
 }
 
 /// Remove an installed git package and prune now-empty parent directories up
@@ -261,25 +240,16 @@ pub fn remove_git(
 }
 
 fn prune_empty_git_parents(target_dir: &Path, install_root: &Path) {
-    let mut current = target_dir.parent().map_or_default(Path::to_path_buf);
-    while current.starts_with(install_root) && current != install_root {
+    for current in target_dir.ancestors().skip(1) {
+        if current == install_root || !current.starts_with(install_root) {
+            break;
+        }
         if !current.exists() {
-            match current.parent().map(Path::to_path_buf) {
-                Some(parent) => current = parent,
-                None => break,
-            }
             continue;
         }
-        let empty = std::fs::read_dir(&current).is_ok_and(|entries| entries.count() == 0);
-        if !empty {
+        let empty = std::fs::read_dir(current).is_ok_and(|entries| entries.count() == 0);
+        if !empty || std::fs::remove_dir_all(current).is_err() {
             break;
-        }
-        if std::fs::remove_dir_all(&current).is_err() {
-            break;
-        }
-        match current.parent().map(Path::to_path_buf) {
-            Some(parent) => current = parent,
-            None => break,
         }
     }
 }

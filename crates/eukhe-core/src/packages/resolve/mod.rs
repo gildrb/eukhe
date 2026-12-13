@@ -140,16 +140,16 @@ pub(crate) fn resource_precedence_rank(metadata: &PathMetadata) -> u8 {
     }
 }
 
-/// Per-kind filter patterns of a package entry (the object form of a
-/// `packages` settings entry). An explicit empty list disables the kind.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct PackageFilter {
+/// Resource lists for a `pi` manifest or a package filter. Both distinguish
+/// a missing list from an explicit empty one.
+#[derive(Debug, Default)]
+pub(crate) struct ResourceLists {
     pub skills: Option<Vec<String>>,
     pub prompts: Option<Vec<String>>,
     pub themes: Option<Vec<String>>,
 }
 
-impl PackageFilter {
+impl ResourceLists {
     fn get(&self, resource_type: ResourceType) -> Option<&[String]> {
         match resource_type {
             ResourceType::Skills => self.skills.as_deref(),
@@ -159,46 +159,24 @@ impl PackageFilter {
     }
 }
 
-/// One configured package source plus its scope and filter patterns.
-pub(crate) struct ConfiguredSource {
-    pub source: String,
-    pub scope: UserOrProject,
-    pub filter: Option<PackageFilter>,
-}
-
-/// The `pi` manifest in a package's `package.json`. A `package.json` that is
-/// broken gives no manifest and a diagnostic, and the package loads nothing.
-#[derive(Debug, Default)]
-pub(crate) struct PiManifest {
-    pub skills: Option<Vec<String>>,
-    pub prompts: Option<Vec<String>>,
-    pub themes: Option<Vec<String>>,
-}
-
-impl PiManifest {
-    pub(crate) fn entries(&self, resource_type: ResourceType) -> Option<Vec<String>> {
-        match resource_type {
-            ResourceType::Skills => self.skills.clone(),
-            ResourceType::Prompts => self.prompts.clone(),
-            ResourceType::Themes => self.themes.clone(),
-        }
-    }
-}
-
 /// Insertion-ordered map of resolved paths (first insert wins per path).
 #[derive(Default)]
 pub(crate) struct ResourceMap {
-    entries: Vec<(PathBuf, PathMetadata, bool)>,
-    index: std::collections::HashMap<PathBuf, usize>,
+    entries: Vec<ResolvedResource>,
+    index: std::collections::HashSet<PathBuf>,
 }
 
 impl ResourceMap {
-    pub(crate) fn add(&mut self, path: &std::path::Path, metadata: PathMetadata, enabled: bool) {
-        if path.as_os_str().is_empty() || self.index.contains_key(path) {
+    pub(crate) fn add(&mut self, path: PathBuf, metadata: &PathMetadata, enabled: bool) {
+        if path.as_os_str().is_empty() || self.index.contains(&path) {
             return;
         }
-        self.index.insert(path.to_path_buf(), self.entries.len());
-        self.entries.push((path.to_path_buf(), metadata, enabled));
+        self.index.insert(path.clone());
+        self.entries.push(ResolvedResource {
+            path,
+            metadata: metadata.clone(),
+            enabled,
+        });
     }
 }
 
@@ -227,24 +205,14 @@ impl ResourceAccumulator {
 /// diagnostics keep only the first: a directory scanned twice reports once.
 pub(crate) fn to_resolved_paths(accumulator: ResourceAccumulator) -> ResolvedPaths {
     let map_to_resolved = |map: ResourceMap| -> Vec<ResolvedResource> {
-        let mut resolved: Vec<ResolvedResource> = map
-            .entries
-            .into_iter()
-            .map(|(path, metadata, enabled)| ResolvedResource {
-                path,
-                enabled,
-                metadata,
-            })
-            .collect();
+        let mut resolved = map.entries;
         resolved.sort_by_key(|resource| resource_precedence_rank(&resource.metadata));
         let mut seen = std::collections::HashSet::new();
+        resolved.retain(|resource| {
+            let canonical = crate::skills::loader::canonicalize_path(&resource.path);
+            seen.insert(canonical)
+        });
         resolved
-            .into_iter()
-            .filter(|resource| {
-                let canonical = crate::skills::loader::canonicalize_path(&resource.path);
-                seen.insert(canonical)
-            })
-            .collect()
     };
 
     let mut diagnostics = Vec::with_capacity(accumulator.diagnostics.len());
@@ -268,12 +236,13 @@ pub(crate) fn to_resolved_paths(accumulator: ResourceAccumulator) -> ResolvedPat
 pub(crate) fn settings_array(
     settings: &crate::settings::Settings,
     resource_type: ResourceType,
-) -> Vec<String> {
-    match resource_type {
-        ResourceType::Skills => settings.skills.clone().unwrap_or_default(),
-        ResourceType::Prompts => settings.prompts.clone().unwrap_or_default(),
-        ResourceType::Themes => settings.themes.clone().unwrap_or_default(),
-    }
+) -> &[String] {
+    let entries = match resource_type {
+        ResourceType::Skills => &settings.skills,
+        ResourceType::Prompts => &settings.prompts,
+        ResourceType::Themes => &settings.themes,
+    };
+    entries.as_deref().unwrap_or_default()
 }
 
 pub(crate) fn resource_type_dir_name(resource_type: ResourceType) -> &'static str {

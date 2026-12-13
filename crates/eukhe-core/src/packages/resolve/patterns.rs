@@ -23,11 +23,7 @@ const OPTIONS: GlobOptions = GlobOptions {
 /// True when the entry is a pattern rather than a plain path: `!`/`+`/`-`
 /// override prefixes or glob metacharacters.
 pub(crate) fn is_pattern(entry: &str) -> bool {
-    entry.starts_with('!')
-        || entry.starts_with('+')
-        || entry.starts_with('-')
-        || entry.contains('*')
-        || entry.contains('?')
+    is_override_pattern(entry) || has_glob_pattern(entry)
 }
 
 /// True when the entry is one of the `!`/`+`/`-` override forms.
@@ -52,14 +48,6 @@ pub(crate) fn split_patterns(entries: &[String]) -> (Vec<String>, Vec<String>) {
         }
     }
     (plain, patterns)
-}
-
-/// The `!`/`+`/`-` entries of a pattern list.
-fn override_patterns(patterns: &[String]) -> impl Iterator<Item = &str> {
-    patterns
-        .iter()
-        .map(String::as_str)
-        .filter(|pattern| is_override_pattern(pattern))
 }
 
 fn to_posix(value: &str) -> String {
@@ -186,36 +174,41 @@ pub(crate) fn matches_any_exact_pattern(
     })
 }
 
-/// Override-only enablement: `!` excludes, `+` force-includes (exact),
-/// `-` force-excludes (exact, applied last).
-pub(crate) fn is_enabled_by_overrides(
-    file_path: &Path,
-    patterns: &[String],
-    base_dir: &Path,
-) -> bool {
-    let excludes: Vec<&str> = override_patterns(patterns)
-        .filter_map(|pattern| pattern.strip_prefix('!'))
-        .collect();
-    let force_includes: Vec<&str> = override_patterns(patterns)
-        .filter_map(|pattern| pattern.strip_prefix('+'))
-        .collect();
-    let force_excludes: Vec<&str> = override_patterns(patterns)
-        .filter_map(|pattern| pattern.strip_prefix('-'))
-        .collect();
+/// Classify each entry once for both auto-discovery and explicit lists.
+#[derive(Default)]
+pub(super) struct Patterns<'a> {
+    includes: Vec<&'a str>,
+    excludes: Vec<&'a str>,
+    force_includes: Vec<&'a str>,
+    force_excludes: Vec<&'a str>,
+}
 
-    let mut enabled = true;
-    if !excludes.is_empty() && matches_any_pattern(file_path, &excludes, base_dir) {
-        enabled = false;
+impl<'a> Patterns<'a> {
+    pub(super) fn new(patterns: impl Iterator<Item = &'a str>) -> Self {
+        let mut groups = Self::default();
+        for pattern in patterns {
+            if let Some(rest) = pattern.strip_prefix('+') {
+                groups.force_includes.push(rest);
+            } else if let Some(rest) = pattern.strip_prefix('-') {
+                groups.force_excludes.push(rest);
+            } else if let Some(rest) = pattern.strip_prefix('!') {
+                groups.excludes.push(rest);
+            } else {
+                groups.includes.push(pattern);
+            }
+        }
+        groups
     }
-    if !force_includes.is_empty() && matches_any_exact_pattern(file_path, &force_includes, base_dir)
-    {
-        enabled = true;
+
+    /// Auto-discovery ignores includes. The exact `-` exclusion wins
+    /// over `+`, which in turn overrides the `!` glob exclusion.
+    pub(super) fn enabled_by_overrides(&self, file_path: &Path, base_dir: &Path) -> bool {
+        let excluded =
+            !self.excludes.is_empty() && matches_any_pattern(file_path, &self.excludes, base_dir);
+        let force_include = matches_any_exact_pattern(file_path, &self.force_includes, base_dir);
+        let force_exclude = matches_any_exact_pattern(file_path, &self.force_excludes, base_dir);
+        (!excluded || force_include) && !force_exclude
     }
-    if !force_excludes.is_empty() && matches_any_exact_pattern(file_path, &force_excludes, base_dir)
-    {
-        enabled = false;
-    }
-    enabled
 }
 
 /// Apply include/exclude/force-include/force-exclude patterns to a list of
@@ -227,21 +220,12 @@ pub(crate) fn apply_patterns(
     patterns: &[String],
     base_dir: &Path,
 ) -> Vec<PathBuf> {
-    let mut includes: Vec<&str> = Vec::new();
-    let mut excludes: Vec<&str> = Vec::new();
-    let mut force_includes: Vec<&str> = Vec::new();
-    let mut force_excludes: Vec<&str> = Vec::new();
-    for pattern in patterns {
-        if let Some(rest) = pattern.strip_prefix('+') {
-            force_includes.push(rest);
-        } else if let Some(rest) = pattern.strip_prefix('-') {
-            force_excludes.push(rest);
-        } else if let Some(rest) = pattern.strip_prefix('!') {
-            excludes.push(rest);
-        } else {
-            includes.push(pattern);
-        }
-    }
+    let Patterns {
+        includes,
+        excludes,
+        force_includes,
+        force_excludes,
+    } = Patterns::new(patterns.iter().map(String::as_str));
 
     let mut result: Vec<PathBuf> = if includes.is_empty() {
         all_paths.to_vec()

@@ -4,9 +4,15 @@
 
 use anyhow::{bail, Result};
 
-use super::manager::{PackageManager, ProgressAction};
+use super::manager::{entry_source, source_identity, PackageManager, ProgressAction};
 use super::npm;
-use super::source::{parse_source, GitSource, NpmSource, ParsedSource, SourceScope, UserOrProject};
+use super::source::{parse_source, NpmSource, ParsedSource, UserOrProject};
+
+struct UpdateTarget<'a, T> {
+    source: &'a str,
+    parsed: T,
+    scope: UserOrProject,
+}
 
 impl PackageManager {
     /// Update configured packages. With a source, only packages with the same
@@ -17,58 +23,43 @@ impl PackageManager {
     /// Returns an error when a given source matches no configured package,
     /// or when a package's update or reinstall fails.
     pub fn update(&mut self, source: Option<&str>) -> Result<()> {
-        let identity = source.map(|source| self.get_source_match_key_for_input(source));
-        let mut matched = false;
-        let mut update_sources: Vec<(String, UserOrProject)> = Vec::new();
-
-        for scope in [UserOrProject::User, UserOrProject::Project] {
-            for entry in self.packages_for_scope(scope).unwrap_or_default() {
-                let (source_str, _) = super::manager::split_entry(&entry);
-                if let Some(identity) = &identity {
-                    if &self.get_source_match_key_for_settings(&source_str, scope) != identity {
-                        continue;
-                    }
+        let identity = source.map(|source| source_identity(&parse_source(source), self.cwd()));
+        let configured = self.effective_packages();
+        let mut sources = Vec::new();
+        for (scope, entries) in configured {
+            let base = self.base_dir_for_scope(scope.into());
+            for entry in entries {
+                let candidate = entry_source(entry).unwrap_or_default();
+                if identity
+                    .as_ref()
+                    .is_none_or(|key| source_identity(&parse_source(candidate), &base) == *key)
+                {
+                    sources.push((candidate, scope));
                 }
-                matched = true;
-                update_sources.push((source_str, scope));
             }
         }
-
-        if let Some(source) = source {
-            if !matched {
-                let configured = [
-                    self.packages_for_scope(UserOrProject::User)
-                        .unwrap_or_default(),
-                    self.packages_for_scope(UserOrProject::Project)
-                        .unwrap_or_default(),
-                ]
-                .concat();
-                bail!(Self::build_no_matching_package_message(source, &configured));
-            }
+        if let Some(source) = source.filter(|_| sources.is_empty()) {
+            let entries = configured.into_iter().flat_map(|(_, entries)| entries);
+            bail!(Self::build_no_matching_package_message(source, entries));
         }
-
-        self.update_configured_sources(update_sources)
-    }
-
-    fn update_configured_sources(&mut self, sources: Vec<(String, UserOrProject)>) -> Result<()> {
-        if super::is_offline_mode_enabled() || sources.is_empty() {
+        if super::is_offline_mode_enabled() {
             return Ok(());
         }
 
-        let mut npm_candidates: Vec<NpmUpdateTarget> = Vec::new();
-        let mut git_candidates: Vec<GitUpdateTarget> = Vec::new();
-
+        // Validate every selected source before any probes or installs.
+        let mut npm_candidates = Vec::new();
+        let mut git_candidates = Vec::new();
         for (source, scope) in sources {
-            match parse_source(&source)? {
+            match parse_source(source)? {
                 ParsedSource::Local(_) => {}
                 ParsedSource::Npm(parsed) if parsed.pinned => {}
                 ParsedSource::Git(parsed) if parsed.pinned => {}
-                ParsedSource::Npm(parsed) => npm_candidates.push(NpmUpdateTarget {
+                ParsedSource::Npm(parsed) => npm_candidates.push(UpdateTarget {
                     source,
                     parsed,
                     scope,
                 }),
-                ParsedSource::Git(parsed) => git_candidates.push(GitUpdateTarget {
+                ParsedSource::Git(parsed) => git_candidates.push(UpdateTarget {
                     source,
                     parsed,
                     scope,
@@ -77,40 +68,25 @@ impl PackageManager {
         }
 
         // Probe each npm package; missing or unreadable versions always update.
-        let mut npm_updates: Vec<NpmUpdateTarget> = Vec::new();
-        for candidate in npm_candidates {
-            if self.should_update_npm_source(&candidate.parsed, candidate.scope) {
-                npm_updates.push(candidate);
-            }
-        }
-
-        let mut user_batch: Vec<&NpmUpdateTarget> = Vec::new();
-        let mut project_batch: Vec<&NpmUpdateTarget> = Vec::new();
-        for candidate in &npm_updates {
-            match candidate.scope {
-                UserOrProject::User => user_batch.push(candidate),
-                UserOrProject::Project => project_batch.push(candidate),
-            }
-        }
-        if !user_batch.is_empty() {
-            self.update_npm_batch(&user_batch, UserOrProject::User)?;
-        }
-        if !project_batch.is_empty() {
-            self.update_npm_batch(&project_batch, UserOrProject::Project)?;
-        }
+        let (user_batch, project_batch): (Vec<_>, Vec<_>) = npm_candidates
+            .into_iter()
+            .filter(|candidate| self.should_update_npm_source(&candidate.parsed, candidate.scope))
+            .partition(|candidate| candidate.scope == UserOrProject::User);
+        self.update_npm_batch(&user_batch, UserOrProject::User)?;
+        self.update_npm_batch(&project_batch, UserOrProject::Project)?;
 
         for candidate in git_candidates {
             self.with_progress(
                 ProgressAction::Update,
-                &candidate.source,
-                &format!("Updating {}...", candidate.source),
-                move |manager| {
-                    let npm_command = manager.settings_npm_command();
+                candidate.source,
+                format!("Updating {}...", candidate.source),
+                || {
+                    let npm_command = self.settings_npm_command();
                     super::git::update_git(
                         &candidate.parsed,
-                        SourceScope::from(candidate.scope),
-                        manager.cwd(),
-                        manager.agent_dir(),
+                        candidate.scope.into(),
+                        self.cwd(),
+                        self.agent_dir(),
                         npm_command.as_deref(),
                     )
                 },
@@ -129,32 +105,26 @@ impl PackageManager {
         let Some(installed_version) = installed_version else {
             return true;
         };
-        match self.latest_npm_version(&source.name) {
-            // Preserve the existing update policy when the lookup fails.
-            Ok(latest) => latest != installed_version,
-            Err(_) => true,
-        }
+        // Preserve the existing update policy when the lookup fails.
+        self.latest_npm_version(&source.name).ok() != Some(installed_version)
     }
 
     /// One batched npm install per scope, labeled with the single source or
     /// the scope-wide label.
     fn update_npm_batch(
-        &mut self,
-        sources: &[&NpmUpdateTarget],
+        &self,
+        sources: &[UpdateTarget<'_, NpmSource>],
         scope: UserOrProject,
     ) -> Result<()> {
         if sources.is_empty() {
             return Ok(());
         }
-        let source_label = if sources.len() == 1 {
-            sources[0].source.clone()
+        let batch_label;
+        let source_label = if let [single] = sources {
+            single.source
         } else {
-            format!("{} npm packages", scope.as_str())
-        };
-        let message = if sources.len() == 1 {
-            format!("Updating {}...", sources[0].source)
-        } else {
-            format!("Updating {} npm packages...", scope.as_str())
+            batch_label = format!("{} npm packages", scope.as_str());
+            &batch_label
         };
         let specs: Vec<String> = sources
             .iter()
@@ -162,51 +132,37 @@ impl PackageManager {
             .collect();
         self.with_progress(
             ProgressAction::Update,
-            &source_label,
-            &message,
-            move |manager| manager.install_npm_batch(&specs, scope),
+            source_label,
+            format!("Updating {source_label}..."),
+            || self.install_npm_batch(&specs, scope),
         )
     }
 
     /// `No matching package found for <source>` with the configured source the
     /// input most plausibly meant, if any.
-    fn build_no_matching_package_message(source: &str, configured: &[serde_json::Value]) -> String {
+    fn build_no_matching_package_message<'a>(
+        source: &str,
+        configured: impl Iterator<Item = &'a serde_json::Value>,
+    ) -> String {
         let trimmed = source.trim();
-        for entry in configured {
-            let (candidate, _) = super::manager::split_entry(entry);
-            match parse_source(&candidate) {
-                Ok(ParsedSource::Npm(parsed)) => {
-                    if trimmed == parsed.name || trimmed == parsed.spec {
-                        return format!(
-                            "No matching package found for {source}. Did you mean {candidate}?"
-                        );
-                    }
-                }
+        for candidate in configured.filter_map(entry_source) {
+            let matches = match parse_source(candidate) {
+                Ok(ParsedSource::Npm(parsed)) => trimmed == parsed.name || trimmed == parsed.spec,
                 Ok(ParsedSource::Git(parsed)) => {
                     let shorthand = format!("{}/{}", parsed.host, parsed.path);
-                    let with_ref = parsed.r#ref.as_ref().map(|r| format!("{shorthand}@{r}"));
-                    if trimmed == shorthand || with_ref.is_some_and(|with_ref| trimmed == with_ref)
-                    {
-                        return format!(
-                            "No matching package found for {source}. Did you mean {candidate}?"
-                        );
-                    }
+                    trimmed == shorthand
+                        || parsed
+                            .r#ref
+                            .is_some_and(|r| trimmed == format!("{shorthand}@{r}"))
                 }
-                Ok(ParsedSource::Local(_)) | Err(_) => {}
+                Ok(ParsedSource::Local(_)) | Err(_) => false,
+            };
+            if matches {
+                return format!(
+                    "No matching package found for {source}. Did you mean {candidate}?"
+                );
             }
         }
         format!("No matching package found for {source}")
     }
-}
-
-struct NpmUpdateTarget {
-    source: String,
-    parsed: NpmSource,
-    scope: UserOrProject,
-}
-
-struct GitUpdateTarget {
-    source: String,
-    parsed: GitSource,
-    scope: UserOrProject,
 }

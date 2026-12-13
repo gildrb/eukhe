@@ -53,10 +53,6 @@ fn classify(path: &Path) -> (bool, bool) {
     }
 }
 
-fn is_node_modules(name: &str, skip_node_modules: bool) -> bool {
-    skip_node_modules && name == "node_modules"
-}
-
 /// Ordered gitignore-style rule set, added incrementally as the walk enters
 /// nested directories (patterns from nested files are prefixed with their
 /// directory, so a single root-relative matcher stays correct). Broken
@@ -219,10 +215,7 @@ impl IgnoreMatcher {
 /// negation-prefixed pattern (or `None` for blank/comment lines).
 fn prefix_ignore_pattern(line: &str, prefix: &str) -> Option<String> {
     let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.starts_with('#') && !trimmed.starts_with("\\#") {
+    if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
     }
 
@@ -238,15 +231,10 @@ fn prefix_ignore_pattern(line: &str, prefix: &str) -> Option<String> {
         pattern = rest;
     }
 
-    let prefixed = if prefix.is_empty() {
-        pattern.to_string()
-    } else {
-        format!("{prefix}{pattern}")
-    };
     if negated {
-        Some(format!("!{prefixed}"))
+        Some(format!("!{prefix}{pattern}"))
     } else {
-        Some(prefixed)
+        Some(format!("{prefix}{pattern}"))
     }
 }
 
@@ -284,32 +272,28 @@ pub(crate) fn collect_files(
     diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
     let mut matcher = IgnoreMatcher::new();
-    let files = collect_files_inner(dir, kind, true, &mut matcher, dir);
+    let files = collect_files_inner(dir, kind, &mut matcher, dir);
     diagnostics.append(&mut matcher.diagnostics);
     files
 }
 
-/// One directory entry a walk considers: whether it is a directory or a
-/// file (through symlinks), and whether the ignore rules ignore it.
+/// An entry admitted by the ignore rules, classified through symlinks.
 struct Listed {
     entry: DirEntry,
     is_dir: bool,
     is_file: bool,
-    ignored: bool,
 }
 
-/// The entries of `dir` (sorted by name) whose name `keep` admits, each
-/// classified and decided by the ignore rules (paths relative to `root`)
-/// in one core call.
-fn listing(
-    dir: &Path,
-    root: &Path,
-    matcher: &IgnoreMatcher,
-    keep: impl Fn(&str) -> bool,
-) -> Vec<Listed> {
+/// Every walk skips dotfiles and `node_modules`. Decide the remaining
+/// root-relative paths in one core call and preserve the sorted order.
+fn listing(dir: &Path, root: &Path, matcher: &mut IgnoreMatcher) -> Vec<Listed> {
+    if !dir.exists() {
+        return Vec::new();
+    }
+    matcher.add_rules(dir, root);
     let kept: Vec<(DirEntry, bool, bool)> = read_entries_sorted(dir)
         .into_iter()
-        .filter(|entry| keep(&entry.name))
+        .filter(|entry| !entry.name.starts_with('.') && entry.name != "node_modules")
         .map(|entry| {
             let (is_dir, is_file) = classify(&entry.path);
             (entry, is_dir, is_file)
@@ -321,11 +305,11 @@ fn listing(
         .collect();
     kept.into_iter()
         .zip(matcher.ignored(&paths))
-        .map(|((entry, is_dir, is_file), ignored)| Listed {
+        .filter(|(_, ignored)| !ignored)
+        .map(|((entry, is_dir, is_file), _)| Listed {
             entry,
             is_dir,
             is_file,
-            ignored,
         })
         .collect()
 }
@@ -333,29 +317,13 @@ fn listing(
 fn collect_files_inner(
     dir: &Path,
     kind: FileKind,
-    skip_node_modules: bool,
     matcher: &mut IgnoreMatcher,
     root: &Path,
 ) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    if !dir.exists() {
-        return files;
-    }
-    matcher.add_rules(dir, root);
-    for listed in listing(dir, root, matcher, |name| {
-        !name.starts_with('.') && !is_node_modules(name, skip_node_modules)
-    }) {
-        if listed.ignored {
-            continue;
-        }
+    for listed in listing(dir, root, matcher) {
         if listed.is_dir {
-            files.extend(collect_files_inner(
-                &listed.entry.path,
-                kind,
-                skip_node_modules,
-                matcher,
-                root,
-            ));
+            files.extend(collect_files_inner(&listed.entry.path, kind, matcher, root));
         } else if listed.is_file && kind.matches(&listed.entry.name) {
             files.push(listed.entry.path);
         }
@@ -384,17 +352,12 @@ fn collect_skill_entries_inner(
     root: &Path,
 ) -> Vec<PathBuf> {
     let mut entries = Vec::new();
-    if !dir.exists() {
-        return entries;
-    }
-    matcher.add_rules(dir, root);
-    let listed = listing(dir, root, matcher, |name| {
-        !name.starts_with('.') && !is_node_modules(name, true)
-    });
+    let listed = listing(dir, root, matcher);
 
-    if let Some(skill) = listed.iter().find(|listed| {
-        listed.entry.name == "SKILL.md" && !listed.is_dir && listed.is_file && !listed.ignored
-    }) {
+    if let Some(skill) = listed
+        .iter()
+        .find(|listed| listed.entry.name == "SKILL.md" && listed.is_file)
+    {
         entries.push(skill.entry.path.clone());
         return entries;
     }
@@ -403,15 +366,13 @@ fn collect_skill_entries_inner(
         // Root markdown skills apply only in `pi` mode at the scan root.
         if mode == SkillDiscoveryMode::Pi
             && dir == root
-            && !listed.is_dir
             && listed.is_file
             && extension_is(&listed.entry.name, &["md"])
-            && !listed.ignored
         {
             entries.push(listed.entry.path);
             continue;
         }
-        if !listed.is_dir || listed.ignored {
+        if !listed.is_dir {
             continue;
         }
         entries.extend(collect_skill_entries_inner(
@@ -446,19 +407,13 @@ fn collect_top_level_files(
     diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
     let mut entries = Vec::new();
-    if !dir.exists() {
-        return entries;
-    }
     let mut matcher = IgnoreMatcher::new();
-    matcher.add_rules(dir, dir);
-    diagnostics.append(&mut matcher.diagnostics);
-    for listed in listing(dir, dir, &matcher, |name| {
-        !name.starts_with('.') && !is_node_modules(name, true)
-    }) {
-        if !listed.ignored && !listed.is_dir && listed.is_file && kind.matches(&listed.entry.name) {
+    for listed in listing(dir, dir, &mut matcher) {
+        if listed.is_file && kind.matches(&listed.entry.name) {
             entries.push(listed.entry.path);
         }
     }
+    diagnostics.append(&mut matcher.diagnostics);
     entries
 }
 
@@ -479,7 +434,7 @@ fn is_missing(path: &Path, error: &std::io::Error) -> bool {
 /// nothing.
 pub(crate) fn read_pi_manifest(
     package_root: &Path,
-) -> Result<Option<super::PiManifest>, Box<ResourceDiagnostic>> {
+) -> Result<Option<super::ResourceLists>, Box<ResourceDiagnostic>> {
     let package_json = package_root.join("package.json");
     // The diagnostic renders the reason once.
     let broken = |reason: PiManifestError| {
@@ -504,7 +459,7 @@ pub(crate) fn read_pi_manifest(
     let Some(pi) = pi.as_object() else {
         return Err(broken(PiManifestError::PiNotAnObject));
     };
-    Ok(Some(super::PiManifest {
+    Ok(Some(super::ResourceLists {
         skills: string_array(pi, "skills").map_err(broken)?,
         prompts: string_array(pi, "prompts").map_err(broken)?,
         themes: string_array(pi, "themes").map_err(broken)?,
@@ -569,39 +524,15 @@ pub(crate) fn collect_resource_files(
     }
 }
 
-/// Find the nearest ancestor containing a `.git` entry.
-fn find_git_repo_root(start_dir: &Path) -> Option<PathBuf> {
-    let mut dir = start_dir.to_path_buf();
-    loop {
-        if dir.join(".git").exists() {
-            return Some(dir);
-        }
-        let parent = dir.parent()?;
-        if parent == dir {
-            return None;
-        }
-        dir = parent.to_path_buf();
-    }
-}
-
 /// Every ancestor's `.agents/skills` directory from the start dir up to the
 /// git repo root (or the filesystem root outside a repo), nearest first.
 pub(crate) fn collect_ancestor_agents_skill_dirs(start_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    let git_root = find_git_repo_root(start_dir);
-    let mut dir = start_dir.to_path_buf();
-    loop {
+    for dir in start_dir.ancestors() {
         dirs.push(dir.join(".agents").join("skills"));
-        if git_root.as_deref() == Some(dir.as_path()) {
+        if dir.join(".git").exists() {
             break;
         }
-        let Some(parent) = dir.parent() else {
-            break;
-        };
-        if parent == dir {
-            break;
-        }
-        dir = parent.to_path_buf();
     }
     dirs
 }

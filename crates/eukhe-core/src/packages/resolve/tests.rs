@@ -555,6 +555,34 @@ fn manifest_expands_positive_glob_entries_before_collecting_skills() {
 // -- pattern filtering: package filters ------------------------------------------
 
 #[test]
+fn omitted_and_empty_manifest_lists_have_distinct_filter_fallbacks() {
+    let mut fixture = Fixture::new();
+    let root = fixture.temp_dir.join("filtered");
+    let prompt = root.join("prompts/one.md");
+    let theme = root.join("themes/one.json");
+    write(&root.join("package.json"), r#"{"pi":{"prompts":[]}}"#);
+    write(&prompt, "A prompt");
+    write(&theme, "{}");
+
+    fixture.set_user_packages(serde_json::json!([root]));
+    assert_eq!(
+        package_paths(&fixture.manager.resolve().unwrap()),
+        Vec::<PathBuf>::new()
+    );
+
+    fixture.set_user_packages(serde_json::json!([{"source": root}]));
+    assert_eq!(
+        package_paths(&fixture.manager.resolve().unwrap()),
+        std::slice::from_ref(&theme)
+    );
+
+    fixture.set_user_packages(serde_json::json!([{"source": root, "prompts": []}]));
+    let result = fixture.manager.resolve().unwrap();
+    assert!(is_disabled(&result.prompts, "one.md"));
+    assert_eq!(package_paths(&result), [prompt, theme]);
+}
+
+#[test]
 fn user_filters_layer_on_top_of_manifest_filters() {
     let mut fixture = Fixture::new();
     let pkg_dir = fixture.temp_dir.join("layered-pkg");

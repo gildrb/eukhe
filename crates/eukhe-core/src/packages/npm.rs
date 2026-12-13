@@ -40,7 +40,7 @@ pub fn git_dependency_install_args(configured: Option<&[String]>) -> &'static [&
 }
 
 /// Ask npm for the global module root (`npm root -g`; bun uses its own
-/// layout). The caller caches per npm-command identity.
+/// layout).
 pub fn discover_global_npm_root(command: &str, args: &[String]) -> Result<PathBuf> {
     if command == "bun" {
         let bin_dir =
@@ -110,10 +110,7 @@ pub fn npm_install_path(
     global_root: &Path,
 ) -> PathBuf {
     match scope {
-        SourceScope::Temporary => super::temporary_dir("npm", None)
-            .join("node_modules")
-            .join(&source.name),
-        SourceScope::Project => project_npm_root(cwd)
+        SourceScope::Temporary | SourceScope::Project => npm_install_root(scope, cwd, global_root)
             .join("node_modules")
             .join(&source.name),
         SourceScope::User => global_root.join(&source.name),

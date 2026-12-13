@@ -273,6 +273,42 @@ fn npm_install_list_remove_flow() {
 }
 
 #[test]
+fn npm_updates_probe_both_scopes_before_installing_user_then_project() {
+    let _guard = super::test_support::ENV_MUTEX.lock().unwrap();
+    let sandbox = Sandbox::new("npm-both");
+    std::fs::write(
+        sandbox.agent_dir.join("settings.json"),
+        serde_json::json!({
+            "npmCommand": [sandbox.npm_shim],
+            "trustedProjects": [sandbox.cwd],
+            "packages": ["npm:fake-pkg"],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut manager = sandbox.manager();
+    manager
+        .install_and_persist("npm:fake-pkg", UserOrProject::Project)
+        .unwrap();
+    std::fs::write(
+        sandbox.root.join("fixtures/fake-pkg/version.txt"),
+        "\"2.0.0\"",
+    )
+    .unwrap();
+    manager.update(None).unwrap();
+    let prefix = sandbox.cwd.join(super::CONFIG_DIR_NAME).join("npm");
+    let prefix = prefix.display();
+    assert_eq!(
+        sandbox.log(),
+        format!(
+            "npm root -g\nnpm install fake-pkg --prefix {prefix}\n\
+                 npm root -g\nnpm root -g\nnpm view fake-pkg version --json\n\
+                 npm install -g fake-pkg@latest\nnpm install fake-pkg@latest --prefix {prefix}\n"
+        )
+    );
+}
+
+#[test]
 fn npm_update_skips_matching_versions() {
     let _guard = super::test_support::ENV_MUTEX.lock().unwrap();
     let sandbox = Sandbox::new("npm-update-match");
