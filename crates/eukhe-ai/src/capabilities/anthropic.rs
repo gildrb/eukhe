@@ -5,8 +5,10 @@
 use eukhe_types::pi_ai::{JsonObject, JsonValue, ProviderHeaders, TranscriptContext};
 use serde_json::json;
 
-use super::http::{api_key, count, header_source, send, unexpected, unversioned_root, Body, Call};
-use super::{ListedModel, TokenCount, WebSearchRequest, WebSearchResult, WebSource};
+use super::http::{
+    api_key, count, header_source, send, token_count, unexpected, unversioned_root, Body, Call,
+};
+use super::{ListedModel, TokenCount, WebSearchRequest, WebSearchResult};
 use crate::api::anthropic_messages::params::build_params;
 use crate::api::anthropic_messages::tags::BlockType;
 use crate::api::anthropic_messages::{client_version, is_oauth_token, AnthropicOptions};
@@ -88,9 +90,7 @@ pub(crate) async fn count_tokens(
         },
     )
     .await?;
-    let input_tokens =
-        count(body.get("input_tokens")).ok_or_else(|| unexpected(LABEL, "token count"))?;
-    Ok(TokenCount { input_tokens })
+    token_count(LABEL, body.get("input_tokens"))
 }
 
 /// Every model the key can use, across all catalog pages.
@@ -102,12 +102,9 @@ pub(crate) async fn list_models(
     let key = api_key(model, options)?;
     let root = unversioned_root(&model.base_url);
     let mut listed = Vec::new();
-    let mut after: Option<String> = None;
+    let first_page = || format!("{root}/v1/models?limit={MODELS_PAGE_LIMIT}");
+    let mut url = first_page();
     loop {
-        let url = match &after {
-            Some(last) => format!("{root}/v1/models?limit={MODELS_PAGE_LIMIT}&after_id={last}"),
-            None => format!("{root}/v1/models?limit={MODELS_PAGE_LIMIT}"),
-        };
         let body = send(
             model,
             options,
@@ -139,34 +136,17 @@ pub(crate) async fn list_models(
                 ..ListedModel::default()
             });
         }
-        let has_more = body.get("has_more").and_then(JsonValue::as_bool) == Some(true);
-        let last_id = body
+        if body.get("has_more").and_then(JsonValue::as_bool) != Some(true) {
+            return Ok(listed);
+        }
+        let last = body
             .get("last_id")
             .and_then(JsonValue::as_str)
-            .map(str::to_owned);
-        match (has_more, last_id) {
-            (true, Some(last)) => after = Some(last),
-            (true, None) => return Err(unexpected(LABEL, "model list page")),
-            (false, _) => return Ok(listed),
-        }
+            .ok_or_else(|| unexpected(LABEL, "model list page"))?;
+        url = first_page();
+        url.push_str("&after_id=");
+        url.push_str(last);
     }
-}
-
-/// Adds `url` to `sources` unless an earlier source has it.
-fn add_source(sources: &mut Vec<WebSource>, entry: &JsonValue) {
-    let Some(url) = entry.get("url").and_then(JsonValue::as_str) else {
-        return;
-    };
-    if sources.iter().any(|source| source.url == url) {
-        return;
-    }
-    sources.push(WebSource {
-        url: url.to_owned(),
-        title: entry
-            .get("title")
-            .and_then(JsonValue::as_str)
-            .map(str::to_owned),
-    });
 }
 
 /// The answer to `request.query`, researched with Anthropic's server-side
@@ -202,30 +182,27 @@ pub(crate) async fn web_search(
         .get("content")
         .and_then(JsonValue::as_array)
         .ok_or_else(|| unexpected(LABEL, "web search answer"))?;
-    let mut answer = String::new();
-    let mut sources = Vec::new();
+    let mut result = WebSearchResult::new(String::new());
     for block in blocks {
         match wire_type(block) {
             Some(BlockType::Text) => {
-                if let Some(text) = block.get("text").and_then(JsonValue::as_str) {
-                    answer.push_str(text);
-                }
+                result.add_text(block);
                 for citation in block
                     .get("citations")
                     .and_then(JsonValue::as_array)
                     .into_iter()
                     .flatten()
                 {
-                    add_source(&mut sources, citation);
+                    result.add_source(citation, "url");
                 }
             }
             Some(BlockType::WebSearchToolResult) => match block.get("content") {
                 Some(JsonValue::Array(results)) => {
-                    for result in results
+                    for entry in results
                         .iter()
                         .filter(|result| wire_type(result) == Some(BlockType::WebSearchResult))
                     {
-                        add_source(&mut sources, result);
+                        result.add_source(entry, "url");
                     }
                 }
                 Some(failure) => {
@@ -251,13 +228,14 @@ pub(crate) async fn web_search(
             | None => {}
         }
     }
-    Ok(WebSearchResult { answer, sources })
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::capabilities::mock_server::{headers, model, options, serve, Recorded, Reply};
+    use crate::capabilities::WebSource;
     use crate::utils::transcript::normalize_context;
 
     fn claude(root: &str) -> Model {

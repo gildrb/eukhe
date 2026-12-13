@@ -7,10 +7,11 @@
 use eukhe_types::pi_ai::{JsonObject, JsonValue, TranscriptContext};
 use serde_json::json;
 
-use super::http::{api_key, count, header_source, send, trimmed, unexpected, Body, Call};
-use super::{
-    EmbedRequest, Embeddings, ListedModel, TokenCount, WebSearchRequest, WebSearchResult, WebSource,
+use super::http::{
+    api_key, count, header_source, items, send, token_count, trimmed, unexpected, vector, Body,
+    Call,
 };
+use super::{EmbedRequest, Embeddings, ListedModel, TokenCount, WebSearchRequest, WebSearchResult};
 use crate::api::constrained_sampling::{StrictPlan, StrictSupport};
 use crate::api::google_shared::{convert_messages, convert_tools, ToolSchemaField};
 use crate::quirks::Quirks;
@@ -74,9 +75,7 @@ pub(crate) async fn count_tokens(
         },
     )
     .await?;
-    let input_tokens =
-        count(body.get("totalTokens")).ok_or_else(|| unexpected(LABEL, "token count"))?;
-    Ok(TokenCount { input_tokens })
+    token_count(LABEL, body.get("totalTokens"))
 }
 
 /// Every model the key can use, across all pages.
@@ -87,13 +86,9 @@ pub(crate) async fn list_models(
 ) -> Result<Vec<ListedModel>, Thrown> {
     let key = api_key(model, options)?;
     let mut listed = Vec::new();
-    let mut page_token: Option<String> = None;
+    let first_page = || format!("{}/models?pageSize=1000", trimmed(&model.base_url));
+    let mut url = first_page();
     loop {
-        let mut url = format!("{}/models?pageSize=1000", trimmed(&model.base_url));
-        if let Some(token) = &page_token {
-            url.push_str("&pageToken=");
-            url.extend(url::form_urlencoded::byte_serialize(token.as_bytes()));
-        }
         let body = send(
             model,
             options,
@@ -135,14 +130,16 @@ pub(crate) async fn list_models(
                 ..ListedModel::default()
             });
         }
-        page_token = body
+        let Some(token) = body
             .get("nextPageToken")
             .and_then(JsonValue::as_str)
             .filter(|token| !token.is_empty())
-            .map(str::to_owned);
-        if page_token.is_none() {
+        else {
             return Ok(listed);
-        }
+        };
+        url = first_page();
+        url.push_str("&pageToken=");
+        url.extend(url::form_urlencoded::byte_serialize(token.as_bytes()));
     }
 }
 
@@ -176,19 +173,12 @@ pub(crate) async fn embed(
         },
     )
     .await?;
-    let vectors = body
-        .get("embeddings")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| unexpected(LABEL, "embedding response"))?
-        .iter()
-        .map(|embedding| {
-            embedding
-                .get("values")
-                .and_then(JsonValue::as_array)
-                .and_then(|values| values.iter().map(JsonValue::as_f64).collect())
-                .ok_or_else(|| unexpected(LABEL, "embedding response"))
-        })
-        .collect::<Result<Vec<Vec<f64>>, Thrown>>()?;
+    let vectors = items(
+        LABEL,
+        "embedding response",
+        body.get("embeddings"),
+        |embedding| vector(embedding.get("values")),
+    )?;
     Ok(Embeddings {
         model: request.model.clone(),
         vectors,
@@ -238,27 +228,15 @@ pub(crate) async fn web_search(
                 .filter_map(|part| part.get("text").and_then(JsonValue::as_str))
                 .collect()
         });
-    let mut sources: Vec<WebSource> = Vec::new();
+    let mut result = WebSearchResult::new(answer);
     let chunks = candidate
         .pointer("/groundingMetadata/groundingChunks")
         .and_then(JsonValue::as_array)
         .map_or(&[][..], Vec::as_slice);
     for web in chunks.iter().filter_map(|chunk| chunk.get("web")) {
-        let Some(url) = web.get("uri").and_then(JsonValue::as_str) else {
-            continue;
-        };
-        if sources.iter().any(|source| source.url == url) {
-            continue;
-        }
-        sources.push(WebSource {
-            url: url.to_owned(),
-            title: web
-                .get("title")
-                .and_then(JsonValue::as_str)
-                .map(str::to_owned),
-        });
+        result.add_source(web, "uri");
     }
-    Ok(WebSearchResult { answer, sources })
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -266,6 +244,7 @@ mod tests {
     use super::*;
     use crate::api::google_shared::test_support::context;
     use crate::capabilities::mock_server::{headers, model, options, serve, Recorded, Reply};
+    use crate::capabilities::WebSource;
 
     const API: &str = "google-generative-ai";
 

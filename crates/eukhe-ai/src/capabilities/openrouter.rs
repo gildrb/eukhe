@@ -1,6 +1,6 @@
 //! images of the `openrouter-images` API as generated images.
 
-use super::http::{api_key, header_source, send, unexpected, v1_root, Body, Call};
+use super::http::{required_auth, send, unexpected, v1_root, Body, Call};
 use super::{AccountUsage, GeneratedImage};
 use crate::types::{Model, ProviderRequestOptions};
 use crate::utils::diagnostics::Thrown;
@@ -28,14 +28,14 @@ pub(crate) async fn usage(
     model: &Model,
     options: &ProviderRequestOptions,
 ) -> Result<AccountUsage, Thrown> {
-    let key = api_key(model, options)?;
+    let defaults = required_auth(model, options)?;
     let body = send(
         model,
         options,
         Call {
             label: LABEL,
             url: format!("{}/key", v1_root(&model.base_url)),
-            defaults: header_source([("authorization", format!("Bearer {key}"))]),
+            defaults,
             body: Body::Get,
         },
     )

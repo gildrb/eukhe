@@ -5,11 +5,10 @@
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 
-use super::parse::{epoch_ms, get_json, header_number, iso_ms, number, permille};
-use super::{CredentialId, CredentialKind, PlanCredential, PlanQuota, QuotaBoard, QuotaError};
+use super::parse::{epoch_ms, header_number, iso_ms, number, permille, reading};
+use super::{CredentialId, PlanCredential, PlanQuota, QuotaBoard, UsageEndpoint};
 use super::{QuotaSource, QuotaWindow};
 use crate::api::anthropic_messages::client_version::PINNED;
-use crate::api::anthropic_messages::is_oauth_token;
 use crate::auth::oauth::http::FetchRequest;
 
 pub(super) const PROVIDER: &str = "anthropic";
@@ -46,48 +45,30 @@ pub(super) fn parse_headers(provider: &str, headers: &HeaderMap, now_ms: u64) ->
             })
         })
         .collect();
-    (!windows.is_empty()).then(|| PlanQuota {
-        provider: provider.to_owned(),
-        plan: None,
-        windows,
-        read_at_ms: now_ms,
-        source: QuotaSource::Headers,
-    })
+    reading(provider, None, windows, now_ms, QuotaSource::Headers)
 }
 
-/// Read the plan usage endpoint. `None` for an API key.
-pub(super) async fn fetch(
-    credential: &PlanCredential<'_>,
-) -> Result<Option<PlanQuota>, QuotaError> {
-    let plan_login = match credential.kind {
-        CredentialKind::OAuth => true,
-        CredentialKind::ApiKey => is_oauth_token(credential.access),
-    };
-    if !plan_login {
-        return Ok(None);
-    }
+/// The plan login's usage endpoint.
+pub(super) fn endpoint(credential: &PlanCredential<'_>) -> UsageEndpoint {
     let request = FetchRequest::get(USAGE_URL)
         .header("accept", "application/json")
         .header("anthropic-beta", OAUTH_BETA)
         .header("user-agent", format!("claude-cli/{PINNED} (external, cli)"))
         .header("authorization", format!("Bearer {}", credential.access));
-    let body = get_json(request).await?;
-    Ok(parse_usage(&body, crate::utils::now_ms()))
+    UsageEndpoint {
+        request,
+        parse: parse_usage,
+    }
 }
 
 /// One `{utilization, resets_at}` bucket (utilization in percent) as a
 /// window.
-fn bucket(
-    label: &str,
-    minutes: u64,
-    used: Option<&Value>,
-    resets: Option<&Value>,
-) -> Option<QuotaWindow> {
+fn bucket(label: &str, minutes: u64, entry: &Value, field: &str) -> Option<QuotaWindow> {
     Some(QuotaWindow {
         label: label.to_owned(),
         window_minutes: Some(minutes),
-        used_permille: permille(number(used)?)?,
-        resets_at_ms: iso_ms(resets),
+        used_permille: permille(number(entry.get(field))?)?,
+        resets_at_ms: iso_ms(entry.get("resets_at")),
     })
 }
 
@@ -97,28 +78,22 @@ pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
         .get("limits")
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice);
-    let limit_of = |kind: &str| {
-        limits
-            .iter()
-            .find(|entry| entry.get("kind").and_then(Value::as_str) == Some(kind))
-    };
-    let legacy = |field: &str, label: &str, kind: Option<&str>| {
-        let from_field = body
-            .get(field)
-            .and_then(|b| bucket(label, 10_080, b.get("utilization"), b.get("resets_at")));
-        from_field.or_else(|| {
-            let entry = limit_of(kind?)?;
-            bucket(label, 10_080, entry.get("percent"), entry.get("resets_at"))
-        })
+    let legacy = |field: &str, label: &str, minutes, kind: Option<&str>| {
+        body.get(field)
+            .and_then(|entry| bucket(label, minutes, entry, "utilization"))
+            .or_else(|| {
+                let kind = kind?;
+                let entry = limits
+                    .iter()
+                    .find(|entry| entry.get("kind").and_then(Value::as_str) == Some(kind))?;
+                bucket(label, minutes, entry, "percent")
+            })
     };
     let mut windows: Vec<QuotaWindow> = [
-        legacy("five_hour", "5h", Some("session")).map(|w| QuotaWindow {
-            window_minutes: Some(300),
-            ..w
-        }),
-        legacy("seven_day", "7d", Some("weekly_all")),
-        legacy("seven_day_opus", "7d opus", None),
-        legacy("seven_day_sonnet", "7d sonnet", None),
+        legacy("five_hour", "5h", 300, Some("session")),
+        legacy("seven_day", "7d", 10_080, Some("weekly_all")),
+        legacy("seven_day_opus", "7d opus", 10_080, None),
+        legacy("seven_day_sonnet", "7d sonnet", 10_080, None),
     ]
     .into_iter()
     .flatten()
@@ -139,15 +114,9 @@ pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
         if windows.iter().any(|window| window.label == label) {
             continue;
         }
-        if let Some(window) = bucket(&label, 10_080, entry.get("percent"), entry.get("resets_at")) {
+        if let Some(window) = bucket(&label, 10_080, entry, "percent") {
             windows.push(window);
         }
     }
-    (!windows.is_empty()).then(|| PlanQuota {
-        provider: PROVIDER.to_owned(),
-        plan: None,
-        windows,
-        read_at_ms: now_ms,
-        source: QuotaSource::UsageEndpoint,
-    })
+    reading(PROVIDER, None, windows, now_ms, QuotaSource::UsageEndpoint)
 }

@@ -2,13 +2,16 @@
 //! (Mistral, xAI, `DeepSeek`, `OpenRouter`, llama.cpp): every endpoint
 //! sits under the base URL's `/v1` root.
 
-use eukhe_types::pi_ai::{JsonObject, JsonValue, ProviderHeaders, TranscriptContext};
+use eukhe_types::pi_ai::{JsonObject, JsonValue, TranscriptContext};
 use serde_json::json;
 
-use super::http::{api_key, count, header_source, send, unexpected, v1_root, Body, Call};
+use super::http::{
+    count, items, optional_auth, required_auth, send, token_count, unexpected, v1_root, vector,
+    Body, Call,
+};
 use super::{
     Compaction, EmbedRequest, Embeddings, GeneratedImage, GeneratedImages, ImageRequest,
-    ListedModel, TokenCount, WebSearchRequest, WebSearchResult, WebSource,
+    ListedModel, TokenCount, WebSearchRequest, WebSearchResult,
 };
 use crate::api::constrained_sampling::create_grammar_tool_input_properties;
 use crate::api::openai_responses::get_compat;
@@ -23,25 +26,6 @@ use crate::utils::transcript::{get_declared_tools, resolve_transcript_tools};
 use crate::utils::wire_type::wire_type;
 
 const LABEL: &str = "OpenAI";
-
-/// `authorization: Bearer <key>` when a key is configured; keyless hosts
-/// (llama.cpp) get no auth header.
-fn optional_auth(options: &ProviderRequestOptions) -> ProviderHeaders {
-    options
-        .api_key
-        .as_deref()
-        .filter(|key| !key.is_empty())
-        .map_or_default(|key| header_source([("authorization", format!("Bearer {key}"))]))
-}
-
-/// The auth header of a key the endpoint requires.
-fn required_auth(
-    model: &Model,
-    options: &ProviderRequestOptions,
-) -> Result<ProviderHeaders, Thrown> {
-    let key = api_key(model, options)?;
-    Ok(header_source([("authorization", format!("Bearer {key}"))]))
-}
 
 /// The Responses-API `model`, `input`, and (with `include_tools`) `tools`
 /// of `context`, built by the streaming converter.
@@ -126,9 +110,7 @@ pub(crate) async fn count_tokens(
         },
     )
     .await?;
-    let input_tokens =
-        count(body.get("input_tokens")).ok_or_else(|| unexpected(LABEL, "token count"))?;
-    Ok(TokenCount { input_tokens })
+    token_count(LABEL, body.get("input_tokens"))
 }
 
 /// The provider's models (`GET /v1/models`).
@@ -148,34 +130,26 @@ pub(crate) async fn list_models(
         },
     )
     .await?;
-    body.get("data")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| unexpected(LABEL, "model list"))?
-        .iter()
-        .map(|item| {
-            let id = item
-                .get("id")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| unexpected(LABEL, "model list"))?;
-            let name = ["name", "display_name"]
-                .into_iter()
-                .find_map(|field| item.get(field).and_then(JsonValue::as_str));
-            let context_window = ["context_length", "max_context_length", "context_window"]
-                .into_iter()
-                .find_map(|field| count(item.get(field)));
-            let max_output_tokens = count(
-                item.get("top_provider")
-                    .and_then(|provider| provider.get("max_completion_tokens")),
-            );
-            Ok(ListedModel {
-                id: id.to_owned(),
-                name: name.map(str::to_owned),
-                context_window,
-                max_output_tokens,
-                ..ListedModel::default()
-            })
+    items(LABEL, "model list", body.get("data"), |item| {
+        let id = item.get("id").and_then(JsonValue::as_str)?;
+        let name = ["name", "display_name"]
+            .into_iter()
+            .find_map(|field| item.get(field).and_then(JsonValue::as_str));
+        let context_window = ["context_length", "max_context_length", "context_window"]
+            .into_iter()
+            .find_map(|field| count(item.get(field)));
+        let max_output_tokens = count(
+            item.get("top_provider")
+                .and_then(|provider| provider.get("max_completion_tokens")),
+        );
+        Some(ListedModel {
+            id: id.to_owned(),
+            name: name.map(str::to_owned),
+            context_window,
+            max_output_tokens,
+            ..ListedModel::default()
         })
-        .collect()
+    })
 }
 
 /// Embeddings of `request.inputs` (`POST /v1/embeddings`).
@@ -196,23 +170,10 @@ pub(crate) async fn embed(
         },
     )
     .await?;
-    let mut indexed = body
-        .get("data")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| unexpected(LABEL, "embedding"))?
-        .iter()
-        .map(|item| {
-            let index = count(item.get("index")).ok_or_else(|| unexpected(LABEL, "embedding"))?;
-            let vector = item
-                .get("embedding")
-                .and_then(JsonValue::as_array)
-                .ok_or_else(|| unexpected(LABEL, "embedding"))?
-                .iter()
-                .map(|value| value.as_f64().ok_or_else(|| unexpected(LABEL, "embedding")))
-                .collect::<Result<Vec<_>, Thrown>>()?;
-            Ok((index, vector))
-        })
-        .collect::<Result<Vec<_>, Thrown>>()?;
+    let mut indexed = items(LABEL, "embedding", body.get("data"), |item| {
+        let index = count(item.get("index"))?;
+        Some((index, vector(item.get("embedding"))?))
+    })?;
     indexed.sort_by_key(|(index, _)| *index);
     Ok(Embeddings {
         model: body
@@ -257,26 +218,19 @@ pub(crate) async fn generate_image(
         Some("webp") => Some("image/webp"),
         Some(_) | None => None,
     };
-    let images = body
-        .get("data")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| unexpected(LABEL, "image generation"))?
-        .iter()
-        .map(|item| {
-            if let Some(data) = item.get("b64_json").and_then(JsonValue::as_str) {
-                Ok(GeneratedImage::Base64 {
-                    data: data.to_owned(),
-                    mime_type: mime_type.map(str::to_owned),
-                })
-            } else if let Some(url) = item.get("url").and_then(JsonValue::as_str) {
-                Ok(GeneratedImage::Url {
-                    url: url.to_owned(),
-                })
-            } else {
-                Err(unexpected(LABEL, "image generation"))
-            }
-        })
-        .collect::<Result<Vec<_>, Thrown>>()?;
+    let images = items(LABEL, "image generation", body.get("data"), |item| {
+        if let Some(data) = item.get("b64_json").and_then(JsonValue::as_str) {
+            return Some(GeneratedImage::Base64 {
+                data: data.to_owned(),
+                mime_type: mime_type.map(str::to_owned),
+            });
+        }
+        item.get("url")
+            .and_then(JsonValue::as_str)
+            .map(|url| GeneratedImage::Url {
+                url: url.to_owned(),
+            })
+    })?;
     Ok(GeneratedImages { images })
 }
 
@@ -311,8 +265,7 @@ pub(crate) async fn web_search(
         .get("output")
         .and_then(JsonValue::as_array)
         .ok_or_else(|| unexpected(LABEL, "web search"))?;
-    let mut answer = String::new();
-    let mut sources: Vec<WebSource> = Vec::new();
+    let mut result = WebSearchResult::new(String::new());
     let texts = output
         .iter()
         .filter(|item| wire_type(item) == Some(ItemType::Message))
@@ -320,9 +273,7 @@ pub(crate) async fn web_search(
         .flatten()
         .filter(|part| wire_type(part) == Some(PartType::OutputText));
     for part in texts {
-        if let Some(text) = part.get("text").and_then(JsonValue::as_str) {
-            answer.push_str(text);
-        }
+        result.add_text(part);
         let citations = part
             .get("annotations")
             .and_then(JsonValue::as_array)
@@ -330,21 +281,10 @@ pub(crate) async fn web_search(
             .flatten()
             .filter(|note| wire_type(note) == Some(AnnotationType::UrlCitation));
         for citation in citations {
-            let Some(url) = citation.get("url").and_then(JsonValue::as_str) else {
-                continue;
-            };
-            if sources.iter().all(|source| source.url != url) {
-                sources.push(WebSource {
-                    url: url.to_owned(),
-                    title: citation
-                        .get("title")
-                        .and_then(JsonValue::as_str)
-                        .map(str::to_owned),
-                });
-            }
+            result.add_source(citation, "url");
         }
     }
-    Ok(WebSearchResult { answer, sources })
+    Ok(result)
 }
 
 /// The provider's compacted replacement of `context`
@@ -380,6 +320,7 @@ pub(crate) async fn compact(
 mod tests {
     use super::*;
     use crate::capabilities::mock_server::{headers, model, options, serve, Recorded, Reply};
+    use crate::capabilities::WebSource;
     use crate::types::{Context, Message, UserContent, UserMessage};
     use crate::utils::transcript::normalize_context;
 

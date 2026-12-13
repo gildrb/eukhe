@@ -5,8 +5,8 @@
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 
-use super::parse::{epoch_ms, get_json, header_number, minutes, number, permille, window_label};
-use super::{CredentialId, CredentialKind, PlanCredential, PlanQuota, QuotaBoard, QuotaError};
+use super::parse::{epoch_ms, header_number, minutes, number, permille, reading, window_label};
+use super::{CredentialId, PlanCredential, PlanQuota, QuotaBoard, QuotaError, UsageEndpoint};
 use super::{QuotaSource, QuotaWindow};
 use crate::api::openai_codex_responses::extract_account_id;
 use crate::api::openai_responses_shared::tags::EventType;
@@ -16,7 +16,11 @@ use crate::utils::wire_type::wire_type;
 
 pub(super) const PROVIDER: &str = "openai-codex";
 const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
-const SLOTS: [&str; 2] = ["primary", "secondary"];
+/// Slot label in frames and headers, and the corresponding usage endpoint key.
+const SLOTS: [(&str, &str); 2] = [
+    ("primary", "primary_window"),
+    ("secondary", "secondary_window"),
+];
 
 /// Record the rate-limit headers of a response to `provider`'s request.
 pub(crate) fn record_headers(provider: &str, token: &str, headers: &HeaderMap) {
@@ -36,18 +40,14 @@ pub(crate) fn record_frame(provider: &str, credential: &CredentialId, event: &Va
 /// The rate-limit headers as a reading; `None` without any.
 pub(super) fn parse_headers(provider: &str, headers: &HeaderMap, now_ms: u64) -> Option<PlanQuota> {
     let windows: Vec<QuotaWindow> = SLOTS
-        .iter()
-        .filter_map(|slot| {
+        .into_iter()
+        .filter_map(|(slot, _)| {
             let used = header_number(headers, &format!("x-codex-{slot}-used-percent"))?;
             let window_minutes =
                 header_number(headers, &format!("x-codex-{slot}-window-minutes")).and_then(minutes);
-            Some(QuotaWindow {
-                label: window_minutes.map_or_else(|| (*slot).to_owned(), window_label),
-                window_minutes,
-                used_permille: permille(used)?,
-                resets_at_ms: header_number(headers, &format!("x-codex-{slot}-reset-at"))
-                    .and_then(epoch_ms),
-            })
+            let reset =
+                header_number(headers, &format!("x-codex-{slot}-reset-at")).and_then(epoch_ms);
+            slot_window(slot, window_minutes, used, reset)
         })
         .collect();
     reading(provider, None, windows, now_ms, QuotaSource::Headers)
@@ -60,29 +60,24 @@ pub(super) fn parse_frame(provider: &str, event: &Value, now_ms: u64) -> Option<
     }
     let limits = event.get("rate_limits")?;
     let windows = SLOTS
-        .iter()
-        .filter_map(|slot| {
-            let window = limits.get(*slot)?;
+        .into_iter()
+        .filter_map(|(slot, _)| {
+            let window = limits.get(slot)?;
             let window_minutes = number(window.get("window_minutes")).and_then(minutes);
             frame_window(slot, window, window_minutes, now_ms)
         })
         .collect();
     reading(
         provider,
-        plan_name(event),
+        event.get("plan_type"),
         windows,
         now_ms,
         QuotaSource::StreamFrame,
     )
 }
 
-/// Read the plan usage endpoint. `None` for an API key.
-pub(super) async fn fetch(
-    credential: &PlanCredential<'_>,
-) -> Result<Option<PlanQuota>, QuotaError> {
-    if credential.kind == CredentialKind::ApiKey {
-        return Ok(None);
-    }
+/// The account-specific usage endpoint.
+pub(super) fn endpoint(credential: &PlanCredential<'_>) -> Result<UsageEndpoint, QuotaError> {
     let account_id = match credential.account_id {
         Some(account_id) => account_id.to_owned(),
         None => extract_account_id(credential.access).map_err(|_| QuotaError::Unreadable)?,
@@ -93,13 +88,15 @@ pub(super) async fn fetch(
         .header("originator", "pi")
         .header("User-Agent", get_pi_user_agent())
         .header("Accept", "application/json");
-    let body = get_json(request).await?;
-    Ok(parse_usage(&body, crate::utils::now_ms()))
+    Ok(UsageEndpoint {
+        request,
+        parse: parse_usage,
+    })
 }
 
 /// The usage endpoint's body as a reading; `None` when it meters no window.
 pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
-    let mut windows: Vec<QuotaWindow> = endpoint_windows(body.get("rate_limit"), None, now_ms);
+    let mut windows: Vec<_> = endpoint_windows(body, now_ms).collect();
     for extra in body
         .get("additional_rate_limits")
         .and_then(Value::as_array)
@@ -112,44 +109,34 @@ pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(str::to_lowercase);
-        windows.extend(endpoint_windows(
-            extra.get("rate_limit"),
-            Some(name.as_deref().unwrap_or("additional")),
-            now_ms,
-        ));
+        let name = name.as_deref().unwrap_or("additional");
+        windows.extend(endpoint_windows(extra, now_ms).map(|mut window| {
+            window.label.push(' ');
+            window.label.push_str(name);
+            window
+        }));
     }
     reading(
         PROVIDER,
-        plan_name(body),
+        body.get("plan_type"),
         windows,
         now_ms,
         QuotaSource::UsageEndpoint,
     )
 }
 
-/// The `primary_window` / `secondary_window` of one `rate_limit` object,
-/// labelled "<length> <name>" for a named extra limit.
-fn endpoint_windows(
-    rate_limit: Option<&Value>,
-    name: Option<&str>,
-    now_ms: u64,
-) -> Vec<QuotaWindow> {
-    let Some(rate_limit) = rate_limit else {
-        return Vec::new();
-    };
-    SLOTS
-        .iter()
-        .filter_map(|slot| {
-            let window = rate_limit.get(format!("{slot}_window"))?;
-            let window_minutes = number(window.get("limit_window_seconds"))
-                .and_then(|seconds| minutes(seconds / 60.0));
-            let mut window = frame_window(slot, window, window_minutes, now_ms)?;
-            if let Some(name) = name {
-                window.label = format!("{} {name}", window.label);
-            }
-            Some(window)
+/// The `primary_window` / `secondary_window` of one `rate_limit` object.
+fn endpoint_windows(body: &Value, now_ms: u64) -> impl Iterator<Item = QuotaWindow> + '_ {
+    body.get("rate_limit")
+        .into_iter()
+        .flat_map(move |rate_limit| {
+            SLOTS.into_iter().filter_map(move |(slot, field)| {
+                let window = rate_limit.get(field)?;
+                let window_minutes = number(window.get("limit_window_seconds"))
+                    .and_then(|seconds| minutes(seconds / 60.0));
+                frame_window(slot, window, window_minutes, now_ms)
+            })
         })
-        .collect()
 }
 
 /// One window object: `used_percent` plus `reset_at` (epoch seconds) or
@@ -173,33 +160,19 @@ fn frame_window(
                 .filter(|seconds| *seconds >= 0.0)
                 .map(|seconds| now_ms + (seconds * 1000.0) as u64)
         });
+    slot_window(slot, window_minutes, used, resets_at_ms)
+}
+
+fn slot_window(
+    slot: &str,
+    window_minutes: Option<u64>,
+    used: f64,
+    resets_at_ms: Option<u64>,
+) -> Option<QuotaWindow> {
     Some(QuotaWindow {
         label: window_minutes.map_or_else(|| slot.to_owned(), window_label),
         window_minutes,
         used_permille: permille(used)?,
         resets_at_ms,
-    })
-}
-
-fn plan_name(body: &Value) -> Option<String> {
-    body.get("plan_type")
-        .and_then(Value::as_str)
-        .filter(|plan| !plan.is_empty())
-        .map(str::to_owned)
-}
-
-fn reading(
-    provider: &str,
-    plan: Option<String>,
-    windows: Vec<QuotaWindow>,
-    now_ms: u64,
-    source: QuotaSource,
-) -> Option<PlanQuota> {
-    (!windows.is_empty()).then(|| PlanQuota {
-        provider: provider.to_owned(),
-        plan,
-        windows,
-        read_at_ms: now_ms,
-        source,
     })
 }

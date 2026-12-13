@@ -1,10 +1,10 @@
 //! The llama.cpp dialect: `llama-server`'s native `/tokenize` and
 //! `/apply-template` endpoints at the server root (no `/v1`).
 
-use eukhe_types::pi_ai::{JsonValue, ProviderHeaders, TranscriptContext};
+use eukhe_types::pi_ai::{JsonValue, TranscriptContext};
 use serde_json::json;
 
-use super::http::{api_key, header_source, send, unexpected, Body, Call};
+use super::http::{items, optional_auth, send, unexpected, Body, Call};
 use super::{TokenCount, Tokens};
 use crate::api::llama_cpp_classify::llama_server_root;
 use crate::api::openai_completions::compat::get_compat;
@@ -30,10 +30,7 @@ async fn post(
         options,
         Call {
             label: LABEL,
-            defaults: api_key(model, options).map_or_else(
-                |_| ProviderHeaders::default(),
-                |key| header_source([("authorization", format!("Bearer {key}"))]),
-            ),
+            defaults: optional_auth(options),
             url: format!("{}{path}", llama_server_root(&model.base_url)),
             body: Body::Post(body),
         },
@@ -44,19 +41,9 @@ async fn post(
 /// The token ids of a `/tokenize` response: plain ids, or `{id, piece}`
 /// objects when pieces were requested.
 fn token_ids(body: &JsonValue) -> Result<Vec<u64>, Thrown> {
-    body.get("tokens")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| unexpected(LABEL, "tokenization"))?
-        .iter()
-        .map(|token| {
-            let id = match token {
-                JsonValue::Object(object) => object.get("id"),
-                other => Some(other),
-            };
-            id.and_then(JsonValue::as_u64)
-                .ok_or_else(|| unexpected(LABEL, "tokenization"))
-        })
-        .collect()
+    items(LABEL, "tokenization", body.get("tokens"), |token| {
+        token.get("id").unwrap_or(token).as_u64()
+    })
 }
 
 /// The transcript's input tokens: the chat template rendered by the server

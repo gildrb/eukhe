@@ -4,8 +4,8 @@
 
 use serde_json::Value;
 
-use super::parse::{get_json, iso_ms, number, permille};
-use super::{CredentialKind, PlanCredential, PlanQuota, QuotaError, QuotaSource, QuotaWindow};
+use super::parse::{iso_ms, number, permille, reading};
+use super::{PlanCredential, PlanQuota, QuotaSource, QuotaWindow, UsageEndpoint};
 use crate::auth::oauth::github_copilot::{copilot_request, normalize_domain};
 use crate::auth::oauth::http::FetchRequest;
 
@@ -18,13 +18,8 @@ const SNAPSHOTS: [(&str, &str); 3] = [
     ("completions", "month completions"),
 ];
 
-/// Read the plan usage endpoint. `None` for an API key.
-pub(super) async fn fetch(
-    credential: &PlanCredential<'_>,
-) -> Result<Option<PlanQuota>, QuotaError> {
-    if credential.kind == CredentialKind::ApiKey {
-        return Ok(None);
-    }
+/// The plan usage endpoint on the login's GitHub host.
+pub(super) fn endpoint(credential: &PlanCredential<'_>) -> UsageEndpoint {
     let github_token = credential.refresh.unwrap_or(credential.access);
     let domain = credential
         .enterprise_url
@@ -35,18 +30,21 @@ pub(super) async fn fetch(
             .header("Accept", "application/json")
             .header("Authorization", format!("Bearer {github_token}")),
     );
-    let body = get_json(request).await?;
-    Ok(parse_usage(&body, crate::utils::now_ms()))
+    UsageEndpoint {
+        request,
+        parse: parse_usage,
+    }
 }
 
 /// The endpoint's body as a reading; `None` when every snapshot is
 /// unlimited or missing.
 pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
     let resets_at_ms = iso_ms(body.get("quota_reset_date"));
+    let snapshots = body.get("quota_snapshots")?;
     let windows: Vec<QuotaWindow> = SNAPSHOTS
         .iter()
         .filter_map(|(field, label)| {
-            let snapshot = body.pointer(&format!("/quota_snapshots/{field}"))?;
+            let snapshot = snapshots.get(*field)?;
             if snapshot.get("unlimited").and_then(Value::as_bool) != Some(false) {
                 return None;
             }
@@ -60,15 +58,11 @@ pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
             })
         })
         .collect();
-    (!windows.is_empty()).then(|| PlanQuota {
-        provider: PROVIDER.to_owned(),
-        plan: body
-            .get("copilot_plan")
-            .and_then(Value::as_str)
-            .filter(|plan| !plan.is_empty())
-            .map(str::to_owned),
+    reading(
+        PROVIDER,
+        body.get("copilot_plan"),
         windows,
-        read_at_ms: now_ms,
-        source: QuotaSource::UsageEndpoint,
-    })
+        now_ms,
+        QuotaSource::UsageEndpoint,
+    )
 }

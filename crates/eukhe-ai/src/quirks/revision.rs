@@ -3,23 +3,28 @@
 //! port of omp's taxonomy revisions (`packages/catalog/src/compat/
 //! revision.ts`, `taxonomy.ts` `extractRevision`).
 
+use std::ops::Bound::{self, Excluded, Included, Unbounded};
+use std::ops::RangeBounds;
+
 /// A `major.minor.patch` triple; an omitted component is 0.
 pub(super) type Revision = [u8; 3];
 
-/// A comparison of a range term.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Op {
-    Ge,
-    Gt,
-    Le,
-    Lt,
-    Eq,
-}
+type Interval = (Bound<Revision>, Bound<Revision>);
+type Comparison = fn(Revision) -> Interval;
+
+/// Parse each sign directly into its interval. Longer signs take precedence.
+const COMPARISONS: [(&str, Comparison); 5] = [
+    (">=", |min| (Included(min), Unbounded)),
+    (">", |min| (Excluded(min), Unbounded)),
+    ("<=", |max| (Unbounded, Included(max))),
+    ("<", |max| (Unbounded, Excluded(max))),
+    ("=", |exact| (Included(exact), Included(exact))),
+];
 
 /// A revision range: a conjunction of comparisons (`>=3.8`, `>=2.5 <4`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Range {
-    terms: Vec<(Op, Revision)>,
+    terms: Vec<Interval>,
 }
 
 /// One component: one or more ASCII digits, at most 255.
@@ -97,22 +102,18 @@ impl Range {
         let terms = text
             .split_whitespace()
             .map(|term| {
-                let (op, text) = [
-                    (">=", Op::Ge),
-                    (">", Op::Gt),
-                    ("<=", Op::Le),
-                    ("<", Op::Lt),
-                    ("=", Op::Eq),
-                ]
-                .into_iter()
-                .find_map(|(sign, op)| term.strip_prefix(sign).map(|operand| (op, operand)))
-                .ok_or_else(|| RevisionRangeError::NoComparison {
-                    term: term.to_owned(),
-                })?;
+                let (interval, text) = COMPARISONS
+                    .into_iter()
+                    .find_map(|(sign, interval)| {
+                        term.strip_prefix(sign).map(|operand| (interval, operand))
+                    })
+                    .ok_or_else(|| RevisionRangeError::NoComparison {
+                        term: term.to_owned(),
+                    })?;
                 let revision = operand(text).ok_or_else(|| RevisionRangeError::BadOperand {
                     term: term.to_owned(),
                 })?;
-                Ok((op, revision))
+                Ok(interval(revision))
             })
             .collect::<Result<Vec<_>, RevisionRangeError>>()?;
         if terms.is_empty() {
@@ -123,13 +124,7 @@ impl Range {
 
     /// Whether `revision` satisfies every comparison.
     pub(super) fn holds(&self, revision: Revision) -> bool {
-        self.terms.iter().all(|(op, bound)| match op {
-            Op::Ge => revision >= *bound,
-            Op::Gt => revision > *bound,
-            Op::Le => revision <= *bound,
-            Op::Lt => revision < *bound,
-            Op::Eq => revision == *bound,
-        })
+        self.terms.iter().all(|term| term.contains(&revision))
     }
 }
 

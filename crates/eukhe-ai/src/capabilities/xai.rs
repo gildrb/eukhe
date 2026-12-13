@@ -3,7 +3,7 @@
 use eukhe_types::pi_ai::JsonValue;
 use serde_json::json;
 
-use super::http::{api_key, header_source, send, unexpected, v1_root, Body, Call};
+use super::http::{items, required_auth, send, v1_root, Body, Call};
 use super::Tokens;
 use crate::types::{Model, ProviderRequestOptions};
 use crate::utils::diagnostics::Thrown;
@@ -16,30 +16,21 @@ pub(crate) async fn tokenize(
     text: &str,
     options: &ProviderRequestOptions,
 ) -> Result<Tokens, Thrown> {
-    let key = api_key(model, options)?;
+    let defaults = required_auth(model, options)?;
     let body = send(
         model,
         options,
         Call {
             label: LABEL,
             url: format!("{}/tokenize-text", v1_root(&model.base_url)),
-            defaults: header_source([("authorization", format!("Bearer {key}"))]),
+            defaults,
             body: Body::Post(json!({ "text": text, "model": model.id })),
         },
     )
     .await?;
-    let ids = body
-        .get("token_ids")
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| unexpected(LABEL, "tokenization"))?
-        .iter()
-        .map(|token| {
-            token
-                .get("token_id")
-                .and_then(JsonValue::as_u64)
-                .ok_or_else(|| unexpected(LABEL, "tokenization"))
-        })
-        .collect::<Result<Vec<_>, Thrown>>()?;
+    let ids = items(LABEL, "tokenization", body.get("token_ids"), |token| {
+        token.get("token_id").and_then(JsonValue::as_u64)
+    })?;
     Ok(Tokens { ids })
 }
 

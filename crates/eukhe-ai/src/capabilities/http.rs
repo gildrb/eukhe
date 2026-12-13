@@ -4,6 +4,7 @@
 
 use eukhe_types::pi_ai::{IndexMap, JsonValue, ProviderHeaders};
 
+use super::TokenCount;
 use crate::api::classifier_shared::{error, fetch_json};
 use crate::types::{Model, ProviderRequestOptions};
 use crate::utils::diagnostics::Thrown;
@@ -39,12 +40,7 @@ pub(crate) fn trimmed(base_url: &str) -> &str {
 /// The OpenAI-style versioned root of `base_url`: the base URL when it
 /// ends with `/v1`, else the base URL with `/v1` appended.
 pub(crate) fn v1_root(base_url: &str) -> String {
-    let base = trimmed(base_url);
-    if base.ends_with("/v1") {
-        base.to_owned()
-    } else {
-        format!("{base}/v1")
-    }
+    format!("{}/v1", unversioned_root(base_url))
 }
 
 /// The unversioned root of `base_url`: the base URL without a trailing
@@ -54,17 +50,34 @@ pub(crate) fn unversioned_root(base_url: &str) -> &str {
     base.strip_suffix("/v1").unwrap_or(base)
 }
 
+fn configured_key(options: &ProviderRequestOptions) -> Option<&str> {
+    options.api_key.as_deref().filter(|key| !key.is_empty())
+}
+
 /// The resolved API key, or the error that names the unconfigured
 /// provider.
 pub(crate) fn api_key<'a>(
     model: &Model,
     options: &'a ProviderRequestOptions,
 ) -> Result<&'a str, Thrown> {
-    options
-        .api_key
-        .as_deref()
-        .filter(|key| !key.is_empty())
+    configured_key(options)
         .ok_or_else(|| error(format!("No API key for provider: {}", model.provider)))
+}
+
+fn bearer(key: &str) -> ProviderHeaders {
+    header_source([("authorization", format!("Bearer {key}"))])
+}
+
+/// Keyless hosts receive no authorization header.
+pub(super) fn optional_auth(options: &ProviderRequestOptions) -> ProviderHeaders {
+    configured_key(options).map_or_default(bearer)
+}
+
+pub(super) fn required_auth(
+    model: &Model,
+    options: &ProviderRequestOptions,
+) -> Result<ProviderHeaders, Thrown> {
+    api_key(model, options).map(bearer)
 }
 
 /// Headers of the form `[(name, value)]` as a header source.
@@ -151,4 +164,29 @@ pub(crate) fn unexpected(label: &str, what: &str) -> Thrown {
 /// A non-negative integer field.
 pub(crate) fn count(value: Option<&JsonValue>) -> Option<u64> {
     value.and_then(JsonValue::as_u64)
+}
+
+pub(super) fn token_count(label: &str, value: Option<&JsonValue>) -> Result<TokenCount, Thrown> {
+    count(value)
+        .map(|input_tokens| TokenCount { input_tokens })
+        .ok_or_else(|| unexpected(label, "token count"))
+}
+
+/// A required array: a missing array or one malformed item fails the whole response.
+pub(super) fn items<T>(
+    label: &str,
+    what: &str,
+    value: Option<&JsonValue>,
+    project: impl FnMut(&JsonValue) -> Option<T>,
+) -> Result<Vec<T>, Thrown> {
+    value
+        .and_then(JsonValue::as_array)
+        .and_then(|items| items.iter().map(project).collect())
+        .ok_or_else(|| unexpected(label, what))
+}
+
+pub(super) fn vector(value: Option<&JsonValue>) -> Option<Vec<f64>> {
+    value
+        .and_then(JsonValue::as_array)
+        .and_then(|values| values.iter().map(JsonValue::as_f64).collect())
 }

@@ -20,6 +20,9 @@ pub use eukhe_types::quota::{PlanQuota, QuotaSource, QuotaWindow};
 use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 
+use crate::api::anthropic_messages::is_oauth_token;
+use crate::auth::oauth::http::FetchRequest;
+
 pub(crate) use anthropic::record_headers as record_anthropic_headers;
 pub(crate) use codex::{
     record_frame as record_codex_frame, record_headers as record_codex_headers,
@@ -152,6 +155,12 @@ impl QuotaBoard {
     }
 }
 
+/// The request and response dialect of one plan usage endpoint.
+struct UsageEndpoint {
+    request: FetchRequest,
+    parse: fn(&serde_json::Value, u64) -> Option<PlanQuota>,
+}
+
 /// Read `provider`'s plan quota from its plan usage endpoint and record it
 /// on the [`QuotaBoard`]. `None`: the provider or credential has no
 /// readable plan quota (an API key, a provider without a usage endpoint).
@@ -164,12 +173,19 @@ pub async fn fetch_plan_quota(
     provider: &str,
     credential: &PlanCredential<'_>,
 ) -> Result<Option<PlanQuota>, QuotaError> {
-    let reading = match provider {
-        anthropic::PROVIDER => anthropic::fetch(credential).await?,
-        codex::PROVIDER => codex::fetch(credential).await?,
-        copilot::PROVIDER => copilot::fetch(credential).await?,
-        _ => None,
+    if credential.kind == CredentialKind::ApiKey
+        && !(provider == anthropic::PROVIDER && is_oauth_token(credential.access))
+    {
+        return Ok(None);
+    }
+    let endpoint = match provider {
+        anthropic::PROVIDER => anthropic::endpoint(credential),
+        codex::PROVIDER => codex::endpoint(credential)?,
+        copilot::PROVIDER => copilot::endpoint(credential),
+        _ => return Ok(None),
     };
+    let body = parse::get_json(endpoint.request).await?;
+    let reading = (endpoint.parse)(&body, crate::utils::now_ms());
     if let Some(reading) = &reading {
         QuotaBoard::record(&CredentialId::of(credential.access), reading.clone());
     }

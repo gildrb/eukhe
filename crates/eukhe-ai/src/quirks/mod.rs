@@ -86,23 +86,19 @@ pub enum Layer {
 }
 
 impl Layer {
-    /// The layer as the compiled core reads it.
-    const fn compiled(self) -> compiled::Layer {
+    /// The layer's name and its representation in the compiled core.
+    const fn definition(self) -> (&'static str, compiled::Layer) {
         match self {
-            Self::Family => compiled::Layer::Family,
-            Self::Model => compiled::Layer::Model,
-            Self::Host => compiled::Layer::Host,
+            Self::Family => ("family", compiled::Layer::Family),
+            Self::Model => ("model", compiled::Layer::Model),
+            Self::Host => ("host", compiled::Layer::Host),
         }
     }
 }
 
 impl fmt::Display for Layer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Family => "family",
-            Self::Model => "model",
-            Self::Host => "host",
-        })
+        formatter.write_str(self.definition().0)
     }
 }
 
@@ -400,10 +396,16 @@ impl Directive {
     /// The directive named `name`.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
+        Self::named(name).map(|(_, directive)| directive)
+    }
+
+    /// Keep the core id found while resolving the directive's name.
+    fn named(name: &str) -> Option<(usize, Self)> {
         Self::ALL
             .iter()
             .copied()
-            .find(|directive| directive.as_str() == name)
+            .enumerate()
+            .find(|(_, directive)| directive.as_str() == name)
     }
 
     /// The capability this directive gives the endpoint of; `None` for a
@@ -673,7 +675,7 @@ pub fn compile(rules: &[RawRule]) -> Result<Rules, Vec<QuirksError>> {
     let mut errors: Vec<(usize, QuirksError)> = Vec::new();
     let known_count = Directive::ALL.len() as u64;
     for (index, rule) in rules.iter().enumerate() {
-        let (directive, value) = if let Some(directive) = Directive::parse(&rule.directive) {
+        let (directive, value) = if let Some((id, directive)) = Directive::named(&rule.directive) {
             let kind = directive.kind();
             let Some(value) = kind.parse(&rule.value) else {
                 errors.push((
@@ -688,7 +690,7 @@ pub fn compile(rules: &[RawRule]) -> Result<Rules, Vec<QuirksError>> {
                 ));
                 continue;
             };
-            (directive.id(), value_id(&mut values, value))
+            (id as u64, value_id(&mut values, value))
         } else {
             // A name past the known directives: the core rejects it.
             let next = known_count + unknown.len() as u64;
@@ -698,7 +700,7 @@ pub fn compile(rules: &[RawRule]) -> Result<Rules, Vec<QuirksError>> {
         let next = ids.len() as u64 + 1;
         let target = *ids.entry(rule.target.clone()).or_insert(next);
         facts.push(compiled::Rule {
-            layer: rule.layer.compiled(),
+            layer: rule.layer.definition().1,
             target,
             directive,
             value,
@@ -946,6 +948,12 @@ struct Family {
     outside: Vec<usize>,
 }
 
+impl RevisionEntry {
+    fn compile(self) -> Result<(String, revision::Range), RevisionRangeError> {
+        revision::Range::parse(&self.range).map(|range| (self.prefix.to_lowercase(), range))
+    }
+}
+
 /// A rulebook: the families, the hosts, the compiled rules, the service
 /// tiers, the default thinking ladders, the prices that a catalog row
 /// does not carry and the default model of each provider.
@@ -1083,18 +1091,15 @@ impl Rulebook {
                 });
                 continue;
             }
-            let revision = match family.revision {
-                Some(RevisionEntry { prefix, range }) => match revision::Range::parse(&range) {
-                    Ok(range) => Some((prefix.to_lowercase(), range)),
-                    Err(source) => {
-                        errors.push(QuirksError::BadRevision {
-                            family: family.id,
-                            source,
-                        });
-                        continue;
-                    }
-                },
-                None => None,
+            let revision = match family.revision.map(RevisionEntry::compile).transpose() {
+                Ok(revision) => revision,
+                Err(source) => {
+                    errors.push(QuirksError::BadRevision {
+                        family: family.id,
+                        source,
+                    });
+                    continue;
+                }
             };
             match (
                 name_rules::rules(family.rules),
@@ -1264,11 +1269,21 @@ impl Rulebook {
         model: &'a Model,
         lookup: Lookup,
     ) -> Result<Query<'a>, FamilyOverlap> {
-        Ok(Query {
-            family: self.family(&model.id, &model.name)?,
-            model: &model.id,
-            host: self.host(model.into(), lookup),
-        })
+        let family = self.family(&model.id, &model.name)?;
+        Ok(self.targets(model.into(), family, lookup))
+    }
+
+    fn targets<'a>(
+        &'a self,
+        model: ModelKey<'a>,
+        family: Option<&'a str>,
+        lookup: Lookup,
+    ) -> Query<'a> {
+        Query {
+            family,
+            model: model.id,
+            host: self.host(model, lookup),
+        }
     }
 
     /// The one family that matches the model with id `id` and name `name`
@@ -1441,12 +1456,9 @@ impl<'a> Quirks<'a> {
     #[must_use]
     pub fn for_lookup(model: impl Into<ModelKey<'a>>, lookup: Lookup) -> Self {
         let model = model.into();
+        let family = shipped_family(model.id, model.name);
         Self {
-            query: Query {
-                family: shipped_family(model.id, model.name),
-                model: model.id,
-                host: Rulebook::shipped().host(model, lookup),
-            },
+            query: Rulebook::shipped().targets(model, family, lookup),
         }
     }
 

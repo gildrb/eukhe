@@ -507,6 +507,38 @@ pub struct WebSearchResult {
     pub sources: Vec<WebSource>,
 }
 
+impl WebSearchResult {
+    fn new(answer: String) -> Self {
+        Self {
+            answer,
+            sources: Vec::new(),
+        }
+    }
+
+    fn add_text(&mut self, part: &JsonValue) {
+        if let Some(text) = part.get("text").and_then(JsonValue::as_str) {
+            self.answer.push_str(text);
+        }
+    }
+
+    /// Keep the first citation of each URL, including its original title.
+    fn add_source(&mut self, entry: &JsonValue, url_field: &str) {
+        let Some(url) = entry.get(url_field).and_then(JsonValue::as_str) else {
+            return;
+        };
+        if self.sources.iter().any(|source| source.url == url) {
+            return;
+        }
+        self.sources.push(WebSource {
+            url: url.to_owned(),
+            title: entry
+                .get("title")
+                .and_then(JsonValue::as_str)
+                .map(str::to_owned),
+        });
+    }
+}
+
 /// A remotely compacted conversation: the provider's replacement items,
 /// opaque (they may carry encrypted content), to send as the new input.
 #[derive(Debug, Clone, PartialEq, Serialize)]

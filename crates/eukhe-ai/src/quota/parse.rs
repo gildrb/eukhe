@@ -4,9 +4,29 @@
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 
-use super::QuotaError;
+use super::{PlanQuota, QuotaError, QuotaSource, QuotaWindow};
 use crate::api::bedrock_converse_stream::js_date_parse;
 use crate::auth::oauth::http::{fetch, FetchRequest};
+
+/// A reading requires at least one metered window. Plan names are optional.
+pub(super) fn reading(
+    provider: &str,
+    plan: Option<&Value>,
+    windows: Vec<QuotaWindow>,
+    read_at_ms: u64,
+    source: QuotaSource,
+) -> Option<PlanQuota> {
+    (!windows.is_empty()).then(|| PlanQuota {
+        provider: provider.to_owned(),
+        plan: plan
+            .and_then(Value::as_str)
+            .filter(|plan| !plan.is_empty())
+            .map(str::to_owned),
+        windows,
+        read_at_ms,
+        source,
+    })
+}
 
 /// A used percentage (0..=100, more on overage) in permille.
 #[allow(
@@ -22,12 +42,11 @@ pub(super) fn permille(percent: f64) -> Option<u32> {
 
 /// A JSON number, or a number written as a string.
 pub(super) fn number(value: Option<&Value>) -> Option<f64> {
-    match value? {
-        Value::Number(number) => number.as_f64(),
-        Value::String(text) => text.trim().parse().ok(),
-        _ => None,
-    }
-    .filter(|number: &f64| number.is_finite())
+    let value = value?;
+    value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+        .filter(|number| number.is_finite())
 }
 
 /// A header's value as a number.
@@ -50,7 +69,7 @@ pub(super) fn header_number(headers: &HeaderMap, name: &str) -> Option<f64> {
     reason = "positive and finite, checked before the cast"
 )]
 pub(super) fn epoch_ms(value: f64) -> Option<u64> {
-    if !(value.is_finite() && value > 0.0) {
+    if value <= 0.0 {
         return None;
     }
     Some(if value > 1e12 { value } else { value * 1000.0 } as u64)
@@ -67,11 +86,11 @@ pub(super) fn iso_ms(value: Option<&Value>) -> Option<u64> {
     (ms.is_finite() && ms > 0.0).then_some(ms as u64)
 }
 
-/// A window's name from its length: "5h", "7d", "90m".
+/// A positive window length from `minutes` as a label: "5h", "7d", "90m".
 pub(super) fn window_label(minutes: u64) -> String {
-    if minutes > 0 && minutes.is_multiple_of(1440) {
+    if minutes.is_multiple_of(1440) {
         format!("{}d", minutes / 1440)
-    } else if minutes > 0 && minutes.is_multiple_of(60) {
+    } else if minutes.is_multiple_of(60) {
         format!("{}h", minutes / 60)
     } else {
         format!("{minutes}m")
@@ -85,7 +104,7 @@ pub(super) fn window_label(minutes: u64) -> String {
     reason = "positive and finite, checked before the cast"
 )]
 pub(super) fn minutes(value: f64) -> Option<u64> {
-    (value.is_finite() && value >= 1.0).then(|| value.round() as u64)
+    (value >= 1.0).then(|| value.round() as u64)
 }
 
 /// GET a usage endpoint and read its JSON body.
