@@ -122,14 +122,16 @@ async fn handle(deps: &Arc<HostDeps>, request: Request, call: HostCall) -> anyho
     let reply = match request {
         Request::Init => lab.init(init_args(data)?).await?,
         Request::Run => {
-            let timeout = match data.get("timeout_s") {
-                None | Some(Value::Null) => DEFAULT_TIMEOUT,
-                Some(value) => value
-                    .as_f64()
-                    .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-                    .map(Duration::from_secs_f64)
-                    .context("autoresearch.run timeout_s must be a positive number")?,
-            };
+            let timeout = optional(data, "timeout_s")
+                .map(|value| {
+                    value
+                        .as_f64()
+                        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                        .map(Duration::from_secs_f64)
+                        .context("autoresearch.run timeout_s must be a positive number")
+                })
+                .transpose()?
+                .unwrap_or(DEFAULT_TIMEOUT);
             lab.run(timeout, Arc::new(run_steps(deps, &call, conversation)))
                 .await?
         }
@@ -207,33 +209,44 @@ fn continuation() -> AgentAutonomousConfig {
 }
 
 fn text<'a>(data: &'a Value, key: &str) -> anyhow::Result<&'a str> {
-    match data.get(key).and_then(Value::as_str) {
-        Some(value) => Ok(value),
-        None => bail!("autoresearch: `{key}` must be a string"),
-    }
+    data.get(key)
+        .and_then(Value::as_str)
+        .with_context(|| format!("autoresearch: `{key}` must be a string"))
+}
+
+fn optional<'a>(data: &'a Value, key: &str) -> Option<&'a Value> {
+    data.get(key).filter(|value| !value.is_null())
 }
 
 fn optional_text<'a>(data: &'a Value, key: &str) -> anyhow::Result<Option<&'a str>> {
-    match data.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => Ok(Some(value)),
-        Some(_) => bail!("autoresearch: `{key}` must be a string or None"),
-    }
+    optional(data, key)
+        .map(|value| {
+            value
+                .as_str()
+                .with_context(|| format!("autoresearch: `{key}` must be a string or None"))
+        })
+        .transpose()
+}
+
+fn items<'a>(data: &'a Value, key: &str, expected: &str) -> anyhow::Result<&'a [Value]> {
+    let Some(value) = optional(data, key) else {
+        return Ok(&[]);
+    };
+    value
+        .as_array()
+        .map(Vec::as_slice)
+        .with_context(|| format!("autoresearch: `{key}` must be a list of {expected}"))
 }
 
 fn texts(data: &Value, key: &str) -> anyhow::Result<Vec<String>> {
-    match data.get(key) {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| {
-                item.as_str()
-                    .map(str::to_owned)
-                    .with_context(|| format!("autoresearch: `{key}` must hold strings"))
-            })
-            .collect(),
-        Some(_) => bail!("autoresearch: `{key}` must be a list of strings"),
-    }
+    items(data, key, "strings")?
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_owned)
+                .with_context(|| format!("autoresearch: `{key}` must hold strings"))
+        })
+        .collect()
 }
 
 fn run_id(value: &Value, key: &str) -> anyhow::Result<u32> {
@@ -260,10 +273,9 @@ fn init_args(data: &Value) -> anyhow::Result<InitArgs> {
         scope: texts(data, "scope")?,
         off_limits: texts(data, "off_limits")?,
         constraints: texts(data, "constraints")?,
-        max_iterations: match data.get("max_iterations") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(run_id(value, "max_iterations")?),
-        },
+        max_iterations: optional(data, "max_iterations")
+            .map(|value| run_id(value, "max_iterations"))
+            .transpose()?,
         new_segment: data
             .get("new_segment")
             .and_then(Value::as_bool)
@@ -281,11 +293,10 @@ fn log_args(data: &Value) -> anyhow::Result<LogArgs> {
             "autoresearch: status must be \"keep\", \"discard\", \"crash\" or \"checks_failed\", not {other:?}"
         ),
     };
-    let flags = match data.get("flag_runs") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(items)) => items.iter().map(flag).collect::<anyhow::Result<_>>()?,
-        Some(_) => bail!("autoresearch: `flag_runs` must be a list of {{run, reason}}"),
-    };
+    let flags = items(data, "flag_runs", "{run, reason}")?
+        .iter()
+        .map(flag)
+        .collect::<anyhow::Result<_>>()?;
     Ok(LogArgs {
         status,
         description: text(data, "description")?.to_owned(),

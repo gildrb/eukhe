@@ -7,7 +7,7 @@
 //! reports; `clear` turns everything off and moves the branch's store
 //! aside.
 
-use eukhe_bend::rules::autoresearch::{Direction, Mode, Snapshot};
+use eukhe_bend::rules::autoresearch::{Mode, Snapshot};
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};
 use eukhe_durable::harness::Conversation;
@@ -17,7 +17,7 @@ use eukhe_types::pi_ai::UserContent;
 use serde_json::Value;
 
 use super::host::{follow_mode, of};
-use super::ops::Reply;
+use super::ops::{direction_name, mode_name, Reply};
 use crate::durable::EukheSession;
 
 /// Why `/autoresearch` failed; the result row reads its `Display`.
@@ -106,17 +106,11 @@ pub(crate) async fn execute(
 
 /// The `/autoresearch status` line.
 fn status_text(snapshot: &Snapshot) -> String {
-    let mode = match snapshot.mode {
-        Mode::On => "on",
-        Mode::Off => "off",
-    };
+    let mode = mode_name(snapshot.mode);
     let Some(config) = &snapshot.config else {
         return format!("Autoresearch mode {mode}; no session on this branch yet.");
     };
-    let better = match config.direction {
-        Direction::Lower => "lower",
-        Direction::Higher => "higher",
-    };
+    let better = direction_name(config.direction);
     let unit = if config.unit.is_empty() {
         String::new()
     } else {

@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 
 use super::git::{self, ensure_branch, Branch, Workspace};
 use super::runner::{self, RunEnd, HARNESS, SCRIPT, TIMEOUT_EXIT};
-use super::store::Durability;
-use super::Autoresearch;
+use super::store::{Durability, StoredStatus};
+use super::{Autoresearch, Session};
 
 /// The last lines of a run's output its reply shows, and their bytes at
 /// most.
@@ -74,6 +74,13 @@ pub(crate) struct LogArgs {
 }
 
 impl Autoresearch {
+    /// Resolve the branch first, then open the store of the resulting checkout.
+    async fn branch_session(&self, goal: &str) -> anyhow::Result<(Branch, Session)> {
+        let workspace = Workspace::of(&self.cwd).await?;
+        let branch = ensure_branch(&workspace, Some(goal), &today()?).await?;
+        Ok((branch, self.session().await?))
+    }
+
     /// Open or reconfigure the session (`Event::Init`). Off an
     /// `autoresearch/*` branch, the branch comes first (a clean tree is
     /// needed); on it, an accepted init commits the harness changes as the
@@ -84,11 +91,9 @@ impl Autoresearch {
     /// [`super::Refused`], a dirty tree off the branch, a store or core
     /// failure.
     pub(crate) async fn init(&self, args: InitArgs) -> anyhow::Result<Reply> {
-        let workspace = Workspace::of(&self.cwd).await?;
         let goal_hint = args.goal.as_deref().unwrap_or(&args.name);
-        let branch = ensure_branch(&workspace, Some(goal_hint), &today()?).await?;
-        let mut session = self.session().await?;
-        let previous = session.opened()?.lab.snapshot()?.config;
+        let (branch, mut session) = self.branch_session(goal_hint).await?;
+        let previous = session.snapshot()?.config;
         let goal = args
             .goal
             .or_else(|| previous.map(|config| config.goal))
@@ -106,7 +111,7 @@ impl Autoresearch {
         };
         let harness = session.workspace.root.join(HARNESS).is_file();
         session.accept(
-            &Event::Init {
+            Event::Init {
                 config,
                 new_segment: args.new_segment,
                 harness,
@@ -134,7 +139,7 @@ impl Autoresearch {
                 &set_section(&notes, CONSTRAINTS, &bullets(&args.constraints)),
             )?;
         }
-        let snapshot = session.opened()?.lab.snapshot()?;
+        let snapshot = session.snapshot()?;
         Ok(Reply {
             value: json!({
                 "branch": branch.line(),
@@ -159,18 +164,18 @@ impl Autoresearch {
         steps: Arc<impl Steps + Send + 'static>,
     ) -> anyhow::Result<Reply> {
         let mut session = self.session().await?;
-        let started = session.opened()?.lab.snapshot()?.runs.len();
+        let started = session.snapshot()?.runs.len();
         let run = u32::try_from(started)
             .ok()
             .and_then(|count| count.checked_add(1))
             .context("too many runs")?;
-        session.accept(&Event::Start { run }, Durability::Synced)?;
+        session.accept(Event::Start { run }, Durability::Synced)?;
         let log = session.opened()?.store.run_dir(run)?.join("benchmark.log");
         let gate = (self.gate)();
         let root = session.workspace.root.clone();
         let end = runner::run(gate, steps, root, &log, timeout, |text| {
             session
-                .accept(&Event::Line { text }, Durability::Buffered)
+                .accept(Event::Line { text }, Durability::Buffered)
                 .map(drop)
         })
         .await?;
@@ -181,14 +186,14 @@ impl Autoresearch {
         };
         if let Some(exit_code) = exit_code {
             session.accept(
-                &Event::Finish {
+                Event::Finish {
                     exit_code,
                     timed_out,
                 },
                 Durability::Synced,
             )?;
         }
-        let snapshot = session.opened()?.lab.snapshot()?;
+        let snapshot = session.snapshot()?;
         let row = snapshot.runs.iter().find(|row| row.id == run);
         Ok(Reply {
             value: json!({
@@ -217,22 +222,22 @@ impl Autoresearch {
     /// [`super::Refused`], a store or core failure.
     pub(crate) async fn log(&self, args: LogArgs) -> anyhow::Result<Reply> {
         let mut session = self.session().await?;
-        let mut flagged = Vec::new();
+        let mut flagged = Vec::with_capacity(args.flags.len());
         for (run, reason) in args.flags {
-            session.accept(&Event::Flag { run, reason }, Durability::Synced)?;
+            session.accept(Event::Flag { run, reason }, Durability::Synced)?;
             flagged.push(run);
         }
-        let before = session.opened()?.lab.snapshot()?;
+        let before = session.snapshot()?;
         let changed = match &session.workspace.repo {
             Some(repo) => repo.dirty_paths().await?,
             None => Vec::new(),
         };
-        let deviated = match &before.config {
-            Some(config) => git::deviations(&changed, &config.scope, &config.off_limits),
-            None => Vec::new(),
-        };
+        let deviated = before
+            .config
+            .as_ref()
+            .map_or_default(|config| git::deviations(&changed, &config.scope, &config.off_limits));
         let outcome = session.accept(
-            &Event::Log {
+            Event::Log {
                 status: args.status,
                 description: args.description.clone(),
                 justification: args.justification,
@@ -240,7 +245,7 @@ impl Autoresearch {
             },
             Durability::Synced,
         )?;
-        let snapshot = session.opened()?.lab.snapshot()?;
+        let snapshot = session.snapshot()?;
         let row = before
             .pending
             .and_then(|id| snapshot.runs.iter().find(|row| row.id == id));
@@ -292,14 +297,7 @@ impl Autoresearch {
     ///
     /// [`super::Refused`], a store or core failure.
     pub(crate) async fn flag(&self, run: u32, reason: String) -> anyhow::Result<Reply> {
-        let mut session = self.session().await?;
-        session.accept(&Event::Flag { run, reason }, Durability::Synced)?;
-        let snapshot = session.opened()?.lab.snapshot()?;
-        Ok(Reply {
-            value: json!({ "state": snapshot_json(&snapshot) }),
-            mode: snapshot.mode,
-            started: false,
-        })
+        self.update(Event::Flag { run, reason }).await
     }
 
     /// Replace the notes with `body`, and/or add `idea` to the ideas
@@ -323,7 +321,7 @@ impl Autoresearch {
             notes = add_idea(&notes, &idea);
         }
         write_notes(&path, &notes)?;
-        let mode = session.opened()?.lab.snapshot()?.mode;
+        let mode = session.snapshot()?.mode;
         Ok(Reply {
             value: json!({ "notes": notes }),
             mode,
@@ -339,7 +337,7 @@ impl Autoresearch {
     /// A store or core failure.
     pub(crate) async fn state(&self) -> anyhow::Result<Reply> {
         let mut session = self.session().await?;
-        let snapshot = session.opened()?.lab.snapshot()?;
+        let snapshot = session.snapshot()?;
         let opened = session.opened()?;
         let notes = read_notes(&opened.store.notes_path())?;
         let store = opened.store.dir().display().to_string();
@@ -363,7 +361,7 @@ impl Autoresearch {
     ///
     /// A store or core failure.
     pub(crate) async fn snapshot(&self) -> anyhow::Result<Snapshot> {
-        Ok(self.session().await?.opened()?.lab.snapshot()?)
+        self.session().await?.snapshot()
     }
 
     /// The Lab's snapshot of the current branch, and the branch's name
@@ -374,8 +372,8 @@ impl Autoresearch {
     /// A git, store or core failure.
     pub(crate) async fn view(&self) -> anyhow::Result<(Snapshot, Option<String>)> {
         let mut session = self.session().await?;
-        let snapshot = session.opened()?.lab.snapshot()?;
-        Ok((snapshot, session.workspace.branch.clone()))
+        let snapshot = session.snapshot()?;
+        Ok((snapshot, session.workspace.branch))
     }
 
     /// Turn the mode on or off (`SetMode`).
@@ -384,13 +382,19 @@ impl Autoresearch {
     ///
     /// [`super::Refused`], a store or core failure.
     pub(crate) async fn set_mode(&self, mode: Mode) -> anyhow::Result<Reply> {
+        self.update(Event::SetMode(mode)).await
+    }
+
+    /// Flag and mode changes return the state following the logged event.
+    async fn update(&self, event: Event) -> anyhow::Result<Reply> {
         let mut session = self.session().await?;
-        session.accept(&Event::SetMode(mode), Durability::Synced)?;
-        let snapshot = session.opened()?.lab.snapshot()?;
+        let started = matches!(event, Event::SetMode(Mode::On));
+        session.accept(event, Durability::Synced)?;
+        let snapshot = session.snapshot()?;
         Ok(Reply {
             value: json!({ "state": snapshot_json(&snapshot) }),
             mode: snapshot.mode,
-            started: mode == Mode::On,
+            started,
         })
     }
 
@@ -401,10 +405,8 @@ impl Autoresearch {
     ///
     /// A dirty tree off the branch, a git, store or core failure.
     pub(crate) async fn begin(&self, goal: &str) -> anyhow::Result<Branch> {
-        let workspace = Workspace::of(&self.cwd).await?;
-        let branch = ensure_branch(&workspace, Some(goal), &today()?).await?;
-        let mut session = self.session().await?;
-        session.accept(&Event::SetMode(Mode::On), Durability::Synced)?;
+        let (branch, mut session) = self.branch_session(goal).await?;
+        session.accept(Event::SetMode(Mode::On), Durability::Synced)?;
         Ok(branch)
     }
 
@@ -418,7 +420,7 @@ impl Autoresearch {
     /// A store, core or rename failure.
     pub(crate) async fn clear(&self) -> anyhow::Result<PathBuf> {
         let mut session = self.session().await?;
-        session.accept(&Event::SetMode(Mode::Off), Durability::Synced)?;
+        session.accept(Event::SetMode(Mode::Off), Durability::Synced)?;
         let dir = session.opened()?.store.dir().to_path_buf();
         *session.slot = None;
         let millis = SystemTime::now()
@@ -441,33 +443,21 @@ fn today() -> anyhow::Result<String> {
 
 /// A git effect's note, or its failure (the event is logged either way).
 fn outcome_of(result: anyhow::Result<String>) -> Value {
-    match result {
-        Ok(note) => json!(note),
-        Err(error) => json!(format!("failed: {error:#}")),
-    }
+    Value::String(result.unwrap_or_else(|error| format!("failed: {error:#}")))
 }
 
 fn metric(value: Option<&Metric>) -> Value {
     value.map_or(Value::Null, |value| json!(value.to_string()))
 }
 
-fn status_name(status: Status) -> &'static str {
-    match status {
-        Status::Keep => "keep",
-        Status::Discard => "discard",
-        Status::Crash => "crash",
-        Status::ChecksFailed => "checks_failed",
-    }
-}
-
-fn direction_name(direction: Direction) -> &'static str {
+pub(super) fn direction_name(direction: Direction) -> &'static str {
     match direction {
         Direction::Lower => "lower",
         Direction::Higher => "higher",
     }
 }
 
-fn mode_name(mode: Mode) -> &'static str {
+pub(super) fn mode_name(mode: Mode) -> &'static str {
     match mode {
         Mode::On => "on",
         Mode::Off => "off",
@@ -478,7 +468,7 @@ fn row_json(row: &RunRow) -> Value {
     json!({
         "id": row.id,
         "segment": row.segment,
-        "status": row.status.map(status_name),
+        "status": row.status.map(StoredStatus::from),
         "abandoned": row.abandoned,
         "finished": row.finished,
         "passed": row.passed,

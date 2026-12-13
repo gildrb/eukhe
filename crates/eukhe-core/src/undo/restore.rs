@@ -8,7 +8,7 @@ use std::path::Path;
 use eukhe_bend::rules::undo::Fix;
 
 use super::store::{Blob, Store};
-use super::{changed, Entry, UndoError};
+use super::{existing, Entry, UndoError};
 
 /// The mode git gives a symlink.
 const SYMLINK_MODE: &str = "120000";
@@ -19,7 +19,7 @@ const EXECUTABLE_MODE: &str = "100755";
 /// changed, sorted.
 pub(super) async fn apply(
     store: &Store,
-    entries: &[Entry],
+    entries: Vec<Entry>,
     fixes: &[Fix],
 ) -> Result<Vec<String>, UndoError> {
     if entries.len() != fixes.len() {
@@ -29,28 +29,29 @@ pub(super) async fn apply(
         ));
     }
     let workspace = store.workspace();
-    for (entry, fix) in changed(entries, fixes) {
+    for (entry, fix) in entries.iter().zip(fixes) {
+        if *fix == Fix::Remove {
+            remove(workspace, &entry.path)?;
+        }
+    }
+    // Entries are already in path order, including removals.
+    let mut restored = Vec::new();
+    for (entry, fix) in entries.into_iter().zip(fixes) {
         match fix {
-            Fix::Remove => remove(workspace, &entry.path)?,
-            Fix::Keep | Fix::Write => {}
-        }
-    }
-    for (entry, fix) in changed(entries, fixes) {
-        match (fix, &entry.before) {
-            (Fix::Write, Some(blob)) => write(store, workspace, &entry.path, blob).await?,
-            (Fix::Write, None) => {
-                return Err(UndoError::Answer(
-                    format!("a write of {} the snapshot does not have", entry.path),
-                    "/undo",
-                ));
+            Fix::Keep => continue,
+            Fix::Remove => {}
+            Fix::Write => {
+                let blob = entry.before.ok_or_else(|| {
+                    UndoError::Answer(
+                        format!("a write of {} the snapshot does not have", entry.path),
+                        "/undo",
+                    )
+                })?;
+                write(store, workspace, &entry.path, &blob).await?;
             }
-            (Fix::Keep | Fix::Remove, _) => {}
         }
+        restored.push(entry.path);
     }
-    let mut restored: Vec<String> = changed(entries, fixes)
-        .map(|(entry, _)| entry.path.clone())
-        .collect();
-    restored.sort();
     Ok(restored)
 }
 
@@ -58,11 +59,7 @@ pub(super) async fn apply(
 /// leaves empty, up to the workspace.
 fn remove(workspace: &Path, path: &str) -> Result<(), UndoError> {
     let full = workspace.join(path);
-    match std::fs::remove_file(&full) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
+    existing(std::fs::remove_file(&full))?;
     let mut dir = full.parent();
     while let Some(parent) =
         dir.filter(|parent| *parent != workspace && parent.starts_with(workspace))
@@ -83,13 +80,14 @@ async fn write(store: &Store, workspace: &Path, path: &str, blob: &Blob) -> Resu
         std::fs::create_dir_all(parent)?;
     }
     let content = store.blob(&blob.oid).await?;
-    match std::fs::symlink_metadata(&full) {
+    if let Some(meta) = existing(std::fs::symlink_metadata(&full))? {
         // A directory that still holds files (held back ones) stays: the
         // write fails rather than touch them.
-        Ok(meta) if meta.is_dir() => std::fs::remove_dir(&full)?,
-        Ok(_) => std::fs::remove_file(&full)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+        if meta.is_dir() {
+            std::fs::remove_dir(&full)?;
+        } else {
+            std::fs::remove_file(&full)?;
+        }
     }
     if blob.mode == SYMLINK_MODE {
         let target = String::from_utf8_lossy(&content);

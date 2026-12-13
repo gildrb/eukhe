@@ -11,13 +11,14 @@
 
 use std::sync::Arc;
 
-use eukhe_bend::rules::autoresearch::{Direction, Mode, Snapshot};
+use eukhe_bend::rules::autoresearch::{Mode, Snapshot};
 use eukhe_durable::harness::define::section as define_section;
 use eukhe_durable::harness::types::{PromptInput, PromptSection};
 use eukhe_durable::session::SessionError;
 use futures::FutureExt;
 
 use super::host::{of, ours};
+use super::ops::direction_name;
 use crate::durable::autonomous::autonomous_state;
 use crate::durable::HostDeps;
 
@@ -84,10 +85,7 @@ then call `await autoresearch.init(...)` with the goal and run the baseline."
             } else {
                 format!(" ({})", config.unit)
             };
-            let better = match config.direction {
-                Direction::Lower => "lower",
-                Direction::Higher => "higher",
-            };
+            let better = direction_name(config.direction);
             let cap = config.max_iterations.map_or_else(String::new, |max| {
                 format!(" The iteration cap is {max} runs.")
             });

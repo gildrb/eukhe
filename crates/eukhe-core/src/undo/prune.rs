@@ -19,10 +19,8 @@ pub fn prune_snapshots(
     now: SystemTime,
     keep: &str,
 ) -> std::io::Result<Vec<String>> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
+    let Some(entries) = super::existing(std::fs::read_dir(dir))? else {
+        return Ok(Vec::new());
     };
     let horizon = now
         .checked_sub(Duration::from_secs(keep_days.saturating_mul(24 * 60 * 60)))

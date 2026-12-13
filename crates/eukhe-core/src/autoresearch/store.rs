@@ -122,7 +122,7 @@ impl Store {
     /// # Errors
     ///
     /// The write or the sync fails.
-    pub(crate) fn append(&mut self, event: &Event, durability: Durability) -> anyhow::Result<()> {
+    pub(crate) fn append(&mut self, event: Event, durability: Durability) -> anyhow::Result<()> {
         let mut line = serde_json::to_string(&Stored::of(event))?;
         line.push('\n');
         let path = self.dir.join(EVENTS);
@@ -212,15 +212,26 @@ struct StoredConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum StoredStatus {
+pub(super) enum StoredStatus {
     Keep,
     Discard,
     Crash,
     ChecksFailed,
 }
 
+impl From<Status> for StoredStatus {
+    fn from(status: Status) -> Self {
+        match status {
+            Status::Keep => Self::Keep,
+            Status::Discard => Self::Discard,
+            Status::Crash => Self::Crash,
+            Status::ChecksFailed => Self::ChecksFailed,
+        }
+    }
+}
+
 impl Stored {
-    fn of(event: &Event) -> Self {
+    fn of(event: Event) -> Self {
         match event {
             Event::Init {
                 config,
@@ -228,30 +239,27 @@ impl Stored {
                 harness,
             } => Self::Init {
                 config: StoredConfig {
-                    name: config.name.clone(),
-                    goal: config.goal.clone(),
-                    metric: config.metric.clone(),
-                    unit: config.unit.clone(),
-                    higher_is_better: match config.direction {
-                        Direction::Lower => false,
-                        Direction::Higher => true,
-                    },
-                    secondary: config.secondary.clone(),
-                    scope: config.scope.clone(),
-                    off_limits: config.off_limits.clone(),
+                    name: config.name,
+                    goal: config.goal,
+                    metric: config.metric,
+                    unit: config.unit,
+                    higher_is_better: config.direction == Direction::Higher,
+                    secondary: config.secondary,
+                    scope: config.scope,
+                    off_limits: config.off_limits,
                     max_iterations: config.max_iterations,
                 },
-                new_segment: *new_segment,
-                harness: *harness,
+                new_segment,
+                harness,
             },
-            Event::Start { run } => Self::Start { run: *run },
-            Event::Line { text } => Self::Line { text: text.clone() },
+            Event::Start { run } => Self::Start { run },
+            Event::Line { text } => Self::Line { text },
             Event::Finish {
                 exit_code,
                 timed_out,
             } => Self::Finish {
-                exit_code: *exit_code,
-                timed_out: *timed_out,
+                exit_code,
+                timed_out,
             },
             Event::Log {
                 status,
@@ -259,25 +267,14 @@ impl Stored {
                 justification,
                 deviations,
             } => Self::Log {
-                status: match status {
-                    Status::Keep => StoredStatus::Keep,
-                    Status::Discard => StoredStatus::Discard,
-                    Status::Crash => StoredStatus::Crash,
-                    Status::ChecksFailed => StoredStatus::ChecksFailed,
-                },
-                description: description.clone(),
-                justification: justification.clone(),
-                deviations: *deviations,
+                status: status.into(),
+                description,
+                justification,
+                deviations,
             },
-            Event::Flag { run, reason } => Self::Flag {
-                run: *run,
-                reason: reason.clone(),
-            },
+            Event::Flag { run, reason } => Self::Flag { run, reason },
             Event::SetMode(mode) => Self::Mode {
-                on: match mode {
-                    Mode::On => true,
-                    Mode::Off => false,
-                },
+                on: mode == Mode::On,
             },
         }
     }

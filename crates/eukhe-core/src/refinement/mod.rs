@@ -31,6 +31,14 @@ pub enum RefinementKind {
     Factory,
 }
 
+const KINDS: [RefinementKind; 5] = [
+    RefinementKind::Prompt,
+    RefinementKind::Memory,
+    RefinementKind::Skill,
+    RefinementKind::Subagent,
+    RefinementKind::Factory,
+];
+
 /// Edit action against a harness entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -104,26 +112,17 @@ pub struct HarnessState {
 pub fn empty_harness_state() -> HarnessState {
     HarnessState {
         schema: 1,
-        entries: [
-            (RefinementKind::Prompt, BTreeMap::new()),
-            (RefinementKind::Memory, BTreeMap::new()),
-            (RefinementKind::Skill, BTreeMap::new()),
-            (RefinementKind::Subagent, BTreeMap::new()),
-            (RefinementKind::Factory, BTreeMap::new()),
-        ]
-        .into_iter()
-        .collect(),
+        entries: KINDS
+            .into_iter()
+            .map(|kind| (kind, BTreeMap::new()))
+            .collect(),
         refinements: Vec::new(),
     }
 }
 
-fn kind_from_name(name: &str) -> RefinementKind {
-    match name {
-        "prompt" => RefinementKind::Prompt,
-        "memory" => RefinementKind::Memory,
-        "skill" => RefinementKind::Skill,
-        "factory" => RefinementKind::Factory,
-        _ => RefinementKind::Subagent,
+impl HarnessState {
+    fn entry(&self, kind: RefinementKind, id: &str) -> Option<&HarnessEntry> {
+        self.entries.get(&kind)?.get(id)
     }
 }
 
@@ -172,10 +171,7 @@ impl HarnessMemory {
     #[must_use]
     pub fn holds(self, kind: RefinementKind) -> bool {
         match kind {
-            RefinementKind::Prompt | RefinementKind::Memory => match self {
-                HarnessMemory::Harness => true,
-                HarnessMemory::Chat => false,
-            },
+            RefinementKind::Prompt | RefinementKind::Memory => self == HarnessMemory::Harness,
             RefinementKind::Skill | RefinementKind::Subagent | RefinementKind::Factory => true,
         }
     }
@@ -209,11 +205,6 @@ pub fn factory_enabled(agent_dir: &Path) -> bool {
 
 /// Load harness state; a corrupt or unreadable file degrades to empty rather
 /// than throwing (prompt builds run on every turn).
-///
-/// # Panics
-///
-/// The `get_mut(kind).unwrap()` on the per-kind entry maps cannot panic:
-/// the empty state pre-populates every kind map.
 pub fn load_harness_state(harness_state_dir: &Path, scope: HarnessScope) -> HarnessState {
     let state_path = get_harness_state_path(harness_state_dir);
     let Ok(raw) = std::fs::read_to_string(&state_path) else {
@@ -222,37 +213,29 @@ pub fn load_harness_state(harness_state_dir: &Path, scope: HarnessScope) -> Harn
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) else {
         return empty_harness_state();
     };
-    let Some(parsed_obj) = parsed.as_object() else {
-        return empty_harness_state();
-    };
+    let entries = parsed.get("entries");
     let mut state = empty_harness_state();
-    state.schema = parsed_obj
+    state.schema = parsed
         .get("schema")
         .and_then(serde_json::Value::as_u64)
-        .unwrap_or(1);
-    for kind in REFINEMENT_KINDS {
-        let kind_key = kind_from_name(kind);
-        if let Some(records) = parsed_obj
-            .get("entries")
-            .and_then(|entries| entries.get(kind))
-            .and_then(|records| records.as_object())
+        .unwrap_or(state.schema);
+    for (&kind, target) in &mut state.entries {
+        if let Some(records) = entries
+            .and_then(|entries| entries.get(kind_name(kind)))
+            .and_then(serde_json::Value::as_object)
         {
             for (id, raw_entry) in records {
                 let Ok(mut entry) = HarnessEntry::deserialize(raw_entry) else {
                     continue;
                 };
-                entry.scope = Some(entry.scope.unwrap_or(scope));
-                state
-                    .entries
-                    .get_mut(&kind_key)
-                    .unwrap()
-                    .insert(id.clone(), entry);
+                entry.scope.get_or_insert(scope);
+                target.insert(id.clone(), entry);
             }
         }
     }
-    if let Some(refinements) = parsed_obj
+    if let Some(refinements) = parsed
         .get("refinements")
-        .and_then(|value| value.as_array())
+        .and_then(serde_json::Value::as_array)
     {
         state.refinements = refinements
             .iter()
@@ -266,8 +249,7 @@ pub fn load_harness_state(harness_state_dir: &Path, scope: HarnessScope) -> Harn
 ///
 /// # Panics
 ///
-/// The `get_mut(kind).unwrap()` on the per-kind entry maps cannot panic:
-/// the empty state pre-populates every kind map.
+/// Both input states must contain a map for each component kind.
 #[must_use]
 pub fn merge_harness_states(
     global_state: &HarnessState,
@@ -277,32 +259,21 @@ pub fn merge_harness_states(
     merged.schema = global_state
         .schema
         .max(local_state.map_or(1, |state| state.schema));
-    for kind in REFINEMENT_KINDS {
-        let kind_key = kind_from_name(kind);
-        let global_entries = &global_state.entries[&kind_key];
-        for (id, entry) in global_entries {
-            let mut scoped = entry.clone();
-            scoped.scope = Some(HarnessScope::Global);
-            merged
-                .entries
-                .get_mut(&kind_key)
-                .unwrap()
-                .insert(id.clone(), scoped);
+    for (kind, entries) in &mut merged.entries {
+        entries.clone_from(&global_state.entries[kind]);
+        for entry in entries.values_mut() {
+            entry.scope = Some(HarnessScope::Global);
         }
-        if let Some(local_entries) = local_state.map(|state| &state.entries[&kind_key]) {
+        if let Some(local_entries) = local_state.map(|state| &state.entries[kind]) {
             for (id, entry) in local_entries {
                 let mut scoped = entry.clone();
                 scoped.scope = Some(HarnessScope::Local);
-                let merged_id = if merged.entries[&kind_key].contains_key(id) {
+                let merged_id = if entries.contains_key(id) {
                     format!("local:{id}")
                 } else {
                     id.clone()
                 };
-                merged
-                    .entries
-                    .get_mut(&kind_key)
-                    .unwrap()
-                    .insert(merged_id, scoped);
+                entries.insert(merged_id, scoped);
             }
         }
     }
@@ -429,6 +400,10 @@ pub struct AppliedRefinementEdit {
 }
 
 impl AppliedRefinementEdit {
+    fn entry(&self) -> Option<&HarnessEntry> {
+        self.after.as_ref().or(self.before.as_ref())
+    }
+
     /// Start one applied-edit row from a planned edit: the TS wire shape
     /// (`AppliedRefinementEdit extends RefinementEdit`) carries the plan's
     /// own fields; the applying branch fills the action/kind/id resolution
@@ -461,23 +436,14 @@ impl AppliedRefinementEdit {
 /// Infer a result scope from its edits' before/after scopes.
 #[must_use]
 pub fn infer_refinement_result_scope(result: &RefinementResult) -> Option<HarnessScope> {
-    if let Some(scope) = result.scope {
-        return Some(scope);
-    }
-    let mut scopes: Vec<HarnessScope> = Vec::new();
-    for edit in &result.applied_edits {
-        let scope = edit
-            .after
-            .as_ref()
-            .or(edit.before.as_ref())
-            .and_then(|entry| entry.scope);
-        if let Some(scope) = scope {
-            if !scopes.contains(&scope) {
-                scopes.push(scope);
-            }
-        }
-    }
-    (scopes.len() == 1).then(|| scopes[0])
+    result.scope.or_else(|| {
+        let mut scopes = result
+            .applied_edits
+            .iter()
+            .filter_map(|edit| edit.entry()?.scope);
+        let first = scopes.next()?;
+        scopes.all(|scope| scope == first).then_some(first)
+    })
 }
 
 /// Append a refinement to the global history log (JSONL).
@@ -511,20 +477,14 @@ pub fn load_global_refinement_history(harness_state_dir: &Path) -> Vec<Refinemen
     let Ok(content) = std::fs::read_to_string(&history_path) else {
         return Vec::new();
     };
-    let mut results = Vec::new();
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(mut result) = serde_json::from_str::<RefinementResult>(trimmed) {
-            if result.scope.is_none() {
-                result.scope = Some(HarnessScope::Global);
-            }
-            results.push(result);
-        }
-    }
-    results
+    content
+        .lines()
+        .filter_map(|line| serde_json::from_str::<RefinementResult>(line.trim()).ok())
+        .map(|mut result| {
+            result.scope.get_or_insert(HarnessScope::Global);
+            result
+        })
+        .collect()
 }
 
 /// Merge global and session history by id; session entries win, inheriting an
@@ -534,21 +494,14 @@ pub fn merge_refinement_history(
     global: &[RefinementResult],
     session: &[RefinementResult],
 ) -> Vec<RefinementResult> {
-    let mut by_id: std::collections::BTreeMap<String, RefinementResult> =
-        std::collections::BTreeMap::default();
+    let mut by_id = BTreeMap::new();
     for result in global {
-        by_id.insert(result.id.clone(), result.clone());
+        by_id.insert(&result.id, result.clone());
     }
     for result in session {
-        let entry = match by_id.get(&result.id) {
-            Some(existing) if result.scope.is_none() && existing.scope.is_some() => {
-                let mut merged = result.clone();
-                merged.scope = existing.scope;
-                merged
-            }
-            _ => result.clone(),
-        };
-        by_id.insert(result.id.clone(), entry);
+        let mut merged = result.clone();
+        merged.scope = result.scope.or_else(|| by_id.get(&result.id)?.scope);
+        by_id.insert(&result.id, merged);
     }
     by_id.into_values().collect()
 }
@@ -574,7 +527,7 @@ pub fn format_refinement_notice_body(result: &RefinementResult) -> String {
         if !edit.applied {
             continue;
         }
-        let entry = edit.after.as_ref().or(edit.before.as_ref());
+        let entry = edit.entry();
         let scope = entry
             .and_then(|entry| entry.scope)
             .or(result.scope)
@@ -582,10 +535,11 @@ pub fn format_refinement_notice_body(result: &RefinementResult) -> String {
         let title = entry.map_or(edit.id.as_str(), |entry| entry.title.as_str());
         let content = entry.map_or_default(|entry| entry.content.as_str());
         lines.push(format!(
-            "- {} {} [{}] {}: {}",
+            "- {} {} [{}:{}] {}: {}",
             action_name(edit.action),
             kind_name(edit.kind),
-            scope_prefix(scope, &edit.id),
+            scope_name(scope),
+            edit.id,
             title,
             compact_text(content, DEFAULT_OVERVIEW_CONTENT_LIMIT)
         ));
@@ -611,14 +565,11 @@ fn kind_name(kind: RefinementKind) -> &'static str {
     }
 }
 
-fn scope_prefix(scope: HarnessScope, id: &str) -> String {
-    format!(
-        "{}:{id}",
-        match scope {
-            HarnessScope::Local => "local",
-            HarnessScope::Global => "global",
-        }
-    )
+fn scope_name(scope: HarnessScope) -> &'static str {
+    match scope {
+        HarnessScope::Local => "local",
+        HarnessScope::Global => "global",
+    }
 }
 
 pub mod executor;

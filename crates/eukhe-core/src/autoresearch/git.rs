@@ -54,20 +54,14 @@ impl Workspace {
     ///
     /// A git command of a found checkout fails.
     pub(crate) async fn of(cwd: &Path) -> anyhow::Result<Self> {
-        let Ok(top) = git_in(cwd, &["rev-parse", "--show-toplevel"]).await else {
+        let top = git_in(cwd, &["rev-parse", "--show-toplevel"]).await;
+        let Some(top) = top.ok().filter(|out| out.status.success()) else {
             return Ok(Self {
                 root: cwd.to_path_buf(),
                 repo: None,
                 branch: None,
             });
         };
-        if !top.status.success() {
-            return Ok(Self {
-                root: cwd.to_path_buf(),
-                repo: None,
-                branch: None,
-            });
-        }
         let repo = Repo {
             root: PathBuf::from(String::from_utf8_lossy(&top.stdout).trim()),
         };
@@ -81,9 +75,13 @@ impl Workspace {
 
     /// Whether the branch checked out is an `autoresearch/*` branch.
     pub(crate) fn on_autoresearch_branch(&self) -> bool {
+        self.autoresearch_branch().is_some()
+    }
+
+    fn autoresearch_branch(&self) -> Option<&str> {
         self.branch
             .as_deref()
-            .is_some_and(|branch| branch.starts_with(BRANCH_PREFIX))
+            .filter(|branch| branch.starts_with(BRANCH_PREFIX))
     }
 }
 
@@ -129,10 +127,8 @@ pub(crate) async fn ensure_branch(
     let Some(repo) = &workspace.repo else {
         return Ok(Branch::NoGit);
     };
-    if let Some(branch) = &workspace.branch {
-        if branch.starts_with(BRANCH_PREFIX) {
-            return Ok(Branch::Kept(branch.clone()));
-        }
+    if let Some(branch) = workspace.autoresearch_branch() {
+        return Ok(Branch::Kept(branch.to_owned()));
     }
     let dirty = repo.dirty_paths().await?;
     if !dirty.is_empty() {
@@ -151,10 +147,8 @@ starts: a new autoresearch/* branch needs a clean baseline. To keep a harness yo
 already, create the branch yourself (`git switch -c autoresearch/<name>`): autoresearch keeps it."
         );
     }
-    let slug = match slug(goal.unwrap_or_default()) {
-        slug if slug.is_empty() => "session".to_owned(),
-        slug => slug,
-    };
+    let slug = slug(goal.unwrap_or_default());
+    let slug = if slug.is_empty() { "session" } else { &slug };
     let base = format!("{BRANCH_PREFIX}{slug}-{date}");
     let mut name = base.clone();
     let mut suffix = 2;
@@ -213,7 +207,7 @@ impl Repo {
         Ok(out
             .status
             .success()
-            .then(|| text(&out.stdout).trim().to_owned()))
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()))
     }
 
     async fn branch_exists(&self, name: &str) -> anyhow::Result<bool> {
@@ -357,10 +351,6 @@ async fn git_in(dir: &Path, args: &[&str]) -> anyhow::Result<Output> {
         .output()
         .await
         .with_context(|| format!("could not run git {}", args.join(" ")))
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 #[cfg(test)]

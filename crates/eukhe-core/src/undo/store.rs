@@ -18,7 +18,7 @@ use std::process::Stdio;
 use eukhe_bend::rules::undo::Snapshots;
 use tokio::io::AsyncWriteExt;
 
-use super::UndoError;
+use super::{existing, UndoError};
 use crate::workspace_snapshot::git::git_command;
 
 /// A file above this size is held back: not snapshotted, never touched.
@@ -136,16 +136,16 @@ impl Store {
         if self.git_dir.join("HEAD").is_file() {
             return Ok(());
         }
-        if let Some(parent) = self.git_dir.parent() {
-            crate::platform::perms::create_dir_all_private(parent)?;
-        }
+        let parent = match self.git_dir.parent() {
+            Some(parent) => {
+                crate::platform::perms::create_dir_all_private(parent)?;
+                parent
+            }
+            None => &self.workspace,
+        };
         let dir = self.git_dir.display().to_string();
-        let parent = self
-            .git_dir
-            .parent()
-            .map_or_else(|| self.workspace.clone(), Path::to_path_buf);
         run(
-            git_command(&["init", "-q", "--bare", &dir], &parent),
+            git_command(&["init", "-q", "--bare", &dir], parent),
             &["init"],
             None,
         )
@@ -174,32 +174,8 @@ impl Store {
     pub(crate) async fn take(&self) -> Result<Taken, UndoError> {
         self.ensure().await?;
         self.write_excludes()?;
-        let listed = self
-            .git(
-                &[
-                    "ls-files",
-                    "-z",
-                    "--cached",
-                    "--others",
-                    "--exclude-standard",
-                ],
-                None,
-            )
-            .await?;
-        let ignored = self
-            .git(
-                &[
-                    "ls-files",
-                    "-z",
-                    "--cached",
-                    "--ignored",
-                    "--exclude-standard",
-                ],
-                None,
-            )
-            .await?;
-        let ignored: BTreeSet<String> = nul_split(&ignored).collect();
-        let candidates: BTreeSet<String> = nul_split(&listed).collect();
+        let candidates = self.list_files("--others").await?;
+        let ignored = self.list_files("--ignored").await?;
         if candidates.len() > MAX_FILES {
             return Err(UndoError::TooLarge {
                 files: candidates.len(),
@@ -225,6 +201,22 @@ impl Store {
             tree,
             held: sorted.held,
         })
+    }
+
+    async fn list_files(&self, selection: &str) -> Result<BTreeSet<String>, UndoError> {
+        let listed = self
+            .git(
+                &[
+                    "ls-files",
+                    "-z",
+                    "--cached",
+                    selection,
+                    "--exclude-standard",
+                ],
+                None,
+            )
+            .await?;
+        Ok(nul_split(&listed).collect())
     }
 
     /// Keep `taken` as the snapshot of `turn`.
@@ -300,13 +292,8 @@ impl Store {
 
     /// The turns whose snapshot failed, and why.
     fn lost(&self) -> Result<BTreeMap<u64, String>, UndoError> {
-        let dir = self.git_dir.join(LOST);
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(BTreeMap::new())
-            }
-            Err(error) => return Err(error.into()),
+        let Some(entries) = existing(std::fs::read_dir(self.git_dir.join(LOST)))? else {
+            return Ok(BTreeMap::new());
         };
         let mut lost = BTreeMap::new();
         for entry in entries {
@@ -357,16 +344,16 @@ impl Store {
     ///
     /// The record cannot be read, or holds no number.
     pub(crate) fn run_of(&self, turn: u64) -> Result<Option<u64>, UndoError> {
-        match std::fs::read_to_string(self.git_dir.join(RUNS).join(turn.to_string())) {
-            Ok(run) => run.trim().parse::<u64>().map(Some).map_err(|_| {
-                UndoError::Io(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("the run record of prompt {turn} holds {run:?}"),
-                ))
-            }),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        let path = self.git_dir.join(RUNS).join(turn.to_string());
+        let Some(run) = existing(std::fs::read_to_string(path))? else {
+            return Ok(None);
+        };
+        run.trim().parse::<u64>().map(Some).map_err(|_| {
+            UndoError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("the run record of prompt {turn} holds {run:?}"),
+            ))
+        })
     }
 
     /// Delete the refs and run records of the turns `old` has and `new`
@@ -379,12 +366,9 @@ impl Store {
                 self.git(&["update-ref", "-d", &format!("{HELD}{turn}")], None)
                     .await?;
             }
-            match std::fs::remove_file(self.git_dir.join(RUNS).join(turn.to_string())) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(error.into())
-                }
-                Ok(()) | Err(_) => {}
-            }
+            existing(std::fs::remove_file(
+                self.git_dir.join(RUNS).join(turn.to_string()),
+            ))?;
         }
         Ok(())
     }
@@ -397,7 +381,7 @@ impl Store {
             Err(_) => self.resolve(&format!("{BASE}{turn}")).await?,
         };
         let held_oid = self.resolve(&format!("{HELD}{turn}")).await?;
-        let held = self.git(&["cat-file", "blob", &held_oid], None).await?;
+        let held = self.blob(&held_oid).await?;
         Ok(Taken {
             tree,
             held: nul_split(&held).collect(),
@@ -424,7 +408,7 @@ impl Store {
     }
 
     /// Which of `paths` the workspace's ignore rules ignore now.
-    pub(crate) async fn ignored(&self, paths: &[String]) -> Result<BTreeSet<String>, UndoError> {
+    pub(crate) async fn ignored(&self, paths: Vec<&String>) -> Result<BTreeSet<String>, UndoError> {
         if paths.is_empty() {
             return Ok(BTreeSet::new());
         }
@@ -565,19 +549,6 @@ fn nul_join<'a>(paths: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_owned()
-}
-
-/// Number each distinct blob of `changes` (in order of first use), for the
-/// compiled core, which compares blobs by number.
-pub(crate) fn blob_numbers(changes: &[Change]) -> BTreeMap<Blob, u64> {
-    changes
-        .iter()
-        .flat_map(|change| change.before.iter().chain(change.now.iter()))
-        .fold(BTreeMap::new(), |mut numbers, blob| {
-            let next = u64::try_from(numbers.len()).unwrap_or(u64::MAX);
-            numbers.entry(blob.clone()).or_insert(next);
-            numbers
-        })
 }
 
 async fn run(

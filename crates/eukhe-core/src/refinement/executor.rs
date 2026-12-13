@@ -10,8 +10,8 @@ use super::planner::{
     REFINEMENT_SYSTEM_PROMPT,
 };
 use super::{
-    action_name, infer_refinement_result_scope, kind_from_name, kind_name, HarnessMemory,
-    HarnessScope, HarnessState, RefinementKind, RefinementResult, REFINEMENT_KINDS,
+    action_name, infer_refinement_result_scope, kind_name, scope_name, HarnessMemory, HarnessScope,
+    HarnessState, RefinementKind, RefinementResult, KINDS,
 };
 use eukhe_types::ai::AssistantMessage;
 use eukhe_types::session::AgentMessage;
@@ -25,6 +25,16 @@ pub struct RefineOptions {
     /// Where the session's memory lives: a chat-memory session's
     /// refinement authors skills, subagent specs, and factories only.
     pub memory: HarnessMemory,
+}
+
+impl RefineOptions {
+    fn requested_scope(&self) -> HarnessScope {
+        if self.global {
+            HarnessScope::Global
+        } else {
+            HarnessScope::Local
+        }
+    }
 }
 
 /// A planned refinement awaiting application.
@@ -47,11 +57,11 @@ pub fn generate_refinement_id() -> String {
 #[must_use]
 pub fn overview_for_prompt(state: &HarnessState, memory: HarnessMemory) -> String {
     let mut lines: Vec<String> = Vec::new();
-    for kind in REFINEMENT_KINDS {
-        let key = kind_from_name(kind);
+    for key in KINDS {
         if !memory.holds(key) {
             continue;
         }
+        let kind = kind_name(key);
         let entries = state.entries.get(&key);
         let count = entries.map_or(0, BTreeMap::len);
         lines.push(format!("{kind}: {count}"));
@@ -62,27 +72,19 @@ pub fn overview_for_prompt(state: &HarnessState, memory: HarnessMemory) -> Strin
                 .collect::<Vec<_>>()
                 .join(" ");
             let content: String = content.chars().take(240).collect();
-            let arguments_text =
-                if entry.kind == RefinementKind::Skill && !entry.arguments.is_empty() {
-                    let serialized = serde_json::to_string(&entry.arguments).unwrap_or_default();
-                    format!(" args={}", &serialized[..serialized.len().min(240)])
-                } else {
-                    String::new()
-                };
-            let reference_text =
-                if entry.kind == RefinementKind::Skill && !entry.reference.is_empty() {
-                    let serialized = serde_json::to_string(&entry.reference).unwrap_or_default();
-                    format!(" ref={}", &serialized[..serialized.len().min(240)])
-                } else {
-                    String::new()
-                };
-            let scope = match entry.scope {
-                Some(HarnessScope::Local) => "local",
-                _ => "global",
+            let skill_field = |name: &str, field: &serde_json::Map<String, serde_json::Value>| {
+                if entry.kind != RefinementKind::Skill || field.is_empty() {
+                    return String::new();
+                }
+                let serialized = serde_json::to_string(field).unwrap_or_default();
+                format!(" {name}={}", &serialized[..serialized.len().min(240)])
             };
+            let arguments = skill_field("args", &entry.arguments);
+            let reference = skill_field("ref", &entry.reference);
+            let scope = scope_name(entry.scope.unwrap_or(HarnessScope::Global));
             lines.push(format!(
-                "- [{scope}:{}] {} ({}, v{}){}{}: {content}",
-                entry.id, entry.title, entry.path, entry.version, reference_text, arguments_text
+                "- [{scope}:{}] {} ({}, v{}){reference}{arguments}: {content}",
+                entry.id, entry.title, entry.path, entry.version
             ));
         }
         let overflow = count.saturating_sub(40);
@@ -182,11 +184,7 @@ pub async fn plan_refinement(
         let Some(target) = history.iter().find(|item| &item.id == rollback_id) else {
             anyhow::bail!("Refinement {rollback_id} not found");
         };
-        let fallback_scope = if options.global {
-            HarnessScope::Global
-        } else {
-            HarnessScope::Local
-        };
+        let fallback_scope = options.requested_scope();
         return Ok(RefinementPlan {
             proposal: rollback_proposal(target),
             id,
@@ -201,36 +199,34 @@ pub async fn plan_refinement(
     } else {
         "Requested refinement scope: local. Prefer local continual harness edits for current task progress, temporary blockers, current-run coordination, and project facts that are not clearly reusable across Eukhe sessions. Global entries in the overview are read-only context: do not propose update or delete edits for them; create a local entry instead if an override is needed."
     };
-    let build_prompt = |conversation: &str| -> String {
-        let mut sections = vec![
-            format!(
-                "<current_harness_state>\n{}\n</current_harness_state>",
-                overview_for_prompt(state, options.memory)
-            ),
-            format!(
-                "<refinement_history>\n{}\n</refinement_history>",
-                history_for_prompt(history)
-            ),
-            format!("<conversation>\n{conversation}\n</conversation>"),
-            format!("<scope_policy>\n{scope_instruction}\n</scope_policy>"),
-        ];
-        match options.memory {
+    let overview = overview_for_prompt(state, options.memory);
+    let history = history_for_prompt(history);
+    let mut sections = vec![format!(
+        "<scope_policy>\n{scope_instruction}\n</scope_policy>"
+    )];
+    match options.memory {
             HarnessMemory::Harness => {}
             HarnessMemory::Chat => sections.push(
                 "<memory_policy>\nThis session's memory is the chat itself. Propose only skill, subagent, or factory edits; never memory or prompt edits: facts, preferences, and decisions stay in the chat.\n</memory_policy>"
                     .to_string(),
             ),
         }
-        if let Some(instructions) = &options.instructions {
-            sections.push(format!(
-                "<user_refine_instructions>\n{instructions}\n</user_refine_instructions>"
-            ));
-        }
-        sections.push(
+    if let Some(instructions) = &options.instructions {
+        sections.push(format!(
+            "<user_refine_instructions>\n{instructions}\n</user_refine_instructions>"
+        ));
+    }
+    sections.push(
             "Return only JSON edits. If no useful edit is justified, return an empty edits array with a rationale."
                 .to_string(),
         );
-        sections.join("\n\n")
+    let policy = sections.join("\n\n");
+    let build_prompt = |conversation: &str| {
+        format!(
+            "<current_harness_state>\n{overview}\n</current_harness_state>\n\n\
+             <refinement_history>\n{history}\n</refinement_history>\n\n\
+             <conversation>\n{conversation}\n</conversation>\n\n{policy}"
+        )
     };
     let (request_max_tokens, user_prompt) = refinement_request(
         model,
@@ -278,11 +274,9 @@ pub fn apply_refinement_plan(
     baseline_state: Option<HarnessState>,
     factory_enabled: bool,
 ) -> RefinementResult {
-    let scope = plan.rollback_scope.unwrap_or(if options.global {
-        HarnessScope::Global
-    } else {
-        HarnessScope::Local
-    });
+    let scope = plan
+        .rollback_scope
+        .unwrap_or_else(|| options.requested_scope());
     apply_refinement_proposal(
         state,
         &plan.proposal,
@@ -312,8 +306,7 @@ pub struct AutoRefineReviewContext {
 }
 
 fn parse_auto_refine_review(text: &str) -> anyhow::Result<AutoRefineReview> {
-    let value = super::planner::extract_json_object(text)?;
-    let record = value.as_object().cloned().unwrap_or_default();
+    let record = super::planner::extract_json_object(text)?;
     Ok(AutoRefineReview {
         should_refine: record.get("shouldRefine") == Some(&serde_json::Value::Bool(true)),
         rationale: record

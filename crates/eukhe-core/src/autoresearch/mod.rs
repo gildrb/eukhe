@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use eukhe_bend::rules::autoresearch::{Event, Lab, Outcome};
+use eukhe_bend::rules::autoresearch::{Event, Lab, Outcome, Snapshot};
 
 pub(crate) use command::{execute as execute_command, AutoresearchCommandError};
 pub(crate) use host::register_host_requests;
@@ -91,6 +91,10 @@ impl Session {
         })
     }
 
+    fn snapshot(&mut self) -> anyhow::Result<Snapshot> {
+        Ok(self.opened()?.lab.snapshot()?)
+    }
+
     /// Step the Lab with `event` and, when it accepts, log the event
     /// before the caller runs its effect. A refusal is [`Refused`].
     ///
@@ -98,12 +102,12 @@ impl Session {
     ///
     /// [`Refused`], a core failure, or a failed append (the slot then
     /// closes: the next operation replays the log on disk).
-    fn accept(&mut self, event: &Event, durability: Durability) -> anyhow::Result<Outcome> {
+    fn accept(&mut self, event: Event, durability: Durability) -> anyhow::Result<Outcome> {
         let opened = self.opened()?;
-        let outcome = match opened.lab.step(event)? {
-            Ok(outcome) => outcome,
-            Err(refusal) => return Err(Refused(refusal.text).into()),
-        };
+        let outcome = opened
+            .lab
+            .step(&event)?
+            .map_err(|refusal| Refused(refusal.text))?;
         if let Err(error) = opened.store.append(event, durability) {
             *self.slot = None;
             return Err(error);

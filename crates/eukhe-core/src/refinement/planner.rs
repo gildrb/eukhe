@@ -140,15 +140,10 @@ pub fn extract_json_object(text: &str) -> Result<serde_json::Value, RefineParseE
 /// apply-time validation.
 #[must_use]
 pub fn normalize_refinement_proposal(value: &serde_json::Value) -> RefinementProposal {
-    let record = value.as_object();
-    let text = |key: &str| {
-        record
-            .and_then(|record| record.get(key))
-            .and_then(serde_json::Value::as_str)
-    };
+    let text = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
     let texts = rule::norm(text("summary"), text("rationale"), text("expectedOutcome"));
-    let edits = record
-        .and_then(|record| record.get("edits"))
+    let edits = value
+        .get("edits")
         .and_then(serde_json::Value::as_array)
         .map_or_default(|edits| {
             edits
@@ -210,35 +205,23 @@ pub fn apply_refinement_proposal(
     proposal: &RefinementProposal,
     options: ApplyOptions,
 ) -> super::RefinementResult {
-    let held = |edit: &RefinementEdit| edit.kind.is_none_or(|kind| options.memory.holds(kind));
-    let unstored: Vec<rule::Ed> = proposal
+    let mut facts: Vec<_> = proposal
         .edits
         .iter()
-        .map(|edit| edit_facts(edit, false, false, held(edit)))
+        .map(|edit| edit_facts(edit, options.memory))
         .collect();
-    let ids = rule::ids(&unstored);
-    let facts: Vec<rule::Ed> = proposal
-        .edits
-        .iter()
-        .zip(&ids)
-        .map(|(edit, id)| {
-            let (exists, differs) = match (edit.kind, id) {
-                (Some(kind), Some(id)) => {
-                    let stored = state.entries.get(&kind).and_then(|entries| entries.get(id));
-                    let differs = options.baseline_state.as_ref().is_some_and(|baseline| {
-                        let planned = baseline
-                            .entries
-                            .get(&kind)
-                            .and_then(|entries| entries.get(id));
-                        serde_json::to_value(stored).ok() != serde_json::to_value(planned).ok()
-                    });
-                    (stored.is_some(), differs)
-                }
-                _ => (false, false),
-            };
-            edit_facts(edit, exists, differs, held(edit))
-        })
-        .collect();
+    let ids = rule::ids(&facts);
+    facts.truncate(ids.len());
+    for ((fact, edit), id) in facts.iter_mut().zip(&proposal.edits).zip(ids) {
+        if let (Some(kind), Some(id)) = (edit.kind, id) {
+            let stored = state.entry(kind, &id);
+            fact.exists = stored.is_some();
+            fact.differs = options.baseline_state.as_ref().is_some_and(|baseline| {
+                let planned = baseline.entry(kind, &id);
+                serde_json::to_value(stored).ok() != serde_json::to_value(planned).ok()
+            });
+        }
+    }
     let plan = rule::plan(
         rule::Opts {
             factory: options.factory_enabled,
@@ -254,11 +237,7 @@ pub fn apply_refinement_proposal(
         match row.out {
             rule::Out::Invalid(error) => applied.error = Some(error),
             rule::Out::Refused(error) => {
-                applied.before = state
-                    .entries
-                    .get(&kind)
-                    .and_then(|entries| entries.get(&row.id))
-                    .cloned();
+                applied.before = state.entry(kind, &row.id).cloned();
                 applied.error = Some(error);
             }
             rule::Out::Removed => {
@@ -267,10 +246,8 @@ pub fn apply_refinement_proposal(
             }
             rule::Out::Written => {
                 let records = state.entries.entry(kind).or_default();
-                let before = records.get(&row.id).cloned();
-                let after = written_entry(edit, &row.id, kind, before.as_ref(), options.scope);
-                records.insert(row.id, after.clone());
-                applied.before = before;
+                let after = written_entry(edit, &row.id, kind, records.get(&row.id), options.scope);
+                applied.before = records.insert(row.id, after.clone());
                 applied.after = Some(after);
                 applied.applied = true;
             }
@@ -352,7 +329,7 @@ fn written_entry(
 
 /// The facts of an edit the core decides on: the JSON fields it reads
 /// (the reference's strings, the arguments' spec keys) and its entry's.
-fn edit_facts(edit: &RefinementEdit, exists: bool, differs: bool, held: bool) -> rule::Ed {
+fn edit_facts(edit: &RefinementEdit, memory: super::HarnessMemory) -> rule::Ed {
     let text = |map: &serde_json::Map<String, serde_json::Value>, key: &str| {
         map.get(key)
             .and_then(serde_json::Value::as_str)
@@ -382,9 +359,9 @@ fn edit_facts(edit: &RefinementEdit, exists: bool, differs: bool, held: bool) ->
             dag: spec_key(arguments, "dag"),
             machine: spec_key(arguments, "machine"),
         }),
-        exists,
-        differs,
-        held,
+        exists: false,
+        differs: false,
+        held: edit.kind.is_none_or(|kind| memory.holds(kind)),
     }
 }
 
@@ -502,10 +479,7 @@ pub fn refinement_request(
         let length = usize::try_from(length).unwrap_or(usize::MAX);
         let start = conversation_text.len().saturating_sub(length);
         // Avoid splitting a UTF-8 sequence (the TS surrogate skip).
-        let mut start = start.min(conversation_text.len());
-        while start < conversation_text.len() && !conversation_text.is_char_boundary(start) {
-            start += 1;
-        }
+        let start = conversation_text.ceil_char_boundary(start);
         build_prompt(&format!(
             "[Earlier conversation omitted to fit the model context.]\n{}",
             &conversation_text[start..]

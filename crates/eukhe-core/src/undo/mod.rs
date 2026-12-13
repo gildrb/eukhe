@@ -21,11 +21,11 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use eukhe_bend::rules::undo::{self as rules, Act, Event, Fix, Reach, Row, Seen, Snapshots};
+use eukhe_bend::rules::undo::{self as rules, Act, Event, Reach, Row, Seen, Snapshots};
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, JsonValue};
 use eukhe_durable::harness::effects::{read_effects_state, run_report, EffectsState};
@@ -41,7 +41,7 @@ use crate::durable::EukheSession;
 pub(crate) use hooks::extension;
 pub use prune::prune_snapshots;
 
-use store::{Blob, Change, Loaded, Store, Taken};
+use store::{Blob, Change, Loaded, Store};
 
 /// The directory under the work root holding the sessions' snapshots.
 const SNAPSHOTS_DIR: &str = "snapshots";
@@ -100,21 +100,31 @@ pub async fn turn_diff(
 
 /// The snapshot of `turn` is kept: refused when its turn has none.
 fn kept(loaded: &Loaded, turn: u64) -> Result<(), UndoError> {
-    match loaded.lost.get(&turn) {
-        Some(reason) => Err(UndoError::NoTurnSnapshot {
+    if let Some(reason) = loaded.lost.get(&turn) {
+        return Err(UndoError::NoTurnSnapshot {
             turn,
             reason: reason.clone(),
-        }),
-        None => Ok(()),
+        });
     }
+    Ok(())
 }
 
 /// The irreversible effects of `run` in `ledger`, in ledger order (the
 /// end list of that run): none for a turn with no recorded run.
 fn not_undone(ledger: &EffectsState, run: Option<u64>) -> Result<Vec<RanEffect>, UndoError> {
-    match run {
-        Some(run) => Ok(run_report(ledger, run)?.ran),
-        None => Ok(Vec::new()),
+    let Some(run) = run else {
+        return Ok(Vec::new());
+    };
+    Ok(run_report(ledger, run)?.ran)
+}
+
+/// Missing snapshot records and workspace paths are absent; all other IO
+/// errors still stop the operation.
+fn existing<T>(result: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -224,6 +234,13 @@ struct Entry {
     reach: Reach,
 }
 
+/// Both commands use the same path order and the same two trees.
+struct Comparison {
+    before: String,
+    now: String,
+    entries: Vec<Entry>,
+}
+
 impl TurnSnapshots {
     /// The snapshots of session `session_id` in `workspace`, kept under the
     /// work root of `agent_dir`; `None` when it has no work root.
@@ -265,12 +282,10 @@ impl TurnSnapshots {
     /// Wait for the snapshot of the current turn, if one is being taken.
     pub(crate) async fn ready(&self) {
         let done = match &*self.pending.lock().unwrap_or_else(PoisonError::into_inner) {
-            Pending::Idle => None,
-            Pending::Taking { done, .. } => Some(done.clone()),
+            Pending::Idle => return,
+            Pending::Taking { done, .. } => done.clone(),
         };
-        if let Some(done) = done {
-            done.await;
-        }
+        done.await;
     }
 
     /// Snapshot the workspace as the start of a new turn, the start of the
@@ -298,13 +313,10 @@ impl TurnSnapshots {
             .chain(old.state.base.iter())
             .max()
             .map_or(1, |turn| turn.saturating_add(1));
-        match self.start_turn(turn, run, &old.state).await {
-            Ok(()) => Ok(turn),
-            Err(error) => {
-                self.lose(Some(turn), &error);
-                Err(error)
-            }
-        }
+        self.start_turn(turn, run, &old.state)
+            .await
+            .inspect_err(|error| self.lose(Some(turn), error))?;
+        Ok(turn)
     }
 
     /// The snapshots' answer to the start of `turn`, and its snapshot and
@@ -372,9 +384,9 @@ impl TurnSnapshots {
         .await
         .map_err(|error| UndoError::Workspace(error.to_string()))?
         .map_err(|error| UndoError::Workspace(error.to_string()))?;
-        let entries = self.compare(turn).await?;
+        let entries = self.compare(turn).await?.entries;
         let fixes = rules::fixes(&rows_of(&entries))?;
-        let restored = restore::apply(&self.store, &entries, &fixes).await?;
+        let restored = restore::apply(&self.store, entries, &fixes).await?;
         self.store.forget(&old.state, &new).await?;
         // The turns a later /undo restores: up to the first one without a
         // snapshot, where it stops.
@@ -411,48 +423,47 @@ impl TurnSnapshots {
             }
         };
         kept(&old, turn)?;
-        let snapshot = self.store.snapshot(turn).await?;
-        let now = self.store.take().await?;
-        let entries = self.entries(&snapshot, &now).await?;
+        let Comparison {
+            before,
+            now,
+            entries,
+        } = self.compare(turn).await?;
         let seens = rules::seens(&rows_of(&entries))?;
-        let pick = |wanted: Seen| -> Vec<String> {
-            entries
-                .iter()
-                .zip(&seens)
-                .filter(|(_, seen)| **seen == wanted)
-                .map(|(entry, _)| entry.path.clone())
-                .collect()
-        };
-        let paths = pick(Seen::Differs);
-        let diff = self
-            .store
-            .unified(&snapshot.tree, &now.tree, &paths)
-            .await?;
+        let mut paths = Vec::new();
+        let mut skipped = Vec::new();
+        for (entry, seen) in entries.into_iter().zip(seens) {
+            match seen {
+                Seen::Differs => paths.push(entry.path),
+                Seen::Skipped => skipped.push(entry.path),
+                Seen::Same => {}
+            }
+        }
+        let diff = self.store.unified(&before, &now, &paths).await?;
         Ok(TurnDiffReply {
             diff: cut(diff),
             paths,
-            skipped: pick(Seen::Skipped),
+            skipped,
         })
     }
 
     /// The paths that differ between the snapshot of `turn` and the
     /// workspace now, and the held ones.
-    async fn compare(&self, turn: u64) -> Result<Vec<Entry>, UndoError> {
-        let snapshot = self.store.snapshot(turn).await?;
-        let now = self.store.take().await?;
-        self.entries(&snapshot, &now).await
-    }
-
-    async fn entries(&self, snapshot: &Taken, now: &Taken) -> Result<Vec<Entry>, UndoError> {
+    async fn compare(&self, turn: u64) -> Result<Comparison, UndoError> {
+        let mut snapshot = self.store.snapshot(turn).await?;
+        let mut now = self.store.take().await?;
         let changes = self.store.changes(&snapshot.tree, &now.tree).await?;
-        let gone: Vec<String> = changes
+        let gone: Vec<_> = changes
             .iter()
             .filter(|change| change.now.is_none())
-            .map(|change| change.path.clone())
+            .map(|change| &change.path)
             .collect();
-        let ignored = self.store.ignored(&gone).await?;
-        let held: BTreeSet<String> = snapshot.held.union(&now.held).cloned().collect();
-        Ok(entries_of(changes, &held, &ignored))
+        let ignored = self.store.ignored(gone).await?;
+        snapshot.held.append(&mut now.held);
+        Ok(Comparison {
+            before: snapshot.tree,
+            now: now.tree,
+            entries: entries_of(changes, snapshot.held, &ignored),
+        })
     }
 }
 
@@ -470,14 +481,13 @@ fn is_held(path: &str, held: &BTreeSet<String>) -> bool {
 /// sorted by path.
 fn entries_of(
     changes: Vec<Change>,
-    held: &BTreeSet<String>,
+    mut held: BTreeSet<String>,
     ignored: &BTreeSet<String>,
 ) -> Vec<Entry> {
-    let named: BTreeSet<String> = changes.iter().map(|change| change.path.clone()).collect();
     let mut entries: Vec<Entry> = changes
         .into_iter()
         .map(|change| Entry {
-            reach: if is_held(&change.path, held) || ignored.contains(&change.path) {
+            reach: if is_held(&change.path, &held) || ignored.contains(&change.path) {
                 Reach::Held
             } else {
                 Reach::Open
@@ -486,38 +496,33 @@ fn entries_of(
             before: change.before,
             now: change.now,
         })
-        .chain(
-            held.iter()
-                .filter(|path| !named.contains(*path))
-                .map(|path| Entry {
-                    path: path.clone(),
-                    before: None,
-                    now: None,
-                    reach: Reach::Held,
-                }),
-        )
         .collect();
+    if !held.is_empty() {
+        let named: BTreeSet<_> = entries.iter().map(|entry| &entry.path).collect();
+        held.retain(|path| !named.contains(path));
+        entries.extend(held.into_iter().map(|path| Entry {
+            path,
+            before: None,
+            now: None,
+            reach: Reach::Held,
+        }));
+    }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     entries
 }
 
-/// The rows of `entries` for the compiled core: each blob numbered.
-fn rows_of(entries: &[Entry]) -> Vec<Row> {
-    let changes: Vec<Change> = entries
-        .iter()
-        .map(|entry| Change {
-            path: entry.path.clone(),
-            before: entry.before.clone(),
-            now: entry.now.clone(),
-        })
-        .collect();
-    let numbers = store::blob_numbers(&changes);
-    let number = |blob: &Option<Blob>| blob.as_ref().and_then(|blob| numbers.get(blob).copied());
+/// Number distinct blobs by first use in the compiled core's row order.
+fn rows_of<'a>(entries: &'a [Entry]) -> Vec<Row> {
+    let mut numbers = BTreeMap::new();
+    let mut number = |blob: &'a Blob| {
+        let next = u64::try_from(numbers.len()).unwrap_or(u64::MAX);
+        *numbers.entry(blob).or_insert(next)
+    };
     entries
         .iter()
         .map(|entry| Row {
-            before: number(&entry.before),
-            now: number(&entry.now),
+            before: entry.before.as_ref().map(&mut number),
+            now: entry.now.as_ref().map(&mut number),
             reach: entry.reach,
         })
         .collect()
@@ -528,22 +533,10 @@ fn cut(diff: String) -> String {
     if diff.len() <= DIFF_CAP_BYTES {
         return diff;
     }
-    let end = (0..=DIFF_CAP_BYTES)
-        .rev()
-        .find(|at| diff.is_char_boundary(*at))
-        .unwrap_or(0);
+    let end = diff.floor_char_boundary(DIFF_CAP_BYTES);
     format!(
         "{}\n[the diff is cut at {} MiB]\n",
         &diff[..end],
         DIFF_CAP_BYTES / (1024 * 1024)
     )
-}
-
-/// Every fix of `fixes`, paired with its entry: the ones that change a
-/// path.
-fn changed<'a>(entries: &'a [Entry], fixes: &'a [Fix]) -> impl Iterator<Item = (&'a Entry, Fix)> {
-    entries
-        .iter()
-        .zip(fixes.iter().copied())
-        .filter(|(_, fix)| *fix != Fix::Keep)
 }
