@@ -25,10 +25,8 @@ impl Columns {
             .unwrap_or(0);
         let pid = activities
             .iter()
-            .map(|activity| match activity.pid {
-                Some(pid) => str_width(&pid.to_string()),
-                None => 1,
-            })
+            .filter_map(|activity| activity.pid)
+            .map(|pid| str_width(&pid.to_string()))
             .chain([str_width("PID")])
             .max()
             .unwrap_or(0);
@@ -83,22 +81,19 @@ impl Columns {
         activity: &BashActivity,
         selected: bool,
     ) -> Line {
-        let status_color = status_state_color(activity);
-        let mut row = vec![Span::raw(if selected {
-            crate::glyphs::POINTER
-        } else {
-            " "
-        })];
-        row.push(Span::raw(" "));
+        let (status_color, _) = status_state(activity);
         let command = plain_cell(
             &single_line(&scrub_controls(&activity.command)),
             self.command,
         );
-        if selected {
-            row.push(theme.bold(Span::raw(command)));
+        let (pointer, command) = if selected {
+            (crate::glyphs::POINTER, theme.bold(Span::raw(command)))
         } else {
-            row.push(theme.fg_span(ThemeColor::Text, command));
-        }
+            (" ", theme.fg_span(ThemeColor::Text, command))
+        };
+        let mut row = vec![Span::raw(pointer)];
+        row.push(Span::raw(" "));
+        row.push(command);
         row.push(Span::raw("  "));
         row.push(theme.fg_span(
             ThemeColor::Muted,
@@ -133,14 +128,16 @@ impl Columns {
 /// The status state's color (the operator's color-coding directive, on
 /// the existing status vocabulary): running green, a settled nonzero
 /// exit red -- the failed state -- everything else dim.
-fn status_state_color(activity: &BashActivity) -> ThemeColor {
+fn status_state(activity: &BashActivity) -> (ThemeColor, Option<i64>) {
     if activity.running() {
-        ThemeColor::Success
-    } else if activity.exit_code.is_some_and(|code| code != 0) {
+        return (ThemeColor::Success, None);
+    }
+    let color = if activity.exit_code.is_some_and(|code| code != 0) {
         ThemeColor::Error
     } else {
         ThemeColor::Dim
-    }
+    };
+    (color, activity.exit_code)
 }
 
 /// The drill-in's one metadata row (the operator's refined shape): pid,
@@ -149,42 +146,34 @@ fn status_state_color(activity: &BashActivity) -> ThemeColor {
 /// one row, not a block of labeled pairs.
 pub(super) fn metadata_row(theme: &Theme, width: usize, activity: &BashActivity) -> Line {
     let mut row = vec![Span::raw("  ")];
-    let mut items: Vec<(&'static str, String)> = Vec::new();
+    // Every optional fact has a successor: the status is always last.
+    let mut fact = |label: &'static str, value: String| {
+        row.push(theme.fg_span(ThemeColor::Dim, label));
+        row.push(theme.fg_span(ThemeColor::Muted, value));
+        row.push(theme.fg_span(ThemeColor::Dim, crate::glyphs::SEP));
+    };
     if let Some(pid) = activity.pid {
-        items.push(("pid ", pid.to_string()));
+        fact("pid ", pid.to_string());
     }
     if let Some(started) = activity.started_at.as_deref() {
-        items.push((
+        fact(
             "started ",
             crate::heartbeats_picker::format_timestamp(started),
-        ));
+        );
     }
     if let Some(ms) = activity.duration_ms {
-        items.push(("duration ", format_duration(Some(ms))));
-    }
-    for (index, (label, value)) in items.iter().enumerate() {
-        if index > 0 {
-            row.push(theme.fg_span(ThemeColor::Dim, crate::glyphs::SEP.to_string()));
-        }
-        row.push(theme.fg_span(ThemeColor::Dim, label.to_string()));
-        row.push(theme.fg_span(ThemeColor::Muted, value.clone()));
+        fact("duration ", format_duration(Some(ms)));
     }
     // The status rides last in its state color: the dot from the shared
     // status vocabulary and the current subtitle word (`running`, `exit
     // N`, or the wire's own status).
-    if !items.is_empty() {
-        row.push(theme.fg_span(ThemeColor::Dim, crate::glyphs::SEP.to_string()));
-    }
     let (dot, _) = status_dot(activity.status.as_str());
-    let status_word = if activity.running() {
-        "running".to_string()
-    } else {
-        match activity.exit_code {
-            Some(code) => format!("exit {code}"),
-            None => activity.status.as_str().to_string(),
-        }
-    };
-    row.push(theme.fg_span(status_state_color(activity), format!("{dot} {status_word}")));
+    let (color, exit_code) = status_state(activity);
+    let status = exit_code.map_or_else(
+        || format!("{dot} {}", activity.status),
+        |code| format!("{dot} exit {code}"),
+    );
+    row.push(theme.fg_span(color, status));
     truncate_line(&row, width, "")
 }
 
@@ -202,14 +191,6 @@ pub(super) fn marker_line(theme: &Theme, width: usize, marker: &str) -> Line {
 /// `single_line`: collapse all whitespace runs to single spaces.
 fn single_line(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Keep every fetched line inert as terminal text: process-provided
-/// strings never forward control characters into the UI -- but the
-/// line's own leading and trailing spacing stays exactly as the kernel
-/// wrote it (indented logs and fixed-width rows keep their shape).
-pub(super) fn clean_line(value: &str) -> String {
-    scrub_controls(value)
 }
 
 /// The duration cell: whole milliseconds read as a compact human word

@@ -33,7 +33,7 @@ mod render;
 
 #[cfg(test)]
 use render::format_duration;
-use render::{clean_line, marker_line, metadata_row, Columns};
+use render::{marker_line, metadata_row, Columns};
 
 /// The preferred visible rows of the list.
 const PREFERRED_VISIBLE: usize = 8;
@@ -134,7 +134,7 @@ pub fn parse_bash_activities(data: &Value) -> Vec<BashActivity> {
                 command: row
                     .get("command")
                     .and_then(Value::as_str)
-                    .map_or_default(crate::menu_panel::scrub_controls),
+                    .map_or_default(scrub_controls),
                 pid: row
                     .get("pid")
                     .and_then(Value::as_u64)
@@ -142,11 +142,12 @@ pub fn parse_bash_activities(data: &Value) -> Vec<BashActivity> {
                 started_at: row
                     .get("startedAt")
                     .and_then(Value::as_str)
-                    .map(crate::menu_panel::scrub_controls),
-                status: row.get("status").and_then(Value::as_str).map_or_else(
-                    || BashStatus::Other("unknown".to_string()),
-                    |status| BashStatus::parse(crate::menu_panel::scrub_controls(status)),
-                ),
+                    .map(scrub_controls),
+                status: BashStatus::parse(scrub_controls(
+                    row.get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown"),
+                )),
                 exit_code: row.get("exitCode").and_then(Value::as_i64),
                 duration_ms: row.get("durationMs").and_then(Value::as_u64),
             })
@@ -161,7 +162,7 @@ pub fn parse_bash_activities(data: &Value) -> Vec<BashActivity> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Mode {
     List,
-    Detail { id: String },
+    Detail,
 }
 
 /// One key press while the view is open.
@@ -204,12 +205,15 @@ pub struct BashView {
     /// were issued under -- a late response from an earlier open of the
     /// same row never overwrites the newer one's output.
     detail_generation: u64,
-    selected_id: Option<String>,
+    /// First row with the selected id, or zero in an empty list. A detail
+    /// always names this row: only list navigation changes the selection,
+    /// and a refresh that loses the id closes the detail.
+    selected: usize,
     mode: Mode,
     /// The fetched output window of the open detail row: `Some` once a
     /// tail landed (empty output included), `None` while the open fetch
     /// is in flight.
-    output_tail: Option<(String, Vec<String>)>,
+    output_tail: Option<Vec<String>>,
     /// The tail window the current detail open holds: it starts at
     /// [`FIRST_TAIL_LINES`] and each lazy load doubles it up to
     /// [`TAIL_LINES`].
@@ -250,10 +254,10 @@ impl BashView {
     /// Build the view over a registry snapshot.
     #[must_use]
     pub fn new(activities: Vec<BashActivity>, viewport_rows: usize) -> Self {
-        let mut view = BashView {
+        Self {
             activities,
             detail_generation: 0,
-            selected_id: None,
+            selected: 0,
             mode: Mode::List,
             output_tail: None,
             tail_window: FIRST_TAIL_LINES,
@@ -265,9 +269,7 @@ impl BashView {
             error: None,
             fetch_error: false,
             viewport_rows,
-        };
-        view.selected_id = view.activities.first().map(|row| row.id.clone());
-        view
+        }
     }
 
     /// Reset the open detail's fetched-output state (new open, back to
@@ -286,23 +288,16 @@ impl BashView {
     /// A landed registry refresh: replace the rows, keep the selection on
     /// the surviving id, and drop a detail pane whose row vanished.
     pub fn apply_activities(&mut self, activities: Vec<BashActivity>) {
+        let selected = self
+            .activities
+            .get(self.selected)
+            .and_then(|current| activities.iter().position(|row| row.id == current.id));
         self.activities = activities;
-        let exists = self
-            .selected_id
-            .as_deref()
-            .is_some_and(|id| self.activities.iter().any(|row| row.id == id));
-        if !exists {
-            self.selected_id = self.activities.first().map(|row| row.id.clone());
-        }
-        if matches!(&self.mode, Mode::Detail { id } if !self.activities.iter().any(|row| row.id == *id))
-        {
+        self.selected = selected.unwrap_or_default();
+        if selected.is_none() {
             self.mode = Mode::List;
             self.reset_detail_output();
         }
-        self.output_tail = self
-            .output_tail
-            .take()
-            .filter(|(id, _)| self.activities.iter().any(|row| row.id == *id));
     }
 
     /// A fetched output window of one row (the host's `tail_kernel_bash`
@@ -314,46 +309,47 @@ impl BashView {
     /// (the retained buffer's end -- or the wire's byte cap -- was
     /// reached).
     pub fn set_output(&mut self, id: &str, tail: &str, generation: u64) {
-        if self.detail_id().as_deref() != Some(id) || self.detail_generation != generation {
+        if self.mode != Mode::Detail
+            || self.activities[self.selected].id != id
+            || self.detail_generation != generation
+        {
             return;
         }
-        let lines: Vec<String> = tail.lines().map(clean_line).collect();
+        // Keep every fetched line inert while preserving the kernel's
+        // leading and trailing spacing (indented logs and fixed-width rows).
+        let lines: Vec<String> = tail.lines().map(scrub_controls).collect();
         // A landed window supersedes a shown fetch error (the retry -- or
         // the fresh open -- proves the failure gone); a kill error keeps
         // its registry-refresh lifecycle. A landed window also releases
         // the open retry's in-flight claim.
         self.open_retry = false;
         if self.fetch_error {
-            self.error = None;
-            self.fetch_error = false;
+            self.clear_error();
         }
         if self.loading_more {
             self.loading_more = false;
-            let loaded = self.output_tail.as_ref().map(|(_, output)| output.len());
-            if loaded.is_some_and(|loaded| lines.len() > loaded) {
+            if let Some(output) = self
+                .output_tail
+                .as_mut()
+                .filter(|output| lines.len() > output.len())
+            {
                 // The region keeps walking into the newly loaded lines:
                 // the user pressed up at the loaded top, so the window
                 // lands anchored just above where it stopped (measured
                 // from the end, one old window's height back).
-                self.scroll_from_end = loaded.unwrap_or(0);
-                self.output_tail = Some((id.to_string(), lines));
+                self.scroll_from_end = output.len();
+                *output = lines;
             }
         } else {
             self.scroll_from_end = 0;
-            self.output_tail = Some((id.to_string(), lines));
+            self.output_tail = Some(lines);
         }
-        let loaded = self
-            .output_tail
-            .as_ref()
-            .map_or(0, |(_, output)| output.len());
+        let loaded = self.output_tail.as_ref().map_or(0, Vec::len);
         self.tail_complete = loaded < self.tail_window as usize || self.tail_window >= TAIL_LINES;
     }
 
     pub(crate) fn detail_id(&self) -> Option<String> {
-        match &self.mode {
-            Mode::Detail { id, .. } => Some(id.clone()),
-            Mode::List => None,
-        }
+        (self.mode == Mode::Detail).then(|| self.activities[self.selected].id.clone())
     }
 
     /// Surface a fetch or kill failure (the host's error channel). A
@@ -366,10 +362,10 @@ impl BashView {
     /// releases the in-flight claim for the retry; a kill error touches
     /// neither -- it knows nothing about the load's fate.
     pub fn set_error(&mut self, error: String, fetch: bool, generation: Option<u64>) {
-        if fetch && generation.is_some_and(|generation| generation != self.detail_generation) {
-            return;
-        }
         if fetch {
+            if generation.is_some_and(|generation| generation != self.detail_generation) {
+                return;
+            }
             // A failed lazy load never leaves its grown window behind:
             // the retry re-issues from the loaded size (a window left at
             // the wire's line cap would read as the end and stop
@@ -379,7 +375,7 @@ impl BashView {
                 self.tail_window = self
                     .output_tail
                     .as_ref()
-                    .map_or(FIRST_TAIL_LINES, |(_, output)| output.len() as u32);
+                    .map_or(FIRST_TAIL_LINES, |output| output.len() as u32);
             }
             // Only a fetch failure releases the in-flight claims (the
             // lazy load's, the open retry's): a kill error knows nothing
@@ -401,31 +397,6 @@ impl BashView {
         self.fetch_error = false;
     }
 
-    /// The selected row's index (first when unset).
-    fn selected_index(&self) -> usize {
-        self.activities
-            .iter()
-            .position(|row| Some(&row.id) == self.selected_id.as_ref())
-            .unwrap_or(0)
-    }
-
-    fn find_activity(&self, id: &str) -> Option<&BashActivity> {
-        self.activities.iter().find(|row| row.id == id)
-    }
-
-    /// The action rows of one activity: cancel while the process runs
-    /// (the registry's only wire action -- a finished row offers none).
-    fn available_actions(activity: &BashActivity) -> Vec<(String, String)> {
-        if activity.running() {
-            vec![(
-                "Cancel command".to_string(),
-                "Terminate the running process".to_string(),
-            )]
-        } else {
-            Vec::new()
-        }
-    }
-
     /// One key id (the picker pattern: up/down move -- in the detail they
     /// scroll the output region -- Enter opens or runs, back returns,
     /// cancel closes).
@@ -442,13 +413,11 @@ impl BashView {
             self.reset_detail_output();
             return BashViewAction::None;
         }
-        if kb.matches(key, "tui.select.up") || kb.matches(key, "tui.select.down") {
-            let delta = if kb.matches(key, "tui.select.up") {
-                -1isize
-            } else {
-                1
-            };
-            return self.move_selection(delta);
+        if kb.matches(key, "tui.select.up") {
+            return self.move_selection(-1);
+        }
+        if kb.matches(key, "tui.select.down") {
+            return self.move_selection(1);
         }
         if kb.matches(key, "tui.select.confirm") {
             return self.confirm_selection();
@@ -460,18 +429,22 @@ impl BashView {
     /// region (up toward the older lines, down back to the newest), and
     /// up at the top of the loaded window lazily loads more of the tail.
     fn move_selection(&mut self, delta: isize) -> BashViewAction {
-        match self.mode {
-            Mode::List => {
-                if self.activities.is_empty() {
-                    return BashViewAction::None;
-                }
-                let index = self.selected_index() as isize;
-                let next = (index + delta).clamp(0, self.activities.len() as isize - 1) as usize;
-                self.selected_id = Some(self.activities[next].id.clone());
-                BashViewAction::None
-            }
-            Mode::Detail { .. } => self.scroll_output(delta),
+        if self.mode == Mode::Detail {
+            return self.scroll_output(delta);
         }
+        if !self.activities.is_empty() {
+            let next = self
+                .selected
+                .saturating_add_signed(delta)
+                .min(self.activities.len() - 1);
+            // Selection follows the first occurrence of an id, even when
+            // the registry repeats one.
+            self.selected = self.activities[..next]
+                .iter()
+                .position(|row| row.id == self.activities[next].id)
+                .unwrap_or(next);
+        }
+        BashViewAction::None
     }
 
     /// Scroll the detail's output region: up lifts the window off the
@@ -479,29 +452,18 @@ impl BashView {
     /// lazy load-more (the window doubles up to the wire's line cap) or
     /// stops at the retained buffer's beginning.
     fn scroll_output(&mut self, delta: isize) -> BashViewAction {
-        let Mode::Detail { id } = self.mode.clone() else {
-            return BashViewAction::None;
-        };
-        let Some(output) = self
-            .output_tail
-            .as_ref()
-            .filter(|(tail_id, _)| tail_id == &id)
-            .map(|(_, output)| output.len())
-        else {
+        let Some(output) = self.output_tail.as_ref().map(Vec::len) else {
             // The open fetch failed before anything loaded: an Up press
             // retries it (the shown fetch error has no other retry from
             // the detail view). While the open fetch is still in flight
             // (no error shown), Up does nothing.
-            if self.fetch_error {
-                // One retry at a time: the claim holds until the retry
-                // lands or fails, so key repeats never stack duplicate
-                // same-generation fetches.
-                if self.open_retry {
-                    return BashViewAction::None;
-                }
+            // One retry at a time: the claim holds until the retry
+            // lands or fails, so key repeats never stack duplicate
+            // same-generation fetches.
+            if self.fetch_error && !self.open_retry {
                 self.open_retry = true;
                 return BashViewAction::OpenDetail {
-                    id,
+                    id: self.activities[self.selected].id.clone(),
                     generation: self.detail_generation,
                 };
             }
@@ -511,9 +473,10 @@ impl BashView {
         if height == 0 {
             return BashViewAction::None;
         }
-        let from_end = self.scroll_from_end.min(output.saturating_sub(height));
+        let top = output.saturating_sub(height);
+        let from_end = self.scroll_from_end.min(top);
         if delta < 0 {
-            if from_end < output.saturating_sub(height) {
+            if from_end < top {
                 self.scroll_from_end = from_end + 1;
                 return BashViewAction::None;
             }
@@ -524,7 +487,7 @@ impl BashView {
                     self.tail_window = next;
                     self.loading_more = true;
                     return BashViewAction::LoadMore {
-                        id,
+                        id: self.activities[self.selected].id.clone(),
                         generation: self.detail_generation,
                         lines: next,
                     };
@@ -541,40 +504,31 @@ impl BashView {
     /// Enter on the list opens the row's detail drill-in (the host fetches
     /// the output tail); Enter in the detail runs the cancel action.
     fn confirm_selection(&mut self) -> BashViewAction {
-        match self.mode.clone() {
-            Mode::List => {
-                let Some(id) = self.selected_id.clone() else {
-                    return BashViewAction::None;
-                };
-                if self.find_activity(&id).is_some() {
-                    self.mode = Mode::Detail { id: id.clone() };
-                    self.detail_generation = self.detail_generation.wrapping_add(1);
-                    self.reset_detail_output();
-                    return BashViewAction::OpenDetail {
-                        id,
-                        generation: self.detail_generation,
-                    };
+        let Some(activity) = self.activities.get(self.selected) else {
+            return BashViewAction::None;
+        };
+        if self.mode == Mode::Detail {
+            return if activity.running() {
+                BashViewAction::Kill {
+                    id: activity.id.clone(),
                 }
+            } else {
                 BashViewAction::None
-            }
-            Mode::Detail { id } => {
-                let Some(activity) = self.find_activity(&id) else {
-                    self.mode = Mode::List;
-                    self.reset_detail_output();
-                    return BashViewAction::None;
-                };
-                if Self::available_actions(activity).is_empty() {
-                    BashViewAction::None
-                } else {
-                    BashViewAction::Kill { id }
-                }
-            }
+            };
+        }
+        let id = activity.id.clone();
+        self.mode = Mode::Detail;
+        self.detail_generation = self.detail_generation.wrapping_add(1);
+        self.reset_detail_output();
+        BashViewAction::OpenDetail {
+            id,
+            generation: self.detail_generation,
         }
     }
 
     /// The list's visible-row budget (the inline shape).
     fn visible_items(&self) -> usize {
-        let reserved = LIST_FRAME_ROWS + if self.error.is_some() { 2 } else { 0 };
+        let reserved = LIST_FRAME_ROWS + self.error_rows();
         // The shared layout floors at one row so a picker never reads
         // empty; this view must never render past its viewport, so a
         // frame too short for any row renders none (the scroll
@@ -591,11 +545,19 @@ impl BashView {
         )
     }
 
+    fn error_rows(&self) -> usize {
+        if self.error.is_some() {
+            2
+        } else {
+            0
+        }
+    }
+
     /// Render the view's frame: the columned list or the detail drill-in.
     pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
         match &self.mode {
             Mode::List => self.render_list(theme, width, kb),
-            Mode::Detail { id } => self.render_detail(theme, width, kb, id),
+            Mode::Detail => self.render_detail(theme, width, kb),
         }
     }
 
@@ -618,7 +580,7 @@ impl BashView {
         } else {
             let columns = Columns::new(width, &self.activities);
             lines.push(columns.header_row(theme, width));
-            let selected = self.selected_index();
+            let selected = self.selected;
             let visible = self.visible_items();
             let start = selected
                 .saturating_sub(visible / 2)
@@ -657,50 +619,40 @@ impl BashView {
     /// fetched output in a scrollable region -- nothing else. A short
     /// viewport shrinks the command first, then the output region -- the
     /// action row and the hint never yield.
-    fn render_detail(
-        &self,
-        theme: &Theme,
-        width: usize,
-        kb: &KeybindingsManager,
-        id: &str,
-    ) -> Vec<Line> {
-        let Some(activity) = self.find_activity(id) else {
-            let mut lines = pane_header_lines(theme, width, "Bash", &[], None);
-            lines.push(vec![
-                Span::raw("  "),
-                theme.fg_span(ThemeColor::Muted, "This command is no longer available."),
-            ]);
-            return pane_footer(
-                lines,
-                theme,
-                width,
-                self.error.as_deref(),
-                &self.detail_hint(kb),
-            );
-        };
+    fn render_detail(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
+        let activity = &self.activities[self.selected];
         // The drill-in's command block is the EXACT command -- embedded
         // newlines and spacing stay verbatim -- with the non-newline
         // control characters scrubbed: a command carrying an escape
         // sequence never executes terminal control operations when
         // rendered.
         let command_exact = scrub_controls(&activity.command);
-        let actions = Self::available_actions(activity);
-        let error_rows = if self.error.is_some() { 2 } else { 0 };
+        // The registry offers only cancellation. The action and the run
+        // hint appear together, and the budget reserves their actual rows.
+        let (actions, run_hint) = if activity.running() {
+            let cancel = action_row(
+                theme,
+                width,
+                "Cancel command",
+                "Terminate the running process",
+                true,
+            );
+            let confirm = key_label(kb, "tui.select.confirm", "Enter");
+            (Some([Vec::new(), cancel]), format!(" - {confirm} run"))
+        } else {
+            (None, String::new())
+        };
         // The pane's fixed rows: the rule, the metadata row, the blank
         // under the command, the blank over the hint, the hint, the blank
         // below the hint, the actions block (blank + row), and the error
         // block when present. The command and the output region ride the
         // remaining budget in that order -- the output keeps at least one
         // row, so a long command clips before the region starves.
-        let fixed = 6 + if actions.is_empty() { 0 } else { 2 } + error_rows;
+        let fixed = 6 + actions.as_ref().map_or(0, |rows| rows.len()) + self.error_rows();
         let budget = self.viewport_rows.saturating_sub(fixed);
         let command_width = width.saturating_sub(4).max(10);
         let command_wrapped = wrap_text(&command_exact, command_width);
-        let command_rows = if budget >= 1 {
-            command_wrapped.len().min(budget - 1)
-        } else {
-            0
-        };
+        let command_rows = command_wrapped.len().min(budget.saturating_sub(1));
         let command_clipped = command_wrapped.len() > command_rows;
         let output_rows = budget.saturating_sub(command_rows);
         let mut lines = Vec::new();
@@ -710,17 +662,14 @@ impl BashView {
         )]);
         lines.push(metadata_row(theme, width, activity));
         if command_rows > 0 {
-            let mut shown = command_rows;
-            if command_clipped {
-                // The trailing marker rides inside the block's own
-                // budget (a clipped block spends exactly its lines +
-                // marker): the clip never overspends the viewport, and
-                // the command's tail is what a clip drops.
-                shown = command_rows.saturating_sub(1);
-            }
-            for line in &command_wrapped[..shown] {
+            // The trailing marker rides inside the block's own
+            // budget (a clipped block spends exactly its lines +
+            // marker): the clip never overspends the viewport, and
+            // the command's tail is what a clip drops.
+            let shown = command_rows - usize::from(command_clipped);
+            for line in command_wrapped.into_iter().take(shown) {
                 let mut row = vec![Span::raw("  ")];
-                row.extend(line.iter().cloned());
+                row.extend(line);
                 lines.push(truncate_line(&row, width, ""));
             }
             if command_clipped {
@@ -738,12 +687,13 @@ impl BashView {
         // off the newest output), a fetching note while the open fetch is
         // in flight, or the empty-output note once it landed.
         if output_rows > 0 {
-            let tail = self
-                .output_tail
-                .as_ref()
-                .filter(|(tail_id, _)| tail_id == id);
-            match tail {
-                Some((_, output)) if !output.is_empty() => {
+            let region_end = lines.len() + output_rows;
+            let note =
+                |text: &'static str| vec![Span::raw("  "), theme.fg_span(ThemeColor::Dim, text)];
+            match self.output_tail.as_deref() {
+                None => lines.push(note("Fetching output...")),
+                Some([]) => lines.push(note("No output yet")),
+                Some(output) => {
                     let len = output.len();
                     let from_end = self.scroll_from_end.min(len.saturating_sub(output_rows));
                     // The pre-marker window: the `output_rows` rows the
@@ -767,12 +717,11 @@ impl BashView {
                     let content = output_rows - usize::from(more_top) - usize::from(more_bottom);
                     let start = window_start + usize::from(more_top);
                     let shown = content.min(len - start);
-                    let mut rows: Vec<Line> = Vec::with_capacity(output_rows);
                     if more_top {
-                        rows.push(marker_line(theme, width, crate::glyphs::ELLIPSIS));
+                        lines.push(marker_line(theme, width, crate::glyphs::ELLIPSIS));
                     }
                     for line in &output[start..start + shown] {
-                        rows.push(truncate_line(
+                        lines.push(truncate_line(
                             &vec![
                                 Span::raw("  "),
                                 theme.fg_span(ThemeColor::Muted, line.clone()),
@@ -781,51 +730,27 @@ impl BashView {
                             "",
                         ));
                     }
-                    while rows.len() < output_rows - usize::from(more_bottom) {
-                        rows.push(Vec::new());
-                    }
                     if more_bottom {
-                        rows.push(marker_line(theme, width, crate::glyphs::DOWN));
+                        lines.push(marker_line(theme, width, crate::glyphs::DOWN));
                     }
-                    lines.extend(rows);
-                }
-                Some((_, _)) => {
-                    lines.push(vec![
-                        Span::raw("  "),
-                        theme.fg_span(ThemeColor::Dim, "No output yet".to_string()),
-                    ]);
-                    lines.extend(std::iter::repeat_n(Vec::new(), output_rows - 1));
-                }
-                None => {
-                    lines.push(vec![
-                        Span::raw("  "),
-                        theme.fg_span(ThemeColor::Dim, "Fetching output...".to_string()),
-                    ]);
-                    lines.extend(std::iter::repeat_n(Vec::new(), output_rows - 1));
                 }
             }
+            lines.resize_with(region_end, Vec::new);
         }
         // The cancel action: one row while the command runs (the
         // region's scroll owns up/down; Enter runs it).
-        if !actions.is_empty() {
-            lines.push(Vec::new());
-            let (label, description) = &actions[0];
-            lines.push(action_row(theme, width, label, description, true));
-        }
+        lines.extend(actions.into_iter().flatten());
         lines = pane_footer(
             lines,
             theme,
             width,
             self.error.as_deref(),
-            &self.detail_hint(kb),
+            &Self::detail_hint(kb, &run_hint),
         );
         lines.truncate(self.viewport_rows.max(1));
-        // The key loop's scroll math walks the same region the pane
-        // rendered: record its height after the truncation above (a
-        // sub-frame viewport may have cut the region short).
-        let total = fixed + command_rows + output_rows;
-        let rendered = output_rows.saturating_sub(total.saturating_sub(self.viewport_rows));
-        self.detail_region_rows.set(rendered);
+        // The region receives only the rows left after the frame and
+        // command, so even a sub-frame viewport has the exact height (0).
+        self.detail_region_rows.set(output_rows);
         lines
     }
     /// The list's bottom hint line: the back and cancel keys both close
@@ -834,58 +759,41 @@ impl BashView {
     /// the handler does not take; the cancel fallback is the pane's
     /// core key).
     fn list_hint(kb: &KeybindingsManager) -> String {
-        let key = |binding: &str, fallback: &str| {
-            kb.first_key(binding)
-                .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
-        };
-        let close = match kb.first_key("app.modal.back") {
-            Some(back) => format!(
-                "{}/{}",
-                format_key_text(&back),
-                key("tui.select.cancel", "Esc")
-            ),
-            None => key("tui.select.cancel", "Esc"),
-        };
+        let cancel = key_label(kb, "tui.select.cancel", "Esc");
+        let back = kb
+            .first_key("app.modal.back")
+            .map_or_default(|back| format!("{}/", format_key_text(&back)));
         format!(
-            "{}/{} move - {} open - {close} close",
-            key("tui.select.up", crate::glyphs::KEY_UP),
-            key("tui.select.down", crate::glyphs::KEY_DOWN),
-            key("tui.select.confirm", "Enter"),
+            "{} move - {} open - {back}{cancel} close",
+            movement_keys(kb),
+            key_label(kb, "tui.select.confirm", "Enter"),
         )
     }
 
     /// The detail pane's bottom hint line: the region's scroll keys, and
     /// the run key only while the open row still offers its cancel
     /// action.
-    fn detail_hint(&self, kb: &KeybindingsManager) -> String {
-        let key = |binding: &str, fallback: &str| {
-            kb.first_key(binding)
-                .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
-        };
-        let up_down = format!(
-            "{}/{}",
-            key("tui.select.up", crate::glyphs::KEY_UP),
-            key("tui.select.down", crate::glyphs::KEY_DOWN)
-        );
-        let running = self
-            .detail_id()
-            .and_then(|id| self.find_activity(&id))
-            .is_some_and(|activity| !Self::available_actions(activity).is_empty());
-        if running {
-            format!(
-                "{up_down} scroll - {} run - {} back - {} close",
-                key("tui.select.confirm", "Enter"),
-                key("app.modal.back", crate::glyphs::KEY_LEFT),
-                key("tui.select.cancel", "Esc"),
-            )
-        } else {
-            format!(
-                "{up_down} scroll - {} back - {} close",
-                key("app.modal.back", crate::glyphs::KEY_LEFT),
-                key("tui.select.cancel", "Esc"),
-            )
-        }
+    fn detail_hint(kb: &KeybindingsManager, run_hint: &str) -> String {
+        format!(
+            "{} scroll{run_hint} - {} back - {} close",
+            movement_keys(kb),
+            key_label(kb, "app.modal.back", crate::glyphs::KEY_LEFT),
+            key_label(kb, "tui.select.cancel", "Esc"),
+        )
     }
+}
+
+fn key_label(kb: &KeybindingsManager, binding: &str, fallback: &str) -> String {
+    kb.first_key(binding)
+        .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
+}
+
+fn movement_keys(kb: &KeybindingsManager) -> String {
+    format!(
+        "{}/{}",
+        key_label(kb, "tui.select.up", crate::glyphs::KEY_UP),
+        key_label(kb, "tui.select.down", crate::glyphs::KEY_DOWN),
+    )
 }
 
 #[cfg(test)]

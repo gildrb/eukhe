@@ -433,32 +433,30 @@ enum CompactionVerdict {
 /// `details.message` (no emptiness check); anything else is not an
 /// agent-message row and the dispatch falls through to the generic box.
 fn agent_message_entry(content: &UserContent, details: &Value) -> Option<ChatEntry> {
-    let from = details.get("from").unwrap_or(&Value::Null);
-    let counterpart = ["sessionName", "activeSessionId", "clientId", "sessionId"]
-        .iter()
-        .find_map(|key| {
-            from.get(*key)
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .filter(|name| !name.trim().is_empty())
-        });
+    let forward = forward::Forward::from_details(details);
     // A forward from main (`details.deliveryKind`): the user's words ride
     // `details.userMessages`, so the row needs no `id`/`message` pair.
-    if let Some(forward) = forward::Forward::from_details(details) {
-        return Some(ChatEntry::AgentMessage(Box::new(AgentMessageRow {
-            direction: AgentMessageDirection::Received,
-            counterpart: counterpart.unwrap_or_else(|| "main".to_string()),
-            message: custom_content_text(content),
-            forward: Some(forward),
-        })));
-    }
-    details.get("id").and_then(Value::as_str)?;
-    let message = details.get("message").and_then(Value::as_str)?;
+    let (fallback, message) = if forward.is_some() {
+        ("main", custom_content_text(content))
+    } else {
+        details.get("id").and_then(Value::as_str)?;
+        let message = details.get("message").and_then(Value::as_str)?;
+        ("unknown", message.to_string())
+    };
+    let from = details.get("from").unwrap_or(&Value::Null);
+    let counterpart = ["sessionName", "activeSessionId", "clientId", "sessionId"]
+        .into_iter()
+        .find_map(|key| {
+            from.get(key)
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+        })
+        .unwrap_or(fallback);
     Some(ChatEntry::AgentMessage(Box::new(AgentMessageRow {
         direction: AgentMessageDirection::Received,
-        counterpart: counterpart.unwrap_or_else(|| "unknown".to_string()),
-        message: message.to_string(),
-        forward: None,
+        counterpart: counterpart.to_string(),
+        message,
+        forward,
     })))
 }
 
@@ -498,13 +496,11 @@ fn shell_completion_row(content: &UserContent, details: &Value) -> ShellCompleti
     let pid = details.get("pid").and_then(Value::as_i64);
     let command = details.get("command").and_then(Value::as_str);
     let exit_code = details.get("exitCode").and_then(Value::as_i64);
-    let stopped_by = details.get("stoppedBy").map_or(Ok(None), |stopper| {
-        BashStopper::deserialize(stopper).map(Some)
-    });
-    let valid = details.is_object()
-        && pid.is_some_and(|pid| pid > 0)
-        && command.is_some()
-        && exit_code.is_some();
+    let stopped_by = details
+        .get("stoppedBy")
+        .map(BashStopper::deserialize)
+        .transpose();
+    let valid = pid.is_some_and(|pid| pid > 0) && command.is_some() && exit_code.is_some();
     match (valid, stopped_by) {
         (true, Ok(stopped_by)) => ShellCompletionRow {
             pid,

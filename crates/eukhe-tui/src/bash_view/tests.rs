@@ -325,12 +325,7 @@ fn enter_opens_the_detail_and_the_cancel_action() {
         panic!("the first enter opens the detail: {action:?}");
     };
     assert_eq!(open_id, "a");
-    assert_eq!(
-        view.mode,
-        Mode::Detail {
-            id: "a".to_string()
-        }
-    );
+    assert_eq!(view.detail_id().as_deref(), Some("a"));
     assert_eq!(
         view.handle_key("enter", &kb()),
         BashViewAction::Kill { id: "a".into() }
@@ -479,12 +474,12 @@ fn back_returns_to_the_list_and_escape_closes() {
 fn a_refresh_keeps_the_surviving_selection() {
     let mut view = BashView::new(activities(), 24);
     view.handle_key("down", &kb());
-    assert_eq!(view.selected_id.as_deref(), Some("b"));
+    assert_eq!(view.activities[view.selected].id, "b");
     let refreshed = parse_bash_activities(&json!({"activities": [
         {"id":"c","command":"ls","status":"running"},
     ]}));
     view.apply_activities(refreshed);
-    assert_eq!(view.selected_id.as_deref(), Some("c"));
+    assert_eq!(view.activities[view.selected].id, "c");
     // The detail pane conforms when its row vanishes.
     view.handle_key("enter", &kb());
     let emptied = parse_bash_activities(&json!({"activities": []}));

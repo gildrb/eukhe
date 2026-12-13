@@ -99,29 +99,32 @@ pub(crate) fn agent_message_summary_line(
     counterpart: &str,
     theme: &Theme,
 ) -> Line {
+    mail_header(
+        direction,
+        counterpart,
+        [theme.fg_span(ThemeColor::Muted, AGENT_MESSAGE_LABEL)],
+        theme,
+    )
+}
+
+/// Every mail row frames its label with the same envelope and counterpart.
+fn mail_header<const N: usize>(
+    direction: AgentMessageDirection,
+    counterpart: &str,
+    label: [Span; N],
+    theme: &Theme,
+) -> Line {
     let arrow = match direction {
         AgentMessageDirection::Received => crate::glyphs::DOWN,
         AgentMessageDirection::Sent | AgentMessageDirection::Queued => crate::glyphs::UP,
     };
-    vec![
-        Span::styled(
-            crate::glyphs::MAIL.to_string(),
-            theme.fg_style(ThemeColor::Success),
-        ),
-        Span::raw(" "),
-        Span::styled(
-            AGENT_MESSAGE_LABEL.to_string(),
-            theme.fg_style(ThemeColor::Muted),
-        ),
-        Span::styled(
-            crate::glyphs::SEP.to_string(),
-            theme.fg_style(ThemeColor::Dim),
-        ),
-        Span::styled(
-            format!("{arrow} {counterpart}"),
-            theme.fg_style(ThemeColor::Dim),
-        ),
-    ]
+    let mut row = Line::with_capacity(N + 4);
+    row.push(theme.fg_span(ThemeColor::Success, crate::glyphs::MAIL));
+    row.push(Span::raw(" "));
+    row.extend(label);
+    row.push(theme.fg_span(ThemeColor::Dim, crate::glyphs::SEP));
+    row.push(theme.fg_span(ThemeColor::Dim, format!("{arrow} {counterpart}")));
+    row
 }
 
 /// The received agent-message rows (TS `AgentMessageComponent`): a leading
@@ -160,25 +163,16 @@ pub(crate) fn forward_summary_line(
     counterpart: &str,
     theme: &Theme,
 ) -> Line {
-    let kind_color = match forward.kind {
-        crate::custom_message::forward::ForwardKind::Redirect => ThemeColor::Warning,
-        crate::custom_message::forward::ForwardKind::Task
-        | crate::custom_message::forward::ForwardKind::Context => ThemeColor::Accent,
-    };
-    vec![
-        Span::styled(
-            crate::glyphs::MAIL.to_string(),
-            theme.fg_style(ThemeColor::Success),
-        ),
-        Span::raw(" "),
-        Span::styled(forward.kind.label(), theme.fg_style(kind_color)),
-        Span::styled(" from you", theme.fg_style(ThemeColor::Muted)),
-        Span::styled(crate::glyphs::SEP, theme.fg_style(ThemeColor::Dim)),
-        Span::styled(
-            format!("{} {counterpart}", crate::glyphs::DOWN),
-            theme.fg_style(ThemeColor::Dim),
-        ),
-    ]
+    let (label, kind_color) = forward.kind.presentation();
+    mail_header(
+        AgentMessageDirection::Received,
+        counterpart,
+        [
+            theme.fg_span(kind_color, label),
+            theme.fg_span(ThemeColor::Muted, " from you"),
+        ],
+        theme,
+    )
 }
 
 /// TS `agentMessageBodyLines`: each source line wraps at `width - 4`, the
@@ -233,31 +227,28 @@ pub(crate) fn render_shell_completion(
     width: usize,
     leading: bool,
 ) -> Vec<Line> {
-    let (failed, label) = match (row.exit_code, row.stopped_by) {
-        (Some(0) | None, _) => (false, "Background shell command finished".to_string()),
-        (Some(code), Some(stopper)) => (
-            false,
+    let finished = |status: &str| {
+        theme.fg_span(
+            ThemeColor::Muted,
+            format!(" {} Background shell command {status}", crate::glyphs::OK),
+        )
+    };
+    let header = match (row.exit_code, row.stopped_by) {
+        (Some(0) | None, _) => finished("finished"),
+        (Some(code), Some(stopper)) => finished(&format!(
+            "stopped by {} - {}",
+            stopper_name(stopper),
+            exit_name(code)
+        )),
+        (Some(code), None) => theme.fg_span(
+            ThemeColor::Error,
             format!(
-                "Background shell command stopped by {} - {}",
-                stopper_name(stopper),
-                exit_name(code)
+                " {} Background shell command failed - exit {code}",
+                crate::glyphs::FAIL
             ),
         ),
-        (Some(code), None) => (
-            true,
-            format!("Background shell command failed - exit {code}"),
-        ),
     };
-    let (mark, color) = if failed {
-        (crate::glyphs::FAIL, theme.fg_style(ThemeColor::Error))
-    } else {
-        (crate::glyphs::OK, theme.fg_style(ThemeColor::Muted))
-    };
-    let header = truncate_line(
-        &vec![Span::styled(format!(" {mark} {label}"), color)],
-        width,
-        "",
-    );
+    let header = truncate_line(&vec![header], width, "");
     let mut out = card_rows(leading);
     out.push(header);
     if detail.tool_output_expanded() {

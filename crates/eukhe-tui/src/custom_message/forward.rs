@@ -5,6 +5,7 @@
 //! `worker_assign` / `worker_forward` tool card (the result's details);
 //! both render the same body so the user sees exactly what went.
 
+use crate::theme::ThemeColor;
 use serde_json::Value;
 
 /// How the worker takes a forwarded message.
@@ -31,10 +32,14 @@ impl ForwardKind {
     /// The row's label.
     #[must_use]
     pub fn label(self) -> &'static str {
+        self.presentation().0
+    }
+
+    pub(super) fn presentation(self) -> (&'static str, ThemeColor) {
         match self {
-            Self::Task => "Task",
-            Self::Context => "Context",
-            Self::Redirect => "Redirect",
+            Self::Task => ("Task", ThemeColor::Accent),
+            Self::Context => ("Context", ThemeColor::Accent),
+            Self::Redirect => ("Redirect", ThemeColor::Warning),
         }
     }
 }
