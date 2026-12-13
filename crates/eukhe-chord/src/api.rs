@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 
-use crate::error::{AggregateError, ChordError};
+use crate::error::{collected, ChordError};
 use crate::facets::host::{Facet, FacetKernel, FacetOptions};
 use crate::facets::loader::{dispose_loaded_facets, FacetLoader, LoadedFacets};
 use crate::services::provider::RemoteServiceProvider;
@@ -108,24 +108,15 @@ impl FacetLoader for CombinedFacetLoader {
                     Err(error) => {
                         loaded.reverse();
                         let cleanup = dispose_loaded_facets(&loaded).await;
-                        if cleanup.is_empty() {
-                            return Err(error);
-                        }
-                        let mut errors = vec![error];
-                        errors.extend(cleanup);
-                        return Err(AggregateError::new(
-                            errors,
-                            "Facet loading and cleanup failed",
-                        )
-                        .into());
+                        return Err(error.with_cleanup(cleanup, "Facet loading and cleanup failed"));
                     }
                 }
             }
             let facets = loaded
                 .iter()
-                .flat_map(|generation| generation.facets.clone())
+                .flat_map(|generation| generation.facets.iter().cloned())
                 .collect();
-            let disposed = Arc::new(Mutex::new(false));
+            let disposed = Mutex::new(false);
             Ok(LoadedFacets::new(facets, move || {
                 let first = !std::mem::replace(
                     &mut *disposed.lock().unwrap_or_else(PoisonError::into_inner),
@@ -136,14 +127,10 @@ impl FacetLoader for CombinedFacetLoader {
                     if !first {
                         return Ok(());
                     }
-                    let mut errors = dispose_loaded_facets(&reversed).await;
-                    match errors.len() {
-                        0 => Ok(()),
-                        1 => Err(errors.remove(0)),
-                        _ => Err(
-                            AggregateError::new(errors, "Failed to dispose loaded facets").into(),
-                        ),
-                    }
+                    collected(
+                        dispose_loaded_facets(&reversed).await,
+                        "Failed to dispose loaded facets",
+                    )
                 }
                 .boxed()
             }))

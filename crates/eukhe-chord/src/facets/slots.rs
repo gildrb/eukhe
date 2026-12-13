@@ -6,12 +6,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::callback::{Closer, Disposer};
-use crate::context::Context;
 use crate::error::{ChordError, ErrorReporter};
-use crate::services::consumer::{RemoteServices, ServiceObserver};
-use crate::services::handle::{AccessGuard, ServiceHandle, ServiceSlot, SlotTarget, WrapObjects};
+use crate::services::consumer::{Observation, RemoteServices, ServiceObserver};
+use crate::services::handle::{AccessGuard, ServiceHandle, ServiceSlot, SlotTarget};
 use crate::services::instances::{
-    InstanceDirectory, InstanceDirectoryEntry, InstanceObserver, Readiness,
+    ExistingInstance, InstanceDirectory, InstanceDirectoryEntry, InstanceObserver, Readiness,
 };
 use crate::types::ServiceToken;
 
@@ -134,7 +133,9 @@ impl LocalKeyedServiceRegistry {
             generation,
             service: implementation.clone(),
         });
-        registration.directory.insert(&instance)?;
+        registration
+            .directory
+            .insert(&instance, ExistingInstance::Reject)?;
         let closed = Mutex::new(false);
         Ok(Closer::new(move || {
             {
@@ -180,14 +181,6 @@ pub(super) struct HostServiceSlots {
     keyed_sources: Mutex<HashMap<String, KeyedSource>>,
 }
 
-fn wrap_objects(service: &ServiceToken) -> WrapObjects {
-    if service.local() {
-        WrapObjects::Plain
-    } else {
-        WrapObjects::Wrap
-    }
-}
-
 impl HostServiceSlots {
     pub(super) fn get_singleton(
         &self,
@@ -197,7 +190,7 @@ impl HostServiceSlots {
         let slot = Arc::clone(
             lock(&self.singletons)
                 .entry(service.id().to_owned())
-                .or_insert_with(|| ServiceSlot::new(service.id(), wrap_objects(service))),
+                .or_insert_with(|| ServiceSlot::new(service)),
         );
         ServiceHandle::view(slot.view(assert_access))
     }
@@ -218,27 +211,10 @@ impl HostServiceSlots {
                 service.id()
             )));
         };
-        let stopped = Arc::new(Mutex::new(false));
-        let observed_service = service.clone();
-        let observation_stopped = Arc::clone(&stopped);
-        let wrapper = move |target: SlotTarget, context: Context| {
-            let slot = ServiceSlot::new(observed_service.id(), wrap_objects(&observed_service));
-            slot.bind(target);
-            let assert_access = Arc::clone(&assert_access);
-            let stopped = Arc::clone(&observation_stopped);
-            let guard_context = context.clone();
-            let service_id = observed_service.id().to_owned();
-            let view = slot.view(Arc::new(move || {
-                assert_access()?;
-                if *lock(&stopped) || guard_context.aborted() {
-                    return Err(ChordError::error(format!(
-                        "Keyed service {service_id} observation is closed"
-                    )));
-                }
-                Ok(())
-            }));
-            handler.call(ServiceHandle::view(view), context)
-        };
+        let observation = Observation::default();
+        let wrapper = observation.guard(service, assert_access, handler, |id| {
+            ChordError::error(format!("Keyed service {id} observation is closed"))
+        });
         let stop = match source {
             KeyedSource::Local(registry) => registry.observe(service.id(), Arc::new(wrapper))?,
             KeyedSource::Remote(services) => services.observe(
@@ -248,16 +224,7 @@ impl HostServiceSlots {
                 }),
             )?,
         };
-        Ok(Disposer::new(move || {
-            {
-                let mut stopped = lock(&stopped);
-                if *stopped {
-                    return;
-                }
-                *stopped = true;
-            }
-            stop.dispose();
-        }))
+        Ok(observation.disposer(move || stop.dispose()))
     }
 
     pub(super) fn bind_singleton(&self, service_id: &str, target: SlotTarget) {

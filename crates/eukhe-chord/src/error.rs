@@ -75,6 +75,15 @@ impl ChordError {
         }
     }
 
+    /// Keep the original error unless cleanup adds further failures.
+    pub(crate) fn with_cleanup(self, mut cleanup: Vec<Self>, message: &str) -> Self {
+        if cleanup.is_empty() {
+            return self;
+        }
+        cleanup.insert(0, self);
+        AggregateError::new(cleanup, message).into()
+    }
+
     /// The [`RemoteServiceError`], when this is one.
     #[must_use]
     pub fn remote_service_error(&self) -> Option<&RemoteServiceError> {

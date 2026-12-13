@@ -33,6 +33,7 @@ use crate::types::{
     ServiceSubscriptionSnapshot, ServiceToken, ServiceUpdateListener,
 };
 
+use super::assert_remotable;
 use super::dispatch::{MethodFuture, RemoteServiceObject, ServiceMember};
 use super::errors::{RemoteServiceError, RemoteServiceErrorCode};
 use super::state::service_delivery_context;
@@ -166,6 +167,67 @@ struct ProviderState {
     disposed: bool,
 }
 
+impl ProviderState {
+    fn allowed(&mut self, service_id: &str) -> Result<&mut ServiceRegistration, ChordError> {
+        self.registrations.get_mut(service_id).ok_or_else(|| {
+            RemoteServiceError::new(
+                RemoteServiceErrorCode::ServiceNotAllowed,
+                format!("Remote service {service_id} is not allowlisted"),
+            )
+            .into()
+        })
+    }
+
+    fn singleton(
+        &mut self,
+        service: &ServiceToken,
+    ) -> Result<&mut ServiceRegistration, ChordError> {
+        assert_remotable(service)?;
+        let registration = self.allowed(service.id())?;
+        registration.assert_mode(ServiceMode::Singleton)?;
+        Ok(registration)
+    }
+}
+
+impl ServiceRegistration {
+    fn assert_mode(&self, mode: ServiceMode) -> Result<(), ChordError> {
+        if self.mode != mode {
+            return Err(RemoteServiceError::new(
+                RemoteServiceErrorCode::ServiceModeMismatch,
+                format!(
+                    "Remote service {} is {}, not {mode}",
+                    self.service_id, self.mode
+                ),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    fn classify_singleton(
+        &self,
+        implementation: Arc<dyn RemoteServiceObject>,
+    ) -> Result<(ClassifiedImplementation, MemberShape), ChordError> {
+        let classified = classify_remote_service_implementation(&self.service_id, implementation)?;
+        let shape = member_shape(&classified.members);
+        if self
+            .singleton_shape
+            .as_ref()
+            .is_some_and(|current| current != &shape)
+        {
+            return Err(RemoteServiceError::new(
+                RemoteServiceErrorCode::ServiceMemberMismatch,
+                format!(
+                    "Remote service {} replacement must preserve its member shape",
+                    self.service_id
+                ),
+            )
+            .into());
+        }
+        Ok((classified, shape))
+    }
+}
+
 struct ProviderInner {
     catalogue: Arc<[ServiceCatalogueEntry]>,
     state: Mutex<ProviderState>,
@@ -262,9 +324,7 @@ impl RemoteServiceProvider {
         let service = service.as_ref();
         let implementation = implementation.into();
         let mut state = self.lock_active()?;
-        assert_remotable(service)?;
-        assert_allowed(&state, service.id())?;
-        let registration = registration(&mut state, service.id(), ServiceMode::Singleton)?;
+        let registration = state.singleton(service)?;
         if registration.singleton.is_some() {
             return Err(RemoteServiceError::new(
                 RemoteServiceErrorCode::ServiceModeMismatch,
@@ -272,10 +332,7 @@ impl RemoteServiceProvider {
             )
             .into());
         }
-        let classified =
-            classify_remote_service_implementation(&registration.service_id, implementation)?;
-        let shape = member_shape(&classified.members);
-        assert_singleton_shape(registration, &shape)?;
+        let (classified, shape) = registration.classify_singleton(implementation)?;
         let instance = self.create_instance(registration, classified, None);
         registration.singleton = Some(instance);
         registration.singleton_shape = Some(shape);
@@ -292,9 +349,7 @@ impl RemoteServiceProvider {
         let service = service.as_ref();
         let pending = {
             let mut state = self.lock_active()?;
-            assert_remotable(service)?;
-            assert_allowed(&state, service.id())?;
-            let registration = registration(&mut state, service.id(), ServiceMode::Singleton)?;
+            let registration = state.singleton(service)?;
             let Some(previous) = registration.singleton.take() else {
                 return Ok(());
             };
@@ -317,12 +372,10 @@ impl RemoteServiceProvider {
         let service = service.as_ref();
         let implementation = implementation.into();
         let mut state = self.lock_active()?;
-        assert_remotable(service)?;
-        assert_allowed(&state, service.id())?;
-        let registration = registration(&mut state, service.id(), ServiceMode::Singleton)?;
-        let classified =
-            classify_remote_service_implementation(&registration.service_id, implementation)?;
-        assert_singleton_shape(registration, &member_shape(&classified.members))
+        state
+            .singleton(service)?
+            .classify_singleton(implementation)
+            .map(drop)
     }
 
     /// Replace one singleton without making its stable remote facade
@@ -341,13 +394,8 @@ impl RemoteServiceProvider {
         let implementation = implementation.into();
         let pending = {
             let mut state = self.lock_active()?;
-            assert_remotable(service)?;
-            assert_allowed(&state, service.id())?;
-            let registration = registration(&mut state, service.id(), ServiceMode::Singleton)?;
-            let classified =
-                classify_remote_service_implementation(&registration.service_id, implementation)?;
-            let shape = member_shape(&classified.members);
-            assert_singleton_shape(registration, &shape)?;
+            let registration = state.singleton(service)?;
+            let (classified, shape) = registration.classify_singleton(implementation)?;
             let replacement = self.create_instance(registration, classified, None);
             if let Some(previous) = registration.singleton.take() {
                 previous.deactivate();
@@ -374,21 +422,16 @@ impl RemoteServiceProvider {
         service: &impl AsRef<ServiceToken>,
     ) -> Result<Arc<dyn RemoteServiceObject>, ChordError> {
         let service = service.as_ref();
-        let state = self.lock_active()?;
+        let mut state = self.lock_active()?;
         assert_remotable(service)?;
-        assert_allowed(&state, service.id())?;
-        match state.registrations.get(service.id()) {
-            Some(ServiceRegistration {
-                mode: ServiceMode::Singleton,
-                singleton: Some(singleton),
-                ..
-            }) => Ok(Arc::clone(&singleton.implementation)),
-            _ => Err(RemoteServiceError::new(
+        let registration = state.allowed(service.id())?;
+        let singleton = registration.singleton.as_ref().ok_or_else(|| {
+            RemoteServiceError::new(
                 RemoteServiceErrorCode::ServiceNotFound,
                 format!("Remote service {} has no local provider", service.id()),
             )
-            .into()),
-        }
+        })?;
+        Ok(Arc::clone(&singleton.implementation))
     }
 
     /// Spawn the next generation of keyed instance `key`. The returned closer
@@ -409,13 +452,13 @@ impl RemoteServiceProvider {
         let (pending, instance, address) = {
             let mut state = self.lock_active()?;
             assert_remotable(service)?;
-            assert_allowed(&state, service.id())?;
+            let registration = state.allowed(service.id())?;
             if key.is_empty() {
                 return Err(ChordError::type_error(
                     "Remote service instance key must not be empty",
                 ));
             }
-            let registration = registration(&mut state, service.id(), ServiceMode::Keyed)?;
+            registration.assert_mode(ServiceMode::Keyed)?;
             if registration.instances.contains_key(key) {
                 return Err(RemoteServiceError::new(
                     RemoteServiceErrorCode::ServiceModeMismatch,
@@ -495,15 +538,8 @@ impl RemoteServiceProvider {
     #[must_use]
     pub fn invoke(&self, call: ServiceCall, context: &Context) -> MethodFuture {
         let target = (|| {
-            let state = self.lock_active()?;
-            assert_allowed(&state, &call.service_id)?;
-            let Some(registration) = state.registrations.get(&call.service_id) else {
-                return Err(RemoteServiceError::new(
-                    RemoteServiceErrorCode::ServiceNotFound,
-                    format!("Unknown remote service {}", call.service_id),
-                )
-                .into());
-            };
+            let mut state = self.lock_active()?;
+            let registration = state.allowed(&call.service_id)?;
             let instance = resolve_instance(registration, call.instance.as_ref())?;
             match instance.member(&call.member) {
                 None => Err(RemoteServiceError::new(
@@ -544,8 +580,8 @@ impl RemoteServiceProvider {
         listener: ServiceUpdateListener,
     ) -> Result<ProviderSubscription, ChordError> {
         let mut state = self.lock_active()?;
-        assert_allowed(&state, service_id)?;
-        let registration = registration(&mut state, service_id, mode)?;
+        let registration = state.allowed(service_id)?;
+        registration.assert_mode(mode)?;
         if registration.mode == ServiceMode::Singleton && registration.singleton.is_none() {
             return Err(RemoteServiceError::new(
                 RemoteServiceErrorCode::ServiceNotFound,
@@ -869,48 +905,6 @@ impl ServiceSubscription for ProviderSubscription {
     }
 }
 
-fn registration<'a>(
-    state: &'a mut ProviderState,
-    service_id: &str,
-    mode: ServiceMode,
-) -> Result<&'a mut ServiceRegistration, ChordError> {
-    let Some(registration) = state.registrations.get_mut(service_id) else {
-        return Err(RemoteServiceError::new(
-            RemoteServiceErrorCode::ServiceNotFound,
-            format!("Unknown remote service {service_id}"),
-        )
-        .into());
-    };
-    if registration.mode != mode {
-        return Err(RemoteServiceError::new(
-            RemoteServiceErrorCode::ServiceModeMismatch,
-            format!(
-                "Remote service {service_id} is {}, not {mode}",
-                registration.mode
-            ),
-        )
-        .into());
-    }
-    Ok(registration)
-}
-
-fn assert_singleton_shape(
-    registration: &ServiceRegistration,
-    replacement: &MemberShape,
-) -> Result<(), ChordError> {
-    match &registration.singleton_shape {
-        Some(current) if current != replacement => Err(RemoteServiceError::new(
-            RemoteServiceErrorCode::ServiceMemberMismatch,
-            format!(
-                "Remote service {} replacement must preserve its member shape",
-                registration.service_id
-            ),
-        )
-        .into()),
-        Some(_) | None => Ok(()),
-    }
-}
-
 fn resolve_instance<'a>(
     registration: &'a ServiceRegistration,
     address: Option<&ServiceInstanceAddress>,
@@ -1091,28 +1085,6 @@ fn update_covered_by_snapshot(
             false
         }
     }
-}
-
-fn assert_remotable(service: &ServiceToken) -> Result<(), ChordError> {
-    if service.local() {
-        return Err(RemoteServiceError::new(
-            RemoteServiceErrorCode::ServiceNotAllowed,
-            format!("Service {} is process-local", service.id()),
-        )
-        .into());
-    }
-    Ok(())
-}
-
-fn assert_allowed(state: &ProviderState, service_id: &str) -> Result<(), ChordError> {
-    if !state.registrations.contains_key(service_id) {
-        return Err(RemoteServiceError::new(
-            RemoteServiceErrorCode::ServiceNotAllowed,
-            format!("Remote service {service_id} is not allowlisted"),
-        )
-        .into());
-    }
-    Ok(())
 }
 
 /// Check that an implementation is remotely exposable.

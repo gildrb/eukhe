@@ -27,10 +27,11 @@ use crate::types::{
     ServiceSubscriptionSnapshot, ServiceToken, StateListener,
 };
 
+use super::assert_remotable;
 use super::dispatch::MethodFuture;
 use super::errors::{RemoteServiceError, RemoteServiceErrorCode};
-use super::handle::{AccessGuard, ServiceHandle, ServiceSlot, SlotTarget, WrapObjects};
-use super::instances::{InstanceDirectory, InstanceDirectoryEntry, Readiness};
+use super::handle::{AccessGuard, ServiceHandle, ServiceSlot, SlotTarget};
+use super::instances::{ExistingInstance, InstanceDirectory, InstanceDirectoryEntry, Readiness};
 use super::state::{service_delivery_context, ReplicatedStateReplica};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -420,6 +421,50 @@ impl ServiceObserver {
     }
 }
 
+/// One observation can retain several handles. Stop revokes every handle
+/// before unsubscribing; instance retirement cancels only its own context.
+#[derive(Default)]
+pub(crate) struct Observation {
+    stopped: Arc<Mutex<bool>>,
+}
+
+impl Observation {
+    pub(crate) fn guard(
+        &self,
+        service: &ServiceToken,
+        assert_access: AccessGuard,
+        handler: ServiceObserver,
+        closed: fn(&str) -> ChordError,
+    ) -> impl Fn(SlotTarget, Context) -> Outcome + Send + Sync + 'static {
+        let service = service.clone();
+        let stopped = Arc::clone(&self.stopped);
+        move |target, context| {
+            let slot = ServiceSlot::new(&service);
+            slot.bind(target);
+            let assert_access = Arc::clone(&assert_access);
+            let stopped = Arc::clone(&stopped);
+            let guard_context = context.clone();
+            let service = service.clone();
+            let view = slot.view(Arc::new(move || {
+                assert_access()?;
+                if *lock(&stopped) || guard_context.aborted() {
+                    return Err(closed(service.id()));
+                }
+                Ok(())
+            }));
+            handler.call(ServiceHandle::view(view), context)
+        }
+    }
+
+    pub(crate) fn disposer(self, unsubscribe: impl Fn() + Send + Sync + 'static) -> Disposer {
+        Disposer::new(move || {
+            if !std::mem::replace(&mut *lock(&self.stopped), true) {
+                unsubscribe();
+            }
+        })
+    }
+}
+
 struct KeyedBinding {
     service: ServiceToken,
     transport: Arc<dyn RemoteServiceTransport>,
@@ -445,32 +490,20 @@ impl KeyedBinding {
         if lock(&self.state).closed {
             return Err(ChordError::error("Remote keyed service binding is closed"));
         }
-        let stopped = Arc::new(Mutex::new(false));
-        let service_id = self.service.id().to_owned();
-        let assert_access = Arc::clone(&self.assert_access);
-        let observation_stopped = Arc::clone(&stopped);
-        let stop = self
-            .instances
-            .observe(Arc::new(move |target, context: Context| {
-                let slot = ServiceSlot::new(&service_id, WrapObjects::Wrap);
-                slot.bind(target);
-                let assert_access = Arc::clone(&assert_access);
-                let stopped = Arc::clone(&observation_stopped);
-                let guard_context = context.clone();
-                let guard_service = service_id.clone();
-                let view = slot.view(Arc::new(move || {
-                    assert_access()?;
-                    if *lock(&stopped) || guard_context.aborted() {
-                        return Err(RemoteServiceError::new(
-                            RemoteServiceErrorCode::ServiceStaleInstance,
-                            format!("Remote service {guard_service} observation is closed"),
-                        )
-                        .into());
-                    }
-                    Ok(())
-                }));
-                handler.call(ServiceHandle::view(view), context)
-            }))?;
+        let observation = Observation::default();
+        let wrapper = observation.guard(
+            &self.service,
+            Arc::clone(&self.assert_access),
+            handler,
+            |id| {
+                RemoteServiceError::new(
+                    RemoteServiceErrorCode::ServiceStaleInstance,
+                    format!("Remote service {id} observation is closed"),
+                )
+                .into()
+            },
+        );
+        let stop = self.instances.observe(Arc::new(wrapper))?;
         let start = {
             let state = lock(&self.state);
             (state.bound && state.starting.is_none()).then_some(state.revision)
@@ -494,14 +527,7 @@ impl KeyedBinding {
             });
         }
         let binding = Arc::downgrade(self);
-        Ok(Disposer::new(move || {
-            {
-                let mut stopped = lock(&stopped);
-                if *stopped {
-                    return;
-                }
-                *stopped = true;
-            }
+        Ok(observation.disposer(move || {
             stop.dispose();
             if let Some(binding) = binding.upgrade() {
                 if binding.instances.observer_count() == 0 {
@@ -749,12 +775,15 @@ impl KeyedBinding {
             Arc::clone(&self.report),
         );
         facade.install(snapshot, context)?;
-        self.instances.replace(&Arc::new(KeyedInstance {
-            key: address.key,
-            generation: address.generation,
-            facade,
-            active,
-        }))
+        self.instances.insert(
+            &Arc::new(KeyedInstance {
+                key: address.key,
+                generation: address.generation,
+                facade,
+                active,
+            }),
+            ExistingInstance::Replace,
+        )
     }
 }
 
@@ -926,17 +955,6 @@ impl BindingInner {
         state.modes.insert(service_id.to_owned(), mode);
         Ok(())
     }
-}
-
-fn assert_remotable(service: &ServiceToken) -> Result<(), ChordError> {
-    if service.local() {
-        return Err(RemoteServiceError::new(
-            RemoteServiceErrorCode::ServiceNotAllowed,
-            format!("Service {} is process-local", service.id()),
-        )
-        .into());
-    }
-    Ok(())
 }
 
 impl RemoteServiceBinding {

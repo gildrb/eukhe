@@ -23,7 +23,7 @@ use crate::callback::Disposer;
 use crate::context::Context;
 use crate::error::ChordError;
 use crate::json::JsonValue;
-use crate::types::StateListener;
+use crate::types::{ServiceToken, StateListener};
 
 use super::consumer::{MemberSlot, ServiceFacade};
 use super::dispatch::{MethodFuture, RemoteServiceObject, ServiceMember};
@@ -50,18 +50,14 @@ pub(crate) enum SlotTarget {
 
 /// Host-owned mutable target with consumer-owned guarded views.
 pub(crate) struct ServiceSlot {
-    service_id: Arc<str>,
-    wrap_objects: bool,
+    service: ServiceToken,
     target: Mutex<Option<SlotTarget>>,
 }
 
 impl ServiceSlot {
-    /// `wrap_objects`: whether member objects re-resolve on every access
-    /// (remotely exposable services) or are returned as they are.
-    pub(crate) fn new(service_id: &str, wrap_objects: WrapObjects) -> Arc<Self> {
+    pub(crate) fn new(service: &ServiceToken) -> Arc<Self> {
         Arc::new(Self {
-            service_id: Arc::from(service_id),
-            wrap_objects: matches!(wrap_objects, WrapObjects::Wrap),
+            service: service.clone(),
             target: Mutex::new(None),
         })
     }
@@ -87,18 +83,9 @@ impl ServiceSlot {
     fn resolve(&self, assert_access: &AccessGuard) -> Result<SlotTarget, ChordError> {
         assert_access()?;
         lock(&self.target).clone().ok_or_else(|| {
-            ChordError::error(format!("Service {} is disconnected", self.service_id))
+            ChordError::error(format!("Service {} is disconnected", self.service.id()))
         })
     }
-}
-
-/// Whether a slot wraps member objects (see [`ServiceSlot::new`]).
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum WrapObjects {
-    /// Remotely exposable services: every member re-resolves.
-    Wrap,
-    /// Process-local services: only methods re-resolve.
-    Plain,
 }
 
 /// One consumer's guarded view of a slot.
@@ -121,7 +108,7 @@ impl ServiceView {
     fn member(&self, name: &str) -> Result<ServiceMemberHandle, ChordError> {
         let current = self.resolve()?;
         if let SlotTarget::Object(object) = &current {
-            if !self.inner.slot.wrap_objects && !is_method(object.as_ref(), name) {
+            if self.inner.slot.service.local() && !is_method(object.as_ref(), name) {
                 // A local non-method member is returned as it is.
                 return Ok(ServiceMemberHandle {
                     kind: MemberKind::Object(Arc::new(ObjectMember {
@@ -158,7 +145,7 @@ impl ServiceView {
     fn not_local(&self) -> ChordError {
         ChordError::type_error(format!(
             "Service {} has no process-local implementation of the requested type",
-            self.inner.slot.service_id
+            self.inner.slot.service.id()
         ))
     }
 }
@@ -279,7 +266,7 @@ impl fmt::Debug for ServiceHandle {
                 write!(formatter, "ServiceHandle({})", facade.service_id())
             }
             HandleKind::View(view) => {
-                write!(formatter, "ServiceHandle({})", view.inner.slot.service_id)
+                write!(formatter, "ServiceHandle({})", view.inner.slot.service.id())
             }
         }
     }

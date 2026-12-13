@@ -65,6 +65,14 @@ pub(crate) enum Readiness {
     Pending,
 }
 
+/// A local spawn needs a vacant key; a remote update can supersede an
+/// earlier generation.
+#[derive(Clone, Copy)]
+pub(crate) enum ExistingInstance {
+    Reject,
+    Replace,
+}
+
 /// An observer start prepared under the lock and run after releasing it.
 struct Start {
     handler: InstanceObserver,
@@ -97,35 +105,22 @@ impl<E: InstanceDirectoryEntry + 'static> InstanceDirectory<E> {
         lock(&self.state).entries.get(key).cloned()
     }
 
-    pub(crate) fn insert(&self, entry: &Arc<E>) -> Result<(), ChordError> {
-        let starts = {
-            let mut state = lock(&self.state);
-            assert_active(&state)?;
-            if state.entries.contains_key(entry.key()) {
-                return Err(ChordError::error(format!(
-                    "Keyed service already has a live instance with key {}",
-                    entry.key()
-                )));
-            }
-            state
-                .entries
-                .insert(entry.key().to_owned(), Arc::clone(entry));
-            if state.ready {
-                start_all(&state, entry)
-            } else {
-                Vec::new()
-            }
-        };
-        self.run(starts);
-        Ok(())
-    }
-
-    pub(crate) fn replace(&self, entry: &Arc<E>) -> Result<(), ChordError> {
+    pub(crate) fn insert(
+        &self,
+        entry: &Arc<E>,
+        existing: ExistingInstance,
+    ) -> Result<(), ChordError> {
         let (removed, starts) = {
             let mut state = lock(&self.state);
             assert_active(&state)?;
             let mut removed = None;
             if let Some(previous) = state.entries.get(entry.key()).cloned() {
+                if matches!(existing, ExistingInstance::Reject) {
+                    return Err(ChordError::error(format!(
+                        "Keyed service already has a live instance with key {}",
+                        entry.key()
+                    )));
+                }
                 if previous.generation() == entry.generation() {
                     return Err(ChordError::error(
                         "Keyed service repeated a live generation",
@@ -165,9 +160,9 @@ impl<E: InstanceDirectoryEntry + 'static> InstanceDirectory<E> {
                 return Ok(());
             }
             state.ready = true;
-            let entries: Vec<Arc<E>> = state.entries.values().cloned().collect();
-            entries
-                .iter()
+            state
+                .entries
+                .values()
                 .flat_map(|entry| start_all(&state, entry))
                 .collect()
         };
@@ -204,9 +199,9 @@ impl<E: InstanceDirectoryEntry + 'static> InstanceDirectory<E> {
             assert_active(&state)?;
             state.observers.push(Arc::clone(&observer));
             if state.ready {
-                let entries: Vec<Arc<E>> = state.entries.values().cloned().collect();
-                entries
-                    .iter()
+                state
+                    .entries
+                    .values()
                     .filter_map(|entry| start(&observer, entry))
                     .collect()
             } else {
@@ -270,18 +265,17 @@ impl<E: InstanceDirectoryEntry + 'static> InstanceDirectory<E> {
         {
             let outcome = handler(service, context.clone());
             let report = Arc::clone(&self.report);
+            let report_failure = move |error| {
+                if !context.aborted() {
+                    report(error);
+                }
+            };
             match outcome {
                 Outcome::Done => {}
-                Outcome::Failed(error) => {
-                    if !context.aborted() {
-                        report(error);
-                    }
-                }
+                Outcome::Failed(error) => report_failure(error),
                 Outcome::Pending(future) => spawn_detached(async move {
                     if let Err(error) = future.await {
-                        if !context.aborted() {
-                            report(error);
-                        }
+                        report_failure(error);
                     }
                 }),
             }

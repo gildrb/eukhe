@@ -60,13 +60,11 @@ impl SignalInner {
 
     /// Abort once; later calls keep the first reason. Followers abort with it.
     fn abort(&self, reason: &AbortReason) {
-        let mut first = false;
-        self.state.send_if_modified(|current| {
+        let first = self.state.send_if_modified(|current| {
             if current.is_some() {
                 return false;
             }
             *current = Some(reason.clone());
-            first = true;
             true
         });
         if !first {
@@ -83,28 +81,16 @@ impl SignalInner {
         }
     }
 
-    /// Register a signal that aborts with this one. Weak, so a short-lived
-    /// combined signal does not stay alive through a long-lived source.
-    fn follow_signal(&self, follower: &Arc<SignalInner>) {
+    /// Register under the same lock used to drain followers. A late follower
+    /// is cancelled immediately, outside the lock.
+    fn follow(&self, register: impl FnOnce(&mut Followers), abort: impl FnOnce(&AbortReason)) {
         let mut followers = lock(&self.followers);
         if let Some(reason) = self.reason() {
             drop(followers);
-            follower.abort(&reason);
-            return;
+            abort(&reason);
+        } else {
+            register(&mut followers);
         }
-        followers.signals.retain(|weak| weak.strong_count() > 0);
-        followers.signals.push(Arc::downgrade(follower));
-    }
-
-    fn follow_token(&self, token: &CancellationToken) {
-        let mut followers = lock(&self.followers);
-        if self.reason().is_some() {
-            drop(followers);
-            token.cancel();
-            return;
-        }
-        followers.tokens.retain(|token| !token.is_cancelled());
-        followers.tokens.push(token.clone());
     }
 }
 
@@ -158,7 +144,15 @@ impl AbortSignal {
     pub fn any(signals: &[AbortSignal]) -> AbortSignal {
         let combined = SignalInner::new();
         for signal in signals {
-            signal.inner.follow_signal(&combined);
+            // Weak, so a short-lived combined signal does not stay alive
+            // through a long-lived source.
+            signal.inner.follow(
+                |followers| {
+                    followers.signals.retain(|weak| weak.strong_count() > 0);
+                    followers.signals.push(Arc::downgrade(&combined));
+                },
+                |reason| combined.abort(reason),
+            );
             if combined.reason().is_some() {
                 break;
             }
@@ -171,7 +165,13 @@ impl AbortSignal {
     #[must_use]
     pub fn cancellation_token(&self) -> CancellationToken {
         let token = CancellationToken::new();
-        self.inner.follow_token(&token);
+        self.inner.follow(
+            |followers| {
+                followers.tokens.retain(|token| !token.is_cancelled());
+                followers.tokens.push(token.clone());
+            },
+            |_| token.cancel(),
+        );
         token
     }
 
