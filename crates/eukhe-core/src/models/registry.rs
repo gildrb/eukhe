@@ -19,6 +19,7 @@ use crate::auth::manager::AuthStorage;
 use crate::auth::types::AuthCredential;
 
 use super::custom::{ModelsConfig, ModelsJsonError, ModelsJsonLoad, ProviderConfig, ProviderError};
+use super::resolver::model_key;
 
 /// The process-wide built-in catalog: the union of the packaged bundled
 /// snapshot and the compiled catalog. The install's assets never change
@@ -189,43 +190,39 @@ impl ModelRegistry {
         self.models.iter().map(AsRef::as_ref)
     }
 
-    /// Models whose provider has configured auth (TS `getAvailable`). The
-    /// per-model
-    /// auth probe is answered once per provider (the port of TS #2479's
-    /// `getAvailable` memo): the catalog walks hundreds of models over a
-    /// few dozen providers and each probe rebuilds the provider's
-    /// auth-source candidates, while a same-registry probe is stable by
-    /// construction (`&self`, no mutation between models).
-    pub fn get_available(&self) -> Vec<&Model> {
-        let mut auth_by_provider: HashMap<&str, bool> = HashMap::new();
-        self.get_all()
+    /// The models `keep` passes, each provider's answer computed once: the
+    /// catalog walks hundreds of models over a few dozen providers and each
+    /// probe rebuilds the provider's auth-source candidates, while a
+    /// same-registry probe is stable by construction (`&self`, no mutation
+    /// between models).
+    fn filter_per_provider<'a>(
+        &self,
+        models: impl Iterator<Item = &'a Model>,
+        keep: impl Fn(&Self, &Model) -> bool,
+    ) -> Vec<&'a Model> {
+        let mut kept_by_provider: HashMap<&str, bool> = HashMap::new();
+        models
             .filter(|model| {
-                *auth_by_provider
+                *kept_by_provider
                     .entry(model.provider.as_str())
-                    .or_insert_with(|| self.has_configured_auth(model))
+                    .or_insert_with(|| keep(self, model))
             })
             .collect()
     }
 
+    /// Models whose provider has configured auth (TS `getAvailable`).
+    pub fn get_available(&self) -> Vec<&Model> {
+        self.filter_per_provider(self.get_all(), Self::has_configured_auth)
+    }
+
     /// Models `rlm.find_models` may search: auth-configured, and not on a
-    /// stale or expired provider credential. The per-model status probe
-    /// is answered once per provider (the port of TS #2479's
-    /// `_authenticatedRlmModels` memo — same stability argument as
-    /// [`Self::get_available`]).
+    /// stale or expired provider credential.
     pub fn get_rlm_searchable_models(&self) -> Vec<&Model> {
-        let mut status_by_provider: HashMap<&str, bool> = HashMap::new();
-        self.get_available()
-            .into_iter()
-            .filter(|model| {
-                *status_by_provider
-                    .entry(model.provider.as_str())
-                    .or_insert_with(|| {
-                        let status = self.auth.get_auth_status(&model.provider);
-                        status.source != Some(crate::auth::types::AuthSource::Stale)
-                            && status.label.as_deref() != Some("expired")
-                    })
-            })
-            .collect()
+        self.filter_per_provider(self.get_available().into_iter(), |registry, model| {
+            let status = registry.auth.get_auth_status(&model.provider);
+            status.source != Some(crate::auth::types::AuthSource::Stale)
+                && status.label.as_deref() != Some("expired")
+        })
     }
 
     pub fn has_configured_auth(&self, model: &Model) -> bool {
@@ -242,6 +239,17 @@ impl ModelRegistry {
     /// vs stale providers read it instead of probing for keys.
     pub fn get_provider_auth_status(&self, provider: &str) -> crate::auth::types::AuthStatus {
         self.auth.get_auth_status(provider)
+    }
+
+    /// The catalog's models of `provider`, mutable: a subscription
+    /// adaptation rewrites the whole provider at once.
+    fn provider_models_mut<'a>(
+        &'a mut self,
+        provider: &'a str,
+    ) -> impl Iterator<Item = &'a mut Cow<'static, Model>> + 'a {
+        self.models
+            .iter_mut()
+            .filter(move |model| model.provider == provider)
     }
 
     /// TS `loadModels`'s `modifyModels` loop plus
@@ -269,10 +277,8 @@ impl ModelRegistry {
                 Some(&access),
                 enterprise_url.as_deref(),
             );
-            for model in &mut self.models {
-                if model.provider == crate::auth::GITHUB_COPILOT_PROVIDER_ID {
-                    model.to_mut().base_url.clone_from(&base_url);
-                }
+            for model in self.provider_models_mut(crate::auth::GITHUB_COPILOT_PROVIDER_ID) {
+                model.to_mut().base_url.clone_from(&base_url);
             }
         }
         // TS `isUsingXaiSubscription`: the stored credential is OAuth
@@ -287,10 +293,8 @@ impl ModelRegistry {
             .source
             == Some(crate::auth::types::AuthSource::Stored);
         if xai_stored {
-            for model in &mut self.models {
-                if model.provider == crate::auth::XAI_PROVIDER_ID {
-                    *model = Cow::Owned(xai_subscription_model(model));
-                }
+            for model in self.provider_models_mut(crate::auth::XAI_PROVIDER_ID) {
+                *model = Cow::Owned(xai_subscription_model(model));
             }
         }
     }
@@ -395,7 +399,7 @@ fn compose(models_json: &Path) -> (ModelsConfig, Vec<Cow<'static, Model>>, Vec<S
         for model in custom {
             if let Some(slot) = models
                 .iter_mut()
-                .find(|entry| entry.provider == model.provider && entry.id == model.id)
+                .find(|entry| model_key(entry.as_ref()) == model_key(&model))
             {
                 *slot = Cow::Owned(model);
             } else {

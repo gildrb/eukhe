@@ -14,7 +14,7 @@ use eukhe_ai::models::registry_clamp_thinking_level;
 use eukhe_ai::quirks::supports_service_tier;
 use eukhe_types::ai::ServiceTier;
 
-use super::resolver::find_exact_model_reference_match;
+use super::resolver::{find_exact_model_reference_match, model_reference};
 use eukhe_types::ai::{Model, ModelInput, ModelThinkingLevel};
 
 /// The model serving a routed image turn, with the session's per-request
@@ -96,7 +96,7 @@ pub fn resolve_image_model_override(
     }
     let Some(reference) = inputs.image_model_reference else {
         return Err(ImageModelRoutingError::ImageModelRequired {
-            session_model: format!("{}/{}", session_model.provider, session_model.id),
+            session_model: model_reference(session_model),
         });
     };
     let image_model = find_exact_model_reference_match(reference, inputs.available_models)

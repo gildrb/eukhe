@@ -80,23 +80,20 @@ fn unique_or_else<'a>(
 /// alias of the provider included, [`MODEL_ID_ALIASES`]), or an
 /// unambiguous bare id.
 #[must_use]
-pub fn find_exact_model_reference_match<'a, I>(
-    model_reference: &str,
-    models: I,
-) -> Option<&'a Model>
+pub fn find_exact_model_reference_match<'a, I>(reference: &str, models: I) -> Option<&'a Model>
 where
     I: IntoIterator<Item = &'a Model>,
     I::IntoIter: Clone,
 {
     let available_models = models.into_iter();
-    let trimmed = model_reference.trim();
+    let trimmed = reference.trim();
     if trimmed.is_empty() {
         return None;
     }
     let normalized = trimmed.to_lowercase();
     let canonical = available_models
         .clone()
-        .filter(|model| format!("{}/{}", model.provider, model.id).to_lowercase() == normalized);
+        .filter(|model| model_reference(model).to_lowercase() == normalized);
     let bare = || {
         let matches = available_models
             .clone()
@@ -279,12 +276,7 @@ fn glob_matching<'a>(pattern: &str, available_models: &'a [Model]) -> Vec<&'a Mo
     let patterns = [pattern.to_lowercase(), pattern.to_string()];
     let groups: Vec<Vec<String>> = available_models
         .iter()
-        .map(|model| {
-            vec![
-                format!("{}/{}", model.provider, model.id),
-                model.id.to_string(),
-            ]
-        })
+        .map(|model| vec![model_reference(model), model.id.to_string()])
         .collect();
     let hits = expect_core(
         Entry::Glob,
@@ -366,7 +358,12 @@ fn push_scoped(
     }
 }
 
-fn model_key(model: &Model) -> (&str, &str) {
+/// The `provider/id` selector spelling of a model.
+pub(crate) fn model_reference(model: &Model) -> String {
+    format!("{}/{}", model.provider, model.id)
+}
+
+pub(crate) fn model_key(model: &Model) -> (&str, &str) {
     (&model.provider, &model.id)
 }
 
@@ -390,15 +387,15 @@ fn model_not_found(display: &str) -> String {
     format!("Model \"{display}\" not found. Use \"eukhe model list\" to see available models.")
 }
 
-/// A slash can be part of a bare id. Without an explicit provider, try
-/// the original selector verbatim before parsing any level or shorthand.
+/// A slash can be part of a bare id, and a custom provider's id may hold
+/// one too (`split_once('/')` then names no provider): try the selector
+/// verbatim before parsing any level or shorthand.
 fn unscoped_cli_model<'a>(pattern: &str, models: &'a [Model]) -> Option<ParsedModelResult<'a>> {
     let lower = pattern.to_lowercase();
     models
         .iter()
         .find(|model| {
-            model.id.to_lowercase() == lower
-                || format!("{}/{}", model.provider, model.id).to_lowercase() == lower
+            model.id.to_lowercase() == lower || model_reference(model).to_lowercase() == lower
         })
         .map(|model| ParsedModelResult {
             model,

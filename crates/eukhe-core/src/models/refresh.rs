@@ -90,6 +90,11 @@ fn save_overlay(agent_dir: &Path, overlay: &RefreshOverlay) -> anyhow::Result<()
     )
 }
 
+/// The providers of `models`, each once, in id order.
+fn providers<'a>(models: impl Iterator<Item = &'a Model>) -> BTreeSet<&'a str> {
+    models.map(|model| model.provider.as_str()).collect()
+}
+
 /// The providers a refresh considers, with whether each has credentials:
 /// every provider with credentials, sorted, or the named ones in order
 /// (each once).
@@ -97,21 +102,14 @@ fn selected_providers(
     registry: &ModelRegistry,
     selection: &ProviderSelection,
 ) -> Vec<(String, Option<SkipReason>)> {
-    let signed_in: BTreeSet<&str> = registry
-        .get_available()
-        .into_iter()
-        .map(|model| model.provider.as_str())
-        .collect();
+    let signed_in = providers(registry.get_available().into_iter());
     match selection {
         ProviderSelection::SignedIn => signed_in
             .into_iter()
             .map(|provider| (provider.to_owned(), None))
             .collect(),
         ProviderSelection::Named(names) => {
-            let known: BTreeSet<&str> = registry
-                .get_all()
-                .map(|model| model.provider.as_str())
-                .collect();
+            let known = providers(registry.get_all());
             let mut seen = BTreeSet::new();
             names
                 .iter()
