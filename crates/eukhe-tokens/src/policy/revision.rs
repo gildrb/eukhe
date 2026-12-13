@@ -3,28 +3,17 @@
 //! parsed triple is kept and compared directly, which orders revisions the
 //! same as formatting them as `"4.6.0"` strings and reparsing them.
 
-use std::cmp::Ordering;
-
 /// A parsed `major.minor.patch` revision; the derived order is
 /// lexicographic over the components.
 pub(crate) type Revision = [u8; 3];
 
 /// One decimal component: non-empty ASCII digits, at most 255.
 fn parse_component(value: &str) -> Option<u8> {
-    if value.is_empty() {
+    // Integer parsing accepts a leading `+`; revision components do not.
+    if value.starts_with('+') {
         return None;
     }
-    let mut out: u16 = 0;
-    for byte in value.bytes() {
-        if !byte.is_ascii_digit() {
-            return None;
-        }
-        out = out * 10 + u16::from(byte - b'0');
-        if out > 255 {
-            return None;
-        }
-    }
-    u8::try_from(out).ok()
+    value.parse().ok()
 }
 
 /// An explicit revision literal: one to three components separated by `.`
@@ -79,10 +68,9 @@ pub(crate) fn parse_revision_prefix(value: &str) -> Option<Revision> {
 /// Whether `revision` is present and at or above the literal `floor`; an
 /// absent revision never is.
 pub(crate) fn revision_at_least(revision: Option<Revision>, floor: &str) -> bool {
-    match (revision, parse_revision(floor)) {
-        (Some(revision), Some(floor)) => revision >= floor,
-        _ => false,
-    }
+    revision
+        .zip(parse_revision(floor))
+        .is_some_and(|(value, floor)| value >= floor)
 }
 
 /// One comparison of a cascade rule's `revision ">=2.5 <4"` conjunction.
@@ -97,9 +85,9 @@ pub(crate) enum RevisionTerm {
 /// Whether `revision` satisfies every term of the conjunction.
 pub(crate) fn revision_satisfies(revision: Revision, terms: &[RevisionTerm]) -> bool {
     terms.iter().all(|term| match *term {
-        RevisionTerm::AtLeast(floor) => revision.cmp(&floor) != Ordering::Less,
-        RevisionTerm::Below(ceiling) => revision.cmp(&ceiling) == Ordering::Less,
-        RevisionTerm::AtMost(ceiling) => revision.cmp(&ceiling) != Ordering::Greater,
+        RevisionTerm::AtLeast(floor) => revision >= floor,
+        RevisionTerm::Below(ceiling) => revision < ceiling,
+        RevisionTerm::AtMost(ceiling) => revision <= ceiling,
         RevisionTerm::Equal(exact) => revision == exact,
     })
 }

@@ -70,9 +70,10 @@ pub(crate) struct FrameParams {
     pub(crate) allcaps_min: Option<usize>,
     /// Whether the frame ends in a ⟨bow⟩ that absorbs one leading space.
     pub(crate) frame_bow: bool,
-    /// `true` for the measured trailing-newline ladder (v3/v4.7); `false` when
-    /// the frame absorbs all trailing ASCII whitespace (v5).
-    pub(crate) ladder: bool,
+    /// Ladder families price `tile(n + appended) - 1` for n final newlines.
+    /// v3/v4.7 append two (ladder dip at n = 30); Sonnet/Fable 5 appends
+    /// zero (dip at 32). `None` absorbs raw trailing ASCII whitespace.
+    pub(crate) appended_newlines: Option<usize>,
 }
 
 // Python 3.13 ships Unicode 15.1 data; the source models know these Unicode
@@ -424,13 +425,13 @@ fn is_digit_run_general(body: &str) -> bool {
 /// Does a digit run write ⟨bow⟩ where it borders a space on the left? The
 /// run's first character decides.
 fn digit_bow(body: &str) -> bool {
-    is_digit_run(body) && body.chars().next().is_some_and(digit_border)
+    body.chars().next().is_some_and(digit_border)
 }
 
 /// Does a digit run write ⟨eow⟩ where it borders a single space on the right?
 /// The run's last character decides.
 fn digit_eow(body: &str) -> bool {
-    is_digit_run(body) && body.chars().next_back().is_some_and(digit_border)
+    body.chars().next_back().is_some_and(digit_border)
 }
 
 /// Whether the border-marker branch can claim this character: punctuation,
@@ -538,19 +539,21 @@ struct Runs<'a> {
     hard: Option<(usize, usize)>,
 }
 
+/// A combining mark without a word to attach to opens or extends a
+/// stray-mark run. Only a word already in progress can supply its base.
+fn run_class(c: char, previous: Option<Class>) -> Class {
+    let class = classify(c);
+    if class == Class::Wordy && previous != Some(Class::Wordy) && is_stray_mark(c) {
+        Class::StrayMark
+    } else {
+        class
+    }
+}
+
 impl<'a> Runs<'a> {
     fn new(s: &'a str) -> Self {
         let mut chars = s.char_indices();
-        let open = chars.next().map(|(_, first)| {
-            let cls = classify(first);
-            // Nothing in front of it, so no letter can be its base.
-            let cls = if cls == Class::Wordy && is_stray_mark(first) {
-                Class::StrayMark
-            } else {
-                cls
-            };
-            (0, cls)
-        });
+        let open = chars.next().map(|(_, first)| (0, run_class(first, None)));
         Self {
             s,
             chars,
@@ -583,20 +586,10 @@ impl Iterator for Runs<'_> {
         }
         let (start, cls) = self.open?;
         while let Some((i, ch)) = self.chars.next() {
-            let c = classify(ch);
-            // Consecutive unattached marks are one regex-style run; an accent
-            // riding a separator run opens a stray word like any other.
-            if cls == Class::StrayMark && c == Class::Wordy && is_stray_mark(ch) {
+            let next = run_class(ch, Some(cls));
+            if next == cls {
                 continue;
             }
-            if c == cls {
-                continue;
-            }
-            let next = if c == Class::Wordy && cls != Class::Wordy && is_stray_mark(ch) {
-                Class::StrayMark
-            } else {
-                c
-            };
             self.open = Some((i, next));
             return Some(self.close(cls, start, i));
         }
@@ -640,25 +633,19 @@ fn case_form(span: &str, allcaps_min: Option<usize>, head_mark: bool) -> CaseFor
         return CaseForm::Literal;
     }
     if span.is_ascii() {
-        // A WORDY run of ASCII is letters only: ẞ and İ cannot appear, and
-        // every ASCII letter has a distinct lowering, so no character can
-        // block a marker. One pass settles both span shapes.
+        // An ASCII WORDY run contains only letters. Both possible markers
+        // need an uppercase first letter, then a uniform-case suffix.
         let bytes = span.as_bytes();
-        let mut any_upper = false;
-        let mut any_lower = false;
-        let mut upper_after_first = false;
-        for (i, &b) in bytes.iter().enumerate() {
-            if b.is_ascii_uppercase() {
-                any_upper = true;
-                upper_after_first |= i > 0;
-            } else if b.is_ascii_lowercase() {
-                any_lower = true;
-            }
+        if !bytes[0].is_ascii_uppercase() {
+            return CaseForm::Literal;
         }
-        if allcaps_min.is_some_and(|min| span.len() >= min && any_upper && !any_lower) {
+        let suffix = &bytes[1..];
+        if allcaps_min.is_some_and(|min| span.len() >= min)
+            && suffix.iter().all(u8::is_ascii_uppercase)
+        {
             return CaseForm::Caps;
         }
-        if any_upper && !upper_after_first && bytes[0].is_ascii_uppercase() {
+        if suffix.iter().all(u8::is_ascii_lowercase) {
             return CaseForm::Shift;
         }
         return CaseForm::Literal;
@@ -676,9 +663,9 @@ fn case_form(span: &str, allcaps_min: Option<usize>, head_mark: bool) -> CaseFor
         }
         return CaseForm::Literal;
     }
-    // A character with no lowered form blocks either marker: a marker in
-    // front of an unchanged body over-counts.
-    let unlowerable = span.chars().any(|c| {
+    // A character with no lowered form blocks the caps marker: a marker
+    // in front of an unchanged body over-counts.
+    let unlowerable = |c: char| {
         (is_new_cased(c)
             || matches!(
                 c.general_category_group(),
@@ -686,11 +673,11 @@ fn case_form(span: &str, allcaps_min: Option<usize>, head_mark: bool) -> CaseFor
             ))
             && !is_lower_x(c)
             && (!is_upper_x(c) || lowers_to_self(c))
-    });
+    };
     if let Some(min) = allcaps_min
         && span.chars().count() >= min
         && span_is_upper(span)
-        && !unlowerable
+        && !span.chars().any(unlowerable)
     {
         return CaseForm::Caps;
     }
@@ -893,17 +880,11 @@ impl<F: FnMut(&[u8])> Stream<F> {
     reason = "one streaming state machine over the runs, kept whole"
 )]
 pub(crate) fn stream_norm(
-    norm: &str,
+    mut s: &str,
     p: &FrameParams,
     raw_head_space: bool,
     sink: impl FnMut(&[u8]),
 ) {
-    let mut s = norm;
-    // The frame's tail for a ladder family; a "free" family was stripped on
-    // the raw text instead (see `content_token_count`).
-    if p.ladder {
-        s = s.trim_end_matches('\n');
-    }
     // A single leading space is dropped where the frame ends in ⟨bow⟩: that
     // ⟨bow⟩ is the space (' a' = 1). Two or more are a whitespace-run token
     // and stay.
@@ -962,7 +943,9 @@ pub(crate) fn stream_norm(
     let has_own_bow = !head_quote
         && (matches!(cur.cls, Class::Wordy | Class::Punct | Class::StrayMark)
             || hard_bow(first_body)
-            || (matches!(cur.cls, Class::Digit | Class::Hard) && digit_bow(first_body))
+            || (matches!(cur.cls, Class::Digit | Class::Hard)
+                && is_digit_run(first_body)
+                && digit_bow(first_body))
             || (cur.cls == Class::Space && bytes[cur.start] == b' '));
     if !has_own_bow && p.frame_bow {
         // The frame ends in ⟨bow⟩, always; a run that supplies none leaves it

@@ -50,27 +50,15 @@ struct Class {
     overrides: Vec<IdentityOverride>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+/// Declaration order is specificity, from weakest to strongest.
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 enum MatcherKind {
-    Exact,
-    Bounded,
-    Namespace,
-    Prefix,
     Glob,
-}
-
-impl MatcherKind {
-    /// `exact(4) > bounded(3) > namespace(2) > prefix(1) > glob(0)`.
-    const fn rank(self) -> usize {
-        match self {
-            Self::Exact => 4,
-            Self::Bounded => 3,
-            Self::Namespace => 2,
-            Self::Prefix => 1,
-            Self::Glob => 0,
-        }
-    }
+    Prefix,
+    Namespace,
+    Bounded,
+    Exact,
 }
 
 #[derive(Deserialize)]
@@ -143,8 +131,20 @@ struct SuffixRule {
 }
 
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("taxonomy.json"))
-        .expect("taxonomy.json is the checked-in model identity rule set")
+    let mut rules: Rules = serde_json::from_str(include_str!("taxonomy.json"))
+        .expect("taxonomy.json is the checked-in model identity rule set");
+    // Exact ids and provider scopes compare case-insensitively. Normalize
+    // the catalog side once, not for each model we classify.
+    for rule in rules
+        .classes
+        .iter_mut()
+        .flat_map(|class| &mut class.overrides)
+    {
+        for id in [&mut rule.model, &mut rule.provider].into_iter().flatten() {
+            *id = id.to_lowercase();
+        }
+    }
+    rules
 });
 
 /// The part of an id after its last `/`.
@@ -168,7 +168,7 @@ pub(crate) fn glob_match(pattern: &str, value: &str) -> bool {
         };
         remainder = &remainder[found + segment.len()..];
     }
-    last.is_empty() || remainder.ends_with(last)
+    remainder.ends_with(last)
 }
 
 /// `value` is `token`, or starts with it followed by `-`, `_`, `.`, `:` or a
@@ -186,23 +186,12 @@ fn matcher_matches(matcher: &Matcher, lower: &str, bare: &str) -> bool {
     match matcher.kind {
         MatcherKind::Exact => bare == matcher.token,
         MatcherKind::Bounded => bounded_match(bare, &matcher.token),
-        MatcherKind::Namespace => {
-            let separators: &[char] = if matcher.bounded {
-                &['/', '.', ':']
-            } else {
-                &['/']
-            };
-            lower
-                .split(separators)
-                .filter(|part| !part.is_empty())
-                .any(|part| {
-                    if matcher.bounded {
-                        bounded_match(part, &matcher.token)
-                    } else {
-                        part == matcher.token
-                    }
-                })
-        }
+        MatcherKind::Namespace if matcher.bounded => lower
+            .split(['/', '.', ':'])
+            .any(|part| !part.is_empty() && bounded_match(part, &matcher.token)),
+        MatcherKind::Namespace => lower
+            .split('/')
+            .any(|part| !part.is_empty() && part == matcher.token),
         MatcherKind::Prefix => bare.starts_with(matcher.token.as_str()),
         MatcherKind::Glob => glob_match(&matcher.token, bare),
     }
@@ -212,21 +201,20 @@ fn non_wildcard_bytes(glob: &str) -> usize {
     glob.bytes().filter(|&byte| byte != b'*').count()
 }
 
-/// The best-ranked family whose glob matches `subject`, unless two
-/// different families tie for it.
-fn rank_families(class: &'static Class, subject: &str) -> Result<Option<&'static str>, ()> {
-    let mut winner: Option<((i32, usize), &'static str)> = None;
+/// Only a tie between distinct candidates at the highest rank is
+/// ambiguous. A later higher rank clears any earlier tie.
+fn unique_best<R: Ord, T: Copy>(
+    candidates: impl Iterator<Item = (R, T)>,
+    same: impl Fn(T, T) -> bool,
+) -> Result<Option<T>, ()> {
+    let mut winner = None;
     let mut tied = false;
-    for family in &class.families {
-        if !glob_match(&family.glob, subject) {
-            continue;
-        }
-        let rank = (family.priority, non_wildcard_bytes(&family.glob));
-        match winner {
-            Some((held, id)) if held == rank && id != family.id => tied = true,
-            Some((held, _)) if held >= rank => {}
+    for (rank, candidate) in candidates {
+        match &winner {
+            Some((held, previous)) if *held == rank => tied |= !same(*previous, candidate),
+            Some((held, _)) if *held > rank => {}
             _ => {
-                winner = Some((rank, family.id.as_str()));
+                winner = Some((rank, candidate));
                 tied = false;
             }
         }
@@ -236,6 +224,21 @@ fn rank_families(class: &'static Class, subject: &str) -> Result<Option<&'static
     } else {
         Ok(winner.map(|(_, id)| id))
     }
+}
+
+/// Multiple matching globs for the same family still name one winner.
+fn rank_families(class: &'static Class, subject: &str) -> Result<Option<&'static str>, ()> {
+    let matches = class
+        .families
+        .iter()
+        .filter(|family| glob_match(&family.glob, subject));
+    unique_best(
+        matches.map(|family| {
+            let rank = (family.priority, non_wildcard_bytes(&family.glob));
+            (rank, family.id.as_str())
+        }),
+        str::eq,
+    )
 }
 
 /// A Bedrock-style `vendor.model` id with the class namespace stripped.
@@ -284,11 +287,7 @@ fn extract_revision(class: &Class, bare: &str) -> Option<Revision> {
     None
 }
 
-fn find_class(id: &str) -> Option<&'static Class> {
-    RULES.classes.iter().find(|class| class.id == id)
-}
-
-fn unknown() -> ModelIdentity {
+pub(super) fn unknown() -> ModelIdentity {
     ModelIdentity {
         class: UNKNOWN_CLASS,
         family: None,
@@ -296,46 +295,35 @@ fn unknown() -> ModelIdentity {
     }
 }
 
-/// Class, family and revision ranks of a logical id.
-fn classify_ranks(model: &str) -> ModelIdentity {
+/// Class, family and revision of a logical id. A pinned class bypasses
+/// class competition, but uses the same family and revision rules.
+fn classify_ranks(model: &str, pinned: Option<&str>) -> ModelIdentity {
     let lower = model.trim().to_lowercase();
     let bare = bare_of(&lower);
-    let mut winner: Option<((usize, usize), &'static Class)> = None;
-    let mut tied = false;
-    for class in &RULES.classes {
-        for matcher in &class.matchers {
-            if !matcher_matches(matcher, &lower, bare) {
-                continue;
-            }
-            let rank = (matcher.kind.rank(), matcher.token.len());
-            match winner {
-                Some((held, holder)) if held == rank && holder.id != class.id => tied = true,
-                Some((held, _)) if held >= rank => {}
-                _ => {
-                    winner = Some((rank, class));
-                    tied = false;
-                }
-            }
-        }
-    }
-    match winner {
-        Some((_, class)) if !tied => ModelIdentity {
-            class: class.id.as_str(),
-            family: classify_family(class, bare),
-            revision: extract_revision(class, bare),
-        },
-        _ => unknown(),
-    }
-}
-
-/// Family and revision of `model` inside the class `class_id`.
-fn ranks_in_class(class_id: &str, model: &str) -> (Option<&'static str>, Option<Revision>) {
-    let Some(class) = find_class(class_id) else {
-        return (None, None);
+    let class = if let Some(id) = pinned {
+        RULES.classes.iter().find(|class| class.id == id)
+    } else {
+        let matches = RULES
+            .classes
+            .iter()
+            .flat_map(|class| class.matchers.iter().map(move |matcher| (class, matcher)));
+        unique_best(
+            matches
+                .filter(|(_, matcher)| matcher_matches(matcher, &lower, bare))
+                .map(|(class, matcher)| ((matcher.kind, matcher.token.len()), class)),
+            |left, right| left.id == right.id,
+        )
+        .ok()
+        .flatten()
     };
-    let lower = model.trim().to_lowercase();
-    let bare = bare_of(&lower);
-    (classify_family(class, bare), extract_revision(class, bare))
+    let Some(class) = class else {
+        return unknown();
+    };
+    ModelIdentity {
+        class: &class.id,
+        family: classify_family(class, bare),
+        revision: extract_revision(class, bare),
+    }
 }
 
 /// The best pattern override scoped to `provider` (`None`: unscoped ones),
@@ -344,33 +332,16 @@ fn rank_pattern_overrides(
     provider: Option<&str>,
     bare_model: &str,
 ) -> Result<Option<&'static IdentityOverride>, ()> {
-    let mut winner: Option<(usize, &'static IdentityOverride)> = None;
-    let mut tied = false;
     let patterns = RULES
         .classes
         .iter()
         .flat_map(|class| &class.overrides)
-        .filter_map(|o| o.model.is_none().then_some(o).zip(o.glob.as_deref()));
-    for (candidate, glob) in patterns {
-        let scope = candidate.provider.as_deref().map(str::to_lowercase);
-        if scope.as_deref() != provider || !glob_match(glob, bare_model) {
-            continue;
-        }
-        let specificity = non_wildcard_bytes(glob);
-        match winner {
-            Some((held, _)) if held == specificity => tied = true,
-            Some((held, _)) if held > specificity => {}
-            _ => {
-                winner = Some((specificity, candidate));
-                tied = false;
-            }
-        }
-    }
-    if tied {
-        Err(())
-    } else {
-        Ok(winner.map(|(_, candidate)| candidate))
-    }
+        .filter(|rule| rule.model.is_none() && rule.provider.as_deref() == provider)
+        .filter_map(|rule| rule.glob.as_deref().map(|glob| (rule, glob)))
+        .filter(|(_, glob)| glob_match(glob, bare_model))
+        .map(|(rule, glob)| (non_wildcard_bytes(glob), rule));
+    // Even two identical declarations count as competing overrides.
+    unique_best(patterns, |_, _| false)
 }
 
 /// The reviewed identity override for a bare wire id: exact model first
@@ -384,18 +355,10 @@ fn find_identity_override(provider: &str, bare_model: &str) -> Option<&'static I
             .classes
             .iter()
             .flat_map(|class| &class.overrides)
-            .filter(|o| {
-                o.model
-                    .as_deref()
-                    .is_some_and(|m| m.to_lowercase() == lower_bare)
-            })
+            .filter(|rule| rule.model.as_deref() == Some(&lower_bare))
     };
     // The first declaration wins within each bucket.
-    let scoped = exact().find(|o| {
-        o.provider
-            .as_deref()
-            .is_some_and(|p| p.to_lowercase() == lower_provider)
-    });
+    let scoped = exact().find(|rule| rule.provider.as_deref() == Some(&lower_provider));
     if let Some(found) = scoped.or_else(|| exact().find(|o| o.provider.is_none())) {
         return Some(found);
     }
@@ -420,10 +383,7 @@ fn longest_suffix_rule(subject: &str, effort_only: bool) -> Option<&'static Suff
                 .as_deref()
                 .is_none_or(|except| !subject_bare.starts_with(except))
         })
-        .fold(None, |best: Option<&SuffixRule>, rule| match best {
-            Some(held) if held.suffix.len() >= rule.suffix.len() => Some(held),
-            _ => Some(rule),
-        })
+        .min_by_key(|rule| std::cmp::Reverse(rule.suffix.len()))
 }
 
 /// The reviewed effort family that lists `lower` (a lowercased id) as an
@@ -510,25 +470,21 @@ pub(crate) fn classify_model(provider: &str, model_id: &str) -> ModelIdentity {
     let trimmed = model_id.trim();
     if let Some(found) = find_identity_override(provider, bare_of(trimmed)) {
         let logical = found.logical.as_deref().unwrap_or(trimmed);
-        let class = match found.class.as_deref() {
-            Some(class) => find_class(class).map_or(UNKNOWN_CLASS, |class| class.id.as_str()),
-            None => classify_ranks(logical).class,
-        };
-        let (family, revision) = ranks_in_class(class, logical);
+        let identity = classify_ranks(logical, found.class.as_deref());
         return ModelIdentity {
-            class,
-            family: found.family.as_deref().or(family),
-            revision: match found.revision.as_deref() {
-                // An unparsable pinned revision compares like an absent one.
-                Some(pinned) => parse_revision(pinned),
-                None => revision,
-            },
+            family: found.family.as_deref().or(identity.family),
+            // An unparsable pinned revision compares like an absent one.
+            revision: found
+                .revision
+                .as_deref()
+                .map_or(identity.revision, parse_revision),
+            ..identity
         };
     }
     if trimmed.len() == model_id.len() {
-        classify_ranks(&collapse_variant_id(provider, trimmed))
+        classify_ranks(&collapse_variant_id(provider, trimmed), None)
     } else {
-        classify_ranks(trimmed)
+        classify_ranks(trimmed, None)
     }
 }
 

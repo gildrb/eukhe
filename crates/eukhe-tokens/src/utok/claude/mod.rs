@@ -86,37 +86,21 @@ static CORE_V47: LazyLock<VocabCore> = LazyLock::new(|| {
 });
 
 impl Family {
-    fn core(self) -> &'static VocabCore {
-        match self {
+    fn frame(self) -> (&'static VocabCore, FrameParams) {
+        let core: &VocabCore = match self {
             Self::V3 => &CORE_V3,
             Self::V47 | Self::V5 | Self::V5Sonnet => &CORE_V47,
-        }
-    }
-
-    fn params(self) -> FrameParams {
-        let mut p = self.core().frame_params();
+        };
+        let mut p = core.frame_params();
         if matches!(self, Self::V5 | Self::V5Sonnet) {
             // The 5-series reuses v4.7's vocabulary; only the message frame
             // differs (ctok's `FAMILIES` overrides plus the live-measured
             // sonnet/fable split).
             p.message_overhead = 6;
             p.frame_bow = false;
-            p.ladder = self == Self::V5Sonnet;
+            p.appended_newlines = (self == Self::V5Sonnet).then_some(0);
         }
-        p
-    }
-
-    /// How many newlines the message frame appends after the content on the
-    /// ladder families: one token can span into them, so a content-final
-    /// newline run of `n` is priced as `tile(n + appended) - 1`. v3/v4.7
-    /// frames append ⏎⏎ (free tail dips where `n + 2` is a ladder piece,
-    /// e.g. n = 30); the sonnet/fable-5 frame appends nothing (dips at
-    /// n = 32 itself), both pinned live against the API.
-    const fn appended_newlines(self) -> usize {
-        match self {
-            Self::V5Sonnet => 0,
-            _ => 2,
-        }
+        (core, p)
     }
 }
 
@@ -126,24 +110,23 @@ impl Family {
 /// fragments. Valid text counts flavor-invariantly; malformed units decode
 /// permissively as U+FFFD (utf.rs semantics).
 pub(crate) fn content_token_count<U: Unit>(units: &[U], family: Family) -> u32 {
-    let core = family.core();
-    let p = family.params();
+    let (core, p) = family.frame();
     let head_space = raw_head_space_units(units);
     let mut tiler = core.tiler();
-    if p.ladder {
-        let norm = nfc_units(units, p.fold_quotes);
-        // The frame appends newline(s) and one token can span into them: read
-        // the content-final newline run before `stream_norm` strips it.
-        let n_tail = norm.bytes().rev().take_while(|&b| b == b'\n').count();
-        stream_norm(&norm, &p, head_space, |chunk| tiler.push(chunk));
-        tiler.finish() + core.ladder_tail_cost(n_tail, family.appended_newlines())
-    } else {
-        // The v5 frame absorbs raw ASCII whitespace, so strip before NFC:
-        // NFC folds NBSP etc. to U+0020, and those are not free at the end.
-        let stripped = trim_end_ws(units);
-        let norm = nfc_units(stripped, p.fold_quotes);
-        stream_norm(&norm, &p, head_space, |chunk| tiler.push(chunk));
+    let mut tile = |body: &str| {
+        stream_norm(body, &p, head_space, |chunk| tiler.push(chunk));
         tiler.finish()
+    };
+    if let Some(appended) = p.appended_newlines {
+        // One token can span into the frame. Split the normalized tail
+        // once, so the stream and the ladder price disjoint content.
+        let norm = nfc_units(units, p.fold_quotes);
+        let body = norm.trim_end_matches('\n');
+        tile(body) + core.ladder_tail_cost(norm.len() - body.len(), appended)
+    } else {
+        // The v5 frame absorbs raw ASCII whitespace before NFC: folded NBSP
+        // and other spaces are not free at the end.
+        tile(&nfc_units(trim_end_ws(units), p.fold_quotes))
     }
 }
 
@@ -152,7 +135,7 @@ pub(crate) fn content_token_count<U: Unit>(units: &[U], family: Family) -> u32 {
 // Exercised by the fixture tests; `lib.rs` only routes content counts.
 #[cfg_attr(not(test), allow(dead_code, reason = "used only by fixture tests"))]
 pub(crate) fn message_token_count<U: Unit>(units: &[U], family: Family) -> u32 {
-    content_token_count(units, family) + family.params().message_overhead
+    content_token_count(units, family) + family.frame().1.message_overhead
 }
 
 #[cfg(test)]

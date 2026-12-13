@@ -7,9 +7,9 @@
 
 use super::ModelRef;
 use super::revision::{RevisionTerm, revision_satisfies};
-use super::taxonomy::{ModelIdentity, UNKNOWN_CLASS, classify_model, glob_match};
+use super::taxonomy::{ModelIdentity, classify_model, glob_match, unknown};
 
-/// One `models` selector of a rule.
+/// Each model-constrained rule in the catalog selects a single id or glob.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ModelSelector {
     /// The whole target id, case-sensitive.
@@ -26,7 +26,7 @@ pub(crate) struct Selector {
     pub(crate) apis: Option<&'static [&'static str]>,
     pub(crate) family: Option<&'static str>,
     pub(crate) revision: Option<&'static [RevisionTerm]>,
-    pub(crate) models: Option<&'static [ModelSelector]>,
+    pub(crate) model: Option<ModelSelector>,
     pub(crate) priority: i32,
 }
 
@@ -38,7 +38,7 @@ impl Selector {
         apis: None,
         family: None,
         revision: None,
-        models: None,
+        model: None,
         priority: 0,
     };
 
@@ -49,7 +49,7 @@ impl Selector {
             self.apis.is_some(),
             self.family.is_some(),
             self.revision.is_some(),
-            self.models.is_some(),
+            self.model.is_some(),
         ]
         .into_iter()
         .filter(|&constrained| constrained)
@@ -63,29 +63,27 @@ impl Selector {
             .is_some_and(|class| class != target.identity.class)
             || self
                 .providers
-                .is_some_and(|providers| !providers.contains(&target.provider))
-            || self.apis.is_some_and(|apis| !apis.contains(&target.api))
+                .is_some_and(|providers| !providers.contains(&target.model.provider))
+            || self
+                .apis
+                .is_some_and(|apis| !apis.contains(&target.model.api))
             || self
                 .family
                 .is_some_and(|family| Some(family) != target.identity.family)
         {
             return None;
         }
-        if let Some(terms) = self.revision {
-            let revision = target.identity.revision?;
-            if !revision_satisfies(revision, terms) {
-                return None;
-            }
+        if let Some(terms) = self.revision
+            && !revision_satisfies(target.identity.revision?, terms)
+        {
+            return None;
         }
-        let exactness = match self.models {
+        let exactness = match self.model {
             None => 0,
-            Some(selectors) => selectors
-                .iter()
-                .filter_map(|selector| match *selector {
-                    ModelSelector::Exact(id) => (id == target.model).then_some(2),
-                    ModelSelector::Glob(glob) => glob_match(glob, &target.model_lower).then_some(1),
-                })
-                .max()?,
+            Some(ModelSelector::Exact(id)) => (id == target.model.id).then_some(2)?,
+            Some(ModelSelector::Glob(glob)) => {
+                glob_match(glob, &target.model.id.to_lowercase()).then_some(1)?
+            }
         };
         Some((exactness, self.dimensions(), self.priority))
     }
@@ -94,10 +92,7 @@ impl Selector {
 /// The structured target a cascade resolves: a model id classified on its
 /// host, carried by a wire API.
 pub(crate) struct Target<'a> {
-    provider: &'a str,
-    api: &'a str,
-    model: &'a str,
-    model_lower: String,
+    model: ModelRef<'a>,
     identity: ModelIdentity,
 }
 
@@ -107,21 +102,11 @@ impl<'a> Target<'a> {
     /// is empty.
     pub(crate) fn new(model: ModelRef<'a>) -> Self {
         let identity = if model.id.is_empty() {
-            ModelIdentity {
-                class: UNKNOWN_CLASS,
-                family: None,
-                revision: None,
-            }
+            unknown()
         } else {
             classify_model(model.provider, model.id)
         };
-        Self {
-            provider: model.provider,
-            api: model.api,
-            model: model.id,
-            model_lower: model.id.to_lowercase(),
-            identity,
-        }
+        Self { model, identity }
     }
 }
 

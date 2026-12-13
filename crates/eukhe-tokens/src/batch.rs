@@ -27,7 +27,7 @@ use crate::utok::Encoding;
 /// Scheduling a Rayon job costs more than tokenizing a small prompt batch,
 /// so smaller batches count on the calling thread; large batches amortize
 /// the pool handoff across enough independent strings.
-const PARALLEL_BATCH_MIN: usize = 16;
+pub(crate) const PARALLEL_BATCH_MIN: usize = 16;
 
 /// Total tokens of `texts` under `encoding`: the sum of each fragment's
 /// independent [`Encoding::count`] (fragments are never joined, so no

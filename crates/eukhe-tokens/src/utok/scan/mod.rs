@@ -66,6 +66,16 @@ pub(crate) mod cls {
     }
 
     #[inline]
+    pub(super) fn letter_or_mark(c: char) -> bool {
+        is_letter(c) || is_mark(c)
+    }
+
+    #[inline]
+    pub(super) fn punctuation(c: char) -> bool {
+        !is_ws(c) && !is_letter(c) && !is_number(c)
+    }
+
+    #[inline]
     pub(crate) const fn is_ws(c: char) -> bool {
         c.is_whitespace()
     }
@@ -144,31 +154,108 @@ pub(crate) fn digits_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
     (i > pos).then_some(i)
 }
 
-/// ` ?[^\s\p{L}\p{N}]+[\r\n]*` at `pos`; `trailing_slash` adds o200k's `/`
-/// to the tail class (`[\r\n/]*`).
-pub(crate) fn punct_end<U: Unit>(units: &[U], pos: usize, trailing_slash: bool) -> Option<usize> {
-    let mut i = pos;
-    if let Some((' ', n)) = decode_at(units, pos) {
-        i += n;
-    }
-    let start = i;
-    while let Some((c, n)) = decode_at(units, i) {
-        if cls::is_ws(c) || cls::is_letter(c) || cls::is_number(c) {
+/// End of the maximal run satisfying `accept`, possibly empty.
+#[inline]
+fn run_end<U: Unit>(units: &[U], mut pos: usize, accept: impl Fn(char) -> bool) -> usize {
+    while let Some((c, len)) = decode_at(units, pos) {
+        if !accept(c) {
             break;
         }
-        i += n;
+        pos += len;
     }
-    if i == start {
+    pos
+}
+
+/// Optional non-newline prefix followed by a nonempty run. When a mark
+/// belongs to both classes, treating it as part of the run also covers
+/// the greedy prefix backtracking on a lone mark.
+#[inline]
+fn word_end<U: Unit>(
+    units: &[U],
+    pos: usize,
+    letter: impl Fn(char) -> bool,
+    excluded_prefix: impl Fn(char) -> bool,
+) -> Option<usize> {
+    let (first, len) = U::decode(units, pos);
+    let in_run = letter(first);
+    if !in_run && (matches!(first, '\r' | '\n') || excluded_prefix(first)) {
         return None;
     }
-    while let Some((c, n)) = decode_at(units, i) {
-        if c == '\r' || c == '\n' || (trailing_slash && c == '/') {
-            i += n;
-        } else {
+    let end = run_end(units, pos + len, letter);
+    (in_run || end > pos + len).then_some(end)
+}
+
+/// `prefix? upper* lower+ | prefix? upper+ lower*` plus an optional
+/// contraction. Kimi excludes Han from both case sets. Marks are the only
+/// possible prefix also in the body; including one in the upper run gives
+/// the same end and keeps it available for backtracking.
+#[inline]
+fn cased_word_end<U: Unit>(
+    units: &[U],
+    pos: usize,
+    upper: impl Fn(char) -> bool,
+    lower: impl Fn(char) -> bool,
+) -> Option<usize> {
+    let (first, len) = U::decode(units, pos);
+    let mut start = pos;
+    if !cls::letter_or_mark(first) {
+        if matches!(first, '\r' | '\n') || cls::is_number(first) {
+            return None;
+        }
+        start += len;
+    }
+    let mut upper_end = start;
+    let mut last_shared_end = None;
+    while let Some((c, len)) = decode_at(units, upper_end) {
+        if !upper(c) {
             break;
         }
+        upper_end += len;
+        if lower(c) {
+            last_shared_end = Some(upper_end);
+        }
     }
-    Some(i)
+    // Greedy lower+ wins. Otherwise upper* gives back through the last
+    // shared Lm/Lo/M, or the second alternate takes the upper run alone.
+    let lower_end = run_end(units, upper_end, lower);
+    let end = if lower_end > upper_end {
+        lower_end
+    } else {
+        last_shared_end.unwrap_or(upper_end)
+    };
+    (end > start).then(|| contraction_end(units, end))
+}
+
+/// Optional space, a nonempty punctuation run, then the family tail.
+/// The body excludes whitespace, so a failed run cannot backtrack.
+#[inline]
+fn punct_end<U: Unit>(
+    units: &[U],
+    pos: usize,
+    punctuation: impl Fn(char) -> bool,
+    tail: impl Fn(char) -> bool,
+) -> Option<usize> {
+    let start = match U::decode(units, pos) {
+        (' ', len) => pos + len,
+        _ => pos,
+    };
+    let end = run_end(units, start, punctuation);
+    (end > start).then(|| run_end(units, end, tail))
+}
+
+fn newline(c: char) -> bool {
+    matches!(c, '\r' | '\n')
+}
+
+/// The shared final alternates of cl100k, o200k and Kimi. Only o200k
+/// includes a slash in the punctuation tail.
+#[inline]
+fn non_word_end<U: Unit>(units: &[U], pos: usize, tail: impl Fn(char) -> bool) -> usize {
+    digits_end(units, pos)
+        .or_else(|| punct_end(units, pos, cls::punctuation, tail))
+        .or_else(|| ws_end(units, pos))
+        // Isolate one codepoint on a gap so the scanner always advances.
+        .unwrap_or_else(|| pos + U::decode(units, pos).1)
 }
 
 /// The tiktoken whitespace trio `\s*[\r\n]+|\s+(?!\S)|\s+`, in that

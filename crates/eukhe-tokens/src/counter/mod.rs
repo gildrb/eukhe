@@ -27,15 +27,10 @@ use rayon::prelude::*;
 
 use crate::{
     Encoding, ImageTokenization, ModelRef, ModelTokenizer, ThinkingReplayTokens, base64_image_size,
-    billed_image_tokens, resolve_image_tokenization, resolve_model_tokenizer,
-    resolve_thinking_replay_tokens,
+    batch::PARALLEL_BATCH_MIN, billed_image_tokens, policy::pricing, resolve_model_tokenizer,
 };
 
 pub use view::{AssistantTurn, MessageParts, Part, ai_assistant, ai_blocks};
-
-/// When at least this many fragments of one count miss the cache, they
-/// count in parallel (the batch path takes 16 or more fragments).
-const PARALLEL_BATCH_MIN: usize = 16;
 
 /// Fragments one cache generation holds before it ages out (two
 /// generations: a hit in the old one moves to the new one). Sized so a
@@ -153,11 +148,13 @@ impl Tokenizer {
         if let Some(tokenizer) = tokenizers.get(&reader) {
             return Arc::clone(tokenizer);
         }
+        let encoding = resolve_model_tokenizer(model.id, model.provider)
+            .map_or(Encoding::O200kBase, ModelTokenizer::encoding);
+        let (image_rule, thinking_replay) = pricing(model);
         let tokenizer = Arc::new(Tokenizer {
-            encoding: resolve_model_tokenizer(model.id, model.provider)
-                .map_or(Encoding::O200kBase, ModelTokenizer::encoding),
-            image_rule: resolve_image_tokenization(model),
-            thinking_replay: resolve_thinking_replay_tokens(model),
+            encoding,
+            image_rule,
+            thinking_replay,
             reader: Some(reader.clone()),
             cache: Mutex::new(FragmentCache::default()),
         });
@@ -200,22 +197,22 @@ impl Tokenizer {
     /// parallel.
     #[must_use]
     pub fn count_fragments<S: AsRef<str>>(&self, fragments: &[S]) -> u64 {
-        let keyed: Vec<((u64, usize), &str)> = fragments
+        let mut misses: Vec<((u64, usize), &str)> = fragments
             .iter()
             .map(AsRef::as_ref)
             .filter(|text| !text.is_empty())
             .map(|text| (FragmentCache::key(text), text))
             .collect();
         let mut total = 0;
-        let mut misses = Vec::new();
         {
             let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            for (key, text) in keyed {
-                match cache.get(key) {
-                    Some(tokens) => total += u64::from(tokens),
-                    None => misses.push((key, text)),
+            misses.retain(|(key, _)| {
+                if let Some(tokens) = cache.get(*key) {
+                    total += u64::from(tokens);
+                    return false;
                 }
-            }
+                true
+            });
         }
         if misses.is_empty() {
             return total;
@@ -329,23 +326,21 @@ impl Tokenizer {
                     signature,
                     redacted,
                 } => {
-                    let signature = signature.filter(|signature| !signature.is_empty());
-                    if !native {
-                        // Another model's redacted thinking is dropped; its
-                        // visible thinking replays as text.
-                        if !*redacted && !text.trim().is_empty() {
-                            measure.text(text);
-                        }
-                        continue;
-                    }
-                    if !*redacted && !text.is_empty() {
+                    // Another model's redacted thinking is dropped; its
+                    // visible thinking replays as text.
+                    if !*redacted && (native || !text.trim().is_empty()) {
                         measure.text(text);
                     }
-                    let Some(signature) = signature else {
+                    if !native {
+                        // Its signature never replays.
+                        continue;
+                    }
+                    let Some(signature) = signature.filter(|signature| !signature.is_empty())
+                    else {
                         continue;
                     };
-                    signed_reasoning = true;
                     if !signatures_priced {
+                        signed_reasoning = true;
                         continue;
                     }
                     if responses_items && turn.reasoning.is_some() && is_reasoning_item(signature) {
@@ -365,7 +360,7 @@ impl Tokenizer {
         let visible = measure.total(self);
         // The reader rebuilds its own signed reasoning from the signature and
         // bills it at the turn's output size.
-        if signed_reasoning && !signatures_priced && self.reader.is_some() {
+        if signed_reasoning {
             return visible.max(turn.output);
         }
         visible

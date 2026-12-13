@@ -20,6 +20,12 @@ pub struct ImageSize {
     pub height: u32,
 }
 
+impl ImageSize {
+    pub(super) fn nonempty(self) -> Option<Self> {
+        (self.width > 0 && self.height > 0).then_some(self)
+    }
+}
+
 /// `OpenAI` image `detail` levels; `None` where one is taken means the
 /// provider default (`Auto`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -113,22 +119,15 @@ const CLAUDE_STANDARD: ImageTokenization = anthropic(1568, 1568, false);
 const CLAUDE_STANDARD_VERIFIED: ImageTokenization = anthropic(1568, 1568, true);
 
 /// GPT-5.5's sizing (`auto` sizes like `original`), unmeasured.
-const GPT_5_5: ImageTokenization = ImageTokenization::OpenAiPatch {
-    multiplier: 1.2,
-    low: sizing(512),
-    high: budgeted(2048, 2500),
-    original: budgeted(6000, 10_000),
-    auto: AutoLevel::Original,
-    verified: false,
-};
+const GPT_5_5: ImageTokenization = gpt_patch(budgeted(6000, 10_000), false);
 
-/// GPT-5.6 and later: `original` keeps the image's size.
-const fn gpt_5_6(verified: bool) -> ImageTokenization {
+/// GPT-5.5 onward: GPT-5.6 and later keep the image's size at `original`.
+const fn gpt_patch(original: PatchSizing, verified: bool) -> ImageTokenization {
     ImageTokenization::OpenAiPatch {
         multiplier: 1.2,
         low: sizing(512),
         high: budgeted(2048, 2500),
-        original: sizing(65_535),
+        original,
         auto: AutoLevel::Original,
         verified,
     }
@@ -256,7 +255,7 @@ static RULES: &[(Selector, ImageTokenization)] = &[
         Selector {
             class: Some("deepseek"),
             providers: Some(&["deepseek"]),
-            models: Some(&[ModelSelector::Exact("deepseek-v4-flash-vision-exp")]),
+            model: Some(ModelSelector::Exact("deepseek-v4-flash-vision-exp")),
             ..Selector::ANY
         },
         DEEPSEEK_V4_1_FLASH,
@@ -281,7 +280,7 @@ static RULES: &[(Selector, ImageTokenization)] = &[
             revision: Some(&[AtLeast([5, 6, 0]), Below([6, 2, 0])]),
             ..Selector::ANY
         },
-        gpt_5_6(true),
+        gpt_patch(sizing(65_535), true),
     ),
     // classes/openai.kdl:127 — later lines size like GPT-5.6, unmeasured.
     (
@@ -290,7 +289,7 @@ static RULES: &[(Selector, ImageTokenization)] = &[
             revision: Some(&[AtLeast([6, 2, 0]), Below([10, 0, 0])]),
             ..Selector::ANY
         },
-        gpt_5_6(false),
+        gpt_patch(sizing(65_535), false),
     ),
     // classes/openai.kdl:145 — GPT-5.5, measured.
     (
@@ -299,14 +298,7 @@ static RULES: &[(Selector, ImageTokenization)] = &[
             revision: Some(&[Equal([5, 5, 0])]),
             ..Selector::ANY
         },
-        ImageTokenization::OpenAiPatch {
-            multiplier: 1.2,
-            low: sizing(512),
-            high: budgeted(2048, 2500),
-            original: budgeted(6000, 10_000),
-            auto: AutoLevel::Original,
-            verified: true,
-        },
+        gpt_patch(budgeted(6000, 10_000), true),
     ),
     // classes/openai.kdl:165 — GPT-5.4: `auto` sizes like `high`.
     (
@@ -344,7 +336,7 @@ static RULES: &[(Selector, ImageTokenization)] = &[
     (
         Selector {
             class: Some("openai"),
-            models: Some(&[ModelSelector::Glob("*gpt-6-astra*")]),
+            model: Some(ModelSelector::Glob("*gpt-6-astra*")),
             ..Selector::ANY
         },
         ImageTokenization::OpenAiPatch {
@@ -436,7 +428,11 @@ static RULES: &[(Selector, ImageTokenization)] = &[
 /// unregistered API). An empty `id` resolves by wire API alone.
 #[must_use]
 pub fn resolve_image_tokenization(model: ModelRef<'_>) -> Option<ImageTokenization> {
-    resolve_axis(RULES, &Target::new(model)).copied()
+    image_rule(&Target::new(model))
+}
+
+pub(super) fn image_rule(target: &Target<'_>) -> Option<ImageTokenization> {
+    resolve_axis(RULES, target).copied()
 }
 
 /// Scale `(width, height)` down (never up) so its longest side is at most
@@ -483,21 +479,6 @@ fn openai_patches(size: ImageSize, level: PatchSizing) -> f64 {
 
 const ANTHROPIC_PATCH_PX: f64 = 28.0;
 
-/// Round half to even, like the API's resize (and Python's `round`).
-/// `f64::round` is `Math.round` for the non-negative values here.
-#[allow(clippy::float_cmp)] // detects an exact `.5` fraction, as the reference does
-fn round_ties_to_even(value: f64) -> f64 {
-    let floor = value.floor();
-    if value - floor != 0.5 {
-        return value.round();
-    }
-    if floor % 2.0 == 0.0 {
-        floor
-    } else {
-        floor + 1.0
-    }
-}
-
 /// Anthropic visual tokens after the API's resize: the largest
 /// aspect-preserving size whose 28px-padded edges fit `max_edge` and whose
 /// patch count fits `max_tokens`, found by bisecting the long edge. Port of
@@ -515,7 +496,8 @@ fn anthropic_tokens(size: ImageSize, max_edge: u32, max_tokens: u32) -> f64 {
             && (s / ANTHROPIC_PATCH_PX).ceil() * ANTHROPIC_PATCH_PX <= max_edge
             && patches(l, s) <= max_tokens
     };
-    let short = |l: f64| round_ties_to_even(l / aspect).max(1.0);
+    // The API rounds half to even, like Python's `round`.
+    let short = |l: f64| (l / aspect).round_ties_even().max(1.0);
     if fits(long, short_side) {
         return patches(long, short_side);
     }
@@ -642,9 +624,7 @@ pub fn billed_image_tokens(
     detail: Option<ImageDetail>,
     rule: Option<&ImageTokenization>,
 ) -> u64 {
-    let size = size
-        .filter(|size| size.width > 0 && size.height > 0)
-        .unwrap_or(UNKNOWN_SIZE);
+    let size = size.and_then(ImageSize::nonempty).unwrap_or(UNKNOWN_SIZE);
     image_tokens(rule.unwrap_or(&GPT_5_5), size, detail)
 }
 

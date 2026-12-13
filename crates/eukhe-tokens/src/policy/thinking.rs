@@ -32,7 +32,11 @@ static RULES: &[(Selector, ThinkingReplayTokens)] = &[
 /// declares otherwise.
 #[must_use]
 pub fn resolve_thinking_replay_tokens(model: ModelRef<'_>) -> ThinkingReplayTokens {
-    resolve_axis(RULES, &Target::new(model))
+    thinking_rule(&Target::new(model))
+}
+
+pub(super) fn thinking_rule(target: &Target<'_>) -> ThinkingReplayTokens {
+    resolve_axis(RULES, target)
         .copied()
         .unwrap_or(ThinkingReplayTokens::Signature)
 }

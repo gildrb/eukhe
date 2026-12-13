@@ -14,15 +14,8 @@ const HEADER_BASE64_CHARS: usize = 4 * (64 * 1024usize).div_ceil(3);
 /// no non-zero size.
 #[must_use]
 pub fn base64_image_size(base64: &str) -> Option<ImageSize> {
-    if base64.is_empty() {
-        return None;
-    }
     let header = decode_base64_prefix(base64, HEADER_BASE64_CHARS);
-    let metadata = parse_image_metadata(&header)?;
-    match (metadata.width, metadata.height) {
-        (Some(width), Some(height)) if width > 0 && height > 0 => Some(ImageSize { width, height }),
-        _ => None,
-    }
+    parse_image_size(&header).and_then(ImageSize::nonempty)
 }
 
 /// Decodes the first `max_chars` characters of `input` the way Node's
@@ -30,7 +23,7 @@ pub fn base64_image_size(base64: &str) -> Option<ImageSize> {
 /// other characters (whitespace) skipped, decoding stopped at the first
 /// `=`, and a trailing partial byte dropped.
 fn decode_base64_prefix(input: &str, max_chars: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(max_chars / 4 * 3);
+    let mut out = Vec::with_capacity(input.len().min(max_chars) * 3 / 4);
     let mut bits: u32 = 0;
     let mut bit_count = 0;
     for byte in input.bytes().take(max_chars) {
@@ -53,27 +46,6 @@ fn decode_base64_prefix(input: &str, max_chars: usize) -> Vec<u8> {
         }
     }
     out
-}
-
-/// The size facts a header carries; a recognized format whose header is cut
-/// short has neither.
-struct ImageMetadata {
-    width: Option<u32>,
-    height: Option<u32>,
-}
-
-impl ImageMetadata {
-    const UNSIZED: Self = Self {
-        width: None,
-        height: None,
-    };
-
-    const fn sized(width: u32, height: u32) -> Self {
-        Self {
-            width: Some(width),
-            height: Some(height),
-        }
-    }
 }
 
 const PNG_MAGIC: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -113,20 +85,8 @@ fn u24_le(header: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes([header[offset], header[offset + 1], header[offset + 2], 0])
 }
 
-fn parse_png(header: &[u8]) -> Option<ImageMetadata> {
-    if !magic_equals(header, 0, PNG_MAGIC) {
-        return None;
-    }
-    if !magic_equals(header, 12, b"IHDR") || header.len() < 26 {
-        return Some(ImageMetadata::UNSIZED);
-    }
-    Some(ImageMetadata::sized(u32_be(header, 16), u32_be(header, 20)))
-}
-
-fn parse_jpeg(header: &[u8]) -> Option<ImageMetadata> {
-    if !magic_equals(header, 0, JPEG_MAGIC) {
-        return None;
-    }
+/// JPEG magic already matched. Walk segments until the first frame.
+fn parse_jpeg(header: &[u8]) -> Option<ImageSize> {
     let mut offset = 2;
     while offset + 9 < header.len() {
         if header[offset] != 0xff {
@@ -160,61 +120,55 @@ fn parse_jpeg(header: &[u8]) -> Option<ImageMetadata> {
             }
             let height = u16_be(header, segment_offset + 3);
             let width = u16_be(header, segment_offset + 5);
-            return Some(ImageMetadata::sized(u32::from(width), u32::from(height)));
+            return Some(ImageSize {
+                width: u32::from(width),
+                height: u32::from(height),
+            });
         }
         offset = segment_offset + segment_length;
     }
-    Some(ImageMetadata::UNSIZED)
+    None
 }
 
-fn parse_gif(header: &[u8]) -> Option<ImageMetadata> {
-    if !magic_equals(header, 0, b"GIF87a") && !magic_equals(header, 0, b"GIF89a") {
+/// The magic prefixes are disjoint. A short header, like an unrecognized
+/// format, provides neither dimension.
+fn parse_image_size(header: &[u8]) -> Option<ImageSize> {
+    if header.starts_with(PNG_MAGIC) {
+        return (header.len() >= 26 && magic_equals(header, 12, b"IHDR")).then(|| ImageSize {
+            width: u32_be(header, 16),
+            height: u32_be(header, 20),
+        });
+    }
+    if header.starts_with(JPEG_MAGIC) {
+        return parse_jpeg(header);
+    }
+    if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") {
+        return (header.len() >= 10).then(|| ImageSize {
+            width: u32::from(u16_le(header, 6)),
+            height: u32::from(u16_le(header, 8)),
+        });
+    }
+    if header.len() < 30 || !header.starts_with(b"RIFF") || !magic_equals(header, 8, b"WEBP") {
         return None;
     }
-    if header.len() < 10 {
-        return Some(ImageMetadata::UNSIZED);
+    match &header[12..16] {
+        b"VP8X" => Some(ImageSize {
+            width: u24_le(header, 24) + 1,
+            height: u24_le(header, 27) + 1,
+        }),
+        b"VP8L" => {
+            let bits = u32_le(header, 21);
+            Some(ImageSize {
+                width: (bits & 0x3fff) + 1,
+                height: ((bits >> 14) & 0x3fff) + 1,
+            })
+        }
+        b"VP8 " => Some(ImageSize {
+            width: u32::from(u16_le(header, 26) & 0x3fff),
+            height: u32::from(u16_le(header, 28) & 0x3fff),
+        }),
+        _ => None,
     }
-    Some(ImageMetadata::sized(
-        u32::from(u16_le(header, 6)),
-        u32::from(u16_le(header, 8)),
-    ))
-}
-
-fn parse_webp(header: &[u8]) -> Option<ImageMetadata> {
-    if !magic_equals(header, 0, b"RIFF") || !magic_equals(header, 8, b"WEBP") {
-        return None;
-    }
-    if header.len() < 30 {
-        return Some(ImageMetadata::UNSIZED);
-    }
-    if magic_equals(header, 12, b"VP8X") {
-        return Some(ImageMetadata::sized(
-            u24_le(header, 24) + 1,
-            u24_le(header, 27) + 1,
-        ));
-    }
-    if magic_equals(header, 12, b"VP8L") {
-        let bits = u32_le(header, 21);
-        return Some(ImageMetadata::sized(
-            (bits & 0x3fff) + 1,
-            ((bits >> 14) & 0x3fff) + 1,
-        ));
-    }
-    if magic_equals(header, 12, b"VP8 ") {
-        return Some(ImageMetadata::sized(
-            u32::from(u16_le(header, 26) & 0x3fff),
-            u32::from(u16_le(header, 28) & 0x3fff),
-        ));
-    }
-    Some(ImageMetadata::UNSIZED)
-}
-
-/// The first recognized format wins, sized or not.
-fn parse_image_metadata(header: &[u8]) -> Option<ImageMetadata> {
-    parse_png(header)
-        .or_else(|| parse_jpeg(header))
-        .or_else(|| parse_gif(header))
-        .or_else(|| parse_webp(header))
 }
 
 #[cfg(test)]

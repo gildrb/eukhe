@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use crate::Encoding;
+
 use super::revision::revision_at_least as at_least;
 use super::taxonomy::{ModelIdentity, bare_of, classify_model};
 
@@ -35,21 +37,26 @@ impl ModelTokenizer {
         Self::O200k,
     ];
 
+    /// Catalog name and embedded vocabulary for each tokenizer.
+    const fn metadata(self) -> (&'static str, Encoding) {
+        match self {
+            Self::ClaudeV3 => ("claude-v3", Encoding::ClaudeV3),
+            Self::ClaudeV47 => ("claude-v47", Encoding::ClaudeV47),
+            Self::ClaudeV5 => ("claude-v5", Encoding::ClaudeV5),
+            Self::ClaudeV5Sonnet => ("claude-v5-sonnet", Encoding::ClaudeV5Sonnet),
+            Self::Qwen3 => ("qwen3", Encoding::Qwen3),
+            Self::DeepSeekV3 => ("deepseek-v3", Encoding::DeepSeekV3),
+            Self::KimiK2 => ("kimi-k2", Encoding::KimiK2),
+            Self::Glm5 => ("glm5", Encoding::Glm5),
+            Self::Cl100k => ("cl100k", Encoding::Cl100kBase),
+            Self::O200k => ("o200k", Encoding::O200kBase),
+        }
+    }
+
     /// The tokenizer's catalog name (`Model.tokenizer`).
     #[must_use]
     pub const fn name(self) -> &'static str {
-        match self {
-            Self::ClaudeV3 => "claude-v3",
-            Self::ClaudeV47 => "claude-v47",
-            Self::ClaudeV5 => "claude-v5",
-            Self::ClaudeV5Sonnet => "claude-v5-sonnet",
-            Self::Qwen3 => "qwen3",
-            Self::DeepSeekV3 => "deepseek-v3",
-            Self::KimiK2 => "kimi-k2",
-            Self::Glm5 => "glm5",
-            Self::Cl100k => "cl100k",
-            Self::O200k => "o200k",
-        }
+        self.metadata().0
     }
 
     /// The tokenizer whose catalog name is `name`.
@@ -62,19 +69,8 @@ impl ModelTokenizer {
 
     /// The embedded encoding this tokenizer counts with.
     #[must_use]
-    pub const fn encoding(self) -> crate::Encoding {
-        match self {
-            Self::ClaudeV3 => crate::Encoding::ClaudeV3,
-            Self::ClaudeV47 => crate::Encoding::ClaudeV47,
-            Self::ClaudeV5 => crate::Encoding::ClaudeV5,
-            Self::ClaudeV5Sonnet => crate::Encoding::ClaudeV5Sonnet,
-            Self::Qwen3 => crate::Encoding::Qwen3,
-            Self::DeepSeekV3 => crate::Encoding::DeepSeekV3,
-            Self::KimiK2 => crate::Encoding::KimiK2,
-            Self::Glm5 => crate::Encoding::Glm5,
-            Self::Cl100k => crate::Encoding::Cl100kBase,
-            Self::O200k => crate::Encoding::O200kBase,
-        }
+    pub const fn encoding(self) -> Encoding {
+        self.metadata().1
     }
 }
 

@@ -617,7 +617,7 @@ impl VocabCore {
             fold_quotes: self.fold_quotes,
             allcaps_min: self.allcaps_min,
             frame_bow: true,
-            ladder: true,
+            appended_newlines: Some(2),
         }
     }
 }

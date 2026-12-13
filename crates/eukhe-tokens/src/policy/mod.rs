@@ -29,3 +29,10 @@ pub struct ModelRef<'a> {
     pub provider: &'a str,
     pub api: &'a str,
 }
+
+/// Both billing axes classify the full wire id. The text tokenizer
+/// separately classifies the bare id, which can have a different lineage.
+pub(crate) fn pricing(model: ModelRef<'_>) -> (Option<ImageTokenization>, ThinkingReplayTokens) {
+    let target = cascade::Target::new(model);
+    (image::image_rule(&target), thinking::thinking_rule(&target))
+}
