@@ -15,13 +15,7 @@ fn ctrl_x_arms_then_executes_the_stop_or_delete() {
     // Subagent rows materialize only inside the parent's expanded
     // list: expand the parent (found by its Agent kind, never by
     // section order), then select the child by its own rlmChildId.
-    let parent_row = mode
-        .rows
-        .iter()
-        .find(|row| row.kind == RowKind::Agent)
-        .expect("the parent row")
-        .clone();
-    mode.toggle_subagent_list(&parent_row);
+    expand_parent(&mut mode);
     let child_index = mode
         .rows
         .iter()
@@ -72,13 +66,7 @@ fn ctrl_x_on_an_idle_subagent_deletes() {
     let mut mode = mode_with_parent_and_child();
     mode.roster[1]["status"] = serde_json::json!("idle");
     mode.rebuild_rows();
-    let parent_row = mode
-        .rows
-        .iter()
-        .find(|row| row.kind == RowKind::Agent)
-        .expect("the parent row")
-        .clone();
-    mode.toggle_subagent_list(&parent_row);
+    expand_parent(&mut mode);
     let child_index = mode
         .rows
         .iter()
@@ -105,13 +93,7 @@ fn the_delete_confirm_hint_and_the_cleared_arm() {
     let mut mode = mode_with_parent_and_child();
     // Expand the parent's list so the child row materializes, then
     // select it by its own rlmChildId.
-    let parent_row = mode
-        .rows
-        .iter()
-        .find(|row| row.kind == RowKind::Agent)
-        .expect("the parent row")
-        .clone();
-    mode.toggle_subagent_list(&parent_row);
+    expand_parent(&mut mode);
     let child_index = mode
         .rows
         .iter()
@@ -222,13 +204,7 @@ fn the_no_effect_summary_surfaces_the_wires_explanation() {
 #[test]
 fn a_settled_row_re_arms_instead_of_executing_the_stale_word() {
     let mut mode = mode_with_parent_and_child();
-    let parent_row = mode
-        .rows
-        .iter()
-        .find(|row| row.kind == RowKind::Agent)
-        .expect("the parent row")
-        .clone();
-    mode.toggle_subagent_list(&parent_row);
+    expand_parent(&mut mode);
     mode.selected = mode
         .rows
         .iter()
@@ -274,13 +250,7 @@ fn a_settled_row_re_arms_instead_of_executing_the_stale_word() {
 #[test]
 fn the_confirm_hint_rides_the_current_live_work() {
     let mut mode = mode_with_parent_and_child();
-    let parent_row = mode
-        .rows
-        .iter()
-        .find(|row| row.kind == RowKind::Agent)
-        .expect("the parent row")
-        .clone();
-    mode.toggle_subagent_list(&parent_row);
+    expand_parent(&mut mode);
     mode.selected = mode
         .rows
         .iter()
@@ -381,13 +351,7 @@ fn a_roster_replacement_retires_the_armed_confirm() {
 #[test]
 fn a_parent_replacement_retires_the_armed_child_confirm() {
     let mut mode = mode_with_parent_and_child();
-    let parent_row = mode
-        .rows
-        .iter()
-        .find(|row| row.kind == RowKind::Agent)
-        .expect("the parent row")
-        .clone();
-    mode.toggle_subagent_list(&parent_row);
+    expand_parent(&mut mode);
     mode.selected = mode
         .rows
         .iter()

@@ -4,28 +4,101 @@
 //! log poll, the dismissal, and the panel render - moved with their
 //! concern).
 use super::{
-    ancestor_session_ids, has_session_children, scope_ancestors, AgentsViewMode, AgentsViewRow,
-    Line, OpenedRow, PathBuf, RowKind, SessionSelection, Value, ANCHOR_LOADING_HINT,
+    ancestor_session_ids, has_session_children, scope_ancestors, AgentsViewMode, Line, OpenedRow,
+    PathBuf, RowKind, SessionSelection, Value, ANCHOR_LOADING_HINT,
 };
 use crate::agents_view_forest::{ancestor_rows, SessionTarget};
+use crate::agents_view_state::UnifiedRecord;
+
+impl OpenedRow {
+    /// Project the opened session's metadata before restoring any different
+    /// return selection (a child fallback or an attach back to the chat).
+    fn from_session(
+        records: &[UnifiedRecord],
+        summary: &Value,
+        selection: SessionSelection,
+        expanded_ancestors: Vec<String>,
+        selected_row_identity: String,
+    ) -> Self {
+        let selected_key = crate::agents_view_forest::selection_key(summary);
+        Self {
+            selection,
+            expanded_ancestors,
+            selected_row_identity,
+            has_children: has_session_children(records, &selected_key),
+            selected_key,
+            rlm_depth: summary
+                .get("rlmDepth")
+                .and_then(Value::as_u64)
+                .map(|depth| depth as u32),
+            status_message: None,
+            cwd: summary
+                .get("cwd")
+                .and_then(Value::as_str)
+                .filter(|cwd| !cwd.is_empty())
+                .map(str::to_string),
+        }
+    }
+}
 
 impl AgentsViewMode {
     pub(super) fn open_selected(&mut self) {
+        const UNAVAILABLE: &str =
+            "Cannot open agent without an active runtime or saved session file";
         if self.anchor_selection_pending && self.options.scope.is_none() {
             self.set_status(ANCHOR_LOADING_HINT);
             return;
         }
-        let Some(row) = self.rows.get(self.selected).cloned() else {
+        let Some(row) = self.rows.get(self.selected) else {
             return;
         };
-        match row.kind {
-            RowKind::SubagentSummary => self.toggle_subagent_list(&row),
-            RowKind::Subagent => self.open_subagent_row(&row),
-            RowKind::Agent => self.open_row(&row, Vec::new()),
+        let mut status_message = None;
+        let (target, ancestors) = match row.kind {
+            RowKind::SubagentSummary => return self.toggle_subagent_list(self.selected),
+            RowKind::Agent => (row, Vec::new()),
+            RowKind::Subagent => {
+                // Drill-in carries the child's ancestor chain so the tree
+                // re-expands to its row on return.
+                let parent = row.parent_identity.as_deref();
+                let ancestors = ancestor_session_ids(&self.rows, parent);
+                let target = if row.has_session_field() {
+                    row
+                } else {
+                    // A child without its own runtime opens the top-level
+                    // ancestor, keeping the child selected on return.
+                    let Some(root) = ancestor_rows(&self.rows, parent)
+                        .find(|parent| parent.kind == RowKind::Agent)
+                    else {
+                        return self.set_status(UNAVAILABLE);
+                    };
+                    self.status = None;
+                    status_message =
+                        Some("Child session is unavailable; opened its parent instead".to_string());
+                    root
+                };
+                (target, ancestors)
+            }
             // A program row is read-only context: the open action never
             // fires on it.
-            RowKind::Code => {}
-        }
+            RowKind::Code => return,
+        };
+        let Some(session) = SessionTarget::from_summary(&target.summary) else {
+            return self.set_status(UNAVAILABLE);
+        };
+        let selection = match session {
+            SessionTarget::Live(active) => SessionSelection::Attach(active.to_string()),
+            SessionTarget::Saved(file) => SessionSelection::Resume(PathBuf::from(file)),
+        };
+        let mut opened = OpenedRow::from_session(
+            &self.records(),
+            &target.summary,
+            selection,
+            ancestors,
+            row.identity.clone(),
+        );
+        opened.status_message = status_message;
+        self.opened = Some(opened);
+        self.running = false;
     }
 
     /// The selected row's program target (TS `cycleProgramForSelected`'s
@@ -79,8 +152,8 @@ impl AgentsViewMode {
     /// row's parent for a summary line, the row itself otherwise --
     /// one line, one expansion set. An agent row with no descendants
     /// keeps the insert inert (its line never renders).
-    pub(super) fn toggle_subagent_list(&mut self, row: &AgentsViewRow) {
-        let Some(target) = row.program_owner().map(str::to_string) else {
+    pub(super) fn toggle_subagent_list(&mut self, index: usize) {
+        let Some(target) = self.rows[index].program_owner().map(str::to_string) else {
             return;
         };
         if self.expanded_parents.remove(&target) {
@@ -95,94 +168,16 @@ impl AgentsViewMode {
         self.rebuild_rows();
     }
 
-    /// Drill into a nested child row (TS `openSelectedSubagent`): the open
-    /// result carries the child's ancestor chain, so the tree re-expands to
-    /// the row when the chat returns to the view.
-    pub(super) fn open_subagent_row(&mut self, row: &AgentsViewRow) {
-        let ancestors = ancestor_session_ids(&self.rows, row.parent_identity.as_deref());
-        if row.summary.get("activeSessionId").is_some() || row.summary.get("sessionFile").is_some()
-        {
-            self.open_row(row, ancestors);
-            return;
-        }
-        // The whole subagent tree belongs to its root agent's session, so a
-        // child without its own runtime resolves to its top-level ancestor
-        // (TS `createUnattachableChildOpenResult`): open the parent, keep
-        // the child row selected, and surface why.
-        let Some(root) = ancestor_rows(&self.rows, row.parent_identity.as_deref())
-            .find(|parent| parent.kind == RowKind::Agent)
-        else {
-            self.set_status("Cannot open agent without an active runtime or saved session file");
-            return;
-        };
-        let root = root.clone();
-        self.status = None;
-        self.open_row_with(
-            &root,
-            ancestors,
-            Some("Child session is unavailable; opened its parent instead".to_string()),
-            Some(row.identity.clone()),
-        );
-    }
-
-    /// Open a session row: attach a live session, or reopen the saved
-    /// file (TS `finish({ type: "open" })`), carrying the row's identity,
-    /// key, and depth metadata for the flow.
-    pub(super) fn open_row(&mut self, row: &AgentsViewRow, ancestors: Vec<String>) {
-        self.open_row_with(row, ancestors, None, None);
-    }
-
-    /// The open action shared by the drill-in paths.
-    pub(super) fn open_row_with(
-        &mut self,
-        row: &AgentsViewRow,
-        ancestors: Vec<String>,
-        status_message: Option<String>,
-        selected_identity: Option<String>,
-    ) {
-        let selection = match SessionTarget::from_summary(&row.summary) {
-            Some(SessionTarget::Live(active)) => SessionSelection::Attach(active.to_string()),
-            Some(SessionTarget::Saved(file)) => SessionSelection::Resume(PathBuf::from(file)),
-            None => {
-                self.set_status(
-                    "Cannot open agent without an active runtime or saved session file",
-                );
-                return;
-            }
-        };
-        let key = crate::agents_view_forest::selection_key(&row.summary);
-        let has_children = has_session_children(&self.records(), &key);
-        self.opened = Some(OpenedRow {
-            selection,
-            expanded_ancestors: ancestors,
-            selected_row_identity: selected_identity.unwrap_or_else(|| row.identity.clone()),
-            selected_key: key,
-            rlm_depth: row
-                .summary
-                .get("rlmDepth")
-                .and_then(Value::as_u64)
-                .map(|depth| depth as u32),
-            has_children,
-            status_message,
-            cwd: row
-                .summary
-                .get("cwd")
-                .and_then(Value::as_str)
-                .filter(|cwd| !cwd.is_empty())
-                .map(str::to_string),
-        });
-        self.running = false;
-    }
-
     /// Hand the terminal back to the scope root's session (TS
     /// `finish({ type: "scope_back" })` when `pop`: the scoped view
     /// detaches and the flow pops the scope frame -- the return chat it
     /// opened from reopens, and a later agents-back lands in the parent
     /// scope. Escape reopens the same session without popping the frame.
     pub(super) fn open_scope_root(&mut self, pop: bool) {
-        let Some(scope) = self.options.scope.clone() else {
+        let Some(scope) = &self.options.scope else {
             return;
         };
+        self.scope_popped = pop;
         let Some(active) = scope
             .active_session_id
             .as_deref()
@@ -191,14 +186,13 @@ impl AgentsViewMode {
         else {
             // No runtime to return to: the flow reopens the view (TS
             // scope_back without a return chat continues the loop).
-            self.scope_popped = pop;
             self.running = false;
             return;
         };
-        self.scope_popped = pop;
         self.scope_back = true;
-        let expanded_ancestors = scope_ancestors(&self.records(), &scope);
-        self.open_attached(active, expanded_ancestors);
+        let records = self.records();
+        let expanded_ancestors = scope_ancestors(&records, scope);
+        self.open_attached(&records, active, expanded_ancestors);
     }
 
     /// The chat this view was entered from, when the session the view
@@ -229,40 +223,34 @@ impl AgentsViewMode {
         else {
             return false;
         };
-        self.open_attached(active, Vec::new());
+        self.open_attached(&self.records(), active, Vec::new());
         true
     }
 
     /// Open an attach of a live session, carrying its roster depth,
     /// children, and cwd when the roster knows it.
-    fn open_attached(&mut self, active: String, expanded_ancestors: Vec<String>) {
-        let summary = self
-            .records()
+    fn open_attached(
+        &mut self,
+        records: &[UnifiedRecord],
+        active: String,
+        expanded_ancestors: Vec<String>,
+    ) {
+        let summary = records
             .iter()
             .map(crate::agents_view_state::summary_for_record)
             .find(|summary| {
                 summary.get("activeSessionId").and_then(Value::as_str) == Some(active.as_str())
             })
             .unwrap_or_default();
-        let key = crate::agents_view_forest::selection_key(&summary);
-        let has_children = has_session_children(&self.records(), &key);
-        self.opened = Some(OpenedRow {
-            selection: SessionSelection::Attach(active),
+        let mut opened = OpenedRow::from_session(
+            records,
+            &summary,
+            SessionSelection::Attach(active),
             expanded_ancestors,
-            selected_row_identity: self.selected_identity.clone().unwrap_or_default(),
-            selected_key: self.selected_key.clone().unwrap_or_default(),
-            rlm_depth: summary
-                .get("rlmDepth")
-                .and_then(Value::as_u64)
-                .map(|depth| depth as u32),
-            has_children,
-            status_message: None,
-            cwd: summary
-                .get("cwd")
-                .and_then(Value::as_str)
-                .filter(|cwd| !cwd.is_empty())
-                .map(str::to_string),
-        });
+            self.selected_identity.clone().unwrap_or_default(),
+        );
+        opened.selected_key = self.selected_key.clone().unwrap_or_default();
+        self.opened = Some(opened);
         self.running = false;
     }
 

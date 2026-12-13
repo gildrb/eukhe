@@ -392,11 +392,6 @@ impl AgentsViewMode {
         was_delete_armed: Option<PendingDelete>,
         key: &str,
     ) {
-        // Every ctrl+c while armed counts as handled for the force-quit
-        // guard: the composer's cancel and clear keys include it.
-        if key == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
         // TS `app.clear` (ctrl+c) disarms -- the composer's hints
         // advertise it as cancel, so it never starts the exit flow.
         if self.keybindings.matches(key, "app.clear") {
@@ -439,11 +434,7 @@ impl AgentsViewMode {
             // send arm clears the buffer itself (TS `handleReplyFollowUp`
             // expands the paste markers here and submits).
             let text = reply.editor.get_expanded_text();
-            if text.trim().is_empty() {
-                self.composer = Composer::Reply(reply);
-            } else {
-                self.submit_reply(reply, text, Some(StreamingBehavior::FollowUp));
-            }
+            self.submit_reply(reply, text, Some(StreamingBehavior::FollowUp));
             return;
         }
         // The editor's own app checks (TS `CustomEditor.handleInput`,
@@ -486,6 +477,10 @@ impl AgentsViewMode {
         follow_up: Option<StreamingBehavior>,
     ) {
         let text = value.trim();
+        if text.is_empty() {
+            self.composer = Composer::Reply(reply);
+            return;
+        }
         // TS `parseAgentsViewCommand` (the builtin alias resolution over
         // the one view-command name list): the submitted `value` restores
         // on the command's own failures (TS restores `value`, not `text`).
@@ -515,10 +510,6 @@ impl AgentsViewMode {
                 self.composer = Composer::Reply(reply);
                 return;
             }
-        }
-        if text.is_empty() {
-            self.composer = Composer::Reply(reply);
-            return;
         }
         reply.editor.set_text("");
         let key = reply.target.key.clone();
@@ -610,12 +601,9 @@ impl AgentsViewMode {
         key: &str,
         result: Result<Option<String>, CommandFailed>,
     ) {
-        let Composer::Reply(reply) = &mut self.composer else {
+        let Some(reply) = self.reply_for(key) else {
             return;
         };
-        if reply.target.key != key {
-            return;
-        }
         match result {
             Ok(text) => reply.headline = Headline::Loaded(text),
             Err(error) => {
@@ -654,10 +642,7 @@ impl AgentsViewMode {
                 }
             }
             Err(error) => {
-                self.set_status(&format!("Failed to send reply: {error}"));
-                if let Some(reply) = self.reply_in_flight(key) {
-                    reply.restore_in_flight();
-                }
+                self.reply_failed(key, &format!("Failed to send reply: {error}"));
             }
         }
     }
@@ -678,12 +663,23 @@ impl AgentsViewMode {
                 self.set_status("Agent stopped");
             }
             Err(error) => {
-                self.set_status(&format!("Failed to run /kill: {error}"));
-                if let Some(reply) = self.reply_in_flight(key) {
-                    reply.restore_in_flight();
-                }
+                self.reply_failed(key, &format!("Failed to run /kill: {error}"));
             }
         }
+    }
+
+    fn reply_failed(&mut self, key: &str, message: &str) {
+        self.set_status(message);
+        if let Some(reply) = self.reply_in_flight(key) {
+            reply.restore_in_flight();
+        }
+    }
+
+    fn reply_for(&mut self, key: &str) -> Option<&mut ReplyComposer> {
+        let Composer::Reply(reply) = &mut self.composer else {
+            return None;
+        };
+        (reply.target.key == key).then_some(reply)
     }
 
     /// The composer that dispatched the in-flight send or view command
@@ -692,10 +688,8 @@ impl AgentsViewMode {
     /// so a late result never disarms or restores over the user's fresh
     /// compose).
     fn reply_in_flight(&mut self, key: &str) -> Option<&mut ReplyComposer> {
-        let Composer::Reply(reply) = &mut self.composer else {
-            return None;
-        };
-        (reply.target.key == key && reply.in_flight.is_some()).then_some(reply)
+        self.reply_for(key)
+            .filter(|reply| reply.in_flight.is_some())
     }
 
     /// TS `selectSummary`: land the selection on the resumed session's
@@ -732,7 +726,7 @@ pub(super) fn spawn_headline_fetch(
         let settled = client
             .request(DaemonCommand::GetLastAssistantText {
                 id: None,
-                active_session_id: active_session_id.clone(),
+                active_session_id,
                 rest: serde_json::Map::default(),
             })
             .await;
@@ -807,7 +801,7 @@ pub(super) fn spawn_kill_dispatch(
     request: KillRequest,
 ) -> tokio::task::JoinHandle<()> {
     let client = client.clone();
-    let key = request.key.clone();
+    let key = request.key;
     tokio::spawn(async move {
         let settled = client
             .request(DaemonCommand::Kill {

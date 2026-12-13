@@ -6,6 +6,7 @@
 //! saved catalog loads once on open (TS parity: it feeds the Inactive
 //! section). The reply composer waits on the Stage-3 reply machinery.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -16,8 +17,8 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::agents_view_forest::{
-    ancestor_session_ids, build_rows, compute_rollups, has_session_children, resolve_selection,
-    scope_ancestors, scope_root, scope_to_subtree, AgentsViewRow, RowKind, ScopeRoot, SelectionKey,
+    ancestor_session_ids, build_rows, compute_rollups, has_session_children, resolve_scope,
+    resolve_selection, scope_ancestors, AgentsViewRow, RowKind, ScopeRoot, SelectionKey,
 };
 use crate::agents_view_state::truncate_text;
 use crate::agents_view_state::{
@@ -457,8 +458,6 @@ struct AgentsViewMode {
     /// (the view falls back to the global list with a status message, TS
     /// scope-resolution fallback).
     scope_root: Option<ScopeRoot>,
-    /// The scope root resolved on the last rebuild.
-    scope_active: bool,
     /// Whether the scope root left the roster mid-run (TS
     /// `resolveAgentsViewScopeFrames` dropping the frame): reported on the
     /// outcome so the flow drops the scope.
@@ -660,7 +659,6 @@ impl AgentsViewMode {
             pending_delete_action: None,
             deleted_saved_paths: std::collections::HashSet::default(),
             scope_root: None,
-            scope_active: false,
             scope_dropped: false,
             expanded_parents: std::collections::HashSet::default(),
             program_shown_parents: std::collections::HashSet::default(),
@@ -705,26 +703,20 @@ async fn open_roster_link(
     Vec<Value>,
     bool,
 )> {
-    let (mut client, mut events, saved_sessions, saved_catalog_loaded) =
-        if let Some(AgentsViewLink {
-            client,
-            events,
-            saved_sessions,
-            saved_catalog_loaded,
-        }) = link
-        {
-            (client, events, saved_sessions, saved_catalog_loaded)
-        } else {
-            let link = AgentsViewLink::connect(&options.socket_path)
-                .await
-                .with_context(|| "the agents view could not attach to the daemon")?;
-            (
-                link.client,
-                link.events,
-                link.saved_sessions,
-                link.saved_catalog_loaded,
-            )
-        };
+    let connect = || async {
+        AgentsViewLink::connect(&options.socket_path)
+            .await
+            .with_context(|| "the agents view could not attach to the daemon")
+    };
+    let AgentsViewLink {
+        mut client,
+        mut events,
+        saved_sessions,
+        saved_catalog_loaded,
+    } = match link {
+        Some(link) => link,
+        None => connect().await?,
+    };
     let roster_subscribe = || DaemonCommand::RosterSubscribe {
         id: None,
         rest: serde_json::Map::default(),
@@ -732,9 +724,7 @@ async fn open_roster_link(
     let mut snapshot = client.request(roster_subscribe()).await;
     if snapshot.is_err() {
         client.close();
-        let link = AgentsViewLink::connect(&options.socket_path)
-            .await
-            .with_context(|| "the agents view could not attach to the daemon")?;
+        let link = connect().await?;
         client = link.client;
         events = link.events;
         snapshot = client.request(roster_subscribe()).await;
@@ -851,22 +841,19 @@ pub async fn run_agents_view(
     let owns_terminal = matches!(ui, AgentsViewUiMode::Terminal);
     let surface_mounted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mounted = std::sync::Arc::clone(&surface_mounted);
-    match run_agents_view_surface(options, ui, link, mounted).await {
-        Ok(run) => Ok(run),
-        Err(error) => {
-            // Same rule as the session surface: restore when this run
-            // changed the terminal state (the flag arms at the raw-mode
-            // entry) OR when it entered on a pane already in raw mode
-            // (a handoff it must release even on a pre-mount failure).
-            if owns_terminal
-                && (surface_mounted.load(std::sync::atomic::Ordering::SeqCst)
-                    || crossterm::terminal::is_raw_mode_enabled().unwrap_or(false))
-            {
-                crate::exit_restore::restore_terminal();
-            }
-            Err(error)
-        }
+    let run = run_agents_view_surface(options, ui, link, mounted).await;
+    if run.is_err()
+        && owns_terminal
+        && (surface_mounted.load(std::sync::atomic::Ordering::SeqCst)
+            || crossterm::terminal::is_raw_mode_enabled().unwrap_or(false))
+    {
+        // Same rule as the session surface: restore when this run
+        // changed the terminal state (the flag arms at the raw-mode
+        // entry) OR when it entered on a pane already in raw mode
+        // (a handoff it must release even on a pre-mount failure).
+        crate::exit_restore::restore_terminal();
     }
+    run
 }
 
 async fn run_agents_view_surface(
@@ -968,7 +955,7 @@ async fn run_agents_view_surface(
     if catalog_request.is_none() {
         mode.end_anchor_wait();
     }
-    let mut pending: Vec<UiInput> = Vec::new();
+    let mut pending = VecDeque::new();
     let mut last_pulse = tokio::time::Instant::now();
     // TS `setInterval(refreshIncidentNotices, INCIDENT_NOTICE_POLL_INTERVAL_MS)`:
     // the re-read of appended agent.jsonl bytes, re-derived and re-rendered
@@ -991,8 +978,7 @@ async fn run_agents_view_surface(
     // satisfies it -- except the newest frame at arming time, which pops
     // immediately instead of stalling on a repaint that may never
     // come).
-    let mut wait_render_deadline: Option<tokio::time::Instant> = None;
-    let mut wait_render_baseline: usize = 0;
+    let mut render_wait: Option<(usize, tokio::time::Instant)> = None;
 
     while mode.running {
         let mut redraw = false;
@@ -1005,65 +991,38 @@ async fn run_agents_view_surface(
         // daemon-driven answers jump the hold (the promotion below):
         // the catalog's landing is the very event the needle waits on,
         // so queueing it behind the barrier would wedge the wait on its
-        // own condition. The barrier sits at the queue head until it
-        // pops, so `first_input` below never sees it.
-        let mut barrier_holds = false;
-        if wait_render_deadline.is_some() {
-            if let Some(index) = pending.iter().position(is_daemon_answer) {
-                let input = pending.remove(index);
-                pending.insert(0, input);
-            }
-        }
-        while let Some(UiInput::WaitRender { needle, timeout_ms }) = pending.first() {
-            let needle = needle.clone();
-            let timeout_ms = *timeout_ms;
-            let frames = renderer.headless_frames();
-            if let Some(deadline) = wait_render_deadline {
-                let satisfied = frames.is_some_and(|frames| {
-                    frames
-                        .get(wait_render_baseline..)
-                        .unwrap_or_default()
-                        .iter()
-                        .any(|frame| frame.contains(&needle))
-                });
-                if satisfied {
-                    wait_render_deadline = None;
-                    pending.remove(0);
-                    continue;
-                }
-                if tokio::time::Instant::now() > deadline {
-                    wait_render_deadline = None;
-                    pending.remove(0);
-                    // The hold's honest failure bound: the deadline
-                    // pops it and the plan proceeds; the status note
-                    // reports the wait that never satisfied (never the
-                    // needle itself -- the note renders into frames, and
-                    // quoting the needle would satisfy the very
-                    // condition that failed).
+        // own condition. Only the plan's head can arm a render wait.
+        let answer = render_wait
+            .and_then(|_| pending.iter().position(is_daemon_answer))
+            .and_then(|index| pending.remove(index));
+        let popped = answer.or_else(|| {
+            while let Some(UiInput::WaitRender { needle, timeout_ms }) = pending.front() {
+                let frames = renderer.headless_frames().unwrap_or_default();
+                let start = render_wait
+                    .map_or_else(|| frames.len().saturating_sub(1), |(baseline, _)| baseline);
+                // The newest frame counts at arming; older frames never do.
+                if !frames[start..].iter().any(|frame| frame.contains(needle)) {
+                    if render_wait
+                        .is_none_or(|(_, deadline)| tokio::time::Instant::now() <= deadline)
+                    {
+                        render_wait.get_or_insert_with(|| {
+                            (
+                                frames.len(),
+                                tokio::time::Instant::now() + Duration::from_millis(*timeout_ms),
+                            )
+                        });
+                        return None;
+                    }
+                    // Pop on timeout without quoting the needle: showing it
+                    // in the status would satisfy the failed condition.
                     mode.set_status("timed out waiting for the headless render condition");
                     redraw = true;
-                    continue;
                 }
-            } else {
-                let holds_now = frames.is_some_and(|frames| {
-                    frames.last().is_some_and(|frame| frame.contains(&needle))
-                });
-                if holds_now {
-                    pending.remove(0);
-                    continue;
-                }
-                wait_render_baseline = frames.map_or(0, <[String]>::len);
-                wait_render_deadline =
-                    Some(tokio::time::Instant::now() + Duration::from_millis(timeout_ms));
+                render_wait = None;
+                pending.pop_front();
             }
-            barrier_holds = true;
-            break;
-        }
-        let popped = if barrier_holds {
-            None
-        } else {
-            first_input(&mut pending)
-        };
+            pending.pop_front()
+        });
         if let Some(input) = popped {
             match input {
                 UiInput::Key(key) => {
@@ -1240,7 +1199,7 @@ async fn run_agents_view_surface(
             // out of the loop state: select evaluates EVERY branch
             // expression whether or not its precondition passes, so the
             // arms below must never unwrap an Option themselves.
-            let flush_at = saved_flush;
+            let render_at = render_wait.map(|(_, deadline)| deadline);
             let status_at = mode.status_expiry(std::time::Instant::now());
             tokio::select! {
                     maybe_event = events.recv() => {
@@ -1292,7 +1251,7 @@ async fn run_agents_view_surface(
                     }
                     maybe_input = ui_rx.recv() => {
                         if let Some(input) = maybe_input {
-                            pending.push(input);
+                            pending.push_back(input);
                             continue;
                         }
                     }
@@ -1303,15 +1262,8 @@ async fn run_agents_view_surface(
                     // The streamed-catalog batch window: the buffered rows
                     // flush as one rebuild. A closed window pends forever
                     // (the copied deadline is None) instead of unwrapping.
-                    () = async {
-                        match flush_at {
-                            Some(at) => tokio::time::sleep_until(at).await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
-                        if mode.flush_saved_stream() {
-                            redraw = true;
-                        }
+                    () = wait_until(saved_flush) => {
+                        redraw |= mode.flush_saved_stream();
                         saved_flush = None;
                     }
                     // The incident-notice poll's wake-up: the deadline drain
@@ -1324,21 +1276,11 @@ async fn run_agents_view_surface(
                     // quiet daemon (a catalog answer that never comes)
                     // cannot wedge the loop waiting on events that never
                     // arrive.
-                    () = async {
-                        match wait_render_deadline {
-                            Some(at) => tokio::time::sleep_until(at).await,
-                            None => std::future::pending().await,
-                        }
-                    } => {}
+                    () = wait_until(render_at) => {}
                     // The status line's expiry wake (TS `setStatusMessage`'s
                     // timer): the line clears at its deadline even on a quiet
                     // view, and the expiry check below repaints it away.
-                    () = async {
-                        match status_at.map(tokio::time::Instant::from_std) {
-                            Some(at) => tokio::time::sleep_until(at).await,
-                            None => std::future::pending().await,
-                        }
-                    } => {}
+                    () = wait_until(status_at.map(tokio::time::Instant::from_std)) => {}
                 }
         }
         // The status line's timer (TS's `setTimeout`): an expired line
@@ -1426,7 +1368,7 @@ async fn run_agents_view_surface(
     }
     // Apply queued delete/rename results before the catalog snapshot, so the
     // next view run does not show a deleted path or the old saved name.
-    for input in std::mem::take(&mut pending)
+    for input in pending
         .into_iter()
         .chain(std::iter::from_fn(|| ui_rx.try_recv().ok()))
     {
@@ -1446,7 +1388,24 @@ async fn run_agents_view_surface(
     }
     // A handoff returns the roster connection for the flow's next view run
     // (TS `persistentState.rosterClient`); a selection-less exit closes it.
-    let link = if opened.is_some() {
+    let mut outcome = AgentsViewOutcome {
+        frames,
+        query: (!mode.query.is_empty()).then_some(mode.query),
+        scope_popped: mode.scope_popped,
+        scope_dropped: mode.scope_dropped,
+        scope_back: mode.scope_back,
+        incident_notice_state: mode.incident_notice_state,
+        ..Default::default()
+    };
+    let link = if let Some(row) = opened {
+        outcome.selection = Some(row.selection);
+        outcome.expanded_ancestors = row.expanded_ancestors;
+        outcome.selected_row_identity = Some(row.selected_row_identity);
+        outcome.selected_key = Some(row.selected_key);
+        outcome.opened_rlm_depth = row.rlm_depth;
+        outcome.opened_has_children = row.has_children;
+        outcome.opened_cwd = row.cwd.map(PathBuf::from);
+        outcome.status_message = row.status_message;
         // The handoff link carries the catalog the run loaded (TS
         // `persistentState.savedSessions`/`savedCatalogLoaded`): the flow's
         // next view run paints the Inactive rows it already holds on its
@@ -1454,37 +1413,14 @@ async fn run_agents_view_surface(
         Some(AgentsViewLink {
             client,
             events,
-            saved_sessions: mode.saved.clone(),
+            saved_sessions: mode.saved,
             saved_catalog_loaded: mode.saved_catalog_loaded,
         })
     } else {
         client.close();
         None
     };
-    Ok(AgentsViewRun {
-        link,
-        outcome: AgentsViewOutcome {
-            selection: opened.as_ref().map(|row| row.selection.clone()),
-            frames,
-            query: (!mode.query.is_empty()).then(|| mode.query.clone()),
-            scope_popped: mode.scope_popped,
-            scope_dropped: mode.scope_dropped,
-            scope_back: mode.scope_back,
-            expanded_ancestors: opened
-                .as_ref()
-                .map_or_default(|row| row.expanded_ancestors.clone()),
-            selected_row_identity: opened.as_ref().map(|row| row.selected_row_identity.clone()),
-            selected_key: opened.as_ref().map(|row| row.selected_key.clone()),
-            opened_rlm_depth: opened.as_ref().and_then(|row| row.rlm_depth),
-            opened_has_children: opened.as_ref().is_some_and(|row| row.has_children),
-            opened_cwd: opened
-                .as_ref()
-                .and_then(|row| row.cwd.clone())
-                .map(std::path::PathBuf::from),
-            status_message: opened.as_ref().and_then(|row| row.status_message.clone()),
-            incident_notice_state: mode.incident_notice_state,
-        },
-    })
+    Ok(AgentsViewRun { outcome, link })
 }
 
 /// Advance the running icon at its fixed cadence, independent of other inputs.
@@ -1519,12 +1455,11 @@ fn is_daemon_answer(input: &UiInput) -> bool {
     )
 }
 
-/// Pop the next queued input, or `None` when the queue is empty.
-fn first_input(pending: &mut Vec<UiInput>) -> Option<UiInput> {
-    if pending.is_empty() {
-        None
-    } else {
-        Some(pending.remove(0))
+/// An unarmed timer never wakes the event loop.
+async fn wait_until(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 

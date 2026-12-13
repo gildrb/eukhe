@@ -115,11 +115,8 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
     };
     let mut rows = Vec::with_capacity(visible.len());
     for root in visible {
-        if is_live(&base[root]) {
-            forest.emit_tree(root, 0, None, None, "", &mut rows);
-        } else {
-            forest.emit(root, 0, None, &mut rows);
-        }
+        let tree = is_live(&base[root]).then(TreeGuide::default);
+        forest.emit(root, 0, None, tree, &mut rows);
     }
     rows
 }
@@ -202,6 +199,14 @@ fn is_live(row: &BaseRow) -> bool {
     row.section == Section::Running || row.running_subagent_count > 0
 }
 
+/// Only a live tree carries guides, even through its settled branches.
+/// Its top row has no guide of its own and an empty trunk.
+#[derive(Default)]
+struct TreeGuide {
+    own: Option<String>,
+    trunk: String,
+}
+
 /// The assembled forest one emit pass walks.
 struct RowForest<'a, S: std::hash::BuildHasher + Default> {
     base: &'a [BaseRow],
@@ -214,108 +219,68 @@ struct RowForest<'a, S: std::hash::BuildHasher + Default> {
 }
 
 impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
-    /// Emit one row, then its ONE summary line, then its expanded
-    /// children (TS `emit`): depth and parent identity come from the
-    /// walk. The line expands to the FULL roster in one group -- the
-    /// running children first (each carrying its own running state and
-    /// its own nested line), the not-running children after -- so every
-    /// descendant is reachable through the nesting alone.
+    /// A settled tree has one fold for the full roster. A live tree
+    /// emits running branches first and folds only the settled ones.
+    /// Both use the same parent expansion, spawn groups and recursion.
     fn emit(
         &self,
         index: usize,
         depth: usize,
         parent_identity: Option<&str>,
+        tree: Option<TreeGuide>,
         rows: &mut Vec<AgentsViewRow>,
     ) {
         let row = &self.base[index];
-        rows.push(agents_row(row, depth, parent_identity));
+        let mut session = agents_row(row, depth, parent_identity);
         let children = &self.children[index];
+        let trunk = tree.map(|tree| {
+            session.guide = tree.own;
+            session.has_spawn_code = self.has_spawn_code(children);
+            tree.trunk
+        });
+        rows.push(session);
         if children.is_empty() {
             return;
         }
-        let summary = self.summary_line(row, children, depth + 1, None);
-        let expanded = summary.expanded;
-        rows.push(summary);
-        if !expanded {
-            return;
-        }
-        let mut sorted = children.clone();
-        sorted.sort_by(|a, b| compare_base(&self.base[*a], &self.base[*b], self.anchor));
-        // No running child can be here: a running descendant makes
-        // its whole tree live, which uses `emit_tree` instead.
-        for (group_index, (code, kids)) in self
-            .spawn_groups(&row.identity, sorted)
-            .into_iter()
-            .enumerate()
-        {
-            if let Some(code) = code {
-                rows.extend(spawn_code_rows(row, code, depth + 1, group_index, None));
-            }
-            for child in kids {
-                self.emit(child, depth + 1, Some(&row.identity), rows);
-            }
-        }
-    }
-
-    /// Emit one live-tree row, then its branches: the children that run
-    /// (or have running descendants) in spawn order, each with its tree
-    /// guide, then ONE `N not running` line folding the settled children
-    /// (open, it lists them in spawn order). `guide` is the row's own
-    /// guide (`None` for the tree's top row); `trunk` holds the cells
-    /// every guide below this row starts with.
-    fn emit_tree(
-        &self,
-        index: usize,
-        depth: usize,
-        parent_identity: Option<&str>,
-        guide: Option<String>,
-        trunk: &str,
-        rows: &mut Vec<AgentsViewRow>,
-    ) {
-        let row = &self.base[index];
-        let mut tree_row = agents_row(row, depth, parent_identity);
-        tree_row.guide = guide;
-        let children = &self.children[index];
-        tree_row.has_spawn_code = self.has_spawn_code(children);
-        rows.push(tree_row);
-        if children.is_empty() {
-            return;
-        }
-        let (mut live, mut settled): (Vec<usize>, Vec<usize>) = children
-            .iter()
-            .copied()
-            .partition(|child| is_live(&self.base[*child]));
-        let spawn_order = |&a: &usize, &b: &usize| compare_spawn(&self.base[a], &self.base[b]);
-        live.sort_by(spawn_order);
-        let end = if settled.is_empty() {
-            BranchEnd::Closes
-        } else {
-            BranchEnd::FoldFollows
-        };
-        let groups = self.emit_branches(row, live, depth + 1, trunk, end, 0, rows);
-        if matches!(end, BranchEnd::FoldFollows) {
-            // Sort before summing: the display order also fixes floating-point addition order.
-            settled.sort_by(spawn_order);
-            let summary = self.summary_line(
-                row,
-                &settled,
-                depth + 1,
-                Some(format!("{trunk}{TREE_LAST}")),
-            );
-            let expanded = summary.expanded;
-            rows.push(summary);
-            if !expanded {
+        let depth = depth + 1;
+        if let Some(trunk) = trunk {
+            // Running children (or those with running descendants) stay
+            // visible in spawn order. A fold closes the tree when present.
+            let (mut live, mut settled): (Vec<_>, Vec<_>) = children
+                .iter()
+                .copied()
+                .partition(|&child| is_live(&self.base[child]));
+            let spawn_order = |&a: &usize, &b: &usize| compare_spawn(&self.base[a], &self.base[b]);
+            live.sort_by(spawn_order);
+            let end = if settled.is_empty() {
+                BranchEnd::Closes
+            } else {
+                BranchEnd::FoldFollows
+            };
+            let groups = self.emit_branches(row, live, depth, Some(&trunk), end, 0, rows);
+            if matches!(end, BranchEnd::Closes) {
                 return;
             }
-            self.emit_branches(
-                row,
-                settled,
-                depth + 2,
-                &format!("{trunk}{TREE_SPACE}"),
-                BranchEnd::Closes,
-                groups,
-                rows,
-            );
+            // Sort before summing: the display order also fixes floating-point addition order.
+            settled.sort_by(spawn_order);
+            let guide = Some(format!("{trunk}{TREE_LAST}"));
+            if self.push_summary(row, &settled, depth, guide, rows) {
+                self.emit_branches(
+                    row,
+                    settled,
+                    depth + 1,
+                    Some(&format!("{trunk}{TREE_SPACE}")),
+                    BranchEnd::Closes,
+                    groups,
+                    rows,
+                );
+            }
+        } else if self.push_summary(row, children, depth, None, rows) {
+            // A running descendant makes its whole tree live, so no
+            // running child can be here.
+            let mut sorted = children.clone();
+            sorted.sort_by(|&a, &b| compare_base(&self.base[a], &self.base[b], self.anchor));
+            self.emit_branches(row, sorted, depth, None, BranchEnd::Closes, 0, rows);
         }
     }
 
@@ -328,13 +293,14 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
     /// Both folds belong to the same parent and expansion set. A live
     /// tree's closing line bills just its settled branches; an ordinary
     /// summary bills the full rollup, including deleted descendants.
-    fn summary_line(
+    fn push_summary(
         &self,
         parent: &BaseRow,
         children: &[usize],
         depth: usize,
         guide: Option<String>,
-    ) -> AgentsViewRow {
+        rows: &mut Vec<AgentsViewRow>,
+    ) -> bool {
         let (title, cost, running) = if guide.is_some() {
             let cost = children
                 .iter()
@@ -350,7 +316,8 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
                 running,
             )
         };
-        AgentsViewRow {
+        let expanded = self.expanded.contains(&parent.identity);
+        rows.push(AgentsViewRow {
             kind: RowKind::SubagentSummary,
             section: parent.section,
             identity: format!("{SUMMARY_ROW_PREFIX}{}", parent.identity),
@@ -364,13 +331,14 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
             guide,
             descendant_count: 0,
             running_subagent_count: running,
-            expanded: self.expanded.contains(&parent.identity),
+            expanded,
             has_spawn_code: self.has_spawn_code(children),
-        }
+        });
+        expanded
     }
 
-    /// Emit `kids` of `parent` as live-tree branches under `trunk`, each
-    /// program group's code above its children; `end` says whether the
+    /// Emit `kids` of `parent`, each program group's code above its
+    /// children. Live-tree branches carry a `trunk`; `end` says whether the
     /// last kid closes the parent's branches. Code groups number from
     /// `first_group` (unique code-row identities across one parent's
     /// branch lists); returns the next free group number.
@@ -380,41 +348,42 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
         parent: &BaseRow,
         kids: Vec<usize>,
         depth: usize,
-        trunk: &str,
+        trunk: Option<&str>,
         end: BranchEnd,
         first_group: usize,
         rows: &mut Vec<AgentsViewRow>,
     ) -> usize {
         let total = kids.len();
-        let program_guide = format!("{trunk}{TREE_PIPE}");
         let mut emitted = 0;
         let mut next_group = first_group;
         for (code, group) in self.spawn_groups(&parent.identity, kids) {
             if let Some(code) = code {
+                let program_guide = trunk.map(|trunk| format!("{trunk}{TREE_PIPE}"));
                 rows.extend(spawn_code_rows(
                     parent,
                     code,
                     depth,
                     next_group,
-                    Some(&program_guide),
+                    program_guide.as_deref(),
                 ));
             }
             next_group += 1;
             for child in group {
                 emitted += 1;
-                let (own, below) = match (emitted == total, end) {
-                    (true, BranchEnd::Closes) => (TREE_LAST, TREE_SPACE),
-                    (true, BranchEnd::FoldFollows)
-                    | (false, BranchEnd::Closes | BranchEnd::FoldFollows) => (TREE_MID, TREE_PIPE),
-                };
-                self.emit_tree(
-                    child,
-                    depth,
-                    Some(&parent.identity),
-                    Some(format!("{trunk}{own}")),
-                    &format!("{trunk}{below}"),
-                    rows,
-                );
+                let tree = trunk.map(|trunk| {
+                    let (own, below) = match (emitted == total, end) {
+                        (true, BranchEnd::Closes) => (TREE_LAST, TREE_SPACE),
+                        (true, BranchEnd::FoldFollows)
+                        | (false, BranchEnd::Closes | BranchEnd::FoldFollows) => {
+                            (TREE_MID, TREE_PIPE)
+                        }
+                    };
+                    TreeGuide {
+                        own: Some(format!("{trunk}{own}")),
+                        trunk: format!("{trunk}{below}"),
+                    }
+                });
+                self.emit(child, depth, Some(&parent.identity), tree, rows);
             }
         }
         next_group

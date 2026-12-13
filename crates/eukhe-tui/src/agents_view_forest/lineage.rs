@@ -31,6 +31,10 @@ impl Hierarchy {
     pub(super) fn breadth_first(&self) -> Vec<usize> {
         let mut order = Vec::with_capacity(self.parents.len());
         order.extend((0..self.parents.len()).filter(|&i| self.parents[i].is_none()));
+        self.walk(order)
+    }
+
+    fn walk(&self, mut order: Vec<usize>) -> Vec<usize> {
         let mut slot = 0;
         while slot < order.len() {
             order.extend_from_slice(&self.children[order[slot]]);
@@ -208,27 +212,25 @@ pub fn scope_to_subtree(
     records: &[UnifiedRecord],
     scope: &AgentsViewScope,
 ) -> Option<Vec<UnifiedRecord>> {
-    let root = scope_root_index(records, scope)?;
-    let index = Hierarchy::new(record_parents(records));
-    let mut retained: HashSet<usize> = HashSet::new();
-    let mut queue = vec![root];
-    let mut cursor = 0;
-    while cursor < queue.len() {
-        let current = queue[cursor];
-        cursor += 1;
-        if !retained.insert(current) {
-            continue;
-        }
-        queue.extend_from_slice(&index.children[current]);
+    scope_root_index(records, scope).map(|root| subtree(records, root))
+}
+
+fn subtree(records: &[UnifiedRecord], root: usize) -> Vec<UnifiedRecord> {
+    // Each node has at most one parent. Cutting the root's incoming edge
+    // breaks any reachable cycle, so the ordinary forest walk visits once.
+    let mut parents = record_parents(records);
+    parents[root] = None;
+    let order = Hierarchy::new(parents).walk(vec![root]);
+    let mut retained = vec![false; records.len()];
+    for position in order {
+        retained[position] = true;
     }
-    Some(
-        records
-            .iter()
-            .enumerate()
-            .filter(|(position, _)| retained.contains(position))
-            .map(|(_, record)| record.clone())
-            .collect(),
-    )
+    records
+        .iter()
+        .zip(retained)
+        .filter(|(_, keep)| *keep)
+        .map(|(record, _)| record.clone())
+        .collect()
 }
 
 /// Session ids of the scope root's own ancestors, root-most first (TS
@@ -282,25 +284,26 @@ pub(crate) struct ScopeRoot {
     pub(crate) cwd: Option<String>,
 }
 
-/// The scope root's facts, `None` when the root is not in the record set.
-pub(crate) fn scope_root(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Option<ScopeRoot> {
-    scope_root_index(records, scope).map(|root| {
-        let summary = summary_for_record(&records[root]);
-        // `rlmDepth` rides the wire as a u32 (the create check enforces
-        // it); an out-of-range value falls back to the root's 0.
-        let root_depth = summary
-            .get("rlmDepth")
-            .and_then(Value::as_u64)
-            .and_then(|depth| u32::try_from(depth).ok())
-            .unwrap_or(0);
-        ScopeRoot {
-            child_depth: root_depth + 1,
-            session_file: parent_record_file(&records[root]).map(str::to_string),
-            cwd: summary
-                .get("cwd")
-                .and_then(Value::as_str)
-                .filter(|cwd| !cwd.is_empty())
-                .map(str::to_string),
-        }
-    })
+/// Resolve the scope once: the visible subtree and its creation metadata
+/// must describe the same root.
+pub(crate) fn resolve_scope(
+    records: &[UnifiedRecord],
+    scope: &AgentsViewScope,
+) -> Option<(ScopeRoot, Vec<UnifiedRecord>)> {
+    let root = scope_root_index(records, scope)?;
+    let scoped = subtree(records, root);
+    let summary = summary_for_record(&records[root]);
+    // `rlmDepth` rides the wire as a u32 (the create check enforces
+    // it); an out-of-range value falls back to the root's 0.
+    let root_depth = summary
+        .get("rlmDepth")
+        .and_then(Value::as_u64)
+        .and_then(|depth| u32::try_from(depth).ok())
+        .unwrap_or(0);
+    let metadata = ScopeRoot {
+        child_depth: root_depth + 1,
+        session_file: parent_record_file(&records[root]).map(str::to_string),
+        cwd: super::summary::get_str(&summary, "cwd").map(str::to_string),
+    };
+    Some((metadata, scoped))
 }

@@ -157,6 +157,15 @@ fn mode_with_parent_and_child() -> AgentsViewMode {
     mode
 }
 
+fn expand_parent(mode: &mut AgentsViewMode) {
+    let parent = mode
+        .rows
+        .iter()
+        .position(|row| row.kind == RowKind::Agent)
+        .expect("the parent row");
+    mode.toggle_subagent_list(parent);
+}
+
 /// A fresh-open view anchored on the given session (the agents-back
 /// handoff state: no carried selection, the session just left).
 fn mode_with_anchor(anchor: Option<&str>, roster: Vec<serde_json::Value>) -> AgentsViewMode {

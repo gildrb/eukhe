@@ -107,11 +107,6 @@ impl AgentsViewMode {
     /// The composer comes in owned (the caller hands it over) and goes
     /// back only where the mode continues.
     pub(super) fn handle_rename_key(&mut self, mut rename: Box<RenameComposer>, key: &str) {
-        // Every ctrl+c in rename mode counts as handled for the force-quit guard;
-        // the default cancel binding includes ctrl+c.
-        if key == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
         if self.keybindings.matches(key, "tui.select.cancel") {
             return;
         }
@@ -144,15 +139,11 @@ impl AgentsViewMode {
         // composer carries no in-flight draft). Success disarms it
         // (`disarmIfUnchanged`, no editor check); failure restores the
         // draft under the empty-editor guard.
-        if let Composer::Reply(reply) = &mut self.composer {
-            if outcome.is_ok() && reply.in_flight.is_some() {
-                self.disarm_reply();
-            } else if outcome.is_err() {
-                reply.restore_in_flight();
-            }
-        }
         match outcome {
             Ok(()) => {
+                if matches!(&self.composer, Composer::Reply(reply) if reply.in_flight.is_some()) {
+                    self.disarm_reply();
+                }
                 self.set_status(&format!("Renamed to {}", rename.name));
                 if let RenameTarget::Saved { session_path } = rename.target {
                     if let Some(saved) = self.saved.iter_mut().find(|saved| {
@@ -164,6 +155,9 @@ impl AgentsViewMode {
                 }
             }
             Err(error) => {
+                if let Composer::Reply(reply) = &mut self.composer {
+                    reply.restore_in_flight();
+                }
                 self.set_status(&format!("Failed to rename agent: {error}"));
             }
         }

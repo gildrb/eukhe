@@ -5,8 +5,8 @@
 //! (moved with their concern).
 use super::{
     build_rows, compute_rollups, filter_empty_sessions, filter_unified_sessions,
-    parse_search_query, reconcile_unified_sessions, resolve_selection, scope_ancestors, scope_root,
-    scope_to_subtree, AgentsViewMode, AgentsViewRow, AgentsViewScope, Composer, OpenedRow, PathBuf,
+    parse_search_query, reconcile_unified_sessions, resolve_scope, resolve_selection,
+    scope_ancestors, AgentsViewMode, AgentsViewRow, AgentsViewScope, Composer, OpenedRow, PathBuf,
     RowKind, ScopeRoot, SelectionKey, SessionSelection, Value, ANCHOR_LOADING_HINT,
 };
 
@@ -35,10 +35,11 @@ impl AgentsViewMode {
         // whose root is gone drops, with the nearest fallback surfaced as a
         // status message.
         let scope = self.options.scope.as_ref().filter(|_| !self.scope_dropped);
-        let scoped = scope.and_then(|scope| scope_to_subtree(&records, scope));
-        self.scope_active = scoped.is_some();
-        self.scope_root = scope.and_then(|scope| scope_root(&records, scope));
-        if scope.is_some() && !self.scope_active {
+        let (root, scoped) = scope
+            .and_then(|scope| resolve_scope(&records, scope))
+            .unzip();
+        self.scope_root = root;
+        if scope.is_some() && self.scope_root.is_none() {
             self.scope_dropped = true;
             self.set_status("Scope is no longer available; returned to the global view");
         }
@@ -208,13 +209,16 @@ impl AgentsViewMode {
     /// fallback on the next roster rebuild and teleport the selection
     /// back to where the user arrowed from.
     pub(super) fn sync_selected_row_state(&mut self) {
-        if let Some(row) = self.rows.get(self.selected) {
-            self.selected_identity = Some(row.identity.clone());
-            self.selected_key = Some(crate::agents_view_forest::selection_key(&row.summary));
-        } else {
-            self.selected_identity = None;
-            self.selected_key = None;
-        }
+        (self.selected_identity, self.selected_key) = self
+            .rows
+            .get(self.selected)
+            .map(|row| {
+                (
+                    row.identity.clone(),
+                    crate::agents_view_forest::selection_key(&row.summary),
+                )
+            })
+            .unzip();
     }
 
     /// Move the selection by `delta` selectable rows (TS `moveSelection`,
@@ -435,6 +439,10 @@ impl AgentsViewMode {
         // armed-reply gates before `editor.handleInput`): the armed
         // composer owns every key before the app-level handlers -- the
         // draft comes out owned, and an unarmed Search parks nothing.
+        // Both editors consume Ctrl+C even if their cancel key is rebound.
+        if key == "ctrl+c" && !matches!(self.composer, Composer::Search) {
+            self.exit_guard.note_ctrl_c_handled();
+        }
         match std::mem::replace(&mut self.composer, Composer::Search) {
             Composer::Rename(rename) => {
                 self.handle_rename_key(rename, key);
@@ -552,13 +560,12 @@ impl AgentsViewMode {
         // TS `app.agents.expand` (default alt+right, search empty): toggle
         // the selected parent's list when it has children.
         if !has_query && self.keybindings.matches(key, "app.agents.expand") {
-            if let Some(row) = self
+            if self
                 .rows
                 .get(self.selected)
-                .filter(|row| row.kind == RowKind::SubagentSummary || row.descendant_count > 0)
-                .cloned()
+                .is_some_and(|row| row.kind == RowKind::SubagentSummary || row.descendant_count > 0)
             {
-                self.toggle_subagent_list(&row);
+                self.toggle_subagent_list(self.selected);
             }
             return;
         }
@@ -602,7 +609,6 @@ impl AgentsViewMode {
                     .position(AgentsViewRow::selectable)
                     .unwrap_or(0),
             );
-            self.disarm_reply_off_selected();
             return;
         }
         if self.keybindings.matches(key, "tui.select.bottom") {
@@ -612,7 +618,6 @@ impl AgentsViewMode {
                     .rposition(AgentsViewRow::selectable)
                     .unwrap_or(0),
             );
-            self.disarm_reply_off_selected();
             return;
         }
         // The scoped view's parent key (TS `app.agents.back`, default
@@ -620,7 +625,7 @@ impl AgentsViewMode {
         // scope root's session and pops the scope; the global view has no
         // hierarchy parent and consumes the key without opening a chat.
         if !has_query && self.keybindings.matches(key, "app.agents.back") {
-            if self.scope_active {
+            if self.scope_root.is_some() {
                 self.open_scope_root(true);
             }
             return;
@@ -630,10 +635,9 @@ impl AgentsViewMode {
         // scope root in this flow) without touching the scope frame;
         // entered from a chat, return to it; otherwise exit.
         if self.keybindings.matches(key, "app.input.clear") {
-            if !self.query.is_empty() {
-                self.query.clear();
-                self.query_changed(false);
-            } else if self.scope_active {
+            if has_query {
+                self.clear_query();
+            } else if self.scope_root.is_some() {
                 self.open_scope_root(false);
             } else if !self.open_return_chat() {
                 self.running = false;
@@ -664,9 +668,8 @@ impl AgentsViewMode {
             .keybindings
             .matches(key, "tui.editor.deleteToLineStart")
         {
-            if !self.query.is_empty() {
-                self.query.clear();
-                self.query_changed(false);
+            if has_query {
+                self.clear_query();
             }
             return;
         }
@@ -689,6 +692,11 @@ impl AgentsViewMode {
             self.query.push_str(&text);
             self.query_changed(was_empty);
         }
+    }
+
+    fn clear_query(&mut self) {
+        self.query.clear();
+        self.query_changed(false);
     }
 
     /// Materialize the armed composer's parked suggestion request (TS's

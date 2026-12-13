@@ -34,7 +34,6 @@ pub(super) struct Status {
     tone: StatusTone,
     /// Sticky lines stay up until the next keypress instead of expiring
     /// (TS `statusMessageSticky`).
-    sticky: bool,
     /// The expiry instant while the line is transient (TS's
     /// `STATUS_MESSAGE_DURATION_MS` timer); `None` while sticky.
     expires: Option<std::time::Instant>,
@@ -66,14 +65,14 @@ impl Status {
     pub(super) fn transient(text: &str) -> Self {
         let text = Self::collapse(text);
         let tone = Self::default_tone(&text);
-        Self::with(text, tone, false)
+        Self::timed(text, tone)
     }
 
     /// TS `setStatusMessage(message, { tone })`: the explicit tone and
     /// the expiry armed.
     #[must_use]
     pub(super) fn with_tone(text: &str, tone: StatusTone) -> Self {
-        Self::with(Self::collapse(text), tone, false)
+        Self::timed(Self::collapse(text), tone)
     }
 
     /// TS `setStatusMessage(message, { sticky: true })`: the default tone
@@ -82,15 +81,18 @@ impl Status {
     pub(super) fn sticky(text: &str) -> Self {
         let text = Self::collapse(text);
         let tone = Self::default_tone(&text);
-        Self::with(text, tone, true)
-    }
-
-    fn with(text: String, tone: StatusTone, sticky: bool) -> Self {
         Self {
-            expires: (!sticky).then(|| std::time::Instant::now() + Self::DURATION),
             text,
             tone,
-            sticky,
+            expires: None,
+        }
+    }
+
+    fn timed(text: String, tone: StatusTone) -> Self {
+        Self {
+            expires: Some(std::time::Instant::now() + Self::DURATION),
+            text,
+            tone,
         }
     }
 
@@ -106,7 +108,7 @@ impl Status {
 
     /// Whether the line waits for the next keypress instead of the timer.
     pub(super) fn is_sticky(&self) -> bool {
-        self.sticky
+        self.expires.is_none()
     }
 
     /// The expiry instant while the window is still open at `now` (the
@@ -150,7 +152,8 @@ impl super::AgentsViewMode {
         let expired = self
             .status
             .as_ref()
-            .is_some_and(|status| status.expiry(now).is_none() && !status.is_sticky());
+            .and_then(|status| status.expires)
+            .is_some_and(|deadline| deadline <= now);
         if expired {
             self.status = None;
         }

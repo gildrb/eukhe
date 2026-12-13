@@ -544,7 +544,7 @@ fn scoped_rows_lift_direct_children_and_exclude_the_root() {
     // rlmDepth + 1.
     assert_eq!(scope_ancestors(&records, &scope).len(), 0);
     assert_eq!(
-        scope_root(&records, &scope),
+        resolve_scope(&records, &scope).map(|(root, _)| root),
         Some(ScopeRoot {
             child_depth: 1,
             session_file: Some("/x/p.jsonl".to_string()),
@@ -578,7 +578,7 @@ fn a_root_with_an_empty_session_file_binds_nothing() {
     };
     let records = reconcile_unified_sessions(&roster, &[]);
     assert_eq!(
-        scope_root(&records, &scope),
+        resolve_scope(&records, &scope).map(|(root, _)| root),
         Some(ScopeRoot {
             child_depth: 1,
             session_file: None,

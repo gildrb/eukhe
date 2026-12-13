@@ -51,7 +51,7 @@ impl AgentsViewMode {
             version: self.options.version.clone(),
             cwd: self.options.cwd.to_string_lossy().to_string(),
             extra_metadata,
-            splash_hide_cwd: self.scope_active,
+            splash_hide_cwd: self.scope_root.is_some(),
             ..Default::default()
         };
         // `render_splash` already trails one blank row (TS renderContent's
@@ -63,27 +63,25 @@ impl AgentsViewMode {
         lines.extend(self.render_incident_notice(width));
         // The scoped view's back label (`< back - <title> > subagents`),
         // dim, over the full width under the splash.
-        if self.scope_active {
-            if let Some(scope) = &self.options.scope {
-                let title = scope
-                    .session_name
-                    .clone()
-                    .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| "Untitled agent".to_string());
-                let label = truncate_text(
-                    &format!(
-                        "{} back{}{title} {} subagents",
-                        glyphs::LEFT,
-                        glyphs::SEP,
-                        glyphs::RIGHT
-                    ),
-                    width,
-                );
-                let mut row = vec![crate::Span::styled(label, theme.fg_style(ThemeColor::Dim))];
-                row = crate::width::pad_line(row, width);
-                lines.push(row);
-                lines.push(vec![]);
-            }
+        if let Some(scope) = self.scope_root.as_ref().and(self.options.scope.as_ref()) {
+            let title = scope
+                .session_name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or("Untitled agent");
+            let label = truncate_text(
+                &format!(
+                    "{} back{}{title} {} subagents",
+                    glyphs::LEFT,
+                    glyphs::SEP,
+                    glyphs::RIGHT
+                ),
+                width,
+            );
+            let mut row = vec![crate::Span::styled(label, theme.fg_style(ThemeColor::Dim))];
+            row = crate::width::pad_line(row, width);
+            lines.push(row);
+            lines.push(vec![]);
         }
 
         // TS `renderPrompt`: the composer's header lines go above the box,
@@ -104,31 +102,23 @@ impl AgentsViewMode {
         // cannot hold the borders and one content row (a degenerate pane)
         // falls back to the hint-line status with the notice's first line.
         let budget = height.saturating_sub(lines.len() + 1);
-        // The panel is built and the notice's borrow ends here (render_list
-        // below takes the mode mutably).
         let notice_panel = self
             .notice
             .as_deref()
             .filter(|_| budget >= 4)
             .map(|notice| self.render_notice(notice, width, budget));
-        // Owned: the fallback's borrow of the notice must end before the
-        // mutable list render below.
-        let status_fallback: Option<String> = notice_panel
-            .is_none()
-            .then(|| {
-                self.notice
-                    .as_deref()
-                    .and_then(|notice| notice.lines().next())
-            })
-            .flatten()
-            .map(str::to_string);
+        let status_fallback = self
+            .notice
+            .as_deref()
+            .filter(|_| notice_panel.is_none())
+            .and_then(|notice| notice.lines().next());
         let notice_height = notice_panel.as_ref().map_or(0, Vec::len);
-        let list_rows = height.saturating_sub(lines.len() + 1 + notice_height);
+        let list_rows = budget.saturating_sub(notice_height);
         lines.extend(self.render_list(width, list_rows));
         if let Some(panel) = notice_panel {
             lines.extend(panel);
         }
-        lines.push(self.render_hints(width, status_fallback.as_deref()));
+        lines.push(self.render_hints(width, status_fallback));
         lines.truncate(height);
         (lines, cursor)
     }
@@ -143,7 +133,7 @@ impl AgentsViewMode {
     /// and the cursor's row within the box and its column.
     fn render_prompt(&mut self, width: usize) -> (Vec<Line>, Vec<Line>, Option<(usize, usize)>) {
         let theme = &self.theme;
-        match &mut self.composer {
+        let (overlay, editor, header, placeholder) = match &mut self.composer {
             Composer::Search => {
                 let mut prompt: Line = vec![crate::Span::styled(
                     " >  ".to_string(),
@@ -161,7 +151,7 @@ impl AgentsViewMode {
                         theme.fg_style(ThemeColor::Dim),
                     ));
                 }
-                (
+                return (
                     Vec::new(),
                     vec![prompt],
                     // The cursor caps at the same width the query
@@ -170,7 +160,7 @@ impl AgentsViewMode {
                     // otherwise park the caret past the last rendered
                     // cell, where the terminal frame skips it.
                     Some((0, 4 + str_width(&self.query).min(width.saturating_sub(5)))),
-                )
+                );
             }
             // The reply composer (the rename composer's shape): the
             // target's header line above the prompt, the placeholder names
@@ -181,15 +171,7 @@ impl AgentsViewMode {
                 let overlay = crate::view::editor_surface::overlay(&reply.editor, theme, width);
                 let header = reply.header_line(theme);
                 let placeholder = reply.placeholder();
-                let surface = crate::view::editor_surface::render(
-                    &mut reply.editor,
-                    theme,
-                    width,
-                    u16::try_from(self.last_height).unwrap_or(u16::MAX),
-                    Some(header),
-                    Some(placeholder),
-                );
-                (overlay, surface.rows, surface.cursor)
+                (overlay, &mut reply.editor, header, placeholder)
             }
             // The rename composer: the warning header above the prompt,
             // the draft through the editor's own rows, the cursor from
@@ -197,17 +179,23 @@ impl AgentsViewMode {
             Composer::Rename(rename) => {
                 let header =
                     vec![theme.fg(ThemeColor::Warning, "Rename agent session".to_string())];
-                let surface = crate::view::editor_surface::render(
+                (
+                    Vec::new(),
                     &mut rename.editor,
-                    theme,
-                    width,
-                    u16::try_from(self.last_height).unwrap_or(u16::MAX),
-                    Some(header),
-                    Some("Name this agent session"),
-                );
-                (Vec::new(), surface.rows, surface.cursor)
+                    header,
+                    "Name this agent session",
+                )
             }
-        }
+        };
+        let surface = crate::view::editor_surface::render(
+            editor,
+            theme,
+            width,
+            u16::try_from(self.last_height).unwrap_or(u16::MAX),
+            Some(header),
+            Some(placeholder),
+        );
+        (overlay, surface.rows, surface.cursor)
     }
 
     /// The notice panel: the notice's own lines wrapped to the pane's
@@ -234,11 +222,7 @@ impl AgentsViewMode {
         if content.len() > cap {
             // One row of room carries the marker alone: a truncated
             // refusal never renders without the indication.
-            if cap == 1 {
-                content.clear();
-            } else {
-                content.truncate(cap - 1);
-            }
+            content.truncate(cap - 1);
             content.extend(crate::width::wrap_text(
                 &format!(
                     "{} the notice continues {} a taller pane shows it whole",
@@ -611,15 +595,19 @@ impl AgentsViewMode {
                 .first_key(id)
                 .map(|key| crate::keybindings::format_key_text(&key))
         };
+        let confirmation = |binding: &str, action: &str| {
+            let hint = first(binding).map_or_else(
+                || format!("Press again to {action}"),
+                |key| format!("Press {key} again to {action}"),
+            );
+            truncate_line(&vec![theme.fg(ThemeColor::Muted, hint)], width)
+        };
+        let delete_action = |stop| if stop { "stop" } else { "delete" };
         if self.exit_armed {
             // TS `renderHints`: the exit hint renders the effective
             // `app.clear` key ("Press Ctrl+C again to exit"); a disabled
             // binding (an empty override) falls back to the plain hint.
-            let hint = first("app.clear").map_or_else(
-                || "Press again to exit".to_string(),
-                |key| format!("Press {key} again to exit"),
-            );
-            return truncate_line(&vec![theme.fg(ThemeColor::Muted, hint)], width);
+            return confirmation("app.clear", "exit");
         }
         // The armed stop-or-delete confirm: "Press ctrl+x again to
         // stop|delete" (TS `renderHints`'s delete hint, keyed by the
@@ -631,12 +619,7 @@ impl AgentsViewMode {
                 .iter()
                 .find(|row| row.identity == pending.identity)
                 .map_or(pending.stop, Self::delete_arm_word);
-            let word = if stop { "stop" } else { "delete" };
-            let hint = first("app.agents.delete").map_or_else(
-                || format!("Press again to {word}"),
-                |key| format!("Press {key} again to {word}"),
-            );
-            return truncate_line(&vec![theme.fg(ThemeColor::Muted, hint)], width);
+            return confirmation("app.agents.delete", delete_action(stop));
         }
         // TS `renderHints`: the status renders in its own tone (a
         // failure reads error, a plain report muted). The truncation
@@ -734,20 +717,19 @@ impl AgentsViewMode {
             (None, None) => None,
         };
         let mut segments = Vec::new();
-        if let Some(keys) = pair("tui.select.up", "tui.select.down") {
-            segments.push(format!("{keys} navigate"));
-        }
-        // The jump slot shows the first effective key of each edge
-        // binding (the full key sets would overflow the one-line hint);
-        // an override that empties either binding drops the slot.
-        if let (Some(top), Some(bottom)) = (first("tui.select.top"), first("tui.select.bottom")) {
-            segments.push(format!("{top}/{bottom} first/last"));
-        }
         let mut add = |keys: Option<String>, action: &str| {
             if let Some(keys) = keys {
                 segments.push(format!("{keys} {action}"));
             }
         };
+        add(pair("tui.select.up", "tui.select.down"), "navigate");
+        // The jump slot shows the first effective key of each edge
+        // binding (the full key sets would overflow the one-line hint);
+        // an override that empties either binding drops the slot.
+        let edges = first("tui.select.top")
+            .zip(first("tui.select.bottom"))
+            .map(|(top, bottom)| format!("{top}/{bottom}"));
+        add(edges, "first/last");
         add(pair("tui.select.confirm", "app.agents.open"), right_action);
         // The rename, stop-or-delete, program, and parent hints only show with an
         // empty search, and only when the selected row has a target for them.
@@ -768,15 +750,12 @@ impl AgentsViewMode {
                 "reply",
             );
             if let Some(pending) = self.delete_arm_target() {
-                add(
-                    all("app.agents.delete"),
-                    if pending.stop { "stop" } else { "delete" },
-                );
+                add(all("app.agents.delete"), delete_action(pending.stop));
             }
             if self.program_target().is_some() {
                 add(all("app.agents.program"), "program");
             }
-            if self.scope_active {
+            if self.scope_root.is_some() {
                 add(first("app.agents.back"), "parent");
             }
         }

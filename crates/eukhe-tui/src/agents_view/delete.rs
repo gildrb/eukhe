@@ -51,17 +51,15 @@ pub(super) enum DeleteAction {
 }
 
 impl DeleteAction {
-    /// The status line's success text (the wire word plus the row).
-    fn success_message(&self) -> String {
+    /// Only successful deletion of a saved session retires its catalog path.
+    fn success(self) -> (String, Option<String>) {
         match self {
             DeleteAction::StopSubagent { name, .. } | DeleteAction::StopAgent { name, .. } => {
-                format!("Stopped {name}")
+                (format!("Stopped {name}"), None)
             }
-            DeleteAction::DeleteSubagent { name, .. } => {
-                format!("Deleted {name}")
-            }
-            DeleteAction::DeleteSavedSession { name, .. } => {
-                format!("Deleted session {name}")
+            DeleteAction::DeleteSubagent { name, .. } => (format!("Deleted {name}"), None),
+            DeleteAction::DeleteSavedSession { name, session_path } => {
+                (format!("Deleted session {name}"), Some(session_path))
             }
         }
     }
@@ -81,21 +79,13 @@ impl DeleteAction {
     /// `deleted: false` in a `success` response means the command ran
     /// but changed nothing -- reported as such, never as success).
     pub(super) fn effect_happened(&self, response: &eukhe_types::daemon::DaemonResponse) -> bool {
-        let Some(data) = response.data.as_ref() else {
-            return true;
+        let field = match self {
+            DeleteAction::StopSubagent { .. } => "cancelled",
+            DeleteAction::DeleteSubagent { .. } => "deleted",
+            DeleteAction::StopAgent { .. } => return true,
+            DeleteAction::DeleteSavedSession { .. } => "ok",
         };
-        match self {
-            DeleteAction::StopSubagent { .. } => {
-                data.get("cancelled") != Some(&serde_json::json!(false))
-            }
-            DeleteAction::DeleteSubagent { .. } => {
-                data.get("deleted") != Some(&serde_json::json!(false))
-            }
-            DeleteAction::StopAgent { .. } => true,
-            DeleteAction::DeleteSavedSession { .. } => {
-                data.get("ok").map(serde_json::Value::as_bool) != Some(Some(false))
-            }
-        }
+        response.data.as_ref().and_then(|data| data.get(field)) != Some(&Value::Bool(false))
     }
 }
 
@@ -171,46 +161,35 @@ pub(super) fn spawn_delete_dispatch(
         // The outcome's tone (TS `setStatusMessage`'s explicit tones):
         // a success reads muted, a no-effect stop warning, a failure
         // error -- the status line never re-derives it from the text.
-        let (outcome, tone) = match client.request(request).await {
-            Ok(response) if response.success && action.effect_happened(&response) => {
-                (action.success_message(), StatusTone::Muted)
+        let failure = |error: &dyn std::fmt::Display| {
+            (
+                format!("{} failed: {error}", action.fail_word()),
+                StatusTone::Error,
+                None,
+            )
+        };
+        let (message, tone, deleted_saved_path) = match client.request(request).await {
+            Ok(response) if !response.success => {
+                failure(&response.error.as_deref().unwrap_or("the command failed"))
             }
-            Ok(response) if response.success => {
+            Ok(response) if !action.effect_happened(&response) => {
                 // The wire ran but changed nothing: the status carries
                 // what the wire said, never the button's hope.
                 let summary = no_effect_summary(response.data.as_ref());
                 (
                     format!("{} did not change anything: {summary}", action.fail_word()),
                     StatusTone::Warning,
+                    None,
                 )
             }
-            Ok(response) => {
-                let error = response
-                    .error
-                    .unwrap_or_else(|| "the command failed".into());
-                (
-                    format!("{} failed: {error}", action.fail_word()),
-                    StatusTone::Error,
-                )
+            Ok(_) => {
+                let (message, path) = action.success();
+                (message, StatusTone::Muted, path)
             }
-            Err(error) => (
-                format!("{} failed: {error}", action.fail_word()),
-                StatusTone::Error,
-            ),
-        };
-        let deleted_saved_path = match &action {
-            DeleteAction::DeleteSavedSession { session_path, .. }
-                if outcome.starts_with("Deleted session") =>
-            {
-                Some(session_path.clone())
-            }
-            DeleteAction::DeleteSavedSession { .. }
-            | DeleteAction::StopSubagent { .. }
-            | DeleteAction::DeleteSubagent { .. }
-            | DeleteAction::StopAgent { .. } => None,
+            Err(error) => failure(&error),
         };
         let _ = ui_tx.send(UiInput::Action(ActionUpdate::DeleteResult {
-            message: outcome,
+            message,
             tone,
             deleted_saved_path,
         }));
@@ -245,9 +224,7 @@ impl AgentsViewMode {
         let eligible = if row.summary.get("rlmChildId").is_some() {
             matches!(row.kind, RowKind::Agent | RowKind::Subagent) && session_key.is_some()
         } else {
-            row.kind == RowKind::Agent
-                && (row.summary.get("activeSessionId").is_some()
-                    || row.summary.get("sessionFile").is_some())
+            row.kind == RowKind::Agent && row.has_session_field()
         };
         if !eligible {
             return None;
@@ -264,20 +241,13 @@ impl AgentsViewMode {
     /// daemon scopes the child lookup by the parent's session -- the
     /// child's own activeSessionId is never the target).
     fn child_parent_session_key<'a>(&'a self, row: &'a AgentsViewRow) -> Option<&'a str> {
-        if let Some(parent_id) = row
-            .summary
+        row.summary
             .get("parentActiveSessionId")
             .and_then(Value::as_str)
-        {
-            return Some(parent_id);
-        }
-        row.parent_identity
-            .as_deref()
-            .and_then(|identity| self.rows.iter().find(|row| row.identity == identity))
-            .and_then(|parent| {
-                parent
-                    .summary
-                    .get("activeSessionId")
+            .or_else(|| {
+                crate::agents_view_forest::ancestor_rows(&self.rows, row.parent_identity.as_deref())
+                    .next()
+                    .and_then(|parent| parent.summary.get("activeSessionId"))
                     .and_then(Value::as_str)
             })
     }

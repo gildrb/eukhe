@@ -48,7 +48,7 @@ fn childless_scope() -> AgentsViewMode {
 #[test]
 fn a_childless_scope_is_an_empty_view_that_keeps_its_keys() {
     let mut mode = childless_scope();
-    assert!(mode.scope_active && !mode.scope_dropped);
+    assert!(mode.scope_root.is_some() && !mode.scope_dropped);
     assert_eq!(mode.rows, Vec::<AgentsViewRow>::new());
     let (lines, _) = mode.render_frame(120, 36);
     let frame = lines.iter().map(flat).collect::<Vec<_>>().join("\n");

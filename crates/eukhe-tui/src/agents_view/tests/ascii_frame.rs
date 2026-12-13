@@ -75,7 +75,11 @@ fn the_painted_frame_is_ascii_for_ascii_session_data() {
         active_session_id: None,
         session_name: Some("root agent".to_string()),
     });
-    mode.scope_active = true;
+    mode.scope_root = Some(ScopeRoot {
+        child_depth: 1,
+        session_file: None,
+        cwd: None,
+    });
     mode.notice = Some("refused\ntry again later".to_string());
     // The selection at the top shows the running rows and the trailing
     // more row; at the bottom, the leading more row and the last row.

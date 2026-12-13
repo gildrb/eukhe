@@ -87,7 +87,7 @@ fn new_key_in_a_scoped_view_creates_under_the_scope_root() {
             roster_entry("c", "running", &child_summary("c", "p", "worker one")),
         ],
     );
-    assert!(mode.scope_active);
+    assert!(mode.scope_root.is_some());
     mode.handle_key("ctrl+n");
     assert!(!mode.running);
     assert_eq!(

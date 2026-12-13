@@ -31,7 +31,7 @@ mod selection;
 mod summary;
 
 pub use lineage::{compute_rollups, has_session_children, scope_ancestors, scope_to_subtree};
-pub(crate) use lineage::{scope_root, ScopeRoot};
+pub(crate) use lineage::{resolve_scope, ScopeRoot};
 pub(crate) use rows::build_rows;
 pub(crate) use selection::ancestor_rows;
 pub use selection::{ancestor_session_ids, resolve_selection};
@@ -126,6 +126,12 @@ pub(crate) fn is_summary_row_identity(identity: &str) -> bool {
 }
 
 impl AgentsViewRow {
+    /// Child fallback and delete arming use field presence, even for
+    /// malformed values. Opening the target still requires a usable string.
+    pub(crate) fn has_session_field(&self) -> bool {
+        self.summary.get("activeSessionId").is_some() || self.summary.get("sessionFile").is_some()
+    }
+
     /// Rows the selection may land on (TS `selectable`): the program's
     /// code rows are read-only context, every session row selects.
     #[must_use]

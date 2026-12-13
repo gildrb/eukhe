@@ -3,6 +3,16 @@
 
 use super::*;
 
+fn scoped_hint_mode() -> AgentsViewMode {
+    scoped_mode(
+        None,
+        vec![
+            roster_entry("p", "idle", &parent_summary("p")),
+            roster_entry("c", "running", &child_summary("c", "p", "worker one")),
+        ],
+    )
+}
+
 #[test]
 fn hints_render_the_effective_bindings() {
     // Defaults: TS `renderHints` with the stock keys, plus the
@@ -61,13 +71,7 @@ fn hints_delete_slot_rides_the_selected_row() {
         roster_entry("c", "idle", &child_summary("c", "p", "worker one")),
     ];
     mode.rebuild_rows();
-    let parent_row = mode
-        .rows
-        .iter()
-        .find(|row| row.kind == RowKind::Agent)
-        .expect("the parent row")
-        .clone();
-    mode.toggle_subagent_list(&parent_row);
+    expand_parent(&mut mode);
     mode.selected = mode
         .rows
         .iter()
@@ -125,9 +129,8 @@ fn hints_drop_segments_for_unbound_actions() {
     // emptied.
     let mut cfg = crate::keybindings::KeybindingsConfig::new();
     cfg.insert("app.agents.back".to_string(), Vec::new());
-    let mut mode = mode_with_parent_and_child();
+    let mut mode = scoped_hint_mode();
     mode.keybindings = crate::keybindings::KeybindingsManager::with_user_bindings(&cfg);
-    mode.scope_active = true;
     let hints = flat(&mode.render_hints(120, None));
     assert!(!hints.contains("parent"), "{hints}");
     // A multi-key delete override names every configured key (the
@@ -155,8 +158,7 @@ fn hints_drop_the_query_gated_actions_while_searching() {
         !hints.contains("Ctrl+X"),
         "the delete slot drops during a search: {hints}"
     );
-    let mut mode = mode_with_parent_and_child();
-    mode.scope_active = true;
+    let mut mode = scoped_hint_mode();
     mode.query = "p".to_string();
     let hints = flat(&mode.render_hints(120, None));
     assert!(

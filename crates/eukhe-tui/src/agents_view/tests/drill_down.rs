@@ -90,7 +90,7 @@ fn scoped_left_returns_the_root_and_pops_the_scope() {
         ],
     );
     // The scoped view lists the direct child as a top-level row.
-    assert!(mode.scope_active);
+    assert!(mode.scope_root.is_some());
     assert_eq!(mode.rows.len(), 1);
     assert_eq!(mode.rows[0].kind, RowKind::Agent);
     // The parent key hands the terminal back to the scope root and
