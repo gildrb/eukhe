@@ -4,9 +4,8 @@
 
 use super::{
     create_session_id, format_iso_now, is_valid_rlm_depth, load_entries_from_file,
-    migrate_to_current_version, resolve_session_rlm_depth, root_rlm_depth_from_env, FileEntry,
-    HashMap, NewSessionOptions, Path, PathBuf, SessionHeader, SessionManager,
-    CURRENT_SESSION_VERSION,
+    migrate_to_current_version, root_rlm_depth_from_env, FileEntry, HashMap, NewSessionOptions,
+    Path, PathBuf, SessionHeader, SessionManager, CURRENT_SESSION_VERSION,
 };
 
 impl SessionManager {
@@ -16,13 +15,11 @@ impl SessionManager {
             session_file: None,
             session_dir,
             cwd,
-            session_dir_backed: false,
             append_ownership: super::window::AppendOwnership::Unleased,
             file_entries: Vec::new(),
             window: None,
             by_id: HashMap::new(),
             labels_by_id: HashMap::new(),
-            label_timestamps_by_id: HashMap::new(),
             leaf_id: None,
         };
         manager.new_session(&NewSessionOptions::default());
@@ -41,9 +38,7 @@ impl SessionManager {
     /// state's home) stays the session's own.
     #[must_use]
     pub fn in_memory_in_session_dir(cwd: &Path, session_dir: &Path) -> Self {
-        let mut manager = Self::new_with(cwd.to_path_buf(), session_dir.to_path_buf());
-        manager.session_dir_backed = true;
-        manager
+        Self::new_with(cwd.to_path_buf(), session_dir.to_path_buf())
     }
 
     /// Open only the compacted active window off the async executor. Use
@@ -120,15 +115,12 @@ impl SessionManager {
             self.session_file = Some(session_file);
             return;
         }
-        let header_id = entries.iter().find_map(|entry| match entry {
-            FileEntry::Header { header } => Some(header.id.to_string()),
-            _ => None,
-        });
-        self.session_id = header_id.unwrap_or_else(create_session_id);
+        self.session_id = crate::session::first_header(&entries)
+            .map_or_else(create_session_id, |header| header.id.to_string());
         migrate_to_current_version(&mut entries);
         if let Some(FileEntry::Header { header }) = entries.first_mut() {
             if header.parent_session.is_some() && !is_valid_rlm_depth(header.rlm_depth) {
-                header.rlm_depth = Some(resolve_session_rlm_depth(header, &session_file));
+                header.rlm_depth = Some(0);
             }
         }
         self.file_entries = entries;
@@ -140,14 +132,12 @@ impl SessionManager {
     /// a minted one) and an empty entry chain.
     pub fn new_session(&mut self, options: &NewSessionOptions) {
         self.session_id = options.id.clone().unwrap_or_else(create_session_id);
-        let rlm_depth = match options.rlm_depth {
-            Some(depth) => Some(depth),
-            None => options
+        let rlm_depth = options.rlm_depth.unwrap_or_else(|| {
+            options
                 .parent_session
-                .as_deref()
-                .map(|_| 0)
-                .or_else(|| Some(root_rlm_depth_from_env())),
-        };
+                .as_ref()
+                .map_or_else(root_rlm_depth_from_env, |_| 0)
+        });
         let header = FileEntry::Header {
             header: SessionHeader {
                 id: self.session_id.clone().into(),
@@ -155,16 +145,13 @@ impl SessionManager {
                 timestamp: format_iso_now(),
                 cwd: self.cwd.display().to_string(),
                 parent_session: options.parent_session.clone(),
-                rlm_depth,
+                rlm_depth: Some(rlm_depth),
                 git: None,
                 rest: eukhe_types::JsonMap::new(),
             },
         };
         self.file_entries = vec![header];
         self.window = None;
-        self.by_id.clear();
-        self.labels_by_id.clear();
-        self.label_timestamps_by_id.clear();
-        self.leaf_id = None;
+        self.build_index();
     }
 }

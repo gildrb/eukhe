@@ -1,25 +1,10 @@
 //! The id + timestamp mint (moved with its concern): the session id
 //! minters, the session file path, and the ISO-8601 timestamps.
 
-use super::{HashMap, Path, PathBuf};
-
-pub(super) fn generate_id(existing: &HashMap<String, usize>) -> String {
-    for _ in 0..100 {
-        let mut id = uuid::Uuid::new_v4().simple().to_string();
-        id.truncate(8);
-        if !existing.contains_key(&id) {
-            return id;
-        }
-    }
-    uuid::Uuid::new_v4().to_string()
-}
-
-pub(super) fn create_session_id() -> String {
-    create_uuid_v7()
-}
+use super::{Path, PathBuf};
 
 /// `UUIDv7` (timestamp-ordered, like the TS `createSessionId`).
-fn create_uuid_v7() -> String {
+pub(super) fn create_session_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
@@ -44,7 +29,7 @@ pub fn format_iso(millis: i64) -> String {
     let days = millis.div_euclid(86_400_000);
     let time_ms = millis.rem_euclid(86_400_000);
     let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let y = yoe + era * 400;

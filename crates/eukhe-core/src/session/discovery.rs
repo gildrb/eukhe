@@ -171,20 +171,38 @@ pub(crate) enum SavedSessionMatch<'a, T> {
 /// `resolveUniqueMatch`.
 fn resolve_unique_match<'a, T>(
     selector: &str,
-    matches: Vec<&'a T>,
+    mut matches: impl Iterator<Item = &'a T>,
     id: impl Fn(&T) -> &str,
 ) -> Result<Option<&'a T>, SessionSelectorError> {
-    match matches.len() {
-        0 => Ok(None),
-        1 => Ok(matches.into_iter().next()),
-        _ => Err(SessionSelectorError::Ambiguous {
-            selector: selector.to_string(),
-            matches: matches
-                .iter()
-                .map(|session| id(session).to_owned())
-                .collect(),
-        }),
+    let Some(first) = matches.next() else {
+        return Ok(None);
+    };
+    let Some(second) = matches.next() else {
+        return Ok(Some(first));
+    };
+    Err(SessionSelectorError::Ambiguous {
+        selector: selector.to_string(),
+        matches: [first, second]
+            .into_iter()
+            .chain(matches)
+            .map(|session| id(session).to_owned())
+            .collect(),
+    })
+}
+
+fn resolve_tier<'a, T>(
+    selector: &str,
+    sessions: &'a [T],
+    local: &[&'a T],
+    id: impl Fn(&T) -> &str + Copy,
+    matches: impl Fn(&&T) -> bool,
+) -> Result<Option<SavedSessionMatch<'a, T>>, SessionSelectorError> {
+    let local_matches = local.iter().copied().filter(&matches);
+    if let Some(session) = resolve_unique_match(selector, local_matches, id)? {
+        return Ok(Some(SavedSessionMatch::Local(session)));
     }
+    resolve_unique_match(selector, sessions.iter().filter(matches), id)
+        .map(|matched| matched.map(SavedSessionMatch::Global))
 }
 
 /// The saved-session tiers of `resolveSessionPath` (after its path check)
@@ -209,24 +227,14 @@ pub(crate) fn match_saved_session<'a, T>(
     // Exact local, then exact global.
     let normalized_selector = normalize_session_id(selector);
     let exact = |session: &&T| normalize_session_id(id(session)) == normalized_selector;
-    let exact_local: Vec<&T> = local.iter().copied().filter(exact).collect();
-    let exact_global: Vec<&T> = sessions.iter().filter(exact).collect();
-    if let Some(session) = resolve_unique_match(selector, exact_local, id)? {
-        return Ok(SavedSessionMatch::Local(session));
-    }
-    if let Some(session) = resolve_unique_match(selector, exact_global, id)? {
-        return Ok(SavedSessionMatch::Global(session));
+    if let Some(matched) = resolve_tier(selector, sessions, &local, id, exact)? {
+        return Ok(matched);
     }
 
     // Partial local, then partial global.
     let partial = |session: &&T| matches_saved_session_selector(id(session), selector);
-    let partial_local: Vec<&T> = local.iter().copied().filter(partial).collect();
-    let partial_global: Vec<&T> = sessions.iter().filter(partial).collect();
-    if let Some(session) = resolve_unique_match(selector, partial_local, id)? {
-        return Ok(SavedSessionMatch::Local(session));
-    }
-    if let Some(session) = resolve_unique_match(selector, partial_global, id)? {
-        return Ok(SavedSessionMatch::Global(session));
+    if let Some(matched) = resolve_tier(selector, sessions, &local, id, partial)? {
+        return Ok(matched);
     }
 
     Err(SessionSelectorError::NotFound {

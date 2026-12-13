@@ -11,7 +11,7 @@ impl SessionManager {
     /// Push one entry onto the chain as the new leaf; returns its id.
     pub(crate) fn append_entry(&mut self, entry: FileEntry) -> String {
         if let Some(window) = &mut self.window {
-            window.append_entry(entry.clone());
+            window.record_append(&entry);
         }
         let id = entry.id().map_or_default(str::to_string);
         self.file_entries.push(entry);
@@ -27,7 +27,7 @@ impl SessionManager {
             id: Some(if self.window.is_some() {
                 uuid::Uuid::new_v4().to_string()
             } else {
-                generate_id(&self.by_id)
+                generate_id(|id| self.by_id.contains_key(id))
             }),
             parent_id: self.leaf_id.clone(),
             timestamp: Some(format_iso_now()),
@@ -181,31 +181,9 @@ impl SessionManager {
     /// Asserts that the manager holds no windowed store: hydrate the full
     /// session history first.
     pub(crate) fn set_leaf_id(&mut self, leaf_id: Option<&str>) {
-        assert!(
-            self.window.is_none(),
-            "hydrate full session history before this operation"
-        );
+        self.assert_full_history();
         self.leaf_id = leaf_id.map(str::to_string);
     }
-
-    /// Apply a label entry to the label index (last label wins).
-    pub(crate) fn apply_label_entry(
-        &mut self,
-        target_id: &str,
-        label: Option<&str>,
-        timestamp: &str,
-    ) {
-        if let Some(label) = label {
-            self.labels_by_id
-                .insert(target_id.to_string(), label.to_string());
-            self.label_timestamps_by_id
-                .insert(target_id.to_string(), timestamp.to_string());
-        } else {
-            self.labels_by_id.remove(target_id);
-            self.label_timestamps_by_id.remove(target_id);
-        }
-    }
-
     /// Append a session-state row; returns the new entry id.
     pub fn append_session_state(&mut self, status: SessionStateStatus) -> String {
         let base = self.next_base();

@@ -4,6 +4,15 @@
 
 use super::{FileEntry, Path, SessionHeader, SessionManager};
 
+/// Only ids from disk suppress pending rows. Retained duplicates stay in
+/// their original order, and rows without ids are never pending appends.
+fn merge_history(mut disk: Vec<FileEntry>, mut retained: Vec<FileEntry>) -> Vec<FileEntry> {
+    let loaded: std::collections::HashSet<_> = disk.iter().filter_map(FileEntry::id).collect();
+    retained.retain(|entry| entry.id().is_some_and(|id| !loaded.contains(id)));
+    disk.append(&mut retained);
+    disk
+}
+
 impl SessionManager {
     /// The active compacted context without hydrating old message bodies.
     ///
@@ -14,16 +23,7 @@ impl SessionManager {
     /// for a context would walk an empty window.
     #[must_use]
     pub fn active_context(&self) -> super::SessionContext {
-        let mut context = super::build_session_context(&self.file_entries, self.get_leaf_id());
-        if let Some(window) = &self.window {
-            if !window.full_history() {
-                let settings = window.settings();
-                context.thinking_level.clone_from(&settings.thinking_level);
-                context.service_tier = settings.service_tier;
-                context.model.clone_from(&settings.model);
-            }
-        }
-        context
+        super::context_for(&self.file_entries, self.get_leaf_id(), self.window.as_ref())
     }
     /// Capture a historical read request while locked; await it after releasing
     /// the session mutex. Current unpersisted rows are merged into the snapshot.
@@ -41,11 +41,6 @@ impl SessionManager {
     pub fn history_snapshot(
         &self,
     ) -> impl std::future::Future<Output = anyhow::Result<Vec<FileEntry>>> + Send + 'static {
-        let path = self
-            .window
-            .as_ref()
-            .map(|window| window.source_path().to_owned());
-        let retained = self.file_entries.clone();
         // Full-history fast path (the shared-window pattern): when the
         // window's walk retained every file row and this manager holds the
         // session's sole runtime lease, the historical read would re-read
@@ -55,32 +50,23 @@ impl SessionManager {
         // read would have to merge back in. Without the lease another
         // writer may have appended out of band, so the gate stays closed
         // and the historical read runs.
-        let fast_path = self
+        let path = self
             .window
             .as_ref()
-            .is_some_and(super::window::WindowedSessionStore::retained_whole_file)
-            && self.append_ownership == super::window::AppendOwnership::SessionLeaseHeld;
+            .filter(|window| {
+                !(window.retained_whole_file()
+                    && self.append_ownership == super::window::AppendOwnership::SessionLeaseHeld)
+            })
+            .map(|window| window.source_path().to_owned());
+        let retained = self.file_entries.clone();
         async move {
-            if fast_path {
-                return Ok(retained);
-            }
             let Some(path) = path else {
                 return Ok(retained);
             };
-            let mut entries = tokio::task::spawn_blocking(move || {
-                std::fs::read_to_string(path).map(|text| super::parse_session_entries(&text))
-            })
-            .await??;
-            let ids: std::collections::HashSet<String> = entries
-                .iter()
-                .filter_map(|entry| entry.id().map(str::to_owned))
-                .collect();
-            entries.extend(
-                retained
-                    .into_iter()
-                    .filter(|entry| entry.id().is_some_and(|id| !ids.contains(id))),
-            );
-            Ok(entries)
+            Ok(merge_history(
+                crate::session::read_history(path).await?,
+                retained,
+            ))
         }
     }
 
@@ -96,7 +82,6 @@ impl SessionManager {
             .is_some_and(super::window::WindowedSessionStore::has_thinking_level)
             || self
                 .active_branch_entries()
-                .iter()
                 .any(|entry| matches!(entry, FileEntry::ThinkingLevelChange { .. }))
     }
 
@@ -106,49 +91,41 @@ impl SessionManager {
             .is_some_and(super::window::WindowedSessionStore::has_service_tier)
             || self
                 .active_branch_entries()
-                .iter()
                 .any(|entry| matches!(entry, FileEntry::ServiceTierChange { .. }))
     }
 
-    fn active_branch_entries(&self) -> Vec<&FileEntry> {
-        let mut branch = Vec::new();
-        let mut visited = std::collections::HashSet::new();
-        let mut id = self.leaf_id.as_deref();
-        while let Some(index) = id.and_then(|id| self.by_id.get(id)).copied() {
-            // A corrupt file can hold a parent cycle; opening must not hang.
-            if !visited.insert(index) {
-                break;
-            }
-            let entry = &self.file_entries[index];
-            branch.push(entry);
-            id = entry.parent_id();
-        }
-        branch.reverse();
-        branch
+    fn active_branch_entries(&self) -> impl Iterator<Item = &FileEntry> {
+        let lookup = |id: &str| self.by_id.get(id).copied();
+        let leaf = self.get_leaf_id().and_then(lookup);
+        crate::session::ancestors(&self.file_entries, leaf, lookup)
+            .map(|index| &self.file_entries[index])
     }
 
     /// Newest `git_state` reachable without hydration: the loaded active
     /// branch first, then the window's pre-boundary metadata (newest first).
     pub(crate) fn latest_git_context(&self) -> Option<eukhe_types::session::GitContext> {
-        let on_branch = self.active_branch_entries().iter().rev().find_map(|entry| {
-            if let FileEntry::GitState { payload, .. } = entry {
-                Some(payload.git.clone())
-            } else {
-                None
-            }
-        });
-        if on_branch.is_some() {
-            return on_branch;
-        }
-        // metadata_entries is file order; the newest wins.
-        self.window
-            .as_ref()?
-            .metadata_entries()
-            .iter()
-            .rev()
-            .find_map(|line| match serde_json::from_str::<FileEntry>(line) {
-                Ok(FileEntry::GitState { payload, .. }) => Some(payload.git),
-                _ => None,
+        self.active_branch_entries()
+            .find_map(|entry| {
+                if let FileEntry::GitState { payload, .. } = entry {
+                    Some(payload.git.clone())
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                self.window
+                    .as_ref()?
+                    .metadata_entries()
+                    .iter()
+                    .rev()
+                    .find_map(|line| {
+                        if let Ok(FileEntry::GitState { payload, .. }) = serde_json::from_str(line)
+                        {
+                            Some(payload.git)
+                        } else {
+                            None
+                        }
+                    })
             })
     }
 
@@ -156,15 +133,7 @@ impl SessionManager {
         self.window
             .as_ref()
             .is_some_and(super::window::WindowedSessionStore::has_non_bootstrap_entries)
-            || self.file_entries.iter().any(|entry| {
-                !matches!(
-                    entry,
-                    FileEntry::Header { .. }
-                        | FileEntry::ModelChange { .. }
-                        | FileEntry::ThinkingLevelChange { .. }
-                        | FileEntry::ServiceTierChange { .. }
-                )
-            })
+            || self.file_entries.iter().any(crate::session::non_bootstrap)
     }
 
     #[cfg(test)]
@@ -186,18 +155,9 @@ impl SessionManager {
             return Ok(());
         };
         window.ensure_full_history().await?;
-        let (mut entries, _) = window.take_retained();
-        let loaded_ids: std::collections::HashSet<String> = entries
-            .iter()
-            .filter_map(|entry| entry.id().map(str::to_owned))
-            .collect();
-        entries.extend(
-            std::mem::take(&mut self.file_entries)
-                .into_iter()
-                .filter(|entry| entry.id().is_some_and(|id| !loaded_ids.contains(id))),
-        );
-        let leaf = self.leaf_id.clone();
-        self.file_entries = entries;
+        let (entries, _) = window.take_retained();
+        let leaf = self.leaf_id.take();
+        self.file_entries = merge_history(entries, std::mem::take(&mut self.file_entries));
         self.build_index();
         self.leaf_id = leaf;
         self.window = None;
@@ -227,11 +187,7 @@ impl SessionManager {
     /// session history first.
     #[must_use]
     pub fn get_entries(&self) -> Vec<FileEntry> {
-        assert!(
-            self.window.is_none(),
-            "hydrate full session history before this operation"
-        );
-        self.file_entries
+        self.get_all_entries()
             .iter()
             .filter(|entry| !matches!(entry, FileEntry::Header { .. }))
             .cloned()
@@ -246,11 +202,15 @@ impl SessionManager {
     /// session history first.
     #[must_use]
     pub fn get_all_entries(&self) -> &[FileEntry] {
+        self.assert_full_history();
+        &self.file_entries
+    }
+
+    pub(super) fn assert_full_history(&self) {
         assert!(
             self.window.is_none(),
             "hydrate full session history before this operation"
         );
-        &self.file_entries
     }
 
     #[must_use]
@@ -260,10 +220,7 @@ impl SessionManager {
 
     #[must_use]
     pub fn get_header(&self) -> Option<&SessionHeader> {
-        self.file_entries.iter().find_map(|entry| match entry {
-            FileEntry::Header { header } => Some(header),
-            _ => None,
-        })
+        crate::session::first_header(&self.file_entries)
     }
 
     /// Look up an entry by id (file position index).
@@ -274,10 +231,7 @@ impl SessionManager {
     /// session history first.
     #[must_use]
     pub fn get_entry_by_id(&self, id: &str) -> Option<&FileEntry> {
-        assert!(
-            self.window.is_none(),
-            "hydrate full session history before this operation"
-        );
+        self.assert_full_history();
         self.by_id.get(id).map(|&index| &self.file_entries[index])
     }
 
@@ -289,10 +243,7 @@ impl SessionManager {
     /// session history first.
     #[must_use]
     pub fn get_label(&self, target_id: &str) -> Option<String> {
-        assert!(
-            self.window.is_none(),
-            "hydrate full session history before this operation"
-        );
+        self.assert_full_history();
         self.labels_by_id.get(target_id).cloned()
     }
 }

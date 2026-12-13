@@ -38,10 +38,3 @@ pub(super) fn root_rlm_depth_from_env() -> u64 {
         Err(_) => 0,
     }
 }
-
-pub(super) fn resolve_session_rlm_depth(header: &SessionHeader, _session_path: &Path) -> u64 {
-    if is_valid_rlm_depth(header.rlm_depth) {
-        return header.rlm_depth.unwrap();
-    }
-    0
-}

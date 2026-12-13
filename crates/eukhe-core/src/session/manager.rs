@@ -10,7 +10,9 @@ use eukhe_types::session::{
     SessionStateStatus,
 };
 
-use super::{migrate_to_current_version, parse_session_entries, CURRENT_SESSION_VERSION};
+use super::{
+    generate_id, migrate_to_current_version, parse_session_entries, CURRENT_SESSION_VERSION,
+};
 
 // The inline unit battery moved to the child module at the same tree
 // position (session::manager::tests); its use-super glob keeps resolving
@@ -32,10 +34,9 @@ mod index;
 // context/history snapshot, the branch scans, the window-backed reads,
 // and the getters) moved to the child module at the same tree position
 // (session::manager::queries); every member keeps its pub level and the
-// facade binding below serves the child super:: paths (active_context:
-// SessionContext + build_session_context).
+// facade binding below serves the child super:: paths.
 mod queries;
-use super::{build_session_context, SessionContext};
+use super::{context_for, SessionContext};
 
 // The lifecycle concern (the constructors and the load/new/adopt arm)
 // moved to the child module at the same tree position
@@ -56,7 +57,7 @@ use super::window;
 // find_most_recent_session_for_cwd precedent) and the pub(super)
 // bindings keep the constructors' + the append arm's bare calls in scope.
 mod ids;
-use ids::{create_session_id, generate_id};
+use ids::create_session_id;
 pub use ids::{format_iso, format_iso_now, get_session_file_path};
 
 // The header + rlm-depth concern (the first-line header read and the
@@ -66,7 +67,7 @@ pub use ids::{format_iso, format_iso_now, get_session_file_path};
 // constructors' bare calls in scope (set_session_file, new_session).
 mod header;
 pub use header::read_session_header;
-use header::{is_valid_rlm_depth, resolve_session_rlm_depth, root_rlm_depth_from_env};
+use header::{is_valid_rlm_depth, root_rlm_depth_from_env};
 
 // The git-context concern (the quiet git probes and the header capture)
 // moved to the child module at the same tree position
@@ -98,15 +99,10 @@ pub struct SessionManager {
     session_file: Option<PathBuf>,
     session_dir: PathBuf,
     cwd: PathBuf,
-    /// Whether the manager carries a session directory of its own (the
-    /// daemon's mirrored engine session): the session-owned artifacts
-    /// (local harness state) resolve under it.
-    session_dir_backed: bool,
     append_ownership: super::window::AppendOwnership,
     file_entries: Vec<FileEntry>,
     window: Option<super::window::WindowedSessionStore>,
     by_id: HashMap<String, usize>,
     labels_by_id: HashMap<String, String>,
-    label_timestamps_by_id: HashMap<String, String>,
     leaf_id: Option<String>,
 }

@@ -11,7 +11,9 @@ pub use super::window_cache::{flush as flush_cache, AppendOwnership};
 use eukhe_types::session::{FileEntry, SessionHeader};
 use serde::{Deserialize, Serialize};
 
-use super::{build_session_context, SessionContext};
+#[cfg(test)]
+use super::build_session_context;
+use super::SessionContext;
 
 const CHUNK_BYTES: usize = 64 * 1024;
 /// Actual source read ranges and sidecar bytes for this open.
@@ -282,15 +284,9 @@ pub struct WindowedSessionStore {
     path: PathBuf,
     entries: Vec<FileEntry>,
     raw_entries: Vec<String>,
-    metadata_entries: Vec<String>,
     message_count: usize,
-    older_path_stats: WindowStats,
-    first_user_message: Option<serde_json::Value>,
-    leaf_id: String,
     settings: SessionContext,
-    boundary_model: Option<(String, String)>,
     full: bool,
-    retained_whole_file: bool,
     snapshot: Snapshot,
     reads: WindowReadStats,
     /// The retained typed rows and raw lines were handed to the owning
@@ -363,7 +359,6 @@ impl WindowedSessionStore {
         let mut expected: Option<String> = None;
         let mut leaf_id = None;
         let mut first_kept = None;
-        let mut found_boundary = false;
         let mut retained_start = 0;
         let mut compaction_count = 0;
         let mut non_bootstrap = false;
@@ -427,10 +422,7 @@ impl WindowedSessionStore {
                 ) || (meta.kind == EntryKind::Custom
                     && meta.custom_type.is_some_and(CustomKind::is_quota)))
             {
-                metadata_entries.push(
-                    String::from_utf8(line.clone())
-                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
-                );
+                metadata_entries.push(text.to_owned());
             }
             if meta.kind == EntryKind::ChildUsageAttributed {
                 // Capture the aggregate wherever the row sits (retained or
@@ -531,9 +523,8 @@ impl WindowedSessionStore {
                 None
             };
             if on_path {
-                if !anthropic_warning_shown {
-                    anthropic_warning_shown = entry.as_ref().is_some_and(valid_warning_shown);
-                }
+                anthropic_warning_shown =
+                    anthropic_warning_shown || entry.as_ref().is_some_and(valid_warning_shown);
                 match entry.as_ref() {
                     Some(FileEntry::ThinkingLevelChange { payload, .. }) if thinking.is_none() => {
                         thinking = Some(payload.thinking_level.clone());
@@ -560,18 +551,15 @@ impl WindowedSessionStore {
                     }
                     _ => {}
                 }
-                if first_kept.as_deref() == Some(id) {
-                    found_boundary = true;
-                }
             }
             if !window_done {
+                window_done = on_path && first_kept.as_deref() == Some(id);
                 retained_start = reader.line_start;
                 retained.push(entry.expect("window entries parsed"));
                 raw_entries.push(
                     String::from_utf8(line)
                         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
                 );
-                window_done = found_boundary;
             }
         }
         let Some(FileEntry::Header {
@@ -653,54 +641,37 @@ impl WindowedSessionStore {
         };
         let snapshot = Snapshot {
             version: window_cache::SNAPSHOT_VERSION,
-            generation: generation.clone(),
+            generation,
             header: serde_json::to_string(&retained[0])?,
             start: retained_start,
-            leaf: leaf_id.clone(),
-            thinking: thinking.clone().unwrap_or_else(|| "off".to_owned()),
+            leaf: leaf_id,
+            thinking: thinking.unwrap_or_else(|| "off".to_owned()),
             thinking_present,
             tier: tier.flatten(),
             tier_present,
-            model: model.clone(),
-            boundary_model: boundary_model.clone(),
-            metadata: metadata_entries.clone(),
+            model,
+            boundary_model,
+            metadata: metadata_entries,
             message_count,
             compaction_count,
-            stats: older_path_stats.clone(),
-            first_user: first_user_message.clone(),
+            stats: older_path_stats,
+            first_user: first_user_message,
             anthropic_warning_shown,
             non_bootstrap,
             retained_whole_file: !window_done,
         };
-        if !generation.valid(&reader.file, path)? {
+        if !snapshot.generation.valid(&reader.file, path)? {
             return Ok(None);
         }
         // A disposable sidecar failure must never prevent opening the source.
         let _ = window_cache::save(path, &snapshot);
-        apply_attributions(&mut retained, &metadata_entries);
-        super::apply_child_usage_attributions(&mut retained);
-        Ok(Some(Self {
-            path: path.to_owned(),
-            entries: retained,
-            raw_entries,
-            metadata_entries,
-            message_count,
-            older_path_stats,
-            first_user_message,
-            leaf_id,
-            settings: SessionContext {
-                messages: Vec::new(),
-                thinking_level: thinking.unwrap_or_else(|| "off".to_owned()),
-                service_tier: tier.flatten(),
-                model,
-            },
-            boundary_model,
-            full: false,
-            retained_whole_file: !window_done,
+        Ok(Some(Self::from_retained(
+            path,
             snapshot,
-            reads: reader.reads,
-            detached: false,
-        }))
+            retained,
+            raw_entries,
+            reader.reads,
+        )))
     }
 
     fn from_snapshot(
@@ -753,31 +724,44 @@ impl WindowedSessionStore {
         {
             return Ok(None);
         }
+        reads.cache_hit = true;
+        Ok(Some(Self::from_retained(
+            path,
+            snapshot,
+            entries,
+            raw_entries,
+            reads,
+        )))
+    }
+
+    fn from_retained(
+        path: &Path,
+        snapshot: Snapshot,
+        mut entries: Vec<FileEntry>,
+        raw_entries: Vec<String>,
+        reads: WindowReadStats,
+    ) -> Self {
+        // Prefix aggregates precede retained rows, so a newer retained
+        // attribution for the same assistant supersedes the prefix.
         apply_attributions(&mut entries, &snapshot.metadata);
         super::apply_child_usage_attributions(&mut entries);
-        reads.cache_hit = true;
-        Ok(Some(Self {
+        Self {
             path: path.to_owned(),
             entries,
             raw_entries,
-            metadata_entries: snapshot.metadata.clone(),
+            // The public count describes the file at open, not live appends.
             message_count: snapshot.message_count,
-            older_path_stats: snapshot.stats.clone(),
-            first_user_message: snapshot.first_user.clone(),
-            leaf_id: snapshot.leaf.clone(),
             settings: SessionContext {
                 messages: Vec::new(),
                 thinking_level: snapshot.thinking.clone(),
                 service_tier: snapshot.tier,
                 model: snapshot.model.clone(),
             },
-            boundary_model: snapshot.boundary_model.clone(),
             full: false,
-            retained_whole_file: snapshot.retained_whole_file,
             snapshot,
             reads,
             detached: false,
-        }))
+        }
     }
     /// Move the retained raw JSONL rows out (the daemon's `SessionFile`
     /// build consumes them once; holding both the raw lines and the parsed
@@ -788,7 +772,7 @@ impl WindowedSessionStore {
 
     /// Move the retained metadata rows out (same single-consumer contract).
     pub fn take_metadata_entries(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.metadata_entries)
+        std::mem::take(&mut self.snapshot.metadata)
     }
 
     /// Move the retained typed rows AND raw JSONL lines out for a one-copy
@@ -825,7 +809,7 @@ impl WindowedSessionStore {
     /// what the manager already holds.
     #[must_use]
     pub fn retained_whole_file(&self) -> bool {
-        self.retained_whole_file
+        self.snapshot.retained_whole_file
     }
 
     /// The walk-resolved settings (the owning manager's context overlay
@@ -866,37 +850,36 @@ impl WindowedSessionStore {
     pub fn append_entry(&mut self, entry: FileEntry) {
         if !self.detached {
             if let FileEntry::ChildUsageAttributed { payload, .. } = &entry {
-                // The full reader folds attributions at parse time; a live
-                // append must fold into the retained assistant copy too, or
-                // `context()` serves stale usage until reopen. A detached
-                // window holds no bodies: the owning manager's own append
-                // folds its copy (the manager is the one-copy authority
-                // after `take_retained`).
-                for retained in self.entries.iter_mut().rev() {
-                    if retained.id() == Some(payload.target_id.as_str()) {
-                        if let FileEntry::Message {
-                            message: eukhe_types::session::AgentMessage::Assistant(assistant),
-                            ..
-                        } = retained
-                        {
-                            assistant.usage = payload.aggregate_usage;
-                        }
-                        break;
-                    }
+                // The manager folds its own copy after take_retained.
+                if let Some(target) = self
+                    .entries
+                    .iter_mut()
+                    .rev()
+                    .find(|row| row.id() == Some(payload.target_id.as_str()))
+                {
+                    set_assistant_usage(target, payload.aggregate_usage);
                 }
             }
         }
-        update_snapshot(&mut self.snapshot, &entry);
-        self.settings
-            .thinking_level
-            .clone_from(&self.snapshot.thinking);
-        self.settings.service_tier = self.snapshot.tier;
-        self.settings.model.clone_from(&self.snapshot.model);
-        if let Some(id) = entry.id() {
-            id.clone_into(&mut self.leaf_id);
-        }
+        self.record_append(&entry);
         if !self.detached {
             self.entries.push(entry);
+        }
+    }
+
+    /// Also used by the manager after adoption: it owns the bodies, so
+    /// tracking its append never requires a second copy of the entry.
+    pub(super) fn record_append(&mut self, entry: &FileEntry) {
+        self.snapshot.non_bootstrap |= super::non_bootstrap(entry);
+        self.snapshot.anthropic_warning_shown |= valid_warning_shown(entry);
+        self.snapshot.thinking_present |= matches!(entry, FileEntry::ThinkingLevelChange { .. });
+        self.snapshot.tier_present |= matches!(entry, FileEntry::ServiceTierChange { .. });
+        if matches!(entry, FileEntry::Message { .. }) {
+            self.snapshot.message_count += 1;
+        }
+        self.settings.apply_settings(entry);
+        if let Some(id) = entry.id() {
+            id.clone_into(&mut self.snapshot.leaf);
         }
     }
 
@@ -917,12 +900,12 @@ impl WindowedSessionStore {
     /// consumers. These are not a complete ancestor chain.
     #[must_use]
     pub fn metadata_entries(&self) -> &[String] {
-        &self.metadata_entries
+        &self.snapshot.metadata
     }
 
     #[must_use]
     pub fn older_path_stats(&self) -> &WindowStats {
-        &self.older_path_stats
+        &self.snapshot.stats
     }
 
     #[must_use]
@@ -932,12 +915,12 @@ impl WindowedSessionStore {
 
     #[must_use]
     pub fn first_user_message(&self) -> Option<&serde_json::Value> {
-        self.first_user_message.as_ref()
+        self.snapshot.first_user.as_ref()
     }
 
     #[must_use]
     pub fn leaf_id(&self) -> &str {
-        &self.leaf_id
+        &self.snapshot.leaf
     }
 
     #[must_use]
@@ -958,7 +941,7 @@ impl WindowedSessionStore {
     /// full-history load or a prefix without `model_change` rows.
     #[must_use]
     pub fn boundary_model(&self) -> Option<&(String, String)> {
-        self.boundary_model.as_ref()
+        self.snapshot.boundary_model.as_ref()
     }
 
     /// Model context with settings resolved across the entire active ancestry.
@@ -977,15 +960,7 @@ impl WindowedSessionStore {
             !self.detached,
             "a detached window's transcript context comes from the owning manager"
         );
-        let mut context = build_session_context(&self.entries, Some(&self.leaf_id));
-        if !self.full {
-            context
-                .thinking_level
-                .clone_from(&self.settings.thinking_level);
-            context.service_tier = self.settings.service_tier;
-            context.model.clone_from(&self.settings.model);
-        }
-        context
+        super::context_for(&self.entries, Some(self.leaf_id()), Some(self))
     }
 
     /// Hydrate off the async executor; I/O and task failures reach the caller.
@@ -1002,12 +977,7 @@ impl WindowedSessionStore {
         if self.full {
             return Ok(());
         }
-        let path = self.path.clone();
-        let entries = tokio::task::spawn_blocking(move || {
-            std::fs::read_to_string(path).map(|text| super::parse_session_entries(&text))
-        })
-        .await??;
-        self.entries = entries;
+        self.entries = super::read_history(self.path.clone()).await?;
         self.full = true;
         // Re-hydrated bodies re-arm the retained copies this constructor
         // reloaded (and with them `context()`), exactly like a fresh walk.
@@ -1038,59 +1008,20 @@ fn apply_attributions(entries: &mut [FileEntry], metadata: &[String]) {
         if let Ok(FileEntry::ChildUsageAttributed { payload, .. }) = serde_json::from_str(row) {
             for entry in entries.iter_mut() {
                 if entry.id() == Some(payload.target_id.as_str()) {
-                    if let FileEntry::Message {
-                        message: eukhe_types::session::AgentMessage::Assistant(message),
-                        ..
-                    } = entry
-                    {
-                        message.usage = payload.aggregate_usage;
-                    }
+                    set_assistant_usage(entry, payload.aggregate_usage);
                 }
             }
         }
     }
 }
-pub(super) fn update_snapshot(snapshot: &mut Snapshot, entry: &FileEntry) {
-    if !matches!(
-        entry,
-        FileEntry::Header { .. }
-            | FileEntry::ModelChange { .. }
-            | FileEntry::ThinkingLevelChange { .. }
-            | FileEntry::ServiceTierChange { .. }
-    ) {
-        snapshot.non_bootstrap = true;
-    }
-    // A live append of the warning marker folds into the retained window's
-    // snapshot the same way, so the sidecar the next reload serves stays
-    // current without a re-walk.
-    if valid_warning_shown(entry) {
-        snapshot.anthropic_warning_shown = true;
-    }
-    match entry {
-        FileEntry::ThinkingLevelChange { payload, .. } => {
-            snapshot.thinking.clone_from(&payload.thinking_level);
-            snapshot.thinking_present = true;
-        }
-        FileEntry::ServiceTierChange { payload, .. } => {
-            snapshot.tier = payload.service_tier;
-            snapshot.tier_present = true;
-        }
-        FileEntry::ModelChange { payload, .. } => {
-            snapshot.model = Some((payload.provider.clone(), payload.model_id.clone()));
-        }
-        FileEntry::Message { message, .. } => {
-            snapshot.message_count += 1;
-            if let eukhe_types::session::AgentMessage::Assistant(message) = message {
-                snapshot.model =
-                    Some((message.provider.clone(), message.model.as_ref().to_owned()));
-            }
-            if snapshot.first_user.is_none()
-                && matches!(message, eukhe_types::session::AgentMessage::User(_))
-            {
-                snapshot.first_user = serde_json::to_value(message).ok();
-            }
-        }
-        _ => {}
+
+fn set_assistant_usage(entry: &mut FileEntry, usage: eukhe_types::ai::Usage) {
+    if let FileEntry::Message {
+        message: eukhe_types::session::AgentMessage::Assistant(assistant),
+        ..
+    } = entry
+    {
+        assistant.usage = usage;
     }
 }
 

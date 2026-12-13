@@ -1,7 +1,7 @@
 //! `SessionManager` part 2: queries, branches, labels, status entries.
 //! Port of the tail of core/session-manager.ts (getBranch/getTree/branch*).
 
-use eukhe_types::session::{AgentMessage, FileEntry, GitContext, GitStateEntry, LabelEntry};
+use eukhe_types::session::{AgentMessage, FileEntry, GitContext, GitStateEntry};
 
 use super::manager::SessionManager;
 
@@ -10,8 +10,8 @@ impl SessionManager {
     /// creation prefix (`model_change`, `thinking_level_change`, `service_tier_change`).
     #[must_use]
     pub fn has_user_content(&self) -> bool {
-        let owned_entries = self.get_entries();
-        let mut content = owned_entries
+        let mut content = self
+            .get_all_entries()
             .iter()
             .filter(|entry| is_content(entry))
             .peekable();
@@ -40,43 +40,15 @@ impl SessionManager {
     }
 
     fn active_git_context(&self) -> Option<GitContext> {
-        if let Some(context) = self.latest_git_context() {
-            return Some(context);
-        }
-        match self.get_header() {
-            Some(header) => header.git.clone(),
-            None => None,
-        }
-    }
-
-    /// Append a label change for a target entry.
-    ///
-    /// # Panics
-    ///
-    /// Asserts that the target entry exists.
-    pub fn append_label_change(&mut self, target_id: &str, label: Option<&str>) -> String {
-        assert!(
-            self.get_entry_by_id(target_id).is_some(),
-            "Entry {target_id} not found"
-        );
-        let base = self.next_base();
-        let timestamp = base.timestamp.clone().unwrap_or_default();
-        let id = self.append_entry(FileEntry::Label {
-            payload: LabelEntry {
-                target_id: target_id.to_string(),
-                label: label.map(str::to_string),
-            },
-            base,
-        });
-        self.apply_label_entry(target_id, label, &timestamp);
-        id
+        self.latest_git_context()
+            .or_else(|| self.get_header().and_then(|header| header.git.clone()))
     }
 
     /// `getUserMessagesForForking`: user messages with their text, in file
     /// order (TS `AgentSession.getUserMessagesForForking`).
     #[must_use]
     pub fn get_user_messages_for_forking(&self) -> Vec<(String, String)> {
-        self.get_entries()
+        self.get_all_entries()
             .iter()
             .filter_map(|entry| match entry {
                 FileEntry::Message {

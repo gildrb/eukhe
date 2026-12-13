@@ -55,28 +55,26 @@ fn timeparse(timestamp: &str) -> Option<u64> {
             .find(|c: char| !c.is_ascii_digit())
             .map_or(rest.len(), |idx| idx + 1);
         let fraction = &rest[1..fraction_end];
-        let millis_part: u64 = fraction
-            .chars()
-            .take(3)
-            .collect::<String>()
-            .parse()
+        // Keep the first three digits verbatim, including short fractions.
+        millis += fraction[..fraction.len().min(3)]
+            .parse::<i64>()
             .unwrap_or(0);
-        millis += millis_part as i64;
         rest = &rest[fraction_end..];
     }
-    if let Some(offset) = rest.strip_prefix('+') {
-        let (h, m) = parse_offset(offset)?;
-        millis -= h * 3_600_000 + m * 60_000;
-    } else if let Some(offset) = rest.strip_prefix('-') {
-        let (h, m) = parse_offset(offset)?;
-        millis += h * 3_600_000 + m * 60_000;
+    if rest.starts_with(['+', '-']) {
+        let (h, m) = parse_offset(&rest[1..])?;
+        let offset = h * 3_600_000 + m * 60_000;
+        if rest.starts_with('+') {
+            millis -= offset;
+        } else {
+            millis += offset;
+        }
     }
     Some(millis.max(0) as u64)
 }
 
 fn parse_offset(offset: &str) -> Option<(i64, i64)> {
-    let offset = offset.trim_end_matches('Z').trim_end_matches('Z');
-    let offset = offset.trim();
+    let offset = offset.trim_end_matches('Z').trim();
     if offset.is_empty() {
         return Some((0, 0));
     }
@@ -88,10 +86,13 @@ fn civil_days(year: i64, month: i64, day: i64) -> Option<i64> {
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let (y, mp) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y.div_euclid(400);
     let yoe = y - era * 400;
-    let mp = if month > 2 { month - 3 } else { month + 9 };
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     Some(era * 146_097 + doe - 719_468)
@@ -100,59 +101,54 @@ fn civil_days(year: i64, month: i64, day: i64) -> Option<i64> {
 /// Parse a session file body into entries; malformed lines are skipped.
 #[must_use]
 pub fn parse_session_entries(content: &str) -> Vec<FileEntry> {
-    let mut entries = Vec::new();
-    for line in content.trim().lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Ok(entry) = serde_json::from_str::<FileEntry>(line) {
-            entries.push(entry);
-        }
-    }
+    let mut entries: Vec<FileEntry> = content
+        .trim()
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
     apply_child_usage_attributions(&mut entries);
     entries
+}
+
+async fn read_history(path: std::path::PathBuf) -> anyhow::Result<Vec<FileEntry>> {
+    let entries = tokio::task::spawn_blocking(move || {
+        std::fs::read_to_string(path).map(|text| parse_session_entries(&text))
+    })
+    .await??;
+    Ok(entries)
 }
 
 /// Fold `child_usage_attributed` aggregates into their target assistant
 /// messages so replayed sessions see the same usage the live turn did.
 fn apply_child_usage_attributions(entries: &mut [FileEntry]) {
-    let mut assistant_index: HashMap<String, usize> = HashMap::new();
-    for (index, entry) in entries.iter().enumerate() {
+    // Attributions are cumulative, not additive. The last aggregate wins,
+    // even if its assistant appears later in the file. With duplicate ids
+    // only the last assistant is the target.
+    let mut aggregates = HashMap::new();
+    for entry in &*entries {
+        if let FileEntry::ChildUsageAttributed { payload, .. } = entry {
+            aggregates.insert(payload.target_id.clone(), payload.aggregate_usage);
+        }
+    }
+    for entry in entries.iter_mut().rev() {
         if let FileEntry::Message {
-            message: AgentMessage::Assistant(_assistant),
-            ..
+            base: EntryBase { id: Some(id), .. },
+            message: AgentMessage::Assistant(assistant),
         } = entry
         {
-            if let Some(id) = entry.id().map(str::to_string) {
-                assistant_index.insert(id, index);
+            if let Some(usage) = aggregates.remove(id) {
+                assistant.usage = usage;
             }
-        }
-    }
-    let mut updates: Vec<(usize, eukhe_types::ai::Usage)> = Vec::new();
-    for entry in entries.iter() {
-        if let FileEntry::ChildUsageAttributed { payload, .. } = entry {
-            if let Some(&target_index) =
-                Some(payload.target_id.as_str()).and_then(|id| assistant_index.get(id))
-            {
-                updates.push((target_index, payload.aggregate_usage));
-            }
-        }
-    }
-    for (index, usage) in updates {
-        if let FileEntry::Message {
-            message: AgentMessage::Assistant(assistant),
-            ..
-        } = &mut entries[index]
-        {
-            assistant.usage = usage;
         }
     }
 }
 
-fn generate_id(existing: &std::collections::HashSet<String>) -> String {
+fn generate_id(taken: impl Fn(&str) -> bool) -> String {
     for _ in 0..100 {
-        let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
-        if !existing.contains(&id) {
+        let mut id = uuid::Uuid::new_v4().simple().to_string();
+        id.truncate(8);
+        if !taken(&id) {
             return id;
         }
     }
@@ -164,14 +160,12 @@ fn migrate_v1_to_v2(entries: &mut [FileEntry]) {
     let mut ids = std::collections::HashSet::new();
     let mut prev_id: Option<String> = None;
     let mut compaction_fixes: Vec<(usize, usize)> = Vec::new();
-    let mut position = 0usize;
-    for entry in entries.iter_mut() {
+    for (position, entry) in entries.iter_mut().enumerate() {
         if let FileEntry::Header { header } = entry {
             header.version = Some(2);
-            position += 1;
             continue;
         }
-        let id = generate_id(&ids);
+        let id = generate_id(|id| ids.contains(id));
         ids.insert(id.clone());
         if let Some(base) = entry_base_mut(entry) {
             base.id = Some(id.clone());
@@ -190,7 +184,6 @@ fn migrate_v1_to_v2(entries: &mut [FileEntry]) {
                 compaction_fixes.push((position, index as usize));
             }
         }
-        position += 1;
     }
     for (compaction_position, target_index) in compaction_fixes {
         let Some(target_id) = entries
@@ -225,27 +218,17 @@ fn entry_base_mut(entry: &mut FileEntry) -> Option<&mut EntryBase> {
     }
 }
 
-/// v3 renamed the `hookMessage` role to `custom`.
-fn migrate_v2_to_v3(entries: &mut [FileEntry]) {
-    for entry in entries.iter_mut() {
-        if let FileEntry::Header { header } = entry {
-            header.version = Some(3);
-        }
-        // hookMessage -> custom: AgentMessage deserializes unknown roles into
-        // Unknown variant, where the rewrite happens through raw JSON. The
-        // Unknown arm is intentionally empty here; the payload-level rewrite
-        // happens in migrate hooks upstream. See v2->v3 in the TS port:
-    }
+fn first_header(entries: &[FileEntry]) -> Option<&eukhe_types::session::SessionHeader> {
+    entries.iter().find_map(|entry| match entry {
+        FileEntry::Header { header } => Some(header),
+        _ => None,
+    })
 }
 
 /// Migrate entries to the current version; true when a rewrite happened.
 pub fn migrate_to_current_version(entries: &mut [FileEntry]) -> bool {
-    let version = entries
-        .iter()
-        .find_map(|entry| match entry {
-            FileEntry::Header { header } => Some(header.version.unwrap_or(1)),
-            _ => None,
-        })
+    let version = first_header(entries)
+        .and_then(|header| header.version)
         .unwrap_or(1);
     if version >= CURRENT_SESSION_VERSION {
         return false;
@@ -253,8 +236,12 @@ pub fn migrate_to_current_version(entries: &mut [FileEntry]) -> bool {
     if version < 2 {
         migrate_v1_to_v2(entries);
     }
-    if version < 3 {
-        migrate_v2_to_v3(entries);
+    // The v3 hookMessage-to-custom rewrite happens upstream. Only the
+    // headers change here, including any subsequent headers in the file.
+    for entry in entries {
+        if let FileEntry::Header { header } = entry {
+            header.version = Some(CURRENT_SESSION_VERSION);
+        }
     }
     true
 }
@@ -267,126 +254,145 @@ pub struct SessionContext {
     pub model: Option<(String, String)>,
 }
 
+impl SessionContext {
+    /// Settings are last-write-wins on a forward walk, including live appends.
+    fn apply_settings(&mut self, entry: &FileEntry) {
+        match entry {
+            FileEntry::ThinkingLevelChange { payload, .. } => {
+                self.thinking_level.clone_from(&payload.thinking_level);
+            }
+            FileEntry::ServiceTierChange { payload, .. } => {
+                self.service_tier = payload.service_tier;
+            }
+            FileEntry::ModelChange { payload, .. } => {
+                self.model = Some((payload.provider.clone(), payload.model_id.clone()));
+            }
+            FileEntry::Message {
+                message: AgentMessage::Assistant(assistant),
+                ..
+            } => {
+                self.model = Some((
+                    assistant.provider.clone(),
+                    assistant.model.as_ref().to_owned(),
+                ));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn non_bootstrap(entry: &FileEntry) -> bool {
+    !matches!(
+        entry,
+        FileEntry::Header { .. }
+            | FileEntry::ModelChange { .. }
+            | FileEntry::ThinkingLevelChange { .. }
+            | FileEntry::ServiceTierChange { .. }
+    )
+}
+
+/// Newest first; stop on a missing parent or a corrupt parent cycle.
+fn ancestors<'a>(
+    entries: &'a [FileEntry],
+    leaf: Option<usize>,
+    lookup: impl Fn(&str) -> Option<usize> + 'a,
+) -> impl Iterator<Item = usize> + 'a {
+    let mut visited = std::collections::HashSet::new();
+    std::iter::successors(leaf, move |&index| {
+        entries[index].parent_id().and_then(&lookup)
+    })
+    .take_while(move |&index| visited.insert(index))
+}
+
 /// Walk the parent chain from the leaf, reconstructing the model context
 /// (summary-first when a compaction is on the path).
 #[must_use]
 pub fn build_session_context(entries: &[FileEntry], leaf_id: Option<&str>) -> SessionContext {
-    let by_id: HashMap<String, usize> = entries
+    context_for(entries, leaf_id, None)
+}
+
+fn context_for(
+    entries: &[FileEntry],
+    leaf_id: Option<&str>,
+    window: Option<&window::WindowedSessionStore>,
+) -> SessionContext {
+    let by_id: HashMap<&str, usize> = entries
         .iter()
         .enumerate()
-        .filter_map(|(index, entry)| entry.id().map(|id| (id.to_string(), index)))
+        .filter_map(|(index, entry)| entry.id().map(|id| (id, index)))
         .collect();
 
     let leaf_index: Option<usize> = match leaf_id {
         Some("") | None => entries.len().checked_sub(1),
         Some(id) => by_id.get(id).copied(),
     };
-    let Some(leaf_index) = leaf_index else {
-        return empty_context();
-    };
-
-    // Path from root to leaf. A corrupt file can hold a parent cycle;
-    // the walk must terminate anyway.
-    let mut path: Vec<usize> = Vec::new();
-    let mut visited = std::collections::HashSet::new();
-    let mut current = Some(leaf_index);
-    while let Some(index) = current {
-        if !visited.insert(index) {
-            break;
-        }
-        path.push(index);
-        current = entries[index]
-            .parent_id()
-            .and_then(|parent_id| by_id.get(parent_id).copied());
-    }
+    let mut path: Vec<_> = ancestors(entries, leaf_index, |id| by_id.get(id).copied()).collect();
     path.reverse();
 
-    let mut thinking_level = "off".to_string();
-    let mut service_tier = None;
-    let mut model: Option<(String, String)> = None;
-    let mut compaction: Option<usize> = None;
-    for &index in &path {
-        match &entries[index] {
-            FileEntry::ThinkingLevelChange { payload, .. } => {
-                thinking_level.clone_from(&payload.thinking_level);
-            }
-            FileEntry::ServiceTierChange { payload, .. } => {
-                service_tier = payload.service_tier;
-            }
-            FileEntry::ModelChange { payload, .. } => {
-                model = Some((payload.provider.clone(), payload.model_id.clone()));
-            }
-            FileEntry::Message {
-                message: AgentMessage::Assistant(assistant),
-                ..
-            } => {
-                model = Some((
-                    assistant.provider.clone(),
-                    assistant.model.as_ref().to_owned(),
-                ));
-            }
-            FileEntry::Compaction { .. } => compaction = Some(index),
-            _ => {}
+    let mut context = empty_context();
+    if let Some(settings) = window
+        .filter(|w| !w.full_history())
+        .map(window::WindowedSessionStore::settings)
+    {
+        context.thinking_level.clone_from(&settings.thinking_level);
+        context.service_tier = settings.service_tier;
+        context.model.clone_from(&settings.model);
+    } else {
+        for &index in &path {
+            context.apply_settings(&entries[index]);
         }
     }
+    context.messages = project_messages(entries, &path);
+    context
+}
 
-    let mut messages: Vec<AgentMessage> = Vec::new();
-    let append_message = |entry: &FileEntry, target: &mut Vec<AgentMessage>| match entry {
-        FileEntry::Message { message, .. } => target.push(message.clone()),
-        FileEntry::CustomMessage { payload, .. } => {
-            target.push(AgentMessage::Custom(create_custom_message(payload, entry)));
-        }
-        FileEntry::BranchSummary { payload, .. } if !payload.summary.is_empty() => {
-            target.push(AgentMessage::BranchSummary(
-                eukhe_types::session::BranchSummaryMessage {
+fn project_messages(entries: &[FileEntry], path: &[usize]) -> Vec<AgentMessage> {
+    let message = |&index: &usize| {
+        let entry = &entries[index];
+        match entry {
+            FileEntry::Message { message, .. } => Some(message.clone()),
+            FileEntry::CustomMessage { payload, .. } => {
+                Some(AgentMessage::Custom(create_custom_message(payload, entry)))
+            }
+            FileEntry::BranchSummary { payload, .. } if !payload.summary.is_empty() => Some(
+                AgentMessage::BranchSummary(eukhe_types::session::BranchSummaryMessage {
                     summary: payload.summary.clone(),
                     from_id: payload.from_id.clone(),
                     timestamp: timestamp_to_millis(entry.timestamp()),
-                },
-            ));
+                }),
+            ),
+            _ => None,
         }
-        _ => {}
     };
 
-    if let Some(compaction_index) = compaction {
-        let payload = match &entries[compaction_index] {
-            FileEntry::Compaction { payload, .. } => payload.clone(),
-            _ => unreachable!("compaction index checked above"),
-        };
-        let first_kept_id = payload.first_kept_entry_id.clone();
-        let mut retained: Vec<AgentMessage> = Vec::new();
-        let mut found_first_kept = false;
-        for &index in &path[..path.partition_point(|&i| i < compaction_index)] {
-            if entries[index].id().unwrap_or_default() == first_kept_id {
-                found_first_kept = true;
-            }
-            if found_first_kept {
-                append_message(&entries[index], &mut retained);
-            }
+    let compaction = path.iter().rev().find_map(|&index| {
+        if let FileEntry::Compaction { payload, .. } = &entries[index] {
+            Some((index, payload))
+        } else {
+            None
         }
+    });
+    let mut messages = Vec::new();
+    let mut tail = path;
+    if let Some((index, payload)) = compaction {
+        let prefix = &path[..path.partition_point(|&i| i < index)];
+        let retained: Vec<_> = prefix
+            .iter()
+            .skip_while(|&&i| entries[i].id().unwrap_or_default() != payload.first_kept_entry_id)
+            .filter_map(message)
+            .collect();
         messages.push(AgentMessage::CompactionSummary(CompactionSummaryMessage {
-            summary: payload.summary,
+            summary: payload.summary.clone(),
             tokens_before: payload.tokens_before,
             retained_message_count: Some(retained.len() as u64),
-            custom_instructions: payload.custom_instructions,
-            timestamp: timestamp_to_millis(entries[compaction_index].timestamp()),
+            custom_instructions: payload.custom_instructions.clone(),
+            timestamp: timestamp_to_millis(entries[index].timestamp()),
         }));
         messages.extend(retained);
-        for &index in &path[path.partition_point(|&i| i <= compaction_index)..] {
-            append_message(&entries[index], &mut messages);
-        }
-    } else {
-        for &index in &path {
-            append_message(&entries[index], &mut messages);
-        }
+        tail = &path[path.partition_point(|&i| i <= index)..];
     }
-
-    SessionContext {
-        messages,
-        thinking_level,
-        service_tier,
-        model,
-    }
+    messages.extend(tail.iter().filter_map(message));
+    messages
 }
 
 pub(crate) fn create_custom_message(
