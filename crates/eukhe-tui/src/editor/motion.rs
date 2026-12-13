@@ -1,9 +1,56 @@
 //! Editor cursor movement: word/char motion, jump mode, sticky-column vertical
 //! movement over the visual line map.
 
-use super::text_utils::{char_find_after, char_find_before, char_prefix, char_suffix};
-use super::{is_atomic_marker, is_whitespace_char, word_wrap_line, Editor, VisualLine};
+use super::text_utils::{char_prefix, char_suffix};
+use super::{
+    is_atomic_marker, is_whitespace_char, word_wrap_line, Editor, JumpDirection, Segment,
+    VisualLine,
+};
 use crate::width::{is_punctuation_char, str_width};
+
+/// Both directions skip whitespace, then one marker or one run of
+/// punctuation or word characters. Segments arrive nearest first.
+fn word_distance(segments: impl Iterator<Item = Segment>) -> usize {
+    let mut segments = segments.peekable();
+    let mut distance = 0;
+    while let Some(space) = segments
+        .next_if(|s| !is_atomic_marker(&s.segment) && s.segment.chars().any(is_whitespace_char))
+    {
+        distance += space.segment.chars().count();
+    }
+    let Some(first) = segments.next() else {
+        return distance;
+    };
+    distance += first.segment.chars().count();
+    if is_atomic_marker(&first.segment) {
+        return distance;
+    }
+    let punctuation = first.segment.chars().any(is_punctuation_char);
+    for next in segments {
+        let text = &next.segment;
+        if is_atomic_marker(text)
+            || text.chars().any(is_punctuation_char) != punctuation
+            || (!punctuation && text.chars().any(is_whitespace_char))
+        {
+            break;
+        }
+        distance += text.chars().count();
+    }
+    distance
+}
+
+/// A wrapped segment's final boundary belongs to its successor.
+fn last_column(lines: &[VisualLine], index: usize) -> usize {
+    let line = lines[index];
+    if lines
+        .get(index + 1)
+        .is_some_and(|next| next.logical_line == line.logical_line)
+    {
+        line.length.saturating_sub(1)
+    } else {
+        line.length
+    }
+}
 
 impl Editor {
     // ---- cursor movement --------------------------------------------------
@@ -29,17 +76,14 @@ impl Editor {
     /// Move to the start of the whole text (TS has no doc jump; the
     /// standard `Ctrl+Home` / macOS `Cmd+Up` editors' motion).
     pub(crate) fn move_to_doc_start(&mut self) {
-        self.last_action = None;
         self.cursor_line = 0;
-        self.set_cursor_col(self.line_start_col(0));
+        self.move_to_line_start();
     }
 
     /// Move to the end of the whole text (`Ctrl+End` / `Cmd+Down`).
     pub(crate) fn move_to_doc_end(&mut self) {
-        self.last_action = None;
         self.cursor_line = self.lines.len() - 1;
-        let len = self.lines[self.cursor_line].chars().count();
-        self.set_cursor_col(len);
+        self.move_to_line_end();
     }
 
     /// The first line of the paragraph containing `line` (paragraphs are
@@ -70,37 +114,29 @@ impl Editor {
     /// inside a paragraph to its first line; already at the paragraph's
     /// first line, to the previous paragraph's first line. `Ctrl+Up`.
     pub(crate) fn move_paragraph_backward(&mut self) {
-        self.last_action = None;
-        let start = self.paragraph_start(self.cursor_line);
-        let target = if self.cursor_line == start && start > 0 {
-            self.paragraph_start(start - 1)
-        } else {
-            start
-        };
-        self.cursor_line = target;
-        self.set_cursor_col(self.line_start_col(target));
+        self.cursor_line = self.paragraph_start(self.cursor_line.saturating_sub(1));
+        self.move_to_line_start();
     }
 
     /// Move down one paragraph (readline's `forward-paragraph`):
     /// `Ctrl+Down` lands at the END of the current paragraph's last line;
     /// already at that line, at the next paragraph's end.
     pub(crate) fn move_paragraph_forward(&mut self) {
-        self.last_action = None;
-        let end = self.paragraph_end(self.cursor_line);
-        let last = self.lines.len() - 1;
-        let target = if self.cursor_line == end && end < last {
-            self.paragraph_end(end + 1)
-        } else {
-            end
-        };
-        self.cursor_line = target;
-        let col = self.lines[target].chars().count();
-        self.set_cursor_col(col);
+        let next = (self.cursor_line + 1).min(self.lines.len() - 1);
+        self.cursor_line = self.paragraph_end(next);
+        self.move_to_line_end();
     }
 
     pub(crate) fn move_word_backwards(&mut self) {
+        self.move_left_by(|segments| word_distance(segments.into_iter().rev()));
+    }
+
+    pub(crate) fn move_left(&mut self) {
+        self.move_left_by(|segments| segments.last().map_or(1, |g| g.segment.chars().count()));
+    }
+
+    fn move_left_by(&mut self, distance: impl FnOnce(Vec<Segment>) -> usize) {
         self.last_action = None;
-        let current_line = self.lines[self.cursor_line].clone();
         // The hidden bang prefix floors the word skip (TS
         // `moveWordBackwards` at or before the line start jumps to the
         // previous line's end).
@@ -108,133 +144,82 @@ impl Editor {
         if self.cursor_col <= line_start {
             if self.cursor_line > 0 {
                 self.cursor_line -= 1;
-                let prev_len = self.lines[self.cursor_line].chars().count();
-                self.set_cursor_col(prev_len);
+                self.move_to_line_end();
             }
             return;
         }
-        let before_cursor = char_prefix(&current_line, self.cursor_col);
-        let mut graphemes = self.segment(&before_cursor);
-        let mut new_col = self.cursor_col;
-        while let Some(last) = graphemes.last() {
-            if is_atomic_marker(&last.segment) || !last.segment.chars().any(is_whitespace_char) {
-                break;
-            }
-            new_col -= last.segment.chars().count();
-            graphemes.pop();
-        }
-        if let Some(last) = graphemes.last() {
-            let seg = &last.segment;
-            if is_atomic_marker(seg) {
-                new_col -= seg.chars().count();
-                graphemes.pop();
-            } else if seg.chars().any(is_punctuation_char) {
-                while let Some(last) = graphemes.last() {
-                    if !last.segment.chars().any(is_punctuation_char)
-                        || is_atomic_marker(&last.segment)
-                    {
-                        break;
-                    }
-                    new_col -= last.segment.chars().count();
-                    graphemes.pop();
-                }
-            } else {
-                while let Some(last) = graphemes.last() {
-                    let g = &last.segment;
-                    if g.chars().any(is_whitespace_char)
-                        || g.chars().any(is_punctuation_char)
-                        || is_atomic_marker(g)
-                    {
-                        break;
-                    }
-                    new_col -= g.chars().count();
-                    graphemes.pop();
-                }
-            }
-        }
-        self.set_cursor_col(new_col.max(line_start));
+        let before = char_prefix(&self.lines[self.cursor_line], self.cursor_col);
+        let back = distance(self.segment(&before));
+        // The hidden bang prefix floors the move (TS
+        // `moveCursorHorizontally` clamps at the line start).
+        self.set_cursor_col(self.cursor_col.saturating_sub(back).max(line_start));
     }
 
     pub(crate) fn move_word_forwards(&mut self) {
-        self.last_action = None;
-        let current_line = self.lines[self.cursor_line].clone();
-        let line_len = current_line.chars().count();
-        if self.cursor_col >= line_len {
-            if self.cursor_line < self.lines.len() - 1 {
-                self.cursor_line += 1;
-                self.set_cursor_col(0);
-            }
-            return;
-        }
-        let after_cursor = char_suffix(&current_line, self.cursor_col);
-        let mut iter = self.segment(&after_cursor).into_iter().peekable();
-        let mut new_col = self.cursor_col;
-        while let Some(seg) = iter.peek() {
-            if is_atomic_marker(&seg.segment) || !seg.segment.chars().any(is_whitespace_char) {
-                break;
-            }
-            new_col += seg.segment.chars().count();
-            iter.next();
-        }
-        if let Some(first) = iter.peek() {
-            let g = &first.segment;
-            if is_atomic_marker(g) {
-                new_col += g.chars().count();
-            } else if g.chars().any(is_punctuation_char) {
-                while let Some(seg) = iter.peek() {
-                    if !seg.segment.chars().any(is_punctuation_char)
-                        || is_atomic_marker(&seg.segment)
-                    {
-                        break;
-                    }
-                    new_col += seg.segment.chars().count();
-                    iter.next();
-                }
-            } else {
-                while let Some(seg) = iter.peek() {
-                    let g = &seg.segment;
-                    if g.chars().any(is_whitespace_char)
-                        || g.chars().any(is_punctuation_char)
-                        || is_atomic_marker(g)
-                    {
-                        break;
-                    }
-                    new_col += g.chars().count();
-                    iter.next();
-                }
-            }
-        }
-        self.set_cursor_col(new_col);
+        self.move_right_by(|segments| word_distance(segments.into_iter()));
     }
 
-    pub(crate) fn jump_to_char(&mut self, ch: &str, forward: bool) {
+    pub(crate) fn move_right(&mut self) {
+        if !self.move_right_by(|segments| segments.first().map_or(1, |g| g.segment.chars().count()))
+        {
+            let lines = self.build_visual_line_map(self.last_width);
+            let current = self.find_current_visual_line(&lines);
+            self.preferred_visual_col =
+                Some(self.cursor_col.saturating_sub(lines[current].start_col));
+        }
+    }
+
+    /// Only a plain Right remembers the visual column at the end of the document.
+    fn move_right_by(&mut self, distance: impl FnOnce(Vec<Segment>) -> usize) -> bool {
         self.last_action = None;
-        let (end, step) = if forward {
-            (self.lines.len() as isize, 1isize)
+        let line = &self.lines[self.cursor_line];
+        if self.cursor_col < line.chars().count() {
+            let after = char_suffix(line, self.cursor_col);
+            self.set_cursor_col(self.cursor_col + distance(self.segment(&after)));
+        } else if self.cursor_line < self.lines.len() - 1 {
+            self.cursor_line += 1;
+            self.set_cursor_col(0);
         } else {
-            (-1isize, -1isize)
-        };
-        let mut line_idx = self.cursor_line as isize;
-        while line_idx != end {
-            let idx = line_idx as usize;
-            let line = &self.lines[idx];
-            let found = if idx == self.cursor_line {
-                if forward {
-                    char_find_after(line, self.cursor_col, ch)
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn jump_to_char(&mut self, needle: char, direction: JumpDirection) {
+        self.last_action = None;
+        let current = self.cursor_line;
+        let found = match direction {
+            JumpDirection::Forward => (current..self.lines.len()).find_map(|line| {
+                let start = if line == current {
+                    self.cursor_col + 1
                 } else {
-                    char_find_before(line, self.cursor_col, ch)
-                }
-            } else if forward {
-                char_find_after(line, usize::MAX, ch)
-            } else {
-                char_find_before(line, usize::MAX, ch)
-            };
-            if let Some(pos) = found {
-                self.cursor_line = idx;
-                self.set_cursor_col(pos);
-                return;
-            }
-            line_idx += step;
+                    0
+                };
+                self.lines[line]
+                    .chars()
+                    .enumerate()
+                    .skip(start)
+                    .find(|&(_, c)| c == needle)
+                    .map(|(col, _)| (line, col))
+            }),
+            JumpDirection::Backward => (0..=current).rev().find_map(|line| {
+                let end = if line == current {
+                    self.cursor_col
+                } else {
+                    usize::MAX
+                };
+                self.lines[line]
+                    .chars()
+                    .take(end)
+                    .enumerate()
+                    .filter(|&(_, c)| c == needle)
+                    .map(|(col, _)| (line, col))
+                    .last()
+            }),
+        };
+        if let Some((line, col)) = found {
+            self.cursor_line = line;
+            self.set_cursor_col(col);
         }
     }
 
@@ -247,13 +232,7 @@ impl Editor {
             let hidden = self.line_start_col(i);
             let display = char_suffix(line, hidden);
             let line_vis_width = str_width(&display);
-            if display.is_empty() {
-                visual_lines.push(VisualLine {
-                    logical_line: i,
-                    start_col: hidden,
-                    length: 0,
-                });
-            } else if line_vis_width <= width {
+            if line_vis_width <= width {
                 visual_lines.push(VisualLine {
                     logical_line: i,
                     start_col: hidden,
@@ -308,19 +287,12 @@ impl Editor {
         source_max: usize,
         target_max: usize,
     ) -> usize {
-        let has_preferred = self.preferred_visual_col.is_some();
-        let cursor_in_middle = current_visual_col < source_max;
-        let target_too_short = target_max < current_visual_col;
-        if !has_preferred || cursor_in_middle {
-            if target_too_short {
-                self.preferred_visual_col = Some(current_visual_col);
-                return target_max;
-            }
-            self.preferred_visual_col = None;
-            return current_visual_col;
-        }
-        let preferred = self.preferred_visual_col.unwrap_or(0);
-        if target_too_short || target_max < preferred {
+        let preferred = self
+            .preferred_visual_col
+            .filter(|_| current_visual_col >= source_max)
+            .unwrap_or(current_visual_col);
+        if target_max < current_visual_col || target_max < preferred {
+            self.preferred_visual_col = Some(preferred);
             return target_max;
         }
         self.preferred_visual_col = None;
@@ -333,32 +305,16 @@ impl Editor {
         current_visual_line: usize,
         target_visual_line: usize,
     ) {
-        let Some(current_vl) = visual_lines.get(current_visual_line) else {
-            return;
-        };
-        let Some(target_vl) = visual_lines.get(target_visual_line) else {
-            return;
-        };
+        let current_vl = &visual_lines[current_visual_line];
+        let target_vl = &visual_lines[target_visual_line];
         let current_visual_col = if let Some(snapped) = self.snapped_from_cursor_col {
             let vl_idx = self.find_visual_line_at(visual_lines, current_vl.logical_line, snapped);
             snapped.saturating_sub(visual_lines[vl_idx].start_col)
         } else {
             self.cursor_col.saturating_sub(current_vl.start_col)
         };
-        let is_last_source = current_visual_line == visual_lines.len() - 1
-            || visual_lines[current_visual_line + 1].logical_line != current_vl.logical_line;
-        let source_max = if is_last_source {
-            current_vl.length
-        } else {
-            current_vl.length.saturating_sub(1)
-        };
-        let is_last_target = target_visual_line == visual_lines.len() - 1
-            || visual_lines[target_visual_line + 1].logical_line != target_vl.logical_line;
-        let target_max = if is_last_target {
-            target_vl.length
-        } else {
-            target_vl.length.saturating_sub(1)
-        };
+        let source_max = last_column(visual_lines, current_visual_line);
+        let target_max = last_column(visual_lines, target_visual_line);
         let move_to_visual_col =
             self.compute_vertical_move_column(current_visual_col, source_max, target_max);
 
@@ -368,16 +324,12 @@ impl Editor {
         self.cursor_col = target_col.min(logical_len);
 
         // Snap to atomic segment boundaries so the cursor never lands mid-marker.
-        let logical_line = self.lines[self.cursor_line].clone();
-        for seg in self.segment(&logical_line) {
+        for seg in self.segment(&self.lines[self.cursor_line]) {
             if seg.index > self.cursor_col {
                 break;
             }
-            if seg.segment.chars().count() <= 1 {
-                continue;
-            }
             let seg_len = seg.segment.chars().count();
-            if self.cursor_col < seg.index + seg_len {
+            if seg_len > 1 && self.cursor_col < seg.index + seg_len {
                 let is_continuation = seg.index < target_vl.start_col;
                 let is_moving_down = target_visual_line > current_visual_line;
                 if is_continuation && is_moving_down {
@@ -402,50 +354,15 @@ impl Editor {
         self.snapped_from_cursor_col = None;
     }
 
-    pub(crate) fn move_cursor(&mut self, delta_line: isize, delta_col: isize) {
+    pub(crate) fn move_vertical(&mut self, delta: isize) {
         self.last_action = None;
-        let visual_lines = self.build_visual_line_map(self.last_width);
-        let current_visual_line = self.find_current_visual_line(&visual_lines);
-        if delta_line != 0 {
-            let target = current_visual_line as isize + delta_line;
-            if target >= 0 && (target as usize) < visual_lines.len() {
-                self.move_to_visual_line(&visual_lines, current_visual_line, target as usize);
-            }
-        }
-        if delta_col != 0 {
-            let current_line = self.lines[self.cursor_line].clone();
-            if delta_col > 0 {
-                if self.cursor_col < current_line.chars().count() {
-                    let after = char_suffix(&current_line, self.cursor_col);
-                    let advance = self
-                        .segment(&after)
-                        .first()
-                        .map_or(1, |g| g.segment.chars().count());
-                    self.set_cursor_col(self.cursor_col + advance);
-                } else if self.cursor_line < self.lines.len() - 1 {
-                    self.cursor_line += 1;
-                    self.set_cursor_col(0);
-                } else if let Some(current_vl) = visual_lines.get(current_visual_line) {
-                    self.preferred_visual_col =
-                        Some(self.cursor_col.saturating_sub(current_vl.start_col));
-                }
-            } else if self.cursor_col > self.line_start_col(self.cursor_line) {
-                let before = char_prefix(&current_line, self.cursor_col);
-                let back = self
-                    .segment(&before)
-                    .last()
-                    .map_or(1, |g| g.segment.chars().count());
-                // The hidden bang prefix floors the move (TS
-                // `moveCursorHorizontally` clamps at the line start).
-                self.set_cursor_col(
-                    (self.cursor_col.saturating_sub(back))
-                        .max(self.line_start_col(self.cursor_line)),
-                );
-            } else if self.cursor_line > 0 {
-                self.cursor_line -= 1;
-                let prev_len = self.lines[self.cursor_line].chars().count();
-                self.set_cursor_col(prev_len);
-            }
+        let lines = self.build_visual_line_map(self.last_width);
+        let current = self.find_current_visual_line(&lines);
+        if let Some(target) = current
+            .checked_add_signed(delta)
+            .filter(|&target| target < lines.len())
+        {
+            self.move_to_visual_line(&lines, current, target);
         }
     }
 

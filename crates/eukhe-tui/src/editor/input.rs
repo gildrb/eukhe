@@ -30,10 +30,10 @@ const EDITS: &[(&str, Command)] = &[
 ];
 
 const SELECTION: &[(&str, Command)] = &[
-    ("tui.editor.selectLeft", |e| e.move_cursor(0, -1)),
-    ("tui.editor.selectRight", |e| e.move_cursor(0, 1)),
-    ("tui.editor.selectUp", |e| e.move_cursor(-1, 0)),
-    ("tui.editor.selectDown", |e| e.move_cursor(1, 0)),
+    ("tui.editor.selectLeft", Editor::move_left),
+    ("tui.editor.selectRight", Editor::move_right),
+    ("tui.editor.selectUp", |e| e.move_vertical(-1)),
+    ("tui.editor.selectDown", |e| e.move_vertical(1)),
     ("tui.editor.selectWordLeft", Editor::move_word_backwards),
     ("tui.editor.selectWordRight", Editor::move_word_forwards),
     ("tui.editor.selectLineStart", Editor::move_to_line_start),
@@ -66,11 +66,12 @@ const DELETIONS: &[(&str, Command)] = &[
 #[derive(Clone, Copy)]
 enum Action {
     Edit(Command),
+    Delete(Command),
     Motion(Command),
     Jump(Command),
 }
 
-use Action::{Edit, Jump, Motion};
+use Action::{Delete, Edit, Jump, Motion};
 
 const ORDINARY: &[(&str, Action)] = &[
     ("tui.editor.yank", Edit(Editor::yank)),
@@ -103,7 +104,7 @@ const ORDINARY: &[(&str, Action)] = &[
     ("tui.editor.cursorUp", Motion(Editor::cursor_up)),
     ("tui.editor.cursorDown", Motion(Editor::cursor_down)),
     ("tui.editor.cursorRight", Edit(Editor::cursor_right)),
-    ("tui.editor.cursorLeft", Motion(|e| e.move_cursor(0, -1))),
+    ("tui.editor.cursorLeft", Motion(Editor::move_left)),
     ("tui.editor.pageUp", Motion(|e| e.page_scroll(-1))),
     ("tui.editor.pageDown", Motion(|e| e.page_scroll(1))),
     (
@@ -127,8 +128,8 @@ impl Editor {
             if bound("tui.editor.jumpForward") || bound("tui.editor.jumpBackward") {
                 return;
             }
-            if let Some(printable) = decode_printable(input) {
-                self.jump_to_char(&printable, direction == JumpDirection::Forward);
+            if let Some(printable) = decode_printable(input).and_then(|text| text.chars().next()) {
+                self.jump_to_char(printable, direction);
                 return;
             }
         }
@@ -188,6 +189,7 @@ impl Editor {
         }
         match command {
             Some(Edit(run)) => run(self),
+            Some(Delete(run)) => self.delete(run),
             Some(Motion(motion)) => self.move_plain(motion),
             Some(Jump(motion)) => {
                 // Doc/paragraph jumps have no TS counterpart, so an open
@@ -196,7 +198,6 @@ impl Editor {
                 self.cancel_autocomplete();
                 self.move_plain(motion);
             }
-            None if input == "shift+space" => self.insert_character(" "),
             None => {
                 if let Some(printable) = decode_printable(input) {
                     self.insert_character(&printable);
@@ -270,20 +271,29 @@ impl Editor {
 
     fn ordinary_command(input: &str, bound: impl Fn(&str) -> bool + Copy) -> Option<Action> {
         if let Some(delete) = first_command(bound, DELETIONS) {
-            return Some(Edit(delete));
+            return Some(Delete(delete));
         }
         if bound("tui.editor.deleteCharBackward") || input == "shift+backspace" {
-            return Some(Edit(Self::handle_backspace));
+            return Some(Delete(Self::handle_backspace));
         }
         if bound("tui.editor.deleteCharForward") || input == "shift+delete" {
-            return Some(Edit(Self::handle_forward_delete));
+            return Some(Delete(Self::handle_forward_delete));
         }
         first_command(bound, ORDINARY)
     }
 
+    fn delete(&mut self, command: Command) {
+        // A selection backspaces the selection, like every standard
+        // editor (the whole selection is one undo step).
+        if self.delete_selection().is_err() {
+            self.history_index = -1;
+            command(self);
+        }
+    }
+
     fn cursor_right(&mut self) {
         if !self.accept_prediction() {
-            self.move_plain(|e| e.move_cursor(0, 1));
+            self.move_plain(Self::move_right);
         }
     }
 
@@ -298,7 +308,7 @@ impl Editor {
         }
         let current_line = &self.lines[self.cursor_line];
         if self.cursor_col > 0 && char_at(current_line, self.cursor_col - 1) == Some('\\') {
-            self.handle_backspace();
+            self.delete(Self::handle_backspace);
             self.add_new_line();
             return;
         }
@@ -317,7 +327,7 @@ impl Editor {
         } else if first {
             self.move_to_line_start();
         } else {
-            self.move_cursor(-1, 0);
+            self.move_vertical(-1);
         }
     }
 
@@ -328,7 +338,7 @@ impl Editor {
         } else if last {
             self.move_to_line_end();
         } else {
-            self.move_cursor(1, 0);
+            self.move_vertical(1);
         }
     }
 }

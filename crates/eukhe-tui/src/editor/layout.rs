@@ -9,7 +9,7 @@ impl Editor {
     #[must_use]
     pub fn layout_text(&self, content_width: usize) -> Vec<LayoutLine> {
         let mut layout_lines = Vec::new();
-        if self.lines.is_empty() || (self.lines.len() == 1 && self.lines[0].is_empty()) {
+        if self.lines.is_empty() {
             layout_lines.push(LayoutLine {
                 text: String::new(),
                 has_cursor: true,
@@ -26,59 +26,37 @@ impl Editor {
             // slices `line.slice(hiddenPrefixLength)` first).
             let hidden = self.line_start_col(i);
             let display = char_suffix(line, hidden);
-            let line_vis_width = str_width(&display);
-            if display.is_empty() {
+            // Cursor positions are display-relative (TS
+            // `cursorPos - hiddenPrefixLength` floors at 0).
+            let cursor_pos = self.cursor_col.saturating_sub(hidden);
+            if str_width(&display) <= content_width {
                 layout_lines.push(LayoutLine {
-                    text: String::new(),
                     has_cursor: is_current,
-                    cursor_pos: 0,
+                    cursor_pos: if is_current && !display.is_empty() {
+                        cursor_pos
+                    } else {
+                        0
+                    },
+                    text: display,
                     source_line: i,
                     source_start: hidden,
                 });
-                continue;
-            }
-            if line_vis_width <= content_width {
-                if is_current {
-                    layout_lines.push(LayoutLine {
-                        text: display,
-                        has_cursor: true,
-                        cursor_pos: self.cursor_col.saturating_sub(hidden),
-                        source_line: i,
-                        source_start: hidden,
-                    });
-                } else {
-                    layout_lines.push(LayoutLine {
-                        text: display,
-                        has_cursor: false,
-                        cursor_pos: 0,
-                        source_line: i,
-                        source_start: hidden,
-                    });
-                }
             } else {
                 let chunks = word_wrap_line(&display, content_width, Some(self.segment(&display)));
-                for (chunk_index, chunk) in chunks.iter().enumerate() {
-                    // Cursor positions are display-relative (TS
-                    // `cursorPos - hiddenPrefixLength` floors at 0).
-                    let cursor_pos = self.cursor_col.saturating_sub(hidden);
-                    let is_last = chunk_index == chunks.len() - 1;
-                    let (has_cursor, adjusted) = if is_current {
-                        if is_last {
-                            (
-                                cursor_pos >= chunk.start_index,
-                                cursor_pos.saturating_sub(chunk.start_index),
-                            )
-                        } else if cursor_pos >= chunk.start_index && cursor_pos < chunk.end_index {
-                            let adj = cursor_pos - chunk.start_index;
-                            (true, adj.min(chunk.text.chars().count()))
-                        } else {
-                            (false, 0)
-                        }
+                let last = chunks.len() - 1;
+                for (index, chunk) in chunks.into_iter().enumerate() {
+                    let has_cursor = is_current
+                        && cursor_pos >= chunk.start_index
+                        && (index == last || cursor_pos < chunk.end_index);
+                    let adjusted = if !has_cursor {
+                        0
+                    } else if index == last {
+                        cursor_pos - chunk.start_index
                     } else {
-                        (false, 0)
+                        (cursor_pos - chunk.start_index).min(chunk.text.chars().count())
                     };
                     layout_lines.push(LayoutLine {
-                        text: chunk.text.clone(),
+                        text: chunk.text,
                         has_cursor,
                         cursor_pos: adjusted,
                         source_line: i,

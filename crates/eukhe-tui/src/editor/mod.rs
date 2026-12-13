@@ -486,15 +486,8 @@ impl Editor {
     }
 
     fn set_text_internal(&mut self, text: &str) {
-        let lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-        self.lines = if lines.is_empty() {
-            vec![String::new()]
-        } else {
-            lines
-        };
-        self.cursor_line = self.lines.len() - 1;
-        let col = self.lines[self.cursor_line].chars().count();
-        self.set_cursor_col(col);
+        self.lines = text.split('\n').map(str::to_string).collect();
+        self.move_to_doc_end();
         self.scroll_offset = 0;
         // A whole-text replacement has no spanning selection left.
         self.selection_anchor = None;
@@ -513,7 +506,7 @@ impl Editor {
         self.push_undo_snapshot();
         self.last_action = None;
         self.history_index = -1;
-        self.insert_text_at_cursor_internal(text);
+        self.insert_text_at_cursor_internal(&normalize_text(text));
     }
 
     pub fn add_to_history(&mut self, text: &str) {
@@ -643,57 +636,48 @@ impl Editor {
     // ---- text mutation ---------------------------------------------------
 
     fn insert_character(&mut self, ch: &str) {
-        self.insert_character_opts(ch, false);
-    }
-
-    fn insert_character_opts(&mut self, ch: &str, skip_undo_coalescing: bool) {
         self.history_index = -1;
         // Typing over an active selection replaces it in one undo step:
         // the snapshot below is taken with the selection still in place,
         // so undo restores the original text in a single press.
-        let replacing = !skip_undo_coalescing && self.has_selection();
-        if !skip_undo_coalescing {
-            let is_ws = ch.chars().any(is_whitespace_char);
-            if replacing || is_ws || self.last_action.as_ref() != Some(&LastAction::TypeWord) {
-                self.push_undo_snapshot();
-            }
-            self.last_action = Some(LastAction::TypeWord);
+        let replacing = self.has_selection();
+        if replacing
+            || ch.chars().any(is_whitespace_char)
+            || self.last_action != Some(LastAction::TypeWord)
+        {
+            self.push_undo_snapshot();
         }
+        self.last_action = Some(LastAction::TypeWord);
         if replacing {
             self.remove_selection();
         }
-        let line = self.lines[self.cursor_line].clone();
-        let (before, after) = split_at_char(&line, self.cursor_col);
+        let (before, after) = split_at_char(&self.lines[self.cursor_line], self.cursor_col);
         self.lines[self.cursor_line] = format!("{before}{ch}{after}");
         self.set_cursor_col(self.cursor_col + ch.chars().count());
         self.emit(EditorEvent::Changed(self.get_text()));
         self.maybe_autocomplete_after_insert(ch);
     }
 
+    /// Insert already normalized text. Yank keeps the ring's literal bytes.
     fn insert_text_at_cursor_internal(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        let normalized = normalize_text(text);
-        let inserted: Vec<String> = normalized.split('\n').map(str::to_string).collect();
-        let current_line = self.lines[self.cursor_line].clone();
-        let (before, after) = split_at_char(&current_line, self.cursor_col);
-        if inserted.len() == 1 {
-            self.lines[self.cursor_line] = format!("{before}{normalized}{after}");
-            self.set_cursor_col(self.cursor_col + normalized.chars().count());
+        let (mut before, after) = split_at_char(&self.lines[self.cursor_line], self.cursor_col);
+        if let Some((first, rest)) = text.split_once('\n') {
+            before.push_str(first);
+            self.lines[self.cursor_line] = before;
+            let old_len = self.lines.len();
+            let start = self.cursor_line + 1;
+            self.lines
+                .splice(start..start, rest.split('\n').map(str::to_owned));
+            self.cursor_line += self.lines.len() - old_len;
+            let last = &mut self.lines[self.cursor_line];
+            let col = last.chars().count();
+            last.push_str(&after);
+            self.set_cursor_col(col);
         } else {
-            let mut new_lines: Vec<String> = Vec::with_capacity(self.lines.len() + inserted.len());
-            new_lines.extend_from_slice(&self.lines[..self.cursor_line]);
-            new_lines.push(format!("{}{}", before, inserted[0]));
-            for mid in &inserted[1..inserted.len() - 1] {
-                new_lines.push(mid.clone());
-            }
-            new_lines.push(format!("{}{}", inserted[inserted.len() - 1], after));
-            new_lines.extend_from_slice(&self.lines[self.cursor_line + 1..]);
-            self.lines = new_lines;
-            self.cursor_line += inserted.len() - 1;
-            let last_len = inserted[inserted.len() - 1].chars().count();
-            self.set_cursor_col(last_len);
+            before.push_str(text);
+            before.push_str(&after);
+            self.lines[self.cursor_line] = before;
+            self.set_cursor_col(self.cursor_col + text.chars().count());
         }
         self.emit(EditorEvent::Changed(self.get_text()));
     }
@@ -704,11 +688,8 @@ impl Editor {
         self.last_action = None;
         self.push_undo_snapshot();
         // A newline over a selection replaces it (one undo step).
-        if self.has_selection() {
-            self.remove_selection();
-        }
-        let current_line = self.lines[self.cursor_line].clone();
-        let (before, after) = split_at_char(&current_line, self.cursor_col);
+        self.remove_selection();
+        let (before, after) = split_at_char(&self.lines[self.cursor_line], self.cursor_col);
         self.lines[self.cursor_line] = before;
         self.lines.insert(self.cursor_line + 1, after);
         self.cursor_line += 1;
@@ -757,11 +738,10 @@ impl Editor {
         // CSI-u Ctrl+letter sequences; decode them before the per-char
         // filter so newlines survive (TS handlePaste).
         let clean = normalize_text(&text_utils::decode_paste_ctrl_sequences(pasted_text));
-        let filtered_raw: String = clean
+        let mut filtered: String = clean
             .chars()
             .filter(|&c| c == '\n' || (c as u32) >= 32)
             .collect();
-        let mut filtered = filtered_raw;
         // A payload that filters to nothing (control-only bytes, empty
         // bracketed paste) changes nothing: no undo step, no selection
         // removal -- the editor stays exactly as it was.
@@ -775,29 +755,25 @@ impl Editor {
         // inspects the character before the INSERTION point, which after
         // a selection replace is the selection's start, not the live
         // cursor a forward selection leaves behind.
-        if self.has_selection() {
-            self.remove_selection();
-        }
+        self.remove_selection();
         // File paths get a leading space when following a word char.
         if filtered.starts_with(['/', '~', '.']) {
             let line = &self.lines[self.cursor_line];
             let char_before = char_at(line, self.cursor_col.saturating_sub(1));
-            if let Some(c) = char_before {
-                if c.is_alphanumeric() || c == '_' {
-                    filtered = format!(" {filtered}");
-                }
+            if char_before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                filtered.insert(0, ' ');
             }
         }
         let line_count = filtered.split('\n').count();
         if line_count > LARGE_PASTE_LINES || filtered.chars().count() > LARGE_PASTE_CHARS {
             self.paste_counter += 1;
             let id = self.paste_counter;
-            self.pastes.insert(id, filtered.clone());
             let marker = if line_count > LARGE_PASTE_LINES {
                 format!("[paste #{id} +{line_count} lines]")
             } else {
                 format!("[paste #{} {} chars]", id, filtered.chars().count())
             };
+            self.pastes.insert(id, filtered);
             self.insert_text_at_cursor_internal(&marker);
             return PasteDisposition::Marker { id };
         }

@@ -21,9 +21,7 @@ impl Editor {
     /// this, so no stale anchor can wedge Backspace or the insert path.
     #[must_use]
     pub fn has_selection(&self) -> bool {
-        self.selection_anchor.is_some_and(|anchor| {
-            anchor != (self.cursor_line, self.cursor_col) && self.selection_range().is_some()
-        })
+        self.selection_range().is_some()
     }
 
     /// Drop the selection, keeping the cursor (the plain motions and a
@@ -42,11 +40,8 @@ impl Editor {
         if anchor == cursor {
             return None;
         }
-        let (start, end) = if anchor < cursor {
-            (anchor, cursor)
-        } else {
-            (cursor, anchor)
-        };
+        let start = anchor.min(cursor);
+        let end = anchor.max(cursor);
         // The hidden bang prefix is never selectable: a cursor parked
         // inside it (a backward jump lands on the raw `!` at column 0)
         // floors the range's start at the protected column.
@@ -99,13 +94,8 @@ impl Editor {
     /// anchor at the first character (past any hidden bang prefix), the
     /// cursor at the end.
     pub(crate) fn select_all(&mut self) {
-        self.last_action = None;
-        let anchor = (0, self.line_start_col(0));
-        let last = self.lines.len() - 1;
-        let col = self.lines[last].chars().count();
-        self.selection_anchor = Some(anchor);
-        self.cursor_line = last;
-        self.set_cursor_col(col);
+        self.selection_anchor = Some((0, self.line_start_col(0)));
+        self.move_to_doc_end();
         // A prompt with nothing selectable (an empty prompt, or a bare
         // hidden `!` prefix) must not leave a zero-span anchor behind:
         // the next select motion would keep extending from it instead of
@@ -121,18 +111,10 @@ impl Editor {
         let Some(((start_line, start_col), (end_line, end_col))) = self.selection_range() else {
             return;
         };
-        if start_line == end_line {
-            let line = &self.lines[start_line];
-            let head = char_prefix(line, start_col);
-            let tail = char_suffix(line, end_col);
-            self.lines[start_line] = format!("{head}{tail}");
-        } else {
-            let head = char_prefix(&self.lines[start_line], start_col);
-            let tail = char_suffix(&self.lines[end_line], end_col);
-            let joined = format!("{head}{tail}");
-            self.lines[start_line] = joined;
-            self.lines.drain(start_line + 1..=end_line);
-        }
+        let head = char_prefix(&self.lines[start_line], start_col);
+        let tail = char_suffix(&self.lines[end_line], end_col);
+        self.lines[start_line] = format!("{head}{tail}");
+        self.lines.drain(start_line + 1..=end_line);
         self.cursor_line = start_line;
         self.set_cursor_col(start_col);
         self.selection_anchor = None;

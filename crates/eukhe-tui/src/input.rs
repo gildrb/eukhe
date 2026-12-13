@@ -98,14 +98,20 @@ pub(crate) fn request_reader_stop() {
         .lock()
         .expect("the input-reader registry lock is poisoned");
     if let Some(reader) = guard.as_ref() {
+        reader.request_stop();
+    }
+}
+
+impl Reader {
+    fn request_stop(&self) {
         // The flag is released before the wake: the reader's drain of
         // the wake pipe is a kernel round-trip whose completion
         // orders the reader's subsequent (acquire) flag load after
         // this store -- the loop-top check right after the drain
         // observes the stop even though the wake itself carried no
         // payload, so the park that follows can never miss it.
-        reader.stop.store(true, Ordering::Release);
-        if let Some(waker) = reader.waker.as_ref() {
+        self.stop.store(true, Ordering::Release);
+        if let Some(waker) = self.waker.as_ref() {
             let _ = waker.wake();
         }
     }
@@ -127,13 +133,7 @@ pub(crate) enum ReaderInput {
 /// reader (the caller stops it when its channel dies). The reader from the
 /// previous surface is stopped and joined first so it cannot steal events
 /// from the new one.
-pub(crate) fn spawn_paste_aware_reader<F>(on_input: F)
-where
-    F: FnMut(ReaderInput) -> bool + Send + 'static,
-{
-    spawn_reader(on_input);
-}
-
+///
 /// The shared reader body: one reader per process, joined across surfaces.
 /// Each chunk -- one terminal write -- is repaired and classified before
 /// any of it reaches the surface: the macOS-Terminal meta repair
@@ -142,7 +142,7 @@ where
 /// head), the guard reassembles partial sequences into key events, and
 /// [`forward`] passes the TS dispatch filters
 /// ([`filter_enhanced_key_events`]) when it delivers.
-fn spawn_reader<F>(mut on_input: F)
+pub(crate) fn spawn_paste_aware_reader<F>(mut on_input: F)
 where
     F: FnMut(ReaderInput) -> bool + Send + 'static,
 {
@@ -153,10 +153,7 @@ where
         // The same release-before-wake protocol as
         // [`request_reader_stop`]: the join below returns within one
         // loop-top check of the drained wake.
-        reader.stop.store(true, Ordering::Release);
-        if let Some(waker) = reader.waker.as_ref() {
-            let _ = waker.wake();
-        }
+        reader.request_stop();
         let _ = reader.handle.join();
     }
     let stop = Arc::new(AtomicBool::new(false));
@@ -183,18 +180,11 @@ where
             // handle (a source that failed to open the tty) the tick
             // bounds the stop latency instead.
             let timeout = guard.poll_deadline(Instant::now()).or_else(|| {
-                if thread_waker.is_none() || crate::enhanced_keys::query_in_flight() {
-                    Some(Duration::from_millis(POLL_TIMEOUT_MS))
-                } else {
-                    None
-                }
+                (thread_waker.is_none() || crate::enhanced_keys::query_in_flight())
+                    .then_some(Duration::from_millis(POLL_TIMEOUT_MS))
             });
-            match crossterm::event::poll_opt(timeout) {
-                Ok(false) => {
-                    if !forward(guard.flush_expired(Instant::now()), &mut on_input) {
-                        return;
-                    }
-                }
+            let outputs = match crossterm::event::poll_opt(timeout) {
+                Ok(false) => guard.flush_expired(Instant::now()),
                 Ok(true) => {
                     // Drain every event of this terminal write: a
                     // zero-timeout poll serves the rest of the drained
@@ -206,19 +196,13 @@ where
                     // block forever in `join()` waiting for this loop to
                     // end.
                     let mut events = Vec::new();
-                    loop {
-                        if thread_stop.load(Ordering::Acquire) {
+                    while !thread_stop.load(Ordering::Acquire) {
+                        let Ok(event) = crossterm::event::read() else {
+                            return;
+                        };
+                        events.push(event);
+                        if !matches!(crossterm::event::poll(Duration::ZERO), Ok(true)) {
                             break;
-                        }
-                        match crossterm::event::read() {
-                            Ok(event) => {
-                                events.push(event);
-                                match crossterm::event::poll(Duration::ZERO) {
-                                    Ok(true) => {}
-                                    _ => break,
-                                }
-                            }
-                            Err(_) => return,
                         }
                     }
                     // The meta repair runs on the raw chunk, BEFORE the
@@ -237,11 +221,12 @@ where
                     for event in events {
                         outputs.extend(guard.feed(event, Instant::now()));
                     }
-                    if !forward(outputs, &mut on_input) {
-                        return;
-                    }
+                    outputs
                 }
                 Err(_) => break,
+            };
+            if !forward(outputs, &mut on_input) {
+                return;
             }
         }
     });
@@ -259,16 +244,11 @@ where
 /// and forwards event by event. Returns `false` when the surface stopped
 /// the reader.
 fn forward(events: Vec<Event>, on_input: &mut dyn FnMut(ReaderInput) -> bool) -> bool {
-    if !events.is_empty() {
-        let mut text = String::new();
-        let mut burst_is_plain_text = true;
-        for event in &events {
-            match printable_text(event) {
-                Some(chunk) => text.push_str(&chunk),
-                None => burst_is_plain_text = false,
-            }
-        }
-        if burst_is_plain_text && is_raw_multiline_paste(&text) {
+    // Each event contributes at most one character: text, newline, text
+    // needs at least three. A non-text event disqualifies the whole write.
+    if events.len() >= 3 {
+        let text: Option<String> = events.iter().map(printable_text).collect();
+        if let Some(text) = text.filter(|text| is_raw_multiline_paste(text)) {
             return on_input(ReaderInput::BurstPaste(text));
         }
     }
@@ -276,12 +256,9 @@ fn forward(events: Vec<Event>, on_input: &mut dyn FnMut(ReaderInput) -> bool) ->
     // can complete mid-round, and its synthesized form must pass them
     // like an event crossterm parsed itself would (a split kitty release
     // form is dropped here too).
-    for event in filter_enhanced_key_events(events) {
-        if !on_input(ReaderInput::Event(event)) {
-            return false;
-        }
-    }
-    true
+    filter_enhanced_key_events(events)
+        .into_iter()
+        .all(|event| on_input(ReaderInput::Event(event)))
 }
 
 /// The TS enhanced-key dispatch filters, applied to one terminal write:
@@ -305,30 +282,26 @@ fn forward(events: Vec<Event>, on_input: &mut dyn FnMut(ReaderInput) -> bool) ->
 ///
 /// The pending state is chunk-local (a keypress report never spans
 /// terminal writes).
-fn filter_enhanced_key_events(events: Vec<Event>) -> Vec<Event> {
-    let mut out = Vec::with_capacity(events.len());
-    let mut pending: Option<char> = None;
-    for mut event in events {
-        if is_key_release(&event) {
+fn filter_enhanced_key_events(mut events: Vec<Event>) -> Vec<Event> {
+    let mut pending = None;
+    events.retain_mut(|event| {
+        if is_key_release(event) {
             // Dropped at dispatch (TS tui.ts), and it also clears the
             // pending: TS's emitDataSequence overwrites the pending with
             // undefined for every emitted non-matching sequence, so the
             // release form (`CSI 97;1:3u` -- modifier section present)
             // never keeps a dedup alive.
             pending = None;
-            continue;
+            return false;
         }
-        let bare_csi_u = take_bare_csi_u(&mut event);
-        let plain_press = plain_press_char(&event);
-        if !bare_csi_u && plain_press.is_some_and(|c| pending == Some(c)) {
-            // The raw-text duplicate of the bare CSI-u form (one keypress).
-            pending = None;
-            continue;
-        }
+        let bare_csi_u = take_bare_csi_u(event);
+        let plain_press = plain_press_char(event);
+        // The raw-text duplicate of the bare CSI-u form (one keypress).
+        let duplicate = !bare_csi_u && plain_press.is_some_and(|c| pending == Some(c));
         pending = plain_press.filter(|_| bare_csi_u);
-        out.push(event);
-    }
-    out
+        !duplicate
+    });
+    events
 }
 
 /// Strip the patched crossterm's `BARE_CSI_U` provenance stamp from a key
@@ -364,23 +337,16 @@ fn merge_legacy_meta_escapes(events: Vec<Event>) -> Vec<Event> {
     if crate::enhanced_keys::kitty_active() {
         return events;
     }
-    let mut out: Vec<Event> = Vec::with_capacity(events.len());
-    let mut index = 0;
-    while index < events.len() {
-        if !is_meta_escape_head(&events[index]) {
-            out.push(events[index].clone());
-            index += 1;
-            continue;
-        }
-        let (consumed, repaired) = decode_meta_escape_body(&events[index + 1..]);
-        if let Some(mut key) = repaired {
+    let mut events = events.into_iter();
+    let mut out = Vec::with_capacity(events.len());
+    while let Some(event) = events.next() {
+        if let Some((consumed, mut key)) = decode_meta_escape(&event, events.as_slice()) {
             key.modifiers |= KeyModifiers::ALT;
             out.push(Event::Key(key));
-            index += 1 + consumed;
+            events.nth(consumed - 1);
         } else {
             // Not a wrapped sequence: keep the escape (and re-scan the rest).
-            out.push(events[index].clone());
-            index += 1;
+            out.push(event);
         }
     }
     out
@@ -388,99 +354,87 @@ fn merge_legacy_meta_escapes(events: Vec<Event>) -> Vec<Event> {
 
 /// The repair's head: a bare `Esc` press (the meta wrapper ESC; the inner
 /// sequence's own bytes follow as folded `Char` events).
-fn is_meta_escape_head(event: &Event) -> bool {
-    matches!(event, Event::Key(key) if key.code == KeyCode::Esc
-        && key.kind == KeyEventKind::Press
-        && key.modifiers.is_empty())
-}
-
+///
 /// Decode the wrapped body -- the sequence's remaining bytes, which crossterm
 /// folded into plain (symbols, digits) and SHIFT-synthesized (uppercase
 /// letters) `Char` presses. Returns the consumed event count and the inner
 /// key WITHOUT the meta ALT (the caller adds it); `None` when the tail is
 /// not a known legacy sequence.
-fn decode_meta_escape_body(rest: &[Event]) -> (usize, Option<KeyEvent>) {
-    let mut body: Vec<char> = Vec::new();
-    let mut consumed = 0;
-    for event in rest {
-        let Event::Key(key) = event else { break };
-        if key.kind != KeyEventKind::Press {
+fn decode_meta_escape(head: &Event, rest: &[Event]) -> Option<(usize, KeyEvent)> {
+    let Event::Key(key) = head else {
+        return None;
+    };
+    if key.code != KeyCode::Esc || key.kind != KeyEventKind::Press || !key.modifiers.is_empty() {
+        return None;
+    }
+    let mut body = ['\0'; 16];
+    for (index, event) in rest.iter().take(body.len()).enumerate() {
+        let Event::Key(KeyEvent {
+            kind: KeyEventKind::Press,
+            code: KeyCode::Char(c),
+            modifiers,
+            ..
+        }) = event
+        else {
+            break;
+        };
+        if !modifiers.is_empty() && !modifiers.contains(KeyModifiers::SHIFT) {
             break;
         }
-        let KeyCode::Char(c) = key.code else { break };
-        if !key.modifiers.is_empty() && !key.modifiers.contains(KeyModifiers::SHIFT) {
-            break;
-        }
-        body.push(c);
-        consumed += 1;
+        body[index] = *c;
         // SS3 closes on its one designator; CSI closes on a letter, `~`,
         // or the rxvt `$`/`^` modifier-designator final byte.
-        if body[0] == 'O' && body.len() == 2 {
-            break;
-        }
-        if body[0] == '['
-            && body.len() >= 2
-            && (c == '~' || c == '$' || c == '^' || c.is_ascii_alphabetic())
+        if index > 0
+            && (body[0] == 'O'
+                || (body[0] == '[' && (matches!(c, '~' | '$' | '^') || c.is_ascii_alphabetic())))
         {
-            break;
-        }
-        if body.len() >= 16 {
-            break;
+            let key = decode_legacy_meta_sequence(&body[..=index])?;
+            return Some((index + 1, key));
         }
     }
-    (consumed, decode_legacy_meta_sequence(&body))
+    None
 }
 
 /// The inner legacy sequence (`ESC` + the body): the same forms crossterm
 /// parses natively without the wrapper, so the decoded identity matches the
 /// unwrapped byte stream (TS strips the meta ESC and matches the rest).
 fn decode_legacy_meta_sequence(body: &[char]) -> Option<KeyEvent> {
-    let inner: String = std::iter::once('\x1b')
-        .chain(body.iter().copied())
-        .collect();
-    let (code, modifiers) = match inner.as_str() {
-        "\x1bOA" | "\x1b[A" => (KeyCode::Up, KeyModifiers::NONE),
-        "\x1bOB" | "\x1b[B" => (KeyCode::Down, KeyModifiers::NONE),
-        "\x1bOC" | "\x1b[C" => (KeyCode::Right, KeyModifiers::NONE),
-        "\x1bOD" | "\x1b[D" => (KeyCode::Left, KeyModifiers::NONE),
-        "\x1bOH" | "\x1b[H" | "\x1b[7~" => (KeyCode::Home, KeyModifiers::NONE),
-        "\x1bOF" | "\x1b[F" | "\x1b[8~" => (KeyCode::End, KeyModifiers::NONE),
+    let (code, modifiers) = match body {
+        ['O', 'P'] => (KeyCode::F(1), KeyModifiers::NONE),
+        ['O', 'Q'] => (KeyCode::F(2), KeyModifiers::NONE),
+        ['O', 'R'] => (KeyCode::F(3), KeyModifiers::NONE),
+        ['O', 'S'] => (KeyCode::F(4), KeyModifiers::NONE),
+        ['[', 'Z'] => (KeyCode::BackTab, KeyModifiers::NONE),
         // rxvt-style ctrl arrows over SS3 (TS keys.ts keys.ctrl map).
-        "\x1bOa" => (KeyCode::Up, KeyModifiers::CONTROL),
-        "\x1bOb" => (KeyCode::Down, KeyModifiers::CONTROL),
-        "\x1bOc" => (KeyCode::Right, KeyModifiers::CONTROL),
-        "\x1bOd" => (KeyCode::Left, KeyModifiers::CONTROL),
-        "\x1bOP" => (KeyCode::F(1), KeyModifiers::NONE),
-        "\x1bOQ" => (KeyCode::F(2), KeyModifiers::NONE),
-        "\x1bOR" => (KeyCode::F(3), KeyModifiers::NONE),
-        "\x1bOS" => (KeyCode::F(4), KeyModifiers::NONE),
-        "\x1b[Z" => (KeyCode::BackTab, KeyModifiers::NONE),
-        "\x1b[2~" => (KeyCode::Insert, KeyModifiers::NONE),
-        "\x1b[3~" => (KeyCode::Delete, KeyModifiers::NONE),
-        "\x1b[5~" => (KeyCode::PageUp, KeyModifiers::NONE),
-        "\x1b[6~" => (KeyCode::PageDown, KeyModifiers::NONE),
         // rxvt-style shift+arrows over SS3-lite CSI (TS keys.ts
         // LEGACY_SHIFT_SEQUENCES) -- Option+Shift+Up arrives meta-wrapped on
         // those terminals.
-        "\x1b[a" => (KeyCode::Up, KeyModifiers::SHIFT),
-        "\x1b[b" => (KeyCode::Down, KeyModifiers::SHIFT),
-        "\x1b[c" => (KeyCode::Right, KeyModifiers::SHIFT),
-        "\x1b[d" => (KeyCode::Left, KeyModifiers::SHIFT),
-        "\x1b[2$" => (KeyCode::Insert, KeyModifiers::SHIFT),
-        "\x1b[3$" => (KeyCode::Delete, KeyModifiers::SHIFT),
-        "\x1b[5$" => (KeyCode::PageUp, KeyModifiers::SHIFT),
-        "\x1b[6$" => (KeyCode::PageDown, KeyModifiers::SHIFT),
-        "\x1b[7$" => (KeyCode::Home, KeyModifiers::SHIFT),
-        "\x1b[8$" => (KeyCode::End, KeyModifiers::SHIFT),
+        [prefix @ ('O' | '['), arrow @ 'a'..='d'] => {
+            let modifiers = if *prefix == 'O' {
+                KeyModifiers::CONTROL
+            } else {
+                KeyModifiers::SHIFT
+            };
+            (cursor_key(arrow.to_ascii_uppercase())?, modifiers)
+        }
+        ['O' | '[', final_char] => (cursor_key(*final_char)?, KeyModifiers::NONE),
         // rxvt-style ctrl-modified tilde finals (TS keys.ts
         // LEGACY_CTRL_SEQUENCES, the `$`/`^` complement rows).
-        "\x1b[2^" => (KeyCode::Insert, KeyModifiers::CONTROL),
-        "\x1b[3^" => (KeyCode::Delete, KeyModifiers::CONTROL),
-        "\x1b[5^" => (KeyCode::PageUp, KeyModifiers::CONTROL),
-        "\x1b[6^" => (KeyCode::PageDown, KeyModifiers::CONTROL),
-        "\x1b[7^" => (KeyCode::Home, KeyModifiers::CONTROL),
-        "\x1b[8^" => (KeyCode::End, KeyModifiers::CONTROL),
-        _ => decode_csi_with_modifier(inner.strip_prefix("\x1b[")?)?,
+        ['[', number, ending @ ('~' | '$' | '^')] => {
+            let code = match number {
+                '7' => KeyCode::Home,
+                '8' => KeyCode::End,
+                digit => numbered_key(*digit)?,
+            };
+            let modifiers = match ending {
+                '$' => KeyModifiers::SHIFT,
+                '^' => KeyModifiers::CONTROL,
+                _ => KeyModifiers::NONE,
+            };
+            (code, modifiers)
+        }
+        ['[', rest @ ..] => decode_csi_with_modifier(rest)?,
+        _ => return None,
     };
     Some(KeyEvent::new_with_kind(
         code,
@@ -489,15 +443,37 @@ fn decode_legacy_meta_sequence(body: &[char]) -> Option<KeyEvent> {
     ))
 }
 
+fn cursor_key(final_char: char) -> Option<KeyCode> {
+    Some(match final_char {
+        'A' => KeyCode::Up,
+        'B' => KeyCode::Down,
+        'C' => KeyCode::Right,
+        'D' => KeyCode::Left,
+        'H' => KeyCode::Home,
+        'F' => KeyCode::End,
+        _ => return None,
+    })
+}
+
+fn numbered_key(number: char) -> Option<KeyCode> {
+    Some(match number {
+        '2' => KeyCode::Insert,
+        '3' => KeyCode::Delete,
+        '5' => KeyCode::PageUp,
+        '6' => KeyCode::PageDown,
+        _ => return None,
+    })
+}
+
 /// `ESC [ 1;<m><final>` and `ESC [ <n>;<m>~` (the xterm modifier parameter,
 /// m-1 a bitfield: 1 shift, 2 alt, 4 ctrl). The alt bit is the meta wrapper
 /// itself, so only modifier values without it decode (1 plain, 2 shift,
 /// 5 ctrl, 6 shift+ctrl) -- with alt in the parameter TS's strip-and-match
 /// never finds a key either. Kept to the finals the product binds.
-fn decode_csi_with_modifier(rest: &str) -> Option<(KeyCode, KeyModifiers)> {
-    let (params, last) = rest.split_once(';')?;
-    let (final_index, _) = last.char_indices().next_back()?;
-    let (modifier, final_char) = last.split_at(final_index);
+fn decode_csi_with_modifier(rest: &[char]) -> Option<(KeyCode, KeyModifiers)> {
+    let (final_char, params) = rest.split_last()?;
+    let params: String = params.iter().collect();
+    let (number, modifier) = params.split_once(';')?;
     let modifiers = match modifier.parse::<u8>().ok()? {
         1 => KeyModifiers::NONE,
         2 => KeyModifiers::SHIFT,
@@ -505,21 +481,13 @@ fn decode_csi_with_modifier(rest: &str) -> Option<(KeyCode, KeyModifiers)> {
         6 => KeyModifiers::SHIFT | KeyModifiers::CONTROL,
         _ => return None,
     };
-    let code = match final_char {
-        "A" => KeyCode::Up,
-        "B" => KeyCode::Down,
-        "C" => KeyCode::Right,
-        "D" => KeyCode::Left,
-        "H" => KeyCode::Home,
-        "F" => KeyCode::End,
-        "~" => match params {
-            "2" => KeyCode::Insert,
-            "3" => KeyCode::Delete,
-            "5" => KeyCode::PageUp,
-            "6" => KeyCode::PageDown,
-            _ => return None,
-        },
-        _ => return None,
+    let code = if *final_char == '~' {
+        let [digit] = number.as_bytes() else {
+            return None;
+        };
+        numbered_key(char::from(*digit))?
+    } else {
+        cursor_key(*final_char)?
     };
     Some((code, modifiers))
 }
@@ -559,7 +527,7 @@ fn plain_press_char(event: &Event) -> Option<char> {
 /// escape sequences, alt/shift-modified keys, key releases -- marks the
 /// burst as not a raw paste (TS `isRawMultilinePaste` bails on any escape
 /// byte).
-fn printable_text(event: &Event) -> Option<String> {
+fn printable_text(event: &Event) -> Option<char> {
     let Event::Key(key) = event else {
         return None;
     };
@@ -575,54 +543,27 @@ fn printable_text(event: &Event) -> Option<String> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     match key.code {
-        KeyCode::Char(c) => {
-            if ctrl {
-                // The Ctrl+letter key IS the control byte a pasted stream
-                // carries (LF is Ctrl+J); the editor's paste filter drops
-                // the non-newline ones, TS parity.
-                if c.is_ascii_lowercase() {
-                    char::from_u32(u32::from(c) - 96).map(String::from)
-                } else if c.is_ascii_uppercase() {
-                    char::from_u32(u32::from(c) - 64).map(String::from)
-                } else {
-                    None
-                }
-            } else if !shift || c.is_uppercase() {
-                Some(c.to_string())
-            } else {
-                None
-            }
-        }
-        KeyCode::Enter if !ctrl && !shift => Some("\r".to_string()),
-        KeyCode::Tab if !ctrl && !shift => Some("\t".to_string()),
+        // The Ctrl+letter key IS the control byte a pasted stream
+        // carries (LF is Ctrl+J); the editor's paste filter drops
+        // the non-newline ones, TS parity.
+        KeyCode::Char(c) if ctrl => control_letter(c),
+        KeyCode::Char(c) if !shift || c.is_uppercase() => Some(c),
+        KeyCode::Enter if !ctrl && !shift => Some('\r'),
+        KeyCode::Tab if !ctrl && !shift => Some('\t'),
         _ => None,
     }
+}
+
+pub(crate) fn control_letter(c: char) -> Option<char> {
+    c.is_ascii_alphabetic()
+        .then(|| char::from(c.to_ascii_uppercase() as u8 - b'@'))
 }
 
 /// TS `isRawMultilinePaste`: the chunk must carry text on both sides of a
 /// newline run -- a leading or trailing Enter alone is ordinary key input,
 /// not evidence of a multi-line paste.
 fn is_raw_multiline_paste(text: &str) -> bool {
-    let is_newline = |c: char| c == '\n' || c == '\r';
-    let chars: Vec<char> = text.chars().collect();
-    let mut newline_run_start: Option<usize> = None;
-    for (index, &c) in chars.iter().enumerate() {
-        if is_newline(c) {
-            if newline_run_start.is_none() {
-                newline_run_start = Some(index);
-            }
-        } else {
-            // A non-newline after a run that follows a non-newline closes
-            // the match.
-            if let Some(run) = newline_run_start {
-                if run > 0 {
-                    return true;
-                }
-                newline_run_start = None;
-            }
-        }
-    }
-    false
+    text.trim_matches(['\n', '\r']).contains(['\n', '\r'])
 }
 
 #[cfg(test)]
@@ -638,32 +579,23 @@ mod tests {
     fn printable_text_reconstructs_the_pasted_bytes() {
         use KeyModifiers as M;
         // Plain characters (typed and pasted).
-        assert_eq!(
-            printable_text(&key(KeyCode::Char('a'), M::NONE)),
-            Some("a".into())
-        );
+        assert_eq!(printable_text(&key(KeyCode::Char('a'), M::NONE)), Some('a'));
         assert_eq!(
             printable_text(&key(KeyCode::Char('A'), M::SHIFT)),
-            Some("A".into())
+            Some('A')
         );
         // Enter is CR and Tab is TAB: the editor's paste filter folds them.
-        assert_eq!(
-            printable_text(&key(KeyCode::Enter, M::NONE)),
-            Some("\r".into())
-        );
-        assert_eq!(
-            printable_text(&key(KeyCode::Tab, M::NONE)),
-            Some("\t".into())
-        );
+        assert_eq!(printable_text(&key(KeyCode::Enter, M::NONE)), Some('\r'));
+        assert_eq!(printable_text(&key(KeyCode::Tab, M::NONE)), Some('\t'));
         // Ctrl+letters are the control bytes of the stream (LF is Ctrl+J);
         // handle_paste drops the non-newline ones, TS parity.
         assert_eq!(
             printable_text(&key(KeyCode::Char('j'), M::CONTROL)),
-            Some("\n".into())
+            Some('\n')
         );
         assert_eq!(
             printable_text(&key(KeyCode::Char('I'), M::CONTROL)),
-            Some("\t".into())
+            Some('\t')
         );
     }
 
@@ -1156,7 +1088,7 @@ mod tests {
                     let ReaderInput::Event(event) = input else {
                         panic!("a single-line burst is not a paste: {input:?}");
                     };
-                    delivered.push_str(&printable_text(&event).expect("a plain character"));
+                    delivered.push(printable_text(&event).expect("a plain character"));
                 }
             }
             assert_eq!(

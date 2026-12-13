@@ -5,13 +5,6 @@ use super::{Editor, EditorEvent, LastAction};
 
 impl Editor {
     pub(crate) fn handle_backspace(&mut self) {
-        // A selection backspaces the selection, like every standard
-        // editor (the whole selection is one undo step).
-        if self.has_selection() {
-            self.delete_selection().ok();
-            return;
-        }
-        self.history_index = -1;
         self.last_action = None;
         let line = self.lines[self.cursor_line].clone();
         // The hidden bang prefix protects the line's head (TS
@@ -33,22 +26,13 @@ impl Editor {
             self.set_cursor_col(0);
         } else if self.cursor_line > 0 {
             self.push_undo_snapshot();
-            let joined_line = self.lines.remove(self.cursor_line);
-            self.cursor_line -= 1;
-            let previous_len = self.lines[self.cursor_line].chars().count();
-            self.lines[self.cursor_line].push_str(&joined_line);
-            self.set_cursor_col(previous_len);
+            self.join_previous_line();
         }
         self.emit(EditorEvent::Changed(self.get_text()));
         self.refresh_autocomplete_after_edit(true);
     }
 
     pub(crate) fn handle_forward_delete(&mut self) {
-        if self.has_selection() {
-            self.delete_selection().ok();
-            return;
-        }
-        self.history_index = -1;
         self.last_action = None;
         let current_line = self.lines[self.cursor_line].clone();
         if self.cursor_col < current_line.chars().count() {
@@ -66,19 +50,13 @@ impl Editor {
             self.lines[self.cursor_line] = format!("{before}{after}");
         } else if self.cursor_line < self.lines.len() - 1 {
             self.push_undo_snapshot();
-            let next_line = self.lines.remove(self.cursor_line + 1);
-            self.lines[self.cursor_line].push_str(&next_line);
+            self.join_next_line();
         }
         self.emit(EditorEvent::Changed(self.get_text()));
         self.refresh_autocomplete_after_edit(true);
     }
 
     pub(crate) fn delete_to_start_of_line(&mut self) {
-        if self.has_selection() {
-            self.delete_selection().ok();
-            return;
-        }
-        self.history_index = -1;
         let current_line = self.lines[self.cursor_line].clone();
         // The kill starts after the hidden bang prefix (TS
         // `deleteToStartOfLine` kills from the line start, prefix kept).
@@ -98,28 +76,13 @@ impl Editor {
             self.set_cursor_col(line_start);
         } else if self.cursor_line > 0 {
             self.push_undo_snapshot();
-            self.kill_ring.push(
-                "\n",
-                true,
-                self.last_action.as_ref() == Some(&LastAction::Kill),
-            );
-            self.last_action = Some(LastAction::Kill);
-            let joined_line = self.lines.remove(self.cursor_line);
-            self.cursor_line -= 1;
-            let previous_len = self.lines[self.cursor_line].chars().count();
-            self.lines[self.cursor_line].push_str(&joined_line);
-            self.set_cursor_col(previous_len);
+            self.kill_newline_backward();
         }
         self.emit(EditorEvent::Changed(self.get_text()));
         self.refresh_autocomplete_after_edit(false);
     }
 
     pub(crate) fn delete_to_end_of_line(&mut self) {
-        if self.has_selection() {
-            self.delete_selection().ok();
-            return;
-        }
-        self.history_index = -1;
         let current_line = self.lines[self.cursor_line].clone();
         let line_len = current_line.chars().count();
         if self.cursor_col < line_len {
@@ -134,40 +97,18 @@ impl Editor {
             self.lines[self.cursor_line] = before;
         } else if self.cursor_line < self.lines.len() - 1 {
             self.push_undo_snapshot();
-            self.kill_ring.push(
-                "\n",
-                false,
-                self.last_action.as_ref() == Some(&LastAction::Kill),
-            );
-            self.last_action = Some(LastAction::Kill);
-            let next_line = self.lines.remove(self.cursor_line + 1);
-            self.lines[self.cursor_line].push_str(&next_line);
+            self.kill_newline_forward();
         }
         self.emit(EditorEvent::Changed(self.get_text()));
         self.refresh_autocomplete_after_edit(false);
     }
 
     pub(crate) fn delete_word_backwards(&mut self) {
-        if self.has_selection() {
-            self.delete_selection().ok();
-            return;
-        }
-        self.history_index = -1;
         let current_line = self.lines[self.cursor_line].clone();
         if self.cursor_col == 0 {
             if self.cursor_line > 0 {
                 self.push_undo_snapshot();
-                self.kill_ring.push(
-                    "\n",
-                    true,
-                    self.last_action.as_ref() == Some(&LastAction::Kill),
-                );
-                self.last_action = Some(LastAction::Kill);
-                let joined_line = self.lines.remove(self.cursor_line);
-                self.cursor_line -= 1;
-                let previous_len = self.lines[self.cursor_line].chars().count();
-                self.lines[self.cursor_line].push_str(&joined_line);
-                self.set_cursor_col(previous_len);
+                self.kill_newline_backward();
             }
         } else {
             self.push_undo_snapshot();
@@ -190,24 +131,12 @@ impl Editor {
     }
 
     pub(crate) fn delete_word_forward(&mut self) {
-        if self.has_selection() {
-            self.delete_selection().ok();
-            return;
-        }
-        self.history_index = -1;
         let current_line = self.lines[self.cursor_line].clone();
         let line_len = current_line.chars().count();
         if self.cursor_col >= line_len {
             if self.cursor_line < self.lines.len() - 1 {
                 self.push_undo_snapshot();
-                self.kill_ring.push(
-                    "\n",
-                    false,
-                    self.last_action.as_ref() == Some(&LastAction::Kill),
-                );
-                self.last_action = Some(LastAction::Kill);
-                let next_line = self.lines.remove(self.cursor_line + 1);
-                self.lines[self.cursor_line].push_str(&next_line);
+                self.kill_newline_forward();
             }
         } else {
             self.push_undo_snapshot();
@@ -227,6 +156,38 @@ impl Editor {
         self.refresh_autocomplete_after_edit(false);
     }
 
+    fn kill_newline_backward(&mut self) {
+        self.kill_ring.push(
+            "\n",
+            /*prepend*/ true,
+            self.last_action == Some(LastAction::Kill),
+        );
+        self.last_action = Some(LastAction::Kill);
+        self.join_previous_line();
+    }
+
+    fn kill_newline_forward(&mut self) {
+        self.kill_ring.push(
+            "\n",
+            /*prepend*/ false,
+            self.last_action == Some(LastAction::Kill),
+        );
+        self.last_action = Some(LastAction::Kill);
+        self.join_next_line();
+    }
+
+    fn join_previous_line(&mut self) {
+        self.cursor_line -= 1;
+        let previous_len = self.lines[self.cursor_line].chars().count();
+        self.join_next_line();
+        self.set_cursor_col(previous_len);
+    }
+
+    fn join_next_line(&mut self) {
+        let next_line = self.lines.remove(self.cursor_line + 1);
+        self.lines[self.cursor_line].push_str(&next_line);
+    }
+
     pub(crate) fn yank(&mut self) {
         if self.kill_ring.is_empty() {
             return;
@@ -237,10 +198,7 @@ impl Editor {
         // wrong range.
         self.selection_anchor = None;
         self.push_undo_snapshot();
-        let text = self.kill_ring.peek().unwrap_or_default().to_string();
-        self.insert_yanked_text(&text);
-        self.last_action = Some(LastAction::Yank);
-        self.refresh_autocomplete_after_edit(false);
+        self.insert_yanked_text();
     }
 
     pub(crate) fn yank_pop(&mut self) {
@@ -251,35 +209,15 @@ impl Editor {
         self.push_undo_snapshot();
         self.delete_yanked_text();
         self.kill_ring.rotate();
-        let text = self.kill_ring.peek().unwrap_or_default().to_string();
-        self.insert_yanked_text(&text);
-        self.last_action = Some(LastAction::Yank);
-        self.refresh_autocomplete_after_edit(false);
+        self.insert_yanked_text();
     }
 
-    fn insert_yanked_text(&mut self, text: &str) {
+    fn insert_yanked_text(&mut self) {
+        let text = self.kill_ring.peek().unwrap_or_default().to_owned();
         self.history_index = -1;
-        let parts: Vec<&str> = text.split('\n').collect();
-        if parts.len() == 1 {
-            let current_line = self.lines[self.cursor_line].clone();
-            let (before, after) = split_at_char(&current_line, self.cursor_col);
-            self.lines[self.cursor_line] = format!("{before}{text}{after}");
-            self.set_cursor_col(self.cursor_col + text.chars().count());
-        } else {
-            let current_line = self.lines[self.cursor_line].clone();
-            let (before, after) = split_at_char(&current_line, self.cursor_col);
-            self.lines[self.cursor_line] = format!("{}{}", before, parts[0]);
-            for (i, mid) in parts[1..parts.len() - 1].iter().enumerate() {
-                self.lines.insert(self.cursor_line + 1 + i, mid.to_string());
-            }
-            let last_index = self.cursor_line + parts.len() - 1;
-            self.lines
-                .insert(last_index, format!("{}{}", parts[parts.len() - 1], after));
-            self.cursor_line = last_index;
-            let last_len = parts[parts.len() - 1].chars().count();
-            self.set_cursor_col(last_len);
-        }
-        self.emit(EditorEvent::Changed(self.get_text()));
+        self.insert_text_at_cursor_internal(&text);
+        self.last_action = Some(LastAction::Yank);
+        self.refresh_autocomplete_after_edit(false);
     }
 
     fn delete_yanked_text(&mut self) {

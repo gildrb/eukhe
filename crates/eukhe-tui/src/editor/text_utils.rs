@@ -23,31 +23,20 @@ pub(crate) fn decode_paste_ctrl_sequences(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'\x1b' && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+        if bytes[i..].starts_with(b"\x1b[") {
             let mut j = i + 2;
             let mut codepoint = 0u32;
-            let mut digits = false;
             while j < bytes.len() && bytes[j].is_ascii_digit() {
                 codepoint = codepoint * 10 + u32::from(bytes[j] - b'0');
-                digits = true;
                 j += 1;
             }
-            if digits && j + 2 < bytes.len() {
-                let suffix = &bytes[j..j + 3];
-                if suffix == b";5u" {
-                    let decoded = if (97..=122).contains(&codepoint) {
-                        char::from_u32(codepoint - 96)
-                    } else if (65..=90).contains(&codepoint) {
-                        char::from_u32(codepoint - 64)
-                    } else {
-                        None
-                    };
-                    if let Some(decoded) = decoded {
-                        out.push(decoded);
-                        i = j + 3;
-                        continue;
-                    }
-                }
+            if let Some(decoded) = char::from_u32(codepoint)
+                .and_then(crate::input::control_letter)
+                .filter(|_| bytes[j..].starts_with(b";5u"))
+            {
+                out.push(decoded);
+                i = j + 3;
+                continue;
             }
         }
         // Push the full UTF-8 char starting at this byte.
@@ -60,114 +49,57 @@ pub(crate) fn decode_paste_ctrl_sequences(text: &str) -> String {
 
 /// Split a string at a char (not byte) index.
 pub(crate) fn split_at_char(s: &str, char_idx: usize) -> (String, String) {
-    let mut left = String::new();
-    let mut count = 0usize;
-    for c in s.chars() {
-        if count < char_idx {
-            left.push(c);
-            count += 1;
-        } else {
-            break;
-        }
-    }
-    let right: String = s.chars().skip(char_idx).collect();
-    (left, right)
+    let byte = s
+        .char_indices()
+        .nth(char_idx)
+        .map_or(s.len(), |(index, _)| index);
+    let (left, right) = s.split_at(byte);
+    (left.to_owned(), right.to_owned())
 }
 
 pub(crate) fn char_prefix(s: &str, char_idx: usize) -> String {
-    split_at_char(s, char_idx).0
+    s.chars().take(char_idx).collect()
 }
 
 pub(crate) fn char_suffix(s: &str, char_idx: usize) -> String {
-    split_at_char(s, char_idx).1
+    s.chars().skip(char_idx).collect()
 }
 
 pub(crate) fn char_at(s: &str, char_idx: usize) -> Option<char> {
     s.chars().nth(char_idx)
 }
 
-/// Find `needle` (single char) after a char index.
-pub(crate) fn char_find_after(line: &str, from_char: usize, needle: &str) -> Option<usize> {
-    let n = needle.chars().next()?;
-    if from_char == usize::MAX {
-        return line.chars().position(|c| c == n);
-    }
-    line.chars()
-        .enumerate()
-        .skip_while(|(i, _)| *i <= from_char)
-        .find(|(_, c)| *c == n)
-        .map(|(i, _)| i)
-}
-
-pub(crate) fn char_find_before(line: &str, from_char: usize, needle: &str) -> Option<usize> {
-    let n = needle.chars().next()?;
-    let limit = if from_char == usize::MAX {
-        line.chars().count()
-    } else {
-        from_char
-    };
-    line.chars()
-        .take(limit)
-        .collect::<Vec<_>>()
-        .iter()
-        .rposition(|&c| c == n)
-}
-
 /// Decode a printable character from a key id ("" for control keys).
 pub(crate) fn decode_printable(input: &str) -> Option<String> {
     let (mods, key) = split_key_id(input);
-    if !matches!(mods.as_str(), "" | "shift") {
+    let printable = if key == "space" { " " } else { key };
+    if !matches!(mods, "" | "shift") || printable.chars().count() != 1 {
         return None;
     }
-    let printable = match key.as_str() {
-        "space" => " ".to_string(),
-        "enter" | "tab" | "escape" | "backspace" | "delete" | "up" | "down" | "left" | "right"
-        | "home" | "end" | "pageUp" | "pageDown" => return None,
-        k => k.to_string(),
-    };
-    if printable.chars().count() == 1 {
-        if mods == "shift" {
-            return Some(printable.to_uppercase());
-        }
-        Some(printable)
+    if mods == "shift" {
+        Some(printable.to_uppercase())
     } else {
-        None
+        Some(printable.to_owned())
     }
 }
 
-fn split_key_id(input: &str) -> (String, String) {
+fn split_key_id(input: &str) -> (&str, &str) {
     // `+` is itself a key id (shift+= on a US layout): a TRAILING
     // separator is the literal plus key, never an empty segment (`+` ->
     // key `+`, `ctrl++` -> ctrl + `+`). TS needs no such rule -- its
     // printable insert reads the raw character before key-id parsing.
-    let parts: Vec<&str> = input.split('+').collect();
-    if parts.len() > 1 && parts[parts.len() - 1].is_empty() {
-        return (parts[..parts.len() - 2].join("+"), "+".to_string());
+    if let Some(prefix) = input.strip_suffix('+') {
+        return (prefix.rsplit_once('+').map_or("", |(mods, _)| mods), "+");
     }
-    if parts.len() > 1 {
-        (
-            parts[..parts.len() - 1].join("+"),
-            parts[parts.len() - 1].to_string(),
-        )
-    } else {
-        (String::new(), input.to_string())
-    }
+    input.rsplit_once('+').unwrap_or(("", input))
 }
 
 /// Match `(?:^|[ \t])(?:@|...)...` symbol-token suffix used for @/# autocomplete.
 pub(crate) fn ends_with_symbol_token(text: &str) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
-        return false;
-    }
-    // find last whitespace boundary
-    let start = chars
-        .iter()
-        .rposition(|&c| c == ' ' || c == '\t')
-        .map_or(0, |p| p + 1);
-    let token: String = chars[start..].iter().collect();
-    let mut tchars = token.chars();
-    matches!(tchars.next(), Some('@' | '#')) && !token.contains(char::is_whitespace)
+    let token = text
+        .rsplit_once([' ', '\t'])
+        .map_or(text, |(_, token)| token);
+    token.starts_with(['@', '#']) && !token.contains(char::is_whitespace)
 }
 
 #[cfg(test)]
