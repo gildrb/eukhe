@@ -11,7 +11,7 @@ use std::time::Duration;
 use futures::{SinkExt, StreamExt};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{self, HeaderValue};
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
@@ -36,6 +36,13 @@ const PAIR_WAIT: Duration = Duration::from_secs(10);
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 type Body = Full<Bytes>;
+
+/// The text of `name`'s header: the request's first value when it reads
+/// as text, else none (a header hyper keeps but does not spell as text is
+/// treated as absent, as every check here did).
+fn header_text(headers: &HeaderMap, name: HeaderName) -> Option<&str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
 
 /// Accept connections until the task is dropped; each runs on its own
 /// task.
@@ -72,10 +79,7 @@ fn route<L: DaemonLauncher>(
     config: Arc<DashboardConfig>,
     launcher: Arc<L>,
 ) -> Response<Body> {
-    let host = request
-        .headers()
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
+    let host = header_text(request.headers(), header::HOST)
         .map(str::to_string)
         .or_else(|| request.uri().authority().map(ToString::to_string))
         .unwrap_or_default();
@@ -86,10 +90,7 @@ fn route<L: DaemonLauncher>(
     let path = request.uri().path().to_string();
     if path.ends_with(SOCKET_PATH) {
         let headers = request.headers();
-        let origin = headers
-            .get(header::ORIGIN)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default();
+        let origin = header_text(headers, header::ORIGIN).unwrap_or_default();
         // A forwarder that rewrites `Host` to this address (porthmeus) names the
         // public authority the page was served under; the nearest
         // forwarder's value is the last one.
@@ -118,14 +119,10 @@ fn route<L: DaemonLauncher>(
     // Every load revalidates (`no-cache`): the entity tag answers an
     // unchanged file with 304, and a new eukhe build serves new files
     // under the same names.
-    let unchanged = request
-        .headers()
-        .get(header::IF_NONE_MATCH)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|tags| {
-            tags.split(',')
-                .any(|tag| tag.trim().trim_start_matches("W/") == asset.etag)
-        });
+    let unchanged = header_text(request.headers(), header::IF_NONE_MATCH).is_some_and(|tags| {
+        tags.split(',')
+            .any(|tag| tag.trim().trim_start_matches("W/") == asset.etag)
+    });
     let mut response = if unchanged {
         let mut response = Response::new(Full::new(Bytes::new()));
         *response.status_mut() = StatusCode::NOT_MODIFIED;
@@ -164,9 +161,7 @@ fn upgrade<L: DaemonLauncher>(
     launcher: Arc<L>,
 ) -> Response<Body> {
     let headers = request.headers();
-    let wants_websocket = headers
-        .get(header::UPGRADE)
-        .and_then(|value| value.to_str().ok())
+    let wants_websocket = header_text(headers, header::UPGRADE)
         .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
     let version_13 = headers
         .get(header::SEC_WEBSOCKET_VERSION)

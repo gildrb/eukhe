@@ -367,15 +367,20 @@ impl Gate {
                 &mut event
             }
         };
-        disk.spell(&mut event);
-        event.bool(equal(self.presented.as_ref(), stored(disk).as_ref()));
-        self.step(&mut event)
+        self.seal(event, disk)
     }
 
     /// A later text frame of the socket, with the token file as `disk`.
     pub(crate) fn frame(&mut self, disk: &Disk) -> Verdict {
         let mut event = Writer::new();
         event.tag(1);
+        self.seal(event, disk)
+    }
+
+    /// The end every event carries: the token file as spelled now, then
+    /// whether the socket's token still equals it, then the stepper's
+    /// verdict.
+    fn seal(&mut self, mut event: Writer, disk: &Disk) -> Verdict {
         disk.spell(&mut event);
         event.bool(equal(self.presented.as_ref(), stored(disk).as_ref()));
         self.step(&mut event)

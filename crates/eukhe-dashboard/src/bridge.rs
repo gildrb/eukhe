@@ -21,7 +21,7 @@ use eukhe_types::daemon::{
     StreamingBehavior,
 };
 use eukhe_types::effects::{
-    ledger_text, run_report_text, RanEffectsReply, RunReport, UnknownEffectsReply,
+    ledger_text, run_report_text, RanEffectsReply, RunReport, UnknownEffect, UnknownEffectsReply,
 };
 use eukhe_types::undo::{diff_text, undo_text, TurnDiffReply, UndoReply};
 use futures::{Sink, SinkExt, Stream, StreamExt};
@@ -101,13 +101,30 @@ impl Binding {
             } => Some(active_session_id),
         }
     }
+
+    /// Whether the tab's binding is `active_session_id`'s.
+    fn binds(&self, active_session_id: &str) -> bool {
+        self.active_session_id() == Some(active_session_id)
+    }
+
+    /// Whether an open of `active_session_id` is still attaching it (its
+    /// events wait in the binding).
+    fn opening(&self, active_session_id: &str) -> bool {
+        matches!(
+            self,
+            Binding::Opening {
+                active_session_id: opening,
+                ..
+            } if opening == active_session_id
+        )
+    }
 }
 
 /// An event that came while its session was being opened.
 struct HeldEvent {
     event: Box<SessionEvent>,
-    /// The daemon's event sequence; 0 when it gave none.
-    sequence: u64,
+    /// The daemon's event sequence; `None` when it gave none.
+    sequence: Option<u64>,
 }
 
 /// What a request answers.
@@ -289,16 +306,16 @@ impl Tab {
     }
 
     /// Queue one event of the bound session with its cursor, unless the
-    /// snapshot the tab holds already has it. `sequence` 0: the daemon
-    /// gave none. A `run_report` carries the end-of-run message's text,
-    /// the words every surface shows.
-    fn send_event(&self, event: &SessionEvent, sequence: u64, stream: &EventStream) {
-        if sequence != 0 && sequence <= stream.snapshot_sequence {
+    /// snapshot the tab holds already has it. `sequence` `None`: the
+    /// daemon gave none. A `run_report` carries the end-of-run message's
+    /// text, the words every surface shows.
+    fn send_event(&self, event: &SessionEvent, sequence: Option<u64>, stream: &EventStream) {
+        if sequence.is_some_and(|sequence| sequence <= stream.snapshot_sequence) {
             return;
         }
         self.send(&ServerFrame::Event {
             event,
-            cursor: (sequence != 0).then_some(EventCursor {
+            cursor: sequence.map(|sequence| EventCursor {
                 generation: stream.generation.as_deref(),
                 sequence,
             }),
@@ -374,10 +391,7 @@ impl Tab {
                 let sessions = self.root_sessions().await?;
                 let target = match (session_id, path) {
                     (Some(session_id), None) => Target::Saved {
-                        saved: sessions
-                            .into_iter()
-                            .find(|saved| saved.id == session_id)
-                            .with_context(|| format!("no saved root session {session_id}"))?,
+                        saved: root_session(sessions, &session_id)?,
                         resume,
                     },
                     (None, Some(path)) => Target::Saved {
@@ -516,7 +530,7 @@ impl Tab {
                         let reply = TextReply::of(&addressed);
                         let data = self.client.request_ok(addressed).await?;
                         match reply {
-                            Some(reply) => with_text(reply, data).map(Answer::Data),
+                            Some(reply) => with_text(reply, kind, data).map(Answer::Data),
                             None => Ok(Answer::Data(data)),
                         }
                     }
@@ -590,18 +604,16 @@ impl Tab {
                     attached_clients,
                 }) = self.live_worker(&saved).await?
                 {
-                    let here =
-                        self.binding().active_session_id() == Some(active_session_id.as_str());
-                    let others = attached_clients.saturating_sub(u32::from(here));
-                    anyhow::ensure!(
-                        others == 0,
-                        "the chat is open in another window: close it there first"
-                    );
-                    // The tab lets its own chat go before its worker stops.
+                    // One look at the tab's binding decides both whether
+                    // another window has the chat and whether the tab lets
+                    // its own go before the worker stops.
                     let let_go = {
                         let mut binding = self.binding();
-                        let bound_here =
-                            binding.active_session_id() == Some(active_session_id.as_str());
+                        let bound_here = binding.binds(&active_session_id);
+                        anyhow::ensure!(
+                            attached_clients.saturating_sub(u32::from(bound_here)) == 0,
+                            "the chat is open in another window: close it there first"
+                        );
                         if bound_here {
                             *binding = Binding::Unbound;
                         }
@@ -629,15 +641,7 @@ impl Tab {
                     })
                     .await
                     .context("delete the chat")?;
-                if deleted.get("ok").and_then(Value::as_bool) == Some(false) {
-                    anyhow::bail!(
-                        "{}",
-                        deleted
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .unwrap_or("the daemon did not delete the chat")
-                    );
-                }
+                catalog_ok(&deleted, "the daemon did not delete the chat")?;
                 Ok(Answer::Data(json!({ "deleted": session_id })))
             }
             Request::Rename { session_id, name } => {
@@ -670,15 +674,7 @@ impl Tab {
                         })
                         .await
                         .context("rename the chat")?;
-                    if renamed.get("ok").and_then(Value::as_bool) == Some(false) {
-                        anyhow::bail!(
-                            "{}",
-                            renamed
-                                .get("error")
-                                .and_then(Value::as_str)
-                                .unwrap_or("the daemon did not rename the chat")
-                        );
-                    }
+                    catalog_ok(&renamed, "the daemon did not rename the chat")?;
                 }
                 Ok(Answer::Data(json!({ "renamed": session_id, "name": name })))
             }
@@ -687,11 +683,7 @@ impl Tab {
 
     /// The saved root session `session_id` names.
     async fn saved_root(&self, session_id: &str) -> anyhow::Result<SavedSession> {
-        self.root_sessions()
-            .await?
-            .into_iter()
-            .find(|saved| saved.id == session_id)
-            .with_context(|| format!("no saved root session {session_id}"))
+        root_session(self.root_sessions().await?, session_id)
     }
 
     /// The worker that hosts `saved`'s file, if any: the daemon's list
@@ -827,8 +819,7 @@ impl Tab {
             Ok(attached) => attached,
             Err(error) => {
                 let mut binding = self.binding();
-                if matches!(&*binding, Binding::Opening { active_session_id: opening, .. } if *opening == active_session_id)
-                {
+                if binding.opening(&active_session_id) {
                     *binding = Binding::Unbound;
                 }
                 return Err(error);
@@ -905,7 +896,7 @@ impl Tab {
         let mut binding = self.binding();
         // The session is gone or moved: the tab opens it again.
         let resync = |binding: &mut Binding, active_session_id: &str, reason: String| {
-            if binding.active_session_id() == Some(active_session_id) {
+            if binding.binds(active_session_id) {
                 *binding = Binding::Unbound;
                 self.send(&ServerFrame::Resync { reason });
             }
@@ -915,20 +906,21 @@ impl Tab {
                 active_session_id,
                 event,
                 meta_sequence,
-            } => match &mut *binding {
-                Binding::Bound {
-                    active_session_id: bound,
-                    stream,
-                } if *bound == active_session_id => self.send_event(&event, meta_sequence, stream),
-                Binding::Opening {
-                    active_session_id: opening,
-                    held,
-                } if *opening == active_session_id => held.push(HeldEvent {
-                    event,
-                    sequence: meta_sequence,
-                }),
-                Binding::Unbound | Binding::Opening { .. } | Binding::Bound { .. } => {}
-            },
+            } => {
+                // The daemon's 0 means it gave no sequence.
+                let sequence = (meta_sequence != 0).then_some(meta_sequence);
+                match &mut *binding {
+                    Binding::Bound {
+                        active_session_id: bound,
+                        stream,
+                    } if *bound == active_session_id => self.send_event(&event, sequence, stream),
+                    Binding::Opening {
+                        active_session_id: opening,
+                        held,
+                    } if *opening == active_session_id => held.push(HeldEvent { event, sequence }),
+                    Binding::Unbound | Binding::Opening { .. } | Binding::Bound { .. } => {}
+                }
+            }
             DaemonClientEvent::SessionClosed {
                 active_session_id,
                 reason,
@@ -1004,20 +996,35 @@ impl TextReply {
             None
         }
     }
-
-    fn kind(self) -> &'static str {
-        match self {
-            Self::RanEffects => "get_ran_effects",
-            Self::UnknownEffects => "get_unknown_effects",
-            Self::Undo => "undo_turn",
-            Self::TurnDiff => "get_turn_diff",
-        }
-    }
 }
 
-/// `data` with `text`: the words every surface shows for `reply`.
-fn with_text(reply: TextReply, data: Value) -> anyhow::Result<Value> {
-    let kind = reply.kind();
+/// The saved root session `session_id` names among `sessions`.
+fn root_session(sessions: Vec<SavedSession>, session_id: &str) -> anyhow::Result<SavedSession> {
+    sessions
+        .into_iter()
+        .find(|saved| saved.id == session_id)
+        .with_context(|| format!("no saved root session {session_id}"))
+}
+
+/// The catalog's answer to a delete or a rename: a reply that says
+/// `ok: false` carries the daemon's own reason, or `missing` when it
+/// gives none.
+fn catalog_ok(reply: &Value, missing: &str) -> anyhow::Result<()> {
+    if reply.get("ok").and_then(Value::as_bool) == Some(false) {
+        anyhow::bail!(
+            "{}",
+            reply
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or(missing)
+        );
+    }
+    Ok(())
+}
+
+/// `data` with `text`: the words every surface shows for `reply`, whose
+/// command is `kind` (its wire name, for the error texts).
+fn with_text(reply: TextReply, kind: &str, data: Value) -> anyhow::Result<Value> {
     let read = || format!("read the {kind} reply");
     let text = match reply {
         TextReply::RanEffects => {
@@ -1026,14 +1033,12 @@ fn with_text(reply: TextReply, data: Value) -> anyhow::Result<Value> {
         }
         TextReply::UnknownEffects => {
             let reply = UnknownEffectsReply::deserialize(&data).with_context(read)?;
-            let mut text = String::new();
-            for (index, effect) in reply.effects.iter().enumerate() {
-                if index > 0 {
-                    text.push('\n');
-                }
-                text.push_str(&effect.line());
-            }
-            text
+            reply
+                .effects
+                .iter()
+                .map(UnknownEffect::line)
+                .collect::<Vec<_>>()
+                .join("\n")
         }
         TextReply::Undo => {
             let reply = UndoReply::deserialize(&data).with_context(read)?;
