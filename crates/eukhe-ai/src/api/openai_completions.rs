@@ -18,37 +18,30 @@ mod tags;
 #[cfg(test)]
 mod tests;
 
-use eukhe_chord::context::AbortSignal;
 use futures::StreamExt;
 use serde::de::DeserializeOwned;
 
 use self::compat::{get_compat, ResolvedCompat};
-use self::params::{build_params, resolve_cache_retention};
+use self::params::build_params;
 use self::streaming::StreamState;
 use super::cache_breakpoints::excess_breakpoints_error;
 use super::constrained_sampling::create_grammar_tool_input_properties;
-use super::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
-use super::openai_sdk::{
-    stream_failure_of, OpenAiClient, OpenAiClientConfig, OpenAiClientKind, OpenAiRequestOptions,
-};
+use super::openai_responses::get_client_api_key;
+use super::openai_sdk::{stream_failure_of, ChatEndpoint};
 use super::simple_options::build_base_options;
 use super::ProviderStreams;
 use crate::models::{apply_service_tier_pricing, clamp_thinking_level};
 use crate::types::{
-    AssistantMessage, AssistantMessageEvent, CacheControlFormat, CacheRetention, DoneReason,
-    ErrorReason, JsonValue, Model, ModelThinkingLevel, ProviderHeaders, ProviderResponse,
+    AssistantMessage, CacheControlFormat, CacheRetention, JsonValue, Model, ModelThinkingLevel,
     ProviderStreamOptions, SimpleStreamOptions, StopReason, StreamOptions, ThinkingBudgets,
     ThinkingLevel, ToolChoice, TranscriptContext,
 };
 use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::headers::headers_to_record;
 use crate::utils::js::{js_to_string, js_truthy};
-use crate::utils::pi_user_agent::get_pi_user_agent;
-use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::stream_failure::{
-    record_stream_failure, stream_drop_failure, OpenStreamBlock, ProviderError, StreamFailureError,
+    stream_drop_failure, OpenStreamBlock, ProviderError, StreamFailureError,
 };
 use crate::utils::transcript::{get_declared_tools, resolve_transcript};
 
@@ -114,91 +107,6 @@ impl OpenAICompletionsOptions {
             thinking_budgets,
         })
     }
-}
-
-fn has_header(headers: Option<&ProviderHeaders>, name: &str) -> bool {
-    headers.is_some_and(|headers| {
-        headers.iter().any(|(key, value)| {
-            key.eq_ignore_ascii_case(name)
-                && value
-                    .as_deref()
-                    .is_some_and(|value| !crate::utils::js::js_trim(value).is_empty())
-        })
-    })
-}
-
-/// TS `getClientApiKey`.
-fn get_client_api_key(
-    provider: &str,
-    api_key: Option<&str>,
-    headers: Option<&ProviderHeaders>,
-) -> Result<String, Thrown> {
-    if let Some(api_key) = api_key.filter(|key| !key.is_empty()) {
-        return Ok(api_key.to_owned());
-    }
-    if has_header(headers, "authorization") || has_header(headers, "cf-aig-authorization") {
-        return Ok("unused".to_owned());
-    }
-    Err(ErrorObject::new(format!("No API key for provider: {provider}")).thrown())
-}
-
-/// TS `createClient`: the SDK client with pi's default headers.
-fn create_client(
-    model: &Model,
-    context: &TranscriptContext,
-    api_key: String,
-    options_headers: Option<&ProviderHeaders>,
-    fetch: Option<crate::types::FetchFunction>,
-    session_id: Option<&str>,
-    compat: &ResolvedCompat,
-) -> OpenAiClient {
-    let mut headers = ProviderHeaders::new();
-    headers.insert("User-Agent".into(), Some(get_pi_user_agent().to_owned()));
-    for (name, value) in model.headers.iter().flatten() {
-        headers.insert(name.clone(), Some(value.clone()));
-    }
-    if model.provider.as_str() == "github-copilot" {
-        let has_images = has_copilot_vision_input(context.messages());
-        for (name, value) in build_copilot_dynamic_headers(context.messages(), has_images) {
-            headers.insert(name, Some(value));
-        }
-    }
-
-    if let Some(session_id) = session_id.filter(|id| !id.is_empty()) {
-        if compat.send_session_affinity_headers {
-            use crate::types::SessionAffinityFormat;
-            match compat.session_affinity_format {
-                SessionAffinityFormat::OpenRouter => {
-                    headers.insert("x-session-id".into(), Some(session_id.to_owned()));
-                }
-                SessionAffinityFormat::OpenAI | SessionAffinityFormat::OpenAINoSession => {
-                    if compat.session_affinity_format == SessionAffinityFormat::OpenAI {
-                        headers.insert("session_id".into(), Some(session_id.to_owned()));
-                    }
-                    headers.insert("x-client-request-id".into(), Some(session_id.to_owned()));
-                    headers.insert("x-session-affinity".into(), Some(session_id.to_owned()));
-                }
-            }
-        }
-    }
-
-    // Merge options headers last so they can override defaults.
-    for (name, value) in options_headers.into_iter().flatten() {
-        headers.insert(name.clone(), value.clone());
-    }
-
-    OpenAiClient::new(OpenAiClientConfig {
-        kind: OpenAiClientKind::OpenAI,
-        api_key,
-        base_url: model.base_url.clone(),
-        default_headers: headers,
-        default_query: Vec::new(),
-        fetch,
-    })
-}
-
-fn aborted(signal: Option<&AbortSignal>) -> bool {
-    signal.is_some_and(AbortSignal::aborted)
 }
 
 /// TS `stream` with typed options.
@@ -273,8 +181,15 @@ async fn run(
     let (api_key, grammar_tool_input_properties) = match setup {
         Ok(setup) => setup,
         Err(error) => {
-            let mut output = crate::api::pending_message(model, model.api.clone());
-            fail(model, options, &mut output, &error.into(), stream);
+            let output = crate::api::pending_message(model, model.api.clone());
+            let failure = classify_failure(options, &output, &error.into());
+            stream.settle(
+                model,
+                model.api.as_str(),
+                output,
+                Err(failure),
+                super::StreamEnd::WithResult,
+            );
             return;
         }
     };
@@ -294,51 +209,29 @@ async fn run(
         &mut state,
     )
     .await;
-    match result {
-        Ok(()) => {
-            let reason = match state.output.stop_reason {
-                StopReason::Length => DoneReason::Length,
-                StopReason::ToolUse => DoneReason::ToolUse,
-                StopReason::Deferred => DoneReason::Deferred,
-                StopReason::Stop
-                | StopReason::Pending
-                | StopReason::Error
-                | StopReason::Aborted => DoneReason::Stop,
-            };
-            let message = state.output.clone();
-            stream.push(AssistantMessageEvent::Done {
-                reason,
-                message: message.clone(),
-            });
-            stream.end(Some(message));
-        }
-        Err(error) => {
+    let result = result
+        .map_err(|error| {
             state.apply_streamed_reasoning_details();
-            let mut output = std::mem::replace(
-                &mut state.output,
-                crate::api::pending_message(model, model.api.clone()),
-            );
-            fail(model, options, &mut output, &error, stream);
-        }
-    }
+            classify_failure(options, &state.output, &error)
+        })
+        .map(|()| super::done_reason(state.output.stop_reason));
+    stream.settle(
+        model,
+        model.api.as_str(),
+        state.output,
+        result,
+        super::StreamEnd::WithResult,
+    );
 }
 
-/// The TS `catch` block: settle the message as `error`/`aborted` and emit
-/// the error event.
-fn fail(
-    model: &Model,
+/// Provider-specific message and diagnostics of the TS `catch` block.
+fn classify_failure(
     options: &OpenAICompletionsOptions,
-    output: &mut AssistantMessage,
+    output: &AssistantMessage,
     run_error: &RunError,
-    stream: &AssistantMessageEventStream,
-) {
+) -> super::RequestFailure {
     let error = &run_error.error;
-    let is_aborted = aborted(options.stream.request.signal.as_ref());
-    output.stop_reason = if is_aborted {
-        StopReason::Aborted
-    } else {
-        StopReason::Error
-    };
+    let aborted = options.stream.request.aborted();
     let mut message = format_provider_error(&normalize_provider_error(error), None);
     // Some providers via OpenRouter give additional information in this
     // field; append it only when the normalized message lacks it.
@@ -348,32 +241,20 @@ fn fail(
             message.push_str(&raw);
         }
     }
-    output.error_message = Some(message.clone());
-
-    // eukhe addition: the `provider_stream_failure` diagnostic.
-    let provider_error = to_provider_error(
-        error,
-        &message,
-        is_aborted,
-        run_error.stream_drop,
-        output.raw_stop_reason.as_deref(),
-    );
-    record_stream_failure(
-        (model.provider.as_str(), &model.id, model.api.as_str()),
-        output,
-        &provider_error,
-    );
-
-    let reason = if is_aborted {
-        ErrorReason::Aborted
-    } else {
-        ErrorReason::Error
-    };
-    stream.push(AssistantMessageEvent::Error {
-        reason,
-        error: output.clone(),
-    });
-    stream.end(Some(output.clone()));
+    super::RequestFailure::new(aborted, message, |message| {
+        if let Some(open_block) = run_error.stream_drop {
+            return ProviderError::StreamFailure(StreamFailureError {
+                message: message.to_owned(),
+                info: stream_drop_failure(open_block).info,
+            });
+        }
+        // A provider error stop such as `content_filter` classifies by its raw stop reason.
+        let error_stop = output
+            .raw_stop_reason
+            .as_deref()
+            .filter(|reason| streaming::map_stop_reason(reason).0 == StopReason::Error);
+        stream_failure_of(error, error_stop, None)
+    })
 }
 
 /// `error?.error?.metadata?.raw` when truthy, as `String(raw)`.
@@ -384,29 +265,6 @@ fn raw_error_metadata(error: &Thrown) -> Option<String> {
     };
     let raw = body.get("metadata")?.get("raw")?;
     js_truthy(raw).then(|| js_to_string(raw))
-}
-
-/// eukhe addition: the stream-failure classification input for `error`.
-/// A provider error stop (`finish_reason` such as `content_filter`)
-/// classifies by its raw stop reason.
-fn to_provider_error(
-    error: &Thrown,
-    message: &str,
-    is_aborted: bool,
-    stream_drop: Option<OpenStreamBlock>,
-    raw_stop_reason: Option<&str>,
-) -> ProviderError {
-    if !is_aborted {
-        if let Some(open_block) = stream_drop {
-            return ProviderError::StreamFailure(StreamFailureError {
-                message: message.to_owned(),
-                info: stream_drop_failure(open_block).info,
-            });
-        }
-    }
-    let error_stop =
-        raw_stop_reason.filter(|reason| streaming::map_stop_reason(reason).0 == StopReason::Error);
-    stream_failure_of(error, is_aborted, error_stop, None)
 }
 
 /// The block a dropped stream was inside when it ended.
@@ -420,8 +278,6 @@ fn open_stream_block(output: &AssistantMessage) -> OpenStreamBlock {
     }
 }
 
-// One linear request/stream body mirroring the TS `try` block.
-#[allow(clippy::too_many_lines)]
 async fn run_stream(
     model: &Model,
     context: &TranscriptContext,
@@ -434,22 +290,14 @@ async fn run_stream(
     let stream_options = &options.stream;
     let request = &stream_options.request;
     let cache_retention =
-        resolve_cache_retention(stream_options.cache_retention, request.env.as_ref());
-    let cache_session_id = if cache_retention == CacheRetention::None {
-        None
-    } else {
-        stream_options.session_id.as_deref()
-    };
-    let client = create_client(
-        model,
-        context,
-        api_key,
-        request.headers.as_ref(),
-        request.fetch.clone(),
-        cache_session_id,
-        compat,
-    );
-    let mut params = JsonValue::Object(build_params(
+        super::resolve_cache_retention(stream_options.cache_retention, request.env.as_ref());
+    let session = stream_options
+        .session_id
+        .as_deref()
+        .filter(|_| cache_retention != CacheRetention::None && compat.send_session_affinity_headers)
+        .map(|id| (id, compat.session_affinity_format));
+    let client = ChatEndpoint::Completions.client(model, context, api_key, request, session);
+    let params = JsonValue::Object(build_params(
         model,
         context,
         options,
@@ -457,35 +305,12 @@ async fn run_stream(
         cache_retention,
         grammar_tool_input_properties,
     )?);
-    if let Some(on_payload) = &request.on_payload {
-        if let Some(next) = on_payload(params.clone(), model).await? {
-            params = next;
-        }
-    }
-    let request_options = OpenAiRequestOptions {
-        signal: request.signal.clone(),
-        timeout_ms: request.timeout_ms,
-    };
-    let response = retry_provider_request(
-        || client.post_stream("/chat/completions", &params, &request_options),
-        &ProviderRetryOptions {
-            max_retries: request.max_retries,
-            max_retry_delay_ms: request.max_retry_delay_ms,
-            signal: request.signal.clone(),
-            no_retry_statuses: Vec::new(),
-        },
-    )
-    .await?;
-    if let Some(on_response) = &request.on_response {
-        on_response(
-            ProviderResponse {
-                status: response.status,
-                headers: headers_to_record(&response.headers),
-            },
-            model,
-        )
+    let response = ChatEndpoint::Completions
+        .send(&client, model, request, params)
         .await?;
-    }
+    request
+        .notify_response(model, response.status, &response.headers)
+        .await?;
     state.push_start();
 
     let mut events = response.events;
@@ -505,7 +330,7 @@ async fn run_stream(
     }
 
     state.finish_blocks()?;
-    if aborted(request.signal.as_ref()) || state.output.stop_reason == StopReason::Aborted {
+    if request.aborted() || state.output.stop_reason == StopReason::Aborted {
         return Err(error_message("Request was aborted").into());
     }
     if !state.has_finish_reason && !compat.supports_finish_reason {
@@ -554,13 +379,18 @@ pub fn stream(
         Ok(options) => stream_with_options(model, context, options),
         Err(error) => {
             let stream = AssistantMessageEventStream::new();
-            let mut output = crate::api::pending_message(model, model.api.clone());
-            fail(
-                model,
+            let output = crate::api::pending_message(model, model.api.clone());
+            let failure = classify_failure(
                 &OpenAICompletionsOptions::default(),
-                &mut output,
+                &output,
                 &crate::utils::diagnostics::thrown(error).into(),
-                &stream,
+            );
+            stream.settle(
+                model,
+                model.api.as_str(),
+                output,
+                Err(failure),
+                super::StreamEnd::WithResult,
             );
             stream
         }

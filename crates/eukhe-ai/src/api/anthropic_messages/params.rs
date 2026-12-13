@@ -30,7 +30,6 @@ use crate::models::{adaptive_thinking, thinking_level_map};
 use crate::quirks::Quirks;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::js::js_trim;
-use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::text::{render_system_message_update, split_system_prompt};
 use crate::utils::transcript::{get_current_tools, get_initial_system_message};
@@ -83,28 +82,13 @@ pub(crate) fn from_claude_code_name(name: &str, tools: &[Tool]) -> String {
         .map_or_else(|| name.to_owned(), |tool| tool.name.clone())
 }
 
-/// TS `resolveCacheRetention`: defaults to short; `PI_CACHE_RETENTION=long`
-/// for backward compatibility.
-pub(crate) fn resolve_cache_retention(
-    cache_retention: Option<CacheRetention>,
-    env: Option<&ProviderEnv>,
-) -> CacheRetention {
-    if let Some(retention) = cache_retention {
-        return retention;
-    }
-    if get_provider_env_value("PI_CACHE_RETENTION", env).as_deref() == Some("long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
-}
-
 /// TS `getCacheControl(...).cacheControl`.
 fn get_cache_control(
     model: &Model,
     cache_retention: Option<CacheRetention>,
     env: Option<&ProviderEnv>,
 ) -> Option<JsonValue> {
-    let retention = resolve_cache_retention(cache_retention, env);
+    let retention = crate::api::resolve_cache_retention(cache_retention, env);
     match retention {
         CacheRetention::None => None,
         CacheRetention::Long if get_anthropic_compat(model).supports_long_cache_retention => {

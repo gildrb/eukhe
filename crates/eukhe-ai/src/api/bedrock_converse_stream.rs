@@ -33,8 +33,8 @@ mod sigv4;
 mod smithy_schema;
 
 use eukhe_types::pi_ai::{
-    AssistantMessage, AssistantMessageEvent, DiagnosticKind, DoneReason, ErrorReason, JsonObject,
-    JsonValue, Model, StopReason, ThinkingBudgets, ThinkingLevel, ToolChoice, TranscriptContext,
+    AssistantMessage, AssistantMessageEvent, DiagnosticKind, DoneReason, JsonObject, JsonValue,
+    Model, StopReason, ThinkingBudgets, ThinkingLevel, ToolChoice, TranscriptContext,
 };
 use serde::Deserialize;
 
@@ -58,7 +58,7 @@ use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::js::{js_to_string, js_trim, js_truthy, json_stringify, utf16_len};
 use crate::utils::stream_failure::{
-    record_stream_failure, stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
+    stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
 };
 use crate::utils::text::split_system_prompt;
 use crate::utils::transcript::{
@@ -394,7 +394,7 @@ fn build_command_input(
                 .strict_tools()
                 .unwrap_or(false)
         });
-    let cache_retention = convert::resolve_cache_retention(options.stream.cache_retention, env);
+    let cache_retention = super::resolve_cache_retention(options.stream.cache_retention, env);
     let inference_max_tokens = options
         .stream
         .max_tokens
@@ -491,15 +491,6 @@ struct StreamRun<'a> {
 }
 
 impl StreamRun<'_> {
-    fn aborted(&self) -> bool {
-        self.options
-            .stream
-            .request
-            .signal
-            .as_ref()
-            .is_some_and(eukhe_chord::context::AbortSignal::aborted)
-    }
-
     /// The body of the TS `try` block up to `done`.
     // A 1:1 port of the TS stream loop, kept in one piece like the source.
     #[allow(clippy::too_many_lines)]
@@ -508,13 +499,14 @@ impl StreamRun<'_> {
             .map_err(|proxy_error| error(proxy_error.to_string()))?;
         let custom_headers =
             provider_headers_to_record(&[self.options.stream.request.headers.as_ref()]);
-        let mut command_input =
+        let command_input =
             JsonValue::Object(build_command_input(self.model, context, self.options)?);
-        if let Some(on_payload) = &self.options.stream.request.on_payload {
-            if let Some(next) = on_payload(command_input.clone(), self.model).await? {
-                command_input = next;
-            }
-        }
+        let command_input = self
+            .options
+            .stream
+            .request
+            .apply_payload(self.model, command_input)
+            .await?;
         let empty = JsonObject::new();
         let input = command_input.as_object().unwrap_or(&empty);
         let model_id = match input.get("modelId") {
@@ -626,7 +618,7 @@ impl StreamRun<'_> {
 
         super::finish_checks(
             &self.output,
-            self.aborted(),
+            self.options.stream.request.aborted(),
             "Bedrock stream ended without a stop reason",
         )
         .map_err(BedrockFailure::Thrown)
@@ -675,62 +667,36 @@ pub fn stream(
         } = run;
         // A stream can settle without stopping every block, so finalize here.
         blocks.finalize(&mut output);
-        match result {
-            Ok(reason) => {
-                events.push(AssistantMessageEvent::Done {
-                    reason,
-                    message: output,
-                });
-                events.end(None);
-            }
-            Err(failure) => {
-                let aborted = options
-                    .stream
-                    .request
-                    .signal
-                    .as_ref()
-                    .is_some_and(eukhe_chord::context::AbortSignal::aborted);
-                let stop_reason_failure = (output.stop_reason == StopReason::Error)
-                    .then(|| output.raw_stop_reason.clone())
-                    .flatten();
-                let reason = if aborted {
-                    ErrorReason::Aborted
-                } else {
-                    ErrorReason::Error
-                };
-                output.stop_reason = reason.into();
-                let error_message = format_bedrock_error(&failure);
-                output.error_message = Some(error_message.clone());
-                if reason == ErrorReason::Error {
+        let result = result.map_err(|failure| {
+            super::RequestFailure::new(
+                options.stream.request.aborted(),
+                format_bedrock_error(&failure),
+                |message| {
                     append_bedrock_failure_diagnostic(
                         &mut output,
                         &failure,
                         response_request_id.as_deref(),
                     );
-                }
-                // eukhe addition: provider stream-failure diagnostics.
-                let diagnostic_error = if aborted {
-                    ProviderError::Aborted
-                } else {
+                    let stop_reason_failure = output
+                        .raw_stop_reason
+                        .as_deref()
+                        .filter(|_| output.stop_reason == StopReason::Error);
                     provider_error(
                         &failure,
-                        &error_message,
-                        stop_reason_failure.as_deref(),
+                        message,
+                        stop_reason_failure,
                         response_request_id.as_deref(),
                     )
-                };
-                record_stream_failure(
-                    (model.provider.as_str(), &model.id, model.api.as_str()),
-                    &mut output,
-                    &diagnostic_error,
-                );
-                events.push(AssistantMessageEvent::Error {
-                    reason,
-                    error: output,
-                });
-                events.end(None);
-            }
-        }
+                },
+            )
+        });
+        events.settle(
+            &model,
+            model.api.as_str(),
+            output,
+            result,
+            super::StreamEnd::EventOnly,
+        );
     });
     target
 }

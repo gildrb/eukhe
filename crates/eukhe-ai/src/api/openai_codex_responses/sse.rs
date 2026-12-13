@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::IndexMap;
-use eukhe_types::pi_ai::{AssistantMessage, Model, ProviderEnv, ProviderResponse};
+use eukhe_types::pi_ai::{AssistantMessage, Model, ProviderEnv};
 use futures::StreamExt;
 use reqwest::header::HeaderMap;
 
@@ -14,7 +14,6 @@ use crate::api::openai_responses_shared::process_responses_stream;
 use crate::types::FetchFunction;
 use crate::utils::diagnostics::{thrown, ErrorObject, Thrown, ThrownValue};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::headers::headers_to_record;
 use crate::utils::js::number_to_js_string;
 use crate::utils::node_http_proxy::reqwest_proxy_for_target;
 use crate::utils::sleep::timer_duration;
@@ -271,16 +270,11 @@ async fn send_attempt(
         crate::quota::record_codex_headers(model.provider.as_str(), token, response.headers());
     }
 
-    if let Some(on_response) = &options.stream.request.on_response {
-        on_response(
-            ProviderResponse {
-                status: response.status().as_u16(),
-                headers: headers_to_record(response.headers()),
-            },
-            model,
-        )
+    options
+        .stream
+        .request
+        .notify_response(model, response.status().as_u16(), response.headers())
         .await?;
-    }
 
     if response.status().is_success() {
         return Ok(Attempt::Done(response));

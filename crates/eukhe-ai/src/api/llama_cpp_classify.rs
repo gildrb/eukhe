@@ -347,14 +347,11 @@ async fn post(
         options,
     } = request;
     let options = &options.request;
-    let mut payload = body;
-    if hooks == Hooks::Run {
-        if let Some(on_payload) = &options.on_payload {
-            if let Some(transformed) = on_payload(payload.clone(), model).await? {
-                payload = transformed;
-            }
-        }
-    }
+    let payload = if hooks == Hooks::Run {
+        options.apply_payload(model, body).await?
+    } else {
+        body
+    };
     let mut defaults: ProviderHeaders = IndexMap::new();
     defaults.insert(
         "content-type".to_owned(),
@@ -391,9 +388,9 @@ async fn post(
     )
     .await?;
     if hooks == Hooks::Run {
-        if let Some(on_response) = &options.on_response {
-            on_response(response.provider_response(), model).await?;
-        }
+        options
+            .notify_response(model, response.status, &response.headers)
+            .await?;
     }
     Ok(response.body)
 }

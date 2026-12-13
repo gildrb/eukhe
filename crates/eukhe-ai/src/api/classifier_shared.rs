@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
     ClassifierModel, ClassifierResult, ClassifierStopReason, IndexMap, JsonObject, JsonValue,
-    ProviderHeaders, ProviderResponse, Usage,
+    ProviderHeaders, Usage,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
@@ -15,7 +15,7 @@ use crate::models::calculate_cost;
 use crate::types::{ClassifierOptions, FetchFunction};
 use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
-use crate::utils::headers::{headers_to_record, provider_headers_to_record};
+use crate::utils::headers::provider_headers_to_record;
 use crate::utils::js::{array_index_key, json_stringify, number_to_js_string};
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::sleep::timer_duration;
@@ -95,16 +95,6 @@ pub(crate) struct JsonResponse {
     pub(crate) status: u16,
     pub(crate) headers: HeaderMap,
     pub(crate) body: JsonValue,
-}
-
-impl JsonResponse {
-    /// The `onResponse` view of the response.
-    pub(crate) fn provider_response(&self) -> ProviderResponse {
-        ProviderResponse {
-            status: self.status,
-            headers: headers_to_record(&self.headers),
-        }
-    }
 }
 
 /// A request with `method`, `headers` and an optional `body`, as
@@ -311,12 +301,7 @@ pub(crate) async fn post_classifier_request(
             model.provider
         )));
     };
-    let mut payload = body;
-    if let Some(on_payload) = &request.on_payload {
-        if let Some(transformed) = on_payload(payload.clone(), model).await? {
-            payload = transformed;
-        }
-    }
+    let payload = request.apply_payload(model, body).await?;
     let headers = request_headers(model, api_key, request.headers.as_ref());
     let body = json_stringify(&payload);
     let retry = ProviderRetryOptions {
@@ -338,9 +323,9 @@ pub(crate) async fn post_classifier_request(
         &retry,
     )
     .await?;
-    if let Some(on_response) = &request.on_response {
-        on_response(response.provider_response(), model).await?;
-    }
+    request
+        .notify_response(model, response.status, &response.headers)
+        .await?;
     Ok(response.body)
 }
 

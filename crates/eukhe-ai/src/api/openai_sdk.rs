@@ -12,11 +12,18 @@
 mod sse;
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::LazyLock;
 
-use crate::types::{FetchFunction, JsonValue, ProviderHeaders};
+use super::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
+use crate::types::{
+    FetchFunction, JsonValue, Model, ProviderHeaders, ProviderRequestOptions,
+    SessionAffinityFormat, TranscriptContext,
+};
 use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
 use crate::utils::js::{js_truthy, json_stringify, number_to_js_string};
+use crate::utils::pi_user_agent::get_pi_user_agent;
+use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::stream_failure::{
     stream_failure_from_stop_reason, ConnectionErrorKind, ConnectionErrorProfile,
     ProviderConnectionError, ProviderError,
@@ -247,6 +254,92 @@ fn stainless_arch() -> String {
     }
 }
 
+/// The two `OpenAI` chat resources differ in their session headers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChatEndpoint {
+    Completions,
+    Responses,
+}
+
+impl ChatEndpoint {
+    pub(super) fn client(
+        self,
+        model: &Model,
+        context: &TranscriptContext,
+        api_key: String,
+        request: &ProviderRequestOptions,
+        session: Option<(&str, SessionAffinityFormat)>,
+    ) -> OpenAiClient {
+        let mut headers = ProviderHeaders::new();
+        headers.insert("User-Agent".into(), Some(get_pi_user_agent().to_owned()));
+        for (name, value) in model.headers.iter().flatten() {
+            headers.insert(name.clone(), Some(value.clone()));
+        }
+        if model.provider.as_str() == "github-copilot" {
+            let has_images = has_copilot_vision_input(context.messages());
+            for (name, value) in build_copilot_dynamic_headers(context.messages(), has_images) {
+                headers.insert(name, Some(value));
+            }
+        }
+        if let Some((id, format)) = session.filter(|(id, _)| !id.is_empty()) {
+            match format {
+                SessionAffinityFormat::OpenRouter => {
+                    headers.insert("x-session-id".into(), Some(id.to_owned()));
+                }
+                SessionAffinityFormat::OpenAI | SessionAffinityFormat::OpenAINoSession => {
+                    if format == SessionAffinityFormat::OpenAI {
+                        headers.insert("session_id".into(), Some(id.to_owned()));
+                    }
+                    headers.insert("x-client-request-id".into(), Some(id.to_owned()));
+                    if self == Self::Completions {
+                        headers.insert("x-session-affinity".into(), Some(id.to_owned()));
+                    }
+                }
+            }
+        }
+        // Merge options headers last so they can override defaults.
+        for (name, value) in request.headers.iter().flatten() {
+            headers.insert(name.clone(), value.clone());
+        }
+        OpenAiClient::new(OpenAiClientConfig {
+            kind: OpenAiClientKind::OpenAI,
+            api_key,
+            base_url: model.base_url.clone(),
+            default_headers: headers,
+            default_query: Vec::new(),
+            fetch: request.fetch.clone(),
+        })
+    }
+
+    pub(super) async fn send(
+        self,
+        client: &OpenAiClient,
+        model: &Model,
+        request: &ProviderRequestOptions,
+        params: JsonValue,
+    ) -> Result<OpenAiStreamResponse, Thrown> {
+        let params = request.apply_payload(model, params).await?;
+        let path = match self {
+            Self::Completions => "/chat/completions",
+            Self::Responses => "/responses",
+        };
+        let options = OpenAiRequestOptions {
+            signal: request.signal.clone(),
+            timeout_ms: request.timeout_ms,
+        };
+        retry_provider_request(
+            || client.post_stream(path, &params, &options),
+            &ProviderRetryOptions {
+                max_retries: request.max_retries,
+                max_retry_delay_ms: request.max_retry_delay_ms,
+                signal: request.signal.clone(),
+                no_retry_statuses: Vec::new(),
+            },
+        )
+        .await
+    }
+}
+
 /// An SDK client bound to one configuration.
 pub(crate) struct OpenAiClient {
     config: OpenAiClientConfig,
@@ -316,6 +409,65 @@ impl OpenAiClient {
         headers.into_header_map()
     }
 
+    /// Only the headers are timed for SSE. JSON also reads its body within
+    /// the deadline. The caller handles send failures according to the resource.
+    async fn post<T, F: Future<Output = T>>(
+        &self,
+        path: &str,
+        body: &JsonValue,
+        options: &OpenAiRequestOptions,
+        receive: impl FnOnce(Result<reqwest::Response, Thrown>) -> F,
+    ) -> Result<T, Thrown> {
+        if let Some(timeout) = options.timeout_ms {
+            if timeout.fract() != 0.0 || !timeout.is_finite() {
+                return Err(openai_error("timeout must be an integer"));
+            }
+            if timeout < 0.0 {
+                return Err(openai_error("timeout must be a positive integer"));
+            }
+        }
+        let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
+        let url = self.build_url(path)?;
+        let headers = self.build_headers(timeout_ms)?;
+        let signal = options.signal.as_ref();
+        if signal.is_some_and(AbortSignal::aborted) {
+            return Err(user_abort_error());
+        }
+
+        let mut request = reqwest::Request::new(reqwest::Method::POST, url);
+        *request.headers_mut() = headers;
+        *request.body_mut() = Some(reqwest::Body::from(json_stringify(body)));
+
+        let exchange = async {
+            let sent = if let Some(fetch) = &self.config.fetch {
+                fetch(request).await
+            } else {
+                let client = match self.config.kind {
+                    OpenAiClientKind::OpenAI => &*CLIENT,
+                    OpenAiClientKind::AzureOpenAI => &*NO_REDIRECT_CLIENT,
+                };
+                client
+                    .execute(request)
+                    .await
+                    .map_err(crate::utils::diagnostics::thrown)
+            };
+            receive(sent).await
+        };
+        let aborted = async {
+            if let Some(signal) = signal {
+                signal.cancelled().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        let timer = crate::utils::sleep::timer_duration(timeout_ms);
+        tokio::select! {
+            () = aborted => Err(user_abort_error()),
+            () = tokio::time::sleep(timer) => Err(timeout_error()),
+            result = exchange => Ok(result),
+        }
+    }
+
     /// `this._client.post(path, { body, stream: true, signal, timeout })`
     /// followed by `.withResponse()`.
     ///
@@ -329,53 +481,8 @@ impl OpenAiClient {
         body: &JsonValue,
         options: &OpenAiRequestOptions,
     ) -> Result<OpenAiStreamResponse, Thrown> {
-        if let Some(timeout) = options.timeout_ms {
-            if timeout.fract() != 0.0 || !timeout.is_finite() {
-                return Err(openai_error("timeout must be an integer"));
-            }
-            if timeout < 0.0 {
-                return Err(openai_error("timeout must be a positive integer"));
-            }
-        }
-        let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
-        let url = self.build_url(path)?;
-        let headers = self.build_headers(timeout_ms)?;
+        let response = self.post(path, body, options, std::future::ready).await?;
         let signal = options.signal.clone();
-        if signal.as_ref().is_some_and(AbortSignal::aborted) {
-            return Err(user_abort_error());
-        }
-
-        let mut request = reqwest::Request::new(reqwest::Method::POST, url);
-        *request.headers_mut() = headers;
-        *request.body_mut() = Some(reqwest::Body::from(json_stringify(body)));
-
-        let send = async {
-            if let Some(fetch) = &self.config.fetch {
-                fetch(request).await
-            } else {
-                let client = match self.config.kind {
-                    OpenAiClientKind::OpenAI => &*CLIENT,
-                    OpenAiClientKind::AzureOpenAI => &*NO_REDIRECT_CLIENT,
-                };
-                client
-                    .execute(request)
-                    .await
-                    .map_err(crate::utils::diagnostics::thrown)
-            }
-        };
-        let aborted = async {
-            if let Some(signal) = &signal {
-                signal.cancelled().await;
-            } else {
-                std::future::pending::<()>().await;
-            }
-        };
-        let timer = crate::utils::sleep::timer_duration(timeout_ms);
-        let response = tokio::select! {
-            () = aborted => return Err(user_abort_error()),
-            () = tokio::time::sleep(timer) => return Err(timeout_error()),
-            result = send => result,
-        };
         let response = match response {
             Ok(response) => response,
             Err(_) if signal.as_ref().is_some_and(AbortSignal::aborted) => {
@@ -418,63 +525,19 @@ impl OpenAiClient {
         body: &JsonValue,
         options: &OpenAiRequestOptions,
     ) -> Result<OpenAiJsonResponse, Thrown> {
-        if let Some(timeout) = options.timeout_ms {
-            if timeout.fract() != 0.0 || !timeout.is_finite() {
-                return Err(openai_error("timeout must be an integer"));
-            }
-            if timeout < 0.0 {
-                return Err(openai_error("timeout must be a positive integer"));
-            }
-        }
-        let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
-        let url = self.build_url(path)?;
-        let headers = self.build_headers(timeout_ms)?;
-        let signal = options.signal.clone();
-        if signal.as_ref().is_some_and(AbortSignal::aborted) {
-            return Err(user_abort_error());
-        }
-
-        let mut request = reqwest::Request::new(reqwest::Method::POST, url);
-        *request.headers_mut() = headers;
-        *request.body_mut() = Some(reqwest::Body::from(json_stringify(body)));
-
-        let exchange = async {
-            let sent = if let Some(fetch) = &self.config.fetch {
-                fetch(request).await
-            } else {
-                let client = match self.config.kind {
-                    OpenAiClientKind::OpenAI => &*CLIENT,
-                    OpenAiClientKind::AzureOpenAI => &*NO_REDIRECT_CLIENT,
+        let (status, headers, text) = self
+            .post(path, body, options, |sent| async move {
+                let response = sent.map_err(|_| connection_error())?;
+                let status = response.status().as_u16();
+                let response_headers = response.headers().clone();
+                let text = match response.text().await {
+                    Ok(text) => text,
+                    Err(error) if !(200..300).contains(&status) => error.to_string(),
+                    Err(_) => return Err(connection_error()),
                 };
-                client
-                    .execute(request)
-                    .await
-                    .map_err(crate::utils::diagnostics::thrown)
-            };
-            let response = sent.map_err(|_| connection_error())?;
-            let status = response.status().as_u16();
-            let response_headers = response.headers().clone();
-            let text = match response.text().await {
-                Ok(text) => text,
-                Err(error) if !(200..300).contains(&status) => error.to_string(),
-                Err(_) => return Err(connection_error()),
-            };
-            Ok((status, response_headers, text))
-        };
-        let aborted = async {
-            match &signal {
-                Some(signal) => {
-                    signal.cancelled().await;
-                }
-                None => std::future::pending::<()>().await,
-            }
-        };
-        let timer = crate::utils::sleep::timer_duration(timeout_ms);
-        let (status, headers, text) = tokio::select! {
-            () = aborted => return Err(user_abort_error()),
-            () = tokio::time::sleep(timer) => return Err(timeout_error()),
-            result = exchange => result?,
-        };
+                Ok((status, response_headers, text))
+            })
+            .await??;
         if !(200..300).contains(&status) {
             return Err(status_error(status, &text, headers).thrown());
         }
@@ -530,13 +593,9 @@ fn status_error(status: u16, text: &str, headers: HeaderMap) -> ErrorObject {
 /// response event set one (a failed or incomplete response).
 pub(crate) fn stream_failure_of(
     error: &Thrown,
-    aborted: bool,
     raw_stop_reason: Option<&str>,
     request_id: Option<&str>,
 ) -> ProviderError {
-    if aborted {
-        return ProviderError::Aborted;
-    }
     if let Some(failure) = is_connection_error(error) {
         return ProviderError::Connection(ProviderConnectionError {
             kind: match failure {

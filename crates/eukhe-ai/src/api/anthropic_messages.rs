@@ -28,9 +28,9 @@ use std::sync::Arc;
 
 use eukhe_types::pi_ai::{
     AnthropicMessagesCompat, AnthropicSessionAffinityFormat, AssistantMessage,
-    AssistantMessageEvent, CacheRetention, DoneReason, ErrorReason, JsonObject, JsonValue, Model,
-    ModelCompat, ModelThinkingLevel, ProviderHeaders, SessionAffinityFormat, StopReason,
-    ThinkingLevel, ToolChoice, TranscriptContext,
+    AssistantMessageEvent, CacheRetention, ErrorReason, JsonObject, JsonValue, Model, ModelCompat,
+    ModelThinkingLevel, ProviderHeaders, SessionAffinityFormat, StopReason, ThinkingLevel,
+    ToolChoice, TranscriptContext,
 };
 use serde::Deserialize;
 
@@ -47,7 +47,6 @@ use crate::types::{FetchFunction, ProviderStreamOptions, SimpleStreamOptions, St
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::pi_user_agent::get_pi_user_agent;
-use crate::utils::stream_failure::record_stream_failure;
 use crate::utils::transcript::{get_current_tools, resolve_transcript};
 
 /// The Claude Code identity system block required with OAuth tokens.
@@ -542,53 +541,22 @@ pub fn stream_anthropic(
     tokio::spawn(async move {
         let mut output = crate::api::pending_message(&model, model.api.clone());
         let result = run(&model, &normalized, &options, &mut output, &target).await;
-        let signal = options.stream.request.signal.as_ref();
-        match result {
-            Ok(()) => {
-                let reason = match output.stop_reason {
-                    StopReason::Length => DoneReason::Length,
-                    StopReason::ToolUse => DoneReason::ToolUse,
-                    StopReason::Deferred => DoneReason::Deferred,
-                    StopReason::Stop
-                    | StopReason::Pending
-                    | StopReason::Error
-                    | StopReason::Aborted => DoneReason::Stop,
-                };
-                target.push(AssistantMessageEvent::Done {
-                    reason,
-                    message: output.clone(),
-                });
-                target.end(Some(output));
-            }
-            Err(failure) => {
-                let aborted = signal.is_some_and(eukhe_chord::context::AbortSignal::aborted);
-                output.stop_reason = if aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
-                };
-                output.error_message = Some(failure.thrown.to_string());
-                let diagnostic = if aborted {
-                    crate::utils::stream_failure::ProviderError::Aborted
-                } else {
-                    *failure.diagnostic
-                };
-                record_stream_failure(
-                    (model.provider.as_str(), &model.id, model.api.as_str()),
-                    &mut output,
-                    &diagnostic,
-                );
-                target.push(AssistantMessageEvent::Error {
-                    reason: if aborted {
-                        ErrorReason::Aborted
-                    } else {
-                        ErrorReason::Error
-                    },
-                    error: output.clone(),
-                });
-                target.end(Some(output));
-            }
-        }
+        let result = result
+            .map(|()| super::done_reason(output.stop_reason))
+            .map_err(|failure| {
+                super::RequestFailure::new(
+                    options.stream.request.aborted(),
+                    failure.thrown.to_string(),
+                    |_| *failure.diagnostic,
+                )
+            });
+        target.settle(
+            &model,
+            model.api.as_str(),
+            output,
+            result,
+            super::StreamEnd::WithResult,
+        );
     });
     stream
 }
@@ -645,17 +613,10 @@ async fn run(
     if let Some(token) = request.api_key.as_deref().filter(|_| is_oauth) {
         crate::quota::record_anthropic_headers(model.provider.as_str(), token, response.headers());
     }
-    if let Some(on_response) = &request.on_response {
-        on_response(
-            crate::types::ProviderResponse {
-                status: response.status().as_u16(),
-                headers: crate::utils::headers::headers_to_record(response.headers()),
-            },
-            model,
-        )
+    request
+        .notify_response(model, response.status().as_u16(), response.headers())
         .await
         .map_err(StreamFailure::plain)?;
-    }
     stream.push_partial(output, |partial| AssistantMessageEvent::Start { partial });
     let current_tools = get_current_tools(context.messages());
     events::consume(
@@ -703,7 +664,7 @@ fn request_client(
         ))
     });
     let cache_retention =
-        params::resolve_cache_retention(options.stream.cache_retention, request.env.as_ref());
+        super::resolve_cache_retention(options.stream.cache_retention, request.env.as_ref());
     let cache_session_id = if cache_retention == CacheRetention::None {
         None
     } else {

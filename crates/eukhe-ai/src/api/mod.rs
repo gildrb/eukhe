@@ -99,18 +99,75 @@ use std::fmt;
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{
-    Api, AssistantImages, AssistantMessage, ClassifierContext, ClassifierModel, ClassifierResult,
-    DeferredHandle, DoneReason, ImageModel, ImagesContext, Model, StopReason, TranscriptContext,
-    Usage,
+    Api, AssistantImages, AssistantMessage, AssistantMessageEvent, CacheRetention,
+    ClassifierContext, ClassifierModel, ClassifierResult, DeferredHandle, DoneReason, ErrorReason,
+    ImageModel, ImagesContext, JsonValue, Model, ProviderEnv, ProviderResponse, StopReason,
+    TranscriptContext, Usage,
 };
 use futures::future::BoxFuture;
 
 use crate::types::{
     ClassifierOptions, DeferredCancelOptions, DeferredFetchOptions, ImagesOptions,
-    ProviderStreamOptions, SimpleStreamOptions,
+    ProviderRequestOptions, ProviderStreamOptions, SimpleStreamOptions,
 };
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
+use crate::utils::headers::headers_to_record;
+use crate::utils::provider_env::get_provider_env_value;
+use crate::utils::stream_failure::{record_stream_failure, ProviderError};
+
+impl<M> ProviderRequestOptions<M> {
+    fn aborted(&self) -> bool {
+        self.signal
+            .as_ref()
+            .is_some_and(eukhe_chord::context::AbortSignal::aborted)
+    }
+
+    pub(crate) async fn apply_payload(
+        &self,
+        model: &M,
+        body: JsonValue,
+    ) -> Result<JsonValue, Thrown> {
+        let Some(hook) = &self.on_payload else {
+            return Ok(body);
+        };
+        Ok(hook(body.clone(), model).await?.unwrap_or(body))
+    }
+
+    pub(crate) async fn notify_response(
+        &self,
+        model: &M,
+        status: u16,
+        headers: &reqwest::header::HeaderMap,
+    ) -> Result<(), Thrown> {
+        if let Some(hook) = &self.on_response {
+            hook(
+                ProviderResponse {
+                    status,
+                    headers: headers_to_record(headers),
+                },
+                model,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+}
+
+/// TS `resolveCacheRetention`: defaults to short; `PI_CACHE_RETENTION=long`
+/// for backward compatibility.
+fn resolve_cache_retention(
+    retention: Option<CacheRetention>,
+    env: Option<&ProviderEnv>,
+) -> CacheRetention {
+    if let Some(retention) = retention {
+        return retention;
+    }
+    if get_provider_env_value("PI_CACHE_RETENTION", env).as_deref() == Some("long") {
+        return CacheRetention::Long;
+    }
+    CacheRetention::Short
+}
 
 fn pending_message(model: &Model, api: Api) -> AssistantMessage {
     AssistantMessage {
@@ -135,6 +192,95 @@ fn pending_message(model: &Model, api: Api) -> AssistantMessage {
     }
 }
 
+/// Adapters that also pass a final result to `end` can resolve a stream
+/// whose consumer already closed it without a result.
+#[derive(Clone, Copy)]
+enum StreamEnd {
+    EventOnly,
+    WithResult,
+}
+
+enum RequestFailure {
+    Aborted(String),
+    Error {
+        message: String,
+        diagnostic: ProviderError,
+    },
+}
+
+impl RequestFailure {
+    fn new(aborted: bool, message: String, classify: impl FnOnce(&str) -> ProviderError) -> Self {
+        if aborted {
+            return Self::Aborted(message);
+        }
+        Self::Error {
+            diagnostic: classify(&message),
+            message,
+        }
+    }
+}
+
+impl AssistantMessageEventStream {
+    /// One terminal event, then wake any remaining waiters. Only a failed
+    /// request (not a cancellation) records a provider stream-failure diagnostic.
+    fn settle(
+        &self,
+        model: &Model,
+        api: &str,
+        mut output: AssistantMessage,
+        result: Result<DoneReason, RequestFailure>,
+        end: StreamEnd,
+    ) {
+        let reason = match result {
+            Ok(reason) => Ok(reason),
+            Err(RequestFailure::Aborted(message)) => {
+                output.stop_reason = StopReason::Aborted;
+                output.error_message = Some(message);
+                Err(ErrorReason::Aborted)
+            }
+            Err(RequestFailure::Error {
+                message,
+                diagnostic,
+            }) => {
+                output.stop_reason = StopReason::Error;
+                output.error_message = Some(message);
+                record_stream_failure(
+                    (model.provider.as_str(), &model.id, api),
+                    &mut output,
+                    &diagnostic,
+                );
+                Err(ErrorReason::Error)
+            }
+        };
+        let result = match end {
+            StreamEnd::EventOnly => None,
+            StreamEnd::WithResult => Some(output.clone()),
+        };
+        self.push(match reason {
+            Ok(reason) => AssistantMessageEvent::Done {
+                reason,
+                message: output,
+            },
+            Err(reason) => AssistantMessageEvent::Error {
+                reason,
+                error: output,
+            },
+        });
+        self.end(result);
+    }
+}
+
+fn done_reason(stop: StopReason) -> DoneReason {
+    match stop {
+        StopReason::Length => DoneReason::Length,
+        StopReason::ToolUse => DoneReason::ToolUse,
+        StopReason::Deferred => DoneReason::Deferred,
+        StopReason::Stop | StopReason::Pending | StopReason::Error | StopReason::Aborted => {
+            DoneReason::Stop
+        }
+    }
+}
+
 /// Cancellation wins even if a terminal event arrived concurrently.
 fn finish_checks(
     output: &AssistantMessage,
@@ -145,10 +291,9 @@ fn finish_checks(
         return Err(ErrorObject::new("Request was aborted").thrown());
     }
     let message = match output.stop_reason {
-        StopReason::Stop => return Ok(DoneReason::Stop),
-        StopReason::Length => return Ok(DoneReason::Length),
-        StopReason::ToolUse => return Ok(DoneReason::ToolUse),
-        StopReason::Deferred => return Ok(DoneReason::Deferred),
+        StopReason::Stop | StopReason::Length | StopReason::ToolUse | StopReason::Deferred => {
+            return Ok(done_reason(output.stop_reason));
+        }
         StopReason::Pending => pending_message,
         StopReason::Error | StopReason::Aborted => output
             .error_message

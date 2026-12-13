@@ -15,8 +15,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use eukhe_types::pi_ai::{
-    AssistantMessage, AssistantMessageEvent, CacheRetention, DoneReason, ErrorReason, JsonValue,
-    Model, ModelThinkingLevel, StopReason, ToolChoice, TranscriptContext,
+    AssistantMessage, AssistantMessageEvent, CacheRetention, DoneReason, JsonValue, Model,
+    ModelThinkingLevel, StopReason, ToolChoice, TranscriptContext,
 };
 
 use super::lazy::lazy_stream;
@@ -31,7 +31,7 @@ use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::hash::short_hash;
 use crate::utils::js::js_trim;
 use crate::utils::stream_failure::{
-    record_stream_failure, stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
+    stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
 };
 use crate::utils::transcript::resolve_transcript;
 
@@ -134,7 +134,11 @@ fn format_mistral_error(failure: &MistralFailure) -> String {
 /// eukhe addition: the classified failure behind the
 /// `provider_stream_failure` diagnostic, recorded at the points the old
 /// eukhe Mistral provider records it.
-fn provider_error(failure: &MistralFailure, output: &AssistantMessage) -> ProviderError {
+fn provider_error(
+    failure: MistralFailure,
+    output: &AssistantMessage,
+    message: &str,
+) -> ProviderError {
     match failure {
         MistralFailure::Http {
             status,
@@ -142,10 +146,10 @@ fn provider_error(failure: &MistralFailure, output: &AssistantMessage) -> Provid
             headers,
             ..
         } => ProviderError::Http(ProviderHttpError {
-            message: format_mistral_error(failure),
-            status: Some(*status),
-            body: Some(body.clone()),
-            headers: headers.clone(),
+            message: message.to_owned(),
+            status: Some(status),
+            body: Some(body),
+            headers,
             request_id: None,
             sdk_name: Some("MistralHttpError".to_owned()),
             retry_after_ms: None,
@@ -160,7 +164,7 @@ fn provider_error(failure: &MistralFailure, output: &AssistantMessage) -> Provid
                 None,
             ))
         }
-        MistralFailure::Thrown(_) => ProviderError::Message(format_mistral_error(failure)),
+        MistralFailure::Thrown(_) => ProviderError::Message(message.to_owned()),
     }
 }
 
@@ -240,17 +244,13 @@ async fn run_stream(
         transform_messages(context.messages(), model, Some(&normalize))
     };
 
-    let mut payload = JsonValue::Object(payload::build_chat_payload(
+    let payload = JsonValue::Object(payload::build_chat_payload(
         model,
         context.messages(),
         &transformed_messages,
         options,
     )?);
-    if let Some(on_payload) = &options.stream.request.on_payload {
-        if let Some(next_payload) = on_payload(payload.clone(), model).await? {
-            payload = next_payload;
-        }
-    }
+    let payload = options.stream.request.apply_payload(model, payload).await?;
     let wire_payload = JsonValue::Object(payload::to_mistral_wire_payload(&payload)?);
     let mut events =
         transport::request_mistral_stream(model, &wire_payload, api_key, options).await?;
@@ -264,15 +264,9 @@ async fn run_stream(
     )
     .await?;
 
-    let aborted = options
-        .stream
-        .request
-        .signal
-        .as_ref()
-        .is_some_and(eukhe_chord::context::AbortSignal::aborted);
     super::finish_checks(
         output,
-        aborted,
+        options.stream.request.aborted(),
         "Mistral stream ended without a finish reason",
     )
     .map_err(MistralFailure::Thrown)
@@ -299,42 +293,22 @@ pub fn stream(
     let target = stream.clone();
     tokio::spawn(async move {
         let mut output = crate::api::pending_message(&model, model.api.clone());
-        match run_stream(&model, &normalized_context, &options, &mut output, &target).await {
-            Ok(reason) => {
-                target.push(AssistantMessageEvent::Done {
-                    reason,
-                    message: output,
-                });
-                target.end(None);
-            }
-            Err(failure) => {
-                let aborted = options
-                    .stream
-                    .request
-                    .signal
-                    .as_ref()
-                    .is_some_and(eukhe_chord::context::AbortSignal::aborted);
-                let diagnostic_error = provider_error(&failure, &output);
-                let reason = if aborted {
-                    ErrorReason::Aborted
-                } else {
-                    ErrorReason::Error
-                };
-                output.stop_reason = reason.into();
-                output.error_message = Some(format_mistral_error(&failure));
-                // eukhe addition: provider stream-failure diagnostics.
-                record_stream_failure(
-                    (model.provider.as_str(), &model.id, model.api.as_str()),
-                    &mut output,
-                    &diagnostic_error,
-                );
-                target.push(AssistantMessageEvent::Error {
-                    reason,
-                    error: output,
-                });
-                target.end(None);
-            }
-        }
+        let result = run_stream(&model, &normalized_context, &options, &mut output, &target)
+            .await
+            .map_err(|failure| {
+                super::RequestFailure::new(
+                    options.stream.request.aborted(),
+                    format_mistral_error(&failure),
+                    |message| provider_error(failure, &output, message),
+                )
+            });
+        target.settle(
+            &model,
+            model.api.as_str(),
+            output,
+            result,
+            super::StreamEnd::EventOnly,
+        );
     });
     stream
 }

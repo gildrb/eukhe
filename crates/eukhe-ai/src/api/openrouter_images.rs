@@ -6,10 +6,9 @@ use crate::utils::js::js_truthy;
 use std::sync::Arc;
 
 use eukhe_bend::rules::ai_text;
-use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
     AssistantImages, ImageContent, ImageModel, ImagesContext, ImagesStopReason, JsonValue,
-    Modality, ProviderHeaders, ProviderResponse, TextContent, Usage, UsageCost, UserContentBlock,
+    Modality, ProviderHeaders, TextContent, Usage, UsageCost, UserContentBlock,
 };
 use serde_json::json;
 
@@ -18,7 +17,7 @@ use super::ProviderImages;
 use crate::types::{FetchFunction, ImagesOptions};
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
-use crate::utils::headers::{headers_to_record, provider_headers_to_record};
+use crate::utils::headers::provider_headers_to_record;
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
@@ -41,12 +40,7 @@ pub async fn generate_images(
         timestamp: crate::utils::now_ms(),
     };
     if let Err(error) = run(&model, &context, &options, &mut output).await {
-        output.stop_reason = if options
-            .request
-            .signal
-            .as_ref()
-            .is_some_and(AbortSignal::aborted)
-        {
+        output.stop_reason = if options.request.aborted() {
             ImagesStopReason::Aborted
         } else {
             ImagesStopReason::Error
@@ -77,12 +71,9 @@ async fn run(
         request.headers.as_ref(),
         request.fetch.clone(),
     );
-    let mut params = build_params(model, context);
-    if let Some(on_payload) = &request.on_payload {
-        if let Some(next) = on_payload(params.clone(), model).await? {
-            params = next;
-        }
-    }
+    let params = request
+        .apply_payload(model, build_params(model, context))
+        .await?;
     let request_options = OpenAiRequestOptions {
         signal: request.signal.clone(),
         timeout_ms: request.timeout_ms,
@@ -97,13 +88,9 @@ async fn run(
         },
     )
     .await?;
-    if let Some(on_response) = &request.on_response {
-        let raw_response = ProviderResponse {
-            status: response.status,
-            headers: headers_to_record(&response.headers),
-        };
-        on_response(raw_response, model).await?;
-    }
+    request
+        .notify_response(model, response.status, &response.headers)
+        .await?;
 
     let Some(response) = response.data.as_object() else {
         return Ok(());

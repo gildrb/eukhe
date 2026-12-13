@@ -19,8 +19,8 @@ use std::sync::{Arc, LazyLock};
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent,
     CacheRetention, DiagnosticCode, DiagnosticKind, DoneReason, ErrorReason, JsonObject, JsonValue,
-    Model, Partial, ProviderEnv, ProviderResponse, StopReason, TextContent, ThinkingContent,
-    ToolCall, ToolChoice, TranscriptContext, Usage,
+    Model, Partial, ProviderEnv, StopReason, TextContent, ThinkingContent, ToolCall, ToolChoice,
+    TranscriptContext, Usage,
 };
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -33,7 +33,7 @@ use crate::utils::diagnostics::{
     Thrown,
 };
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::headers::{headers_to_record, provider_headers_to_record};
+use crate::utils::headers::provider_headers_to_record;
 use crate::utils::js::{js_trim, js_truthy, json_stringify, utf16_len, utf16_prefix};
 use crate::utils::json_parse::{json_parse, parse_streaming_json_object};
 use crate::utils::now_ms;
@@ -736,12 +736,9 @@ async fn run_stream(
     };
 
     let url = messages_url(&model.base_url, options.debug)?;
-    let mut payload = build_payload(model, context, options)?;
-    if let Some(on_payload) = &request_options.on_payload {
-        if let Some(next) = on_payload(payload.clone(), model).await? {
-            payload = next;
-        }
-    }
+    let payload = request_options
+        .apply_payload(model, build_payload(model, context, options)?)
+        .await?;
 
     let mut request = reqwest::Request::new(reqwest::Method::POST, url.clone());
     *request.headers_mut() = request_headers(api_key, &options.stream)?;
@@ -762,16 +759,9 @@ async fn run_stream(
         None => exchange.await?,
     };
 
-    if let Some(on_response) = &request_options.on_response {
-        on_response(
-            ProviderResponse {
-                status: response.status().as_u16(),
-                headers: headers_to_record(response.headers()),
-            },
-            model,
-        )
+    request_options
+        .notify_response(model, response.status().as_u16(), response.headers())
         .await?;
-    }
 
     let status = response.status();
     if !status.is_success() {

@@ -4,22 +4,17 @@
 //! [`ProviderStreamOptions::extra`]: `reasoningEffort`, `reasoningSummary`,
 //! `serviceTier`, `toolChoice`.
 
-use std::sync::Arc;
-
 use eukhe_bend::rules::model_facts;
 use serde_json::json;
 
 use super::constrained_sampling::create_grammar_tool_input_properties;
-use super::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
 use super::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use super::openai_responses_shared::{
     apply_reasoning_context, convert_responses_messages, convert_responses_tools,
     process_responses_stream, responses_tool_choice, ConvertResponsesMessagesOptions,
     ConvertResponsesToolsOptions, GrammarToolInputProperties, OpenAIResponsesStreamOptions,
 };
-use super::openai_sdk::{
-    stream_failure_of, OpenAiClient, OpenAiClientConfig, OpenAiClientKind, OpenAiRequestOptions,
-};
+use super::openai_sdk::{stream_failure_of, ChatEndpoint, OpenAiClient};
 use super::simple_options::{
     build_base_options, clamps_output_to_model_max, openai_output_cap, resolve_sampling_params,
 };
@@ -28,23 +23,17 @@ use crate::api::lazy::lazy_stream;
 use crate::models::{clamp_thinking_level, get_supported_thinking_levels, thinking_level_map};
 use crate::quirks::Quirks;
 use crate::types::{
-    AssistantMessage, AssistantMessageEvent, CacheRetention, ErrorReason, JsonObject, JsonValue,
-    Model, ModelThinkingLevel, ProviderEnv, ProviderHeaders, ProviderResponse,
-    ProviderStreamOptions, SimpleStreamOptions, StopReason, ThinkingFormat, ThinkingLevel,
-    TranscriptContext,
+    AssistantMessage, AssistantMessageEvent, CacheRetention, JsonObject, JsonValue, Model,
+    ModelThinkingLevel, ProviderHeaders, ProviderStreamOptions, SessionAffinityFormat,
+    SimpleStreamOptions, ThinkingFormat, ThinkingLevel, TranscriptContext,
 };
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::headers::headers_to_record;
-use crate::utils::pi_user_agent::get_pi_user_agent;
-use crate::utils::provider_env::get_provider_env_value;
-use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
-use crate::utils::stream_failure::record_stream_failure;
 use crate::utils::transcript::{get_declared_tools, resolve_transcript, resolve_transcript_tools};
 
 /// `OpenAI` Responses rejects `max_output_tokens` below 16.
-pub(crate) const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS: u64 = 16;
+const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS: u64 = 16;
 const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
 /// `OpenAI` API keys start with `sk-`; a different credential sent directly
@@ -81,27 +70,10 @@ pub(crate) fn get_client_api_key(
     Err(ErrorObject::new(format!("No API key for provider: {provider}")).thrown())
 }
 
-/// Session-affinity header format (TS `sessionAffinityFormat`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AffinityFormat {
+#[derive(Clone, Copy)]
+pub(super) enum ResponsesTarget<'a> {
     OpenAI,
-    OpenAINoSession,
-    OpenRouter,
-}
-
-/// Resolve cache retention preference. Defaults to "short" and uses
-/// `PI_CACHE_RETENTION` for backward compatibility.
-fn resolve_cache_retention(
-    cache_retention: Option<CacheRetention>,
-    env: Option<&ProviderEnv>,
-) -> CacheRetention {
-    if let Some(cache_retention) = cache_retention {
-        return cache_retention;
-    }
-    if get_provider_env_value("PI_CACHE_RETENTION", env).as_deref() == Some("long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
+    Azure { deployment: &'a str },
 }
 
 /// TS `Required<OpenAIResponsesCompat>`.
@@ -109,7 +81,7 @@ fn resolve_cache_retention(
 #[allow(clippy::struct_excessive_bools)] // Mirrors the TS compat record.
 pub(crate) struct ResolvedCompat {
     pub(crate) supports_mid_convo_system_messages: bool,
-    session_affinity_format: AffinityFormat,
+    session_affinity_format: SessionAffinityFormat,
     supports_long_cache_retention: bool,
     pub(crate) supports_strict_mode: bool,
     pub(crate) supports_openai_grammar_tools: bool,
@@ -137,11 +109,7 @@ pub(crate) fn get_compat(model: &Model) -> ResolvedCompat {
             |compat| compat.supports_mid_convo_system_messages,
             false,
         ),
-        session_affinity_format: match session_affinity_format {
-            crate::types::SessionAffinityFormat::OpenRouter => AffinityFormat::OpenRouter,
-            crate::types::SessionAffinityFormat::OpenAI => AffinityFormat::OpenAI,
-            crate::types::SessionAffinityFormat::OpenAINoSession => AffinityFormat::OpenAINoSession,
-        },
+        session_affinity_format,
         supports_long_cache_retention: flag(|compat| compat.supports_long_cache_retention, true),
         supports_strict_mode: flag(
             |compat| compat.supports_strict_mode,
@@ -242,70 +210,15 @@ fn effective_service_tier(
     })
 }
 
-fn create_client(
-    model: &Model,
-    context: &TranscriptContext,
-    api_key: String,
-    options: &ProviderStreamOptions,
-    session_id: Option<&str>,
-) -> OpenAiClient {
-    let compat = get_compat(model);
-    let mut headers: ProviderHeaders = ProviderHeaders::new();
-    headers.insert(
-        "User-Agent".to_owned(),
-        Some(get_pi_user_agent().to_owned()),
-    );
-    for (name, value) in model.headers.iter().flatten() {
-        headers.insert(name.clone(), Some(value.clone()));
-    }
-    if model.provider.as_str() == "github-copilot" {
-        let has_images = has_copilot_vision_input(context.messages());
-        for (name, value) in build_copilot_dynamic_headers(context.messages(), has_images) {
-            headers.insert(name, Some(value));
-        }
-    }
-    if let Some(session_id) = session_id.filter(|id| !id.is_empty()) {
-        match compat.session_affinity_format {
-            AffinityFormat::OpenRouter => {
-                headers.insert("x-session-id".to_owned(), Some(session_id.to_owned()));
-            }
-            AffinityFormat::OpenAI => {
-                headers.insert("session_id".to_owned(), Some(session_id.to_owned()));
-                headers.insert(
-                    "x-client-request-id".to_owned(),
-                    Some(session_id.to_owned()),
-                );
-            }
-            AffinityFormat::OpenAINoSession => {
-                headers.insert(
-                    "x-client-request-id".to_owned(),
-                    Some(session_id.to_owned()),
-                );
-            }
-        }
-    }
-    // Merge options headers last so they can override defaults.
-    for (name, value) in options.stream.request.headers.iter().flatten() {
-        headers.insert(name.clone(), value.clone());
-    }
-    OpenAiClient::new(OpenAiClientConfig {
-        kind: OpenAiClientKind::OpenAI,
-        api_key,
-        base_url: model.base_url.clone(),
-        default_headers: headers,
-        default_query: Vec::new(),
-        fetch: options.stream.request.fetch.clone(),
-    })
-}
-
-#[allow(clippy::too_many_lines)] // One TS function.
-fn build_params(
+#[allow(clippy::too_many_lines)] // Preserve SDK insertion order across both Responses endpoints.
+pub(super) fn build_params(
     model: &Model,
     context: &TranscriptContext,
     options: &ProviderStreamOptions,
     api: &OpenAIResponsesOptions,
     compat: &ResolvedCompat,
     grammar: &GrammarToolInputProperties,
+    target: ResponsesTarget<'_>,
 ) -> Result<JsonValue, Thrown> {
     let transcript_tools = resolve_transcript_tools(
         context.messages(),
@@ -333,15 +246,22 @@ fn build_params(
     )?;
 
     let stream_options = &options.stream;
-    let cache_retention = resolve_cache_retention(
-        stream_options.cache_retention,
-        stream_options.request.env.as_ref(),
-    );
-    // Sign in with ChatGPT rejects these request fields.
-    let omit_unsupported_fields =
-        is_chatgpt_sign_in(model, stream_options.request.api_key.as_deref());
+    let (name, cache_retention, omit_unsupported_fields) = match target {
+        ResponsesTarget::OpenAI => (
+            model.id.as_ref(),
+            super::resolve_cache_retention(
+                stream_options.cache_retention,
+                stream_options.request.env.as_ref(),
+            ),
+            // Sign in with ChatGPT rejects these request fields.
+            is_chatgpt_sign_in(model, stream_options.request.api_key.as_deref()),
+        ),
+        // Azure always sends a session key when one was given, without a retention field.
+        ResponsesTarget::Azure { deployment } => (deployment, CacheRetention::Short, false),
+    };
+    let openai = matches!(target, ResponsesTarget::OpenAI);
     let mut params = JsonObject::new();
-    params.insert("model".to_owned(), json!(model.id));
+    params.insert("model".to_owned(), json!(name));
     params.insert("input".to_owned(), JsonValue::Array(messages));
     params.insert("stream".to_owned(), json!(true));
     if cache_retention != CacheRetention::None {
@@ -349,7 +269,7 @@ fn build_params(
             params.insert("prompt_cache_key".to_owned(), json!(key));
         }
     }
-    if !omit_unsupported_fields {
+    if openai && !omit_unsupported_fields {
         if let Some(retention) = get_prompt_cache_retention(compat, cache_retention) {
             params.insert("prompt_cache_retention".to_owned(), json!(retention));
         }
@@ -358,10 +278,15 @@ fn build_params(
         }
     }
     params.insert("store".to_owned(), json!(false));
-    insert_anthropic_cache_control(model, cache_retention, &mut params);
+    if openai {
+        insert_anthropic_cache_control(model, cache_retention, &mut params);
+    }
 
-    if let Some(max_tokens) = stream_options.max_tokens.filter(|tokens| *tokens != 0) {
-        if compat.supports_max_output_tokens && !omit_unsupported_fields {
+    if !omit_unsupported_fields {
+        if let Some(max_tokens) = stream_options
+            .max_tokens
+            .filter(|tokens| *tokens != 0 && (!openai || compat.supports_max_output_tokens))
+        {
             let max_tokens =
                 openai_output_cap(model, max_tokens, clamps_output_to_model_max(model));
             params.insert(
@@ -369,27 +294,21 @@ fn build_params(
                 json!(max_tokens.max(OPENAI_RESPONSES_MIN_OUTPUT_TOKENS)),
             );
         }
-    }
-    if let Some(temperature) = stream_options.temperature {
-        if !omit_unsupported_fields {
+        if let Some(temperature) = stream_options.temperature {
             params.insert("temperature".to_owned(), json!(temperature));
         }
     }
-    if let Some(service_tier) = effective_service_tier(model, options, api) {
-        params.insert("service_tier".to_owned(), service_tier);
+    if openai {
+        if let Some(service_tier) = effective_service_tier(model, options, api) {
+            params.insert("service_tier".to_owned(), service_tier);
+        }
     }
     if !transcript_tools.request_tools.is_empty() {
         params.insert(
             "tools".to_owned(),
             JsonValue::Array(convert_responses_tools(
                 &transcript_tools.request_tools,
-                &ConvertResponsesToolsOptions {
-                    strict: None,
-                    supports_strict_mode: Some(compat.supports_strict_mode),
-                    supports_openai_grammar_tools: Some(compat.supports_openai_grammar_tools),
-                    tool_search_result: None,
-                    strict_cap: crate::quirks::Quirks::of(model).strict_cap(),
-                },
+                &tool_options,
             )?),
         );
     }
@@ -405,7 +324,7 @@ fn build_params(
         } else if api.disable_reasoning {
             insert_reasoning_off(model, &mut params);
         }
-        if model_facts::flag(quirks.encrypted_reasoning(), false) {
+        if openai && model_facts::flag(quirks.encrypted_reasoning(), false) {
             params.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
         }
     }
@@ -426,7 +345,7 @@ fn build_params(
 }
 
 /// `options.reasoningEffort ?? (options.reasoningSummary ? "medium" : undefined)`.
-pub(crate) fn reasoning_effort_of(api: &OpenAIResponsesOptions) -> Option<ThinkingLevel> {
+fn reasoning_effort_of(api: &OpenAIResponsesOptions) -> Option<ThinkingLevel> {
     api.reasoning_effort.or_else(|| {
         api.reasoning_summary
             .as_deref()
@@ -438,7 +357,7 @@ pub(crate) fn reasoning_effort_of(api: &OpenAIResponsesOptions) -> Option<Thinki
 /// The `reasoning` (and `include`) of a request with a reasoning effort.
 /// A host that rejects `reasoning.summary` (the rulebook's
 /// `reasoning_summary`) gets the effort alone.
-pub(crate) fn insert_reasoning(
+fn insert_reasoning(
     model: &Model,
     api: &OpenAIResponsesOptions,
     effort: ThinkingLevel,
@@ -499,7 +418,7 @@ pub(crate) fn reasoning_off_effort(model: &Model) -> Option<&str> {
 /// rulebook's `reasoning_off_field`) gets no `reasoning` for `"none"`.
 /// `OpenRouter` (the rulebook's `thinking_format: openrouter`) turns
 /// reasoning off with `reasoning: {enabled: false}`.
-pub(crate) fn insert_reasoning_off(model: &Model, params: &mut JsonObject) {
+fn insert_reasoning_off(model: &Model, params: &mut JsonObject) {
     let Some(effort) = reasoning_off_effort(model) else {
         return;
     };
@@ -543,51 +462,6 @@ fn insert_anthropic_cache_control(
     params.insert("cache_control".to_owned(), cache_control);
 }
 
-/// The catch block shared with the Azure API: settles the message as
-/// `error`/`aborted` with `error_message`, records the eukhe stream-failure
-/// diagnostic, and ends the stream.
-pub(crate) fn fail_stream(
-    stream: &AssistantMessageEventStream,
-    mut output: AssistantMessage,
-    error: &Thrown,
-    aborted: bool,
-    error_message: String,
-    request_id: Option<&str>,
-) {
-    output.stop_reason = if aborted {
-        StopReason::Aborted
-    } else {
-        StopReason::Error
-    };
-    let failure = stream_failure_of(
-        error,
-        aborted,
-        output.raw_stop_reason.as_deref(),
-        request_id,
-    );
-    output.error_message = Some(error_message);
-    // eukhe addition: provider stream-failure diagnostics.
-    let (provider, model_id, api) = (
-        output.provider.clone(),
-        Arc::clone(&output.model),
-        output.api.clone(),
-    );
-    record_stream_failure(
-        (provider.as_str(), &model_id, api.as_str()),
-        &mut output,
-        &failure,
-    );
-    stream.push(AssistantMessageEvent::Error {
-        reason: if aborted {
-            ErrorReason::Aborted
-        } else {
-            ErrorReason::Error
-        },
-        error: output.clone(),
-    });
-    stream.end(Some(output));
-}
-
 pub(super) struct ResponsesRequest {
     pub(super) client: OpenAiClient,
     pub(super) params: JsonValue,
@@ -612,21 +486,30 @@ async fn run(
         request.headers.as_ref(),
     )?;
     let cache_retention =
-        resolve_cache_retention(options.stream.cache_retention, request.env.as_ref());
-    let cache_session_id = if cache_retention == CacheRetention::None {
-        None
-    } else {
-        options.stream.session_id.as_deref()
-    };
+        super::resolve_cache_retention(options.stream.cache_retention, request.env.as_ref());
     let compat = get_compat(model);
     let grammar = create_grammar_tool_input_properties(
         Some(&get_declared_tools(context.messages())),
         compat.supports_openai_grammar_tools,
     )?;
-    let client = create_client(model, context, api_key, options, cache_session_id);
+    let session = options
+        .stream
+        .session_id
+        .as_deref()
+        .filter(|_| cache_retention != CacheRetention::None)
+        .map(|id| (id, compat.session_affinity_format));
+    let client = ChatEndpoint::Responses.client(model, context, api_key, request, session);
     let prepared = ResponsesRequest {
         client,
-        params: build_params(model, context, options, &api, &compat, &grammar)?,
+        params: build_params(
+            model,
+            context,
+            options,
+            &api,
+            &compat,
+            &grammar,
+            ResponsesTarget::OpenAI,
+        )?,
         grammar,
         service_tier: effective_service_tier(model, options, &api)
             .and_then(|tier| tier.as_str().map(str::to_owned)),
@@ -645,46 +528,23 @@ pub(super) async fn send_responses(
 ) -> Result<crate::types::DoneReason, Thrown> {
     let ResponsesRequest {
         client,
-        mut params,
+        params,
         grammar,
         service_tier,
         missing_stop,
     } = prepared;
     let request = &options.stream.request;
-    if let Some(on_payload) = &request.on_payload {
-        if let Some(next) = on_payload(params.clone(), model).await? {
-            params = next;
-        }
-    }
-    let request_options = OpenAiRequestOptions {
-        signal: request.signal.clone(),
-        timeout_ms: request.timeout_ms,
-    };
-    let response = retry_provider_request(
-        || client.post_stream("/responses", &params, &request_options),
-        &ProviderRetryOptions {
-            max_retries: request.max_retries,
-            max_retry_delay_ms: request.max_retry_delay_ms,
-            signal: request.signal.clone(),
-            no_retry_statuses: Vec::new(),
-        },
-    )
-    .await?;
+    let response = ChatEndpoint::Responses
+        .send(&client, model, request, params)
+        .await?;
     *request_id = response
         .headers
         .get("x-request-id")
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    if let Some(on_response) = &request.on_response {
-        on_response(
-            ProviderResponse {
-                status: response.status,
-                headers: headers_to_record(&response.headers),
-            },
-            model,
-        )
+    request
+        .notify_response(model, response.status, &response.headers)
         .await?;
-    }
     stream.push_partial(output, |partial| AssistantMessageEvent::Start { partial });
 
     let stream_options = OpenAIResponsesStreamOptions {
@@ -695,11 +555,7 @@ pub(super) async fn send_responses(
     };
     process_responses_stream(response.events, output, stream, model, &stream_options).await?;
 
-    let aborted = request
-        .signal
-        .as_ref()
-        .is_some_and(eukhe_chord::context::AbortSignal::aborted);
-    super::finish_checks(output, aborted, missing_stop)
+    super::finish_checks(output, request.aborted(), missing_stop)
 }
 
 /// TS `stream`: the `openai-responses` stream function.
@@ -727,46 +583,38 @@ pub fn stream(
             &target,
             &mut request_id,
         )
-        .await;
-        match result {
-            Ok(reason) => {
-                target.push(AssistantMessageEvent::Done {
-                    reason,
-                    message: output.clone(),
-                });
-                target.end(Some(output));
-            }
-            Err(error) => {
-                let aborted = options
-                    .stream
-                    .request
-                    .signal
-                    .as_ref()
-                    .is_some_and(eukhe_chord::context::AbortSignal::aborted);
-                let prefix = if model.provider.as_str() == "openai" {
-                    "OpenAI API error".to_owned()
+        .await
+        .map_err(|error| {
+            let aborted = options.stream.request.aborted();
+            let prefix = if model.provider.as_str() == "openai" {
+                "OpenAI API error".to_owned()
+            } else {
+                format!("{} API error", model.provider)
+            };
+            let error_message =
+                format_provider_error(&normalize_provider_error(&error), Some(&prefix));
+            // Sign in with ChatGPT shares the subscription's usage limit with other apps.
+            let error_message =
+                if error_message.contains("subscription_sharing_usage_limit_exceeded") {
+                    format!("{error_message}\nCheck your ChatGPT usage: {CHATGPT_USAGE_URL}")
                 } else {
-                    format!("{} API error", model.provider)
+                    error_message
                 };
-                let error_message =
-                    format_provider_error(&normalize_provider_error(&error), Some(&prefix));
-                // Sign in with ChatGPT shares the subscription's usage limit with other apps.
-                let error_message =
-                    if error_message.contains("subscription_sharing_usage_limit_exceeded") {
-                        format!("{error_message}\nCheck your ChatGPT usage: {CHATGPT_USAGE_URL}")
-                    } else {
-                        error_message
-                    };
-                fail_stream(
-                    &target,
-                    output,
+            super::RequestFailure::new(aborted, error_message, |_| {
+                stream_failure_of(
                     &error,
-                    aborted,
-                    error_message,
+                    output.raw_stop_reason.as_deref(),
                     request_id.as_deref(),
-                );
-            }
-        }
+                )
+            })
+        });
+        target.settle(
+            &model,
+            model.api.as_str(),
+            output,
+            result,
+            super::StreamEnd::WithResult,
+        );
     });
     stream
 }

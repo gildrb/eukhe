@@ -24,23 +24,8 @@ use crate::types::{
     TranscriptContext,
 };
 use crate::utils::diagnostics::Thrown;
-use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::transcript::resolve_transcript_tools;
 use crate::utils::wire_type::wire_type;
-
-/// TS `resolveCacheRetention`.
-pub(crate) fn resolve_cache_retention(
-    cache_retention: Option<CacheRetention>,
-    env: Option<&crate::types::ProviderEnv>,
-) -> CacheRetention {
-    if let Some(cache_retention) = cache_retention {
-        return cache_retention;
-    }
-    if get_provider_env_value("PI_CACHE_RETENTION", env).as_deref() == Some("long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
-}
 
 /// Check if conversation messages contain tool calls or tool results:
 /// Anthropic (via proxy) requires the tools param when they do.

@@ -7,54 +7,32 @@
 
 use eukhe_types::pi_ai::Api;
 
-use serde_json::json;
-
 use super::azure_openai_config::{
     resolve_azure_config, resolve_deployment_name, AzureEndpointOptions,
 };
 use super::constrained_sampling::create_grammar_tool_input_properties;
-use super::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use super::openai_responses::{
-    fail_stream, insert_reasoning, insert_reasoning_off, reasoning_effort_of, send_responses,
-    simple_options, OpenAIResponsesOptions, ResponsesRequest, OPENAI_RESPONSES_MIN_OUTPUT_TOKENS,
+    build_params, get_compat, send_responses, simple_options, OpenAIResponsesOptions,
+    ResponsesRequest, ResponsesTarget,
 };
-use super::openai_responses_shared::{
-    apply_reasoning_context, convert_responses_messages, convert_responses_tools,
-    ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions, GrammarToolInputProperties,
-};
-use super::openai_sdk::{OpenAiClient, OpenAiClientConfig, OpenAiClientKind};
-use super::simple_options::{
-    clamps_output_to_model_max, openai_output_cap, resolve_sampling_params,
-};
+use super::openai_sdk::{stream_failure_of, OpenAiClient, OpenAiClientConfig, OpenAiClientKind};
 use super::ProviderStreams;
 use crate::api::lazy::lazy_stream;
 use crate::types::{
-    AssistantMessage, AssistantMessageEvent, DoneReason, JsonObject, JsonValue, Model,
-    ModelThinkingLevel, OpenAIResponsesCompat, ProviderHeaders, ProviderStreamOptions,
+    AssistantMessage, DoneReason, Model, ProviderHeaders, ProviderStreamOptions,
     SimpleStreamOptions, TranscriptContext,
 };
 use crate::utils::diagnostics::{thrown, ErrorObject, Thrown};
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::pi_user_agent::get_pi_user_agent;
-use crate::utils::transcript::{get_declared_tools, resolve_transcript, resolve_transcript_tools};
+use crate::utils::transcript::{get_declared_tools, resolve_transcript};
 
 fn format_azure_openai_error(error: &Thrown) -> String {
     format_provider_error(
         &normalize_provider_error(error),
         Some("Azure OpenAI API error"),
     )
-}
-
-fn compat(model: &Model) -> Option<&OpenAIResponsesCompat> {
-    model
-        .compat
-        .as_ref()
-        .and_then(crate::types::ModelCompat::as_openai_responses)
-}
-
-fn compat_flag(model: &Model, read: fn(&OpenAIResponsesCompat) -> Option<bool>) -> Option<bool> {
-    compat(model).and_then(read)
 }
 
 fn create_client(
@@ -92,111 +70,6 @@ fn create_client(
     }))
 }
 
-fn build_params(
-    model: &Model,
-    context: &TranscriptContext,
-    options: &ProviderStreamOptions,
-    api: &OpenAIResponsesOptions,
-    deployment_name: &str,
-    grammar: &GrammarToolInputProperties,
-) -> Result<JsonValue, Thrown> {
-    let supports_additional_tools =
-        compat_flag(model, |compat| compat.supports_additional_tools).unwrap_or(false);
-    let supports_tool_search =
-        compat_flag(model, |compat| compat.supports_tool_search).unwrap_or(false);
-    let supports_strict_mode = compat_flag(model, |compat| compat.supports_strict_mode)
-        .unwrap_or_else(|| {
-            crate::quirks::Quirks::of(model)
-                .strict_tools()
-                .unwrap_or(false)
-        });
-    let supports_openai_grammar_tools =
-        compat_flag(model, |compat| compat.supports_openai_grammar_tools).unwrap_or(false);
-    let transcript_tools = resolve_transcript_tools(
-        context.messages(),
-        supports_additional_tools || supports_tool_search,
-    );
-    let tool_options = ConvertResponsesToolsOptions {
-        strict: None,
-        supports_strict_mode: Some(supports_strict_mode),
-        supports_openai_grammar_tools: Some(supports_openai_grammar_tools),
-        tool_search_result: None,
-        strict_cap: crate::quirks::Quirks::of(model).strict_cap(),
-    };
-    let messages = convert_responses_messages(
-        model,
-        context,
-        &ConvertResponsesMessagesOptions {
-            include_system_prompt: None,
-            grammar_tool_input_properties: Some(grammar.clone()),
-            supports_mid_convo_system_messages: Some(
-                compat_flag(model, |compat| compat.supports_mid_convo_system_messages)
-                    .unwrap_or(false),
-            ),
-            supports_additional_tools: Some(supports_additional_tools),
-            supports_tool_search: Some(supports_tool_search),
-            tool_options: Some(tool_options),
-            explicit_cache_breakpoints: true,
-        },
-    )?;
-
-    let stream_options = &options.stream;
-    let mut params = JsonObject::new();
-    params.insert("model".to_owned(), json!(deployment_name));
-    params.insert("input".to_owned(), JsonValue::Array(messages));
-    params.insert("stream".to_owned(), json!(true));
-    if let Some(key) = clamp_openai_prompt_cache_key(stream_options.session_id.as_deref()) {
-        params.insert("prompt_cache_key".to_owned(), json!(key));
-    }
-    params.insert("store".to_owned(), json!(false));
-
-    if let Some(max_tokens) = stream_options.max_tokens.filter(|tokens| *tokens != 0) {
-        let max_tokens = openai_output_cap(model, max_tokens, clamps_output_to_model_max(model));
-        params.insert(
-            "max_output_tokens".to_owned(),
-            json!(max_tokens.max(OPENAI_RESPONSES_MIN_OUTPUT_TOKENS)),
-        );
-    }
-    if let Some(temperature) = stream_options.temperature {
-        params.insert("temperature".to_owned(), json!(temperature));
-    }
-    if !transcript_tools.request_tools.is_empty() {
-        params.insert(
-            "tools".to_owned(),
-            JsonValue::Array(convert_responses_tools(
-                &transcript_tools.request_tools,
-                &tool_options,
-            )?),
-        );
-    }
-    if let Some(tool_choice) = &api.tool_choice {
-        params.insert("tool_choice".to_owned(), tool_choice.clone());
-    }
-
-    let reasoning_effort = reasoning_effort_of(api);
-    if model.reasoning {
-        if let Some(effort) = reasoning_effort {
-            insert_reasoning(model, api, effort, &mut params);
-        } else if api.disable_reasoning {
-            insert_reasoning_off(model, &mut params);
-        }
-    }
-
-    // Last so model and request sampling parameters override named request fields.
-    let sampling_level = reasoning_effort.map_or(ModelThinkingLevel::Off, ModelThinkingLevel::from);
-    if let Some(sampling_params) = resolve_sampling_params(
-        model,
-        sampling_level,
-        stream_options.sampling_params.as_ref(),
-    ) {
-        params.extend(sampling_params);
-    }
-    // eukhe addition: keep earlier turns' reasoning in the cached prefix.
-    apply_reasoning_context(model, &mut params);
-
-    Ok(JsonValue::Object(params))
-}
-
 async fn run(
     model: &Model,
     context: &TranscriptContext,
@@ -215,13 +88,24 @@ async fn run(
         );
     };
     let client = create_client(model, api_key, options, &azure)?;
+    let compat = get_compat(model);
     let grammar = create_grammar_tool_input_properties(
         Some(&get_declared_tools(context.messages())),
-        compat_flag(model, |compat| compat.supports_openai_grammar_tools).unwrap_or(false),
+        compat.supports_openai_grammar_tools,
     )?;
     let prepared = ResponsesRequest {
         client,
-        params: build_params(model, context, options, &api, deployment_name, &grammar)?,
+        params: build_params(
+            model,
+            context,
+            options,
+            &api,
+            &compat,
+            &grammar,
+            ResponsesTarget::Azure {
+                deployment: deployment_name,
+            },
+        )?,
         grammar,
         service_tier: None,
         missing_stop: "Azure OpenAI Responses stream ended without a stop reason",
@@ -239,7 +123,11 @@ pub fn stream(
     let stream = AssistantMessageEventStream::new();
     let normalized_context = resolve_transcript(
         context.clone(),
-        compat_flag(model, |compat| compat.supports_mid_convo_system_messages),
+        model
+            .compat
+            .as_ref()
+            .and_then(crate::types::ModelCompat::as_openai_responses)
+            .and_then(|compat| compat.supports_mid_convo_system_messages),
     );
     let model = model.clone();
     let target = stream.clone();
@@ -260,33 +148,27 @@ pub fn stream(
             &target,
             &mut request_id,
         )
-        .await;
-        match result {
-            Ok(reason) => {
-                target.push(AssistantMessageEvent::Done {
-                    reason,
-                    message: output.clone(),
-                });
-                target.end(Some(output));
-            }
-            Err(error) => {
-                let aborted = options
-                    .stream
-                    .request
-                    .signal
-                    .as_ref()
-                    .is_some_and(eukhe_chord::context::AbortSignal::aborted);
-                let error_message = format_azure_openai_error(&error);
-                fail_stream(
-                    &target,
-                    output,
-                    &error,
-                    aborted,
-                    error_message,
-                    request_id.as_deref(),
-                );
-            }
-        }
+        .await
+        .map_err(|error| {
+            super::RequestFailure::new(
+                options.stream.request.aborted(),
+                format_azure_openai_error(&error),
+                |_| {
+                    stream_failure_of(
+                        &error,
+                        output.raw_stop_reason.as_deref(),
+                        request_id.as_deref(),
+                    )
+                },
+            )
+        });
+        target.settle(
+            &model,
+            "azure-openai-responses",
+            output,
+            result,
+            super::StreamEnd::WithResult,
+        );
     });
     stream
 }

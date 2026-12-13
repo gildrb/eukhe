@@ -53,15 +53,55 @@ fn present<'a>(from: &'a JsonObject, key: &str) -> Option<&'a JsonValue> {
     from.get(key).filter(|value| !value.is_null())
 }
 
-/// `getValueByPath(from, [key]) !== undefined`.
-fn defined(from: &JsonObject, key: &str) -> bool {
-    from.contains_key(key)
-}
-
 /// Copy `from[key]` to `to[key]` when it is not null/undefined.
-fn copy(from: &JsonObject, to: &mut JsonObject, key: &str) {
+pub(super) fn copy(from: &JsonObject, to: &mut JsonObject, key: &str) {
     if let Some(value) = present(from, key) {
         to.insert(key.to_owned(), value.clone());
+    }
+}
+
+impl Backend {
+    /// An unsupported field fails even when explicitly null (`!== undefined`).
+    /// Supported fields, like shared fields, omit nulls.
+    fn exclusive(
+        self,
+        supported: Self,
+        from: &JsonObject,
+        to: &mut JsonObject,
+        key: &str,
+    ) -> Result<(), Thrown> {
+        let Some(value) = from.get(key) else {
+            return Ok(());
+        };
+        if self != supported {
+            return Err(match supported {
+                Self::Mldev => only_mldev(key),
+                Self::Vertex => only_vertex(key),
+            });
+        }
+        if !value.is_null() {
+            to.insert(key.to_owned(), value.clone());
+        }
+        Ok(())
+    }
+
+    /// Vertex keeps the input object's fields and order; only the developer
+    /// API projects the nested object.
+    fn converted(
+        self,
+        from: &JsonObject,
+        to: &mut JsonObject,
+        key: &str,
+        mldev: impl FnOnce(&JsonValue) -> Result<JsonValue, Thrown>,
+    ) -> Result<(), Thrown> {
+        if let Some(value) = present(from, key) {
+            let value = match self {
+                Self::Mldev => mldev(value)?,
+                Self::Vertex => value.clone(),
+            };
+            to.insert(key.to_owned(), value);
+        }
+        Ok(())
     }
 }
 
@@ -73,11 +113,8 @@ pub(super) fn as_object(value: &JsonValue) -> Cow<'_, JsonObject> {
 }
 
 /// `tModel(apiClient, model)`.
-fn t_model(model: Option<&JsonValue>, backend: Backend) -> Result<String, Thrown> {
-    let Some(model) = model
-        .and_then(JsonValue::as_str)
-        .filter(|model| !model.is_empty())
-    else {
+fn t_model(model: &JsonValue, backend: Backend) -> Result<String, Thrown> {
+    let Some(model) = model.as_str().filter(|model| !model.is_empty()) else {
         return Err(error("model is required and must be a string"));
     };
     if model.contains("..") || model.contains('?') || model.contains('&') {
@@ -172,8 +209,6 @@ fn t_contents(value: &JsonValue) -> Result<Vec<JsonValue>, Thrown> {
         }
     };
     let content_array = is_content(&items[0]);
-    let mut result = Vec::new();
-    let mut accumulated = Vec::new();
     for item in items {
         let item_is_content = is_content(item);
         if item_is_content != content_array {
@@ -181,20 +216,16 @@ fn t_contents(value: &JsonValue) -> Result<Vec<JsonValue>, Thrown> {
                 "Mixing Content and Parts is not supported, please group the parts into a the appropriate Content objects and specify the roles for them",
             ));
         }
-        if item_is_content {
-            result.push(item.clone());
-        } else if has_key(item, "functionCall") || has_key(item, "functionResponse") {
+        if !content_array && (has_key(item, "functionCall") || has_key(item, "functionResponse")) {
             return Err(error(
                 "To specify functionCall or functionResponse parts, please wrap them, and any other parts, in Content objects as appropriate, specifying the role for them",
             ));
-        } else {
-            accumulated.push(item.clone());
         }
     }
-    if !content_array {
-        result.push(json!({ "role": "user", "parts": t_parts(&JsonValue::Array(accumulated))? }));
+    if content_array {
+        return Ok(items.clone());
     }
-    Ok(result)
+    Ok(vec![json!({ "role": "user", "parts": t_parts(value)? })])
 }
 
 /// The media part [`media_part_to_mldev`] converts.
@@ -209,7 +240,7 @@ enum MediaPart {
 /// `blobToMldev` / `fileDataToMldev`: `displayName` is Vertex-only.
 fn media_part_to_mldev(value: &JsonValue, part: MediaPart) -> Result<JsonValue, Thrown> {
     let from = as_object(value);
-    if defined(&from, "displayName") {
+    if from.contains_key("displayName") {
         return Err(only_vertex("displayName"));
     }
     let mut to = JsonObject::new();
@@ -229,10 +260,10 @@ fn function_call_to_mldev(value: &JsonValue) -> Result<JsonValue, Thrown> {
     copy(&from, &mut to, "args");
     copy(&from, &mut to, "id");
     copy(&from, &mut to, "name");
-    if defined(&from, "partialArgs") {
+    if from.contains_key("partialArgs") {
         return Err(only_vertex("partialArgs"));
     }
-    if defined(&from, "willContinue") {
+    if from.contains_key("willContinue") {
         return Err(only_vertex("willContinue"));
     }
     Ok(JsonValue::Object(to))
@@ -243,57 +274,24 @@ fn part_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
     let from = as_object(value);
     let mut to = JsonObject::new();
     copy(&from, &mut to, "mediaResolution");
-    match backend {
-        Backend::Mldev => {
-            copy(&from, &mut to, "toolCall");
-            copy(&from, &mut to, "toolResponse");
-        }
-        Backend::Vertex => {
-            if defined(&from, "toolCall") {
-                return Err(only_mldev("toolCall"));
-            }
-            if defined(&from, "toolResponse") {
-                return Err(only_mldev("toolResponse"));
-            }
-        }
-    }
+    backend.exclusive(Backend::Mldev, &from, &mut to, "toolCall")?;
+    backend.exclusive(Backend::Mldev, &from, &mut to, "toolResponse")?;
     copy(&from, &mut to, "audioTranscription");
     copy(&from, &mut to, "codeExecutionResult");
     copy(&from, &mut to, "executableCode");
-    if let Some(file_data) = present(&from, "fileData") {
-        let file_data = match backend {
-            Backend::Mldev => media_part_to_mldev(file_data, MediaPart::File)?,
-            Backend::Vertex => file_data.clone(),
-        };
-        to.insert("fileData".into(), file_data);
-    }
-    if let Some(function_call) = present(&from, "functionCall") {
-        let function_call = match backend {
-            Backend::Mldev => function_call_to_mldev(function_call)?,
-            Backend::Vertex => function_call.clone(),
-        };
-        to.insert("functionCall".into(), function_call);
-    }
+    backend.converted(&from, &mut to, "fileData", |value| {
+        media_part_to_mldev(value, MediaPart::File)
+    })?;
+    backend.converted(&from, &mut to, "functionCall", function_call_to_mldev)?;
     copy(&from, &mut to, "functionResponse");
-    if let Some(inline_data) = present(&from, "inlineData") {
-        let inline_data = match backend {
-            Backend::Mldev => media_part_to_mldev(inline_data, MediaPart::Inline)?,
-            Backend::Vertex => inline_data.clone(),
-        };
-        to.insert("inlineData".into(), inline_data);
-    }
+    backend.converted(&from, &mut to, "inlineData", |value| {
+        media_part_to_mldev(value, MediaPart::Inline)
+    })?;
     copy(&from, &mut to, "text");
     copy(&from, &mut to, "thought");
     copy(&from, &mut to, "thoughtSignature");
     copy(&from, &mut to, "videoMetadata");
-    match backend {
-        Backend::Mldev => copy(&from, &mut to, "partMetadata"),
-        Backend::Vertex => {
-            if defined(&from, "partMetadata") {
-                return Err(only_mldev("partMetadata"));
-            }
-        }
-    }
+    backend.exclusive(Backend::Mldev, &from, &mut to, "partMetadata")?;
     copy(&from, &mut to, "mediaProcessing");
     Ok(JsonValue::Object(to))
 }
@@ -354,52 +352,19 @@ fn tool_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
     let tool = t_tool(value);
     let from = as_object(&tool);
     let mut to = JsonObject::new();
-    match backend {
-        Backend::Mldev => {
-            if defined(&from, "retrieval") {
-                return Err(only_vertex("retrieval"));
-            }
-        }
-        Backend::Vertex => copy(&from, &mut to, "retrieval"),
-    }
+    backend.exclusive(Backend::Vertex, &from, &mut to, "retrieval")?;
     copy(&from, &mut to, "googleMaps");
     copy(&from, &mut to, "mcpServers");
     copy(&from, &mut to, "codeExecution");
     copy(&from, &mut to, "computerUse");
-    match backend {
-        Backend::Mldev => {
-            if defined(&from, "enterpriseWebSearch") {
-                return Err(only_vertex("enterpriseWebSearch"));
-            }
-            if defined(&from, "exaAiSearch") {
-                return Err(only_vertex("exaAiSearch"));
-            }
-        }
-        Backend::Vertex => {
-            copy(&from, &mut to, "enterpriseWebSearch");
-            copy(&from, &mut to, "exaAiSearch");
-        }
-    }
+    backend.exclusive(Backend::Vertex, &from, &mut to, "enterpriseWebSearch")?;
+    backend.exclusive(Backend::Vertex, &from, &mut to, "exaAiSearch")?;
     copy(&from, &mut to, "functionDeclarations");
     copy(&from, &mut to, "googleSearch");
     copy(&from, &mut to, "googleSearchRetrieval");
-    match backend {
-        Backend::Mldev => {
-            if defined(&from, "parallelAiSearch") {
-                return Err(only_vertex("parallelAiSearch"));
-            }
-        }
-        Backend::Vertex => copy(&from, &mut to, "parallelAiSearch"),
-    }
+    backend.exclusive(Backend::Vertex, &from, &mut to, "parallelAiSearch")?;
     copy(&from, &mut to, "urlContext");
-    match backend {
-        Backend::Mldev => copy(&from, &mut to, "fileSearch"),
-        Backend::Vertex => {
-            if defined(&from, "fileSearch") {
-                return Err(only_mldev("fileSearch"));
-            }
-        }
-    }
+    backend.exclusive(Backend::Mldev, &from, &mut to, "fileSearch")?;
     Ok(JsonValue::Object(to))
 }
 
@@ -407,31 +372,23 @@ fn tool_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
 fn tool_config_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
     let from = as_object(value);
     let mut to = JsonObject::new();
-    if let Some(config) = present(&from, "functionCallingConfig") {
-        let config = match backend {
-            Backend::Mldev => {
-                let config = as_object(config);
-                let mut mapped = JsonObject::new();
-                copy(&config, &mut mapped, "allowedFunctionNames");
-                copy(&config, &mut mapped, "mode");
-                if defined(&config, "streamFunctionCallArguments") {
-                    return Err(only_vertex("streamFunctionCallArguments"));
-                }
-                JsonValue::Object(mapped)
-            }
-            Backend::Vertex => config.clone(),
-        };
-        to.insert("functionCallingConfig".into(), config);
-    }
-    copy(&from, &mut to, "retrievalConfig");
-    match backend {
-        Backend::Mldev => copy(&from, &mut to, "includeServerSideToolInvocations"),
-        Backend::Vertex => {
-            if defined(&from, "includeServerSideToolInvocations") {
-                return Err(only_mldev("includeServerSideToolInvocations"));
-            }
+    backend.converted(&from, &mut to, "functionCallingConfig", |config| {
+        let config = as_object(config);
+        let mut mapped = JsonObject::new();
+        copy(&config, &mut mapped, "allowedFunctionNames");
+        copy(&config, &mut mapped, "mode");
+        if config.contains_key("streamFunctionCallArguments") {
+            return Err(only_vertex("streamFunctionCallArguments"));
         }
-    }
+        Ok(JsonValue::Object(mapped))
+    })?;
+    copy(&from, &mut to, "retrievalConfig");
+    backend.exclusive(
+        Backend::Mldev,
+        &from,
+        &mut to,
+        "includeServerSideToolInvocations",
+    )?;
     Ok(JsonValue::Object(to))
 }
 
@@ -478,10 +435,10 @@ fn generate_content_config_to(
     }
     match backend {
         Backend::Mldev => {
-            if defined(&from, "routingConfig") {
+            if from.contains_key("routingConfig") {
                 return Err(only_vertex("routingConfig"));
             }
-            if defined(&from, "modelSelectionConfig") {
+            if from.contains_key("modelSelectionConfig") {
                 return Err(only_vertex("modelSelectionConfig"));
             }
         }
@@ -503,43 +460,17 @@ fn generate_content_config_to(
     if let Some(tool_config) = present(&from, "toolConfig") {
         parent.insert("toolConfig".into(), tool_config_to(tool_config, backend)?);
     }
-    match backend {
-        Backend::Mldev => {
-            if defined(&from, "labels") {
-                return Err(only_vertex("labels"));
-            }
-        }
-        Backend::Vertex => copy(&from, parent, "labels"),
-    }
+    backend.exclusive(Backend::Vertex, &from, parent, "labels")?;
     copy(&from, parent, "cachedContent");
     copy(&from, &mut to, "responseModalities");
     copy(&from, &mut to, "mediaResolution");
     copy(&from, &mut to, "speechConfig");
-    match backend {
-        Backend::Mldev => {
-            if defined(&from, "audioTimestamp") {
-                return Err(only_vertex("audioTimestamp"));
-            }
-        }
-        Backend::Vertex => copy(&from, &mut to, "audioTimestamp"),
-    }
+    backend.exclusive(Backend::Vertex, &from, &mut to, "audioTimestamp")?;
     copy(&from, &mut to, "thinkingConfig");
     copy(&from, &mut to, "audioTranscriptionConfig");
     copy(&from, &mut to, "imageConfig");
-    match backend {
-        Backend::Mldev => {
-            copy(&from, &mut to, "enableEnhancedCivicAnswers");
-            if defined(&from, "modelArmorConfig") {
-                return Err(only_vertex("modelArmorConfig"));
-            }
-        }
-        Backend::Vertex => {
-            if defined(&from, "enableEnhancedCivicAnswers") {
-                return Err(only_mldev("enableEnhancedCivicAnswers"));
-            }
-            copy(&from, parent, "modelArmorConfig");
-        }
-    }
+    backend.exclusive(Backend::Mldev, &from, &mut to, "enableEnhancedCivicAnswers")?;
+    backend.exclusive(Backend::Vertex, &from, parent, "modelArmorConfig")?;
     Ok(to)
 }
 
@@ -549,7 +480,7 @@ fn generate_content_parameters_to(
 ) -> Result<TransformedRequest, Thrown> {
     let from = as_object(params);
     let model = match present(&from, "model") {
-        Some(model) => t_model(Some(model), backend)?,
+        Some(model) => t_model(model, backend)?,
         None => String::new(),
     };
     let mut body = JsonObject::new();

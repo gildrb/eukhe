@@ -93,12 +93,7 @@ pub(crate) async fn send(
     let (method, text) = match body {
         Body::Get => (reqwest::Method::GET, None),
         Body::Post(payload) => {
-            let mut payload = payload;
-            if let Some(on_payload) = &options.on_payload {
-                if let Some(transformed) = on_payload(payload.clone(), model).await? {
-                    payload = transformed;
-                }
-            }
+            let payload = options.apply_payload(model, payload).await?;
             defaults
                 .entry("content-type".to_owned())
                 .or_insert_with(|| Some("application/json".to_owned()));
@@ -142,9 +137,9 @@ pub(crate) async fn send(
         &retry,
     )
     .await?;
-    if let Some(on_response) = &options.on_response {
-        on_response(response.provider_response(), model).await?;
-    }
+    options
+        .notify_response(model, response.status, &response.headers)
+        .await?;
     Ok(response.body)
 }
 

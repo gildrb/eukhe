@@ -9,9 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, AssistantMessageEvent, DoneReason, ErrorReason,
-    JsonObject, JsonValue, Model, StopReason, TextContent, ThinkingContent, ToolCall,
-    TranscriptContext, Usage,
+    AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonObject, JsonValue, Model,
+    StopReason, TextContent, ThinkingContent, ToolCall, TranscriptContext, Usage,
 };
 use serde_json::json;
 
@@ -31,9 +30,7 @@ use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 use crate::utils::now_ms;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
-use crate::utils::stream_failure::{
-    record_stream_failure, stream_failure_from_stop_reason, ProviderError,
-};
+use crate::utils::stream_failure::{stream_failure_from_stop_reason, ProviderError};
 use crate::utils::text::get_system_message_text;
 use crate::utils::transcript::{
     collapse_system_messages, get_current_tools, get_initial_system_message,
@@ -248,65 +245,28 @@ pub(crate) fn run_google_stream(
             }
             Err(error) => Err(StreamError::Thrown(error)),
         };
-        match result {
-            Ok(()) => {
-                let reason = match output.stop_reason {
-                    StopReason::Length => DoneReason::Length,
-                    StopReason::ToolUse => DoneReason::ToolUse,
-                    StopReason::Deferred => DoneReason::Deferred,
-                    StopReason::Stop
-                    | StopReason::Pending
-                    | StopReason::Error
-                    | StopReason::Aborted => DoneReason::Stop,
-                };
-                events.push(AssistantMessageEvent::Done {
-                    reason,
-                    message: output,
-                });
-                events.end(None);
-            }
-            Err(error) => {
+        let result = result
+            .map(|()| crate::api::done_reason(output.stop_reason))
+            .map_err(|error| {
                 let aborted = signal.as_ref().is_some_and(AbortSignal::aborted);
-                output.stop_reason = if aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
+                let thrown = match &error {
+                    StreamError::Thrown(error) | StreamError::FinishReason { error, .. } => error,
                 };
-                let (thrown_error, provider_error) = match error {
-                    StreamError::Thrown(error) => {
-                        let provider_error = provider_error_for(&error, aborted);
-                        (error, provider_error)
-                    }
-                    StreamError::FinishReason { error, raw } => (
-                        error,
-                        ProviderError::StreamFailure(stream_failure_from_stop_reason(
-                            raw.as_deref(),
-                            None,
-                        )),
+                let message = format_provider_error(&normalize_provider_error(thrown), None);
+                crate::api::RequestFailure::new(aborted, message, |_| match error {
+                    StreamError::Thrown(error) => provider_error_for(&error),
+                    StreamError::FinishReason { raw, .. } => ProviderError::StreamFailure(
+                        stream_failure_from_stop_reason(raw.as_deref(), None),
                     ),
-                };
-                output.error_message = Some(format_provider_error(
-                    &normalize_provider_error(&thrown_error),
-                    None,
-                ));
-                // eukhe addition: the `provider_stream_failure` diagnostic.
-                record_stream_failure(
-                    (model.provider.as_str(), &model.id, model.api.as_str()),
-                    &mut output,
-                    &provider_error,
-                );
-                let reason = if aborted {
-                    ErrorReason::Aborted
-                } else {
-                    ErrorReason::Error
-                };
-                events.push(AssistantMessageEvent::Error {
-                    reason,
-                    error: output,
-                });
-                events.end(None);
-            }
-        }
+                })
+            });
+        events.settle(
+            &model,
+            model.api.as_str(),
+            output,
+            result,
+            crate::api::StreamEnd::EventOnly,
+        );
     });
     stream
 }
@@ -314,10 +274,7 @@ pub(crate) fn run_google_stream(
 /// eukhe addition: classify a thrown stream error for the stream-failure
 /// diagnostic. `ApiError`s carry the HTTP status and the JSON error body as
 /// their message.
-fn provider_error_for(error: &Thrown, aborted: bool) -> ProviderError {
-    if aborted {
-        return ProviderError::Aborted;
-    }
+fn provider_error_for(error: &Thrown) -> ProviderError {
     if let Some(object) = error.downcast_ref::<ErrorObject>() {
         let status = object
             .status
@@ -355,12 +312,8 @@ async fn run(
             .into());
     }
     let client = create_client(model, options)?;
-    let mut params = build_params(model, context, options)?;
-    if let Some(on_payload) = &options.stream.request.on_payload {
-        if let Some(next) = on_payload(params.clone(), model).await? {
-            params = next;
-        }
-    }
+    let params = build_params(model, context, options)?;
+    let params = options.stream.request.apply_payload(model, params).await?;
     let signal = options.signal();
     let retry_options = GoogleRetryOptions {
         max_retries: options.stream.request.max_retries,
@@ -375,8 +328,7 @@ async fn run(
 
     stream.push_partial(output, |partial| AssistantMessageEvent::Start { partial });
     let mut current: Option<OpenBlock> = None;
-    while let Some(chunk) = google_stream.next().await {
-        let chunk = chunk?;
+    while let Some(chunk) = google_stream.next().await? {
         if let Some(observer) = &options.stream.on_provider_stream_event {
             observer(&chunk, model).await?;
         }

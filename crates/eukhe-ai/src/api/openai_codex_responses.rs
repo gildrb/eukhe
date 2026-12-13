@@ -35,9 +35,8 @@ use std::sync::Arc;
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::IndexMap;
 use eukhe_types::pi_ai::{
-    Api, AssistantMessage, AssistantMessageEvent, DiagnosticKind, DoneReason, ErrorReason,
-    JsonObject, JsonValue, Model, ModelThinkingLevel, OpenAIResponsesCompat, StopReason,
-    TranscriptContext, Transport,
+    Api, AssistantMessage, DiagnosticKind, DoneReason, JsonObject, JsonValue, Model,
+    ModelThinkingLevel, OpenAIResponsesCompat, TranscriptContext, Transport,
 };
 
 use crate::api::constrained_sampling::create_grammar_tool_input_properties;
@@ -54,7 +53,6 @@ use crate::utils::diagnostics::{
 };
 use crate::utils::error_body::{format_provider_error, normalize_provider_error};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::stream_failure::record_stream_failure;
 use crate::utils::transcript::{get_declared_tools, resolve_transcript};
 use crate::utils::uuid::uuidv7;
 
@@ -237,7 +235,7 @@ pub fn stream(
     tokio::spawn(async move {
         let mut output = crate::api::pending_message(&model, Api::parse(API));
 
-        match run(
+        let result = run(
             &model,
             &normalized_context,
             &options,
@@ -245,42 +243,20 @@ pub fn stream(
             &task_stream,
         )
         .await
-        {
-            Ok(reason) => {
-                task_stream.push(AssistantMessageEvent::Done {
-                    reason,
-                    message: output,
-                });
-                task_stream.end(None);
-            }
-            Err(error) => {
-                let aborted = options.aborted();
-                output.stop_reason = if aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
-                };
-                output.error_message = Some(format_provider_error(
-                    &normalize_provider_error(&error),
-                    None,
-                ));
-                // eukhe addition: the `provider_stream_failure` diagnostic.
-                record_stream_failure(
-                    (model.provider.as_str(), &model.id, model.api.as_str()),
-                    &mut output,
-                    &to_provider_error(&error, aborted),
-                );
-                task_stream.push(AssistantMessageEvent::Error {
-                    reason: if aborted {
-                        ErrorReason::Aborted
-                    } else {
-                        ErrorReason::Error
-                    },
-                    error: output,
-                });
-                task_stream.end(None);
-            }
-        }
+        .map_err(|error| {
+            super::RequestFailure::new(
+                options.aborted(),
+                format_provider_error(&normalize_provider_error(&error), None),
+                |_| to_provider_error(&error),
+            )
+        });
+        task_stream.settle(
+            &model,
+            model.api.as_str(),
+            output,
+            result,
+            super::StreamEnd::EventOnly,
+        );
     });
     event_stream
 }
@@ -317,18 +293,14 @@ async fn run(
         _ => options.stream.session_id.clone(),
     };
     let codex_session_id = clamp_openai_prompt_cache_key(cache_session_id.as_deref());
-    let mut body = build_request_body(
+    let body = build_request_body(
         model,
         context,
         options,
         codex_session_id.as_deref(),
         &grammar_tool_input_properties,
     )?;
-    if let Some(on_payload) = &request_options.on_payload {
-        if let Some(next_body) = on_payload(body.clone(), model).await? {
-            body = next_body;
-        }
-    }
+    let body = request_options.apply_payload(model, body).await?;
     let websocket_request_id = match codex_session_id.as_deref() {
         Some(id) if !id.is_empty() => id.to_owned(),
         _ => uuidv7(None).map_err(thrown)?,

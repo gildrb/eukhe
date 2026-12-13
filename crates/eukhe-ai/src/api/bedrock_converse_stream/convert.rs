@@ -91,21 +91,6 @@ pub fn map_thinking_level_to_effort(model: &Model, level: ThinkingLevel) -> Stri
     }
 }
 
-/// TS `resolveCacheRetention`: defaults to `short`; `PI_CACHE_RETENTION=long`
-/// for backward compatibility.
-pub(crate) fn resolve_cache_retention(
-    cache_retention: Option<CacheRetention>,
-    env: Option<&ProviderEnv>,
-) -> CacheRetention {
-    if let Some(retention) = cache_retention {
-        return retention;
-    }
-    if get_provider_env_value("PI_CACHE_RETENTION", env).as_deref() == Some("long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
-}
-
 /// Whether the rulebook gives the model Claude's request shape on Bedrock
 /// (`bedrock_reasoning: "claude"`; TS `isAnthropicClaudeModel`, which read
 /// the id and the name: application inference profile ARNs do not hold

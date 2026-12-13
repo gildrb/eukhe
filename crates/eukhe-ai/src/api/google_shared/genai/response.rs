@@ -12,7 +12,7 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue};
 use reqwest::header::{HeaderMap, CONTENT_TYPE};
 use serde_json::json;
 
-use super::transform::as_object;
+use super::transform::{as_object, copy};
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::headers::headers_to_record;
 use crate::utils::js::{js_trim, json_stringify};
@@ -169,23 +169,16 @@ impl GenerateContentStream {
     }
 
     /// The next response chunk; `None` at the end of the stream.
-    pub(crate) async fn next(&mut self) -> Option<Result<JsonValue, Thrown>> {
+    pub(crate) async fn next(&mut self) -> Result<Option<JsonValue>, Thrown> {
         let vertexai = self.vertexai;
         match &mut self.source {
             Source::Http(source) => {
-                let text = match source.next_event().await? {
-                    Ok(text) => text,
-                    Err(error) => return Some(Err(error)),
+                let Some(text) = source.next_event().await.transpose()? else {
+                    return Ok(None);
                 };
                 // `chunk.json()`.
-                let parsed = match json_parse(&text) {
-                    Ok(parsed) => parsed,
-                    Err(error) => {
-                        return Some(Err(
-                            ErrorObject::named("SyntaxError", error.message).thrown()
-                        ));
-                    }
-                };
+                let parsed = json_parse(&text)
+                    .map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())?;
                 let mut response = if vertexai {
                     generate_content_response_from_vertex(&parsed)
                 } else {
@@ -199,10 +192,10 @@ impl GenerateContentStream {
                     "sdkHttpResponse".into(),
                     json!({ "headers": JsonValue::Object(headers) }),
                 );
-                Some(Ok(JsonValue::Object(response)))
+                Ok(Some(JsonValue::Object(response)))
             }
             #[cfg(test)]
-            Source::Chunks(chunks) => chunks.pop_front().map(Ok),
+            Source::Chunks(chunks) => Ok(chunks.pop_front()),
         }
     }
 }
@@ -286,13 +279,6 @@ impl HttpSource {
                 self.events.push_back(js_trim(data).to_owned());
             }
         }
-    }
-}
-
-/// `getValueByPath(from, [key]) != null` copied into `to`.
-fn copy(from: &JsonObject, to: &mut JsonObject, key: &str) {
-    if let Some(value) = from.get(key).filter(|value| !value.is_null()) {
-        to.insert(key.to_owned(), value.clone());
     }
 }
 

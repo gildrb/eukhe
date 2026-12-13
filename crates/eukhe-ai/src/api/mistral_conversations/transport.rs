@@ -6,14 +6,13 @@ use std::sync::LazyLock;
 
 use eukhe_bend::rules::ai_text;
 use eukhe_chord::context::AbortSignal;
-use eukhe_types::pi_ai::{JsonValue, Model, ProviderHeaders, ProviderResponse};
+use eukhe_types::pi_ai::{JsonValue, Model, ProviderHeaders};
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use super::{type_error, MistralFailure, MistralOptions};
 use crate::auth::errors::js_error;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
-use crate::utils::headers::headers_to_record;
 use crate::utils::js::{is_js_whitespace, js_trim, json_stringify, number_to_js_string};
 use crate::utils::json_parse::js_json_parse;
 use crate::utils::pi_user_agent::get_pi_user_agent;
@@ -87,17 +86,12 @@ pub(super) async fn request_mistral_stream(
         response = exchange => response.map_err(MistralFailure::Thrown)?,
     };
 
-    if let Some(on_response) = &options.stream.request.on_response {
-        on_response(
-            ProviderResponse {
-                status: response.status().as_u16(),
-                headers: headers_to_record(response.headers()),
-            },
-            model,
-        )
+    options
+        .stream
+        .request
+        .notify_response(model, response.status().as_u16(), response.headers())
         .await
         .map_err(MistralFailure::Thrown)?;
-    }
 
     let status = response.status();
     if !status.is_success() {

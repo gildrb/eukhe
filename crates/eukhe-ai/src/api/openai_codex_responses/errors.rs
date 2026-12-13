@@ -355,10 +355,7 @@ pub(crate) struct CodexHttpError {
 /// [`crate::utils::stream_failure::record_stream_failure`], like the old
 /// eukhe port (`CodexApiError`/`CodexProtocolError` as HTTP errors with
 /// their class name, WebSocket close errors as transport failures).
-pub(crate) fn to_provider_error(error: &Thrown, aborted: bool) -> ProviderError {
-    if aborted {
-        return ProviderError::Aborted;
-    }
+pub(crate) fn to_provider_error(error: &Thrown) -> ProviderError {
     if let Some(provider_error) = error.downcast_ref::<ProviderError>() {
         return provider_error.clone();
     }
