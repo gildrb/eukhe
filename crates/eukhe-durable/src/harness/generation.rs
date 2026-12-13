@@ -307,7 +307,28 @@ struct Polled {
     failures: u32,
 }
 
+/// The tool calls of a message's content blocks, in order.
+fn tool_calls(message: &AssistantMessage) -> Vec<ToolCall> {
+    message
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            AssistantContentBlock::ToolCall(call) => Some(call.clone()),
+            AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
+        })
+        .collect()
+}
+
 const DEFAULT_POLL_AFTER_MS: f64 = 5000.0;
+
+/// Whether a message with this stop reason ends the model's turn: the stop
+/// reasons whose reply classification reads (stop, length, tool use).
+fn turns_model(stop_reason: StopReason) -> bool {
+    matches!(
+        stop_reason,
+        StopReason::Stop | StopReason::Length | StopReason::ToolUse
+    )
+}
 
 /// Built-in generation task: prepares the positional system prompt and tool
 /// loadout, requests or polls the model, retries, and classifies the
@@ -1019,10 +1040,7 @@ async fn poll(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()>
         note,
         streams,
     };
-    let monitors = if matches!(
-        message.stop_reason,
-        StopReason::Stop | StopReason::ToolUse | StopReason::Length
-    ) {
+    let monitors = if turns_model(message.stop_reason) {
         Monitors::open(&runtime, task.input, &cx).await?
     } else {
         Monitors::default()
@@ -1453,10 +1471,7 @@ async fn classify(
     } else {
         None
     };
-    if matches!(
-        message.stop_reason,
-        StopReason::Stop | StopReason::Length | StopReason::ToolUse
-    ) {
+    if turns_model(message.stop_reason) {
         if let Some(feedback) = monitors
             .decide(runtime, &message, |m| m.complete.as_ref())
             .await?
@@ -1474,14 +1489,7 @@ async fn classify(
             )
             .await?;
     }
-    let mut calls: Vec<ToolCall> = message
-        .content
-        .iter()
-        .filter_map(|content| match content {
-            AssistantContentBlock::ToolCall(call) => Some(call.clone()),
-            AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-        })
-        .collect();
+    let mut calls: Vec<ToolCall> = tool_calls(&message);
     // The retry and compaction policies govern the next attempt, so they are
     // read now rather than pinned at preparation.
     let settings = runtime.settings();
@@ -1540,10 +1548,7 @@ async fn classify(
             },
             None,
         )
-    } else if matches!(
-        message.stop_reason,
-        StopReason::Stop | StopReason::Length | StopReason::ToolUse
-    ) {
+    } else if turns_model(message.stop_reason) {
         // Tool calls leaked as text (H4.8): a reply with no tool call has
         // each text block scanned for tool-call markup.
         let mut leaked = Vec::new();

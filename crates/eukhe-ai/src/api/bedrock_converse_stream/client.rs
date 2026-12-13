@@ -14,6 +14,7 @@
 #![allow(clippy::result_large_err)]
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eukhe_bend::rules::aws_text;
@@ -559,6 +560,18 @@ fn body_aborted() -> SdkError {
     SdkError::plain("Error", "aborted").with_code("ECONNRESET")
 }
 
+/// Races `future` against an abort: `None` the moment the signal aborts,
+/// the future's own outcome otherwise.
+async fn race_abort<T>(future: impl Future<Output = T>, signal: Option<&AbortSignal>) -> Option<T> {
+    match signal {
+        Some(signal) => tokio::select! {
+            _ = signal.cancelled() => None,
+            result = future => Some(result),
+        },
+        None => Some(future.await),
+    }
+}
+
 /// A response body reader that fails like node when the signal aborts.
 struct BodyReader {
     response: reqwest::Response,
@@ -567,20 +580,13 @@ struct BodyReader {
 
 impl BodyReader {
     async fn chunk(&mut self) -> Result<Option<bytes::Bytes>, SdkError> {
-        let next = self.response.chunk();
-        let result = match &self.signal {
-            Some(signal) => {
-                if signal.aborted() {
-                    return Err(body_aborted());
-                }
-                tokio::select! {
-                    _ = signal.cancelled() => return Err(body_aborted()),
-                    result = next => result,
-                }
-            }
-            None => next.await,
-        };
-        result.map_err(|_| body_aborted())
+        if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
+            return Err(body_aborted());
+        }
+        match race_abort(self.response.chunk(), self.signal.as_ref()).await {
+            Some(result) => result.map_err(|_| body_aborted()),
+            None => Err(body_aborted()),
+        }
     }
 
     async fn text(&mut self) -> Result<String, SdkError> {
@@ -642,7 +648,7 @@ fn exception_data(value: JsonValue) -> JsonObject {
     }
 }
 
-/// `JSON.parse` of an event body (`{}` for an empty body).
+/// `JSON.parse` of a response body (`{}` for an empty body).
 fn parse_body(body: &[u8]) -> Result<JsonValue, SdkError> {
     if body.is_empty() {
         return Ok(JsonValue::Object(JsonObject::new()));
@@ -823,6 +829,14 @@ enum AttemptError {
     Fatal(BedrockFailure),
 }
 
+/// How a request authenticates. The client config builder fixes it once: the
+/// bearer token when the API key resolves, else `SigV4` with the configured
+/// or default-chain credentials.
+enum Auth<'a> {
+    SigV4(AwsCredentials),
+    Bearer(&'a str),
+}
+
 /// TS `client.send(command, { abortSignal })`.
 // Mirrors the SDK middleware stack in order; splitting it would hide that.
 #[allow(clippy::too_many_lines)]
@@ -833,11 +847,9 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
         None => resolve_default_region(config.profile.as_deref(), request.signal).await?,
     };
     let endpoint = resolve_endpoint(config, &region).map_err(BedrockFailure::Sdk)?;
-    let bearer = config.uses_bearer_token();
-    let credentials = if bearer {
-        None
-    } else {
-        Some(match &config.credentials {
+    let auth = match &config.token {
+        Some(token) => Auth::Bearer(token.as_str()),
+        None => Auth::SigV4(match &config.credentials {
             Some(credentials) => credentials.clone(),
             None => {
                 resolve_default_credentials(
@@ -848,7 +860,7 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
                 )
                 .await?
             }
-        })
+        }),
     };
     let client = http_client(&config.request_handler).map_err(BedrockFailure::Sdk)?;
 
@@ -871,7 +883,10 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
             "x-amz-user-agent".to_owned(),
             format!("aws-sdk-js/{SDK_VERSION}"),
         ),
-        ("user-agent".to_owned(), user_agent(bearer)),
+        (
+            "user-agent".to_owned(),
+            user_agent(matches!(auth, Auth::Bearer(_))),
+        ),
         ("host".to_owned(), host),
     ];
     // TS `addCustomHeadersMiddleware` (build step, before signing).
@@ -900,16 +915,7 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
             "amz-sdk-request",
             format!("attempt={}; max={max_attempts}", attempts + 1),
         );
-        let outcome = attempt(
-            &request,
-            &client,
-            &url,
-            &region,
-            credentials.as_ref(),
-            headers,
-            &mut clock,
-        )
-        .await;
+        let outcome = attempt(&request, &client, &url, &region, &auth, headers, &mut clock).await;
         let error = match outcome {
             Ok(stream) => return Ok(stream),
             Err(AttemptError::Fatal(failure)) => return Err(failure),
@@ -924,15 +930,7 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
             return Err(BedrockFailure::Sdk(error));
         }
         let delay = Duration::from_millis(retry_delay_ms(&error, error_type, attempts));
-        match request.signal {
-            Some(signal) => {
-                tokio::select! {
-                    _ = signal.cancelled() => {}
-                    () = tokio::time::sleep(delay) => {}
-                }
-            }
-            None => tokio::time::sleep(delay).await,
-        }
+        race_abort(tokio::time::sleep(delay), request.signal).await;
         attempts += 1;
     }
 }
@@ -944,7 +942,7 @@ async fn attempt(
     client: &reqwest::Client,
     url: &url::Url,
     region: &str,
-    credentials: Option<&AwsCredentials>,
+    auth: &Auth<'_>,
     mut headers: Vec<(String, String)>,
     clock: &mut ClockSkew,
 ) -> Result<ConverseStream, AttemptError> {
@@ -952,8 +950,8 @@ async fn attempt(
         return Err(AttemptError::Sdk(request_aborted()));
     }
     let path = url.path().to_owned();
-    match (credentials, &request.config.token) {
-        (Some(credentials), _) => sign_request(
+    match auth {
+        Auth::SigV4(credentials) => sign_request(
             &mut SignableRequest {
                 method: "POST",
                 path: &path,
@@ -967,8 +965,7 @@ async fn attempt(
                 now: clock.signing_time(),
             },
         ),
-        (None, Some(token)) => set_header(&mut headers, "Authorization", format!("Bearer {token}")),
-        (None, None) => {}
+        Auth::Bearer(token) => set_header(&mut headers, "Authorization", format!("Bearer {token}")),
     }
 
     let mut builder = client.post(url.clone());
@@ -976,14 +973,12 @@ async fn attempt(
         builder = builder.header(name.as_str(), value.as_str());
     }
     let send = builder.body(request.body.clone()).send();
-    let response = match request.signal {
-        Some(signal) => tokio::select! {
-            _ = signal.cancelled() => return Err(AttemptError::Sdk(request_aborted())),
-            response = send => response,
-        },
-        None => send.await,
-    }
-    .map_err(|error| AttemptError::Sdk(connection_error(&error, url)))?;
+    let response = match race_abort(send, request.signal).await {
+        Some(response) => {
+            response.map_err(|error| AttemptError::Sdk(connection_error(&error, url)))?
+        }
+        None => return Err(AttemptError::Sdk(request_aborted())),
+    };
 
     let status = response.status().as_u16();
     let headers = response_headers(&response);
@@ -999,7 +994,7 @@ async fn attempt(
         .await
         .map_err(|thrown| AttemptError::Fatal(BedrockFailure::Thrown(thrown)))?;
     }
-    let signed = credentials.is_some();
+    let signed = matches!(auth, Auth::SigV4(_));
     let mut body = BodyReader {
         response,
         signal: request.signal.cloned(),
@@ -1025,18 +1020,9 @@ async fn attempt(
             stream.first = first;
             Ok(stream)
         }
-        Err(BedrockFailure::Sdk(mut error)) => {
-            if error.metadata.is_none() {
-                error.message.push_str(DESERIALIZATION_HINT);
-                error.metadata = Some(SdkMetadata {
-                    http_status_code: Some(status),
-                    request_id: find_request_id_header(&headers),
-                    clock_skew_corrected: false,
-                });
-            }
-            error.response_headers = Some(headers);
-            Err(AttemptError::Sdk(error))
-        }
+        Err(BedrockFailure::Sdk(error)) => Err(AttemptError::Sdk(with_deserialization_context(
+            error, status, &headers,
+        ))),
         Err(failure @ BedrockFailure::Thrown(_)) => Err(AttemptError::Fatal(failure)),
     }
 }
@@ -1056,6 +1042,27 @@ fn sanitize_error_code(raw: &str) -> String {
     clean.to_owned()
 }
 
+/// The deserializer middleware's decoration of a failed read: its hint,
+/// `$metadata` (status, request id), and the raw `$response` headers. An
+/// error that already carries `$metadata` (a modeled event-stream
+/// exception) only gains the raw response.
+fn with_deserialization_context(
+    mut error: SdkError,
+    status: u16,
+    headers: &[(String, String)],
+) -> SdkError {
+    if error.metadata.is_none() {
+        error.message.push_str(DESERIALIZATION_HINT);
+        error.metadata = Some(SdkMetadata {
+            http_status_code: Some(status),
+            request_id: find_request_id_header(headers),
+            clock_skew_corrected: false,
+        });
+    }
+    error.response_headers = Some(headers.to_vec());
+    error
+}
+
 /// `AwsRestJsonProtocol.handleError` (behind the deserializer middleware)
 /// for a non-2xx response.
 async fn deserialize_http_error(
@@ -1064,28 +1071,13 @@ async fn deserialize_http_error(
     body: &mut BodyReader,
 ) -> SdkError {
     let request_id = metadata_request_id(headers);
-    let text = match body.text().await {
-        Ok(text) => text,
-        Err(error) => return error,
-    };
-    let data = if text.is_empty() {
-        JsonValue::Object(JsonObject::new())
-    } else {
-        match json_parse(&text) {
+    let data = match body.text().await {
+        Ok(text) => match parse_body(text.as_bytes()) {
             Ok(data) => data,
-            Err(error) => {
-                // The deserializer middleware decorates the `SyntaxError`.
-                let mut error = SdkError::plain("SyntaxError", error.message);
-                error.message.push_str(DESERIALIZATION_HINT);
-                error.metadata = Some(SdkMetadata {
-                    http_status_code: Some(status),
-                    request_id: find_request_id_header(headers),
-                    clock_skew_corrected: false,
-                });
-                error.response_headers = Some(headers.to_vec());
-                return error;
-            }
-        }
+            // The deserializer middleware decorates the `SyntaxError`.
+            Err(error) => return with_deserialization_context(error, status, headers),
+        },
+        Err(error) => return error,
     };
     let object = data.as_object();
     let header_code = headers
@@ -1107,18 +1099,14 @@ async fn deserialize_http_error(
         .or(body_code)
         .unwrap_or_else(|| "Unknown".to_owned());
     if data.is_null() {
-        let mut error = SdkError::plain(
-            "TypeError",
-            "Cannot read properties of null (reading 'message')",
+        return with_deserialization_context(
+            SdkError::plain(
+                "TypeError",
+                "Cannot read properties of null (reading 'message')",
+            ),
+            status,
+            headers,
         );
-        error.message.push_str(DESERIALIZATION_HINT);
-        error.metadata = Some(SdkMetadata {
-            http_status_code: Some(status),
-            request_id: find_request_id_header(headers),
-            clock_skew_corrected: false,
-        });
-        error.response_headers = Some(headers.to_vec());
-        return error;
     }
     let message = object
         .and_then(|object| {

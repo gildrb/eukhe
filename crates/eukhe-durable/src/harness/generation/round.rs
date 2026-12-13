@@ -10,13 +10,13 @@ use eukhe_chord::context::Context;
 use eukhe_chord::delta::DraftItem;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Message, StopReason, ToolCall, UserContent,
-    UserMessage,
+    AssistantMessage, Message, StopReason, ToolCall, UserContent, UserMessage,
 };
 
 use super::decide::{round_end, Ending, RoundEnd, Rounds};
 use super::{
-    failed, limits, GenerationCheckpoint, GenerationInput, GenerationResult, Next, Request, Runtime,
+    failed, limits, tool_calls, GenerationCheckpoint, GenerationInput, GenerationResult, Next,
+    Request, Runtime,
 };
 use crate::entries::{UserData, ASSISTANT_ENTRY, DROP_ENTRY, RESET_ENTRY, USER_ENTRY};
 use crate::harness::agent::add_tools;
@@ -78,17 +78,6 @@ pub(super) async fn read_calls(
         .iter()
         .filter_map(|id| calls.iter().find(|call| &call.id == id).cloned())
         .collect())
-}
-
-fn tool_calls(message: &AssistantMessage) -> Vec<ToolCall> {
-    message
-        .content
-        .iter()
-        .filter_map(|content| match content {
-            AssistantContentBlock::ToolCall(call) => Some(call.clone()),
-            AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-        })
-        .collect()
 }
 
 /// A tool task for call `call_id`, owned by the generation.

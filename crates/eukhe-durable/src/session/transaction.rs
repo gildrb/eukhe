@@ -30,10 +30,10 @@ use crate::types::{
     ConversationParent, ConversationQuery, ConversationRecord, Cursor, DocumentAddress,
     DocumentBase, DocumentCommitChange, DocumentContent, DocumentCopySource, DocumentCreate,
     DocumentFork, DocumentId, DocumentPoint, DocumentQuery, DocumentRecord, DocumentRecordScope,
-    DocumentScope, EntryData, EntryDraft, EntryHead, EntryId, EntryQuery, EntryRecord, Page, Seq,
-    Storage, StorageWrite, SubmissionCreate, SubmissionId, SubmissionRecord, SubmissionSettlement,
-    TaskId, TaskOptions, TaskOwnership, TaskQuery, TaskState, TaskStatus, TypedEntry,
-    TypedEntryDraft, ROOT_CONVERSATION_ID,
+    DocumentScope, DurableId, EntryData, EntryDraft, EntryHead, EntryId, EntryQuery, EntryRecord,
+    Page, Seq, Storage, StorageWrite, SubmissionCreate, SubmissionId, SubmissionRecord,
+    SubmissionSettlement, TaskId, TaskOptions, TaskOwnership, TaskQuery, TaskState, TaskStatus,
+    TypedEntry, TypedEntryDraft, ROOT_CONVERSATION_ID,
 };
 
 use super::error::{SessionError, SessionResult};
@@ -368,6 +368,21 @@ impl Tx {
         &self.inner.context
     }
 
+    /// Lock the transaction state for a mutation; a settled transaction
+    /// rejects.
+    fn lock_open(&self) -> SessionResult<MutexGuard<'_, TxState>> {
+        let state = self.lock();
+        state.assert_open()?;
+        Ok(state)
+    }
+
+    /// Mint a fresh `I`; a transaction that settled while minting rejects.
+    async fn mint_open<I: DurableId>(&self) -> SessionResult<I> {
+        let number = self.storage().mint_id().await?;
+        self.assert_open()?;
+        Ok(I::from_number(number))
+    }
+
     fn assert_open(&self) -> SessionResult<()> {
         self.lock().assert_open()
     }
@@ -424,8 +439,7 @@ impl Tx {
     }
 
     fn table_write(&self) -> SessionResult<MutexGuard<'_, TxState>> {
-        let mut state = self.lock();
-        state.assert_open()?;
+        let mut state = self.lock_open()?;
         state.has_table_write = true;
         Ok(state)
     }
@@ -609,7 +623,7 @@ impl Tx {
         let storage = self.storage();
         let id = match reserved_id {
             Some(id) => id,
-            None => ConversationId::from_number(storage.mint_id().await?),
+            None => self.mint_open().await?,
         };
         self.assert_open()?;
         let mut owner = None;
@@ -644,8 +658,7 @@ impl Tx {
             }
         };
         {
-            let mut state = self.lock();
-            state.assert_open()?;
+            let mut state = self.lock_open()?;
             for copy in copies {
                 state.fork_source_document_ids.insert(copy.source.id);
                 let address = record_address(&copy.record);
@@ -694,8 +707,7 @@ impl Tx {
         self.write(async move {
             tx.require_conversation(conversation_id).await?;
             tx.assert_open()?;
-            let id = EntryId::from_number(tx.storage().mint_id().await?);
-            tx.assert_open()?;
+            let id: EntryId = tx.mint_open().await?;
             let EntryDraft {
                 kind,
                 model,
@@ -790,8 +802,7 @@ impl Tx {
             tx.require_conversation(conversation_id).await?;
             tx.assert_open()?;
             let checkpoint = task.initial(&input)?;
-            let id = TaskId::from_number(tx.storage().mint_id().await?);
-            tx.assert_open()?;
+            let id: TaskId = tx.mint_open().await?;
             let record = AnyTaskRecord {
                 id,
                 conversation_id,
@@ -821,8 +832,7 @@ impl Tx {
         self.write(async move {
             tx.require_conversation(create.conversation_id).await?;
             tx.assert_open()?;
-            let id = SubmissionId::from_number(tx.storage().mint_id().await?);
-            tx.assert_open()?;
+            let id: SubmissionId = tx.mint_open().await?;
             let record = SubmissionRecord::from_create(create, id);
             tx.lock().submissions.push((id, record.clone()));
             Ok(record)
@@ -842,10 +852,7 @@ impl Tx {
         id: SubmissionId,
         settlement: SubmissionSettlement,
     ) -> SessionResult<()> {
-        self.table_write()?
-            .submission_changes
-            .push((id, SubmissionChange::Settle(settlement)));
-        Ok(())
+        self.stage_submission_change(id, SubmissionChange::Settle(settlement))
     }
 
     /// Place a queued submission at `entry`: an input becomes `placed`, a write
@@ -855,9 +862,16 @@ impl Tx {
     ///
     /// `Transaction has settled` after the callback settled.
     pub fn place_submission(&self, id: SubmissionId, entry: EntryId) -> SessionResult<()> {
-        self.table_write()?
-            .submission_changes
-            .push((id, SubmissionChange::Placed(entry)));
+        self.stage_submission_change(id, SubmissionChange::Placed(entry))
+    }
+
+    /// Stage one submission settlement or placement for assembly.
+    fn stage_submission_change(
+        &self,
+        id: SubmissionId,
+        change: SubmissionChange,
+    ) -> SessionResult<()> {
+        self.table_write()?.submission_changes.push((id, change));
         Ok(())
     }
 
@@ -1083,8 +1097,7 @@ impl Tx {
                 .await?
         };
         if let Some(loaded) = loaded {
-            let mut state = self.lock();
-            state.assert_open()?;
+            let mut state = self.lock_open()?;
             loaded.check_definition(&definition)?;
             let change = loaded.tracker.begin_change();
             return state.documents[index].begin(DocumentTarget::Loaded(loaded), change);
@@ -1109,9 +1122,8 @@ impl Tx {
         }
         self.assert_open()?;
         let value = definition.initial(seed.as_ref())?;
-        let id = DocumentId::from_number(self.storage().mint_id().await?);
-        let mut state = self.lock();
-        state.assert_open()?;
+        let id: DocumentId = self.mint_open().await?;
+        let mut state = self.lock_open()?;
         let record = document_create(definition.as_ref(), &address, id)?;
         let tracker = track(JsonValue::Object(value))?;
         let change = tracker.begin_change();
@@ -1146,8 +1158,7 @@ impl Tx {
             &stored.value,
         )?;
         let tracker = track(JsonValue::Object(value))?;
-        let mut state = self.lock();
-        state.assert_open()?;
+        let mut state = self.lock_open()?;
         let change = tracker.begin_change();
         let version = definition.version();
         let entry = &mut state.documents[index];
@@ -1172,8 +1183,7 @@ impl Tx {
                     .await?
             }
         };
-        let mut state = self.lock();
-        state.assert_open()?;
+        let mut state = self.lock_open()?;
         let Some(record) = record else {
             return Ok(());
         };

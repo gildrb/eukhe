@@ -244,10 +244,6 @@ fn is_terminal(task: &JsonValue) -> bool {
     status_of(task) == Some("terminal")
 }
 
-fn sidecar_file_name(kind: &str, id: i64) -> String {
-    format!("{kind}-{id}{JSONL_SUFFIX}")
-}
-
 /// `^(?:doc|task)-(?:0|[1-9]\d*)\.jsonl$`.
 fn is_sidecar_file_name(name: &str) -> bool {
     name.strip_suffix(JSONL_SUFFIX).is_some_and(is_sidecar_stem)
@@ -364,6 +360,16 @@ enum Sidecar {
 }
 
 impl Sidecar {
+    /// The sidecar file (`doc-<id>.jsonl` / `task-<id>.jsonl`) that holds
+    /// this sidecar's records.
+    fn file_name(self) -> String {
+        let (kind, id) = match self {
+            Self::Task(id) => ("task", id),
+            Self::Document(id) => ("doc", id),
+        };
+        format!("{kind}-{id}{JSONL_SUFFIX}")
+    }
+
     fn from_file(file: &str) -> Option<Self> {
         let id = file_numeric_id(file)?;
         Some(if file.starts_with("task-") {
@@ -447,7 +453,7 @@ impl SidecarChanges {
             ("id", id.clone())
         };
         let ordinal = add_sidecar(
-            sidecar_file_name("doc", numeric.unwrap_or(0)),
+            Sidecar::Document(numeric.unwrap_or(0)).file_name(),
             object([
                 ("type", "document".into()),
                 ("id", id),
@@ -943,7 +949,7 @@ impl JsonlStorage {
                     } else {
                         let id = value.get("id").cloned().unwrap_or(JsonValue::Null);
                         let ordinal = add_sidecar(
-                            sidecar_file_name("task", task_id.unwrap_or(0)),
+                            Sidecar::Task(task_id.unwrap_or(0)).file_name(),
                             object([("type", "task".into()), ("value", value)]),
                         );
                         main_writes.push(object([
@@ -989,14 +995,14 @@ impl JsonlStorage {
         let mut replacements: IndexMap<String, &str> = IndexMap::new();
         for &id in &changes.retired {
             if is_current_only_document(id) {
-                replacements.insert(sidecar_file_name("doc", id), "");
+                replacements.insert(Sidecar::Document(id).file_name(), "");
             }
         }
         for &id in &changes.bases {
             if !is_current_only_document(id) || changes.retired.contains(&id) {
                 continue;
             }
-            let file = sidecar_file_name("doc", id);
+            let file = Sidecar::Document(id).file_name();
             if let Some(content) = encoded.sidecars.get(&file) {
                 replacements.insert(file, content);
             }
@@ -1005,7 +1011,7 @@ impl JsonlStorage {
             if !terminal {
                 continue;
             }
-            let file = sidecar_file_name("task", id);
+            let file = Sidecar::Task(id).file_name();
             if state.live_task_sidecars.contains(&id) || encoded.sidecars.contains_key(&file) {
                 replacements.insert(file, "");
             }
@@ -1440,10 +1446,7 @@ fn confirm_record<'a>(
         if optional {
             return Ok(None);
         }
-        let file = match sidecar {
-            Sidecar::Task(id) => sidecar_file_name("task", id),
-            Sidecar::Document(id) => sidecar_file_name("doc", id),
-        };
+        let file = sidecar.file_name();
         return Err(corruption(format!(
             "Missing confirmed sidecar record {file} at sequence {seq}"
         )));

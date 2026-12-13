@@ -68,17 +68,6 @@ pub struct BedrockClientConfig {
     pub request_handler: BedrockRequestHandler,
 }
 
-impl BedrockClientConfig {
-    /// Whether requests authenticate with the bearer token instead of `SigV4`.
-    pub(crate) fn uses_bearer_token(&self) -> bool {
-        self.token.is_some()
-            && self
-                .auth_scheme_preference
-                .as_ref()
-                .is_some_and(|schemes| schemes.iter().any(|scheme| scheme == "httpBearerAuth"))
-    }
-}
-
 /// `options.x || ...` over optional strings: empty counts as unset.
 fn non_empty(value: Option<&str>) -> Option<String> {
     value.filter(|value| !value.is_empty()).map(str::to_owned)
