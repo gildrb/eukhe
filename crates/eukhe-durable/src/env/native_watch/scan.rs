@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 
 use super::paths::{ancestors_of, join};
+use crate::env::native::{mtime_ms, read_names};
 use crate::env::node_error::{fs_error, uv_code};
 use crate::env::{FileError, FileErrorCode};
 
@@ -68,56 +69,6 @@ pub(super) struct Scan {
     pub(super) linked_files: Vec<String>,
 }
 
-/// Why a scan failed: what TS `#scan` throws.
-#[derive(Debug)]
-pub(super) enum ScanError {
-    /// TS `BudgetExceeded`, with its message.
-    BudgetExceeded(String),
-    /// A `node:fs` call failed: `scandir` of a target directory, or `stat` of
-    /// a target.
-    Fs {
-        error: io::Error,
-        syscall: &'static str,
-        path: String,
-    },
-}
-
-impl ScanError {
-    /// What `open` fails with: `BudgetExceeded` becomes an `invalid`
-    /// `FileError` without a path; Node errors go through node.ts
-    /// `toFileError`.
-    pub(super) fn into_open_error(self) -> FileError {
-        match self {
-            Self::BudgetExceeded(message) => FileError::new(FileErrorCode::Invalid, message, None),
-            Self::Fs {
-                error,
-                syscall,
-                path,
-            } => fs_error(error, syscall, &path),
-        }
-    }
-
-    /// What a failed flush delivers: TS `new FileError(isDenied(error) ?
-    /// "permission_denied" : "invalid", message)`, without path or cause.
-    pub(super) fn into_flush_error(self) -> FileError {
-        match self {
-            Self::BudgetExceeded(message) => FileError::new(FileErrorCode::Invalid, message, None),
-            Self::Fs {
-                error,
-                syscall,
-                path,
-            } => {
-                let code = if is_denied(&error) {
-                    FileErrorCode::PermissionDenied
-                } else {
-                    FileErrorCode::Invalid
-                };
-                FileError::new(code, fs_error(error, syscall, &path).message, None)
-            }
-        }
-    }
-}
-
 /// TS `isDenied`.
 fn is_denied(error: &io::Error) -> bool {
     matches!(uv_code(error), "EACCES" | "EPERM")
@@ -136,14 +87,6 @@ fn kind_of(metadata: &Metadata) -> EntryKind {
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Node computes mtimeMs as a double: sec * 1e3 + nsec / 1e6"
-)]
-fn mtime_ms(metadata: &Metadata) -> f64 {
-    metadata.mtime() as f64 * 1000.0 + metadata.mtime_nsec() as f64 / 1e6
-}
-
 /// JS `Date.now()`: whole milliseconds since the epoch.
 #[expect(
     clippy::cast_precision_loss,
@@ -159,25 +102,19 @@ fn now_ms() -> f64 {
 /// TS `entryOf`.
 fn entry_of(metadata: &Metadata, hash: Option<String>) -> Entry {
     let kind = kind_of(metadata);
-    let directory = kind == EntryKind::Directory;
+    let (size, mtime_ms) = if kind == EntryKind::Directory {
+        (0, 0.0)
+    } else {
+        (metadata.size(), mtime_ms(metadata))
+    };
     Entry {
         kind,
         dev: metadata.dev(),
         ino: metadata.ino(),
-        size: if directory { 0 } else { metadata.size() },
-        mtime_ms: if directory { 0.0 } else { mtime_ms(metadata) },
+        size,
+        mtime_ms,
         hash,
     }
-}
-
-/// `readdir(directory)`: entry names, sorted like libuv's `scandir` (byte
-/// order). Names that are not UTF-8 are decoded lossily, as Node does.
-fn read_names(directory: &str) -> io::Result<Vec<String>> {
-    let mut names = fs::read_dir(directory)?
-        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
-        .collect::<io::Result<Vec<_>>>()?;
-    names.sort_unstable();
-    Ok(names)
 }
 
 /// TS `#scan`, run on a blocking thread. `polling` is the watcher's live mode,
@@ -186,7 +123,7 @@ pub(super) fn scan(
     targets: &[ResolvedTarget],
     polling: &AtomicBool,
     max_directories: usize,
-) -> Result<Scan, ScanError> {
+) -> Result<Scan, FileError> {
     let mut scanner = Scanner {
         polling,
         max_directories,
@@ -217,13 +154,7 @@ pub(super) fn scan(
         // permission fails.
         let metadata = match fs::metadata(&target.path) {
             Ok(metadata) => metadata,
-            Err(error) if is_denied(&error) => {
-                return Err(ScanError::Fs {
-                    error,
-                    syscall: "stat",
-                    path: target.path.clone(),
-                });
-            }
+            Err(error) if is_denied(&error) => return Err(fs_error(error, "stat", &target.path)),
             Err(_) => continue,
         };
         scanner.record(&target.path, &metadata);
@@ -262,13 +193,14 @@ struct Scanner<'a> {
 }
 
 impl Scanner<'_> {
-    fn count_directory(&mut self, path: &str) -> Result<(), ScanError> {
+    fn count_directory(&mut self, path: &str) -> Result<(), FileError> {
         self.counted.insert(path.to_owned());
         if self.counted.len() > self.max_directories {
-            return Err(ScanError::BudgetExceeded(format!(
-                "Watched paths exceed {} directories",
-                self.max_directories
-            )));
+            return Err(FileError::new(
+                FileErrorCode::Invalid,
+                format!("Watched paths exceed {} directories", self.max_directories),
+                None,
+            ));
         }
         Ok(())
     }
@@ -296,7 +228,7 @@ impl Scanner<'_> {
         index: usize,
         target: &ResolvedTarget,
         directory: &str,
-    ) -> Result<Option<Vec<String>>, ScanError> {
+    ) -> Result<Option<Vec<String>>, FileError> {
         if !self.traversed.insert((index, directory.to_owned())) {
             return Ok(None);
         }
@@ -305,21 +237,12 @@ impl Scanner<'_> {
             Err(error) => {
                 // The watched directory itself must be readable; below it, unreadable
                 // directories are skipped.
-                if directory == target.path && is_denied(&error) {
-                    return Err(ScanError::Fs {
-                        error,
-                        syscall: "scandir",
-                        path: directory.to_owned(),
-                    });
-                }
-                if matches!(uv_code(&error), "ENOENT" | "EACCES" | "EPERM" | "ENOTDIR") {
+                if matches!(uv_code(&error), "ENOENT" | "ENOTDIR")
+                    || (directory != target.path && is_denied(&error))
+                {
                     return Ok(None);
                 }
-                Err(ScanError::Fs {
-                    error,
-                    syscall: "scandir",
-                    path: directory.to_owned(),
-                })
+                Err(fs_error(error, "scandir", directory))
             }
         }
     }
@@ -327,7 +250,7 @@ impl Scanner<'_> {
     /// TS `scanDirectory(index, target, target.path)`: the same depth-first
     /// order, with an explicit stack instead of recursion so deep trees cannot
     /// exhaust the thread's stack.
-    fn scan_directory(&mut self, index: usize, target: &ResolvedTarget) -> Result<(), ScanError> {
+    fn scan_directory(&mut self, index: usize, target: &ResolvedTarget) -> Result<(), FileError> {
         let mut stack: Vec<(String, std::vec::IntoIter<String>)> = Vec::new();
         if let Some(names) = self.list(index, target, &target.path)? {
             stack.push((target.path.clone(), names.into_iter()));

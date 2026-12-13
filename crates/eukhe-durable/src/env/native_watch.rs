@@ -46,9 +46,11 @@ use self::inotify::Backend;
 #[cfg(target_os = "macos")]
 use self::kqueue::Backend;
 use self::paths::{ancestors_of, compare_utf16, components_below, is_within, join};
-use self::scan::{EntryKind, ResolvedTarget, ScanError, Snapshot};
+use self::scan::{EntryKind, ResolvedTarget, Snapshot};
 use super::node_error::uv_code;
-use super::{FileError, FileWatcher, OnWatchChange, WatchChange, WatchMode, WatchTarget};
+use super::{
+    FileError, FileErrorCode, FileWatcher, OnWatchChange, WatchChange, WatchMode, WatchTarget,
+};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("native watching supports Linux (inotify) and macOS (kqueue) only");
@@ -248,7 +250,7 @@ impl NativeFileWatcher {
         };
         if let Err(error) = watcher.shared.sync(Report::Baseline).await {
             watcher.shared.lock().stop();
-            return Err(error.into_open_error());
+            return Err(error);
         }
         watcher.shared.schedule_poll(&mut watcher.shared.lock());
         Ok(watcher)
@@ -453,13 +455,23 @@ impl Shared {
 
     async fn run_flush(self: Arc<Self>) {
         if let Err(error) = self.flush_rounds().await {
-            self.deliver(WatchChange::Error(error.into_flush_error()));
+            // Unlike open, a failed flush reports no path or cause.
+            let code = if error.code == FileErrorCode::PermissionDenied {
+                FileErrorCode::PermissionDenied
+            } else {
+                FileErrorCode::Invalid
+            };
+            self.deliver(WatchChange::Error(FileError::new(
+                code,
+                error.message,
+                None,
+            )));
             self.lock().stop();
         }
         self.lock().running = None;
     }
 
-    async fn flush_rounds(self: &Arc<Self>) -> Result<(), ScanError> {
+    async fn flush_rounds(self: &Arc<Self>) -> Result<(), FileError> {
         loop {
             let events = {
                 let mut state = self.lock();
@@ -482,7 +494,7 @@ impl Shared {
 
     /// TS `#sync`: rescan, report differences, and install watchers for new
     /// directories, rescanning until none are new.
-    async fn sync(self: &Arc<Self>, mut report: Report) -> Result<HashSet<String>, ScanError> {
+    async fn sync(self: &Arc<Self>, mut report: Report) -> Result<HashSet<String>, FileError> {
         let mut changed = HashSet::new();
         for _ in 0..MAX_SYNC_ROUNDS {
             if self.lock().closed {

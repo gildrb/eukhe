@@ -11,12 +11,12 @@ use futures::future::BoxFuture;
 
 use super::super::decode::StreamDecoder;
 use super::super::line_scan::{is_safe_integer, LineScanner};
-use super::super::node_error::{fd_error, fs_error};
+use super::super::node_error::fd_error;
 use super::super::{
     BinaryReader, DirPage, DirReader, FileError, FileErrorCode, FileInfo, LineRange, LineScan,
     TextLine, TextLineReader,
 };
-use super::{abort_result, blocking, file_info_from_metadata, paths};
+use super::{abort_result, blocking, file_info_from_metadata, listed_entry_info};
 
 /// Bytes the text line reader and the line scan read at a time.
 const READ_CHUNK: usize = 64 * 1024;
@@ -33,8 +33,15 @@ fn closed_result<T>(what: &str, path: &str) -> Result<T, FileError> {
 }
 
 /// Up to `length` bytes of `file` at `offset`, on the blocking pool.
-async fn read_at(file: Arc<File>, offset: u64, length: usize) -> io::Result<Vec<u8>> {
-    blocking(move || {
+async fn read_at(
+    file: &Arc<File>,
+    offset: u64,
+    length: usize,
+    path: &str,
+    cx: &Context,
+) -> Result<Vec<u8>, FileError> {
+    let file = Arc::clone(file);
+    let chunk = blocking(move || {
         let mut buffer = vec![0; length];
         let read = loop {
             match file.read_at(&mut buffer, offset) {
@@ -46,6 +53,9 @@ async fn read_at(file: Arc<File>, offset: u64, length: usize) -> io::Result<Vec<
         Ok(buffer)
     })
     .await
+    .map_err(|error| fd_error(error, "read", Some(path)))?;
+    abort_result(cx, Some(path))?;
+    Ok(chunk)
 }
 
 struct TextLineState {
@@ -103,10 +113,7 @@ impl NativeTextLineReader {
             }
             // Explicit positions allow an aborted read to be retried without
             // skipping bytes.
-            let chunk = read_at(Arc::clone(&file), state.byte_offset, READ_CHUNK)
-                .await
-                .map_err(|error| fd_error(error, "read", Some(&self.path)))?;
-            abort_result(cx, Some(&self.path))?;
+            let chunk = read_at(&file, state.byte_offset, READ_CHUNK, &self.path, cx).await?;
             state.byte_offset += chunk.len() as u64;
             if chunk.is_empty() {
                 let text = state.decoder.finish();
@@ -152,18 +159,21 @@ impl NativeBinaryReader {
         }
     }
 
-    fn open_file(&self) -> Option<Arc<File>> {
-        self.file
+    fn open_file(&self, cx: &Context) -> Result<Arc<File>, FileError> {
+        abort_result(cx, Some(&self.path))?;
+        let file = self
+            .file
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .clone();
+        match file {
+            Some(file) => Ok(file),
+            None => closed_result("Binary reader", &self.path),
+        }
     }
 
     async fn info_inner(&self, cx: &Context) -> Result<FileInfo, FileError> {
-        abort_result(cx, Some(&self.path))?;
-        let Some(file) = self.open_file() else {
-            return closed_result("Binary reader", &self.path);
-        };
+        let file = self.open_file(cx)?;
         let metadata = blocking(move || file.metadata())
             .await
             .map_err(|error| fd_error(error, "fstat", Some(&self.path)))?;
@@ -181,10 +191,7 @@ impl NativeBinaryReader {
         length: f64,
         cx: &Context,
     ) -> Result<Vec<u8>, FileError> {
-        abort_result(cx, Some(&self.path))?;
-        let Some(file) = self.open_file() else {
-            return closed_result("Binary reader", &self.path);
-        };
+        let file = self.open_file(cx)?;
         if !is_safe_integer(offset) || offset < 0.0 || !is_safe_integer(length) || length < 0.0 {
             return Err(FileError::new(
                 FileErrorCode::Invalid,
@@ -197,10 +204,7 @@ impl NativeBinaryReader {
         let mut total = 0;
         while total < length {
             let size = (length - total).min(BINARY_READ_CHUNK) as usize;
-            let chunk = read_at(Arc::clone(&file), offset + total, size)
-                .await
-                .map_err(|error| fd_error(error, "read", Some(&self.path)))?;
-            abort_result(cx, Some(&self.path))?;
+            let chunk = read_at(&file, offset + total, size, &self.path, cx).await?;
             if chunk.is_empty() {
                 break;
             }
@@ -219,10 +223,7 @@ impl NativeBinaryReader {
         range: LineRange,
         cx: &Context,
     ) -> Result<LineScan, FileError> {
-        abort_result(cx, Some(&self.path))?;
-        let Some(file) = self.open_file() else {
-            return closed_result("Binary reader", &self.path);
-        };
+        let file = self.open_file(cx)?;
         let Ok(mut scanner) = LineScanner::new(range.start_line, range.end_line) else {
             return Err(FileError::new(
                 FileErrorCode::Invalid,
@@ -232,10 +233,7 @@ impl NativeBinaryReader {
         };
         let mut position = 0;
         loop {
-            let chunk = read_at(Arc::clone(&file), position, READ_CHUNK)
-                .await
-                .map_err(|error| fd_error(error, "read", Some(&self.path)))?;
-            abort_result(cx, Some(&self.path))?;
+            let chunk = read_at(&file, position, READ_CHUNK, &self.path, cx).await?;
             if chunk.is_empty() {
                 return Ok(scanner.finish());
             }
@@ -342,18 +340,7 @@ impl NativeDirReader {
             };
             abort_result(cx, Some(&self.path))?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            let entry_path = paths::resolve(&[&self.path, &name]);
-            let lstat_path = entry_path.clone();
-            let metadata = match blocking(move || std::fs::symlink_metadata(lstat_path)).await {
-                Ok(metadata) => metadata,
-                // Removed between enumeration and lstat: not part of the listing
-                // any more.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(fs_error(error, "lstat", &entry_path)),
-            };
-            if let Ok(info) = file_info_from_metadata(&entry_path, &metadata) {
-                entries.push(info);
-            }
+            entries.extend(listed_entry_info(&self.path, &name).await?);
         }
         Ok(DirPage {
             entries,

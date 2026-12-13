@@ -11,9 +11,9 @@ mod readers;
 mod tests;
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs::Metadata;
+use std::fs::{File, Metadata, OpenOptions};
 use std::future::Future;
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::sync::{Arc, Mutex};
 
@@ -61,6 +61,16 @@ impl CreationModes {
             Self::Private => eukhe_types::platform::access::PRIVATE_DIR_MODE,
         }
     }
+}
+
+enum WriteMode {
+    Replace,
+    Append,
+}
+
+enum FlushTarget {
+    File,
+    Directory,
 }
 
 /// Options of [`NativeExecutionEnv::new`].
@@ -113,6 +123,23 @@ impl NativeExecutionEnv {
     fn resolve(&self, path: &str) -> String {
         resolve_path(&self.cwd, path)
     }
+
+    /// Resolve and check cancellation on first poll, before any single-path I/O.
+    fn at_path<'a, T, F>(
+        &'a self,
+        path: &'a str,
+        cx: &'a Context,
+        operation: impl FnOnce(String) -> F + Send + 'a,
+    ) -> BoxFuture<'a, Result<T, FileError>>
+    where
+        F: Future<Output = Result<T, FileError>> + Send + 'a,
+    {
+        Box::pin(async move {
+            let resolved = self.resolve(path);
+            abort_result(cx, Some(&resolved))?;
+            operation(resolved).await
+        })
+    }
 }
 
 /// `abortResult`: an `aborted` failure when the context is cancelled.
@@ -142,23 +169,40 @@ where
     F: FnOnce() -> io::Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    match tokio::task::spawn_blocking(work).await {
-        Ok(result) => result,
-        Err(error) => Err(io::Error::other(error)),
-    }
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(io::Error::other)?
+}
+
+/// Keep the open and its dependent calls in one blocking job. Report the
+/// failing syscall at the source, without wrapping and downcasting I/O errors.
+async fn with_file<T: Send + 'static>(
+    path: &str,
+    options: OpenOptions,
+    operation: impl FnOnce(File, &str) -> Result<T, FileError> + Send + 'static,
+) -> Result<T, FileError> {
+    let target = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let file = options
+            .open(&target)
+            .map_err(|error| fs_error(error, "open", &target))?;
+        operation(file, &target)
+    })
+    .await
+    .map_err(|error| fs_error(io::Error::other(error), "open", path))?
 }
 
 /// Await `work` unless the context aborts first, like Node's `fs` calls that
 /// take a `signal`.
 async fn with_signal<T>(
-    work: impl Future<Output = io::Result<T>>,
+    work: impl Future<Output = Result<T, FileError>>,
     cx: &Context,
     path: &str,
-) -> Result<io::Result<T>, FileError> {
+) -> Result<T, FileError> {
     match cx.abort_signal() {
-        None => Ok(work.await),
+        None => work.await,
         Some(signal) => tokio::select! {
-            result = work => Ok(result),
+            result = work => result,
             _ = signal.cancelled() => Err(abort_error(path)),
         },
     }
@@ -169,8 +213,18 @@ async fn with_signal<T>(
     clippy::cast_precision_loss,
     reason = "Node computes mtimeMs as a double the same way"
 )]
-fn mtime_ms(metadata: &Metadata) -> f64 {
+pub(super) fn mtime_ms(metadata: &Metadata) -> f64 {
     metadata.mtime() as f64 * 1000.0 + metadata.mtime_nsec() as f64 / 1_000_000.0
+}
+
+/// `readdir(directory)`: entry names, sorted like libuv's `scandir` (byte
+/// order). Names that are not UTF-8 are decoded lossily, as Node does.
+pub(super) fn read_names(directory: &str) -> io::Result<Vec<String>> {
+    let mut names = std::fs::read_dir(directory)?
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect::<io::Result<Vec<_>>>()?;
+    names.sort_unstable();
+    Ok(names)
 }
 
 /// `fileInfoFromStats`.
@@ -215,18 +269,19 @@ pub(super) async fn listed_entry_infos(
     let mut infos = Vec::with_capacity(names.len());
     for name in names {
         abort_result(cx, Some(directory))?;
-        let entry_path = paths::resolve(&[directory, name.as_str()]);
-        let target = entry_path.clone();
-        let metadata = match blocking(move || std::fs::symlink_metadata(target)).await {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(fs_error(error, "lstat", &entry_path)),
-        };
-        if let Ok(info) = file_info_from_metadata(&entry_path, &metadata) {
-            infos.push(info);
-        }
+        infos.extend(listed_entry_info(directory, &name).await?);
     }
     Ok(infos)
+}
+
+async fn listed_entry_info(directory: &str, name: &str) -> Result<Option<FileInfo>, FileError> {
+    let entry_path = paths::resolve(&[directory, name]);
+    let target = entry_path.clone();
+    match blocking(move || std::fs::symlink_metadata(target)).await {
+        Ok(metadata) => Ok(file_info_from_metadata(&entry_path, &metadata).ok()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(fs_error(error, "lstat", &entry_path)),
+    }
 }
 
 /// Lossless enough path string of an OS path, as Node decodes file names.
@@ -299,12 +354,9 @@ impl NativeExecutionEnv {
     }
 
     async fn open_text_line_reader_inner(
-        &self,
-        path: &str,
+        resolved: String,
         cx: &Context,
     ) -> Result<Box<dyn TextLineReader>, FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
         let target = resolved.clone();
         let file = blocking(move || std::fs::File::open(target))
             .await
@@ -313,21 +365,12 @@ impl NativeExecutionEnv {
         Ok(Box::new(NativeTextLineReader::new(file, resolved)))
     }
 
-    async fn read_text_file_inner(&self, path: &str, cx: &Context) -> Result<String, FileError> {
-        let bytes = self.read_binary_file_inner(path, cx).await?;
-        Ok(super::decode::Utf8Decoder::new().decode_all(&bytes))
-    }
-
     async fn read_text_lines_inner(
-        &self,
-        path: &str,
+        resolved: String,
         options: ReadTextLinesOptions,
         cx: &Context,
     ) -> Result<Vec<String>, FileError> {
-        if options.max_lines.is_some_and(|max_lines| max_lines <= 0.0) {
-            return Ok(Vec::new());
-        }
-        let reader = self.open_text_line_reader_inner(path, cx).await?;
+        let reader = Self::open_text_line_reader_inner(resolved, cx).await?;
         let mut lines = Vec::new();
         let result = loop {
             #[allow(
@@ -348,70 +391,43 @@ impl NativeExecutionEnv {
         result.map(|()| lines)
     }
 
-    async fn read_binary_file_inner(&self, path: &str, cx: &Context) -> Result<Vec<u8>, FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
-        let target = resolved.clone();
-        let read = blocking(move || {
-            use std::io::Read;
-            let mut file = std::fs::File::open(&target)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("open", error)))?;
+    async fn read_binary_file_inner(resolved: String, cx: &Context) -> Result<Vec<u8>, FileError> {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let read = with_file(&resolved, options, |mut file, path| {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("read", error)))?;
+                .map_err(|error| fs_error(error, "read", path))?;
             Ok(bytes)
         });
-        with_signal(read, cx, &resolved)
-            .await?
-            .map_err(|error| syscall_error(error, &resolved))
+        with_signal(read, cx, &resolved).await
     }
 
     async fn open_binary_reader_inner(
-        &self,
-        path: &str,
+        resolved: String,
         options: OpenBinaryReaderOptions,
         cx: &Context,
     ) -> Result<Box<dyn BinaryReader>, FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
         let no_follow = options.no_follow;
         let target = resolved.clone();
-        let opened = tokio::task::spawn_blocking(move || {
+        let (file, metadata) = tokio::task::spawn_blocking(move || {
             // Nonblocking, so opening a FIFO does not wait for a writer.
             let mut flags = OFlag::O_NONBLOCK;
             if no_follow {
                 flags |= OFlag::O_NOFOLLOW;
             }
-            let file = std::fs::OpenOptions::new()
+            let file = OpenOptions::new()
                 .read(true)
                 .custom_flags(flags.bits())
                 .open(&target)
-                .map_err(|error| ("open", error))?;
-            let metadata = file.metadata().map_err(|error| ("fstat", error))?;
-            Ok::<_, (&'static str, io::Error)>((file, metadata))
-        });
-        let (file, metadata) = match opened.await {
-            Ok(Ok(opened)) => opened,
-            Ok(Err((syscall, error))) => {
-                // O_NOFOLLOW reports a final-component symlink as ELOOP (EMLINK
-                // on some BSDs).
-                if no_follow && matches!(uv_code(&error), "ELOOP" | "EMLINK") {
-                    return Err(symlink_refused(&resolved, error));
-                }
-                return Err(if syscall == "open" {
-                    fs_error(error, syscall, &resolved)
-                } else {
-                    fd_error(error, syscall, Some(&resolved))
-                });
-            }
-            Err(join_error) => {
-                return Err(fd_error(
-                    io::Error::other(join_error),
-                    "open",
-                    Some(&resolved),
-                ));
-            }
-        };
+                .map_err(|error| reader_error(error, no_follow, "open", &target))?;
+            let metadata = file
+                .metadata()
+                .map_err(|error| reader_error(error, no_follow, "fstat", &target))?;
+            Ok::<_, FileError>((file, metadata))
+        })
+        .await
+        .map_err(|error| fd_error(io::Error::other(error), "open", Some(&resolved)))??;
         if !metadata.is_file() {
             drop(file);
             return Err(if metadata.is_dir() {
@@ -430,12 +446,11 @@ impl NativeExecutionEnv {
 
     async fn write_file_inner(
         &self,
-        path: &str,
+        resolved: String,
         content: &[u8],
+        mode: WriteMode,
         cx: &Context,
     ) -> Result<(), FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
         make_dir(
             &paths::resolve(&[&resolved, ".."]),
             true,
@@ -443,58 +458,24 @@ impl NativeExecutionEnv {
         )
         .await?;
         abort_result(cx, Some(&resolved))?;
-        let target = resolved.clone();
+        let mut options = OpenOptions::new();
+        options.create(true).mode(self.creation.file());
         let content = content.to_vec();
-        let mode = self.creation.file();
-        let write = blocking(move || {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(mode)
-                .open(&target)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("open", error)))?;
+        let write = move |mut file: File, path: &str| {
             file.write_all(&content)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("write", error)))
-        });
-        with_signal(write, cx, &resolved)
-            .await?
-            .map_err(|error| syscall_error(error, &resolved))
-    }
-
-    async fn append_file_inner(
-        &self,
-        path: &str,
-        content: &[u8],
-        cx: &Context,
-    ) -> Result<(), FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
-        make_dir(
-            &paths::resolve(&[&resolved, ".."]),
-            true,
-            self.creation.dir(),
-        )
-        .await?;
-        abort_result(cx, Some(&resolved))?;
-        let target = resolved.clone();
-        let content = content.to_vec();
-        let mode = self.creation.file();
-        blocking(move || {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .append(true)
-                .create(true)
-                .mode(mode)
-                .open(&target)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("open", error)))?;
-            file.write_all(&content)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("write", error)))
-        })
-        .await
-        .map_err(|error| syscall_error(error, &resolved))?;
-        abort_result(cx, Some(&resolved))
+                .map_err(|error| fs_error(error, "write", path))
+        };
+        match mode {
+            WriteMode::Replace => {
+                options.write(true).truncate(true);
+                with_signal(with_file(&resolved, options, write), cx, &resolved).await
+            }
+            WriteMode::Append => {
+                options.append(true);
+                with_file(&resolved, options, write).await?;
+                abort_result(cx, Some(&resolved))
+            }
+        }
     }
 
     #[allow(
@@ -503,13 +484,10 @@ impl NativeExecutionEnv {
         reason = "size is checked to be a non-negative safe integer first"
     )]
     async fn truncate_file_inner(
-        &self,
-        path: &str,
+        resolved: String,
         size: f64,
         cx: &Context,
     ) -> Result<(), FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
         if !super::line_scan::is_safe_integer(size) || size < 0.0 {
             return Err(FileError::new(
                 FileErrorCode::Invalid,
@@ -518,83 +496,41 @@ impl NativeExecutionEnv {
             ));
         }
         let size = size as u64;
-        let target = resolved.clone();
-        blocking(move || {
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&target)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("open", error)))?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true);
+        with_file(&resolved, options, move |file, path| {
             file.set_len(size)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("ftruncate", error)))
+                .map_err(|error| fs_error(error, "ftruncate", path))
         })
-        .await
-        .map_err(|error| syscall_error(error, &resolved))?;
+        .await?;
         abort_result(cx, Some(&resolved))
     }
 
-    async fn flush_file_inner(&self, path: &str, cx: &Context) -> Result<(), FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
-        let target = resolved.clone();
-        let flushed = blocking(move || {
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&target)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("open", error)))?;
+    async fn flush_inner(
+        resolved: String,
+        target: FlushTarget,
+        cx: &Context,
+    ) -> Result<(), FileError> {
+        // POSIX opens a directory read-only; its fsync commits the entries.
+        let (directory, code, message) = match target {
+            FlushTarget::File => (false, FileErrorCode::IsDirectory, "Is a directory"),
+            FlushTarget::Directory => (true, FileErrorCode::NotDirectory, "Not a directory"),
+        };
+        let mut options = OpenOptions::new();
+        options.read(true).write(!directory);
+        with_file(&resolved, options, move |file, path| {
             let metadata = file
                 .metadata()
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("fstat", error)))?;
+                .map_err(|error| fs_error(error, "fstat", path))?;
             // POSIX refuses to open a directory for writing; check explicitly
             // like the TS does for Windows.
-            if metadata.is_dir() {
-                return Ok(false);
+            if metadata.is_dir() != directory {
+                return Err(FileError::new(code, message, Some(path.to_owned())));
             }
             file.sync_all()
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("fsync", error)))?;
-            Ok(true)
+                .map_err(|error| fs_error(error, "fsync", path))
         })
-        .await
-        .map_err(|error| syscall_error(error, &resolved))?;
-        if !flushed {
-            return Err(FileError::new(
-                FileErrorCode::IsDirectory,
-                "Is a directory",
-                Some(resolved),
-            ));
-        }
-        abort_result(cx, Some(&resolved))
-    }
-
-    async fn flush_directory_inner(&self, path: &str, cx: &Context) -> Result<(), FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
-        let target = resolved.clone();
-        let flushed = blocking(move || {
-            // POSIX opens a directory read-only; its fsync commits the entries.
-            let directory = std::fs::File::open(&target)
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("open", error)))?;
-            let metadata = directory
-                .metadata()
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("fstat", error)))?;
-            if !metadata.is_dir() {
-                return Ok(false);
-            }
-            directory
-                .sync_all()
-                .map_err(|error| io::Error::new(error.kind(), SyscallError("fsync", error)))?;
-            Ok(true)
-        })
-        .await
-        .map_err(|error| syscall_error(error, &resolved))?;
-        if !flushed {
-            return Err(FileError::new(
-                FileErrorCode::NotDirectory,
-                "Not a directory",
-                Some(resolved),
-            ));
-        }
+        .await?;
         abort_result(cx, Some(&resolved))
     }
 
@@ -613,9 +549,7 @@ impl NativeExecutionEnv {
             .map_err(|error| fs_error_dest(error, "rename", &source, &destination))
     }
 
-    async fn file_info_inner(&self, path: &str, cx: &Context) -> Result<FileInfo, FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
+    async fn file_info_inner(resolved: String) -> Result<FileInfo, FileError> {
         let target = resolved.clone();
         let metadata = blocking(move || std::fs::symlink_metadata(target))
             .await
@@ -623,29 +557,18 @@ impl NativeExecutionEnv {
         file_info_from_metadata(&resolved, &metadata)
     }
 
-    async fn list_dir_inner(&self, path: &str, cx: &Context) -> Result<Vec<FileInfo>, FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
+    async fn list_dir_inner(resolved: String, cx: &Context) -> Result<Vec<FileInfo>, FileError> {
         let target = resolved.clone();
-        let mut names = blocking(move || {
-            std::fs::read_dir(target)?
-                .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
-                .collect::<io::Result<Vec<_>>>()
-        })
-        .await
-        .map_err(|error| fs_error(error, "scandir", &resolved))?;
-        // libuv's scandir sorts entries with strcmp.
-        names.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+        let names = blocking(move || read_names(&target))
+            .await
+            .map_err(|error| fs_error(error, "scandir", &resolved))?;
         listed_entry_infos(&resolved, names, cx).await
     }
 
     async fn open_dir_reader_inner(
-        &self,
-        path: &str,
+        resolved: String,
         cx: &Context,
     ) -> Result<Box<dyn DirReader>, FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
         let target = resolved.clone();
         let entries = blocking(move || std::fs::read_dir(target))
             .await
@@ -654,9 +577,7 @@ impl NativeExecutionEnv {
         Ok(Box::new(NativeDirReader::new(entries, resolved)))
     }
 
-    async fn canonical_path_inner(&self, path: &str, cx: &Context) -> Result<String, FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
+    async fn canonical_path_inner(resolved: String) -> Result<String, FileError> {
         let target = resolved.clone();
         blocking(move || std::fs::canonicalize(target))
             .await
@@ -664,33 +585,15 @@ impl NativeExecutionEnv {
             .map_err(|error| fs_error(error, "realpath", &resolved))
     }
 
-    async fn exists_inner(&self, path: &str, cx: &Context) -> Result<bool, FileError> {
-        match self.file_info_inner(path, cx).await {
+    async fn exists_inner(resolved: String) -> Result<bool, FileError> {
+        match Self::file_info_inner(resolved).await {
             Ok(_) => Ok(true),
             Err(error) if error.code == FileErrorCode::NotFound => Ok(false),
             Err(error) => Err(error),
         }
     }
 
-    async fn create_dir_inner(
-        &self,
-        path: &str,
-        options: CreateDirOptions,
-        cx: &Context,
-    ) -> Result<(), FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
-        make_dir(&resolved, options.recursive, self.creation.dir()).await
-    }
-
-    async fn remove_inner(
-        &self,
-        path: &str,
-        options: RemoveOptions,
-        cx: &Context,
-    ) -> Result<(), FileError> {
-        let resolved = self.resolve(path);
-        abort_result(cx, Some(&resolved))?;
+    async fn remove_inner(resolved: String, options: RemoveOptions) -> Result<(), FileError> {
         let target = resolved.clone();
         let metadata = match blocking(move || std::fs::symlink_metadata(target)).await {
             Ok(metadata) => metadata,
@@ -707,39 +610,20 @@ impl NativeExecutionEnv {
         }
         let target = resolved.clone();
         let is_dir = metadata.is_dir();
-        blocking(move || {
+        let removed = tokio::task::spawn_blocking(move || {
             if is_dir {
-                std::fs::remove_dir_all(&target)
-                    .map_err(|error| io::Error::new(error.kind(), SyscallError("rm", error)))
+                std::fs::remove_dir_all(&target).map_err(|error| ("rm", error))
             } else {
-                std::fs::remove_file(&target)
-                    .map_err(|error| io::Error::new(error.kind(), SyscallError("unlink", error)))
+                std::fs::remove_file(&target).map_err(|error| ("unlink", error))
             }
         })
         .await
-        .or_else(|error| {
-            if options.force && error.kind() == io::ErrorKind::NotFound {
-                Ok(())
-            } else {
-                Err(syscall_error(error, &resolved))
-            }
-        })
-    }
-
-    async fn create_temp_dir_inner(
-        &self,
-        prefix: Option<&str>,
-        cx: &Context,
-    ) -> Result<String, FileError> {
-        create_temp_dir(prefix, cx).await
-    }
-
-    async fn create_temp_file_inner(
-        &self,
-        options: TempFileOptions,
-        cx: &Context,
-    ) -> Result<String, FileError> {
-        create_temp_file(&options, cx).await
+        .map_err(|error| fs_error(io::Error::other(error), "open", &resolved))?;
+        match removed {
+            Ok(()) => Ok(()),
+            Err((_, error)) if options.force && error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err((syscall, error)) => Err(fs_error(error, syscall, &resolved)),
+        }
     }
 
     fn kill_active_children(&self) {
@@ -783,24 +667,16 @@ pub(super) async fn create_temp_file(
     Ok(file_path)
 }
 
-/// An I/O error tagged with the system call Node would name in its message.
-#[derive(Debug, thiserror::Error)]
-#[error("{1}")]
-struct SyscallError(&'static str, #[source] io::Error);
-
-/// The `FileError` of an error from a multi-step blocking operation:
-/// `fs_error` with the syscall it was tagged with, `open` otherwise.
-fn syscall_error(error: io::Error, path: &str) -> FileError {
-    let kind = error.kind();
-    match error.into_inner() {
-        Some(inner) => match inner.downcast::<SyscallError>() {
-            Ok(tagged) => {
-                let SyscallError(syscall, source) = *tagged;
-                fs_error(source, syscall, path)
-            }
-            Err(other) => fs_error(io::Error::new(kind, other), "open", path),
-        },
-        None => fs_error(io::Error::from(kind), "open", path),
+fn reader_error(error: io::Error, no_follow: bool, syscall: &str, path: &str) -> FileError {
+    // O_NOFOLLOW reports a final-component symlink as ELOOP (EMLINK
+    // on some BSDs).
+    if no_follow && matches!(uv_code(&error), "ELOOP" | "EMLINK") {
+        return symlink_refused(path, error);
+    }
+    if syscall == "open" {
+        fs_error(error, syscall, path)
+    } else {
+        fd_error(error, syscall, Some(path))
     }
 }
 
@@ -834,7 +710,10 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<String, FileError>> {
-        Box::pin(self.read_text_file_inner(path, cx))
+        self.at_path(path, cx, move |resolved| async move {
+            let bytes = Self::read_binary_file_inner(resolved, cx).await?;
+            Ok(super::decode::Utf8Decoder::new().decode_all(&bytes))
+        })
     }
 
     fn open_text_line_reader<'a>(
@@ -842,7 +721,9 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Box<dyn TextLineReader>, FileError>> {
-        Box::pin(self.open_text_line_reader_inner(path, cx))
+        self.at_path(path, cx, |resolved| {
+            Self::open_text_line_reader_inner(resolved, cx)
+        })
     }
 
     fn read_text_lines<'a>(
@@ -851,7 +732,12 @@ impl FileSystem for NativeExecutionEnv {
         options: ReadTextLinesOptions,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Vec<String>, FileError>> {
-        Box::pin(self.read_text_lines_inner(path, options, cx))
+        if options.max_lines.is_some_and(|max_lines| max_lines <= 0.0) {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        self.at_path(path, cx, move |resolved| {
+            Self::read_text_lines_inner(resolved, options, cx)
+        })
     }
 
     fn read_binary_file<'a>(
@@ -859,7 +745,9 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Vec<u8>, FileError>> {
-        Box::pin(self.read_binary_file_inner(path, cx))
+        self.at_path(path, cx, |resolved| {
+            Self::read_binary_file_inner(resolved, cx)
+        })
     }
 
     fn open_binary_reader<'a>(
@@ -868,7 +756,9 @@ impl FileSystem for NativeExecutionEnv {
         options: OpenBinaryReaderOptions,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Box<dyn BinaryReader>, FileError>> {
-        Box::pin(self.open_binary_reader_inner(path, options, cx))
+        self.at_path(path, cx, move |resolved| {
+            Self::open_binary_reader_inner(resolved, options, cx)
+        })
     }
 
     fn write_file<'a>(
@@ -877,7 +767,9 @@ impl FileSystem for NativeExecutionEnv {
         content: &'a [u8],
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<(), FileError>> {
-        Box::pin(self.write_file_inner(path, content, cx))
+        self.at_path(path, cx, |resolved| {
+            self.write_file_inner(resolved, content, WriteMode::Replace, cx)
+        })
     }
 
     fn append_file<'a>(
@@ -886,7 +778,9 @@ impl FileSystem for NativeExecutionEnv {
         content: &'a [u8],
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<(), FileError>> {
-        Box::pin(self.append_file_inner(path, content, cx))
+        self.at_path(path, cx, |resolved| {
+            self.write_file_inner(resolved, content, WriteMode::Append, cx)
+        })
     }
 
     fn truncate_file<'a>(
@@ -895,7 +789,9 @@ impl FileSystem for NativeExecutionEnv {
         size: f64,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<(), FileError>> {
-        Box::pin(self.truncate_file_inner(path, size, cx))
+        self.at_path(path, cx, move |resolved| {
+            Self::truncate_file_inner(resolved, size, cx)
+        })
     }
 
     fn flush_file<'a>(
@@ -903,7 +799,9 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<(), FileError>> {
-        Box::pin(self.flush_file_inner(path, cx))
+        self.at_path(path, cx, |resolved| {
+            Self::flush_inner(resolved, FlushTarget::File, cx)
+        })
     }
 
     fn flush_directory<'a>(
@@ -911,7 +809,9 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<(), FileError>> {
-        Box::pin(self.flush_directory_inner(path, cx))
+        self.at_path(path, cx, |resolved| {
+            Self::flush_inner(resolved, FlushTarget::Directory, cx)
+        })
     }
 
     fn rename_file<'a>(
@@ -928,7 +828,7 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<FileInfo, FileError>> {
-        Box::pin(self.file_info_inner(path, cx))
+        self.at_path(path, cx, Self::file_info_inner)
     }
 
     fn list_dir<'a>(
@@ -936,7 +836,7 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Vec<FileInfo>, FileError>> {
-        Box::pin(self.list_dir_inner(path, cx))
+        self.at_path(path, cx, |resolved| Self::list_dir_inner(resolved, cx))
     }
 
     fn open_dir_reader<'a>(
@@ -944,7 +844,9 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<Box<dyn DirReader>, FileError>> {
-        Box::pin(self.open_dir_reader_inner(path, cx))
+        self.at_path(path, cx, |resolved| {
+            Self::open_dir_reader_inner(resolved, cx)
+        })
     }
 
     fn watch<'a>(
@@ -961,7 +863,7 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<String, FileError>> {
-        Box::pin(self.canonical_path_inner(path, cx))
+        self.at_path(path, cx, Self::canonical_path_inner)
     }
 
     fn exists<'a>(
@@ -969,7 +871,7 @@ impl FileSystem for NativeExecutionEnv {
         path: &'a str,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<bool, FileError>> {
-        Box::pin(self.exists_inner(path, cx))
+        self.at_path(path, cx, Self::exists_inner)
     }
 
     fn create_dir<'a>(
@@ -978,7 +880,9 @@ impl FileSystem for NativeExecutionEnv {
         options: CreateDirOptions,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<(), FileError>> {
-        Box::pin(self.create_dir_inner(path, options, cx))
+        self.at_path(path, cx, move |resolved| async move {
+            make_dir(&resolved, options.recursive, self.creation.dir()).await
+        })
     }
 
     fn remove<'a>(
@@ -987,7 +891,9 @@ impl FileSystem for NativeExecutionEnv {
         options: RemoveOptions,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<(), FileError>> {
-        Box::pin(self.remove_inner(path, options, cx))
+        self.at_path(path, cx, move |resolved| {
+            Self::remove_inner(resolved, options)
+        })
     }
 
     fn create_temp_dir<'a>(
@@ -995,7 +901,7 @@ impl FileSystem for NativeExecutionEnv {
         prefix: Option<&'a str>,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<String, FileError>> {
-        Box::pin(self.create_temp_dir_inner(prefix, cx))
+        Box::pin(create_temp_dir(prefix, cx))
     }
 
     fn create_temp_file<'a>(
@@ -1003,7 +909,7 @@ impl FileSystem for NativeExecutionEnv {
         options: TempFileOptions,
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<String, FileError>> {
-        Box::pin(self.create_temp_file_inner(options, cx))
+        Box::pin(async move { create_temp_file(&options, cx).await })
     }
 
     fn cleanup<'a>(&'a self, _cx: &'a Context) -> BoxFuture<'a, ()> {

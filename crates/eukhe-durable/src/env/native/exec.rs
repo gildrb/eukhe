@@ -20,8 +20,8 @@ use tokio_util::sync::CancellationToken;
 use super::super::decode::StreamDecoder;
 use super::super::node_error::{fs_error, uv_code, uv_error_name};
 use super::super::{
-    ExecCommand, ExecutionError, ExecutionErrorCode, OutputStream, ShellExecOptions,
-    ShellExecResult, ShellOutputInfo, ShellSpillOptions, TempFileOptions,
+    ExecCommand, ExecutionError, ExecutionErrorCode, FileError, OnShellOutput, OutputStream,
+    ShellExecOptions, ShellExecResult, ShellOutputInfo, ShellSpillOptions, TempFileOptions,
 };
 use super::{create_temp_file, resolve_path, NativeExecutionEnv};
 
@@ -267,29 +267,64 @@ fn spawn_error(message: String, cause: io::Error) -> ExecutionError {
 
 /// Where the complete output goes once it crosses the spill thresholds.
 enum Spill {
+    Disabled,
     /// Below the thresholds: chunks kept for the spill's prefix.
-    Pending(Vec<Vec<u8>>),
-    Writing(tokio::fs::File),
+    Pending {
+        limits: ShellSpillOptions,
+        prefix: Vec<Vec<u8>>,
+        bytes: u64,
+        newlines: u64,
+    },
+    Writing(SpillFile),
     /// Creating or writing the spill failed; output is no longer kept.
-    Failed,
-    /// The command settled and the spill file was flushed and closed.
-    Closed,
+    Failed(ExecutionError),
+}
+
+struct SpillFile {
+    file: tokio::fs::File,
+    #[cfg(test)]
+    hook: Option<SpillHook>,
+}
+
+impl SpillFile {
+    async fn write(&mut self, chunk: &[u8]) -> Result<(), ExecutionError> {
+        #[cfg(test)]
+        if let Some(hook) = &self.hook {
+            hook.writes.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(hook.write_delay).await;
+        }
+        self.file.write_all(chunk).await.map_err(spill_write_error)
+    }
+}
+
+fn spill_error(message: impl std::fmt::Display) -> ExecutionError {
+    ExecutionError::new(
+        ExecutionErrorCode::Unknown,
+        format!("Failed to preserve complete shell output: {message}"),
+    )
+}
+
+fn spill_file_error(error: FileError) -> ExecutionError {
+    spill_error(&error).with_cause(Arc::new(error))
+}
+
+fn spill_write_error(error: io::Error) -> ExecutionError {
+    let (code, description) = uv_error_name(&error);
+    spill_error(format_args!("{code}: {description}, write")).with_cause(Arc::new(error))
 }
 
 /// The state of one running command, owned by its I/O task.
 struct Run {
-    options: ShellExecOptions,
+    on_output: Option<OnShellOutput>,
+    timeout: Option<f64>,
     cx: Context,
     pid: u32,
     stdout_decoder: StreamDecoder,
     stderr_decoder: StreamDecoder,
     callback_error: Option<ExecutionError>,
-    spill_error: Option<ExecutionError>,
     spill: Spill,
+    /// Kept even on a failed open or write, for timeout and abort reports.
     spill_path: Option<String>,
-    /// Output seen before the spill starts: counted against the thresholds.
-    seen_bytes: u64,
-    seen_newlines: u64,
     #[cfg(test)]
     spill_hook: Option<SpillHook>,
 }
@@ -305,7 +340,7 @@ impl Run {
         if text.is_empty() || self.callback_error.is_some() {
             return;
         }
-        let Some(on_output) = &self.options.on_output else {
+        let Some(on_output) = &self.on_output else {
             return;
         };
         let info = ShellOutputInfo {
@@ -322,72 +357,42 @@ impl Run {
         }
     }
 
-    fn fail_spill(&mut self, message: &str, cause: super::super::ErrorCause) {
-        self.spill = Spill::Failed;
-        if self.spill_error.is_some() {
-            return;
-        }
-        self.spill_error = Some(
-            ExecutionError::new(
-                ExecutionErrorCode::Unknown,
-                format!("Failed to preserve complete shell output: {message}"),
-            )
-            .with_cause(cause),
-        );
+    fn fail_spill(&mut self, error: ExecutionError) {
+        self.spill = Spill::Failed(error);
         self.kill();
     }
 
-    async fn write_spill(&mut self, chunk: &[u8]) {
-        let Spill::Writing(file) = &mut self.spill else {
-            return;
-        };
-        if chunk.is_empty() {
-            return;
-        }
-        #[cfg(test)]
-        if let Some(hook) = &self.spill_hook {
-            hook.writes.fetch_add(1, Ordering::SeqCst);
-            tokio::time::sleep(hook.write_delay).await;
-        }
-        if let Err(error) = file.write_all(chunk).await {
-            let (code, description) = uv_error_name(&error);
-            self.fail_spill(&format!("{code}: {description}, write"), Arc::new(error));
-        }
-    }
-
     /// Create the spill file and write what was held back, then `chunk`.
-    async fn start_spill(&mut self, prefix: Vec<Vec<u8>>, chunk: &[u8]) {
+    async fn start_spill(
+        &mut self,
+        prefix: Vec<Vec<u8>>,
+        chunk: &[u8],
+    ) -> Result<(), ExecutionError> {
         let options = TempFileOptions {
             prefix: Some("pi-output-".to_owned()),
             suffix: Some(".log".to_owned()),
         };
-        let path = match create_temp_file(&options, &self.cx).await {
-            Ok(path) => path,
-            Err(error) => {
-                let message = error.message.clone();
-                self.fail_spill(&message, Arc::new(error));
-                return;
-            }
-        };
-        self.spill_path = Some(path.clone());
+        let path = create_temp_file(&options, &self.cx)
+            .await
+            .map_err(spill_file_error)?;
         let file = tokio::fs::OpenOptions::new()
             .append(true)
             .create(true)
             .open(&path)
-            .await;
-        match file {
-            Ok(file) => self.spill = Spill::Writing(file),
-            Err(error) => {
-                let failure = fs_error(error, "open", &path);
-                let message = failure.message.clone();
-                self.fail_spill(&message, Arc::new(failure));
-                return;
-            }
-        }
+            .await
+            .map_err(|error| fs_error(error, "open", &path));
+        self.spill_path = Some(path);
+        let mut writer = SpillFile {
+            file: file.map_err(spill_file_error)?,
+            #[cfg(test)]
+            hook: self.spill_hook.take(),
+        };
         for queued in prefix {
-            self.write_spill(&queued).await;
+            writer.write(&queued).await?;
         }
-        self.write_spill(chunk).await;
+        writer.write(chunk).await?;
+        self.spill = Spill::Writing(writer);
+        Ok(())
     }
 
     /// One chunk of raw output: decode and deliver it, then keep it for the
@@ -398,53 +403,53 @@ impl Run {
             OutputStream::Stderr => self.stderr_decoder.decode(chunk),
         };
         self.emit(&text, stream);
-        let Some(ShellSpillOptions {
-            after_bytes,
-            after_lines,
-        }) = self.options.spill
-        else {
-            return;
-        };
-        if chunk.is_empty() {
-            return;
-        }
-        match &mut self.spill {
-            Spill::Failed | Spill::Closed => {}
-            Spill::Writing(_) => self.write_spill(chunk).await,
-            Spill::Pending(prefix) => {
-                self.seen_bytes += chunk.len() as u64;
+        let result = match &mut self.spill {
+            Spill::Disabled | Spill::Failed(_) => return,
+            Spill::Writing(writer) => writer.write(chunk).await,
+            Spill::Pending {
+                limits,
+                prefix,
+                bytes,
+                newlines,
+            } => {
+                *bytes += chunk.len() as u64;
                 // One more piece than newlines.
-                self.seen_newlines += (chunk.split(|&byte| byte == b'\n').count() - 1) as u64;
-                let lines = self.seen_newlines + u64::from(chunk.last() != Some(&b'\n'));
-                if self.seen_bytes <= after_bytes && lines <= after_lines {
+                *newlines += (chunk.split(|&byte| byte == b'\n').count() - 1) as u64;
+                let lines = *newlines + u64::from(chunk.last() != Some(&b'\n'));
+                if *bytes <= limits.after_bytes && lines <= limits.after_lines {
                     prefix.push(chunk.to_vec());
                     return;
                 }
                 let prefix = std::mem::take(prefix);
-                self.start_spill(prefix, chunk).await;
+                self.start_spill(prefix, chunk).await
             }
+        };
+        if let Err(error) = result {
+            self.fail_spill(error);
         }
     }
 
     async fn finish_spill(&mut self) {
-        if let Spill::Writing(file) = &mut self.spill {
-            if let Err(error) = file.flush().await {
-                let (code, description) = uv_error_name(&error);
-                self.fail_spill(&format!("{code}: {description}, write"), Arc::new(error));
+        if let Spill::Writing(writer) = &mut self.spill {
+            match writer.file.flush().await {
+                Ok(()) => self.spill = Spill::Disabled,
+                Err(error) => self.fail_spill(spill_write_error(error)),
             }
-        }
-        if let Spill::Writing(_) = self.spill {
-            self.spill = Spill::Closed;
         }
     }
 }
 
 /// Read once from an optional pipe; `None` once it ended.
-async fn read_pipe<R: AsyncRead + Unpin>(pipe: &mut Option<R>, buffer: &mut [u8]) -> Option<usize> {
-    let reader = pipe.as_mut()?;
-    match reader.read(buffer).await {
-        Ok(0) | Err(_) => None,
-        Ok(read) => Some(read),
+async fn read_pipe<'a, R: AsyncRead + Unpin>(
+    pipe: &mut Option<R>,
+    buffer: &'a mut [u8],
+) -> Option<&'a [u8]> {
+    match pipe.as_mut()?.read(buffer).await {
+        Ok(0) | Err(_) => {
+            *pipe = None;
+            None
+        }
+        Ok(read) => Some(&buffer[..read]),
     }
 }
 
@@ -602,17 +607,22 @@ pub(super) async fn exec(
     ));
 
     let run = Run {
-        options: options.clone(),
+        on_output: options.on_output.clone(),
+        timeout: options.timeout,
         cx: cx.clone(),
         pid,
         stdout_decoder: StreamDecoder::new(),
         stderr_decoder: StreamDecoder::new(),
         callback_error: None,
-        spill_error: None,
-        spill: Spill::Pending(Vec::new()),
+        spill: options
+            .spill
+            .map_or(Spill::Disabled, |limits| Spill::Pending {
+                limits,
+                prefix: Vec::new(),
+                bytes: 0,
+                newlines: 0,
+            }),
         spill_path: None,
-        seen_bytes: 0,
-        seen_newlines: 0,
         #[cfg(test)]
         spill_hook: env.spill_hook.clone(),
     };
@@ -705,35 +715,21 @@ async fn drive(
                 None => std::future::pending().await,
             }
         };
-        tokio::select! {
-            read = read_pipe(&mut stdout, &mut stdout_buffer), if stdout.is_some() => match read {
-                None => stdout = None,
-                Some(read) => {
-                    let chunk = stdout_buffer[..read].to_vec();
-                    run.feed(OutputStream::Stdout, &chunk).await;
-                    if let Some((_, deadline)) = &mut exited {
-                        *deadline = Instant::now() + EXIT_STDIO_GRACE;
-                    }
-                }
-            },
-            read = read_pipe(&mut stderr, &mut stderr_buffer), if stderr.is_some() => match read {
-                None => stderr = None,
-                Some(read) => {
-                    let chunk = stderr_buffer[..read].to_vec();
-                    run.feed(OutputStream::Stderr, &chunk).await;
-                    if let Some((_, deadline)) = &mut exited {
-                        *deadline = Instant::now() + EXIT_STDIO_GRACE;
-                    }
-                }
-            },
-            result = child.wait(), if exited.is_none() => match result {
-                Ok(status) => exited = Some((status, Instant::now() + EXIT_STDIO_GRACE)),
-                Err(error) => {
-                    return Err(ExecutionError::new(ExecutionErrorCode::SpawnError, error.to_string())
-                        .with_cause(Arc::new(error)));
-                }
+        let (stream, chunk) = tokio::select! {
+            read = read_pipe(&mut stdout, &mut stdout_buffer), if stdout.is_some() => (OutputStream::Stdout, read),
+            read = read_pipe(&mut stderr, &mut stderr_buffer), if stderr.is_some() => (OutputStream::Stderr, read),
+            result = child.wait(), if exited.is_none() => {
+                let status = result.map_err(|error| spawn_error(error.to_string(), error))?;
+                exited = Some((status, Instant::now() + EXIT_STDIO_GRACE));
+                continue;
             },
             status = idle => break status,
+        };
+        if let Some(chunk) = chunk {
+            run.feed(stream, chunk).await;
+            if let Some((_, deadline)) = &mut exited {
+                *deadline = Instant::now() + EXIT_STDIO_GRACE;
+            }
         }
     };
     // Settling destroys the pipes: no output reaches the caller after exec
@@ -751,7 +747,6 @@ async fn drive(
     }
     let interrupted = if timed_out.load(Ordering::SeqCst) {
         let timeout = run
-            .options
             .timeout
             .map_or_else(|| "undefined".to_owned(), js_number);
         Some(ExecutionError::new(
@@ -767,7 +762,7 @@ async fn drive(
         interrupted.spill_path = run.spill_path.take();
         return Err(interrupted);
     }
-    if let Some(error) = run.spill_error.take() {
+    if let Spill::Failed(error) = run.spill {
         return Err(error);
     }
     Ok(ShellExecResult {
