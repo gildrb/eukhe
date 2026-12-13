@@ -7,7 +7,6 @@ mod rpc;
 use std::sync::Arc;
 
 use anyhow::Result;
-use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -181,17 +180,15 @@ impl SignalCli {
     #[tracing::instrument(skip(self))]
     pub(crate) async fn typing(&self, peer: &Peer, typing: Typing) -> Result<()> {
         let recipient = peer.address(&self.account);
-        let _: IgnoredAny = self
-            .rpc
-            .call(
+        self.rpc
+            .notify(
                 "sendTyping",
                 &TypingParams {
                     recipient: [recipient],
                     stop: typing == Typing::Stopped,
                 },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     /// Marks a received message read.
@@ -204,9 +201,8 @@ impl SignalCli {
         let Peer::Contact(id) = peer else {
             return Ok(());
         };
-        let _: IgnoredAny = self
-            .rpc
-            .call(
+        self.rpc
+            .notify(
                 "sendReceipt",
                 &ReceiptParams {
                     recipient: id,
@@ -214,8 +210,7 @@ impl SignalCli {
                     kind: "read",
                 },
             )
-            .await?;
-        Ok(())
+            .await
     }
 }
 

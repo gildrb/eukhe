@@ -56,6 +56,9 @@ const SHUTDOWN_BUDGET: Duration = Duration::from_secs(5);
 /// The phone hears what the heartbeat's run answers, as the run's report.
 const ROOT_HEARTBEAT_PROMPT: &str = "Heartbeat: check on your children and the work you wait on, and act on what is due. Decide and act; never ask the user. Answer only with work that finished or a failure that ended it; with neither, answer nothing.";
 
+/// What a command that needs a session answers when none is bound.
+const NO_SESSION: &str = "Session: none open. The next message opens one.";
+
 /// The typing indicator the gateway shows.
 struct TypingShown {
     peer: Peer,
@@ -221,6 +224,11 @@ impl<L: DaemonLauncher> Gateway<L> {
             Route::Root => "the root session",
             Route::Follow | Route::Pinned(_) => "the newest session",
         }
+    }
+
+    /// The line that says how to leave a pinned session for the home one.
+    fn latest_hint(&self) -> String {
+        format!("Send /latest to use {}.", self.home_session())
     }
 
     /// Serve until shutdown or `/restart`: inbound messages strictly in
@@ -497,8 +505,8 @@ impl<L: DaemonLauncher> Gateway<L> {
                 self.route = Route::Pinned(SessionRef::from(&saved));
                 let title = saved.title.as_deref().unwrap_or("(no title)");
                 Ok(format!(
-                    "Using session {number}: {title}\nSend /latest to use {}.",
-                    self.home_session()
+                    "Using session {number}: {title}\n{}",
+                    self.latest_hint()
                 ))
             }
             PhoneCommand::Latest => {
@@ -509,9 +517,9 @@ impl<L: DaemonLauncher> Gateway<L> {
                 let (_, binding) = self.open(None, None).await?;
                 self.route = Route::Pinned(binding.session.clone());
                 Ok(format!(
-                    "New session in {}.\nSend /latest to use {}.",
+                    "New session in {}.\n{}",
                     self.config.new_session_cwd.display(),
-                    self.home_session()
+                    self.latest_hint()
                 ))
             }
             PhoneCommand::Stop => {
@@ -610,12 +618,9 @@ impl<L: DaemonLauncher> Gateway<L> {
             Route::Pinned(_) => "pinned",
             Route::Root => "root (the root session)",
         };
-        let Some(binding) = &self.binding else {
-            return Ok(format!(
-                "Session: none open. The next message opens one.\nMode: {mode}"
-            ));
+        let Some((_, state)) = self.bound_state().await? else {
+            return Ok(format!("{NO_SESSION}\nMode: {mode}"));
         };
-        let state = self.connection_state(&binding.active_session_id).await?;
         let text = |key: &str| {
             state
                 .get(key)
@@ -695,6 +700,16 @@ impl<L: DaemonLauncher> Gateway<L> {
         Ok(lines.join("\n"))
     }
 
+    /// The bound session and its connection state; `None` when none is
+    /// bound (a command that needs a session answers [`NO_SESSION`]).
+    async fn bound_state(&self) -> anyhow::Result<Option<(&Binding, Value)>> {
+        let Some(binding) = &self.binding else {
+            return Ok(None);
+        };
+        let state = self.connection_state(&binding.active_session_id).await?;
+        Ok(Some((binding, state)))
+    }
+
     /// The routed session's connection state: the same JSON the model
     /// pickers read (`model`, `thinkingLevel`,
     /// `availableThinkingLevels`).
@@ -723,10 +738,9 @@ impl<L: DaemonLauncher> Gateway<L> {
     /// No session state, no model discovery, or the switch failed.
     #[tracing::instrument(skip_all)]
     async fn model(&self, number: Option<String>, switch: ModelSwitch) -> anyhow::Result<String> {
-        let Some(binding) = &self.binding else {
-            return Ok("Session: none open. The next message opens one.".to_string());
+        let Some((binding, state)) = self.bound_state().await? else {
+            return Ok(NO_SESSION.to_string());
         };
-        let state = self.connection_state(&binding.active_session_id).await?;
         let data = self
             .link
             .client
@@ -814,10 +828,9 @@ impl<L: DaemonLauncher> Gateway<L> {
     /// No session state, or the switch failed.
     #[tracing::instrument(skip_all)]
     async fn reasoning(&self, level: Option<String>) -> anyhow::Result<String> {
-        let Some(binding) = &self.binding else {
-            return Ok("Session: none open. The next message opens one.".to_string());
+        let Some((binding, state)) = self.bound_state().await? else {
+            return Ok(NO_SESSION.to_string());
         };
-        let state = self.connection_state(&binding.active_session_id).await?;
         let current = thinking_level(&state);
         let levels: Vec<&str> = state
             .get("availableThinkingLevels")

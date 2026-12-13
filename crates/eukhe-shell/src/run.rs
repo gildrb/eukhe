@@ -574,10 +574,14 @@ impl Shell {
             own_written = own_written.or(written);
         }
         if cwd_read {
-            let cwd_above = shallow && paths.ancestor_of_secret_of_resolved(&resolve(&self.cwd));
+            // One resolution: the ancestor test and the judgment must see
+            // the same real path (a second resolution could follow a link
+            // that moved).
+            let cwd = resolve(&self.cwd);
+            let cwd_above = shallow && paths.ancestor_of_secret_of_resolved(&cwd);
             parts.push(StepPart {
                 own: ShellEffects::NONE,
-                names_secret: crate::paths::judge_path(paths, &self.cwd).holds_secret && !cwd_above,
+                names_secret: crate::paths::judge(paths, &cwd).holds_secret && !cwd_above,
                 writes_own: false,
             });
         }

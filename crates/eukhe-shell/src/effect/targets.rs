@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{git, operand_words, sed, UNIQ_VALUED, XXD_VALUED};
+use super::{git, operand_words, output_operand, sed, UNIQ_VALUED, XXD_VALUED};
 
 /// The values of named output options, separate or attached. `--` ends options.
 fn options<'a>(args: &'a [String], names: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
@@ -176,7 +176,7 @@ fn git_targets(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) {
     };
     let start = outputs.len();
     for file in operand_words(files, valued) {
-        if file.starts_with(':') || file.contains(['*', '?', '[']) {
+        if file.starts_with(':') || file.contains(crate::parse::is_glob_meta) {
             outputs.truncate(start);
             break;
         }
@@ -206,9 +206,8 @@ pub(crate) fn collect(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) 
             } else {
                 XXD_VALUED
             };
-            if let Some(out) = operand_words(args, flags).nth(1).filter(|s| *s != "-") {
-                outputs.extend(path(out));
-            }
+            let out = output_operand(args, flags).filter(|out| *out != "-");
+            outputs.extend(out.and_then(path));
         }
         "find" | "sort" | "less" | "curl" | "wget" => {
             let flags: &[&str] = match name {

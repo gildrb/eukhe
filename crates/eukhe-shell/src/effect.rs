@@ -195,6 +195,13 @@ fn operands(args: &[String], valued: &[&str]) -> usize {
     operand_words(args, valued).count()
 }
 
+/// The output file of a command that writes its second operand (`uniq`,
+/// `xxd`), with the options whose value is the next word; `-` names the
+/// standard output, which its caller decides. A step with one writes.
+pub(crate) fn output_operand<'a>(args: &'a [String], valued: &'a [&'a str]) -> Option<&'a str> {
+    operand_words(args, valued).nth(1)
+}
+
 fn operand_words<'a>(args: &'a [String], valued: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
     let mut rest = args.iter().map(String::as_str);
     let mut ended = false;
@@ -270,8 +277,8 @@ pub(crate) fn classify(assigns: &[(String, String)], words: &mut Vec<String>) ->
             write
         }
         // A second operand is the output file.
-        "uniq" if operands(args, UNIQ_VALUED) >= 2 => write,
-        "xxd" if operands(args, XXD_VALUED) >= 2 => write,
+        "uniq" if output_operand(args, UNIQ_VALUED).is_some() => write,
+        "xxd" if output_operand(args, XXD_VALUED).is_some() => write,
         "less"
             if args
                 .iter()

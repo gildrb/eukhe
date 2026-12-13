@@ -361,13 +361,21 @@ pub fn literal_command(script: &str) -> Option<Vec<String>> {
     command.words.iter().map(literal_text).collect()
 }
 
+/// Whether `c` is a pathname-expansion metacharacter: an unquoted one in a
+/// word makes it a pattern ([`crate::expand`]), so such a word is not
+/// literal text ([`literal_command`]) and a pathspec holding one names no
+/// single file.
+pub(crate) fn is_glob_meta(c: char) -> bool {
+    matches!(c, '*' | '?' | '[')
+}
+
 /// The text of a word made only of literals, none of them a bare pattern.
 fn literal_text(word: &Word) -> Option<String> {
     word.parts
         .iter()
         .map(|part| match part {
             Part::Lit { text, quoting } => (*quoting == Quoting::Quoted
-                || !text.contains(['*', '?', '[']))
+                || !text.contains(is_glob_meta))
             .then_some(text.as_str()),
             Part::Var { .. } | Part::Status { .. } | Part::Tilde => None,
         })

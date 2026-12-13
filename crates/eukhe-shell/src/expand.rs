@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::parse::{Part, Quoting, Word};
+use crate::parse::{is_glob_meta, Part, Quoting, Word};
 
 /// What expansion reads: the shell's variables, the last status, the
 /// directory patterns are relative to.
@@ -30,7 +30,7 @@ struct Field {
 impl Field {
     fn push(&mut self, c: char, quoting: Quoting) {
         self.text.push(c);
-        let meta = matches!(c, '*' | '?' | '[');
+        let meta = is_glob_meta(c);
         self.glob |= quoting == Quoting::Bare && meta;
         if matches!(c, '{' | '}' | '\\' | ',')
             || (quoting == Quoting::Quoted && (meta || matches!(c, ']' | '!')))
@@ -122,7 +122,7 @@ fn has_meta(pattern: &str) -> bool {
     while let Some(c) = chars.next() {
         if c == '\\' {
             chars.next();
-        } else if matches!(c, '*' | '?' | '[') {
+        } else if is_glob_meta(c) {
             return true;
         }
     }

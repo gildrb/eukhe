@@ -8,7 +8,7 @@
 use eukhe_bend::wire::Writer;
 use eukhe_bend::{decide, Entry};
 
-use crate::answer::{read_answer, Answer};
+use crate::answer::{read_answer, write_answer, Answer};
 
 /// Whether work a run started still runs when the run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,15 +39,6 @@ pub(crate) struct Step {
     pub(crate) send: Option<Answer>,
 }
 
-fn put(writer: &mut Writer, answer: Option<&Answer>) {
-    match answer {
-        None => writer.tag(0),
-        Some(Answer::Text(text)) => writer.tag(1).str(text),
-        Some(Answer::Failed(reason)) => writer.tag(2).str(reason),
-        Some(Answer::Stopped) => writer.tag(3),
-    };
-}
-
 /// The step of one event of the bound session: the gateway held `held`,
 /// the event answers `answer` (`crate::answer::answer`) and ends the run
 /// or not. Every text is one the daemon sent (a model's output, what the
@@ -56,8 +47,8 @@ pub(crate) fn step(held: Option<&Answer>, answer: Option<&Answer>, end: &End) ->
     decide(
         Entry::GatewayReport,
         |writer| {
-            put(writer, held);
-            put(writer, answer);
+            write_answer(writer, held);
+            write_answer(writer, answer);
             match end {
                 End::No => {
                     writer.tag(0);

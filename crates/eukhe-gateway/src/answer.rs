@@ -32,6 +32,17 @@ pub(crate) fn read_answer(reader: &mut Reader<'_>) -> Result<Option<Answer>, Wir
     })
 }
 
+/// Writes an answer as [`read_answer`] reads it: the one wire shape of
+/// [`Answer`], for both entries that carry one.
+pub(crate) fn write_answer(writer: &mut Writer, answer: Option<&Answer>) {
+    match answer {
+        None => writer.tag(0),
+        Some(Answer::Text(text)) => writer.tag(1).str(text),
+        Some(Answer::Failed(reason)) => writer.tag(2).str(reason),
+        Some(Answer::Stopped) => writer.tag(3),
+    };
+}
+
 /// The answer `event` carries: a settled assistant message's text (none
 /// when it has no text), failure or stop; the error of a turn that
 /// faulted without an assistant message; or, for a run that ended with no

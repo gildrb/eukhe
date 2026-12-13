@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -199,6 +199,16 @@ impl Rpc {
         let result = result.with_context(|| format!("signal-cli {method} failed"))?;
         serde_json::from_value(result)
             .with_context(|| format!("signal-cli {method} returned an unexpected result"))
+    }
+
+    /// Sends one request whose answer the caller does not read (typing,
+    /// a read receipt): it fails only when the request does.
+    pub(super) async fn notify<P>(&self, method: &'static str, params: &P) -> Result<()>
+    where
+        P: Serialize + Sync,
+    {
+        let _: IgnoredAny = self.call(method, params).await?;
+        Ok(())
     }
 }
 
