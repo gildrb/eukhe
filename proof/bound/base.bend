@@ -236,27 +236,7 @@ def bnd.len_rev(xs: List<&2, Nat>) -> {List.length(&2, Nat, Bound.bd_rev(xs)) ==
 # The window
 # ----------
 
-# how many of the first lines of xs, at most k, fit within b bytes (the
-# count a fill keeps)
-def bnd.count_pick(fits: Bool, m: Nat) -> Nat:
-  match fits:
-    case True{}:
-      1n+m
-    case False{}:
-      0n
-
-def bnd.count(xs: List<&2, Nat>, k: Nat, +b: Nat) -> Nat:
-  match xs:
-    case Nil{}:
-      0n
-    case +x <> rest:
-      match k:
-        case 0n:
-          0n
-        case 1n+j:
-          bnd.count_pick(Nat.is_le(x, b), bnd.count(rest, j, Nat.sub(b, x)))
-
-def bnd.fill_pick(fits: Bool, +x: Nat, +rest: List<&2, Nat>, +w: Bd.Win, +m: Nat, ih: {Bd.Win{Bound.bd_total(Bound.bd_take(rest, m)), m} == w : Bd.Win}) -> {Bd.Win{Bound.bd_total(Bound.bd_take(x <> rest, bnd.count_pick(fits, m))), bnd.count_pick(fits, m)} == Bd.fill.pick(fits, x, w) : Bd.Win}:
+def bnd.fill_pick(fits: Bool, +x: Nat, +rest: List<&2, Nat>, +w: Bd.Win, +m: Nat, ih: {Bd.Win{Bound.bd_total(Bound.bd_take(rest, m)), m} == w : Bd.Win}) -> {Bd.Win{Bound.bd_total(Bound.bd_take(x <> rest, Bound.bd_count.pick(fits, m))), Bound.bd_count.pick(fits, m)} == Bd.fill.pick(fits, x, w) : Bd.Win}:
   match fits:
     case True{}:
       %ih : {Bd.Win{Nat.add(x, Bound.bd_total(Bound.bd_take(rest, m))), 1n+m} == Bd.fill.more(x, _) : Bd.Win}
@@ -265,7 +245,7 @@ def bnd.fill_pick(fits: Bool, +x: Nat, +rest: List<&2, Nat>, +w: Bd.Win, +m: Nat
       {==}
 
 # the model's fill is the spec's first lines: the count of those that fit
-def bnd.fill(xs: List<&2, Nat>, k: Nat, +b: Nat) -> {Bd.Win{Bound.bd_total(Bound.bd_take(xs, bnd.count(xs, k, b))), bnd.count(xs, k, b)} == Bd.fill(xs, k, b) : Bd.Win}:
+def bnd.fill(xs: List<&2, Nat>, k: Nat, +b: Nat) -> {Bd.Win{Bound.bd_total(Bound.bd_take(xs, Bound.bd_count(xs, k, b))), Bound.bd_count(xs, k, b)} == Bd.fill(xs, k, b) : Bd.Win}:
   match xs:
     case Nil{}:
       {==}
@@ -274,7 +254,7 @@ def bnd.fill(xs: List<&2, Nat>, k: Nat, +b: Nat) -> {Bd.Win{Bound.bd_total(Bound
         case 0n:
           {==}
         case 1n++j:
-          bnd.fill_pick(Nat.is_le(x, b), x, rest, Bd.fill(rest, j, Nat.sub(b, x)), bnd.count(rest, j, Nat.sub(b, x)), bnd.fill(rest, j, Nat.sub(b, x)))
+          bnd.fill_pick(Nat.is_le(x, b), x, rest, Bd.fill(rest, j, Nat.sub(b, x)), Bound.bd_count(rest, j, Nat.sub(b, x)), bnd.fill(rest, j, Nat.sub(b, x)))
 
 def bnd.lines(n: Nat, o: Bool) -> {Bd.lines(n, o) == Bound.bd_lines(n, o) : Nat}:
   match o:
@@ -403,7 +383,7 @@ def bnd.keep_bytes(+ys: List<&2, Nat>, k: Nat, b: Nat, +c: Nat, hc: {Nat.is_le(c
           bnd.le0(Bound.bd_total(ys))
         case 1n++q:
           %bnd.fill(ys, 1n+j, 1n+q) : {Nat.is_le(Bound.bd_win_bytes(Bd.keep.of(_, ys, c)), Bound.bd_total(ys)) == True{} : Bool}
-          bnd.keep_bytes.of(bnd.count(ys, 1n+j, 1n+q), ys, c, hc)
+          bnd.keep_bytes.of(Bound.bd_count(ys, 1n+j, 1n+q), ys, c, hc)
 
 def bnd.fill_lines.pick(fits: Bool, +x: Nat, w: Bd.Win, +n: Nat, ih: {Nat.is_le(Bound.bd_win_lines(w), n) == True{} : Bool}) -> {Nat.is_le(Bound.bd_win_lines(Bd.fill.pick(fits, x, w)), 1n+n) == True{} : Bool}:
   match fits:
@@ -588,26 +568,6 @@ def bnd.margin(c: Bd.Cap, x: Bd.Body) -> {Bd.margin(c, x) == Bound.bd_margin(c, 
           %bnd.mlines(Bd.mline(List.reverse(&2, Nat, xs), Bd.lines(k, o)), Bd.total(xs)) : {Bd.least(mc, Bd.margin.lines(Bd.mline(List.reverse(&2, Nat, xs), Bd.lines(k, o)), Bd.total(xs))) == Bound.bd_margin.go(mc, _) : Nat}
           bnd.least(Nat.is_le(mc, Bd.margin.lines(Bd.mline(List.reverse(&2, Nat, xs), Bd.lines(k, o)), Bd.total(xs))), mc, Bd.margin.lines(Bd.mline(List.reverse(&2, Nat, xs), Bd.lines(k, o)), Bd.total(xs)))
 
-def bnd.fill_pick_orig(fits: Bool, +x: Nat, +rest: List<&2, Nat>, +w: Bd.Win, +m: Nat, ih: {Bd.Win{Bound.bd_total(Bound.bd_take(rest, m)), m} == w : Bd.Win}) -> {Bd.Win{Bound.bd_total(Bound.bd_take(x <> rest, Bound.bd_count.pick(fits, m))), Bound.bd_count.pick(fits, m)} == Bd.fill.pick(fits, x, w) : Bd.Win}:
-  match fits:
-    case True{}:
-      %ih : {Bd.Win{Nat.add(x, Bound.bd_total(Bound.bd_take(rest, m))), 1n+m} == Bd.fill.more(x, _) : Bd.Win}
-      {==}
-    case False{}:
-      {==}
-
-# the model's fill is the spec's first lines: the count of those that fit
-def bnd.fill_orig(xs: List<&2, Nat>, k: Nat, +b: Nat) -> {Bd.Win{Bound.bd_total(Bound.bd_take(xs, Bound.bd_count(xs, k, b))), Bound.bd_count(xs, k, b)} == Bd.fill(xs, k, b) : Bd.Win}:
-  match xs:
-    case Nil{}:
-      {==}
-    case +x <> +rest:
-      match k:
-        case 0n:
-          {==}
-        case 1n++j:
-          bnd.fill_pick_orig(Nat.is_le(x, b), x, rest, Bd.fill(rest, j, Nat.sub(b, x)), Bound.bd_count(rest, j, Nat.sub(b, x)), bnd.fill_orig(rest, j, Nat.sub(b, x)))
-
 def bnd.keep_none(xs: List<&2, Nat>, c: Nat) -> {Bd.keep.none(xs, c) == Bound.bd_keep.none(xs, c) : Bd.Win}:
   match xs:
     case Nil{}:
@@ -636,7 +596,7 @@ def bnd.keep(+xs: List<&2, Nat>, k: Nat, b: Nat, +c: Nat) -> {Bd.keep(xs, k, b, 
         case 0n:
           {==}
         case 1n++q:
-          %bnd.fill_orig(xs, 1n+j, 1n+q) : {Bd.keep.of(_, xs, c) == Bound.bd_keep.lines(Bound.bd_count(xs, 1n+j, 1n+q), xs, c) : Bd.Win}
+          %bnd.fill(xs, 1n+j, 1n+q) : {Bd.keep.of(_, xs, c) == Bound.bd_keep.lines(Bound.bd_count(xs, 1n+j, 1n+q), xs, c) : Bd.Win}
           bnd.keep_of(Bound.bd_count(xs, 1n+j, 1n+q), xs, c)
 
 # the model's window is the spec's
