@@ -65,7 +65,7 @@ pub use session_cache::{
 };
 
 use errors::{
-    aborted_error, is_codex_non_transport_error, is_previous_response_not_found_error,
+    is_codex_non_transport_error, is_previous_response_not_found_error,
     is_websocket_connection_limit_reached_error, to_provider_error,
 };
 use events::StartEmitter;
@@ -193,27 +193,6 @@ fn responses_stream_options(
         grammar_tool_input_properties: Some(grammar_tool_input_properties.clone()),
         resolve_service_tier: Some(Arc::new(resolve_codex_service_tier)),
         ..OpenAIResponsesStreamOptions::default()
-    }
-}
-
-/// TS `assertSuccessfulOutput`: the `done` reason of a successful output.
-fn assert_successful_output(output: &AssistantMessage) -> Result<DoneReason, Thrown> {
-    match output.stop_reason {
-        StopReason::Pending => {
-            Err(ErrorObject::new("Codex stream ended without a stop reason").thrown())
-        }
-        StopReason::Error | StopReason::Aborted => Err(ErrorObject::new(
-            output
-                .error_message
-                .clone()
-                .filter(|message| !message.is_empty())
-                .unwrap_or_else(|| "An unknown error occurred".to_owned()),
-        )
-        .thrown()),
-        StopReason::Stop => Ok(DoneReason::Stop),
-        StopReason::Length => Ok(DoneReason::Length),
-        StopReason::ToolUse => Ok(DoneReason::ToolUse),
-        StopReason::Deferred => Ok(DoneReason::Deferred),
     }
 }
 
@@ -407,10 +386,11 @@ async fn run(
             )
             .await
             .and_then(|()| {
-                if options.aborted() {
-                    return Err(aborted_error());
-                }
-                assert_successful_output(output)
+                super::finish_checks(
+                    output,
+                    options.aborted(),
+                    "Codex stream ended without a stop reason",
+                )
             });
             let error = match result {
                 Ok(reason) => return Ok(reason),
@@ -488,11 +468,11 @@ async fn run(
     )
     .await?;
 
-    if options.aborted() {
-        return Err(aborted_error());
-    }
-
-    assert_successful_output(output)
+    super::finish_checks(
+        output,
+        options.aborted(),
+        "Codex stream ended without a stop reason",
+    )
 }
 
 /// TS `streamSimple`.

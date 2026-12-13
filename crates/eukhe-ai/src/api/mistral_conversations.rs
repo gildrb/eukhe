@@ -264,29 +264,18 @@ async fn run_stream(
     )
     .await?;
 
-    if options
+    let aborted = options
         .stream
         .request
         .signal
         .as_ref()
-        .is_some_and(eukhe_chord::context::AbortSignal::aborted)
-    {
-        return Err(error("Request was aborted"));
-    }
-    match output.stop_reason {
-        StopReason::Pending => Err(error("Mistral stream ended without a finish reason")),
-        StopReason::Aborted | StopReason::Error => Err(error(
-            output
-                .error_message
-                .clone()
-                .filter(|message| !message.is_empty())
-                .unwrap_or_else(|| "An unknown error occurred".to_owned()),
-        )),
-        StopReason::Stop => Ok(DoneReason::Stop),
-        StopReason::Length => Ok(DoneReason::Length),
-        StopReason::ToolUse => Ok(DoneReason::ToolUse),
-        StopReason::Deferred => Ok(DoneReason::Deferred),
-    }
+        .is_some_and(eukhe_chord::context::AbortSignal::aborted);
+    super::finish_checks(
+        output,
+        aborted,
+        "Mistral stream ended without a finish reason",
+    )
+    .map_err(MistralFailure::Thrown)
 }
 
 /// Stream responses from the native Mistral Chat Completions endpoint (TS

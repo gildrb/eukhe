@@ -624,23 +624,12 @@ impl StreamRun<'_> {
             }
         }
 
-        if self.aborted() {
-            return Err(error("Request was aborted"));
-        }
-        match self.output.stop_reason {
-            StopReason::Pending => Err(error("Bedrock stream ended without a stop reason")),
-            StopReason::Error | StopReason::Aborted => Err(error(
-                self.output
-                    .error_message
-                    .clone()
-                    .filter(|message| !message.is_empty())
-                    .unwrap_or_else(|| "An unknown error occurred".to_owned()),
-            )),
-            StopReason::Stop => Ok(DoneReason::Stop),
-            StopReason::Length => Ok(DoneReason::Length),
-            StopReason::ToolUse => Ok(DoneReason::ToolUse),
-            StopReason::Deferred => Ok(DoneReason::Deferred),
-        }
+        super::finish_checks(
+            &self.output,
+            self.aborted(),
+            "Bedrock stream ended without a stop reason",
+        )
+        .map_err(BedrockFailure::Thrown)
     }
 }
 

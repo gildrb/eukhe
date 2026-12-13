@@ -543,42 +543,6 @@ fn insert_anthropic_cache_control(
     params.insert("cache_control".to_owned(), cache_control);
 }
 
-/// The done reason of a successful stream.
-pub(crate) fn done_reason(stop_reason: StopReason) -> Option<crate::types::DoneReason> {
-    use crate::types::DoneReason;
-    match stop_reason {
-        StopReason::Stop => Some(DoneReason::Stop),
-        StopReason::Length => Some(DoneReason::Length),
-        StopReason::ToolUse => Some(DoneReason::ToolUse),
-        StopReason::Deferred => Some(DoneReason::Deferred),
-        StopReason::Pending | StopReason::Error | StopReason::Aborted => None,
-    }
-}
-
-/// The checks after the stream processor, shared with the Azure API.
-pub(crate) fn finish_checks(
-    output: &AssistantMessage,
-    aborted: bool,
-    pending_message: &str,
-) -> Result<crate::types::DoneReason, Thrown> {
-    if aborted {
-        return Err(ErrorObject::new("Request was aborted").thrown());
-    }
-    if output.stop_reason == StopReason::Pending {
-        return Err(ErrorObject::new(pending_message).thrown());
-    }
-    if matches!(output.stop_reason, StopReason::Aborted | StopReason::Error) {
-        let message = output
-            .error_message
-            .clone()
-            .filter(|message| !message.is_empty())
-            .unwrap_or_else(|| "An unknown error occurred".to_owned());
-        return Err(ErrorObject::new(message).thrown());
-    }
-    done_reason(output.stop_reason)
-        .ok_or_else(|| ErrorObject::new("An unknown error occurred").thrown())
-}
-
 /// The catch block shared with the Azure API: settles the message as
 /// `error`/`aborted` with `error_message`, records the eukhe stream-failure
 /// diagnostic, and ends the stream.
@@ -735,7 +699,7 @@ pub(super) async fn send_responses(
         .signal
         .as_ref()
         .is_some_and(eukhe_chord::context::AbortSignal::aborted);
-    finish_checks(output, aborted, missing_stop)
+    super::finish_checks(output, aborted, missing_stop)
 }
 
 /// TS `stream`: the `openai-responses` stream function.

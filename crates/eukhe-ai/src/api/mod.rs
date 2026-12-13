@@ -100,7 +100,8 @@ use std::sync::Arc;
 
 use eukhe_types::pi_ai::{
     Api, AssistantImages, AssistantMessage, ClassifierContext, ClassifierModel, ClassifierResult,
-    DeferredHandle, ImageModel, ImagesContext, Model, StopReason, TranscriptContext, Usage,
+    DeferredHandle, DoneReason, ImageModel, ImagesContext, Model, StopReason, TranscriptContext,
+    Usage,
 };
 use futures::future::BoxFuture;
 
@@ -108,7 +109,7 @@ use crate::types::{
     ClassifierOptions, DeferredCancelOptions, DeferredFetchOptions, ImagesOptions,
     ProviderStreamOptions, SimpleStreamOptions,
 };
-use crate::utils::diagnostics::Thrown;
+use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
 
 fn pending_message(model: &Model, api: Api) -> AssistantMessage {
@@ -132,6 +133,30 @@ fn pending_message(model: &Model, api: Api) -> AssistantMessage {
         duration_ms: None,
         timing: None,
     }
+}
+
+/// Cancellation wins even if a terminal event arrived concurrently.
+fn finish_checks(
+    output: &AssistantMessage,
+    aborted: bool,
+    pending_message: &str,
+) -> Result<DoneReason, Thrown> {
+    if aborted {
+        return Err(ErrorObject::new("Request was aborted").thrown());
+    }
+    let message = match output.stop_reason {
+        StopReason::Stop => return Ok(DoneReason::Stop),
+        StopReason::Length => return Ok(DoneReason::Length),
+        StopReason::ToolUse => return Ok(DoneReason::ToolUse),
+        StopReason::Deferred => return Ok(DoneReason::Deferred),
+        StopReason::Pending => pending_message,
+        StopReason::Error | StopReason::Aborted => output
+            .error_message
+            .as_deref()
+            .filter(|message| !message.is_empty())
+            .unwrap_or("An unknown error occurred"),
+    };
+    Err(ErrorObject::new(message).thrown())
 }
 
 /// Streams a chat request with full (API-specific) options: TS
