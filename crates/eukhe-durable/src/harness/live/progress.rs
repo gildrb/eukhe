@@ -34,6 +34,12 @@ pub(crate) struct ProgressChange {
     pub(crate) diagnostics: Option<Vec<ToolDiagnostic>>,
 }
 
+impl ProgressChange {
+    pub(crate) fn changed(&self) -> bool {
+        self.output.is_some() || self.details.is_some() || self.diagnostics.is_some()
+    }
+}
+
 /// Receives each change of a call of its conversation: the call's task,
 /// its whole progress after the change, and the change. Runs while the
 /// board is locked, so it must not block or publish.
@@ -173,9 +179,7 @@ impl LiveProgress {
                 .then(|| progress.diagnostics.clone().unwrap_or_default()),
         };
         let bytes = change_bytes(&change);
-        let changed =
-            change.output.is_some() || change.details.is_some() || change.diagnostics.is_some();
-        if changed {
+        if change.changed() {
             for watcher in watchers.iter() {
                 if watcher.conversation_id == call.conversation_id {
                     (watcher.deliver)(task_id, &progress, &change);

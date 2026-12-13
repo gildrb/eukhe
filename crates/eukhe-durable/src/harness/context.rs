@@ -5,6 +5,7 @@
 use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::Arc;
 
 use eukhe_chord::context::Context;
@@ -101,6 +102,12 @@ pub(crate) async fn capture_context_bounds(
 pub(crate) struct ContextRange {
     pub(crate) bounds: ContextBounds,
     entries: Vec<Arc<EntryRecord>>,
+    derived: Derived,
+}
+
+/// The projected view and the information needed to extend it.
+#[derive(Debug)]
+struct Derived {
     view: ContextView,
     /// Targets of the edits in `entries`.
     edited: HashSet<EntryId>,
@@ -124,13 +131,7 @@ pub(crate) async fn read_context_from(
     at: Option<EntryId>,
     previous: Option<Arc<ContextRange>>,
 ) -> SessionResult<(ContextView, Option<Arc<ContextRange>>)> {
-    let storage = Arc::clone(session.storage());
-    let line_cx = cx.clone();
-    let bounds = session
-        .read_on_line(async move {
-            capture_context_bounds(storage.as_ref(), conversation_id, &line_cx, at).await
-        })
-        .await?;
+    let bounds = context_bounds(session, conversation_id, cx, at).await?;
     let Some(bounds) = bounds else {
         return Ok((empty_view(), None));
     };
@@ -144,7 +145,7 @@ pub(crate) async fn read_context_from(
                     let entries = previous
                         .entries
                         .iter()
-                        .filter(|entry| entry.id <= bounds.tail)
+                        .take_while(|entry| entry.id <= bounds.tail)
                         .cloned()
                         .collect();
                     Arc::new(derive_range(bounds, entries))
@@ -164,13 +165,25 @@ pub(crate) async fn read_context_from(
             }
         }
         Some(_) | None => {
-            let (min_entry_id, max_entry_id) = range_bounds(&bounds);
-            let entries =
-                scan_range(storage, conversation_id, min_entry_id, max_entry_id, cx).await?;
+            let entries = scan_context(storage, conversation_id, &bounds, cx).await?;
             Arc::new(derive_range(bounds, entries))
         }
     };
-    Ok((range.view.clone(), Some(range)))
+    Ok((range.derived.view.clone(), Some(range)))
+}
+
+/// Enqueue synchronously, including for callers that poll the read later.
+fn context_bounds(
+    session: &Session,
+    conversation_id: ConversationId,
+    cx: &Context,
+    at: Option<EntryId>,
+) -> impl Future<Output = SessionResult<Option<ContextBounds>>> + Send + 'static {
+    let storage = Arc::clone(session.storage());
+    let cx = cx.clone();
+    session.read_on_line(async move {
+        capture_context_bounds(storage.as_ref(), conversation_id, &cx, at).await
+    })
 }
 
 /// Committed context of one conversation: bounds captured on the Session
@@ -182,11 +195,7 @@ pub(crate) fn read_context(
     cx: &Context,
     at: Option<EntryId>,
 ) -> BoxFuture<'static, SessionResult<ContextView>> {
-    let storage = Arc::clone(session.storage());
-    let line_cx = cx.clone();
-    let bounds = session.read_on_line(async move {
-        capture_context_bounds(storage.as_ref(), conversation_id, &line_cx, at).await
-    });
+    let bounds = context_bounds(session, conversation_id, cx, at);
     let storage = Arc::clone(session.storage());
     let cx = cx.clone();
     async move {
@@ -211,9 +220,8 @@ pub(crate) async fn derive_context(
     let Some(bounds) = bounds else {
         return Ok(empty_view());
     };
-    let (min_entry_id, max_entry_id) = range_bounds(&bounds);
-    let entries = scan_range(storage, conversation_id, min_entry_id, max_entry_id, cx).await?;
-    Ok(derive_range(bounds, entries).view)
+    let entries = scan_context(storage, conversation_id, &bounds, cx).await?;
+    Ok(derive(bounds.head.as_ref(), &entries).view)
 }
 
 fn empty_view() -> ContextView {
@@ -249,14 +257,6 @@ where
     derive(head.as_ref(), &range).view
 }
 
-/// What [`derive`] gives a [`ContextRange`].
-struct Derived {
-    view: ContextView,
-    edited: HashSet<EntryId>,
-    settled: Vec<Arc<Message>>,
-    open: Vec<Arc<Message>>,
-}
-
 /// Derive the view from the visible `entries` of one range under the head
 /// marker `head`.
 fn derive(head: Option<&Arc<EntryRecord>>, entries: &[Arc<EntryRecord>]) -> Derived {
@@ -274,13 +274,27 @@ fn derive(head: Option<&Arc<EntryRecord>>, entries: &[Arc<EntryRecord>]) -> Deri
         .map(|entry| contribute(entry, edits.get(&entry.id).copied()))
         .collect();
     let edited = edits.into_keys().collect();
-    let (settled, open) = settle(
-        Vec::new(),
+    project(head, active, contributions, edited, None)
+}
+
+/// Both a fresh range and an extension settle only their open messages.
+/// The ordered prefix stays shared; moving the system prompt affects only
+/// the view, never the prefix used by the next read.
+fn project(
+    head: Option<&Arc<EntryRecord>>,
+    mut entries: Vec<Arc<EntryRecord>>,
+    mut contributions: Vec<Arc<[Arc<Message>]>>,
+    edited: HashSet<EntryId>,
+    previous: Option<&Derived>,
+) -> Derived {
+    let mut open = previous.map_or_default(|previous| previous.open.clone());
+    open.extend(
         contributions
             .iter()
-            .flat_map(|contribution| contribution.iter().cloned())
-            .collect(),
+            .flat_map(|messages| messages.iter().cloned()),
     );
+    let settled = previous.map_or_default(|previous| previous.settled.clone());
+    let (settled, open) = settle(settled, open);
     let messages = lead_with_system(
         settled
             .iter()
@@ -289,10 +303,14 @@ fn derive(head: Option<&Arc<EntryRecord>>, entries: &[Arc<EntryRecord>]) -> Deri
             .collect(),
         head.map(AsRef::as_ref),
     );
+    if let Some(previous) = previous {
+        entries.splice(..0, previous.view.entries.iter().cloned());
+        contributions.splice(..0, previous.view.contributions.iter().cloned());
+    }
     Derived {
         view: ContextView {
             head: head.cloned(),
-            entries: active,
+            entries,
             contributions,
             messages,
         },
@@ -304,19 +322,11 @@ fn derive(head: Option<&Arc<EntryRecord>>, entries: &[Arc<EntryRecord>]) -> Deri
 
 /// Derive the context view from the entries scanned within `bounds`.
 fn derive_range(bounds: ContextBounds, entries: Vec<Arc<EntryRecord>>) -> ContextRange {
-    let Derived {
-        view,
-        edited,
-        settled,
-        open,
-    } = derive(bounds.head.as_ref(), &entries);
+    let derived = derive(bounds.head.as_ref(), &entries);
     ContextRange {
         bounds,
         entries,
-        view,
-        edited,
-        settled,
-        open,
+        derived,
     }
 }
 
@@ -330,7 +340,7 @@ fn extend_range(
     added: Vec<Arc<EntryRecord>>,
 ) -> ContextRange {
     let rederive = added.iter().any(|entry| {
-        entry.edits.is_some() || entry.head.is_some() || previous.edited.contains(&entry.id)
+        entry.edits.is_some() || entry.head.is_some() || previous.derived.edited.contains(&entry.id)
     });
     let mut entries = previous.entries.clone();
     if rederive {
@@ -339,38 +349,18 @@ fn extend_range(
     }
     let contributions: Vec<Arc<[Arc<Message>]>> =
         added.iter().map(|entry| contribute(entry, None)).collect();
-    let mut open = previous.open.clone();
-    open.extend(
-        contributions
-            .iter()
-            .flat_map(|contribution| contribution.iter().cloned()),
+    entries.extend(added.iter().cloned());
+    let derived = project(
+        bounds.head.as_ref(),
+        added,
+        contributions,
+        previous.derived.edited.clone(),
+        Some(&previous.derived),
     );
-    let (settled, open) = settle(previous.settled.clone(), open);
-    let messages = lead_with_system(
-        settled
-            .iter()
-            .cloned()
-            .chain(order_tool_results(&open))
-            .collect(),
-        bounds.head.as_deref(),
-    );
-    let mut view_entries = previous.view.entries.clone();
-    view_entries.extend(added.iter().cloned());
-    let mut view_contributions = previous.view.contributions.clone();
-    view_contributions.extend(contributions);
-    entries.extend(added);
     ContextRange {
-        view: ContextView {
-            head: bounds.head.clone(),
-            entries: view_entries,
-            contributions: view_contributions,
-            messages,
-        },
         bounds,
         entries,
-        edited: previous.edited.clone(),
-        settled,
-        open,
+        derived,
     }
 }
 
@@ -399,8 +389,7 @@ fn lead_with_system(
         return messages;
     };
     if index > 0 && matches!(messages[index].as_ref(), Message::System(_)) {
-        let system = messages.remove(index);
-        messages.insert(0, system);
+        messages[..=index].rotate_right(1);
     }
     messages
 }
@@ -431,14 +420,12 @@ fn settle(
     let last = open
         .iter()
         .rposition(|message| matches!(message.as_ref(), Message::Assistant(_)));
-    match last {
-        Some(last) if last > 0 => {
-            let rest = open.split_off(last);
-            settled.extend(order_tool_results(&open));
-            (settled, rest)
-        }
-        Some(_) | None => (settled, open),
+    if let Some(last) = last.filter(|&last| last > 0) {
+        let rest = open.split_off(last);
+        settled.extend(order_tool_results(&open));
+        return (settled, rest);
     }
+    (settled, open)
 }
 
 /// The raw active entries within captured bounds, without deriving model
@@ -452,8 +439,7 @@ pub(crate) async fn active_entries(
     let Some(bounds) = bounds else {
         return Ok(Vec::new());
     };
-    let (min_entry_id, max_entry_id) = range_bounds(bounds);
-    let range = scan_range(storage, conversation_id, min_entry_id, max_entry_id, cx).await?;
+    let range = scan_context(storage, conversation_id, bounds, cx).await?;
     Ok(select_active_refs(bounds.head.as_ref(), &range)
         .cloned()
         .collect())
@@ -461,8 +447,14 @@ pub(crate) async fn active_entries(
 
 /// The visible range of `bounds`: from the head marker's head, or transcript
 /// start, through the tail.
-fn range_bounds(bounds: &ContextBounds) -> (Option<EntryId>, EntryId) {
-    (bounds.head.as_ref().and_then(|head| head.head), bounds.tail)
+async fn scan_context(
+    storage: &dyn Storage,
+    conversation_id: ConversationId,
+    bounds: &ContextBounds,
+    cx: &Context,
+) -> SessionResult<Vec<Arc<EntryRecord>>> {
+    let start = bounds.head.as_ref().and_then(|head| head.head);
+    scan_range(storage, conversation_id, start, bounds.tail, cx).await
 }
 
 /// Visible entries within `min_entry_id..=max_entry_id`, oldest first.

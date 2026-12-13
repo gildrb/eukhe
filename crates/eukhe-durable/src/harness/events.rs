@@ -10,13 +10,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_chord::delta::{Op, Seg};
-use eukhe_chord::json::{from_json, JsonObject, JsonValue};
+use eukhe_chord::json::{from_json, JsonValue};
 use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message, Usage};
 use futures::future::{BoxFuture, FutureExt};
+use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::harness::live::progress::{Deliver, StopWatch};
+use crate::harness::live::progress::{Deliver, ProgressChange, StopWatch};
 use crate::harness::live::{
     CompactionStatus, LiveGeneration, NestedToolSlot, SlotProgress, ToolSlot, ToolSlotStatus,
 };
@@ -649,12 +650,7 @@ pub fn watch_events(
                             let Some(slot) = running_slot(&current.view, task_id) else {
                                 return;
                             };
-                            let event = AgentEvent::ToolExecutionUpdate {
-                                call: call_of(slot),
-                                output: change.output.clone(),
-                                details: change.details.clone(),
-                                diagnostics: change.diagnostics.clone(),
-                            };
+                            let event = change.clone().event(slot);
                             current.progress.insert(task_id, progress.clone());
                             event
                         };
@@ -725,21 +721,22 @@ fn is_status(slot: Option<&JsonValue>, status: &str) -> bool {
     slot.is_some_and(|slot| slot["status"].as_str() == Some(status))
 }
 
-fn entry_id_of(value: &JsonValue) -> Option<EntryId> {
-    match value {
-        JsonValue::Null => None,
-        JsonValue::Bool(_)
-        | JsonValue::Number(_)
-        | JsonValue::String(_)
-        | JsonValue::Array(_)
-        | JsonValue::Object(_) => Some(decode(value)),
-    }
+fn first_input(run: Option<&JsonValue>) -> Option<&JsonValue> {
+    get(run, "inputs").and_then(|inputs| inputs.get_index(0))
+}
+
+fn nested_task(slot: &JsonValue) -> TaskId {
+    decode(&slot["taskId"])
+}
+
+fn call_id(slot: &JsonValue) -> &str {
+    str_at(slot, "callId")
 }
 
 /// The identifying fields of a slot's tool events, model-issued or nested.
 fn call_of(slot: &JsonValue) -> ToolEventCall {
     ToolEventCall {
-        tool_call_id: str_at(slot, "callId").to_owned(),
+        tool_call_id: call_id(slot).to_owned(),
         tool_name: str_at(slot, "name").to_owned(),
         task_id: slot.get("taskId").map(decode),
         parent_tool_call_id: slot
@@ -749,8 +746,15 @@ fn call_of(slot: &JsonValue) -> ToolEventCall {
     }
 }
 
-fn is_nested(slot: &JsonValue) -> bool {
-    slot.get("parentCallId").is_some()
+impl ProgressChange {
+    fn event(self, slot: &JsonValue) -> AgentEvent {
+        AgentEvent::ToolExecutionUpdate {
+            call: call_of(slot),
+            output: self.output,
+            details: self.details,
+            diagnostics: self.diagnostics,
+        }
+    }
 }
 
 /// One `tool_execution_end` of a model-issued call before its entry is placed.
@@ -769,6 +773,19 @@ impl ToolEnd<'_> {
     }
 }
 
+/// A pending or running slot ends when done or removed. A slot created
+/// done follows those ends. Both iterators are in delivery order.
+fn ending_slots<'a>(
+    existing: impl Iterator<Item = (&'a JsonValue, Option<&'a JsonValue>)>,
+    added: impl Iterator<Item = &'a JsonValue>,
+) -> impl Iterator<Item = &'a JsonValue> {
+    let done = |slot: &JsonValue| is_status(Some(slot), "done");
+    existing
+        .filter(move |(previous, current)| !done(previous) && current.is_none_or(done))
+        .map(|(previous, current)| current.unwrap_or(previous))
+        .chain(added.filter(move |slot| done(slot)))
+}
+
 /// Every event one publication causes, in the order of spec §9.4.
 #[expect(
     clippy::too_many_lines,
@@ -784,7 +801,7 @@ fn translate(
 ) -> Vec<AgentEvent> {
     let mut entries: Vec<&Arc<EntryRecord>> = Vec::new();
     // Insertion-ordered, as a JS Map: a later record replaces an earlier one in place.
-    let mut tasks: Vec<&AnyTaskRecord> = Vec::new();
+    let mut tasks: IndexMap<TaskId, &AnyTaskRecord> = IndexMap::new();
     let mut submissions: Vec<&SubmissionRecord> = Vec::new();
     // Nested results this commit stored, by nested task ID; read now, since the caller's documents may retire next.
     let mut nested_results: HashMap<&str, NestedToolExecutionResult> = HashMap::new();
@@ -794,10 +811,7 @@ fn translate(
                 entries.push(entry);
             }
             CommitChange::Task(task) if task.conversation_id == conversation_id => {
-                match tasks.iter_mut().find(|other| other.id == task.id) {
-                    Some(slot) => *slot = task,
-                    None => tasks.push(task),
-                }
+                tasks.insert(task.id, task);
             }
             CommitChange::Submission(record) if record.conversation_id == conversation_id => {
                 submissions.push(record);
@@ -824,7 +838,6 @@ fn translate(
     if view_ops.is_empty() && entries.is_empty() && tasks.is_empty() && submissions.is_empty() {
         return Vec::new();
     }
-    let task = |id: TaskId| tasks.iter().copied().find(|task| task.id == id);
     // Entries are appended in ID order; submission records are published in the order the commit first touched them.
     submissions.sort_by_key(|record| record.id);
     let was = Parts::of(before);
@@ -832,49 +845,37 @@ fn translate(
     let mut events: Vec<AgentEvent> = Vec::new();
 
     // Progress: tool starts, the in-flight message, tool updates, retry and deferred state.
-    let mut slots_before: Vec<(&str, &JsonValue)> = Vec::new();
-    for slot in was.slots() {
-        let call_id = str_at(slot, "callId");
-        match slots_before.iter_mut().find(|(other, _)| *other == call_id) {
-            Some(entry) => entry.1 = slot,
-            None => slots_before.push((call_id, slot)),
-        }
-    }
-    let previous_slot = |call_id: &str| {
-        slots_before
-            .iter()
-            .find(|(other, _)| *other == call_id)
-            .map(|(_, slot)| *slot)
-    };
-    let slots = now.slots();
+    let slots_before: IndexMap<_, _> = was
+        .slots()
+        .iter()
+        .map(|slot| (call_id(slot), slot))
+        .collect();
     let nested_before = nested_by_task(was.nested());
-    let previous_nested = |task_id: TaskId| {
-        nested_before
-            .iter()
-            .find(|(other, _)| *other == task_id)
-            .map(|(_, slot)| *slot)
-    };
+    let slots = now.slots();
     let nested = now.nested();
+    let previous_slot = |slot: &JsonValue| slots_before.get(call_id(slot)).copied();
+    let previous_nested = |slot: &JsonValue| nested_before.get(&nested_task(slot)).copied();
     for slot in slots.iter().chain(nested) {
-        let previous = if is_nested(slot) {
-            previous_nested(decode(&slot["taskId"]))
+        let nested_call = slot.get("parentCallId").is_some();
+        let previous = if nested_call {
+            previous_nested(slot)
         } else {
-            previous_slot(str_at(slot, "callId"))
+            previous_slot(slot)
         };
         if !is_status(Some(slot), "running") || is_status(previous, "running") {
             continue;
         }
         // A nested slot carries the arguments the call runs with; a model-issued call's are in its intent checkpoint.
-        let args = if is_nested(slot) {
+        let args = if nested_call {
             slot["arguments"].clone()
         } else {
             slot.get("taskId")
                 .map(decode::<TaskId>)
-                .and_then(task)
+                .and_then(|id| tasks.get(&id))
                 .and_then(|record| record.state.checkpoint())
                 .and_then(|checkpoint| checkpoint.get("arguments"))
                 .cloned()
-                .unwrap_or_else(|| JsonValue::Object(Arc::new(JsonObject::new())))
+                .unwrap_or_else(JsonValue::object)
         };
         events.push(AgentEvent::ToolExecutionStart {
             call: call_of(slot),
@@ -898,23 +899,23 @@ fn translate(
             });
         }
     }
-    for (index, slot) in slots.iter().enumerate() {
-        let Some(previous) = previous_slot(str_at(slot, "callId")) else {
-            continue;
-        };
-        push_update(&mut events, view_ops, ("tools", index), slot, previous);
-    }
-    for (index, slot) in nested.iter().enumerate() {
-        let Some(previous) = previous_nested(decode(&slot["taskId"])) else {
-            continue;
-        };
-        push_update(
-            &mut events,
-            view_ops,
-            ("nestedTools", index),
-            slot,
-            previous,
-        );
+    let model_updates = slots
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| (("tools", index), slot, previous_slot(slot)));
+    let nested_updates = nested
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| (("nestedTools", index), slot, previous_nested(slot)));
+    for (at, slot, previous) in model_updates.chain(nested_updates) {
+        if let Some(previous) = previous.filter(|previous| {
+            is_status(Some(previous), "running") && is_status(Some(slot), "running")
+        }) {
+            let change = tool_update(view_ops, at, slot, previous);
+            if change.changed() {
+                events.push(change.event(slot));
+            }
+        }
     }
     let retry = get(generation, "retry");
     let retry_before = get(generation_before, "retry");
@@ -943,69 +944,48 @@ fn translate(
     // Tools that end in this commit: a slot that becomes done, one created done
     // (a call not offered), or an unfinished one that vanishes because its run
     // ended. A done slot that vanishes ended earlier.
-    let mut tool_ends: Vec<ToolEnd<'_>> = Vec::new();
-    let mut end_tool = |slot, entry_id: Option<EntryId>| {
-        let entry = entries
-            .iter()
-            .copied()
-            .find(|candidate| Some(candidate.id) == entry_id);
-        tool_ends.push(ToolEnd { slot, entry });
-    };
-    for (call_id, previous) in &slots_before {
-        if is_status(Some(previous), "done") {
-            continue;
-        }
-        let slot = slots
-            .iter()
-            .find(|candidate| str_at(candidate, "callId") == *call_id);
-        match slot {
-            Some(slot) if is_status(Some(slot), "done") => {
-                end_tool(slot, slot.get("entry").and_then(entry_id_of));
-            }
-            Some(_) => {}
-            // A slot whose run ended in this commit may have had its result appended with it, as for unstarted calls.
-            None => end_tool(previous, result_of(&entries, call_id).map(|entry| entry.id)),
-        }
-    }
-    for slot in slots {
-        if is_status(Some(slot), "done") && previous_slot(str_at(slot, "callId")).is_none() {
-            end_tool(slot, slot.get("entry").and_then(entry_id_of));
-        }
-    }
+    let existing = slots_before.iter().map(|(id, &previous)| {
+        (
+            previous,
+            slots.iter().find(|candidate| call_id(candidate) == *id),
+        )
+    });
+    let added = slots.iter().filter(|slot| previous_slot(slot).is_none());
+    let tool_ends: Vec<_> = ending_slots(existing, added)
+        .map(|slot| {
+            let entry = if is_status(Some(slot), "done") {
+                let id = slot.get("entry").and_then(decode::<Option<EntryId>>);
+                entries.iter().copied().find(|entry| Some(entry.id) == id)
+            } else {
+                // A slot whose run ended in this commit may have had its result appended with it, as for unstarted calls.
+                result_of(&entries, call_id(slot))
+            };
+            ToolEnd { slot, entry }
+        })
+        .collect();
     // Nested calls that end in this commit, the same way, children before
     // the calls that made them: the lists hold parents first, so walk them
     // backwards.
-    let mut end_nested = |slot: &JsonValue| {
-        let task_id: TaskId = decode(&slot["taskId"]);
+    let nested_now = nested_by_task(nested);
+    let existing = nested_before
+        .iter()
+        .rev()
+        .map(|(id, &previous)| (previous, nested_now.get(id).copied()));
+    let added = nested
+        .iter()
+        .rev()
+        .filter(|slot| previous_nested(slot).is_none());
+    for slot in ending_slots(existing, added) {
+        let task_id = nested_task(slot);
         events.push(AgentEvent::ToolExecutionEnd {
             call: call_of(slot),
             entry: None,
             result: nested_results.get(task_id.to_string().as_str()).cloned(),
         });
-    };
-    let nested_now = nested_by_task(nested);
-    for (task_id, previous) in nested_before.iter().rev() {
-        if is_status(Some(previous), "done") {
-            continue;
-        }
-        let slot = nested_now
-            .iter()
-            .find(|(other, _)| other == task_id)
-            .map(|(_, slot)| *slot);
-        match slot {
-            Some(slot) if is_status(Some(slot), "done") => end_nested(slot),
-            Some(_) => {}
-            None => end_nested(previous),
-        }
-    }
-    for slot in nested.iter().rev() {
-        if is_status(Some(slot), "done") && previous_nested(decode(&slot["taskId"])).is_none() {
-            end_nested(slot);
-        }
     }
 
     // Entries in append order; a tool's end directly precedes its result's message, as in the coding agent.
-    let mut assistant_appended = false;
+    let mut started_partial = partial_before;
     for entry in &entries {
         events.extend(
             tool_ends
@@ -1019,12 +999,8 @@ fn translate(
             });
             continue;
         };
-        let assistant = matches!(message, Message::Assistant(_));
         // A streamed answer already started with its first partial.
-        let streamed = assistant && partial_before.is_some() && !assistant_appended;
-        if assistant {
-            assistant_appended = true;
-        }
+        let streamed = matches!(message, Message::Assistant(_)) && started_partial.take().is_some();
         if !streamed {
             events.push(AgentEvent::MessageStart {
                 message: message.clone(),
@@ -1060,7 +1036,7 @@ fn translate(
     // hold or at terminal, whichever comes first, so a successor created at
     // the hold starts after it.
     let mut turn_ended = false;
-    for task in &tasks {
+    for task in tasks.values() {
         let status = task.state.status();
         let generation_task = task.kind == GENERATION_KIND;
         if generation_task && status == TaskStatus::Completing && held.insert(task.id) {
@@ -1095,11 +1071,6 @@ fn translate(
     }
     let run = now.live("run");
     let run_before = was.live("run");
-    let first_input = |run: Option<&JsonValue>| {
-        get(run, "inputs")
-            .and_then(|inputs| inputs.get_index(0))
-            .cloned()
-    };
     let run_changed = first_input(run) != first_input(run_before);
     if let Some(run_before) = run_before {
         if run_changed {
@@ -1146,7 +1117,9 @@ fn translate(
         }
         let task_id = &run["taskId"];
         if !same(Some(task_id), get(run_before, "taskId"))
-            && task(decode(task_id)).is_some_and(|record| record.kind == GENERATION_KIND)
+            && tasks
+                .get(&decode::<TaskId>(task_id))
+                .is_some_and(|record| record.kind == GENERATION_KIND)
         {
             events.push(AgentEvent::TurnStart);
         }
@@ -1272,45 +1245,9 @@ fn message_changes(view_ops: &[Op], message: &AssistantMessage) -> Vec<MessageCh
 }
 
 /// Nested slots by task ID, in list order.
-fn nested_by_task(list: &[JsonValue]) -> Vec<(TaskId, &JsonValue)> {
-    let mut slots: Vec<(TaskId, &JsonValue)> = Vec::new();
-    for slot in list {
-        let task_id: TaskId = decode(&slot["taskId"]);
-        match slots.iter_mut().find(|(other, _)| *other == task_id) {
-            Some(entry) => entry.1 = slot,
-            None => slots.push((task_id, slot)),
-        }
-    }
-    slots
+fn nested_by_task(list: &[JsonValue]) -> IndexMap<TaskId, &JsonValue> {
+    list.iter().map(|slot| (nested_task(slot), slot)).collect()
 }
-
-/// Push the update event of a slot running before and after, if it changed.
-fn push_update(
-    events: &mut Vec<AgentEvent>,
-    view_ops: &[Op],
-    at: (&'static str, usize),
-    slot: &JsonValue,
-    previous: &JsonValue,
-) {
-    if !is_status(Some(slot), "running") || !is_status(Some(previous), "running") {
-        return;
-    }
-    let Some((output, details, diagnostics)) = tool_update(view_ops, at, slot, previous) else {
-        return;
-    };
-    events.push(AgentEvent::ToolExecutionUpdate {
-        call: call_of(slot),
-        output,
-        details,
-        diagnostics,
-    });
-}
-
-type ToolUpdate = (
-    Option<ToolOutputUpdate>,
-    Option<JsonValue>,
-    Option<Vec<ToolDiagnostic>>,
-);
 
 /// Output, details, and diagnostics changes of a running slot at `at` in
 /// `pi.live` (`tools` or `nestedTools`, and its index), from the view
@@ -1320,7 +1257,7 @@ fn tool_update(
     (list, index): (&'static str, usize),
     slot: &JsonValue,
     previous: &JsonValue,
-) -> Option<ToolUpdate> {
+) -> ProgressChange {
     let output_path = [
         Seg::from("docs"),
         Seg::from("pi.live"),
@@ -1344,19 +1281,17 @@ fn tool_update(
         }
     }
     let output_now = slot.get("output");
-    let output = if set
-        || (!same(output_now, previous.get("output")) && trim_start == 0 && append.is_empty())
-    {
+    let output = if !set && (trim_start > 0 || !append.is_empty()) {
+        Some(ToolOutputUpdate::Window {
+            trim_start: (trim_start > 0).then_some(trim_start),
+            append: (!append.is_empty()).then_some(append),
+        })
+    } else if set || !same(output_now, previous.get("output")) {
         Some(ToolOutputUpdate::Set {
             set: output_now
                 .and_then(JsonValue::as_str)
                 .unwrap_or_default()
                 .to_owned(),
-        })
-    } else if trim_start > 0 || !append.is_empty() {
-        Some(ToolOutputUpdate::Window {
-            trim_start: (trim_start > 0).then_some(trim_start),
-            append: (!append.is_empty()).then_some(append),
         })
     } else {
         None
@@ -1366,8 +1301,31 @@ fn tool_update(
         .then(|| slot.get("details").cloned().unwrap_or(JsonValue::Null));
     let diagnostics = (!same(slot.get("diagnostics"), previous.get("diagnostics")))
         .then(|| slot.get("diagnostics").map_or_default(decode));
-    if output.is_none() && details.is_none() && diagnostics.is_none() {
-        return None;
+    ProgressChange {
+        output,
+        details,
+        diagnostics,
     }
-    Some((output, details, diagnostics))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_removed_round_ends_only_its_unfinished_calls_in_order() {
+        let slots = JsonValue::parse(
+            r#"[
+                {"callId":"first","status":"running"},
+                {"callId":"second","status":"done"},
+                {"callId":"third","status":"pending"}
+            ]"#,
+        )
+        .unwrap();
+        let removed = slots.as_array().unwrap().iter().map(|slot| (slot, None));
+        let ended: Vec<_> = ending_slots(removed, std::iter::empty())
+            .map(call_id)
+            .collect();
+        assert_eq!(ended, ["first", "third"]);
+    }
 }

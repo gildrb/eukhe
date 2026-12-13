@@ -60,10 +60,7 @@ impl Truncation {
     /// The byte cap: `None` for the opt-out.
     #[must_use]
     pub fn max_bytes(self) -> Option<usize> {
-        match self {
-            Self::On(limits) => Some(limits.max_bytes),
-            Self::Off => None,
-        }
+        self.limits().map(|limits| limits.max_bytes)
     }
 
     /// The limits: `None` for the opt-out.
@@ -209,9 +206,7 @@ impl OutputBuffer {
             ToolOutputChunk::Bytes(bytes) => self.decoder.decode_chunk(bytes),
         };
         let first = !self.started && pending.is_empty() && skipped.is_none();
-        if !pending.is_empty() || !text.is_empty() || skipped.is_some() {
-            self.started = true;
-        }
+        self.started |= !pending.is_empty() || !text.is_empty() || skipped.is_some();
         if first && !is_text && text.starts_with('\u{feff}') {
             text.drain(..'\u{feff}'.len_utf8());
         }
@@ -308,6 +303,7 @@ pub type ProgressWrite =
 /// A `mark_and_wait` waiter; [`Progress::stop`] hands the unsettled ones back.
 pub type ProgressWaiter = oneshot::Sender<Result<(), SessionError>>;
 
+#[derive(Default)]
 struct ProgressState {
     waiters: Vec<ProgressWaiter>,
     timer: Option<tokio::task::JoinHandle<()>>,
@@ -345,14 +341,7 @@ impl Progress {
                 write,
                 on_error,
                 min_interval_ms,
-                state: Mutex::new(ProgressState {
-                    waiters: Vec::new(),
-                    timer: None,
-                    in_flight: false,
-                    next_at: None,
-                    dirty: false,
-                    stopped: false,
-                }),
+                state: Mutex::default(),
                 settled: Notify::new(),
             }),
         }
@@ -445,23 +434,18 @@ impl Progress {
         tokio::spawn(async move {
             let result = write.await;
             let min = progress.inner.min_interval_ms;
-            match result {
-                Ok(bytes) => {
-                    #[allow(clippy::cast_precision_loss)]
-                    // reason: JS number arithmetic on byte counts
-                    let pause = min.max(bytes as f64 * 1000.0 / PROGRESS_BYTES_PER_SECOND);
-                    progress.lock().next_at = Some(started + duration_ms(pause));
-                    for waiter in waiters {
-                        let _ = waiter.send(Ok(()));
-                    }
-                }
-                Err(error) => {
-                    progress.lock().next_at = Some(started + duration_ms(min));
-                    for waiter in waiters {
-                        let _ = waiter.send(Err(error.clone()));
-                    }
-                    (progress.inner.on_error)(error);
-                }
+            #[allow(clippy::cast_precision_loss)]
+            // reason: JS number arithmetic on byte counts
+            let pause = result.as_ref().map_or(min, |&bytes| {
+                min.max(bytes as f64 * 1000.0 / PROGRESS_BYTES_PER_SECOND)
+            });
+            progress.lock().next_at = Some(started + duration_ms(pause));
+            let settlement = result.map(|_| ());
+            for waiter in waiters {
+                let _ = waiter.send(settlement.clone());
+            }
+            if let Err(error) = settlement {
+                (progress.inner.on_error)(error);
             }
             let dirty = {
                 let mut state = progress.lock();

@@ -259,9 +259,9 @@ pub(crate) fn child_draft(draft: &Draft, key: &str) -> SessionResult<Option<Draf
     Ok(draft.get(key)?.and_then(DraftItem::into_draft))
 }
 
-/// The task ID stored at `key` of an object draft, if any.
-fn task_id_at(draft: &Draft, key: &str) -> SessionResult<Option<TaskId>> {
-    Ok(match draft.get(key)? {
+/// The task ID of a run, slot or compaction status, if any.
+fn task_id_of(draft: &Draft) -> SessionResult<Option<TaskId>> {
+    Ok(match draft.get("taskId")? {
         Some(DraftItem::Value(value)) => value.as_u64().map(TaskId::from_number),
         Some(DraftItem::Draft(_)) | None => None,
     })
@@ -274,7 +274,7 @@ fn task_id_at(draft: &Draft, key: &str) -> SessionResult<Option<TaskId>> {
 /// A tracker failure.
 pub fn run_task_id(live: &Draft) -> SessionResult<Option<TaskId>> {
     match child_draft(live, "run")? {
-        Some(run) => task_id_at(&run, "taskId"),
+        Some(run) => task_id_of(&run),
         None => Ok(None),
     }
 }
@@ -293,19 +293,22 @@ pub fn end_run(
     settlement: &SubmissionSettlement,
 ) -> SessionResult<()> {
     if let Some(run) = child_draft(live, "run")? {
-        if task_id_at(&run, "taskId")? == Some(task_id) {
+        if task_id_of(&run)? == Some(task_id) {
             let inputs = run.child("inputs")?.value()?;
-            for input in inputs.as_array().unwrap_or_default() {
-                if let Some(id) = input.as_u64() {
-                    tx.settle_submission(SubmissionId::from_number(id), settlement.clone())?;
-                }
+            for id in inputs
+                .as_array()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(JsonValue::as_u64)
+            {
+                tx.settle_submission(SubmissionId::from_number(id), settlement.clone())?;
             }
             live.delete("run")?;
         }
     }
-    live.delete("generation")?;
-    live.delete("tools")?;
-    live.delete("nestedTools")?;
+    for key in ["generation", "tools", "nestedTools"] {
+        live.delete(key)?;
+    }
     Ok(())
 }
 
@@ -323,14 +326,42 @@ pub fn add_compaction_status(live: &Draft, status: &CompactionStatus) -> Session
     Ok(())
 }
 
-/// Index of the array item whose `taskId` is `task_id`.
-fn find_by_task(items: &Draft, task_id: TaskId) -> SessionResult<Option<usize>> {
+/// Return the matching draft along with its position for removal.
+fn find_by_task(items: &Draft, task_id: TaskId) -> SessionResult<Option<(usize, Draft)>> {
     for index in 0..items.len()? {
-        if task_id_at(&items.child(index)?, "taskId")? == Some(task_id) {
-            return Ok(Some(index));
+        let item = items.child(index)?;
+        if task_id_of(&item)? == Some(task_id) {
+            return Ok(Some((index, item)));
         }
     }
     Ok(None)
+}
+
+fn listed_task(live: &Draft, key: &str, task_id: TaskId) -> SessionResult<Option<Draft>> {
+    let Some(items) = child_draft(live, key)? else {
+        return Ok(None);
+    };
+    Ok(find_by_task(&items, task_id)?.map(|(_, item)| item))
+}
+
+/// Remove in descending index order, then retire the empty list.
+fn remove_items(
+    live: &Draft,
+    key: &str,
+    items: &Draft,
+    indices: impl IntoIterator<Item = usize>,
+) -> SessionResult<()> {
+    for index in indices {
+        items.splice(
+            i64::try_from(index).unwrap_or(i64::MAX),
+            1,
+            Vec::<JsonValue>::new(),
+        )?;
+    }
+    if items.is_empty()? {
+        live.delete(key)?;
+    }
+    Ok(())
 }
 
 /// The status of compaction task `task_id`, if listed.
@@ -339,13 +370,7 @@ fn find_by_task(items: &Draft, task_id: TaskId) -> SessionResult<Option<usize>> 
 ///
 /// A tracker failure.
 pub fn compaction_status(live: &Draft, task_id: TaskId) -> SessionResult<Option<Draft>> {
-    let Some(statuses) = child_draft(live, "compactions")? else {
-        return Ok(None);
-    };
-    match find_by_task(&statuses, task_id)? {
-        Some(index) => Ok(Some(statuses.child(index)?)),
-        None => Ok(None),
-    }
+    listed_task(live, "compactions", task_id)
 }
 
 /// Remove the status of compaction task `task_id`, and the list once empty.
@@ -357,17 +382,8 @@ pub fn remove_compaction_status(live: &Draft, task_id: TaskId) -> SessionResult<
     let Some(statuses) = child_draft(live, "compactions")? else {
         return Ok(());
     };
-    if let Some(index) = find_by_task(&statuses, task_id)? {
-        statuses.splice(
-            i64::try_from(index).unwrap_or(i64::MAX),
-            1,
-            Vec::<JsonValue>::new(),
-        )?;
-    }
-    if statuses.is_empty()? {
-        live.delete("compactions")?;
-    }
-    Ok(())
+    let index = find_by_task(&statuses, task_id)?.map(|(index, _)| index);
+    remove_items(live, "compactions", &statuses, index)
 }
 
 /// The slot of tool task `task_id` in the current round, if the round still
@@ -377,10 +393,8 @@ pub fn remove_compaction_status(live: &Draft, task_id: TaskId) -> SessionResult<
 ///
 /// A tracker failure.
 pub fn tool_slot(live: &Draft, task_id: TaskId) -> SessionResult<Option<Draft>> {
-    if let Some(tools) = child_draft(live, "tools")? {
-        if let Some(index) = find_by_task(&tools, task_id)? {
-            return Ok(Some(tools.child(index)?));
-        }
+    if let Some(slot) = listed_task(live, "tools", task_id)? {
+        return Ok(Some(slot));
     }
     // Nested slots are found by binary search: a tool may make thousands of
     // nested calls, each of which looks up its slot in several commits, and
@@ -395,7 +409,7 @@ pub fn tool_slot(live: &Draft, task_id: TaskId) -> SessionResult<Option<Draft>> 
     while low < high {
         let middle = low + (high - low) / 2;
         let candidate = nested.child(middle)?;
-        match task_id_at(&candidate, "taskId")? {
+        match task_id_of(&candidate)? {
             Some(id) if id == task_id => return Ok(Some(candidate)),
             Some(id) if id < task_id => low = middle + 1,
             Some(_) | None => high = middle,
@@ -439,26 +453,22 @@ pub fn remove_nested_slots(live: &Draft, task_id: TaskId) -> SessionResult<()> {
     let slots = slots.as_array().unwrap_or_default();
     let id_at = |slot: &JsonValue, key: &str| slot.get(key).and_then(JsonValue::as_u64);
     let mut removed = std::collections::HashSet::from([task_id.get()]);
+    let is_child = |slot: &JsonValue, parents: &std::collections::HashSet<u64>| {
+        id_at(slot, "parentTaskId").is_some_and(|parent| parents.contains(&parent))
+    };
     for slot in slots {
-        if id_at(slot, "parentTaskId").is_some_and(|parent| removed.contains(&parent)) {
+        if is_child(slot, &removed) {
             if let Some(id) = id_at(slot, "taskId") {
                 removed.insert(id);
             }
         }
     }
-    for (index, slot) in slots.iter().enumerate().rev() {
-        if id_at(slot, "parentTaskId").is_some_and(|parent| removed.contains(&parent)) {
-            nested.splice(
-                i64::try_from(index).unwrap_or(i64::MAX),
-                1,
-                Vec::<JsonValue>::new(),
-            )?;
-        }
-    }
-    if nested.is_empty()? {
-        live.delete("nestedTools")?;
-    }
-    Ok(())
+    let indices = slots
+        .iter()
+        .enumerate()
+        .rev()
+        .filter_map(|(index, slot)| is_child(slot, &removed).then_some(index));
+    remove_items(live, "nestedTools", &nested, indices)
 }
 
 /// Remove what a tool published while running; its result entry or a rerun
