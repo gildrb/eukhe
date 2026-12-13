@@ -243,3 +243,80 @@ def au.put(t: Au.Step, +rest: String) -> {FAu.put_step(t, rest) == SpA.w_step(t,
       {==}
     case Au.Finish{}:
       {==}
+
+# Observable outcomes: off, continue or hold, and the two post-check
+# decisions. Compute all five predicates on the same split of the facts.
+
+def au.Outcomes(+f: Au.Facts) -> Type:
+  {SpA.is_off(Au.decide(f)) == SpA.off(f) : Bool} &
+  ({SpA.is_continue(Au.decide(f)) == SpA.continues(f) : Bool} &
+  ({SpA.is_hold(Au.decide(f)) == SpA.holds(f) : Bool} &
+  ({SpA.is_ask(Au.decide(f)) == SpA.asks(f) : Bool} &
+  ({SpA.is_finish(Au.decide(f)) == SpA.finishes(f) : Bool}))))
+
+def au.outcomes(f: Au.Facts) -> au.Outcomes(f):
+  match f:
+    case Au.Facts{on, a, c, b, r}:
+      match on:
+        case True{}:
+          match a:
+            case Au.Settled{}:
+              match c:
+                case Au.Unchecked{}:
+                  match b:
+                    case Au.Working{}:
+                      ({==}, ({==}, ({==}, ({==}, {==}))))
+                    case Au.Short{}:
+                      ({==}, ({==}, ({==}, ({==}, {==}))))
+                case Au.Returned{}:
+                  match b:
+                    case Au.Working{}:
+                      ({==}, ({==}, ({==}, ({==}, {==}))))
+                    case Au.Short{}:
+                      ({==}, ({==}, ({==}, ({==}, {==}))))
+                case Au.Ended{l}:
+                  match l:
+                    case V.Verified{}:
+                      match b:
+                        case Au.Working{}:
+                          match r:
+                            case Wl.Unread{}:
+                              ({==}, ({==}, ({==}, ({==}, {==}))))
+                            case Wl.Finished{}:
+                              ({==}, ({==}, ({==}, ({==}, {==}))))
+                            case Wl.Left{}:
+                              ({==}, ({==}, ({==}, ({==}, {==}))))
+                            case Wl.Unjudged{}:
+                              ({==}, ({==}, ({==}, ({==}, {==}))))
+                        case Au.Short{}:
+                          ({==}, ({==}, ({==}, ({==}, {==}))))
+                    case V.Failed{}:
+                      match b:
+                        case Au.Working{}:
+                          ({==}, ({==}, ({==}, ({==}, {==}))))
+                        case Au.Short{}:
+                          ({==}, ({==}, ({==}, ({==}, {==}))))
+                    case V.Unverified{}:
+                      match b:
+                        case Au.Working{}:
+                          ({==}, ({==}, ({==}, ({==}, {==}))))
+                        case Au.Short{}:
+                          ({==}, ({==}, ({==}, ({==}, {==}))))
+                    case V.Passed{}:
+                      match b:
+                        case Au.Working{}:
+                          match r:
+                            case Wl.Unread{}:
+                              ({==}, ({==}, ({==}, ({==}, {==}))))
+                            case Wl.Finished{}:
+                              ({==}, ({==}, ({==}, ({==}, {==}))))
+                            case Wl.Left{}:
+                              ({==}, ({==}, ({==}, ({==}, {==}))))
+                            case Wl.Unjudged{}:
+                              ({==}, ({==}, ({==}, ({==}, {==}))))
+                        case Au.Short{}:
+                          ({==}, ({==}, ({==}, ({==}, {==}))))
+            case Au.Broken{}:
+              ({==}, ({==}, ({==}, ({==}, {==}))))
+        case False{}:
+          ({==}, ({==}, ({==}, ({==}, {==}))))
