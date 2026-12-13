@@ -69,7 +69,7 @@ def csp.after(p: C.Pend, o: C.Outcome) -> {FC.put_pend(C.Pend.after(p, o)) == Co
       csp.owed(o, k)
 
 # the entry's answer to a whole request is the spec's
-def csp.answer(q: FC.Req) -> {FC.answer(q) == Compactor.spec_answer(PMal.cme.ask_orig(q)) : String}:
+def csp.answer(q: FC.Req) -> {FC.answer(q) == Compactor.spec_answer(PMal.cme.ask(q)) : String}:
   match q:
     case FC.QOpen{t}:
       csp.open(t)
@@ -78,14 +78,14 @@ def csp.answer(q: FC.Req) -> {FC.answer(q) == Compactor.spec_answer(PMal.cme.ask
     case FC.QAfter{p, o}:
       csp.after(p, o)
 
-def csp.end(b: Bool, q: FC.Req) -> {FC.run.end(b, q) == Compactor.spec_entry(Compactor.read_ask.end(b, PMal.cme.ask_orig(q))) : String}:
+def csp.end(b: Bool, q: FC.Req) -> {FC.run.end(b, q) == Compactor.spec_entry(Compactor.read_ask.end(b, PMal.cme.ask(q))) : String}:
   match b:
     case True{}:
       csp.answer(q)
     case False{}:
       {==}
 
-def csp.run(d: Wr.Dec<FC.Req>) -> {FC.run(d) == Compactor.spec_entry(Compactor.read_ask.whole(PMal.cme.dec_orig(d))) : String}:
+def csp.run(d: Wr.Dec<FC.Req>) -> {FC.run(d) == Compactor.spec_entry(Compactor.read_ask.whole(PMal.cme.dec(d))) : String}:
   match d:
     case Wr.Got{q, s}:
       csp.end(Wr.end(s), q)
@@ -93,5 +93,5 @@ def csp.run(d: Wr.Dec<FC.Req>) -> {FC.run(d) == Compactor.spec_entry(Compactor.r
       {==}
 
 def Compactor.compactor_ffi_spec(s):
-  %Equal.sym(Wr.Dec<Compactor.Ask_orig>, Compactor.read_ask.go(Wr.get_nat(s)), PMal.cme.dec_orig(FC.get_req.go(Wr.get_nat(s))), PMal.cme.go_orig(Wr.get_nat(s))) : {FC.ffi(s) == Compactor.spec_entry(Compactor.read_ask.whole(_)) : String}
+  %Equal.sym(Wr.Dec<Compactor.Ask_orig>, Compactor.read_ask.go(Wr.get_nat(s)), PMal.cme.dec(FC.get_req.go(Wr.get_nat(s))), PMal.cme.go(Wr.get_nat(s))) : {FC.ffi(s) == Compactor.spec_entry(Compactor.read_ask.whole(_)) : String}
   csp.run(FC.get_req.go(Wr.get_nat(s)))
