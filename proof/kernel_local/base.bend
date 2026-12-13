@@ -111,3 +111,36 @@ def kl.end(e: KL.End, -rest: String) -> {FKL.put_end(e, rest) == KernelLocal.spe
       {==}
     case KL.Crash{}:
       {==}
+
+# Every setup law ranges over the same three presence bits. Require a
+# witness for every installation state before selecting the actual one.
+
+def kl.setup(
+  -P: @uv: Bool -> @python: Bool -> @env: Bool -> Type,
+  uv: Bool, python: Bool, env: Bool,
+  all_present: P(True{}, True{}, True{}),
+  needs_env: P(True{}, True{}, False{}),
+  needs_python: P(True{}, False{}, True{}),
+  only_uv: P(True{}, False{}, False{}),
+  needs_uv: P(False{}, True{}, True{}),
+  only_python: P(False{}, True{}, False{}),
+  only_env: P(False{}, False{}, True{}),
+  empty: P(False{}, False{}, False{}),
+) -> P(uv, python, env):
+  match uv python env:
+    case True{} True{} True{}:
+      all_present
+    case True{} True{} False{}:
+      needs_env
+    case True{} False{} True{}:
+      needs_python
+    case True{} False{} False{}:
+      only_uv
+    case False{} True{} True{}:
+      needs_uv
+    case False{} True{} False{}:
+      only_python
+    case False{} False{} True{}:
+      only_env
+    case False{} False{} False{}:
+      empty

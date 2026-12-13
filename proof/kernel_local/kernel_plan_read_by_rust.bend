@@ -6,22 +6,12 @@
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal
+import ./base.bend as Setup
 
 def KernelLocal.kernel_plan_read_by_rust(uv, python, env):
-  match uv python env:
-    case True{} True{} True{}:
-      {==}
-    case True{} True{} False{}:
-      {==}
-    case True{} False{} True{}:
-      {==}
-    case True{} False{} False{}:
-      {==}
-    case False{} True{} True{}:
-      {==}
-    case False{} True{} False{}:
-      {==}
-    case False{} False{} True{}:
-      {==}
-    case False{} False{} False{}:
-      {==}
+  Setup.kl.setup(
+    has_uv => has_python => has_env => {KernelLocal.kl_rust_steps(KL.plan(has_uv, has_python, has_env)) == Some{KernelLocal.kl_steps(has_uv, has_python, has_env)} : Maybe<&2, List<&2, KernelLocal.KlStep>>},
+    uv, python, env,
+    {==}, {==}, {==}, {==},
+    {==}, {==}, {==}, {==},
+  )
