@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use eukhe_bend::rules::doc_publish::{self, Seen, Step};
-use eukhe_types::path_policy::{real_path, resolve};
+use eukhe_types::path_policy::{real_path, resolve, RealPath};
 use twox_hash::XxHash64;
 
 use crate::error::EditError;
@@ -197,6 +197,16 @@ pub(crate) struct Placed {
     pub(crate) rebased: Option<String>,
     /// Why the directory sync failed: the new name may not survive a crash.
     pub(crate) unsynced: Option<std::io::Error>,
+}
+
+impl Placed {
+    /// The core's fact of this publish: the target holds the bytes, and
+    /// the directory sync succeeded only when none failed.
+    fn spot(&self) -> crate::commit::Placed {
+        crate::commit::Placed::Yes {
+            synced: self.unsynced.is_none(),
+        }
+    }
 }
 
 /// Why a publish left the target as it was.
@@ -525,9 +535,7 @@ pub(crate) fn write_file(
         display: display.to_owned(),
         reason,
     };
-    let resolved = resolve(absolute);
-    gate.check(Access::Write, &resolved, display)
-        .map_err(|refusal| refused(WriteRefusal::Gate(refusal)))?;
+    let resolved = check_write(gate, absolute, display).map_err(refused)?;
     let canonical = resolved.into_path();
     let _lock = lock(lock_dir, &canonical).map_err(io)?;
     if real_path(absolute) != canonical {
@@ -632,9 +640,7 @@ pub(crate) fn write_file(
         PublishError::Io(error) => io(error),
         PublishError::Changed => changed(),
     })?;
-    let landed = crate::commit::outcome(crate::commit::Pub::Updated(crate::commit::Placed::Yes {
-        synced: placed.unsynced.is_none(),
-    }));
+    let landed = crate::commit::outcome(crate::commit::Pub::Updated(placed.spot()));
     if let (crate::commit::Outcome::Lands(crate::commit::Warn::Sync), Some(error)) =
         (landed, &placed.unsynced)
     {
@@ -741,12 +747,10 @@ impl LockedWriter<'_> {
         absolute: &'a Path,
         display: &'a str,
     ) -> Result<AllowedPath<'a>, EditError> {
-        let real = resolve(absolute);
-        self.gate
-            .check(Access::Write, &real, display)
-            .map_err(|refusal| EditError::Refused {
+        let real =
+            check_write(self.gate, absolute, display).map_err(|reason| EditError::Refused {
                 display: display.to_owned(),
-                reason: WriteRefusal::Gate(refusal),
+                reason,
             })?;
         Ok(AllowedPath {
             absolute,
@@ -820,9 +824,7 @@ impl LockedWriter<'_> {
         let source = &plan.source.real;
         let display = plan.source.display;
         let spot = |result: &Result<Placed, EditError>| match result {
-            Ok(placed) => Spot::Yes {
-                synced: placed.unsynced.is_none(),
-            },
+            Ok(placed) => placed.spot(),
             Err(_) => Spot::No,
         };
         let mut remove_warning = None;
@@ -926,6 +928,20 @@ fn destination_taken(display: &str, destination: &str) -> EditError {
          header; to replace it with {display} on purpose, REM {destination} in an edit of its \
          own first, then MV again; otherwise pick another name."
     ))
+}
+
+/// Resolve `absolute` and let the gate check the write of its real path:
+/// the only refusal a refused write reports, whether the gate said no or
+/// the real path moved on.
+fn check_write(
+    gate: &dyn AccessGate,
+    absolute: &Path,
+    display: &str,
+) -> Result<RealPath, WriteRefusal> {
+    let real = resolve(absolute);
+    gate.check(Access::Write, &real, display)
+        .map_err(WriteRefusal::Gate)?;
+    Ok(real)
 }
 
 /// The rejection of an edit whose file `display` changed since staging.
