@@ -220,13 +220,7 @@ impl<V: Revision> Views<V> {
         let signal = cx.abort_signal();
         async move {
             let (watch, _detach) = attached.await?;
-            if let Some(signal) = &signal {
-                if let Some(reason) = signal.reason() {
-                    watch.cancel();
-                    return Err(SessionError::Aborted(reason));
-                }
-                watch.observe_cancellation(signal)?;
-            }
+            watch.bind_cancellation(signal.as_ref())?;
             Ok(watch)
         }
         .boxed()

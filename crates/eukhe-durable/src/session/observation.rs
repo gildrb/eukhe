@@ -560,6 +560,21 @@ impl<T: ObservedValue> CommittedWatch<T> {
         }
     }
 
+    /// Bind the watch to the acquisition context's signal: an already
+    /// aborted one terminates the watch and fails the call with its reason,
+    /// a later abort terminates it as `cancelled`. A context without a
+    /// signal leaves the watch running.
+    pub(crate) fn bind_cancellation(&self, signal: Option<&AbortSignal>) -> SessionResult<()> {
+        let Some(signal) = signal else {
+            return Ok(());
+        };
+        if let Some(reason) = signal.reason() {
+            self.cancel();
+            return Err(SessionError::Aborted(reason));
+        }
+        self.observe_cancellation(signal)
+    }
+
     /// Terminate as `cancelled` when `signal` aborts.
     pub(crate) fn observe_cancellation(&self, signal: &AbortSignal) -> SessionResult<()> {
         let mut state = self.lock();

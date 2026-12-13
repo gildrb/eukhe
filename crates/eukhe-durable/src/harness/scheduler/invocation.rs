@@ -7,9 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::{with_abort_signal, AbortController, AbortSignal, Context};
+use futures::future::BoxFuture;
+use futures::FutureExt;
 use tokio::sync::watch;
 
-use crate::session::{DocumentWatch, SessionError};
+use crate::session::{DocumentWatch, SessionError, SessionResult};
 use crate::types::{ConversationId, TaskId};
 
 /// Whether an invocation runs phase handlers or the abort handler.
@@ -160,5 +162,19 @@ impl InvocationBinding {
     /// `Task {id} invocation has ended`.
     pub(crate) fn check(&self) -> Result<(), SessionError> {
         self.invocation.check()
+    }
+
+    /// Run `operation` bound to this invocation, or reject with the end
+    /// error once it ended. The operation starts at the call, as the TS
+    /// promise does, and its context carries this binding's signal.
+    pub(crate) fn run<T: Send + 'static>(
+        &self,
+        cx: &Context,
+        operation: impl FnOnce(&Context) -> BoxFuture<'static, SessionResult<T>>,
+    ) -> BoxFuture<'static, SessionResult<T>> {
+        match self.check() {
+            Ok(()) => operation(&with_abort_signal(&self.signal(), cx)),
+            Err(error) => futures::future::ready(Err(error)).boxed(),
+        }
     }
 }

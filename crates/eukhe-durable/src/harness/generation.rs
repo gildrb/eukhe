@@ -43,7 +43,7 @@ use eukhe_bend::rules::infer_threshold::Over;
 use eukhe_bend::rules::once::Mode;
 use eukhe_chord::context::Context;
 use eukhe_chord::delta::Draft;
-use eukhe_chord::json::to_json;
+use eukhe_chord::json::{to_json, JsonValue};
 use eukhe_tokens::Tokenizer;
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, DeferredHandle, Message, Model, ModelThinkingLevel,
@@ -1297,9 +1297,16 @@ fn failed(message: String, reason: &str) -> SessionResult<Next> {
     })
 }
 
-/// Settle the run's inputs `unanswered` with `model_error` and fail with
-/// `text`.
-async fn fail_model_error(runtime: &Runtime, text: String, cx: &Context) -> SessionResult<()> {
+/// Settle the run's inputs `unanswered` with `reason` and fail with
+/// `message`. `detail` builds the settlement's detail from the message
+/// inside the commit, after the boundary and live reads.
+async fn fail_run(
+    runtime: &Runtime,
+    message: String,
+    reason: &'static str,
+    detail: impl FnOnce(&str) -> SessionResult<Option<JsonValue>> + Send + 'static,
+    cx: &Context,
+) -> SessionResult<()> {
     let conversation_id = runtime.conversation_id();
     let commit_runtime = runtime.clone();
     runtime
@@ -1309,22 +1316,29 @@ async fn fail_model_error(runtime: &Runtime, text: String, cx: &Context) -> Sess
                 let boundary =
                     prepare_boundary(&tx, conversation_id, queue_modes(&runtime)).await?;
                 let live = tx.doc(&LIVE_DOC, conversation_id).await?;
-                end_failed_run(
-                    &tx,
-                    &runtime,
-                    &live,
-                    boundary,
-                    &SubmissionSettlement::Unanswered {
-                        reason: "model_error".to_owned(),
-                        detail: Some(to_json(&text)?),
-                    },
-                )
-                .await?;
-                failed(text, "model_error").map(Some)
+                let settlement = SubmissionSettlement::Unanswered {
+                    reason: reason.to_owned(),
+                    detail: detail(&message)?,
+                };
+                end_failed_run(&tx, &runtime, &live, boundary, &settlement).await?;
+                failed(message, reason).map(Some)
             },
             cx,
         )
         .await
+}
+
+/// Settle the run's inputs `unanswered` with `model_error` and fail with
+/// `text`.
+async fn fail_model_error(runtime: &Runtime, text: String, cx: &Context) -> SessionResult<()> {
+    fail_run(
+        runtime,
+        text,
+        "model_error",
+        |text| Ok(Some(to_json(text)?)),
+        cx,
+    )
+    .await
 }
 
 /// Settle the run's inputs `unanswered` with `no_model` and fail.
@@ -1340,31 +1354,7 @@ async fn fail_no_model(
             reference.provider, reference.model_id
         ),
     };
-    let conversation_id = runtime.conversation_id();
-    let commit_runtime = runtime.clone();
-    runtime
-        .commit(
-            move |tx, _current| async move {
-                let runtime = commit_runtime;
-                let boundary =
-                    prepare_boundary(&tx, conversation_id, queue_modes(&runtime)).await?;
-                let live = tx.doc(&LIVE_DOC, conversation_id).await?;
-                end_failed_run(
-                    &tx,
-                    &runtime,
-                    &live,
-                    boundary,
-                    &SubmissionSettlement::Unanswered {
-                        reason: "no_model".to_owned(),
-                        detail: None,
-                    },
-                )
-                .await?;
-                failed(message, "no_model").map(Some)
-            },
-            cx,
-        )
-        .await
+    fail_run(runtime, message, "no_model", |_| Ok(None), cx).await
 }
 
 /// End the failed run of the runtime's task as a final answer ends one:

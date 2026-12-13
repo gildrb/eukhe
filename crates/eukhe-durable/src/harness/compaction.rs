@@ -507,23 +507,41 @@ async fn retry(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()
         .await
 }
 
-async fn abort(_task: Current, runtime: Runtime, cx: Context) -> SessionResult<()> {
+/// End a compaction: clear its live status and commit the terminal state
+/// `outcome` builds, in one commit, so no observer sees a terminal
+/// compaction whose status is still on the live board.
+async fn settle(
+    runtime: &Runtime,
+    outcome: impl FnOnce() -> SessionResult<Next> + Send + 'static,
+    cx: &Context,
+) -> SessionResult<()> {
     let conversation_id = runtime.conversation_id();
     let task_id = runtime.task_id().erase();
     runtime
         .commit(
             move |tx, _current| async move {
                 remove_compaction_status(&tx.doc(&LIVE_DOC, conversation_id).await?, task_id)?;
-                Ok(Some(NextTaskState::Terminal {
-                    outcome: TaskOutcome::Aborted {
-                        reason: None,
-                        result: None,
-                    },
-                }))
+                Ok(Some(outcome()?))
             },
-            &cx,
+            cx,
         )
         .await
+}
+
+async fn abort(_task: Current, runtime: Runtime, cx: Context) -> SessionResult<()> {
+    settle(
+        &runtime,
+        || {
+            Ok(NextTaskState::Terminal {
+                outcome: TaskOutcome::Aborted {
+                    reason: None,
+                    result: None,
+                },
+            })
+        },
+        &cx,
+    )
+    .await
 }
 
 /// Place a summary supplied by a hook in its own commit. `typed` is the
@@ -618,21 +636,18 @@ async fn place_summary(
 
 /// Remove the status and complete without a summary.
 async fn complete(runtime: &Runtime, cx: &Context) -> SessionResult<()> {
-    let conversation_id = runtime.conversation_id();
-    let task_id = runtime.task_id().erase();
-    runtime
-        .commit(
-            move |tx, _current| async move {
-                remove_compaction_status(&tx.doc(&LIVE_DOC, conversation_id).await?, task_id)?;
-                Ok(Some(NextTaskState::Terminal {
-                    outcome: TaskOutcome::Completed {
-                        result: CompactionResult::default(),
-                    },
-                }))
-            },
-            cx,
-        )
-        .await
+    settle(
+        runtime,
+        || {
+            Ok(NextTaskState::Terminal {
+                outcome: TaskOutcome::Completed {
+                    result: CompactionResult::default(),
+                },
+            })
+        },
+        cx,
+    )
+    .await
 }
 
 async fn fail_no_model(
@@ -649,17 +664,7 @@ async fn fail_no_model(
             )
         },
     );
-    let conversation_id = runtime.conversation_id();
-    let task_id = runtime.task_id().erase();
-    runtime
-        .commit(
-            move |tx, _current| async move {
-                remove_compaction_status(&tx.doc(&LIVE_DOC, conversation_id).await?, task_id)?;
-                Ok(Some(failed(message, "no_model")?))
-            },
-            cx,
-        )
-        .await
+    settle(runtime, move || failed(message, "no_model"), cx).await
 }
 
 /// `{ reason }` failure detail.

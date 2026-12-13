@@ -617,13 +617,7 @@ impl Session {
             let Some(watch) = watch.await? else {
                 return Ok(None);
             };
-            if let Some(signal) = &signal {
-                if let Some(reason) = signal.reason() {
-                    watch.cancel();
-                    return Err(SessionError::Aborted(reason));
-                }
-                watch.observe_cancellation(signal)?;
-            }
+            watch.bind_cancellation(signal.as_ref())?;
             Ok(Some(watch))
         }
         .boxed()

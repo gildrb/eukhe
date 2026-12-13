@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use eukhe_chord::context::{with_abort_signal, Context};
+use eukhe_chord::context::Context;
 use eukhe_types::pi_ai::{Message, UserContent, UserMessage};
 use futures::future::{self, BoxFuture};
 use futures::{Future, FutureExt};
@@ -349,10 +349,6 @@ struct BoundConversation {
     tasks: TaskScheduler,
 }
 
-fn bind(binding: &InvocationBinding, cx: &Context) -> Context {
-    with_abort_signal(&binding.signal(), cx)
-}
-
 /// The invocation-bound handle of conversation `id`.
 pub(crate) fn bound_conversation(
     id: ConversationId,
@@ -378,20 +374,18 @@ impl ConversationHandle for BoundConversation {
         submission: InputSubmissionDraft,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<Arc<dyn Submission>>> {
-        if let Err(error) = self.binding.check() {
-            return future::ready(Err(error)).boxed();
-        }
-        let submitted = self.submissions.submit(
-            self.id,
-            SubmissionDraft::Input(submission),
-            &bind(&self.binding, cx),
-        );
         let binding = self.binding.clone();
-        async move {
-            let inner = submitted.await?;
-            Ok(Arc::new(BoundSubmission { inner, binding }) as Arc<dyn Submission>)
-        }
-        .boxed()
+        let submissions = self.submissions.clone();
+        let id = self.id;
+        self.binding.run(cx, move |cx| {
+            let submitted = submissions.submit(id, SubmissionDraft::Input(submission), cx);
+            let binding = binding.clone();
+            async move {
+                let inner = submitted.await?;
+                Ok(Arc::new(BoundSubmission { inner, binding }) as Arc<dyn Submission>)
+            }
+            .boxed()
+        })
     }
 
     fn abort(
@@ -399,26 +393,20 @@ impl ConversationHandle for BoundConversation {
         options: ConversationAbortOptions,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<()>> {
-        if let Err(error) = self.binding.check() {
-            return future::ready(Err(error)).boxed();
-        }
-        self.tasks
-            .abort_conversation(
-                self.id,
-                reach(options),
-                ConversationAbortCause::Requested,
-                &bind(&self.binding, cx),
-            )
-            .boxed()
+        let tasks = self.tasks.clone();
+        let id = self.id;
+        self.binding.run(cx, move |cx| {
+            tasks
+                .abort_conversation(id, reach(options), ConversationAbortCause::Requested, cx)
+                .boxed()
+        })
     }
 
     fn wait_for_idle(&self, cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
-        if let Err(error) = self.binding.check() {
-            return future::ready(Err(error)).boxed();
-        }
-        self.tasks
-            .wait_for_idle(Some(self.id), &bind(&self.binding, cx))
-            .boxed()
+        let tasks = self.tasks.clone();
+        let id = self.id;
+        self.binding
+            .run(cx, move |cx| tasks.wait_for_idle(Some(id), cx).boxed())
     }
 }
 
@@ -434,23 +422,14 @@ impl Submission for BoundSubmission {
     }
 
     fn status(&self, cx: &Context) -> BoxFuture<'static, SessionResult<SubmissionRecord>> {
-        match self.binding.check() {
-            Ok(()) => self.inner.status(&bind(&self.binding, cx)),
-            Err(error) => future::ready(Err(error)).boxed(),
-        }
+        self.binding.run(cx, |cx| self.inner.status(cx))
     }
 
     fn wait(&self, cx: &Context) -> BoxFuture<'static, SessionResult<SettledSubmissionRecord>> {
-        match self.binding.check() {
-            Ok(()) => self.inner.wait(&bind(&self.binding, cx)),
-            Err(error) => future::ready(Err(error)).boxed(),
-        }
+        self.binding.run(cx, |cx| self.inner.wait(cx))
     }
 
     fn abort(&self, cx: &Context) -> BoxFuture<'static, SessionResult<SubmissionAbort>> {
-        match self.binding.check() {
-            Ok(()) => self.inner.abort(&bind(&self.binding, cx)),
-            Err(error) => future::ready(Err(error)).boxed(),
-        }
+        self.binding.run(cx, |cx| self.inner.abort(cx))
     }
 }

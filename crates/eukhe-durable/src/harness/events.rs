@@ -581,10 +581,6 @@ impl ViewObserver<ConversationView> for EventsObserver {
 /// snapshot holds what each running call published last, and every later
 /// publication is one `tool_execution_update` batch, never after the
 /// call's end.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one attach: the view snapshot, the board's progress, and the forwarding, under one lock"
-)]
 #[must_use = "the stream is attached only when the future runs"]
 pub fn watch_events(
     harness: &Harness,
@@ -688,13 +684,7 @@ pub fn watch_events(
     async move {
         let (observer, _detach) = attached.await?;
         // Like a watch, the acquisition context governs the stream's lifetime.
-        if let Some(signal) = &signal {
-            if let Some(reason) = signal.reason() {
-                observer.watch.cancel();
-                return Err(SessionError::Aborted(reason));
-            }
-            observer.watch.observe_cancellation(signal)?;
-        }
+        observer.watch.bind_cancellation(signal.as_ref())?;
         Ok(AgentEventStream {
             snapshot: observer.snapshot,
             watch: observer.watch,
