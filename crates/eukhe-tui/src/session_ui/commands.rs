@@ -84,7 +84,10 @@ impl SessionUi {
         match name.as_str() {
             "help" => {
                 self.note(
-                    "/help           this list\n/list           live sessions\n/switch <n|id>  switch to a session from /list\n/new            start a new session\n/exit           detach and exit",
+                    &format!(
+                        "/help           this list\n/list           live sessions\n/switch <n|id>  switch to a session from /list\n/new            start a new session\n{}\n/exit           detach and exit",
+                        eukhe_types::slash_commands::RULES_HELP
+                    ),
                     view,
                 );
                 return Ok(());

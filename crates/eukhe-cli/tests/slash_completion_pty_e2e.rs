@@ -56,9 +56,16 @@ fn slash_completion_shows_words_keys_hints_and_live_ids() {
     nix::unistd::setsid().expect("a fresh session for the harness");
     let mut harness = Harness::start();
     harness.wait("settled answer", "the transcript painted");
+    harness.type_and_wait("/rul", "Turn a complaint", "the rules command");
+    harness.type_and_wait(
+        "\t--g",
+        "Save the rule for all projects",
+        "the global scope",
+    );
+    let erase = "\x7f".repeat("/rules --g".len());
 
     harness.type_and_wait(
-        "/bud",
+        &format!("{erase}/bud"),
         "Show, set or add",
         "the budget row and its description",
     );

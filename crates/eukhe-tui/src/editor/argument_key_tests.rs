@@ -77,6 +77,21 @@ fn budget_words_then_keys_complete_with_tab() {
 }
 
 #[test]
+fn rules_completes_the_scope_only_before_the_complaint() {
+    let mut e = Editor::new();
+    type_slowly(&mut e, "/rul");
+    key(&mut e, "tab");
+    assert_eq!(e.get_text(), "/rules ");
+    type_slowly(&mut e, "--g");
+    key(&mut e, "tab");
+    assert_eq!(e.get_text(), "/rules --global ");
+    assert_eq!(menu_values(&e), ["--amend", "--save-unmatched"]);
+    type_slowly(&mut e, "stop guessing --g");
+    key(&mut e, "enter");
+    assert_eq!(submitted(&mut e), ["/rules --global stop guessing --g"]);
+}
+
+#[test]
 fn a_flag_shows_what_its_value_is() {
     let mut e = Editor::new();
     type_slowly(&mut e, "/loop 7 --u");

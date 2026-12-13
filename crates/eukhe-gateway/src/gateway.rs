@@ -417,7 +417,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                 tracing::info!("ignored an empty message");
                 Ok(Done::Quiet)
             }
-            Parsed::Prompt => self.prompt(&inbound).await.map(|()| Done::Quiet),
+            Parsed::Prompt => self.prompt(&inbound).await,
         };
         match outcome {
             Ok(Done::Reply(reply)) => self.reply(peer, reply).await,
@@ -896,10 +896,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             .map(|_| format!("Thinking set to {found}."))
     }
 
-    /// Send one message to the agent; on success Signal holds the floor.
-    #[tracing::instrument(skip_all)]
-    async fn prompt(&mut self, inbound: &Inbound) -> anyhow::Result<()> {
-        let message = format!("{SIGNAL_REPLY_RULES}\n\n{}", inbound.text);
+    fn signal_message(inbound: &Inbound) -> Value {
         let shown: Cow<'_, str> = match inbound.images.len() {
             0 => Cow::Borrowed(&inbound.text),
             1 => Cow::Owned(format!("{}\n[1 image]", inbound.text)),
@@ -908,6 +905,25 @@ impl<L: DaemonLauncher> Gateway<L> {
         let peer_label: &str = match &inbound.peer {
             Peer::NoteToSelf => "note-to-self",
             Peer::Contact(contact) => contact,
+        };
+        json!({
+            "role": "custom",
+            "customType": "signal",
+            "content": shown,
+            "display": true,
+            "details": { "peer": peer_label },
+        })
+    }
+
+    /// Only a model prompt takes the floor. `/rules` answers with its result row.
+    #[tracing::instrument(skip_all)]
+    async fn prompt(&mut self, inbound: &Inbound) -> anyhow::Result<Done> {
+        let rules =
+            inbound.images.is_empty() && inbound.text.split_whitespace().next() == Some("/rules");
+        let message = if rules {
+            inbound.text.trim().to_owned()
+        } else {
+            format!("{SIGNAL_REPLY_RULES}\n\n{}", inbound.text)
         };
         let images = (!inbound.images.is_empty()).then(|| {
             Value::Array(
@@ -932,13 +948,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                 expand_prompt_templates: None,
                 source: None,
                 agent_message_id: None,
-                custom_message: Some(json!({
-                    "role": "custom",
-                    "customType": "signal",
-                    "content": shown,
-                    "display": true,
-                    "details": { "peer": peer_label },
-                })),
+                custom_message: (!rules).then(|| Self::signal_message(inbound)),
                 queue_key: None,
                 prefix_messages: None,
                 admission_id: Some(uuid::Uuid::new_v4().to_string()),
@@ -949,6 +959,20 @@ impl<L: DaemonLauncher> Gateway<L> {
         };
         let binding = self.routed_binding().await?;
         self.select_model(&binding.active_session_id).await?;
+        if rules {
+            // A session command has no turn. Its ack is the result, not an
+            // admission: never resubmit a failed command as a prompt.
+            let result = self
+                .link
+                .client
+                .request_ok_with_timeout(
+                    command(binding.active_session_id),
+                    eukhe_client::daemon_client::LONG_RUNNING_REQUEST_TIMEOUT_MS,
+                )
+                .await?;
+            let text = result["text"].as_str().context("missing /rules result")?;
+            return Ok(Done::Reply(text.to_owned()));
+        }
         if self.sent_prompts.len() == SENT_PROMPTS_KEPT {
             self.sent_prompts.pop_front();
         }
@@ -992,7 +1016,7 @@ impl<L: DaemonLauncher> Gateway<L> {
         }
         self.floor = Some(inbound.peer.clone());
         self.start_typing(&inbound.peer).await;
-        Ok(())
+        Ok(Done::Quiet)
     }
 
     /// Switch the session to the Signal model ([`crate::signal_model`],

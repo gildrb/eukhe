@@ -72,6 +72,7 @@ pub(crate) fn generation_hooks(host: &AutonomousHost) -> HookRegistration {
         &*GENERATION_TASK,
         GenerationHooks {
             before_prepare: None,
+            monitor_response: None,
             before_request: Some(Arc::new(move |request, api, cx| {
                 let request = request.clone();
                 let api = api.clone();

@@ -14,9 +14,10 @@ use std::collections::HashMap;
 use crate::model_roles::ModelRole;
 
 /// Session-executed commands (their behavior lives in the session engine).
-pub const SESSION_SLASH_COMMAND_NAMES: [&str; 9] = [
+pub const SESSION_SLASH_COMMAND_NAMES: [&str; 10] = [
     "compact",
     "refine",
+    "rules",
     "auto",
     "accept",
     "remind",
@@ -174,6 +175,10 @@ const EFFECTS_SUBCOMMANDS: &[Subcommand] = &[
     },
 ];
 
+/// The rule command's usage in the terminal and phone help.
+pub const RULES_HELP: &str =
+    "/rules [--global] <complaint>  Save a rule for this project or, with --global, all projects";
+
 const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "settings", description: "Open settings menu", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "model", description: "Set the model of each role (opens the model hub; /model <role> opens it at that role; /model --all <provider/model> sets the model of every role). Only /model switches the model: an agent asked in chat cannot; model.backups lists the models automatic failover may use", execution: SlashCommandExecution::Client, argument_hint: Some("[role|--all]"), aliases: &[], takes_argument: false, subcommands: &MODEL_SUBCOMMANDS, subcommand_optional: true },
@@ -206,6 +211,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "new", description: "Start a new session, optionally named and/or with an initial prompt", execution: SlashCommandExecution::Client, argument_hint: Some("[--name \"session name\" --] [prompt]"), aliases: &["clear"], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "compact", description: "Compact the session context; optional instructions focus the summary", execution: SlashCommandExecution::Session, argument_hint: Some("[instructions]"), aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "refine", description: "Refine continual harness prompt notes, skills, subagents, and memory", execution: SlashCommandExecution::Session, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
+    BuiltinSlashCommand { name: "rules", description: "Turn a complaint about an earlier response into a project rule (--global: all projects)", execution: SlashCommandExecution::Session, argument_hint: Some("[--global] <complaint>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "auto", description: "Toggle autonomous mode, or start it on a task", execution: SlashCommandExecution::Session, argument_hint: Some("[on|off|status|<task>]"), aliases: &["autonomous", "goal"], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "accept", description: "Set or view the acceptance checks that must pass before a task is reported done", execution: SlashCommandExecution::Session, argument_hint: Some("[status|clear|cmd <command>|judge <condition>|until <command>|intent [on|off]|returns <n>]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "remind", description: "Put a reminder on the Director stack; its text leads the next continuation", execution: SlashCommandExecution::Session, argument_hint: Some("<text>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },

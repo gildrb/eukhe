@@ -50,6 +50,7 @@ pub(crate) mod shell;
 mod skill_expand;
 mod staging;
 mod state_tree;
+mod stream_rules;
 mod tool_contract;
 pub mod tool_surface;
 pub mod workflow;

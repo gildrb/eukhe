@@ -110,7 +110,14 @@ fn parse_call(text: &str) -> Result<Parsed, Error> {
                 1.. => DiffScope::All,
             }),
         }),
-        1 => Parsed::Answer(reader.str()?.to_owned()),
+        1 => {
+            let mut answer = reader.str()?.to_owned();
+            if text.trim() == "/" {
+                answer.push('\n');
+                answer.push_str(eukhe_types::slash_commands::RULES_HELP);
+            }
+            Parsed::Answer(answer)
+        }
         2.. => Parsed::Prompt,
     };
     reader.end()?;
@@ -141,11 +148,13 @@ mod tests {
                 parse("/help"),
                 parse("/dynamic-workflow --size large review the repo"),
                 parse("/compact"),
+                parse("/rules"),
                 parse("/use 3"),
                 parse("/hlep"),
             ],
             [
                 Parsed::Command(PhoneCommand::Help),
+                Parsed::Prompt,
                 Parsed::Prompt,
                 Parsed::Prompt,
                 Parsed::Command(PhoneCommand::Use("3".to_string())),

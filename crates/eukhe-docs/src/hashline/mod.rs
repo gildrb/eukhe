@@ -44,6 +44,7 @@ use std::path::{Path, PathBuf};
 
 use eukhe_types::path_policy::real_path;
 
+pub use self::input::section_digests;
 pub use self::parse_error::HashlineParseError;
 
 use self::{

@@ -202,6 +202,8 @@ fn error_response(message: &str) -> Value {
     json!({ "content": [], "stopReason": "error", "errorMessage": message })
 }
 
+mod rules_live;
+
 #[test]
 fn classify_recognizes_only_session_commands() {
     assert_eq!(
@@ -224,6 +226,15 @@ fn classify_recognizes_only_session_commands() {
         classify_session_command("/refine --global tweak").map(|command| command.name),
         Some(SessionCommandName::Refine)
     );
+    let text = "/rules --global leave /tmp alone\nunless asked";
+    assert_eq!(
+        classify_session_command(text),
+        Some(SessionCommand {
+            name: SessionCommandName::Rules,
+            args: "--global leave /tmp alone\nunless asked".to_owned(),
+            text: text.to_owned(),
+        })
+    );
     assert_eq!(
         ["/auto ship it", "/autonomous on"]
             .map(|text| classify_session_command(text).map(|command| command.name)),
@@ -238,6 +249,7 @@ fn classify_recognizes_only_session_commands() {
     for name in [
         SessionCommandName::Compact,
         SessionCommandName::Refine,
+        SessionCommandName::Rules,
         SessionCommandName::Auto(AutoName::Auto),
         SessionCommandName::Goal,
         SessionCommandName::Accept,

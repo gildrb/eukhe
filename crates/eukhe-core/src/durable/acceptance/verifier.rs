@@ -100,6 +100,7 @@ pub(crate) fn generation_hooks(verifier: &Verifier) -> HookRegistration {
         GenerationHooks {
             before_prepare: None,
             before_request: None,
+            monitor_response: None,
             after_response: None,
             on_yield: Some(Arc::new(move |_, api, cx| {
                 let verifier = yielded.clone();

@@ -3,18 +3,89 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use eukhe_chord::context::Context;
+use eukhe_chord::context::{AbortController, AbortSignal, Context};
 use eukhe_chord::json::{to_json, JsonValue};
-use eukhe_types::pi_ai::{AssistantMessage, Context as PiContext, Message, Model, Partial};
+use eukhe_types::pi_ai::{
+    AssistantMessage, AssistantMessageEvent, Context as PiContext, Message, Model, Partial,
+};
 use futures::StreamExt;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Duration;
 
-use super::{live_generation, Runtime};
+use super::{live_generation, GenerationInput, Runtime};
 use crate::harness::json::assign_json;
 use crate::harness::live::LIVE_DOC;
+use crate::harness::types::{GenerationHooks, ResponseMonitor, ReviewResponse};
 use crate::session::{SessionError, SessionResult};
+use crate::types::EntryDraft;
+
+#[derive(Default)]
+pub(super) struct Monitors(Vec<ResponseMonitor>);
+
+impl Monitors {
+    pub(super) async fn open(
+        runtime: &Runtime,
+        input: GenerationInput,
+        cx: &Context,
+    ) -> SessionResult<Self> {
+        let feedback = match input.feedback {
+            Some(id) => runtime.entry(id, cx).await?,
+            None => None,
+        };
+        let mut pending = Vec::new();
+        runtime
+            .hooks()
+            .each_required(
+                |hooks: &GenerationHooks| hooks.monitor_response.clone(),
+                |open| {
+                    pending.push(open(feedback.as_ref(), cx));
+                    std::future::ready(Ok(()))
+                },
+            )
+            .await?;
+        let mut monitors = Vec::new();
+        for open in pending {
+            if let Some(monitor) = open.await? {
+                monitors.push(monitor);
+            }
+        }
+        Ok(Self(monitors))
+    }
+
+    fn check(&mut self, update: &AssistantMessageEvent) -> SessionResult<Option<EntryDraft>> {
+        for check in self
+            .0
+            .iter_mut()
+            .filter_map(|monitor| monitor.interrupt.as_mut())
+        {
+            if let Some(feedback) = check(update)? {
+                return Ok(Some(feedback));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) async fn decide(
+        &self,
+        runtime: &Runtime,
+        message: &AssistantMessage,
+        select: fn(&ResponseMonitor) -> Option<&ReviewResponse>,
+    ) -> SessionResult<Option<EntryDraft>> {
+        for review in self.0.iter().filter_map(select) {
+            let signal = runtime.signal();
+            let warning = tokio::select! {
+                biased;
+                reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
+                result = review(message) => result?,
+            };
+            if warning.is_some() {
+                return Ok(warning);
+            }
+        }
+        Ok(None)
+    }
+}
 
 struct ThrottleState {
     /// The stream's live partial when it changed since the last commit.
@@ -166,10 +237,11 @@ pub(super) async fn stream_response(
     runtime: &Runtime,
     model: &Model,
     messages: Vec<Message>,
-    options: eukhe_ai::types::SimpleStreamOptions,
+    mut options: eukhe_ai::types::SimpleStreamOptions,
     attempt: u64,
+    monitors: &mut Monitors,
     cx: &Context,
-) -> SessionResult<AssistantMessage> {
+) -> SessionResult<(AssistantMessage, Option<EntryDraft>)> {
     let interval = runtime.settings().progress.partial_interval_ms;
     let throttle = Throttle {
         state: Arc::new(Mutex::new(ThrottleState {
@@ -184,6 +256,18 @@ pub(super) async fn stream_response(
         interval: Duration::from_secs_f64(interval.max(0.0) / 1000.0),
     };
     let _guard = StopOnDrop(throttle.clone());
+    // Cancel only this send. The invocation signal still owns cancellation
+    // of the generation and wins over a concurrent correction.
+    let stopper = monitors
+        .0
+        .iter()
+        .any(|monitor| monitor.interrupt.is_some())
+        .then(AbortController::new);
+    if let Some(stopper) = &stopper {
+        options.stream.request.signal =
+            Some(AbortSignal::any(&[runtime.signal(), stopper.signal()]));
+    }
+    let mut interruption = None;
     let events = runtime
         .models()
         .stream_simple(model, request_context(messages), options.into());
@@ -195,6 +279,14 @@ pub(super) async fn stream_response(
         let Some(partial) = event.partial() else {
             continue;
         };
+        if let Some(stopper) = &stopper {
+            let decision = monitors.check(&event);
+            if !matches!(decision, Ok(None)) {
+                stopper.abort(None);
+                interruption = decision?;
+                break;
+            }
+        }
         if partial.read(|partial| partial.content.is_empty()) {
             continue;
         }
@@ -202,7 +294,9 @@ pub(super) async fn stream_response(
         state.pending = Some(partial.clone());
         throttle.arm(&mut state);
     }
-    let message = events.result().await;
+    // The provider settles any budget reservation before its terminal
+    // event. Never dispatch the correction while that spend is outstanding.
     throttle.stop().await?;
-    Ok(message)
+    let message = events.result().await;
+    Ok((message, interruption))
 }

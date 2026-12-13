@@ -494,6 +494,20 @@ const GRAMMARS: &[(&str, &Grammar)] = &[
     ("loop", &LOOP),
     ("heartbeat", &HEARTBEAT),
     ("auto", &AUTO),
+    (
+        "rules",
+        &Grammar {
+            options: &[
+                flag("--global", "Save the rule for all projects"),
+                opt("--amend", "<name>", "Revise an existing rule"),
+                flag(
+                    "--save-unmatched",
+                    "Allow a trigger without a match in this conversation",
+                ),
+            ],
+            ..text("<complaint>")
+        },
+    ),
     ("effects ran", &EFFECT_ID),
     ("effects not-run", &EFFECT_ID),
     (

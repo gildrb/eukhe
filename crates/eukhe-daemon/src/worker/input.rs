@@ -613,7 +613,11 @@ impl Worker {
         }
         match outcome.error {
             Some(error) => response_failure(None, command, &error.to_string(), None),
-            None => response_success(None, command, None),
+            None => response_success(
+                None,
+                command,
+                outcome.rule_result.map(|text| json!({ "text": text })),
+            ),
         }
     }
 

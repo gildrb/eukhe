@@ -1,4 +1,4 @@
-//! Session slash commands on the durable session: `/compact`, `/refine`,
+//! Session slash commands on the durable session: `/compact`, `/refine`, `/rules`,
 //! `/auto` (typed also as `/autonomous`), `/accept`, `/remind`, `/force`,
 //! `/dynamic-workflow`, `/autoresearch`, and `/loop`, including the
 //! `/refine` and `/force` argument parsing; the removed `/goal` answers
@@ -84,6 +84,9 @@ pub enum SessionCommandError {
     /// The `/refine` run failed (TS `refine_failed`).
     #[error("{0:#}")]
     Refine(#[source] anyhow::Error),
+    /// `/rules` could not generate, validate or save the rule.
+    #[error("{0:#}")]
+    Rules(#[source] anyhow::Error),
     /// `/loop` arguments did not parse, or the loop's step failed.
     #[error(transparent)]
     Loop(#[from] super::loop_mode::LoopCommandError),
@@ -174,6 +177,7 @@ pub(crate) fn parse_refine_command_options(
 pub enum SessionCommandName {
     Compact,
     Refine,
+    Rules,
     /// `/auto`, and the name it was typed as.
     Auto(AutoName),
     /// The removed `/goal`: it answers only its pointer to `/auto`.
@@ -187,13 +191,14 @@ pub enum SessionCommandName {
 }
 
 impl SessionCommandName {
-    /// The command's name (`compact`, `refine`, `auto`, `goal`, `accept`,
+    /// The command's name (`compact`, `refine`, `rules`, `auto`, `goal`, `accept`,
     /// `remind`, `force`, `dynamic-workflow`, `autoresearch`, `loop`).
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Compact => "compact",
             Self::Refine => "refine",
+            Self::Rules => "rules",
             Self::Auto(_) => "auto",
             Self::Goal => "goal",
             Self::Accept => "accept",
@@ -212,6 +217,7 @@ impl SessionCommandName {
         match name {
             "compact" => Some(Self::Compact),
             "refine" => Some(Self::Refine),
+            "rules" => Some(Self::Rules),
             "auto" => Some(Self::Auto(AutoName::Auto)),
             "autonomous" => Some(Self::Auto(AutoName::Autonomous)),
             "goal" => Some(Self::Goal),
@@ -239,6 +245,8 @@ pub struct SessionCommand {
 /// What one execution produced.
 #[derive(Debug, Default)]
 pub struct SessionCommandOutcome {
+    /// `/rules`: the saved rule or the unsaved candidate and validation result.
+    pub rule_result: Option<String>,
     /// The raw failure (the `Command failed: ...` row is already committed).
     pub error: Option<SessionCommandError>,
     /// `/compact`: the admitted compaction task (it emits its own events).
@@ -306,6 +314,22 @@ pub async fn execute_session_command(
             execute_compact(conversation, command, &mut outcome, cx).await
         }
         SessionCommandName::Refine => execute_refine(session, conversation, command, cx).await,
+        SessionCommandName::Rules => {
+            match super::stream_rules::generate(session.deps(), conversation, &command.args, cx)
+                .await
+            {
+                Ok(text) => {
+                    outcome.rule_result = Some(text.clone());
+                    append_rows(
+                        conversation,
+                        vec![result_row(command, text, Visibility::Shown)],
+                        cx,
+                    )
+                    .await
+                }
+                Err(error) => Err(SessionCommandError::Rules(error)),
+            }
+        }
         SessionCommandName::Auto(name) => {
             execute_auto(session, conversation, command, name, &mut outcome, cx).await
         }

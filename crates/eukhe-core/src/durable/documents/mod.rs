@@ -28,6 +28,7 @@ use eukhe_durable::harness::define::define_extension;
 use eukhe_durable::harness::types::{Extension, ToolExecutionApi};
 
 use self::contract::Function;
+pub(super) use self::contract::{EDIT_ALIASES, PATH_ALIASES, WRITE_ALIASES};
 use super::claims::Claims;
 use super::path_policy::{call_policy, session_policy, DocumentsGate, EditorAsk};
 use super::settings::EukheSettings;
