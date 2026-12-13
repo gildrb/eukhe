@@ -20,7 +20,7 @@ use eukhe_types::path_policy::{resolve, RealPath};
 use crate::gate::{Access, AccessGate, AccessRefusal};
 use crate::notice::{with_notices, Notice, NoticeKind, Omitted, Unit};
 use crate::store::{EditStore, MAX_SNAPSHOT_FILE_BYTES};
-use crate::text::{encoding_name, format_bytes, Line, Projection};
+use crate::text::{encoding_name, format_bytes, Projection};
 use crate::url::{Located, Url, UrlError};
 
 pub use image::{ImageFormat, ImageView};
@@ -100,6 +100,23 @@ pub struct Row {
     /// The 0-based index of the row's line in the rendered text
     /// ([`ReadView::rendered`], `GrepOutput::render()`).
     pub at: usize,
+}
+
+impl Row {
+    /// Append the numbered part of a read or grep row, after any marker.
+    /// Print the full number even when the edit anchor has to saturate.
+    pub(crate) fn write(
+        out: &mut String,
+        at: usize,
+        number: impl std::fmt::Display + TryInto<u32>,
+        text: &str,
+    ) -> Self {
+        let _infallible = writeln!(out, "{number}:{text}");
+        Self {
+            line: number.try_into().unwrap_or(u32::MAX),
+            at,
+        }
+    }
 }
 
 /// A read result.
@@ -398,28 +415,28 @@ struct Page {
     rows: Vec<Row>,
 }
 
-/// Write the `N:TEXT` rows of lines `start..=end` to `out` and record each
-/// in `rows`.
-fn numbered(
-    lines: &[Line<'_>],
-    span: LineSpan,
-    out: &mut String,
-    rows: &mut Vec<Row>,
-    mut at: usize,
-) -> usize {
-    for (offset, line) in lines[span.start_line - 1..span.end_line].iter().enumerate() {
-        if !out.is_empty() {
-            out.push('\n');
-            at += 1;
-        }
-        let number = span.start_line + offset;
-        rows.push(Row {
-            line: u32::try_from(number).unwrap_or(u32::MAX),
-            at,
-        });
-        let _infallible = write!(out, "{number}:{}", line.text);
+fn beyond(label: &str, total: usize, line: impl std::fmt::Display) -> Notice {
+    Notice {
+        continuation: Some(":1".to_owned()),
+        ..Notice::warn(
+            NoticeKind::RangeOutOfBounds,
+            format!("Line {line} is beyond end of {label} ({total} lines total)."),
+        )
     }
-    at
+}
+
+fn remaining(label: &str, count: u64, next: impl std::fmt::Display) -> Notice {
+    Notice {
+        continuation: Some(format!(":{next}")),
+        omitted: Some(Omitted {
+            count,
+            unit: Unit::Lines,
+        }),
+        ..Notice::info(
+            NoticeKind::Pagination,
+            format!("{count} lines remain in {label}."),
+        )
+    }
 }
 
 /// The text, rows and notices of what the core decided a read of `lines`
@@ -433,16 +450,16 @@ fn page(lines: &Projection<'_>, shown: &View, label: &str, size: u64) -> Page {
     // consumes one more row; no need to rescan the preceding spans.
     let mut at = usize::from(shown.tag);
     for span in &shown.spans {
-        let span_lines = LineSpan {
+        spans.push(LineSpan {
             start_line: span.start,
             end_line: span.end,
-        };
-        spans.push(span_lines);
+        });
+        let selected = &lines.lines[span.start - 1..span.end];
         if shown.raw {
             if span.gap {
                 let _infallible = write!(text, "\n\n{ELLIPSIS}\n\n");
             }
-            for (offset, line) in lines.lines[span.start - 1..span.end].iter().enumerate() {
+            for (offset, line) in selected.iter().enumerate() {
                 if offset > 0 {
                     text.push('\n');
                 }
@@ -450,35 +467,24 @@ fn page(lines: &Projection<'_>, shown: &View, label: &str, size: u64) -> Page {
             }
         } else {
             if span.gap {
-                text.push('\n');
-                text.push_str(ELLIPSIS);
+                let _infallible = writeln!(text, "{ELLIPSIS}");
                 at += 1;
             }
-            at = numbered(&lines.lines, span_lines, &mut text, &mut rows, at);
+            for (offset, line) in selected.iter().enumerate() {
+                rows.push(Row::write(&mut text, at, span.start + offset, line.text));
+                at += 1;
+            }
         }
+    }
+    if !shown.raw {
+        text.pop();
     }
     let diags = shown
         .notes
         .iter()
         .map(|note| match *note {
-            Note::Beyond { line } => Notice {
-                continuation: Some(":1".to_owned()),
-                ..Notice::warn(
-                    NoticeKind::RangeOutOfBounds,
-                    format!("Line {line} is beyond end of {label} ({total} lines total)."),
-                )
-            },
-            Note::Remain { count, next } => Notice {
-                continuation: Some(format!(":{next}")),
-                omitted: Some(Omitted {
-                    count,
-                    unit: Unit::Lines,
-                }),
-                ..Notice::info(
-                    NoticeKind::Pagination,
-                    format!("{count} lines remain in {label}."),
-                )
-            },
+            Note::Beyond { line } => beyond(label, total, line),
+            Note::Remain { count, next } => remaining(label, count, next),
             Note::RangeBeyond { start, end } => {
                 let bound = end.map_or_else(|| start.to_string(), |end| format!("{start}-{end}"));
                 Notice::warn(

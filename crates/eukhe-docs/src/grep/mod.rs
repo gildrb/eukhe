@@ -432,34 +432,29 @@ pub(crate) fn grep_with(
     let mut page = page_files(std::mem::take(&mut searched.found), request, scope);
 
     between();
-    let kept: Vec<Option<(Vec<u8>, FileRead)>> = page
+    let kept: Vec<_> = page
         .files
-        .iter()
-        .map(|file| searched.kept.remove(&file.absolute))
-        .collect();
-    let scans: Vec<tags::Scan> = kept
-        .iter()
-        .flatten()
-        .map(|(bytes, read)| match read {
-            FileRead::Partial => tags::Scan::Part,
-            FileRead::Whole => tags::Scan::Whole {
-                utf8: std::str::from_utf8(bytes).is_ok(),
-            },
+        .iter_mut()
+        .filter_map(|file| {
+            searched
+                .kept
+                .remove(&file.absolute)
+                .map(|scan| (file, scan))
         })
         .collect();
-    let mut fates = tags::fates(&scans).into_iter();
+    let fates = tags::fates(
+        kept.iter()
+            .map(|(_, (bytes, read))| (bytes.as_slice(), *read)),
+    );
     let mut untagged = Tally::default();
-    for (file, kept) in page.files.iter_mut().zip(kept) {
-        let Some((bytes, _)) = kept else {
-            continue;
-        };
-        match fates.next() {
-            Some(tags::Fate::Tagged) => {
+    for ((file, (bytes, _)), fate) in kept.into_iter().zip(fates) {
+        match fate {
+            tags::Fate::Tagged => {
                 store.saw_bytes(&file.absolute, &bytes);
                 let text = lf_text(&String::from_utf8_lossy(&bytes));
                 file.tag = Some(store.record(&file.absolute, &text, None));
             }
-            Some(tags::Fate::NotUtf8) => {
+            tags::Fate::NotUtf8 => {
                 store.saw_bytes(&file.absolute, &bytes);
                 untagged.add(|| {
                     format!(
@@ -469,7 +464,7 @@ pub(crate) fn grep_with(
                     )
                 });
             }
-            Some(tags::Fate::OverLimit) | None => untagged.add(|| {
+            tags::Fate::OverLimit => untagged.add(|| {
                 format!(
                     "{} (over {}: `edit` cannot change it; read it in ranges, then change it with `write` (whole file) or `bash`)",
                     file.path,
@@ -664,7 +659,9 @@ fn collect_files(
                 let globs = glob
                     .iter()
                     .chain(request.glob.iter().filter(|glob| !glob.trim().is_empty()))
-                    .map(|source| Ok((source.clone(), engine::compile_walk_glob(source)?)))
+                    .map(|source| {
+                        engine::compile_walk_glob(source).map(|glob| (source.as_str(), glob))
+                    })
                     .collect::<Result<Vec<_>, GrepError>>()?;
                 let walk = engine::walk_files(path, root, &globs, request.gitignore, deadline)?;
                 collected.excluded.absorb(walk.excluded);
@@ -758,11 +755,7 @@ fn search_files(
             }
         }
         let found = matches.len();
-        let big = match read {
-            FileRead::Partial => true,
-            FileRead::Whole => false,
-        };
-        let said = walk.opened(found, big);
+        let said = walk.opened(found, read == FileRead::Partial);
         if said.partial {
             searched.partial.add(|| shown_path(root, path));
         }
@@ -778,7 +771,7 @@ fn search_files(
                         .insert(absolute.clone(), (std::mem::take(&mut buffer), read));
                 }
                 searched.found.push(FileHit {
-                    path: display_path(root, &absolute)?,
+                    path: workspace_relative(root, &absolute)?,
                     absolute,
                     matches,
                     cut: said.cut.then_some(Cut {
@@ -797,19 +790,17 @@ fn search_files(
 /// file or directory, not a glob.
 fn parse_root(original: &str) -> Result<(&str, Vec<LineRange>), GrepError> {
     let split = split_path_and_selector(original);
-    let ranges = match split.selector {
-        None => Vec::new(),
-        Some(selector) => match parse_selector(Some(selector)) {
-            Ok(Selector::Lines { ranges, .. }) => ranges,
-            Ok(Selector::Whole | Selector::Raw) => Vec::new(),
-            Err(error) => {
-                return Err(GrepError::InvalidSelector {
-                    message: format!(
-                    "path entry \"{original}\" has an invalid selector \":{selector}\" — {error}"
+    let ranges = match parse_selector(split.selector) {
+        Ok(Selector::Lines { ranges, .. }) => ranges,
+        Ok(Selector::Whole | Selector::Raw) => Vec::new(),
+        Err(error) => {
+            let selector = &original[split.path.len()..];
+            return Err(GrepError::InvalidSelector {
+                message: format!(
+                    "path entry \"{original}\" has an invalid selector \"{selector}\" — {error}"
                 ),
-                })
-            }
-        },
+            });
+        }
     };
     if !ranges.is_empty() && glob_start(split.path).is_some() {
         return Err(GrepError::InvalidSelector {
@@ -1005,11 +996,9 @@ fn render_file_matches(
         if last.is_some_and(|previous: u32| number > previous.saturating_add(1)) {
             output.push_str("...\n");
         }
-        rows.push(Row {
-            line: number,
-            at: counter.next_line(output),
-        });
-        let _ = writeln!(output, "{marker}{number}:{line}");
+        let at = counter.next_line(output);
+        output.push(marker);
+        rows.push(Row::write(output, at, number, line));
         last = Some(number);
     };
     for matched in &file.matches {
@@ -1030,8 +1019,4 @@ fn render_file_matches(
 /// `path` as a notice names it: relative to `root` when inside it.
 fn shown_path(root: &Path, path: &Path) -> String {
     workspace_relative(root, path).unwrap_or_else(|_| path.display().to_string())
-}
-
-fn display_path(root: &Path, path: &Path) -> Result<String, GrepError> {
-    Ok(workspace_relative(root, path)?)
 }

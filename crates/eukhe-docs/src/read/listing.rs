@@ -156,16 +156,7 @@ pub(super) fn render(
     let total_lines = all_lines.len();
     let start = offset.unwrap_or(1).saturating_sub(1);
     if start >= total_lines {
-        diags.push(Notice {
-            continuation: Some(":1".to_owned()),
-            ..Notice::warn(
-                NoticeKind::RangeOutOfBounds,
-                format!(
-                    "Line {} is beyond end of listing ({total_lines} lines total).",
-                    start + 1
-                ),
-            )
-        });
+        diags.push(super::beyond("listing", total_lines, start + 1));
         return Rendered {
             text: String::new(),
             diags,
@@ -176,18 +167,8 @@ pub(super) fn render(
     });
     let text = all_lines[start..end].join("\n");
     if end < total_lines {
-        let remaining = total_lines - end;
-        diags.push(Notice {
-            continuation: Some(format!(":{}", end + 1)),
-            omitted: Some(Omitted {
-                count: u64::try_from(remaining).unwrap_or(u64::MAX),
-                unit: Unit::Lines,
-            }),
-            ..Notice::info(
-                NoticeKind::Pagination,
-                format!("{remaining} lines remain in listing."),
-            )
-        });
+        let count = u64::try_from(total_lines - end).unwrap_or(u64::MAX);
+        diags.push(super::remaining("listing", count, end + 1));
     }
     Rendered { text, diags }
 }
@@ -209,7 +190,7 @@ fn render_children(
         all.len()
     };
     for child in &all[..retained] {
-        render_entry(*child, parent, by_parent, now_ms, rows, diags);
+        render_entry(*child, by_parent, now_ms, rows, diags);
     }
     if retained == all.len() {
         return;
@@ -229,7 +210,6 @@ fn render_children(
 
 fn render_entry(
     node: EntryRef<'_>,
-    parent: &str,
     by_parent: &Children<'_>,
     now_ms: u64,
     rows: &mut Vec<Row>,
@@ -238,22 +218,14 @@ fn render_entry(
     let suffix = if node.entry.is_dir { "/" } else { "" };
     rows.push(Row {
         label: format!("{}- {}{suffix}", "  ".repeat(node.depth), node.name),
-        size: if node.entry.is_dir {
-            None
-        } else {
-            Some(crate::text::format_bytes(node.entry.size.unwrap_or(0)))
-        },
+        size: node.entry.size.map(crate::text::format_bytes),
         age: format_age(now_ms.saturating_sub(node.entry.modified_ms.unwrap_or(0)) / 1_000),
     });
     if !node.entry.is_dir || node.depth >= MAX_DEPTH {
         return;
     }
-    let child_path = if parent.is_empty() {
-        node.name.to_owned()
-    } else {
-        format!("{parent}/{}", node.name)
-    };
-    render_children(&child_path, node.depth, by_parent, now_ms, rows, diags);
+    let child_path = node.entry.relative_path.trim_matches('/');
+    render_children(child_path, node.depth, by_parent, now_ms, rows, diags);
 }
 
 /// Align the size and age columns after the widest label. omp measures

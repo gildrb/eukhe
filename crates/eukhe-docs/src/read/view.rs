@@ -103,21 +103,12 @@ fn read_gate(reply: &str) -> Result<Gate, WireError> {
 
 /// A line number on the wire: past the wire's bound no file has the line,
 /// so the bound stands for it.
-fn line(request: &mut Writer, n: u64) {
-    request.nat(n.min(NAT_MAX));
+fn line(request: &mut Writer, n: u64) -> &mut Writer {
+    request.nat(n.min(NAT_MAX))
 }
 
 fn put_range(request: &mut Writer, range: &LineRange) {
-    line(request, range.start_line);
-    match range.end_line {
-        Some(end) => {
-            request.some();
-            line(request, end);
-        }
-        None => {
-            request.none();
-        }
-    }
+    line(request, range.start_line).optional(range.end_line, line);
 }
 
 /// What a read of the text `lines` shows: `utf8` the bytes are UTF-8,

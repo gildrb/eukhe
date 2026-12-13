@@ -7,14 +7,7 @@
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::{call, expect_core, Entry, Error};
 
-/// How grep searched a file it shows (`Scan`).
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Scan {
-    /// In part: the file is over the size limit.
-    Part,
-    /// Whole; `utf8`: its bytes are UTF-8.
-    Whole { utf8: bool },
-}
+use super::engine::FileRead;
 
 /// What grep does with the tag of a file it shows (`Fate`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,29 +21,29 @@ pub(super) enum Fate {
 }
 
 /// The choice for each of `scans`, in order.
-pub(super) fn fates(scans: &[Scan]) -> Vec<Fate> {
+pub(super) fn fates<'a>(scans: impl ExactSizeIterator<Item = (&'a [u8], FileRead)>) -> Vec<Fate> {
     expect_core(Entry::DocTags, ask(scans))
 }
 
-fn ask(scans: &[Scan]) -> Result<Vec<Fate>, Error> {
+fn ask<'a>(scans: impl ExactSizeIterator<Item = (&'a [u8], FileRead)>) -> Result<Vec<Fate>, Error> {
+    let count = scans.len();
     let mut writer = Writer::new();
-    writer.count(scans.len());
-    for scan in scans {
-        match scan {
-            Scan::Part => writer.tag(0),
-            Scan::Whole { utf8 } => writer.tag(1).bool(*utf8),
+    writer.count(count);
+    for (bytes, read) in scans {
+        match read {
+            FileRead::Partial => writer.tag(0),
+            FileRead::Whole => writer.tag(1).bool(std::str::from_utf8(bytes).is_ok()),
         };
     }
     let reply = call(Entry::DocTags, &writer.finish()?)?;
     let mut reader = Reader::reply(&reply)?;
-    if reader.count()? != scans.len() {
+    if reader.count()? != count {
         return Err(Error::Wire(WireError::Malformed {
             at: 0,
             expected: "one choice per shown file",
         }));
     }
-    let fates = scans
-        .iter()
+    let fates = (0..count)
         .map(|_| {
             Ok(match reader.tag_of(3, "a tag choice")? {
                 0 => Fate::Tagged,

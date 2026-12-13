@@ -21,11 +21,8 @@ use grep_searcher::{
     BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkContextKind, SinkMatch,
 };
 
-use super::{ContextLine, GrepError, GrepMatch};
-use crate::{
-    notice::Tally,
-    scope::{is_eukhe_temp, workspace_relative},
-};
+use super::{shown_path, ContextLine, GrepError, GrepMatch};
+use crate::{notice::Tally, scope::is_eukhe_temp};
 
 /// Regex options of one search.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -75,16 +72,15 @@ pub(super) fn build_matcher(
     pattern: &str,
     options: RegexOptions,
 ) -> Result<RegexMatcher, GrepError> {
-    let sanitized = sanitize_braces(pattern);
+    let sanitized = Repair::Braces.escape(pattern);
     let regex_error = match build_regex_matcher(sanitized.as_ref(), options) {
         Ok(matcher) => return Ok(matcher),
         Err(error) => error,
     };
     let message = regex_error.to_string();
     if message.contains("unclosed group") || message.contains("unopened group") {
-        let escaped = escape_unescaped_parentheses(sanitized.as_ref());
-        if escaped.as_ref() != sanitized.as_ref() {
-            if let Ok(matcher) = build_regex_matcher(escaped.as_ref(), options) {
+        if let Cow::Owned(escaped) = Repair::Parentheses.escape(&sanitized) {
+            if let Ok(matcher) = build_regex_matcher(&escaped, options) {
                 return Ok(matcher);
             }
         }
@@ -106,130 +102,75 @@ fn strip_regex_error_prefix(message: &str) -> &str {
     message
 }
 
-/// Quotes literal parentheses after the regex engine reports invalid group
-/// syntax, preserving escaped parentheses and every other operator.
-fn escape_unescaped_parentheses(pattern: &str) -> Cow<'_, str> {
-    if !pattern.contains(['(', ')']) {
-        return Cow::Borrowed(pattern);
-    }
-    let mut escaped = String::with_capacity(pattern.len() + 4);
-    let mut modified = false;
-    let mut characters = pattern.chars();
-    while let Some(character) = characters.next() {
-        if character == '\\' {
-            escaped.push('\\');
-            if let Some(next) = characters.next() {
-                escaped.push(next);
-            }
-            continue;
-        }
-        if matches!(character, '(' | ')') {
-            escaped.push('\\');
-            modified = true;
-        }
-        escaped.push(character);
-    }
-    if modified {
-        Cow::Owned(escaped)
-    } else {
-        Cow::Borrowed(pattern)
-    }
+enum Repair {
+    /// Quotes literal parentheses after the regex engine reports invalid group
+    /// syntax, preserving escaped parentheses and every other operator.
+    Parentheses,
+    /// Escapes braces that are not a valid `{n}`, `{n,}`, or `{n,m}` repetition
+    /// or the body of a `\p{..}`, `\P{..}`, `\x{..}`, or `\u{..}` escape.
+    Braces,
 }
 
-/// Escapes braces that are not a valid `{n}`, `{n,}`, or `{n,m}` repetition
-/// or the body of a `\p{..}`, `\P{..}`, `\x{..}`, or `\u{..}` escape.
-fn sanitize_braces(pattern: &str) -> Cow<'_, str> {
-    let bytes = pattern.as_bytes();
-    if !bytes.contains(&b'{') && !bytes.contains(&b'}') {
-        return Cow::Borrowed(pattern);
-    }
-    let mut output = String::with_capacity(pattern.len() + 8);
-    let mut modified = false;
-    let mut index = 0;
-    while let Some(character) = pattern[index..].chars().next() {
-        if character == '\\' {
-            output.push('\\');
-            index += 1;
-            let Some(escaped) = pattern[index..].chars().next() else {
-                break;
-            };
-            output.push(escaped);
-            index += escaped.len_utf8();
-            if matches!(escaped, 'p' | 'P' | 'x' | 'u') && bytes.get(index) == Some(&b'{') {
-                if let Some(end) = find_braced_escape_end(bytes, index) {
-                    output.push_str(&pattern[index..=end]);
-                    index = end + 1;
-                } else {
-                    output.push_str(&pattern[index..]);
-                    index = bytes.len();
+impl Repair {
+    fn escape(self, pattern: &str) -> Cow<'_, str> {
+        let (open, close) = match self {
+            Self::Parentheses => ('(', ')'),
+            Self::Braces => ('{', '}'),
+        };
+        let mut output = String::new();
+        let mut copied = 0;
+        let mut cursor = 0;
+        while let Some(offset) = pattern[cursor..].find(['\\', open, close]) {
+            let at = cursor + offset;
+            // All three delimiters are ASCII. Skip a backslash and the
+            // entire escaped character, including a braced escape's body.
+            cursor = at + 1;
+            if pattern.as_bytes()[at] == b'\\' {
+                let Some(escaped) = pattern[cursor..].chars().next() else {
+                    break;
+                };
+                cursor += escaped.len_utf8();
+                if matches!(self, Self::Braces)
+                    && matches!(escaped, 'p' | 'P' | 'x' | 'u')
+                    && pattern[cursor..].starts_with('{')
+                {
+                    let Some(end) = pattern[cursor..].find('}') else {
+                        break;
+                    };
+                    cursor += end + 1;
                 }
-            }
-            continue;
-        }
-        if character == '{' {
-            if let Some(end) = find_valid_repetition(bytes, index) {
-                output.push_str(&pattern[index..=end]);
-                index = end + 1;
                 continue;
             }
-            output.push_str("\\{");
-            index += 1;
-            modified = true;
-            continue;
+            if pattern.as_bytes()[at] == b'{' {
+                if let Some(end) = repetition_end(pattern, cursor) {
+                    cursor = end;
+                    continue;
+                }
+            }
+            output.push_str(&pattern[copied..at]);
+            output.push('\\');
+            copied = at;
         }
-        if character == '}' {
-            output.push_str("\\}");
-            index += 1;
-            modified = true;
-            continue;
+        if output.is_empty() {
+            return Cow::Borrowed(pattern);
         }
-        output.push(character);
-        index += character.len_utf8();
-    }
-    if modified {
+        output.push_str(&pattern[copied..]);
         Cow::Owned(output)
-    } else {
-        Cow::Borrowed(pattern)
     }
 }
 
-const fn find_valid_repetition(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut index = start + 1;
-    if index >= bytes.len() || !bytes[index].is_ascii_digit() {
+/// `start` follows `{`. Return the first byte after the closing `}`.
+fn repetition_end(pattern: &str, start: usize) -> Option<usize> {
+    let digits = |at: usize| pattern[at..].bytes().take_while(u8::is_ascii_digit).count();
+    let mut end = start + digits(start);
+    if end == start {
         return None;
     }
-    while index < bytes.len() && bytes[index].is_ascii_digit() {
-        index += 1;
+    if pattern[end..].starts_with(',') {
+        end += 1;
+        end += digits(end);
     }
-    if index >= bytes.len() {
-        return None;
-    }
-    if bytes[index] == b'}' {
-        return Some(index);
-    }
-    if bytes[index] != b',' {
-        return None;
-    }
-    index += 1;
-    while index < bytes.len() && bytes[index].is_ascii_digit() {
-        index += 1;
-    }
-    if index < bytes.len() && bytes[index] == b'}' {
-        Some(index)
-    } else {
-        None
-    }
-}
-
-const fn find_braced_escape_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut index = start + 1;
-    while index < bytes.len() {
-        if bytes[index] == b'}' {
-            return Some(index);
-        }
-        index += 1;
-    }
-    None
+    pattern[end..].starts_with('}').then_some(end + 1)
 }
 
 /// Makes a bare file-name glob match at any depth (`*.rs` -> `**/*.rs`) and
@@ -298,7 +239,7 @@ pub(super) struct Walk {
 pub(super) fn walk_files(
     root: &Path,
     shown_root: &Path,
-    globs: &[(String, GlobMatcher)],
+    globs: &[(&str, GlobMatcher)],
     gitignore: bool,
     deadline: Instant,
 ) -> Result<Walk, GrepError> {
@@ -329,7 +270,7 @@ pub(super) fn walk_files(
                 excluded_sink
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .add(|| shown(&filter_root, entry.path()));
+                    .add(|| shown_path(&filter_root, entry.path()));
             }
             keep
         });
@@ -359,18 +300,13 @@ pub(super) fn walk_files(
             continue;
         }
         if kind.is_symlink() {
-            walk.symlinks.add(|| shown(shown_root, entry.path()));
+            walk.symlinks.add(|| shown_path(shown_root, entry.path()));
         } else {
             walk.files.push(entry.into_path());
         }
     }
     walk.excluded = std::mem::take(&mut *excluded.lock().unwrap_or_else(PoisonError::into_inner));
     Ok(walk)
-}
-
-/// `path` as a notice names it: relative to `root` when inside it.
-fn shown(root: &Path, path: &Path) -> String {
-    workspace_relative(root, path).unwrap_or_else(|_| path.display().to_string())
 }
 
 /// How much of a file [`read_file`] put in the buffer.
@@ -451,7 +387,6 @@ impl FileSearcher {
         let mut collector = Collector {
             max_columns: self.max_columns,
             max_count,
-            collected: 0,
             limit_reached: false,
             pending_before: Vec::new(),
             matches: Vec::new(),
@@ -468,7 +403,6 @@ impl FileSearcher {
 struct Collector {
     max_columns: usize,
     max_count: u64,
-    collected: u64,
     limit_reached: bool,
     pending_before: Vec<ContextLine>,
     matches: Vec<GrepMatch>,
@@ -488,18 +422,12 @@ impl Sink for Collector {
                 line_number: clamp_u32(first.saturating_add(offset)),
                 line,
                 truncated,
-                context_before: if offset == 0 {
-                    std::mem::take(&mut self.pending_before)
-                } else {
-                    Vec::new()
-                },
+                context_before: std::mem::take(&mut self.pending_before),
                 context_after: Vec::new(),
             });
-            self.collected = self.collected.saturating_add(1);
         }
-        if self.collected >= self.max_count {
-            self.limit_reached = true;
-        }
+        self.limit_reached =
+            u64::try_from(self.matches.len()).unwrap_or(u64::MAX) >= self.max_count;
         Ok(true)
     }
 
@@ -540,10 +468,7 @@ fn row_text(bytes: &[u8], max_columns: usize) -> (String, bool) {
     if line.len() <= max_columns {
         return (line.into_owned(), false);
     }
-    let mut boundary = max_columns;
-    while !line.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
+    let boundary = line.floor_char_boundary(max_columns);
     let cut = line.len() - boundary;
     let marker = super::CUT_MARKER;
     (format!("{}{marker}{cut} bytes⟩", &line[..boundary]), true)

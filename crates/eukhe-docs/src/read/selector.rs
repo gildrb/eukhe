@@ -50,33 +50,35 @@ pub(crate) fn line_in_ranges(line: u64, ranges: &[LineRange]) -> bool {
         .any(|range| line >= range.start_line && range.end_line.is_none_or(|end| line <= end))
 }
 
+/// Both path recognition and parsing use the same range grammar. Keep the
+/// digits as text here: even out-of-bounds selectors must split off a path.
+fn range_parts(input: &str) -> (&str, &str) {
+    let input = strip_line_prefix(input);
+    input.split_at(input.bytes().take_while(u8::is_ascii_digit).count())
+}
+
+fn range_rhs(rest: &str) -> Option<&str> {
+    if rest.is_empty() {
+        return Some(rest);
+    }
+    rest.strip_prefix(['-', '+'])
+        .or_else(|| rest.strip_prefix(".."))
+}
+
 /// Parse one `N`, `N-M`, `N-`, `N+K`, `N..M`, or `N..` chunk.
 fn parse_line_range_chunk(input: &str) -> Result<Option<LineRange>, SelectorError> {
-    let input = strip_line_prefix(input);
-    let digit_end = input.bytes().take_while(u8::is_ascii_digit).count();
-    if digit_end == 0 {
+    let (digits, rest) = range_parts(input);
+    if digits.is_empty() {
         return Ok(None);
     }
-    let start = parse_u64(&input[..digit_end])?;
+    let start = parse_u64(digits)?;
     if start == 0 {
         return Err(SelectorError(
             "Line selector 0 is invalid; lines are 1-indexed. Use :1.".to_owned(),
         ));
     }
-    let rest = &input[digit_end..];
-    if rest.is_empty() {
-        return Ok(Some(LineRange {
-            start_line: start,
-            end_line: None,
-        }));
-    }
-    let (count, rhs) = if let Some(rhs) = rest.strip_prefix("..") {
-        (false, rhs)
-    } else if let Some(rhs) = rest.strip_prefix('-') {
-        (false, rhs)
-    } else if let Some(rhs) = rest.strip_prefix('+') {
-        (true, rhs)
-    } else {
+    let count = rest.starts_with('+');
+    let Some(rhs) = range_rhs(rest) else {
         return Ok(None);
     };
     let rhs = strip_line_prefix(rhs);
@@ -90,38 +92,32 @@ fn parse_line_range_chunk(input: &str) -> Result<Option<LineRange>, SelectorErro
         }));
     }
     let value = parse_u64(rhs)?;
-    if count {
+    let end = if count {
         if value == 0 {
             return Err(SelectorError(format!(
                 "Invalid range {start}+0: count must be >= 1."
             )));
         }
-        let end = start.checked_add(value - 1).ok_or_else(|| {
+        start.checked_add(value - 1).ok_or_else(|| {
             SelectorError(format!(
                 "Invalid range {start}+{value}: count is too large."
             ))
-        })?;
-        return Ok(Some(LineRange {
-            start_line: start,
-            end_line: Some(end),
-        }));
-    }
-    if value < start {
+        })?
+    } else if value < start {
         return Err(SelectorError(format!(
             "Invalid range {start}-{value}: end must be >= start."
         )));
-    }
+    } else {
+        value
+    };
     Ok(Some(LineRange {
         start_line: start,
-        end_line: Some(value),
+        end_line: Some(end),
     }))
 }
 
 fn strip_line_prefix(input: &str) -> &str {
-    input
-        .strip_prefix('L')
-        .or_else(|| input.strip_prefix('l'))
-        .unwrap_or(input)
+    input.strip_prefix(['L', 'l']).unwrap_or(input)
 }
 
 fn parse_u64(input: &str) -> Result<u64, SelectorError> {
@@ -140,26 +136,19 @@ fn parse_line_ranges(input: &str) -> Result<Option<Vec<LineRange>>, SelectorErro
         ranges.push(range);
     }
     ranges.sort_unstable_by_key(|range| range.start_line);
-    let mut merged: Vec<LineRange> = Vec::with_capacity(ranges.len());
-    for current in ranges {
-        let Some(last) = merged.last_mut() else {
-            merged.push(current);
-            continue;
-        };
-        let Some(last_end) = last.end_line else {
-            continue;
-        };
-        if current.start_line <= last_end.saturating_add(1) {
-            match current.end_line {
-                None => last.end_line = None,
-                Some(end) if end > last_end => last.end_line = Some(end),
-                Some(_) => {}
-            }
-        } else {
-            merged.push(current);
+    // Merge into the preceding range in place. An open end covers all
+    // later starts and stays open when either range has no upper bound.
+    ranges.dedup_by(|current, last| {
+        if last
+            .end_line
+            .is_some_and(|end| current.start_line > end.saturating_add(1))
+        {
+            return false;
         }
-    }
-    Ok((!merged.is_empty()).then_some(merged))
+        last.end_line = last.end_line.zip(current.end_line).map(|(a, b)| a.max(b));
+        true
+    });
+    Ok(Some(ranges))
 }
 
 /// Parse a selector (without its leading colon).
@@ -172,27 +161,27 @@ pub fn parse_selector(input: Option<&str>) -> Result<Selector, SelectorError> {
     let Some(input) = input.filter(|value| !value.is_empty()) else {
         return Ok(Selector::Whole);
     };
-    if let Some((first, second)) = input.split_once(':') {
-        if !second.contains(':') {
-            let range = if first.eq_ignore_ascii_case("raw") {
-                Some(second)
-            } else if second.eq_ignore_ascii_case("raw") {
-                Some(first)
-            } else {
-                None
-            };
-            if let Some(ranges) = range.map(parse_line_ranges).transpose()?.flatten() {
-                return Ok(Selector::Lines { ranges, raw: true });
-            }
-        }
-        return Err(invalid_selector(input));
-    }
     if input.eq_ignore_ascii_case("raw") {
         return Ok(Selector::Raw);
     }
-    match parse_line_ranges(input)? {
-        Some(ranges) => Ok(Selector::Lines { ranges, raw: false }),
-        None => Err(invalid_selector(input)),
+    let (range, raw) = if let Some((first, second)) = input.split_once(':') {
+        if second.contains(':') {
+            return Err(invalid_selector(input));
+        }
+        let range = raw_range(first, second).ok_or_else(|| invalid_selector(input))?;
+        (range, true)
+    } else {
+        (input, false)
+    };
+    let ranges = parse_line_ranges(range)?.ok_or_else(|| invalid_selector(input))?;
+    Ok(Selector::Lines { ranges, raw })
+}
+
+fn raw_range<'a>(first: &'a str, second: &'a str) -> Option<&'a str> {
+    if first.eq_ignore_ascii_case("raw") {
+        Some(second)
+    } else {
+        second.eq_ignore_ascii_case("raw").then_some(first)
     }
 }
 
@@ -215,33 +204,24 @@ pub struct SplitPath<'a> {
 /// `a.rs:raw:10-20`, `a.rs:10-20:raw`).
 #[must_use]
 pub fn split_path_and_selector(raw_path: &str) -> SplitPath<'_> {
-    let Some(colon) = raw_path.rfind(':').filter(|colon| *colon > 0) else {
+    let Some((path, candidate)) = raw_path
+        .rsplit_once(':')
+        .filter(|(path, candidate)| !path.is_empty() && is_simple_selector(candidate))
+    else {
         return SplitPath {
             path: raw_path,
             selector: None,
         };
     };
-    let candidate = &raw_path[colon + 1..];
-    if !is_simple_selector(candidate) {
-        return SplitPath {
-            path: raw_path,
-            selector: None,
-        };
-    }
-    let mut path = &raw_path[..colon];
-    let mut selector = candidate;
-    if let Some(inner_colon) = path.rfind(':').filter(|colon| *colon > 0) {
-        let inner = &path[inner_colon + 1..];
-        let compound = (inner.eq_ignore_ascii_case("raw") && is_range_list(candidate))
-            || (is_range_list(inner) && candidate.eq_ignore_ascii_case("raw"));
-        if compound {
-            path = &path[..inner_colon];
-            selector = &raw_path[inner_colon + 1..];
-        }
-    }
+    let path = path
+        .rsplit_once(':')
+        .filter(|(base, inner)| {
+            !base.is_empty() && raw_range(inner, candidate).is_some_and(is_range_list)
+        })
+        .map_or(path, |(base, _)| base);
     SplitPath {
         path,
-        selector: Some(selector),
+        selector: Some(&raw_path[path.len() + 1..]),
     }
 }
 
@@ -250,28 +230,19 @@ fn is_simple_selector(input: &str) -> bool {
 }
 
 fn is_range_list(input: &str) -> bool {
-    !input.is_empty() && input.split(',').all(is_range_chunk_syntax)
+    input.split(',').all(is_range_chunk_syntax)
 }
 
 fn is_range_chunk_syntax(input: &str) -> bool {
-    let input = strip_line_prefix(input);
-    let digit_end = input.bytes().take_while(u8::is_ascii_digit).count();
-    if digit_end == 0 {
-        return false;
-    }
-    let rest = &input[digit_end..];
-    if rest.is_empty() || rest == "-" || rest == ".." {
-        return true;
-    }
-    let Some(rhs) = rest
-        .strip_prefix('-')
-        .or_else(|| rest.strip_prefix('+'))
-        .or_else(|| rest.strip_prefix(".."))
-    else {
+    let (digits, rest) = range_parts(input);
+    let Some(rhs) = range_rhs(rest) else {
         return false;
     };
+    if rhs.is_empty() {
+        return !digits.is_empty() && rest != "+";
+    }
     let rhs = strip_line_prefix(rhs);
-    !rhs.is_empty() && rhs.bytes().all(|byte| byte.is_ascii_digit())
+    !digits.is_empty() && !rhs.is_empty() && rhs.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(test)]
