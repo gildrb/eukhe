@@ -9,14 +9,14 @@ use grep_regex::RegexMatcherBuilder;
 use grep_searcher::sinks::Lossy;
 use grep_searcher::SearcherBuilder;
 
-use super::{broken, message, reason, Io};
+use super::{broken, message, options, reason, Io, Options, Syntax};
 
 /// A basic regular expression as the engine's syntax: `\(`, `\)`, `\{`,
 /// `\}`, `\|`, `\+`, `\?` are the operators, their bare forms literals;
 /// `\<` and `\>` are word boundaries; a leading `*` is literal.
 fn basic(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len());
-    let mut chars = pattern.chars().peekable();
+    let mut chars = pattern.chars();
     let mut start = true;
     while let Some(c) = chars.next() {
         match c {
@@ -43,11 +43,8 @@ fn basic(pattern: &str) -> String {
 
 /// Every file under `path`, in name order.
 fn walk(path: &Path, files: &mut Vec<PathBuf>) {
-    if path.is_dir() {
-        let Ok(entries) = std::fs::read_dir(path) else {
-            files.push(path.to_path_buf());
-            return;
-        };
+    let entries = path.is_dir().then(|| std::fs::read_dir(path));
+    if let Some(Ok(entries)) = entries {
         let mut children: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
         children.sort();
         for child in children {
@@ -60,33 +57,16 @@ fn walk(path: &Path, files: &mut Vec<PathBuf>) {
 
 #[allow(clippy::too_many_lines)] // Option parsing, matching and the output modes of one command.
 pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
-    let mut set = String::new();
-    let mut patterns = Vec::new();
-    let mut operands = Vec::new();
-    let mut rest = args.iter();
-    let mut ended = false;
-    while let Some(arg) = rest.next() {
-        if ended || arg == "-" || !arg.starts_with('-') {
-            operands.push(arg.as_str());
-        } else if arg == "--" {
-            ended = true;
-        } else if arg.starts_with("--color") {
-        } else if arg == "-e" {
-            patterns.push(rest.next()?.clone());
-        } else {
-            for flag in arg[1..].chars() {
-                if !"ivnclqsrRFEwxhH".contains(flag) {
-                    return None;
-                }
-                set.push(flag);
-            }
-        }
-    }
+    let Options {
+        set,
+        mut patterns,
+        operands,
+    } = options(args, Syntax::Grep)?;
+    let mut operands = operands.as_slice();
     if patterns.is_empty() {
-        if operands.is_empty() {
-            return None;
-        }
-        patterns.push(operands.remove(0).to_string());
+        let (first, rest) = operands.split_first()?;
+        patterns.push(*first);
+        operands = rest;
     }
     let Io {
         stdin,
@@ -94,8 +74,8 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
         stderr,
     } = io;
     let has = |flag: char| set.contains(flag);
-    let recursive = has('r') || has('R');
-    let pattern = if has('F') || has('E') {
+    let recursive = set.contains(['r', 'R']);
+    let pattern = if set.contains(['F', 'E']) {
         patterns.join("\n")
     } else {
         patterns
@@ -124,18 +104,19 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
         .build();
     // The inputs: `None` is stdin.
     let mut inputs: Vec<(String, Option<PathBuf>)> = Vec::new();
-    if operands.is_empty() && recursive {
-        operands.push(".");
-    }
     if operands.is_empty() {
-        inputs.push(("(standard input)".to_string(), None));
+        operands = if recursive { &["."] } else { &["-"] };
     }
     let mut failed = false;
-    for operand in &operands {
-        let path = cwd.join(operand);
-        if *operand == "-" {
+    for &operand in operands {
+        if operand == "-" {
             inputs.push(("(standard input)".to_string(), None));
-        } else if recursive && path.is_dir() {
+            continue;
+        }
+        let path = cwd.join(operand);
+        if !path.is_dir() {
+            inputs.push((operand.to_string(), Some(path)));
+        } else if recursive {
             let mut files = Vec::new();
             walk(&path, &mut files);
             for file in files {
@@ -143,7 +124,7 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
                     |_| file.display().to_string(),
                     |relative| {
                         let relative = relative.display().to_string();
-                        if operand.starts_with("./") || *operand == "." {
+                        if operand.starts_with("./") || operand == "." {
                             format!("./{}", relative.trim_start_matches("./"))
                         } else {
                             relative
@@ -152,17 +133,18 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
                 );
                 inputs.push((shown, Some(file)));
             }
-        } else if path.is_dir() {
+        } else {
             failed = true;
             if !has('s') {
                 message(*stderr, "grep", &format!("{operand}: Is a directory"));
             }
-        } else {
-            inputs.push(((*operand).to_string(), Some(path)));
         }
     }
     let named = has('H') || (!has('h') && (operands.len() > 1 || recursive));
-    let stop_at_first = has('l') || has('q');
+    let quiet = has('q');
+    let stop_at_first = has('l') || quiet;
+    let count_only = has('c');
+    let numbers = has('n');
     let mut found = false;
     for (name, path) in inputs {
         let mut count = 0u64;
@@ -170,13 +152,13 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
         let mut unwritten: Option<std::io::Error> = None;
         let sink = Lossy(|number, line| {
             count += 1;
-            if !stop_at_first && !has('c') {
+            if !stop_at_first && !count_only {
                 let mut text = String::new();
                 if named {
                     text.push_str(&name);
                     text.push(':');
                 }
-                if has('n') {
+                if numbers {
                     text.push_str(&number.to_string());
                     text.push(':');
                 }
@@ -207,14 +189,12 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
             continue;
         }
         found |= count > 0;
-        let summary = if has('q') {
-            if found {
-                break;
-            }
-            None
-        } else if has('l') {
+        if quiet && found {
+            return Some(0);
+        }
+        let summary = if stop_at_first {
             (count > 0).then(|| format!("{name}\n"))
-        } else if has('c') {
+        } else if count_only {
             Some(if named {
                 format!("{name}:{count}\n")
             } else {
@@ -229,13 +209,7 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
             }
         }
     }
-    Some(if has('q') && found {
-        0
-    } else if failed {
-        2
-    } else {
-        i32::from(!found)
-    })
+    Some(if failed { 2 } else { i32::from(!found) })
 }
 
 #[cfg(test)]

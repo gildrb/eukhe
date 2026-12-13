@@ -3,6 +3,7 @@
 //! expansion of unquoted `*`, `?`, `[`. A pattern that matches nothing
 //! stays as written, as in bash.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -29,39 +30,24 @@ struct Field {
 impl Field {
     fn push(&mut self, c: char, quoting: Quoting) {
         self.text.push(c);
-        match quoting {
-            Quoting::Bare => match c {
-                '*' | '?' | '[' => {
-                    self.glob = true;
-                    self.pattern.push(c);
-                }
-                '{' | '}' | '\\' | ',' => {
-                    self.pattern.push('\\');
-                    self.pattern.push(c);
-                }
-                c => self.pattern.push(c),
-            },
-            Quoting::Quoted => {
-                if matches!(c, '*' | '?' | '[' | ']' | '{' | '}' | '\\' | '!' | ',') {
-                    self.pattern.push('\\');
-                }
-                self.pattern.push(c);
-            }
+        let meta = matches!(c, '*' | '?' | '[');
+        self.glob |= quoting == Quoting::Bare && meta;
+        if matches!(c, '{' | '}' | '\\' | ',')
+            || (quoting == Quoting::Quoted && (meta || matches!(c, ']' | '!')))
+        {
+            self.pattern.push('\\');
         }
+        self.pattern.push(c);
     }
 }
 
 impl Scope<'_> {
-    fn value(&self, part: &Part) -> String {
+    fn value<'a>(&'a self, part: &'a Part) -> Cow<'a, str> {
         match part {
-            Part::Lit { text, .. } => text.clone(),
-            Part::Var { name, .. } => self.vars.get(name).cloned().unwrap_or_default(),
-            Part::Status { .. } => self.status.to_string(),
-            Part::Tilde => self
-                .vars
-                .get("HOME")
-                .cloned()
-                .unwrap_or_else(|| "~".to_string()),
+            Part::Lit { text, .. } => Cow::Borrowed(text),
+            Part::Var { name, .. } => Cow::Borrowed(self.vars.get(name).map_or("", String::as_str)),
+            Part::Status { .. } => Cow::Owned(self.status.to_string()),
+            Part::Tilde => Cow::Borrowed(self.vars.get("HOME").map_or("~", String::as_str)),
         }
     }
 
@@ -76,26 +62,9 @@ impl Scope<'_> {
         let mut done = Vec::new();
         let mut field: Option<Field> = None;
         for part in &word.parts {
-            match part {
-                Part::Lit { text, quoting } => {
-                    let current = field.get_or_insert_with(Field::default);
-                    for c in text.chars() {
-                        current.push(c, *quoting);
-                    }
-                }
-                Part::Var {
-                    quoting: Quoting::Quoted,
-                    ..
-                }
-                | Part::Status {
-                    quoting: Quoting::Quoted,
-                }
-                | Part::Tilde => {
-                    let current = field.get_or_insert_with(Field::default);
-                    for c in self.value(part).chars() {
-                        current.push(c, Quoting::Quoted);
-                    }
-                }
+            let value = self.value(part);
+            let quoting = match part {
+                Part::Lit { quoting, .. } => *quoting,
                 Part::Var {
                     quoting: Quoting::Bare,
                     ..
@@ -103,7 +72,6 @@ impl Scope<'_> {
                 | Part::Status {
                     quoting: Quoting::Bare,
                 } => {
-                    let value = self.value(part);
                     for (at, piece) in value.split([' ', '\t', '\n']).enumerate() {
                         if at > 0 {
                             done.extend(field.take());
@@ -114,7 +82,20 @@ impl Scope<'_> {
                                 .push(c, Quoting::Bare);
                         }
                     }
+                    continue;
                 }
+                Part::Var {
+                    quoting: Quoting::Quoted,
+                    ..
+                }
+                | Part::Status {
+                    quoting: Quoting::Quoted,
+                }
+                | Part::Tilde => Quoting::Quoted,
+            };
+            let current = field.get_or_insert_with(Field::default);
+            for c in value.chars() {
+                current.push(c, quoting);
             }
         }
         done.extend(field);
@@ -137,13 +118,12 @@ impl Scope<'_> {
 
 /// The segment holds an unescaped pattern character.
 fn has_meta(pattern: &str) -> bool {
-    let mut escaped = false;
-    for c in pattern.chars() {
-        match (escaped, c) {
-            (true, _) => escaped = false,
-            (false, '\\') => escaped = true,
-            (false, '*' | '?' | '[') => return true,
-            (false, _) => {}
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else if matches!(c, '*' | '?' | '[') {
+            return true;
         }
     }
     false
@@ -151,9 +131,7 @@ fn has_meta(pattern: &str) -> bool {
 
 /// Join a path prefix and a name.
 fn join(base: &str, name: &str) -> String {
-    if base.is_empty() {
-        name.to_string()
-    } else if base.ends_with('/') {
+    if base.is_empty() || base.ends_with('/') {
         format!("{base}{name}")
     } else {
         format!("{base}/{name}")
@@ -213,7 +191,7 @@ mod tests {
     /// The fields of every word of the script's first command.
     fn expand(script: &str, scope: &Scope<'_>) -> Vec<String> {
         let list = parse(script).unwrap();
-        list[0].first.commands[0]
+        list[0].commands[0]
             .words
             .iter()
             .flat_map(|word| scope.fields(word))

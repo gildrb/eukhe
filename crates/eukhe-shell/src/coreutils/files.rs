@@ -1,20 +1,20 @@
 //! `ls`, `mkdir`, `rm`, `rmdir`, `touch`, `cp`, `mv`.
 
+use std::io::Write as _;
 use std::path::Path;
 
-use super::{flags, reason, Output};
+use super::{reason, Options, Output};
 
 /// `ls` with `-1`, `-a`, `-A`: one name per line, as when its output is
 /// not a terminal.
-pub(super) fn ls(args: &[String], cwd: &Path) -> Option<Output> {
-    let (set, operands) = flags(args, "1aA")?;
-    let dot = ".".to_string();
-    let mut operands = if operands.is_empty() {
-        vec![&dot]
-    } else {
-        operands
-    };
-    operands.sort();
+pub(super) fn ls(options: Options<'_>, cwd: &Path) -> Output {
+    let Options {
+        set, mut operands, ..
+    } = options;
+    if operands.is_empty() {
+        operands.push(".");
+    }
+    operands.sort_unstable();
     let mut out = Output::default();
     let (mut files, mut dirs) = (Vec::new(), Vec::new());
     for operand in operands {
@@ -29,48 +29,31 @@ pub(super) fn ls(args: &[String], cwd: &Path) -> Option<Output> {
         }
     }
     let headers = files.len() + dirs.len() > 1;
-    let mut sections = Vec::new();
-    if !files.is_empty() {
-        sections.push(
-            files
-                .iter()
-                .flat_map(|file| {
-                    [
-                        file.as_str(),
-                        "
-",
-                    ]
-                })
-                .collect::<String>(),
-        );
+    for file in files {
+        let _ = writeln!(out.stdout, "{file}");
     }
+    let hidden = set.contains(['a', 'A']);
     for dir in dirs {
         match std::fs::read_dir(cwd.join(dir)) {
             Ok(entries) => {
                 let mut names: Vec<String> = entries
                     .filter_map(Result::ok)
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| !name.starts_with('.') || set.contains('a') || set.contains('A'))
+                    .filter(|name| hidden || !name.starts_with('.'))
                     .collect();
                 names.sort();
-                if set.contains('a') {
-                    names.splice(0..0, [".".to_string(), "..".to_string()]);
+                if headers {
+                    if !out.stdout.is_empty() {
+                        out.stdout.push(b'\n');
+                    }
+                    let _ = writeln!(out.stdout, "{dir}:");
                 }
-                let listing: String = names
-                    .iter()
-                    .flat_map(|name| {
-                        [
-                            name.as_str(),
-                            "
-",
-                        ]
-                    })
-                    .collect();
-                sections.push(if headers {
-                    format!("{dir}:\n{listing}")
-                } else {
-                    listing
-                });
+                if set.contains('a') {
+                    out.stdout.extend_from_slice(b".\n..\n");
+                }
+                for name in names {
+                    let _ = writeln!(out.stdout, "{name}");
+                }
             }
             Err(error) => out.fail(
                 "ls",
@@ -79,37 +62,52 @@ pub(super) fn ls(args: &[String], cwd: &Path) -> Option<Output> {
             ),
         }
     }
-    out.stdout = sections.join("\n").into_bytes();
-    Some(out)
+    out
 }
 
-pub(super) fn mkdir(args: &[String], cwd: &Path) -> Option<Output> {
-    let (set, operands) = flags(args, "p")?;
+/// Apply a change to every operand, reporting failures in operand order.
+fn change(
+    name: &str,
+    action: &str,
+    operands: Vec<&str>,
+    cwd: &Path,
+    apply: impl Fn(&Path) -> std::io::Result<()>,
+) -> Output {
     let mut out = Output::default();
     for operand in operands {
-        let path = cwd.join(operand);
-        let made = if set.contains('p') {
-            std::fs::create_dir_all(&path)
-        } else {
-            std::fs::create_dir(&path)
-        };
-        if let Err(error) = made {
+        if let Err(error) = apply(&cwd.join(operand)) {
             out.fail(
-                "mkdir",
-                &format!("cannot create directory '{operand}': {}", reason(&error)),
+                name,
+                &format!("{action} '{operand}': {}", reason(&error)),
                 1,
             );
         }
     }
-    Some(out)
+    out
 }
 
-pub(super) fn rm(args: &[String], cwd: &Path) -> Option<Output> {
-    let (set, operands) = flags(args, "rRf")?;
-    let recursive = set.contains('r') || set.contains('R');
-    let force = set.contains('f');
+pub(super) fn mkdir(options: Options<'_>, cwd: &Path) -> Output {
+    let parents = options.set.contains('p');
+    change(
+        "mkdir",
+        "cannot create directory",
+        options.operands,
+        cwd,
+        |path| {
+            if parents {
+                std::fs::create_dir_all(path)
+            } else {
+                std::fs::create_dir(path)
+            }
+        },
+    )
+}
+
+pub(super) fn rm(options: Options<'_>, cwd: &Path) -> Output {
+    let recursive = options.set.contains(['r', 'R']);
+    let force = options.set.contains('f');
     let mut out = Output::default();
-    for operand in operands {
+    for operand in options.operands {
         let path = cwd.join(operand);
         if recursive && std::fs::canonicalize(&path).is_ok_and(|real| real.parent().is_none()) {
             out.fail(
@@ -119,58 +117,43 @@ pub(super) fn rm(args: &[String], cwd: &Path) -> Option<Output> {
             );
             continue;
         }
-        let removed = match std::fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() && recursive => std::fs::remove_dir_all(&path),
-            Ok(meta) if meta.is_dir() => Err(std::io::ErrorKind::IsADirectory.into()),
-            Ok(_) => std::fs::remove_file(&path),
-            Err(error) => Err(error),
-        };
-        match removed {
-            Ok(()) => {}
-            Err(error) if force && error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => out.fail(
+        let removed = std::fs::symlink_metadata(&path).and_then(|meta| {
+            if !meta.is_dir() {
+                std::fs::remove_file(&path)
+            } else if recursive {
+                std::fs::remove_dir_all(&path)
+            } else {
+                Err(std::io::ErrorKind::IsADirectory.into())
+            }
+        });
+        if let Err(error) = removed {
+            if force && error.kind() == std::io::ErrorKind::NotFound {
+                continue;
+            }
+            out.fail(
                 "rm",
                 &format!("cannot remove '{operand}': {}", reason(&error)),
                 1,
-            ),
-        }
-    }
-    Some(out)
-}
-
-pub(super) fn rmdir(args: &[String], cwd: &Path) -> Option<Output> {
-    let (_, operands) = flags(args, "")?;
-    let mut out = Output::default();
-    for operand in operands {
-        if let Err(error) = std::fs::remove_dir(cwd.join(operand)) {
-            out.fail(
-                "rmdir",
-                &format!("failed to remove '{operand}': {}", reason(&error)),
-                1,
             );
         }
     }
-    Some(out)
+    out
 }
 
-pub(super) fn touch(args: &[String], cwd: &Path) -> Option<Output> {
-    let (_, operands) = flags(args, "")?;
-    let mut out = Output::default();
-    for operand in operands {
-        let touched = std::fs::OpenOptions::new()
+pub(super) fn rmdir(options: Options<'_>, cwd: &Path) -> Output {
+    change("rmdir", "failed to remove", options.operands, cwd, |path| {
+        std::fs::remove_dir(path)
+    })
+}
+
+pub(super) fn touch(options: Options<'_>, cwd: &Path) -> Output {
+    change("touch", "cannot touch", options.operands, cwd, |path| {
+        std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(cwd.join(operand))
-            .and_then(|file| file.set_modified(std::time::SystemTime::now()));
-        if let Err(error) = touched {
-            out.fail(
-                "touch",
-                &format!("cannot touch '{operand}': {}", reason(&error)),
-                1,
-            );
-        }
-    }
-    Some(out)
+            .open(path)
+            .and_then(|file| file.set_modified(std::time::SystemTime::now()))
+    })
 }
 
 /// Copy `from` to `to`, directories whole.
@@ -189,81 +172,61 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// The sources and where each goes: into the last operand when it is a
 /// directory, else onto it (one source only).
-fn moves<'a>(
+fn transfer(
     name: &str,
-    operands: &[&'a String],
+    mut operands: Vec<&str>,
     cwd: &Path,
-    out: &mut Output,
-) -> Vec<(&'a String, std::path::PathBuf)> {
-    let Some((target, sources)) = operands.split_last() else {
+    apply: impl Fn(&Path, &Path, &str) -> Result<(), String>,
+) -> Output {
+    let mut out = Output::default();
+    let Some(target) = operands.pop() else {
         out.fail(name, "missing file operand", 1);
-        return Vec::new();
+        return out;
     };
-    if sources.is_empty() {
+    if operands.is_empty() {
         out.fail(
             name,
             &format!("missing destination file operand after '{target}'"),
             1,
         );
-        return Vec::new();
+        return out;
     }
     let target_path = cwd.join(target);
-    if target_path.is_dir() {
-        sources
-            .iter()
-            .map(|source| {
-                let file = Path::new(source.as_str())
-                    .file_name()
-                    .map_or_else(|| target_path.clone(), |file| target_path.join(file));
-                (*source, file)
-            })
-            .collect()
-    } else if let [source] = sources {
-        vec![(*source, target_path)]
-    } else {
+    let directory = target_path.is_dir();
+    if !directory && operands.len() > 1 {
         out.fail(name, &format!("target '{target}': Not a directory"), 1);
-        Vec::new()
+        return out;
     }
+    for source in operands {
+        let child = Path::new(source).file_name().filter(|_| directory);
+        let destination = child.map(|file| target_path.join(file));
+        if let Err(text) = apply(
+            &cwd.join(source),
+            destination.as_deref().unwrap_or(&target_path),
+            source,
+        ) {
+            out.fail(name, &text, 1);
+        }
+    }
+    out
 }
 
-pub(super) fn cp(args: &[String], cwd: &Path) -> Option<Output> {
-    let (set, operands) = flags(args, "rR")?;
-    let recursive = set.contains('r') || set.contains('R');
-    let mut out = Output::default();
-    for (source, target) in moves("cp", &operands, cwd, &mut out) {
-        let from = cwd.join(source);
+pub(super) fn cp(options: Options<'_>, cwd: &Path) -> Output {
+    let recursive = options.set.contains(['r', 'R']);
+    transfer("cp", options.operands, cwd, |from, target, source| {
         if !recursive && from.is_dir() {
-            out.fail(
-                "cp",
-                &format!("-r not specified; omitting directory '{source}'"),
-                1,
-            );
-            continue;
+            return Err(format!("-r not specified; omitting directory '{source}'"));
         }
-        if let Err(error) = copy_tree(&from, &target) {
-            out.fail(
-                "cp",
-                &format!("cannot copy '{source}': {}", reason(&error)),
-                1,
-            );
-        }
-    }
-    Some(out)
+        copy_tree(from, target)
+            .map_err(|error| format!("cannot copy '{source}': {}", reason(&error)))
+    })
 }
 
-pub(super) fn mv(args: &[String], cwd: &Path) -> Option<Output> {
-    let (_, operands) = flags(args, "")?;
-    let mut out = Output::default();
-    for (source, target) in moves("mv", &operands, cwd, &mut out) {
-        if let Err(error) = std::fs::rename(cwd.join(source), &target) {
-            out.fail(
-                "mv",
-                &format!("cannot move '{source}': {}", reason(&error)),
-                1,
-            );
-        }
-    }
-    Some(out)
+pub(super) fn mv(options: Options<'_>, cwd: &Path) -> Output {
+    transfer("mv", options.operands, cwd, |from, target, source| {
+        std::fs::rename(from, target)
+            .map_err(|error| format!("cannot move '{source}': {}", reason(&error)))
+    })
 }
 
 #[cfg(test)]

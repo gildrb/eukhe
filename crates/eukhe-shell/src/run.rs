@@ -223,7 +223,11 @@ struct Chunk {
 /// external program.
 enum Builtin {
     Ran(i32),
-    External(Wired),
+    External {
+        argv: Vec<String>,
+        cwd: PathBuf,
+        wired: Wired,
+    },
 }
 
 /// Kills an external command's process group when the command is
@@ -379,22 +383,18 @@ impl Shell {
                 };
             }
         };
-        for chain in &list {
-            let planned = self.plan(&chain.first, steps.len() as u64, paths);
+        for pipeline in &list {
+            let runs = match pipeline.link {
+                Link::Always => true,
+                Link::And => self.status == 0,
+                Link::Or => self.status != 0,
+            };
+            if !runs {
+                continue;
+            }
+            let planned = self.plan(pipeline, steps.len() as u64, paths);
             if let Some(end) = self.pipeline(planned, hooks, sink, &mut steps).await {
                 return Ran { steps, end };
-            }
-            for (link, pipeline) in &chain.rest {
-                let runs = match link {
-                    Link::And => self.status == 0,
-                    Link::Or => self.status != 0,
-                };
-                if runs {
-                    let planned = self.plan(pipeline, steps.len() as u64, paths);
-                    if let Some(end) = self.pipeline(planned, hooks, sink, &mut steps).await {
-                        return Ran { steps, end };
-                    }
-                }
             }
         }
         Ran {
@@ -573,13 +573,7 @@ impl Shell {
                 } else {
                     fd.to_string()
                 };
-                let target = match op {
-                    RedirectOp::Dup(_) => target.clone(),
-                    RedirectOp::Read(_) | RedirectOp::Write(_) | RedirectOp::Append(_) => {
-                        quote(target)
-                    }
-                };
-                words.push(format!("{prefix}{sign}{target}"));
+                words.push(format!("{prefix}{sign}{}", quote(target)));
             }
             plan.stages.push(Planned {
                 step,
@@ -648,45 +642,45 @@ impl Shell {
         for stage in &planned {
             sink.begin(stage.step, &stage.command);
         }
-        let statuses = self.launch(&planned, place, sink).await;
-        for (stage, status) in planned.into_iter().zip(statuses) {
-            sink.end(stage.step, status);
-            self.status = status;
-            let exits = place == Place::Alone && stage.argv.first().is_some_and(|n| n == "exit");
-            let ran = StepRun {
-                step: stage.step,
-                command: stage.command,
-                effects: stage.effects,
-                status,
-            };
-            hooks.ran(&ran).await;
-            steps.push(ran);
-            if exits {
-                return Some(End::Exited { status });
-            }
+        let exits =
+            place == Place::Alone && planned[0].argv.first().is_some_and(|name| name == "exit");
+        let first = steps.len();
+        self.launch(planned, place, sink, steps).await;
+        for ran in &steps[first..] {
+            sink.end(ran.step, ran.status);
+            self.status = ran.status;
+            hooks.ran(ran).await;
         }
-        None
+        exits.then_some(End::Exited {
+            status: self.status,
+        })
     }
 
     /// Run a pipeline's commands together, each one's stdout the next
     /// one's stdin, and stream what reaches the script's stdout and stderr
-    /// to `sink`; each command's status, once every command ended and its
-    /// output arrived.
-    async fn launch(&mut self, planned: &[Planned], place: Place, sink: &impl Sink) -> Vec<i32> {
+    /// to `sink`. Append the steps in pipeline order and fill in their
+    /// statuses as each command ends.
+    async fn launch(
+        &mut self,
+        planned: Vec<Planned>,
+        place: Place,
+        sink: &impl Sink,
+        steps: &mut Vec<StepRun>,
+    ) {
         let (chunks, mut arrived) = mpsc::channel::<Chunk>(16);
         let mut readers = JoinSet::new();
         let mut running = JoinSet::new();
-        // A command whose task fails without a status failed.
-        let mut statuses = vec![1; planned.len()];
+        let count = planned.len();
+        steps.reserve(count);
         let env: std::sync::Arc<[(String, String)]> = self
             .exported
             .iter()
             .filter_map(|key| self.vars.get(key).map(|value| (key.clone(), value.clone())))
             .collect();
         let mut next_stdin: Option<File> = None;
-        for (at, stage) in planned.iter().enumerate() {
+        for (index, stage) in planned.into_iter().enumerate() {
             let stdin = next_stdin.take();
-            let wired = if at + 1 == planned.len() {
+            let wired = if index + 1 == count {
                 Ok(Target::Capture(Stream::Stdout))
             } else {
                 std::io::pipe().map(|(reader, writer)| {
@@ -695,7 +689,15 @@ impl Shell {
                 })
             }
             .map_err(|source| WireError::Pipe { source })
-            .and_then(|stdout| self.wire(stage, stdin, stdout, &chunks, &mut readers));
+            .and_then(|stdout| self.wire(&stage, stdin, stdout, &chunks, &mut readers));
+            let at = steps.len();
+            steps.push(StepRun {
+                step: stage.step,
+                command: stage.command,
+                effects: stage.effects,
+                // A command whose task fails without a status failed.
+                status: 1,
+            });
             let mut wired = match wired {
                 Ok(wired) => wired,
                 Err(error) => {
@@ -706,14 +708,17 @@ impl Shell {
             if let Some((status, message)) = self.state(&stage.argv, &stage.assigns, place) {
                 // A closed stderr loses only the message.
                 let _ = wired.stderr.write_all(message.as_bytes());
-                statuses[at] = status;
+                steps[at].status = status;
                 continue;
             }
-            let argv = stage.argv.clone();
             let env = std::sync::Arc::clone(&env);
-            let assigns = stage.assigns.clone();
             let cwd = self.cwd.clone();
-            running.spawn(async move { (at, command(argv, env, assigns, cwd, wired).await) });
+            running.spawn(async move {
+                (
+                    at,
+                    command(stage.argv, env, stage.assigns, cwd, wired).await,
+                )
+            });
         }
         drop(chunks);
         while let Some(chunk) = arrived.recv().await {
@@ -721,11 +726,10 @@ impl Shell {
         }
         while let Some(joined) = running.join_next().await {
             match joined {
-                Ok((at, status)) => statuses[at] = status,
+                Ok((at, status)) => steps[at].status = status,
                 Err(error) => tracing::warn!(%error, "a step's task failed"),
             }
         }
-        statuses
     }
 
     /// The streams of `stage`: `stdin` (the pipe from the command before
@@ -817,56 +821,47 @@ impl Shell {
         };
         match name.as_str() {
             "cd" => {
-                let target = match operands.first() {
-                    Some(dir) => self.cwd.join(dir),
-                    None => PathBuf::from(self.vars.get("HOME").cloned().unwrap_or_default()),
+                let target = operands.first().map_or_else(
+                    || PathBuf::from(self.vars.get("HOME").map_or("", String::as_str)),
+                    |dir| self.cwd.join(dir),
+                );
+                let Some(dir) = std::fs::canonicalize(target)
+                    .ok()
+                    .filter(|dir| dir.is_dir())
+                else {
+                    let shown = operands.first().map_or("~", String::as_str);
+                    return Some((1, format!("cd: {shown}: No such directory\n")));
                 };
-                match std::fs::canonicalize(&target) {
-                    Ok(dir) if dir.is_dir() => {
-                        if place == Place::Alone {
-                            self.cwd = dir;
-                        }
-                        Some((0, String::new()))
-                    }
-                    Ok(_) | Err(_) => {
-                        let shown = operands.first().map_or("~", String::as_str);
-                        Some((1, format!("cd: {shown}: No such directory\n")))
-                    }
+                if place == Place::Alone {
+                    self.cwd = dir;
                 }
             }
-            "export" | "unset" => {
-                if place == Place::Alone {
-                    for arg in operands {
-                        let (key, value) = match arg.split_once('=') {
-                            Some((key, value)) => (key, Some(value)),
-                            None => (arg.as_str(), None),
-                        };
-                        match (name.as_str(), value) {
-                            ("export", Some(value)) => {
-                                self.vars.insert(key.to_string(), value.to_string());
-                                self.exported.insert(key.to_string());
-                            }
-                            ("export", None) => {
-                                self.exported.insert(key.to_string());
-                            }
-                            (_, _) => {
-                                self.vars.remove(key);
-                                self.exported.remove(key);
-                            }
-                        }
-                    }
+            "export" | "unset" if place == Place::Piped => {}
+            "export" => {
+                for arg in operands {
+                    let key = arg.split_once('=').map_or(arg.as_str(), |(key, value)| {
+                        self.vars.insert(key.to_string(), value.to_string());
+                        key
+                    });
+                    self.exported.insert(key.to_string());
                 }
-                Some((0, String::new()))
+            }
+            "unset" => {
+                for arg in operands {
+                    let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
+                    self.vars.remove(key);
+                    self.exported.remove(key);
+                }
             }
             "exit" => {
-                let status = match operands.first() {
-                    Some(code) => code.parse().unwrap_or(2),
-                    None => self.status,
-                };
-                Some((status, String::new()))
+                let status = operands
+                    .first()
+                    .map_or(self.status, |code| code.parse().unwrap_or(2));
+                return Some((status, String::new()));
             }
-            _ => None,
+            _ => return None,
         }
+        Some((0, String::new()))
     }
 }
 
@@ -879,46 +874,34 @@ async fn command(
     env: std::sync::Arc<[(String, String)]>,
     assigns: Vec<(String, String)>,
     cwd: PathBuf,
-    wired: Wired,
+    mut wired: Wired,
 ) -> i32 {
-    let builtin = {
-        let (argv, cwd) = (argv.clone(), cwd.clone());
-        tokio::task::spawn_blocking(move || {
-            let Wired {
-                mut stdin,
-                mut stdout,
-                mut stderr,
-            } = wired;
-            let mut empty = std::io::empty();
-            let input: &mut dyn Read = match &mut stdin {
-                Some(file) => file,
-                None => &mut empty,
-            };
-            let status = coreutils::run(
-                &argv,
-                &cwd,
-                &mut Io {
-                    stdin: input,
-                    stdout: &mut stdout,
-                    stderr: &mut stderr,
-                },
-            );
-            // The streams close here when the coreutil ran: a reader
-            // before it sees the closed pipe and ends.
-            match status {
-                Some(status) => Builtin::Ran(status),
-                None => Builtin::External(Wired {
-                    stdin,
-                    stdout,
-                    stderr,
-                }),
-            }
-        })
-        .await
-    };
-    let wired = match builtin {
+    let builtin = tokio::task::spawn_blocking(move || {
+        let mut empty = std::io::empty();
+        let input: &mut dyn Read = match &mut wired.stdin {
+            Some(file) => file,
+            None => &mut empty,
+        };
+        let status = coreutils::run(
+            &argv,
+            &cwd,
+            &mut Io {
+                stdin: input,
+                stdout: &mut wired.stdout,
+                stderr: &mut wired.stderr,
+            },
+        );
+        // The streams close here when the coreutil ran: a reader
+        // before it sees the closed pipe and ends.
+        match status {
+            Some(status) => Builtin::Ran(status),
+            None => Builtin::External { argv, cwd, wired },
+        }
+    })
+    .await;
+    let (argv, cwd, wired) = match builtin {
         Ok(Builtin::Ran(status)) => return status,
-        Ok(Builtin::External(wired)) => wired,
+        Ok(Builtin::External { argv, cwd, wired }) => (argv, cwd, wired),
         Err(error) => {
             tracing::warn!(%error, "an own coreutil's thread failed");
             return 1;

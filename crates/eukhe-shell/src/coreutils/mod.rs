@@ -38,9 +38,8 @@ pub(crate) struct Output {
 
 impl Output {
     /// Add a `name: message` line to stderr and fail with `status`.
-    fn fail(&mut self, name: &str, message: &str, status: i32) {
-        self.stderr
-            .extend_from_slice(format!("{name}: {message}\n").as_bytes());
+    fn fail(&mut self, name: &str, text: &str, status: i32) {
+        message(&mut self.stderr, name, text);
         self.status = status;
     }
 
@@ -70,26 +69,6 @@ fn broken(name: &str, error: &std::io::Error, stderr: &mut dyn Write) -> i32 {
     1
 }
 
-/// A failed copy: reading the input or writing the output.
-enum Failure {
-    Read(std::io::Error),
-    Write(std::io::Error),
-}
-
-/// Copy `from` to `to` as it arrives.
-fn copy(from: &mut dyn Read, to: &mut dyn Write) -> Result<(), Failure> {
-    let mut buffer = [0u8; 16 * 1024];
-    loop {
-        let read = match from.read(&mut buffer) {
-            Ok(0) => return Ok(()),
-            Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(Failure::Read(error)),
-        };
-        to.write_all(&buffer[..read]).map_err(Failure::Write)?;
-    }
-}
-
 /// GNU's wording of an I/O error.
 fn reason(error: &std::io::Error) -> String {
     match error.kind() {
@@ -104,59 +83,78 @@ fn reason(error: &std::io::Error) -> String {
     }
 }
 
-/// Single-letter flags from `args` while they are in `allowed`; the
-/// operands after them (`--` ends the flags). `None` for any other flag.
-fn flags<'a>(args: &'a [String], allowed: &str) -> Option<(String, Vec<&'a String>)> {
-    let mut set = String::new();
-    let mut operands = Vec::new();
-    let mut ended = false;
-    for arg in args {
-        if ended || arg == "-" || !arg.starts_with('-') {
-            operands.push(arg);
-        } else if arg == "--" {
-            ended = true;
-        } else {
-            for flag in arg[1..].chars() {
-                if !allowed.contains(flag) {
-                    return None;
-                }
-                set.push(flag);
+#[derive(Default)]
+struct Options<'a> {
+    set: String,
+    operands: Vec<&'a str>,
+    patterns: Vec<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+enum Syntax {
+    Short(&'static str),
+    Grep,
+}
+
+/// Single-letter flags and operands, interspersed until `--`. Only grep
+/// accepts `-e PATTERN` and `--color`; unsupported flags defer the whole
+/// operation to the external command before any I/O.
+fn options(args: &[String], syntax: Syntax) -> Option<Options<'_>> {
+    let allowed = match syntax {
+        Syntax::Short(letters) => letters,
+        Syntax::Grep => "ivnclqsrRFEwxhH",
+    };
+    let mut parsed = Options::default();
+    let mut rest = args.iter().map(String::as_str);
+    while let Some(arg) = rest.next() {
+        if arg == "--" {
+            parsed.operands.extend(rest);
+            break;
+        }
+        if arg == "-" || !arg.starts_with('-') {
+            parsed.operands.push(arg);
+        } else if matches!(syntax, Syntax::Grep) && arg == "-e" {
+            parsed.patterns.push(rest.next()?);
+        } else if !(matches!(syntax, Syntax::Grep) && arg.starts_with("--color")) {
+            let flags = &arg[1..];
+            if !flags.chars().all(|flag| allowed.contains(flag)) {
+                return None;
             }
+            parsed.set.push_str(flags);
         }
     }
-    Some((set, operands))
+    Some(parsed)
 }
 
 /// Run `words` in process on `io`: its exit status, or `None` (before
 /// any I/O) when it needs the external program.
 pub(crate) fn run(words: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
     let (name, args) = words.split_first()?;
-    let done = |out: Output, io: &mut Io| out.deliver(name, io);
-    match name.as_str() {
-        "true" | ":" => Some(0),
-        "false" => Some(1),
-        "echo" => text::echo(args).map(|out| done(out, io)),
-        "pwd" => args.is_empty().then(|| {
-            let out = Output {
-                stdout: format!("{}\n", cwd.display()).into_bytes(),
-                ..Output::default()
-            };
-            done(out, io)
+    let files = |allowed, command: fn(Options<'_>, &Path) -> Output| {
+        options(args, Syntax::Short(allowed)).map(|opts| command(opts, cwd))
+    };
+    let out = match name.as_str() {
+        "true" | ":" => return Some(0),
+        "false" => return Some(1),
+        "echo" => text::echo(args),
+        "pwd" if args.is_empty() => Some(Output {
+            stdout: format!("{}\n", cwd.display()).into_bytes(),
+            ..Output::default()
         }),
-        "cat" => text::cat(args, cwd, io),
-        "head" => text::head_tail(text::End::Head, args, cwd, io),
-        "tail" => text::head_tail(text::End::Tail, args, cwd, io),
-        "wc" => text::wc(args, cwd, io),
-        "ls" => files::ls(args, cwd).map(|out| done(out, io)),
-        "mkdir" => files::mkdir(args, cwd).map(|out| done(out, io)),
-        "rm" => files::rm(args, cwd).map(|out| done(out, io)),
-        "rmdir" => files::rmdir(args, cwd).map(|out| done(out, io)),
-        "touch" => files::touch(args, cwd).map(|out| done(out, io)),
-        "cp" => files::cp(args, cwd).map(|out| done(out, io)),
-        "mv" => files::mv(args, cwd).map(|out| done(out, io)),
-        "grep" => grep::grep(args, cwd, io),
+        "cat" => return text::cat(args, cwd, io),
+        "head" | "tail" => return text::head_tail(name, args, cwd, io),
+        "wc" => return text::wc(args, cwd, io),
+        "grep" => return grep::grep(args, cwd, io),
+        "ls" => files("1aA", files::ls),
+        "mkdir" => files("p", files::mkdir),
+        "rm" => files("rRf", files::rm),
+        "rmdir" => files("", files::rmdir),
+        "touch" => files("", files::touch),
+        "cp" => files("rR", files::cp),
+        "mv" => files("", files::mv),
         _ => None,
-    }
+    }?;
+    Some(out.deliver(name, io))
 }
 
 /// [`run`] on `stdin`, with its output kept.
@@ -177,4 +175,54 @@ fn captured(words: &[String], cwd: &Path, stdin: &[u8]) -> Option<Output> {
         stderr,
         status,
     })
+}
+
+#[test]
+fn option_boundaries_and_partial_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    std::fs::write(cwd.join("-n"), b"one\ntwo").unwrap();
+    let run = |words: &[&str]| {
+        let argv: Vec<_> = words.iter().map(ToString::to_string).collect();
+        captured(&argv, cwd, b"one\ntwo\nthree")
+    };
+    let output = |stdout: &str, stderr: &str, status| {
+        Some(Output {
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+            status,
+        })
+    };
+    assert_eq!(
+        run(&["cat", "missing", "-", "--", "-n"]),
+        output(
+            "one\ntwo\nthreeone\ntwo",
+            "cat: missing: No such file or directory\n",
+            1
+        )
+    );
+    assert_eq!(run(&["wc", "-w", "--", "-n"]), output("2 -n\n", "", 0));
+    assert_eq!(run(&["wc", "-ll"]), None);
+    assert_eq!(run(&["head", "-2", "-", "-n1"]), output("one\n", "", 0));
+    assert_eq!(run(&["tail", "-n", "2"]), output("two\nthree", "", 0));
+    assert_eq!(run(&["tail", "--", "-n"]), None);
+    assert_eq!(
+        run(&["head", "missing"]),
+        output(
+            "",
+            "head: cannot open 'missing' for reading: No such file or directory\n",
+            1
+        )
+    );
+    assert_eq!(run(&["grep", "-e", "--", "--", "-n"]), output("", "", 1));
+    assert_eq!(
+        run(&["grep", "-qlc", "one", "missing", "-"]),
+        output("", "grep: missing: No such file or directory\n", 0)
+    );
+    assert_eq!(run(&["touch", "later", "-x"]), None);
+    assert!(!cwd.join("later").exists());
+    assert_eq!(
+        run(&["mv", "one", "two", "missing"]),
+        output("", "mv: target 'missing': Not a directory\n", 1)
+    );
 }
