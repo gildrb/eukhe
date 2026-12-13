@@ -936,12 +936,7 @@ impl FacetKernel {
         try_join_all(readiness).await?;
 
         self.set_phase(GenerationPhase::Activating);
-        for id in &order {
-            let runtime = lock(&self.inner.state).facets.get(id).cloned();
-            if let Some(runtime) = runtime {
-                runtime.lifecycle.activate().await?;
-            }
-        }
+        activate_records(&ordered_by(&order, &records)).await?;
         self.set_phase(GenerationPhase::Active);
         Ok(())
     }
@@ -984,21 +979,10 @@ impl FacetKernel {
 
         let candidate_order: Vec<Arc<FacetRuntime>> = {
             let state = lock(&self.inner.state);
-            state
-                .activation_order
-                .iter()
-                .filter_map(|id| {
-                    candidates
-                        .iter()
-                        .find(|candidate| &candidate.facet_id == id)
-                        .cloned()
-                })
-                .collect()
+            ordered_by(&state.activation_order, &candidates)
         };
         let activation = async {
-            for candidate in &candidate_order {
-                candidate.lifecycle.activate().await?;
-            }
+            activate_records(&candidate_order).await?;
             for candidate in &candidate_order {
                 self.validate_replacement_provisions(&lock(&candidate.provisions))?;
             }
@@ -1351,11 +1335,9 @@ impl FacetKernel {
         for provision in self.provisions() {
             match provision.as_ref() {
                 FacetProvision::LocalSingleton(service, implementation) => {
-                    if self.inner.slots.has_singleton(service.id()) {
-                        self.inner
-                            .slots
-                            .bind_singleton(service.id(), implementation.target());
-                    }
+                    self.inner
+                        .slots
+                        .bind_singleton(service.id(), implementation.target());
                 }
                 FacetProvision::RemoteSingleton(service, _) => {
                     if self.inner.slots.has_singleton(service.id()) {
@@ -1501,6 +1483,27 @@ async fn dispose_facet_records(records: &[Arc<FacetRuntime>]) -> Vec<ChordError>
         }
     }
     errors
+}
+
+/// The records whose facet IDs `order` lists, in that order.
+fn ordered_by(order: &[String], records: &[Arc<FacetRuntime>]) -> Vec<Arc<FacetRuntime>> {
+    order
+        .iter()
+        .filter_map(|id| {
+            records
+                .iter()
+                .find(|record| &record.facet_id == id)
+                .cloned()
+        })
+        .collect()
+}
+
+/// Activate each record in order; the first failure aborts the sequence.
+async fn activate_records(records: &[Arc<FacetRuntime>]) -> Result<(), ChordError> {
+    for record in records {
+        record.lifecycle.activate().await?;
+    }
+    Ok(())
 }
 
 struct Provider<'a> {
