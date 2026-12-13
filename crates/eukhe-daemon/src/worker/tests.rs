@@ -127,6 +127,7 @@ fn texts_of(messages: &[Value], wanted: &str) -> Vec<String> {
 /// Poll the transcript until it satisfies `done`.
 async fn wait_messages(worker: &Worker, done: impl Fn(&[Value]) -> bool) -> Vec<Value> {
     let deadline = Instant::now() + DEADLINE;
+
     loop {
         let messages = messages(worker).await;
         if done(&messages) {
@@ -138,6 +139,38 @@ async fn wait_messages(worker: &Worker, done: impl Fn(&[Value]) -> bool) -> Vec<
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// `replace_acp_mcp_servers`: the reply rides the dispatch surface's
+/// plain-reply shape (success carries no data; the guards fail in order —
+/// the missing owner first, then the store's own refusal).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replace_acp_mcp_servers_answers_through_the_plain_reply_shape() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let worker = created(dir.path(), json!({ "responses": [] })).await;
+
+    let missing_owner = worker
+        .dispatch("replace_acp_mcp_servers", &json!({ "servers": [] }))
+        .await;
+    assert!(!missing_owner.success, "{missing_owner:?}");
+    assert_eq!(missing_owner.command, "replace_acp_mcp_servers");
+    assert_eq!(
+        missing_owner.error.as_deref(),
+        Some("ACP MCP owner id is required")
+    );
+
+    let replaced = worker
+        .dispatch(
+            "replace_acp_mcp_servers",
+            &json!({ "ownerId": "o1", "servers": [] }),
+        )
+        .await;
+    assert!(replaced.success, "{replaced:?}");
+    assert_eq!(replaced.command, "replace_acp_mcp_servers");
+    assert!(
+        replaced.data.is_none(),
+        "the plain reply carries no data: {replaced:?}"
+    );
 }
 
 /// Poll until the worker's script served `count` model requests: the

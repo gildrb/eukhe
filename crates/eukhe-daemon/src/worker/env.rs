@@ -40,6 +40,26 @@ impl KillCloseReason {
         }
     }
 
+    /// The child-close cascade's reason: the close `kill` routes to each
+    /// resident RLM child of the session.
+    pub(crate) fn child_close_reason(self) -> crate::rlm_children::ChildCloseReason {
+        match self {
+            Self::Killed => crate::rlm_children::ChildCloseReason::Killed,
+            Self::Shutdown => crate::rlm_children::ChildCloseReason::Shutdown,
+            Self::Replaced => crate::rlm_children::ChildCloseReason::Replaced,
+        }
+    }
+
+    /// Whether the kill's teardown archives the session (TS
+    /// `finalizeArchivedWorkerStop`): a shutdown keeps the resume entry
+    /// and the scheduled jobs for the later wake.
+    pub(crate) fn archives_session(self) -> bool {
+        match self {
+            Self::Killed | Self::Replaced => true,
+            Self::Shutdown => false,
+        }
+    }
+
     /// The recovery journal's close operation.
     pub(crate) fn recovery_operation(self) -> &'static str {
         match self {

@@ -152,7 +152,7 @@ impl Worker {
             "agent_reply" => self.handle_agent_reply(payload).await,
             "rename_saved_session" => reply(self.handle_rename_saved_session(payload).await),
             "delete_saved_session" => reply(self.handle_delete_saved_session(payload).await),
-            "replace_acp_mcp_servers" => self.handle_replace_acp_mcp_servers(payload),
+            "replace_acp_mcp_servers" => reply(self.handle_replace_acp_mcp_servers(payload)),
             "set_model" => self.handle_set_model(payload).await,
             "set_thinking_level" => self.handle_set_thinking_level(payload).await,
             "cycle_model" => self.handle_cycle_model(payload).await,
@@ -270,14 +270,13 @@ impl Worker {
     }
 
     /// `replace_acp_mcp_servers`: the session's owner-fenced ACP MCP store.
-    fn handle_replace_acp_mcp_servers(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "replace_acp_mcp_servers";
+    fn handle_replace_acp_mcp_servers(&self, payload: &Value) -> CommandResult {
         let owner_id = payload
             .get("ownerId")
             .and_then(Value::as_str)
             .unwrap_or_default();
         if owner_id.is_empty() {
-            return response_failure(None, COMMAND, "ACP MCP owner id is required", None);
+            return Err(anyhow::Error::msg("ACP MCP owner id is required"));
         }
         let servers: Vec<eukhe_core::mcp::AcpMcpServerConfig> = payload
             .get("servers")
@@ -286,12 +285,9 @@ impl Worker {
         // The agent cannot adopt a different MCP tool list mid-run.
         let busy = lock_core(&self.core).is_busy();
         if !servers.is_empty() && busy {
-            return response_failure(
-                None,
-                COMMAND,
+            return Err(anyhow::Error::msg(
                 "Cannot replace ACP MCP servers while the agent is running",
-                None,
-            );
+            ));
         }
         // The hosted session owns the MCP manager its prompt gating reads;
         // before create the worker-level store serves.
@@ -302,16 +298,14 @@ impl Worker {
         let manager = manager
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match manager.replace_acp_servers(&servers, owner_id) {
-            Ok(_) => response_success(None, COMMAND, None),
-            Err(error) => {
-                // Roll back any partially applied configuration.
-                if manager.can_release_acp_servers(owner_id) {
-                    let _ = manager.replace_acp_servers(&[], owner_id);
-                }
-                response_failure(None, COMMAND, &error.to_string(), None)
+        if let Err(error) = manager.replace_acp_servers(&servers, owner_id) {
+            // Roll back any partially applied configuration.
+            if manager.can_release_acp_servers(owner_id) {
+                let _ = manager.replace_acp_servers(&[], owner_id);
             }
+            return Err(anyhow::Error::msg(error.to_string()));
         }
+        Ok(None)
     }
 
     /// Abort the main conversation's run. Durable `abort` withdraws the
@@ -589,17 +583,13 @@ impl Worker {
             KillCloseReason::Shutdown => {}
         }
         // TS `closeSessionOnce(reason)` cascades the close to the session's
-        // resident RLM children with the same reason before its own close.
+        // resident RLM children with the same reason before its own close,
+        // then (unless a shutdown keeps the resume entry) archives the
+        // session.
         if let Some(hosted) = self.session.get() {
-            let child_reason = match reason {
-                KillCloseReason::Killed => crate::rlm_children::ChildCloseReason::Killed,
-                KillCloseReason::Shutdown => crate::rlm_children::ChildCloseReason::Shutdown,
-                KillCloseReason::Replaced => crate::rlm_children::ChildCloseReason::Replaced,
-            };
-            self.close_rlm_children(&hosted, child_reason).await;
-        }
-        if let Some(hosted) = self.session.get() {
-            if reason != KillCloseReason::Shutdown {
+            self.close_rlm_children(&hosted, reason.child_close_reason())
+                .await;
+            if reason.archives_session() {
                 meta::mark_archived(hosted.harness(), &BACKGROUND_CONTEXT).await?;
             }
         }
