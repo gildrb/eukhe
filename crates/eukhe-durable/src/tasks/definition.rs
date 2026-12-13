@@ -15,7 +15,7 @@ use futures::FutureExt;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use super::runtime::{RunningTask, TaskRuntime, TaskRuntimeBackend};
+use super::runtime::{schedule, RunningTask, TaskRuntime, TaskRuntimeBackend};
 use crate::session::{SessionError, SessionResult, TaskDefinitionRef};
 
 /// Bounds of every typed task parameter: input, checkpoint, and result are
@@ -160,6 +160,17 @@ where
     #[must_use]
     pub fn has_migrate(&self) -> bool {
         self.migrate.is_some()
+    }
+
+    fn run(
+        handler: &PhaseHandler<I, S, R, H>,
+        task: RunningTask,
+        runtime: Arc<dyn TaskRuntimeBackend>,
+        cx: Context,
+    ) -> BoxFuture<'static, SessionResult<()>> {
+        schedule(task.decode(), |task| {
+            handler(task, TaskRuntime::new(runtime), cx)
+        })
     }
 }
 
@@ -316,33 +327,6 @@ fn phase_of(checkpoint: &JsonValue) -> Option<&str> {
     checkpoint.get("phase").and_then(JsonValue::as_str)
 }
 
-impl<I, S, R, H> TaskDefinition<I, S, R, H>
-where
-    I: TaskValue,
-    S: TaskValue,
-    R: TaskValue,
-    H: Send + Sync + 'static,
-{
-    fn run(
-        handler: Option<PhaseHandler<I, S, R, H>>,
-        task: RunningTask,
-        runtime: Arc<dyn TaskRuntimeBackend>,
-        cx: Context,
-    ) -> BoxFuture<'static, SessionResult<()>> {
-        let Some(handler) = handler else {
-            return futures::future::ready(Err(SessionError::type_error(
-                "erased(...).phases[checkpoint.phase] is not a function",
-            )))
-            .boxed();
-        };
-        let task = match task.decode::<I, S, R>() {
-            Ok(task) => task,
-            Err(error) => return futures::future::ready(Err(error)).boxed(),
-        };
-        handler(task, TaskRuntime::new(runtime), cx)
-    }
-}
-
 impl<I, S, R, H> ErasedTaskDefinition for TaskDefinition<I, S, R, H>
 where
     I: TaskValue,
@@ -360,9 +344,13 @@ where
         runtime: Arc<dyn TaskRuntimeBackend>,
         cx: Context,
     ) -> BoxFuture<'static, SessionResult<()>> {
-        let handler = phase_of(&task.checkpoint)
-            .and_then(|phase| self.phases.get(phase))
-            .cloned();
+        let Some(handler) = phase_of(&task.checkpoint).and_then(|phase| self.phases.get(phase))
+        else {
+            return futures::future::ready(Err(SessionError::type_error(
+                "erased(...).phases[checkpoint.phase] is not a function",
+            )))
+            .boxed();
+        };
         Self::run(handler, task, runtime, cx)
     }
 
@@ -372,11 +360,11 @@ where
         runtime: Arc<dyn TaskRuntimeBackend>,
         cx: Context,
     ) -> BoxFuture<'static, SessionResult<()>> {
-        Self::run(Some(Arc::clone(&self.abort)), task, runtime, cx)
+        Self::run(&self.abort, task, runtime, cx)
     }
 
     fn has_migrate(&self) -> bool {
-        self.migrate.is_some()
+        self.has_migrate()
     }
 
     fn migrate(

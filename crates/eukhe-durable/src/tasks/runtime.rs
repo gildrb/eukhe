@@ -41,6 +41,26 @@ fn retype<R, T>(id: TaskId<R>) -> TaskId<T> {
     TaskId::from_number(id.get())
 }
 
+/// Start the operation immediately, not at first poll. A failed conversion
+/// returns an already rejected future without invoking the handler or backend.
+pub(super) fn schedule<T, U: Send + 'static>(
+    input: Result<T, impl Into<SessionError>>,
+    start: impl FnOnce(T) -> BoxFuture<'static, SessionResult<U>>,
+) -> BoxFuture<'static, SessionResult<U>> {
+    match input {
+        Ok(value) => start(value),
+        Err(error) => futures::future::ready(Err(error.into())).boxed(),
+    }
+}
+
+/// Decode only successful backend replies, preserving the invocation error.
+fn settle<T: 'static, U, E: Into<SessionError>>(
+    pending: BoxFuture<'static, SessionResult<T>>,
+    decode: impl FnOnce(T) -> Result<U, E> + Send + 'static,
+) -> BoxFuture<'static, SessionResult<U>> {
+    async move { decode(pending.await?).map_err(Into::into) }.boxed()
+}
+
 /// Live task record reserved by one invocation (TS `RunningTask`: a
 /// `TaskRecord` whose state is `running`, with the checkpoint lifted).
 #[derive(Debug, Clone, PartialEq)]
@@ -625,8 +645,9 @@ where
         name: &str,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<Option<T>>> {
-        let memo = self.backend.memo(name, cx);
-        async move { memo.await?.map(|value| Ok(from_json(&value)?)).transpose() }.boxed()
+        settle(self.backend.memo(name, cx), |memo| {
+            memo.as_ref().map(from_json).transpose()
+        })
     }
 
     /// Store `candidate` unless a memo already exists; return the durable
@@ -637,12 +658,11 @@ where
         candidate: &T,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<T>> {
-        let candidate = match to_json(candidate) {
-            Ok(candidate) => candidate,
-            Err(error) => return futures::future::ready(Err(error.into())).boxed(),
-        };
-        let memo = self.backend.memo_or_store(name, candidate, cx);
-        async move { Ok(from_json(&memo.await?)?) }.boxed()
+        schedule(to_json(candidate), |candidate| {
+            settle(self.backend.memo_or_store(name, candidate, cx), |memo| {
+                from_json(&memo)
+            })
+        })
     }
 
     /// Committed task record.
@@ -652,8 +672,9 @@ where
         id: TaskId<T>,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<Option<TaskRecord<JsonValue, JsonValue, T>>>> {
-        let task = self.backend.get_task(id.erase(), cx);
-        async move { task.await?.map(|record| recode(&record)).transpose() }.boxed()
+        settle(self.backend.get_task(id.erase(), cx), |task| {
+            task.as_ref().map(recode).transpose()
+        })
     }
 
     /// Resolve with the task's terminal receipt; rejects when the invocation
@@ -664,8 +685,10 @@ where
         id: TaskId<T>,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<SettledTask<T>>> {
-        let settled = self.backend.wait_for_task(id.erase(), cx);
-        async move { settled.await?.decode() }.boxed()
+        settle(
+            self.backend.wait_for_task(id.erase(), cx),
+            SettledTask::decode,
+        )
     }
 
     /// Abort a task this task owns, as `Harness.abort_task()` does, and
@@ -691,7 +714,9 @@ where
         let outcomes = self
             .backend
             .outcomes(ids.iter().map(|id| id.erase()).collect(), cx);
-        async move { outcomes.await?.iter().map(recode).collect() }.boxed()
+        settle(outcomes, |outcomes| {
+            outcomes.iter().map(recode).collect::<SessionResult<_>>()
+        })
     }
 
     /// Invocation-bound handle of an existing conversation, for example one
@@ -726,14 +751,9 @@ where
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<Option<TypedEntry<D>>>> {
         let token = *token;
-        let entry = self.backend.entry(id, cx);
-        async move {
-            match entry.await? {
-                Some(entry) if entry.kind == token.kind() => Ok(token.narrow(entry)?),
-                Some(_) | None => Ok(None),
-            }
-        }
-        .boxed()
+        settle(self.entry(id, cx), move |entry| {
+            entry.map_or(Ok(None), |entry| token.narrow(entry))
+        })
     }
 
     /// Committed raw active transcript and model context, optionally cut off
@@ -868,11 +888,10 @@ impl<H: Send + Sync + 'static> HookRunner<H> {
                 };
                 if let Err(error) = invoke(handler).await {
                     match failure {
-                        HookFailure::Propagate => return Err(error),
-                        HookFailure::Report if self.backend.signal().aborted() => {
-                            return Err(error);
+                        HookFailure::Report if !self.backend.signal().aborted() => {
+                            self.backend.report_failure(error);
                         }
-                        HookFailure::Report => self.backend.report_failure(error),
+                        HookFailure::Report | HookFailure::Propagate => return Err(error),
                     }
                 }
             }
