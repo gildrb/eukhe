@@ -4,12 +4,13 @@
 //! `generateContentResponseFromMldev` / `generateContentResponseFromVertex`
 //! transforms.
 
+#[cfg(test)]
 use std::collections::VecDeque;
 use std::future::Future;
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
-use reqwest::header::{HeaderMap, CONTENT_TYPE};
+use reqwest::header::CONTENT_TYPE;
 use serde_json::json;
 
 use super::transform::{as_object, copy};
@@ -42,6 +43,10 @@ fn api_error(message: String, status: u16) -> Thrown {
         ..ErrorObject::named("ApiError", message)
     }
     .thrown()
+}
+
+fn parse_response(text: &str) -> Result<JsonValue, Thrown> {
+    json_parse(text).map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())
 }
 
 /// Run `future` unless `signal` aborts first.
@@ -80,14 +85,14 @@ pub(super) async fn stream_api_call(
         .await?
         .map_err(|_| fetch_failed())?;
     let response = throw_error_if_not_ok(response, signal).await?;
+    let headers = headers_to_record(response.headers());
     Ok(GenerateContentStream {
         source: Source::Http(Box::new(HttpSource {
-            headers: response.headers().clone(),
+            sdk_http_response: json!({ "headers": headers }),
             response,
             signal: signal.cloned(),
             decoder: Utf8StreamDecoder::default(),
             buffer: String::new(),
-            events: VecDeque::new(),
             done: false,
         })),
         vertexai,
@@ -118,8 +123,7 @@ async fn throw_error_if_not_ok(
         .await?
         .map_err(|_| terminated())?;
     let error_body = if is_json {
-        json_parse(&text)
-            .map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())?
+        parse_response(&text)?
     } else {
         json!({ "error": { "message": text, "code": status.as_u16(), "status": status_text } })
     };
@@ -132,13 +136,11 @@ async fn throw_error_if_not_ok(
 
 struct HttpSource {
     response: reqwest::Response,
-    headers: HeaderMap,
+    sdk_http_response: JsonValue,
     signal: Option<AbortSignal>,
     /// The SDK's streaming `TextDecoder`.
     decoder: Utf8StreamDecoder,
     buffer: String,
-    /// Complete `data:` payloads not yet yielded.
-    events: VecDeque<String>,
     done: bool,
 }
 
@@ -173,25 +175,22 @@ impl GenerateContentStream {
         let vertexai = self.vertexai;
         match &mut self.source {
             Source::Http(source) => {
-                let Some(text) = source.next_event().await.transpose()? else {
+                if source.done {
+                    return Ok(None);
+                }
+                let event = source.next_event().await;
+                source.done = !matches!(event, Ok(Some(_)));
+                let Some(text) = event? else {
                     return Ok(None);
                 };
                 // `chunk.json()`.
-                let parsed = json_parse(&text)
-                    .map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())?;
+                let parsed = parse_response(&text)?;
                 let mut response = if vertexai {
                     generate_content_response_from_vertex(&parsed)
                 } else {
                     generate_content_response_from_mldev(&parsed)
                 };
-                let headers = headers_to_record(&source.headers)
-                    .into_iter()
-                    .map(|(name, value)| (name, JsonValue::String(value)))
-                    .collect::<JsonObject>();
-                response.insert(
-                    "sdkHttpResponse".into(),
-                    json!({ "headers": JsonValue::Object(headers) }),
-                );
+                response.insert("sdkHttpResponse".into(), source.sdk_http_response.clone());
                 Ok(Some(JsonValue::Object(response)))
             }
             #[cfg(test)]
@@ -201,85 +200,71 @@ impl GenerateContentStream {
 }
 
 impl HttpSource {
-    /// The next `data:` payload of `processStreamResponse`.
-    async fn next_event(&mut self) -> Option<Result<String, Thrown>> {
+    /// Drain complete events before reading (or checking cancellation)
+    /// again, including when one chunk contained several events.
+    async fn next_event(&mut self) -> Result<Option<String>, Thrown> {
         loop {
-            if let Some(event) = self.events.pop_front() {
-                return Some(Ok(event));
+            if let Some(event) = self.buffered_event() {
+                return Ok(Some(event));
             }
-            if self.done {
-                return None;
-            }
-            let chunk = match abortable(self.response.chunk(), self.signal.as_ref()).await {
-                Ok(Ok(chunk)) => chunk,
-                Ok(Err(_)) => {
-                    self.done = true;
-                    return Some(Err(terminated()));
-                }
-                Err(error) => {
-                    self.done = true;
-                    return Some(Err(error));
-                }
-            };
+            let chunk = abortable(self.response.chunk(), self.signal.as_ref())
+                .await?
+                .map_err(|_| terminated())?;
             let Some(bytes) = chunk else {
-                self.done = true;
                 // The SDK never flushes its streaming decoder: undecoded
                 // trailing bytes are dropped.
                 if !js_trim(&self.buffer).is_empty() {
-                    return Some(Err(
-                        ErrorObject::new("Incomplete JSON segment at the end").thrown()
-                    ));
+                    return Err(ErrorObject::new("Incomplete JSON segment at the end").thrown());
                 }
-                return None;
+                return Ok(None);
             };
             let chunk_string = self.decoder.decode(&bytes);
-            // Parse and throw an error if the chunk contains an error.
-            if let Ok(JsonValue::Object(chunk_json)) = json_parse(&chunk_string) {
-                if let Some(error) = chunk_json.get("error") {
-                    let code = error.get("code").and_then(JsonValue::as_f64);
-                    let status = error
-                        .get("status")
-                        .map_or_else(|| "undefined".to_owned(), crate::utils::js::js_to_string);
-                    if let Some(code) = code.filter(|code| (400.0..600.0).contains(code)) {
-                        self.done = true;
-                        let message = format!(
-                            "got status: {status}. {}",
-                            json_stringify(&JsonValue::Object(chunk_json.clone()))
-                        );
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        // `code` is within 400..600.
-                        let code = code as u16;
-                        return Some(Err(api_error(message, code)));
-                    }
-                }
+            if let Some(error) = chunk_error(&chunk_string) {
+                return Err(error);
             }
             self.buffer.push_str(&chunk_string);
-            self.split_events();
         }
     }
 
-    /// Move every complete event out of the buffer.
-    fn split_events(&mut self) {
+    /// Consume non-data segments and return the next complete payload.
+    fn buffered_event(&mut self) -> Option<String> {
         loop {
-            let next = DELIMITERS
+            let (index, length) = DELIMITERS
                 .iter()
                 .filter_map(|delimiter| {
                     self.buffer
                         .find(delimiter)
                         .map(|index| (index, delimiter.len()))
                 })
-                .min_by_key(|(index, _)| *index);
-            let Some((index, length)) = next else {
-                return;
-            };
-            let event: String = self.buffer[..index].to_owned();
+                .min_by_key(|(index, _)| *index)?;
+            let data = js_trim(&self.buffer[..index])
+                .strip_prefix(DATA_PREFIX)
+                .map(js_trim)
+                .map(str::to_owned);
             self.buffer.drain(..index + length);
-            let trimmed = js_trim(&event);
-            if let Some(data) = trimmed.strip_prefix(DATA_PREFIX) {
-                self.events.push_back(js_trim(data).to_owned());
+            if data.is_some() {
+                return data;
             }
         }
     }
+}
+
+/// A whole chunk can be a JSON API error rather than an SSE fragment.
+fn chunk_error(chunk: &str) -> Option<Thrown> {
+    let parsed = json_parse(chunk).ok()?;
+    let error = parsed.get("error")?;
+    let code = error
+        .get("code")?
+        .as_f64()
+        .filter(|code| (400.0..600.0).contains(code))?;
+    let status = error
+        .get("status")
+        .map_or_else(|| "undefined".to_owned(), crate::utils::js::js_to_string);
+    let message = format!("got status: {status}. {}", json_stringify(&parsed));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    // `code` is within 400..600.
+    let code = code as u16;
+    Some(api_error(message, code))
 }
 
 /// `candidateFromMldev`.

@@ -70,18 +70,13 @@ impl Backend {
         to: &mut JsonObject,
         key: &str,
     ) -> Result<(), Thrown> {
-        let Some(value) = from.get(key) else {
-            return Ok(());
-        };
-        if self != supported {
+        if self != supported && from.contains_key(key) {
             return Err(match supported {
                 Self::Mldev => only_mldev(key),
                 Self::Vertex => only_vertex(key),
             });
         }
-        if !value.is_null() {
-            to.insert(key.to_owned(), value.clone());
-        }
+        copy(from, to, key);
         Ok(())
     }
 
@@ -145,109 +140,86 @@ fn t_model(model: &JsonValue, backend: Backend) -> Result<String, Thrown> {
     })
 }
 
-/// `_isContent(origin)`.
-fn is_content(value: &JsonValue) -> bool {
-    value
-        .as_object()
-        .and_then(|object| object.get("parts"))
-        .is_some_and(JsonValue::is_array)
+/// `_isContent(origin)` is exactly the presence of a parts array.
+fn content_parts(value: &JsonValue) -> Option<&Vec<JsonValue>> {
+    value.get("parts").and_then(JsonValue::as_array)
 }
 
-/// `tPart(origin)`.
-fn t_part(value: &JsonValue) -> Result<JsonValue, Thrown> {
-    match value {
-        JsonValue::Null => Err(error("PartUnion is required")),
-        JsonValue::Object(_) | JsonValue::Array(_) => Ok(value.clone()),
-        JsonValue::String(text) => Ok(json!({ "text": text })),
-        JsonValue::Bool(_) => Err(error("Unsupported part type: boolean")),
-        JsonValue::Number(_) => Err(error("Unsupported part type: number")),
+fn is_function_part(value: &JsonValue) -> bool {
+    value.get("functionCall").is_some() || value.get("functionResponse").is_some()
+}
+
+/// `tParts` validates the whole bare part list before the SDK projects
+/// backend-specific fields. Only bare strings become text parts.
+fn user_content(parts: &[JsonValue], backend: Backend) -> Result<JsonValue, Thrown> {
+    if parts.is_empty() {
+        return Err(error("PartListUnion is required"));
     }
-}
-
-/// `tParts(origin)`.
-fn t_parts(value: &JsonValue) -> Result<Vec<JsonValue>, Thrown> {
-    match value {
-        JsonValue::Null => Err(error("PartListUnion is required")),
-        JsonValue::Array(items) if items.is_empty() => Err(error("PartListUnion is required")),
-        JsonValue::Array(items) => items.iter().map(t_part).collect(),
-        other => Ok(vec![t_part(other)?]),
-    }
-}
-
-/// `tContent(origin)`.
-fn t_content(value: &JsonValue) -> Result<JsonValue, Thrown> {
-    if value.is_null() {
-        return Err(error("ContentUnion is required"));
-    }
-    if is_content(value) {
-        return Ok(value.clone());
-    }
-    Ok(json!({ "role": "user", "parts": t_parts(value)? }))
-}
-
-fn has_key(value: &JsonValue, key: &str) -> bool {
-    value
-        .as_object()
-        .is_some_and(|object| object.contains_key(key))
-}
-
-/// `tContents(origin)`.
-fn t_contents(value: &JsonValue) -> Result<Vec<JsonValue>, Thrown> {
-    let items = match value {
-        JsonValue::Null => return Err(error("contents are required")),
-        JsonValue::Array(items) if items.is_empty() => {
-            return Err(error("contents are required"));
+    for part in parts {
+        match part {
+            JsonValue::Null => return Err(error("PartUnion is required")),
+            JsonValue::Bool(_) => return Err(error("Unsupported part type: boolean")),
+            JsonValue::Number(_) => return Err(error("Unsupported part type: number")),
+            JsonValue::String(_) | JsonValue::Object(_) | JsonValue::Array(_) => {}
         }
-        JsonValue::Array(items) => items,
-        other => {
-            if has_key(other, "functionCall") || has_key(other, "functionResponse") {
-                return Err(error(
-                    "To specify functionCall or functionResponse parts, please wrap them in a Content object, specifying the role for them",
-                ));
+    }
+    let parts = parts
+        .iter()
+        .map(|part| {
+            if let JsonValue::String(text) = part {
+                Ok(json!({ "text": text }))
+            } else {
+                part_to(part, backend)
             }
-            return Ok(vec![t_content(other)?]);
+        })
+        .collect::<Result<_, Thrown>>()?;
+    let mut content = JsonObject::new();
+    content.insert("parts".into(), JsonValue::Array(parts));
+    content.insert("role".into(), "user".into());
+    Ok(JsonValue::Object(content))
+}
+
+/// `tContents` checks the union before converting any member. `present`
+/// has already removed null contents.
+fn t_contents(value: &JsonValue, backend: Backend) -> Result<Vec<JsonValue>, Thrown> {
+    let Some(items) = value.as_array() else {
+        if is_function_part(value) {
+            return Err(error(
+                "To specify functionCall or functionResponse parts, please wrap them in a Content object, specifying the role for them",
+            ));
         }
+        return Ok(vec![content_to(value, backend)?]);
     };
-    let content_array = is_content(&items[0]);
+    let Some(first) = items.first() else {
+        return Err(error("contents are required"));
+    };
+    let content_array = content_parts(first).is_some();
     for item in items {
-        let item_is_content = is_content(item);
+        let item_is_content = content_parts(item).is_some();
         if item_is_content != content_array {
             return Err(error(
                 "Mixing Content and Parts is not supported, please group the parts into a the appropriate Content objects and specify the roles for them",
             ));
         }
-        if !content_array && (has_key(item, "functionCall") || has_key(item, "functionResponse")) {
+        if !content_array && is_function_part(item) {
             return Err(error(
                 "To specify functionCall or functionResponse parts, please wrap them, and any other parts, in Content objects as appropriate, specifying the role for them",
             ));
         }
     }
     if content_array {
-        return Ok(items.clone());
+        return items.iter().map(|item| content_to(item, backend)).collect();
     }
-    Ok(vec![json!({ "role": "user", "parts": t_parts(value)? })])
-}
-
-/// The media part [`media_part_to_mldev`] converts.
-#[derive(Debug, Clone, Copy)]
-enum MediaPart {
-    /// `inlineData` (`blobToMldev`).
-    Inline,
-    /// `fileData` (`fileDataToMldev`).
-    File,
+    Ok(vec![user_content(items, backend)?])
 }
 
 /// `blobToMldev` / `fileDataToMldev`: `displayName` is Vertex-only.
-fn media_part_to_mldev(value: &JsonValue, part: MediaPart) -> Result<JsonValue, Thrown> {
+fn media_part_to_mldev(value: &JsonValue, source: &str) -> Result<JsonValue, Thrown> {
     let from = as_object(value);
     if from.contains_key("displayName") {
         return Err(only_vertex("displayName"));
     }
     let mut to = JsonObject::new();
-    let source = match part {
-        MediaPart::Inline => "data",
-        MediaPart::File => "fileUri",
-    };
     copy(&from, &mut to, source);
     copy(&from, &mut to, "mimeType");
     Ok(JsonValue::Object(to))
@@ -260,11 +232,10 @@ fn function_call_to_mldev(value: &JsonValue) -> Result<JsonValue, Thrown> {
     copy(&from, &mut to, "args");
     copy(&from, &mut to, "id");
     copy(&from, &mut to, "name");
-    if from.contains_key("partialArgs") {
-        return Err(only_vertex("partialArgs"));
-    }
-    if from.contains_key("willContinue") {
-        return Err(only_vertex("willContinue"));
+    for key in ["partialArgs", "willContinue"] {
+        if from.contains_key(key) {
+            return Err(only_vertex(key));
+        }
     }
     Ok(JsonValue::Object(to))
 }
@@ -280,12 +251,12 @@ fn part_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
     copy(&from, &mut to, "codeExecutionResult");
     copy(&from, &mut to, "executableCode");
     backend.converted(&from, &mut to, "fileData", |value| {
-        media_part_to_mldev(value, MediaPart::File)
+        media_part_to_mldev(value, "fileUri")
     })?;
     backend.converted(&from, &mut to, "functionCall", function_call_to_mldev)?;
     copy(&from, &mut to, "functionResponse");
     backend.converted(&from, &mut to, "inlineData", |value| {
-        media_part_to_mldev(value, MediaPart::Inline)
+        media_part_to_mldev(value, "data")
     })?;
     copy(&from, &mut to, "text");
     copy(&from, &mut to, "thought");
@@ -296,36 +267,28 @@ fn part_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
     Ok(JsonValue::Object(to))
 }
 
-/// `contentToMldev` / `contentToVertex`.
+/// `tContent` and `contentToMldev` / `contentToVertex`: explicit Content
+/// objects already carry an array; everything else is a bare user part list.
 fn content_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
-    let from = as_object(value);
+    let Some(parts) = content_parts(value) else {
+        let parts = value
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+        return user_content(parts, backend);
+    };
+    let parts = parts
+        .iter()
+        .map(|part| part_to(part, backend))
+        .collect::<Result<_, _>>()?;
     let mut to = JsonObject::new();
-    if let Some(parts) = present(&from, "parts") {
-        let parts = match parts {
-            JsonValue::Array(items) => JsonValue::Array(
-                items
-                    .iter()
-                    .map(|part| part_to(part, backend))
-                    .collect::<Result<_, _>>()?,
-            ),
-            other => other.clone(),
-        };
-        to.insert("parts".into(), parts);
-    }
-    copy(&from, &mut to, "role");
+    to.insert("parts".into(), JsonValue::Array(parts));
+    copy(&as_object(value), &mut to, "role");
     Ok(JsonValue::Object(to))
 }
 
 /// `tTool(tool)`: a `parameters`/`response` schema that declares `$schema`
 /// moves to `parametersJsonSchema`/`responseJsonSchema`.
-fn t_tool(tool: &JsonValue) -> JsonValue {
-    let mut tool = tool.clone();
-    let Some(declarations) = tool
-        .get_mut("functionDeclarations")
-        .and_then(JsonValue::as_array_mut)
-    else {
-        return tool;
-    };
+fn normalize_declarations(declarations: &mut [JsonValue]) {
     for declaration in declarations.iter_mut().filter_map(JsonValue::as_object_mut) {
         for (schema_key, json_schema_key) in [
             ("parameters", "parametersJsonSchema"),
@@ -333,7 +296,6 @@ fn t_tool(tool: &JsonValue) -> JsonValue {
         ] {
             let declares_schema = declaration
                 .get(schema_key)
-                .filter(|schema| js_truthy(schema))
                 .and_then(JsonValue::as_object)
                 .is_some_and(|schema| schema.contains_key("$schema"));
             let has_json_schema = declaration.get(json_schema_key).is_some_and(js_truthy);
@@ -344,13 +306,11 @@ fn t_tool(tool: &JsonValue) -> JsonValue {
             }
         }
     }
-    tool
 }
 
 /// `toolToMldev` / `toolToVertex`.
 fn tool_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
-    let tool = t_tool(value);
-    let from = as_object(&tool);
+    let from = as_object(value);
     let mut to = JsonObject::new();
     backend.exclusive(Backend::Vertex, &from, &mut to, "retrieval")?;
     copy(&from, &mut to, "googleMaps");
@@ -360,6 +320,12 @@ fn tool_to(value: &JsonValue, backend: Backend) -> Result<JsonValue, Thrown> {
     backend.exclusive(Backend::Vertex, &from, &mut to, "enterpriseWebSearch")?;
     backend.exclusive(Backend::Vertex, &from, &mut to, "exaAiSearch")?;
     copy(&from, &mut to, "functionDeclarations");
+    if let Some(declarations) = to
+        .get_mut("functionDeclarations")
+        .and_then(JsonValue::as_array_mut)
+    {
+        normalize_declarations(declarations);
+    }
     copy(&from, &mut to, "googleSearch");
     copy(&from, &mut to, "googleSearchRetrieval");
     backend.exclusive(Backend::Vertex, &from, &mut to, "parallelAiSearch")?;
@@ -412,7 +378,7 @@ fn generate_content_config_to(
     if let Some(system_instruction) = present(&from, "systemInstruction") {
         parent.insert(
             "systemInstruction".into(),
-            content_to(&t_content(system_instruction)?, backend)?,
+            content_to(system_instruction, backend)?,
         );
     }
     for key in [
@@ -433,21 +399,12 @@ fn generate_content_config_to(
     ] {
         copy(&from, &mut to, key);
     }
-    match backend {
-        Backend::Mldev => {
-            if from.contains_key("routingConfig") {
-                return Err(only_vertex("routingConfig"));
-            }
-            if from.contains_key("modelSelectionConfig") {
-                return Err(only_vertex("modelSelectionConfig"));
-            }
-        }
-        Backend::Vertex => {
-            copy(&from, &mut to, "routingConfig");
-            if let Some(selection) = present(&from, "modelSelectionConfig") {
-                to.insert("modelConfig".into(), selection.clone());
-            }
-        }
+    backend.exclusive(Backend::Vertex, &from, &mut to, "routingConfig")?;
+    if backend == Backend::Mldev && from.contains_key("modelSelectionConfig") {
+        return Err(only_vertex("modelSelectionConfig"));
+    }
+    if let Some(selection) = present(&from, "modelSelectionConfig") {
+        to.insert("modelConfig".into(), selection.clone());
     }
     copy(&from, parent, "safetySettings");
     if let Some(tools) = present(&from, "tools") {
@@ -479,16 +436,13 @@ fn generate_content_parameters_to(
     backend: Backend,
 ) -> Result<TransformedRequest, Thrown> {
     let from = as_object(params);
-    let model = match present(&from, "model") {
-        Some(model) => t_model(model, backend)?,
-        None => String::new(),
-    };
+    let model = present(&from, "model")
+        .map(|model| t_model(model, backend))
+        .transpose()?
+        .unwrap_or_default();
     let mut body = JsonObject::new();
     if let Some(contents) = present(&from, "contents") {
-        let contents = t_contents(contents)?
-            .iter()
-            .map(|content| content_to(content, backend))
-            .collect::<Result<Vec<_>, _>>()?;
+        let contents = t_contents(contents, backend)?;
         body.insert("contents".into(), JsonValue::Array(contents));
     }
     if let Some(config) = present(&from, "config") {

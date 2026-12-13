@@ -14,7 +14,7 @@ use super::google_shared::genai::{
     GoogleAuthOptions, GoogleGenAi, GoogleGenAiOptions, HttpOptions, ResourceScope,
 };
 use super::google_shared::{
-    pi_headers, run_google_stream, simple_request_options, GoogleApiKind, GoogleRequestOptions,
+    pi_headers, run_google_stream, simple_request_options, GoogleRequestOptions, VERTEX,
 };
 use super::lazy::lazy_stream;
 use super::ProviderStreams;
@@ -52,26 +52,20 @@ fn stream_with(
     context: &TranscriptContext,
     options: Result<GoogleRequestOptions, Thrown>,
 ) -> AssistantMessageEventStream {
-    run_google_stream(
-        GoogleApiKind::Vertex,
-        model,
-        context,
-        options,
-        |model, options| {
-            let headers = options.stream.request.headers.as_ref();
-            // A Vertex API key when provided, else ADC with project and location.
-            match resolve_api_key(options) {
-                Some(api_key) => create_client_with_api_key(model, api_key, headers),
-                None => create_client(
-                    model,
-                    resolve_project(options)?,
-                    resolve_location(options)?,
-                    headers,
-                    options.stream.request.env.as_ref(),
-                ),
-            }
-        },
-    )
+    run_google_stream(&VERTEX, model, context, options, |model, options| {
+        let headers = options.stream.request.headers.as_ref();
+        // A Vertex API key when provided, else ADC with project and location.
+        match resolve_api_key(options) {
+            Some(api_key) => create_client_with_api_key(model, api_key, headers),
+            None => create_client(
+                model,
+                resolve_project(options)?,
+                resolve_location(options)?,
+                headers,
+                options.stream.request.env.as_ref(),
+            ),
+        }
+    })
 }
 
 /// TS `streamSimple`. A synchronous throw (an unsupported thinking-level

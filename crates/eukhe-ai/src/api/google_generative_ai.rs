@@ -12,7 +12,7 @@ use eukhe_types::pi_ai::{Model, ProviderHeaders, TranscriptContext};
 
 use super::google_shared::genai::{GoogleGenAi, GoogleGenAiOptions, HttpOptions};
 use super::google_shared::{
-    pi_headers, run_google_stream, simple_request_options, GoogleApiKind, GoogleRequestOptions,
+    pi_headers, run_google_stream, simple_request_options, GoogleRequestOptions, GENERATIVE_AI,
 };
 use super::lazy::lazy_stream;
 use super::ProviderStreams;
@@ -45,25 +45,18 @@ fn stream_with(
     context: &TranscriptContext,
     options: Result<GoogleRequestOptions, Thrown>,
 ) -> AssistantMessageEventStream {
-    run_google_stream(
-        GoogleApiKind::GenerativeAi,
-        model,
-        context,
-        options,
-        |model, options| {
-            let api_key = options
-                .stream
-                .request
-                .api_key
-                .clone()
-                .filter(|key| !key.is_empty())
-                .ok_or_else(|| {
-                    ErrorObject::new(format!("No API key for provider: {}", model.provider))
-                        .thrown()
-                })?;
-            create_client(model, api_key, options.stream.request.headers.as_ref())
-        },
-    )
+    run_google_stream(&GENERATIVE_AI, model, context, options, |model, options| {
+        let api_key = options
+            .stream
+            .request
+            .api_key
+            .clone()
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| {
+                ErrorObject::new(format!("No API key for provider: {}", model.provider)).thrown()
+            })?;
+        create_client(model, api_key, options.stream.request.headers.as_ref())
+    })
 }
 
 /// TS `streamSimple`. Its synchronous throws (no API key, an unsupported

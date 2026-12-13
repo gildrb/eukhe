@@ -13,8 +13,8 @@ use super::super::simple_options::{
     budgets_call, build_base_options, write_budgets, write_customs,
 };
 use super::{
-    resolve_google_thinking_level, to_google_thinking_level, uses_google_thinking_level,
-    GoogleApiThinkingLevel, ResolvedGoogleThinkingLevel,
+    get_disabled_google_thinking_config, resolve_google_thinking_level, to_google_thinking_level,
+    uses_google_thinking_level, GoogleApiThinkingLevel, ResolvedGoogleThinkingLevel,
 };
 use crate::models::clamp_thinking_level;
 use crate::quirks::Quirks;
@@ -24,7 +24,7 @@ use crate::utils::headers::provider_headers_to_record;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 
 /// TS `GoogleOptions.thinking` / `GoogleVertexOptions.thinking`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GoogleThinkingOptions {
     pub enabled: bool,
@@ -33,6 +33,23 @@ pub(crate) struct GoogleThinkingOptions {
     pub budget_tokens: Option<i64>,
     #[serde(default)]
     pub level: Option<GoogleApiThinkingLevel>,
+}
+
+impl GoogleThinkingOptions {
+    /// Full options may supply both controls. A level wins over a budget.
+    pub(super) fn config(&self, model: &Model) -> Result<JsonValue, Thrown> {
+        if !self.enabled {
+            return get_disabled_google_thinking_config(model);
+        }
+        let mut config = JsonObject::new();
+        config.insert("includeThoughts".into(), true.into());
+        if let Some(level) = self.level {
+            config.insert("thinkingLevel".into(), level.as_str().into());
+        } else if let Some(budget) = self.budget_tokens {
+            config.insert("thinkingBudget".into(), budget.into());
+        }
+        Ok(JsonValue::Object(config))
+    }
 }
 
 /// TS `GoogleOptions` / `GoogleVertexOptions`: the shared stream options
@@ -53,17 +70,12 @@ pub(crate) struct GoogleRequestOptions {
 }
 
 fn extra_option<T: serde::de::DeserializeOwned>(
-    extra: &JsonObject,
+    extra: &mut JsonObject,
     key: &str,
 ) -> Result<Option<T>, Thrown> {
-    match extra.get(key) {
-        None | Some(JsonValue::Null) => Ok(None),
-        Some(value) => serde_json::from_value(value.clone())
-            .map(Some)
-            .map_err(|error| {
-                ErrorObject::new(format!("Invalid Google option \"{key}\": {error}")).thrown()
-            }),
-    }
+    serde_json::from_value(extra.shift_remove(key).unwrap_or(JsonValue::Null)).map_err(|error| {
+        ErrorObject::new(format!("Invalid Google option \"{key}\": {error}")).thrown()
+    })
 }
 
 impl GoogleRequestOptions {
@@ -74,13 +86,13 @@ impl GoogleRequestOptions {
     ///
     /// When a key holds a value of the wrong shape.
     pub(crate) fn from_provider_options(options: ProviderStreamOptions) -> Result<Self, Thrown> {
-        let ProviderStreamOptions { stream, extra } = options;
+        let ProviderStreamOptions { stream, mut extra } = options;
         Ok(Self {
-            tool_choice: extra_option(&extra, "toolChoice")?,
-            allowed_function_names: extra_option(&extra, "allowedFunctionNames")?,
-            thinking: extra_option(&extra, "thinking")?,
-            project: extra_option(&extra, "project")?,
-            location: extra_option(&extra, "location")?,
+            tool_choice: extra_option(&mut extra, "toolChoice")?,
+            allowed_function_names: extra_option(&mut extra, "allowedFunctionNames")?,
+            thinking: extra_option(&mut extra, "thinking")?,
+            project: extra_option(&mut extra, "project")?,
+            location: extra_option(&mut extra, "location")?,
             stream,
         })
     }
@@ -118,46 +130,29 @@ pub(crate) fn simple_request_options(
         Some(ToolChoice::Required) => (Some("any"), None),
         Some(ToolChoice::Tool(name)) => (Some("any"), Some(vec![name])),
     };
-    let base = GoogleRequestOptions {
-        stream,
-        tool_choice: tool_choice.map(str::to_owned),
-        allowed_function_names,
-        ..GoogleRequestOptions::default()
-    };
     let clamped = reasoning.and_then(|reasoning| {
         clamp_thinking_level(model, ModelThinkingLevel::from(reasoning)).reasoning()
     });
-    let Some(clamped) = clamped else {
-        return Ok(GoogleRequestOptions {
-            thinking: Some(GoogleThinkingOptions {
-                enabled: false,
-                budget_tokens: None,
-                level: None,
-            }),
-            ..base
-        });
-    };
-    let resolved = resolve_google_thinking_level(model, clamped)?;
-    let thinking = if uses_google_thinking_level(model) {
-        GoogleThinkingOptions {
-            enabled: true,
-            budget_tokens: None,
-            level: Some(to_google_thinking_level(resolved)),
-        }
-    } else {
-        GoogleThinkingOptions {
-            enabled: true,
-            budget_tokens: Some(google_thinking_budget(
+    let mut thinking = GoogleThinkingOptions::default();
+    if let Some(level) = clamped {
+        let resolved = resolve_google_thinking_level(model, level)?;
+        thinking.enabled = true;
+        if uses_google_thinking_level(model) {
+            thinking.level = Some(to_google_thinking_level(resolved));
+        } else {
+            thinking.budget_tokens = Some(google_thinking_budget(
                 model,
                 resolved,
                 thinking_budgets.as_ref(),
-            )?),
-            level: None,
+            )?);
         }
-    };
+    }
     Ok(GoogleRequestOptions {
+        stream,
+        tool_choice: tool_choice.map(str::to_owned),
+        allowed_function_names,
         thinking: Some(thinking),
-        ..base
+        ..GoogleRequestOptions::default()
     })
 }
 
@@ -204,19 +199,12 @@ pub fn google_thinking_budget(
     let budget = budgets_call(
         3,
         |writer| {
-            if let Some(rule) = rule {
-                writer.some();
-                write_budgets(writer, rule);
-            } else {
-                writer.none();
-            }
-            write_customs(writer, custom_budgets);
-            writer.tag(match level {
-                ResolvedGoogleThinkingLevel::Minimal => 0,
-                ResolvedGoogleThinkingLevel::Low => 1,
-                ResolvedGoogleThinkingLevel::Medium => 2,
-                ResolvedGoogleThinkingLevel::High => 3,
+            writer.optional(rule, |writer, budgets| {
+                write_budgets(writer, budgets);
+                writer
             });
+            write_customs(writer, custom_budgets);
+            writer.tag(level as u32);
         },
         |reader| {
             // `tag_of` answers 0, 1 or 2.

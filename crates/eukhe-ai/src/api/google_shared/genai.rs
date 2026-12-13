@@ -283,28 +283,17 @@ fn patch_http_options(
     headers.insert("User-Agent".to_owned(), version_header.clone());
     headers.insert("x-goog-api-client".to_owned(), version_header);
     headers.insert("Content-Type".to_owned(), "application/json".to_owned());
-    let mut base_url = base_url;
-    let mut api_version = api_version;
-    let mut base_url_resource_scope = None;
-    if let Some(user) = user {
-        if let Some(user_base_url) = user.base_url {
-            base_url = Some(user_base_url);
-        }
-        if let Some(user_api_version) = user.api_version {
-            api_version = user_api_version;
-        }
-        base_url_resource_scope = user.base_url_resource_scope;
-        if let Some(user_headers) = user.headers {
-            headers.extend(user_headers);
-        }
+    let user = user.unwrap_or_default();
+    if let Some(user_headers) = user.headers {
+        headers.extend(user_headers);
     }
-    let Some(base_url) = base_url else {
+    let Some(base_url) = user.base_url.or(base_url) else {
         return Err(ErrorObject::new("HTTP options are not correctly set.").thrown());
     };
     Ok(ClientHttpOptions {
         base_url,
-        api_version,
-        base_url_resource_scope,
+        api_version: user.api_version.unwrap_or(api_version),
+        base_url_resource_scope: user.base_url_resource_scope,
         headers,
     })
 }

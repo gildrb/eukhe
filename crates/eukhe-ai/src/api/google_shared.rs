@@ -32,13 +32,13 @@ use super::constrained_sampling::{
 };
 use crate::models::{clamp_thinking_level, thinking_level_map};
 use crate::quirks::Quirks;
-use crate::utils::diagnostics::{thrown, ErrorObject, Thrown};
+use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 
 pub use messages::convert_messages;
 pub use options::google_thinking_budget;
 pub(crate) use options::{pi_headers, simple_request_options, GoogleRequestOptions};
-pub(crate) use stream::{run_google_stream, GoogleApiKind};
+pub(crate) use stream::{run_google_stream, GENERATIVE_AI, VERTEX};
 
 /// Thinking level for Gemini 3 models: mirrors Google's `ThinkingLevel`
 /// enum values (TS `GoogleApiThinkingLevel`).
@@ -71,12 +71,13 @@ impl GoogleApiThinkingLevel {
 }
 
 /// TS `ResolvedGoogleThinkingLevel = Exclude<ThinkingLevel, "xhigh" | "max">`.
+/// Discriminants are the four level tags of the compiled Google budget rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedGoogleThinkingLevel {
-    Minimal,
-    Low,
-    Medium,
-    High,
+    Minimal = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3,
 }
 
 impl ResolvedGoogleThinkingLevel {
@@ -103,32 +104,27 @@ pub fn resolve_google_thinking_level(
     level: ThinkingLevel,
 ) -> Result<ResolvedGoogleThinkingLevel, Thrown> {
     // `undefined` when the key is absent, `null` when mapped to null.
-    let mapped: Option<Option<&str>> = thinking_level_map(model)
+    let default = Cow::Borrowed(level.as_str());
+    let (resolved, mapped) = match thinking_level_map(model)
         .and_then(|map| map.get(&ModelThinkingLevel::from(level)))
-        .map(Option::as_deref);
-    let resolved: Cow<'_, str> = match mapped {
-        Some(Some(value)) => Cow::Owned(value.to_lowercase()),
-        Some(None) | None => Cow::Borrowed(level.as_str()),
+        .map(Option::as_deref)
+    {
+        Some(Some(value)) => (Cow::Owned(value.to_lowercase()), value),
+        Some(None) => (default, "null"),
+        None => (default, "undefined"),
     };
     match resolved.as_ref() {
         "minimal" => Ok(ResolvedGoogleThinkingLevel::Minimal),
         "low" => Ok(ResolvedGoogleThinkingLevel::Low),
         "medium" => Ok(ResolvedGoogleThinkingLevel::Medium),
         "high" => Ok(ResolvedGoogleThinkingLevel::High),
-        _ => {
-            let mapped = match mapped {
-                Some(Some(value)) => value,
-                Some(None) => "null",
-                None => "undefined",
-            };
-            Err(ErrorObject::new(format!(
-                "Unsupported Google thinking level mapping for {}/{}: {} -> {mapped}",
-                model.provider,
-                model.id,
-                level.as_str()
-            ))
-            .thrown())
-        }
+        _ => Err(ErrorObject::new(format!(
+            "Unsupported Google thinking level mapping for {}/{}: {} -> {mapped}",
+            model.provider,
+            model.id,
+            level.as_str()
+        ))
+        .thrown()),
     }
 }
 
@@ -169,16 +165,13 @@ pub const fn to_google_sdk_thinking_level(level: GoogleApiThinkingLevel) -> &'st
 ///
 /// When the fallback level has an unsupported mapping.
 pub fn get_disabled_google_thinking_config(model: &Model) -> Result<JsonValue, Thrown> {
-    let off = json!({ "includeThoughts": false, "thinkingBudget": 0 });
-    if !uses_google_thinking_level(model) {
-        return Ok(off);
+    if uses_google_thinking_level(model) {
+        if let Some(fallback) = clamp_thinking_level(model, ModelThinkingLevel::Off).reasoning() {
+            let resolved = resolve_google_thinking_level(model, fallback)?;
+            return Ok(json!({ "thinkingLevel": to_google_thinking_level(resolved) }));
+        }
     }
-    let Some(fallback) = clamp_thinking_level(model, ModelThinkingLevel::Off).reasoning() else {
-        return Ok(off);
-    };
-    let resolved = resolve_google_thinking_level(model, fallback)?;
-    let api_level = to_google_thinking_level(resolved);
-    Ok(json!({ "thinkingLevel": to_google_sdk_thinking_level(api_level) }))
+    Ok(json!({ "includeThoughts": false, "thinkingBudget": 0 }))
 }
 
 /// Determines whether a streamed Gemini `Part` should be treated as
@@ -213,38 +206,23 @@ pub fn retain_thought_signature(
     existing: Option<String>,
     incoming: Option<&str>,
 ) -> Option<String> {
-    match incoming {
-        Some(incoming) if !incoming.is_empty() => Some(incoming.to_owned()),
-        _ => existing,
-    }
+    incoming
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or(existing)
 }
 
 /// Thought signatures must be base64 for Google APIs (`TYPE_BYTES`).
-fn is_valid_thought_signature(signature: Option<&str>) -> bool {
-    let Some(signature) = signature.filter(|signature| !signature.is_empty()) else {
-        return false;
-    };
-    if signature.len() % 4 != 0 {
-        return false;
-    }
+fn is_valid_thought_signature(signature: &str) -> bool {
     // /^[A-Za-z0-9+/]+={0,2}$/
     let body = signature.trim_end_matches('=');
     let padding = signature.len() - body.len();
     !body.is_empty()
+        && signature.len().is_multiple_of(4)
         && padding <= 2
         && body
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
-}
-
-/// Only keep signatures from the same provider/model and with valid base64.
-fn resolve_thought_signature(
-    same_provider_and_model: bool,
-    signature: Option<&str>,
-) -> Option<String> {
-    (same_provider_and_model && is_valid_thought_signature(signature))
-        .then(|| signature.map(str::to_owned))
-        .flatten()
 }
 
 /// Whether a model behind a Google API carries the tool-call id in its
@@ -316,21 +294,32 @@ pub fn convert_tools(
     field: ToolSchemaField,
     strict_plan: &StrictPlan,
 ) -> Result<Option<Vec<JsonValue>>, Thrown> {
+    Ok(google_tools(tools, field, strict_plan)?.map(|(tools, _)| tools))
+}
+
+/// The request needs both the declarations and whether any declaration
+/// actually used strict sampling after the provider's cap.
+fn google_tools(
+    tools: &[Tool],
+    field: ToolSchemaField,
+    strict_plan: &StrictPlan,
+) -> Result<Option<(Vec<JsonValue>, bool)>, Thrown> {
     if tools.is_empty() {
         return Ok(None);
     }
+    let mut any_strict = false;
     let mut declarations = Vec::with_capacity(tools.len());
     for tool in tools {
-        let strict = strict_plan.resolve(tool, None).map_err(thrown)?;
+        let strict = strict_plan.resolve(tool, None)? == Some(true);
+        any_strict |= strict;
         let parameters = get_json_schema_tool_parameters(
             tool,
-            if strict == Some(true) {
+            if strict {
                 StrictToolParameters::Strict
             } else {
                 StrictToolParameters::AsDeclared
             },
-        )
-        .map_err(thrown)?;
+        )?;
         let mut declaration = JsonObject::new();
         declaration.insert("name".into(), tool.name.clone().into());
         declaration.insert("description".into(), tool.description.clone().into());
@@ -344,7 +333,12 @@ pub fn convert_tools(
         }
         declarations.push(JsonValue::Object(declaration));
     }
-    Ok(Some(vec![json!({ "functionDeclarations": declarations })]))
+    let mut group = JsonObject::new();
+    group.insert(
+        "functionDeclarations".into(),
+        JsonValue::Array(declarations),
+    );
+    Ok(Some((vec![JsonValue::Object(group)], any_strict)))
 }
 
 /// The SDK `FunctionCallingConfigMode` values pi-ai sends.
@@ -391,21 +385,27 @@ pub fn resolve_google_function_calling_mode(
 ) -> Result<Option<FunctionCallingConfigMode>, Thrown> {
     let mut use_strict_mode = false;
     for tool in tools {
-        if strict_plan.resolve(tool, None).map_err(thrown)? == Some(true) {
+        if strict_plan.resolve(tool, None)? == Some(true) {
             use_strict_mode = true;
             break;
         }
     }
-    if let Some(choice @ ("none" | "any")) = tool_choice {
-        return Ok(Some(map_tool_choice(choice)));
-    }
-    if use_strict_mode {
-        return Ok(Some(FunctionCallingConfigMode::Validated));
-    }
-    // JS truthiness: an empty string means no choice.
-    Ok(tool_choice
+    Ok(function_calling_mode(tool_choice, use_strict_mode))
+}
+
+fn function_calling_mode(
+    tool_choice: Option<&str>,
+    use_strict_mode: bool,
+) -> Option<FunctionCallingConfigMode> {
+    // JS truthiness: an empty string means no choice. Explicit none/any
+    // take precedence over strict mode; auto and no choice do not.
+    let choice = tool_choice
         .filter(|choice| !choice.is_empty())
-        .map(map_tool_choice))
+        .map(map_tool_choice);
+    if use_strict_mode && matches!(choice, None | Some(FunctionCallingConfigMode::Auto)) {
+        return Some(FunctionCallingConfigMode::Validated);
+    }
+    choice
 }
 
 /// Map a Gemini `FinishReason` to a stop reason.
