@@ -225,3 +225,50 @@ def ht.put(v: Ht.Verdict, -rest: String) -> {FHt.put_verdict(v, rest) == SpT.w_v
           {==}
         case Ht.Ask{}:
           {==}
+
+# Classify the facts once for the ask, incomplete, unjudged and zero laws.
+
+def task.Outcomes(+f: Ht.Facts) -> Type:
+  {SpT.ask_task(Ht.decide(f)) == SpT.asks(f) : Bool} &
+  ({SpT.incomplete(Ht.decide(f)) == SpT.unfinished(f) : Bool} &
+  ({SpT.unjudged_task(Ht.decide(f)) == SpT.unjudged(f) : Bool} &
+  ({Nat.is_eq(SpT.code_of(Ht.decide(f)), 0n) == Bool.and(Nat.is_eq(Hx.code(SpT.cause_of(f)), 0n), Bool.and(Bool.not(SpT.unfinished(f)), Bool.and(Bool.not(SpT.unjudged(f)), Bool.not(SpT.asks(f))))) : Bool})))
+
+def task.outcomes(f: Ht.Facts) -> task.Outcomes(f):
+  match f:
+    case Ht.Facts{c, a, r}:
+      match c:
+        case Hx.CAnswered{}:
+          match a:
+            case True{}:
+              match r:
+                case Ht.RUnasked{}:
+                  ({==}, ({==}, ({==}, {==})))
+                case Ht.RDone{}:
+                  ({==}, ({==}, ({==}, {==})))
+                case Ht.RLeft{}:
+                  ({==}, ({==}, ({==}, {==})))
+                case Ht.RUnjudged{}:
+                  ({==}, ({==}, ({==}, {==})))
+            case False{}:
+              ({==}, ({==}, ({==}, {==})))
+        case Hx.CCommandFailed{}:
+          ({==}, ({==}, ({==}, {==})))
+        case Hx.CGaveUp{}:
+          ({==}, ({==}, ({==}, {==})))
+        case Hx.CRunFailed{x}:
+          ({==}, ({==}, ({==}, {==})))
+        case Hx.CProviderError{}:
+          ({==}, ({==}, ({==}, {==})))
+        case Hx.CAborted{}:
+          ({==}, ({==}, ({==}, {==})))
+        case Hx.CUnfinished{}:
+          ({==}, ({==}, ({==}, {==})))
+        case Hx.CSlashFailed{}:
+          ({==}, ({==}, ({==}, {==})))
+        case Hx.CCompactionFailed{}:
+          ({==}, ({==}, ({==}, {==})))
+        case Hx.CBudgetLimited{}:
+          ({==}, ({==}, ({==}, {==})))
+        case Hx.CBudgetUnanswered{}:
+          ({==}, ({==}, ({==}, {==})))

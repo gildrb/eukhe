@@ -1,52 +1,19 @@
 # eukhe: the proof of LAW headless_task_zero_only_when_finished
 #
-# PROOF: case analysis on the cause, the acted fact and the reading: each side computes.
+# PROOF: project the zero result from the shared case analysis.
 
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht
-import ../../bend/ffi_headless_exit.bend as FHx
-import ../../bend/ffi_headless_task.bend as FHt
-import ../../bend/wire.bend as Wr
-import ../../spec/durable/headless_wire.bend as SpW
 import ../../spec/durable/headless_task.bend as SpT
 import ../../laws/headless_task.bend as HeadlessTask
+import ./base.bend as TaskBase
+
+def task.zero(+f: Ht.Facts, outcomes: TaskBase.task.Outcomes(f)) -> {Nat.is_eq(SpT.code_of(Ht.decide(f)), 0n) == Bool.and(Nat.is_eq(Hx.code(SpT.cause_of(f)), 0n), Bool.and(Bool.not(SpT.unfinished(f)), Bool.and(Bool.not(SpT.unjudged(f)), Bool.not(SpT.asks(f))))) : Bool}:
+  (_, remaining) = outcomes
+  (_, last_two) = remaining
+  (_, zero) = last_two
+  zero
 
 def HeadlessTask.headless_task_zero_only_when_finished(f):
-  match f:
-    case Ht.Facts{c, a, r}:
-      match c:
-        case Hx.CAnswered{}:
-          match a:
-            case True{}:
-              match r:
-                case Ht.RUnasked{}:
-                  {==}
-                case Ht.RDone{}:
-                  {==}
-                case Ht.RLeft{}:
-                  {==}
-                case Ht.RUnjudged{}:
-                  {==}
-            case False{}:
-              {==}
-        case Hx.CCommandFailed{}:
-          {==}
-        case Hx.CGaveUp{}:
-          {==}
-        case Hx.CRunFailed{x}:
-          {==}
-        case Hx.CProviderError{}:
-          {==}
-        case Hx.CAborted{}:
-          {==}
-        case Hx.CUnfinished{}:
-          {==}
-        case Hx.CSlashFailed{}:
-          {==}
-        case Hx.CCompactionFailed{}:
-          {==}
-        case Hx.CBudgetLimited{}:
-          {==}
-        case Hx.CBudgetUnanswered{}:
-          {==}
+  task.zero(f, TaskBase.task.outcomes(f))
