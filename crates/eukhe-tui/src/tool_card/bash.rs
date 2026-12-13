@@ -132,7 +132,7 @@ fn summary_row<'a>(card: &'a ToolCallCard, script: Option<&str>, output: &str) -
     if let Some(count) = line_count(output) {
         results.push((count, ThemeColor::Dim));
     }
-    if let Some(result) = card.result.as_ref().filter(|_| !card.result_partial) {
+    if let Some(result) = card.final_result() {
         let failure = match outcome(result) {
             Outcome::NonzeroExit(code) => Some(format!("exit {code}")),
             Outcome::Refused(refusal) => Some(refusal.replace('_', " ")),

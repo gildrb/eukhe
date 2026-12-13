@@ -53,8 +53,7 @@ impl<'a> Cell<'a> {
     }
 
     fn is_error(&self) -> bool {
-        self.card.result.as_ref().is_some_and(|r| r.is_error)
-            || self.details.status.as_deref() == Some("error")
+        self.card.wire_error() || self.details.status.as_deref() == Some("error")
     }
 
     /// The cell status (TS `statusKind`).

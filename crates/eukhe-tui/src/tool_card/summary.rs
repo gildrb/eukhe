@@ -158,9 +158,7 @@ impl SummaryRow<'_> {
 /// The card's run time, from the live execution clock: `12ms`, `3.2s`.
 /// `None` until the card started or while it still runs.
 pub(super) fn duration(card: &ToolCallCard) -> Option<String> {
-    if card.result_partial || card.result.is_none() {
-        return None;
-    }
+    card.final_result()?;
     let started = card.started_at?;
     let ended = card.ended_at?;
     let elapsed = ended.saturating_duration_since(started);
@@ -176,6 +174,11 @@ pub(super) fn line_count(text: &str) -> Option<String> {
         1 => Some("1 line".to_string()),
         count => Some(format!("{count} lines")),
     }
+}
+
+/// Blank body lines keep a cell in the surrounding text's color.
+pub(super) fn body_text(line: &str, role: ThemeColor) -> Inline {
+    Inline::role(if line.is_empty() { " " } else { line }, role)
 }
 
 /// The first non-blank line of a multi-line argument (the command, the
@@ -238,10 +241,7 @@ pub(super) fn argument_rows(rows: &mut Vec<Element>, args: &Value, skip: &[&str]
                 left: BODY_COLUMN,
                 child: Box::new(Element::Row {
                     gutter: vec![gutter],
-                    body: vec![Inline::role(
-                        if line.is_empty() { " " } else { line },
-                        ThemeColor::Muted,
-                    )],
+                    body: vec![body_text(line, ThemeColor::Muted)],
                 }),
             });
         }

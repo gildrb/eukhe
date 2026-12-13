@@ -51,6 +51,17 @@ pub struct ToolCallCard {
     pub aborted: bool,
 }
 
+impl ToolCallCard {
+    fn final_result(&self) -> Option<&ToolResultView> {
+        self.result.as_ref().filter(|_| !self.result_partial)
+    }
+
+    /// The result flag alone, before any tool-specific exit status.
+    fn wire_error(&self) -> bool {
+        self.result.as_ref().is_some_and(|result| result.is_error)
+    }
+}
+
 /// A tool call's name: the tools whose cards render their own way, else
 /// the name as sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,28 +102,29 @@ impl ToolName {
     pub fn is_python(&self) -> bool {
         matches!(self, Self::Python | Self::Ipython)
     }
-}
 
-impl From<&str> for ToolName {
-    fn from(name: &str) -> Self {
-        match name {
+    fn parse(name: impl AsRef<str> + Into<String>) -> Self {
+        match name.as_ref() {
             "python" => Self::Python,
             "ipython" => Self::Ipython,
             "bash" => Self::Bash,
             "edit" => Self::Edit,
             "worker_assign" => Self::WorkerAssign,
             "worker_forward" => Self::WorkerForward,
-            other => Self::Other(other.to_string()),
+            _ => Self::Other(name.into()),
         }
+    }
+}
+
+impl From<&str> for ToolName {
+    fn from(name: &str) -> Self {
+        Self::parse(name)
     }
 }
 
 impl From<String> for ToolName {
     fn from(name: String) -> Self {
-        match Self::from(name.as_str()) {
-            Self::Other(_) => Self::Other(name),
-            known => known,
-        }
+        Self::parse(name)
     }
 }
 
@@ -275,7 +287,7 @@ pub(crate) fn marks_failed(card: &ToolCallCard) -> bool {
         ToolName::Python | ToolName::Ipython => ipython::failed(card),
         ToolName::Bash => bash::failed(card),
         ToolName::Edit | ToolName::WorkerAssign | ToolName::WorkerForward | ToolName::Other(_) => {
-            card.result.as_ref().is_some_and(|result| result.is_error)
+            card.wire_error()
         }
     }
 }
@@ -284,19 +296,11 @@ pub(crate) fn marks_failed(card: &ToolCallCard) -> bool {
 /// the last non-partial result settles the card; error wins even while
 /// streaming; `running` animates until then.
 pub(crate) fn panel_status(card: &ToolCallCard) -> Status {
-    if let Some(result) = &card.result {
-        if !card.result_partial {
-            return if result.is_error {
-                Status::Error
-            } else {
-                Status::Done
-            };
-        }
-        if result.is_error {
-            return Status::Error;
-        }
-    }
-    if card.started {
+    if card.wire_error() {
+        Status::Error
+    } else if card.final_result().is_some() {
+        Status::Done
+    } else if card.started {
         Status::Running
     } else {
         Status::Queued

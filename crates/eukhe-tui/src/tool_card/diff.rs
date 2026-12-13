@@ -38,6 +38,8 @@ struct Row<'a> {
 struct File<'a> {
     path: &'a str,
     rows: Vec<Row<'a>>,
+    added: usize,
+    removed: usize,
 }
 
 /// One edit result's diff, borrowed from its details.
@@ -53,24 +55,15 @@ impl<'a> EditDiff<'a> {
             .get("files")?
             .as_array()?
             .iter()
-            .filter_map(|file| {
-                let rows = parse(file.get("diff")?.as_str()?);
-                (!rows.is_empty()).then(|| File {
-                    path: file.get("path").and_then(Value::as_str).unwrap_or_default(),
-                    rows,
-                })
-            })
+            .filter_map(parse)
             .collect();
         (!files.is_empty()).then_some(EditDiff { files })
     }
 
     /// The added and the removed row counts.
     pub(super) fn counts(&self) -> (usize, usize) {
-        let rows = self.files.iter().flat_map(|file| &file.rows);
-        rows.fold((0, 0), |(added, removed), row| match row.kind {
-            Kind::Added => (added + 1, removed),
-            Kind::Removed => (added, removed + 1),
-            Kind::Context => (added, removed),
+        self.files.iter().fold((0, 0), |(added, removed), file| {
+            (added + file.added, removed + file.removed)
         })
     }
 
@@ -135,26 +128,30 @@ impl<'a> EditDiff<'a> {
 /// The rows of a numbered diff, each with both line numbers where it has
 /// them: a context row's new number is its old one shifted by the rows
 /// added and removed above it.
-fn parse(diff: &str) -> Vec<Row<'_>> {
-    let mut shift = 0_i64;
-    diff.split('\n')
+fn parse(file: &Value) -> Option<File<'_>> {
+    let mut added = 0;
+    let mut removed = 0;
+    let rows: Vec<_> = file
+        .get("diff")?
+        .as_str()?
+        .split('\n')
         .filter_map(|line| {
             let (head, text) = line.split_once('|')?;
             let (mark, digits) = head.split_at_checked(1)?;
             let number: u64 = digits.parse().ok()?;
             let (kind, old_no, new_no) = match mark {
                 "-" => {
-                    shift -= 1;
+                    removed += 1;
                     (Kind::Removed, Some(number), None)
                 }
                 "+" => {
-                    shift += 1;
+                    added += 1;
                     (Kind::Added, None, Some(number))
                 }
                 " " => (
                     Kind::Context,
                     Some(number),
-                    number.checked_add_signed(shift),
+                    number.checked_add_signed(added as i64 - removed as i64),
                 ),
                 _ => return None,
             };
@@ -165,7 +162,13 @@ fn parse(diff: &str) -> Vec<Row<'_>> {
                 text,
             })
         })
-        .collect()
+        .collect();
+    (!rows.is_empty()).then(|| File {
+        path: file.get("path").and_then(Value::as_str).unwrap_or_default(),
+        rows,
+        added,
+        removed,
+    })
 }
 
 /// A plain row at the diff column.

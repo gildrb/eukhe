@@ -1,6 +1,7 @@
 //! Expanded cell output; painting and counting share the same output decisions.
 
 use super::super::layout::output_role;
+use super::super::summary::body_text;
 use super::{
     is_agent_message_receipt, normalize_error_details, str_width, summarize_error_details, wrapped,
     Cell, Element, Inline, IpythonError, ThemeColor, OUTPUT_INDENT,
@@ -70,8 +71,7 @@ impl CellOutput {
                     vec![Inline::plain(OUTPUT_INDENT)]
                 };
                 // Blank rows render one styled space (TS `theme.fg(color, line || " ")`).
-                let line = if line.is_empty() { " " } else { line };
-                rows.push(wrapped(gutter, vec![Inline::role(line, role)]));
+                rows.push(wrapped(gutter, vec![body_text(line, role)]));
             }
         };
 
@@ -82,10 +82,8 @@ impl CellOutput {
             let output = (!before.is_empty()).then_some((before, ThemeColor::ToolOutput));
             (output, Some(trace))
         } else {
-            let output = (self.visible_lines > 0).then(|| {
-                let failed = card.result.as_ref().is_some_and(|r| r.is_error);
-                (text.as_str(), output_role(failed))
-            });
+            let output =
+                (self.visible_lines > 0).then(|| (text.as_str(), output_role(card.wire_error())));
             summary = details.error.as_ref().map(format_ipython_error_summary);
             (output, summary.as_deref())
         };

@@ -5,10 +5,10 @@
 //! (`crate::custom_message::forward`). Before the result lands the card
 //! shows the call's kind and note.
 
-use super::summary::{body_row, duration, string_arg, SummaryRow};
+use super::summary::{body_row, body_text, duration, string_arg, SummaryRow};
 use super::{panel_status, ToolCallCard};
 use crate::custom_message::forward::Forward;
-use crate::element::{self, Element, Inline, Tick};
+use crate::element::{self, Element, Tick};
 use crate::error_summary::summarize_error_details;
 use crate::theme::{Theme, ThemeColor};
 use crate::Line;
@@ -38,9 +38,8 @@ pub fn render(card: &ToolCallCard, frame: usize, theme: &Theme, width: usize) ->
         .or_else(|| string_arg(&card.args, "worker"))
         .unwrap_or("worker");
     let error = card
-        .result
-        .as_ref()
-        .filter(|result| !card.result_partial && result.is_error)
+        .final_result()
+        .filter(|result| result.is_error)
         .map(|result| summarize_error_details(result.text_output(false).trim()));
     let argument = if kind.is_empty() {
         format!("{} {worker}", crate::glyphs::ARROW)
@@ -64,8 +63,8 @@ pub fn render(card: &ToolCallCard, frame: usize, theme: &Theme, width: usize) ->
     };
     if !body.is_empty() {
         for line in body.split('\n') {
-            rows.push(body_row(vec![Inline::role(
-                if line.is_empty() { " " } else { line },
+            rows.push(body_row(vec![body_text(
+                line,
                 ThemeColor::CustomMessageText,
             )]));
         }

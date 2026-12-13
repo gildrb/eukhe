@@ -30,13 +30,8 @@ pub fn render(
     show_images: bool,
 ) -> Vec<Line> {
     let diff = card
-        .result
-        .as_ref()
-        .filter(|result| {
-            card.name == crate::tool_card::ToolName::Edit
-                && !card.result_partial
-                && !result.is_error
-        })
+        .final_result()
+        .filter(|result| card.name == crate::tool_card::ToolName::Edit && !result.is_error)
         .and_then(|result| EditDiff::from_details(&result.details));
     let output;
     let (body, summary) = if let Some(diff) = diff {
@@ -61,11 +56,7 @@ fn summary_row<'a>(
     output: &str,
     diff: Option<&EditDiff<'_>>,
 ) -> SummaryRow<'a> {
-    let (mut argument, mut results) = call_summary(card.name.as_str(), &card.args);
-    if let Some(diff) = diff {
-        let (added, removed) = diff.counts();
-        results = vec![(row_counts(added, removed), ThemeColor::Dim)];
-    }
+    let (mut argument, mut results) = call_summary(card.name.as_str(), &card.args, diff);
     if card.name.as_str() == "zoom"
         && card.args["id"].is_u64()
         && !output.is_empty()
@@ -99,7 +90,11 @@ fn summary_row<'a>(
 /// `+N -M` row counts; `write` its path and the content's size; `grep` the
 /// pattern and the path; `glob` the path; any other tool its first string
 /// argument, else its `i` intent.
-fn call_summary(name: &str, args: &Value) -> (String, Vec<(String, ThemeColor)>) {
+fn call_summary(
+    name: &str,
+    args: &Value,
+    diff: Option<&EditDiff<'_>>,
+) -> (String, Vec<(String, ThemeColor)>) {
     let path = string_arg(args, "path").unwrap_or_default();
     match name {
         "read" | "glob" => (path.to_string(), Vec::new()),
@@ -107,7 +102,7 @@ fn call_summary(name: &str, args: &Value) -> (String, Vec<(String, ThemeColor)>)
             (format!("{}+{}", args["id"], args["n"]), Vec::new())
         }
         "date" if args["id"].is_u64() => (args["id"].to_string(), Vec::new()),
-        "edit" => edit_summary(string_arg(args, "input").unwrap_or_default()),
+        "edit" => edit_summary(string_arg(args, "input").unwrap_or_default(), diff),
         "write" => {
             let content = string_arg(args, "content").unwrap_or_default();
             let mut results = Vec::new();
@@ -146,7 +141,7 @@ fn call_summary(name: &str, args: &Value) -> (String, Vec<(String, ThemeColor)>)
 /// A hashline patch's summary: the distinct `[PATH#TAG]` headers' paths
 /// (` ; `-joined), and `+N` added rows (the `+` body lines) with `-M`
 /// removed rows (the `CUT N.=M` / `PUT N.=M:` ranges; `-M` only when any).
-fn edit_summary(input: &str) -> (String, Vec<(String, ThemeColor)>) {
+fn edit_summary(input: &str, diff: Option<&EditDiff<'_>>) -> (String, Vec<(String, ThemeColor)>) {
     let mut paths: Vec<&str> = Vec::new();
     let mut added = 0usize;
     let mut removed = 0usize;
@@ -161,6 +156,7 @@ fn edit_summary(input: &str) -> (String, Vec<(String, ThemeColor)>) {
             removed += count;
         }
     }
+    let (added, removed) = diff.map_or((added, removed), EditDiff::counts);
     (
         paths.join(" ; "),
         vec![(row_counts(added, removed), ThemeColor::Dim)],
