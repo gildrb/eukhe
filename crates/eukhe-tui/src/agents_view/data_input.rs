@@ -7,7 +7,7 @@ use super::{
     build_rows, compute_rollups, filter_empty_sessions, filter_unified_sessions,
     parse_search_query, reconcile_unified_sessions, resolve_selection, scope_ancestors, scope_root,
     scope_to_subtree, AgentsViewMode, AgentsViewRow, AgentsViewScope, Composer, OpenedRow, PathBuf,
-    RowKind, ScopeRoot, SelectionEdge, SelectionKey, SessionSelection, Value, ANCHOR_LOADING_HINT,
+    RowKind, ScopeRoot, SelectionKey, SessionSelection, Value, ANCHOR_LOADING_HINT,
 };
 
 impl AgentsViewMode {
@@ -24,51 +24,32 @@ impl AgentsViewMode {
     /// falls back to the global list with a status message and reports the
     /// drop so the flow discards the scope.
     pub(super) fn rebuild_rows(&mut self) {
-        let identity = self.rows.get(self.selected).map(|row| row.identity.clone());
-        // The selected branch's parent: a branch that settles moves behind
-        // that parent's fold (below).
-        let followed_parent = self
-            .rows
-            .get(self.selected)
+        let selected = self.rows.get(self.selected);
+        let identity = selected.map(|row| row.identity.clone());
+        // A selected branch that settles moves behind its parent's fold.
+        let followed_parent = selected
             .filter(|row| row.kind == RowKind::Subagent)
             .and_then(|row| row.parent_identity.clone());
         let records = self.records();
         // Scope resolution (TS `resolveAgentsViewScopeFrames`): a frame
         // whose root is gone drops, with the nearest fallback surfaced as a
         // status message.
-        let mut scope_active = false;
-        let scoped = match &self.options.scope {
-            Some(scope) if !self.scope_dropped => {
-                if let Some(scoped) = scope_to_subtree(&records, scope) {
-                    scope_active = true;
-                    self.scope_root = scope_root(&records, scope);
-                    Some(scoped)
-                } else {
-                    self.scope_root = None;
-                    self.scope_dropped = true;
-                    self.set_status("Scope is no longer available; returned to the global view");
-                    None
-                }
-            }
-            _ => None,
-        };
-        self.scope_active = scope_active;
-        let working: &[_] = match &scoped {
-            Some(scoped) => scoped,
-            None => &records,
-        };
+        let scope = self.options.scope.as_ref().filter(|_| !self.scope_dropped);
+        let scoped = scope.and_then(|scope| scope_to_subtree(&records, scope));
+        self.scope_active = scoped.is_some();
+        self.scope_root = scope.and_then(|scope| scope_root(&records, scope));
+        if scope.is_some() && !self.scope_active {
+            self.scope_dropped = true;
+            self.set_status("Scope is no longer available; returned to the global view");
+        }
+        let working = scoped.as_deref().unwrap_or(&records);
         // The empty-catalog filter preserves the anchor and the scope root
         // (TS `preservedSessionIds`); the search filter keeps ancestors so
         // a match never orphans its parent row.
-        let mut preserved = Vec::new();
-        if let Some(anchor) = self.options.anchor_session_id.as_deref() {
-            preserved.push(anchor);
-        }
-        if let Some(scope) = self.options.scope.as_ref() {
-            if let Some(session) = scope.session_id.as_deref() {
-                preserved.push(session);
-            }
-        }
+        let scope = self.options.scope.as_ref();
+        let anchor = self.options.anchor_session_id.as_deref();
+        let preserved = [anchor, scope.and_then(|scope| scope.session_id.as_deref())];
+        let preserved: Vec<_> = preserved.into_iter().flatten().collect();
         let filtered = filter_empty_sessions(working, &preserved);
         let filtered = if self.query.trim().is_empty() {
             filtered
@@ -80,24 +61,25 @@ impl AgentsViewMode {
         // runs over the full reconciled set, so a filter never changes a
         // row's total.
         let rollups = compute_rollups(&records);
-        let mut rows = build_rows(
-            &filtered,
-            self.options.scope.as_ref(),
-            &self.expanded_parents,
-            &self.program_shown_parents,
-            &rollups,
-            self.options.anchor_session_id.as_deref(),
-        );
+        let build = |expanded: &std::collections::HashSet<String>| {
+            build_rows(
+                &filtered,
+                scope,
+                expanded,
+                &self.program_shown_parents,
+                &rollups,
+                anchor,
+            )
+        };
+        let mut rows = build(&self.expanded_parents);
         // The entry anchor's row may be nested: arm the same ancestor
         // expansion below so this pass reveals it (a top-level anchor has
         // no ancestors, and a scoped view never lists the anchor at all --
         // the scope root is excluded -- so the wait just stands by).
-        if let (true, Some(anchor)) = (
-            self.anchor_selection_pending
-                && self.options.scope.is_none()
-                && self.pending_ancestors.is_none(),
-            self.options.anchor_session_id.as_deref(),
-        ) {
+        let pending_anchor = anchor.filter(|_| self.anchor_selection_pending);
+        if let Some(anchor) =
+            pending_anchor.filter(|_| scope.is_none() && self.pending_ancestors.is_none())
+        {
             self.pending_ancestors = Some(scope_ancestors(
                 &records,
                 &AgentsViewScope {
@@ -112,33 +94,23 @@ impl AgentsViewMode {
         // appears once its own parent is expanded, so expand-and-rebuild
         // until a pass reveals nothing new.
         if let Some(wanted) = self.pending_ancestors.take() {
-            let mut added = true;
-            while added {
-                added = false;
+            loop {
+                let before = self.expanded_parents.len();
                 for row in &rows {
-                    if row.kind == RowKind::SubagentSummary {
-                        continue;
-                    }
-                    let session_id = row.summary.get("sessionId").and_then(Value::as_str);
-                    if session_id.is_some_and(|id| wanted.iter().any(|w| w == id)) {
-                        // The drilled row sits under the ONE merged
-                        // line (running and inactive rows alike), so
-                        // the reveal opens it.
-                        if self.expanded_parents.insert(row.identity.clone()) {
-                            added = true;
-                        }
+                    if row.kind != RowKind::SubagentSummary
+                        && row
+                            .summary
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| wanted.iter().any(|wanted| wanted == id))
+                    {
+                        self.expanded_parents.insert(row.identity.clone());
                     }
                 }
-                if added {
-                    rows = build_rows(
-                        &filtered,
-                        self.options.scope.as_ref(),
-                        &self.expanded_parents,
-                        &self.program_shown_parents,
-                        &rollups,
-                        self.options.anchor_session_id.as_deref(),
-                    );
+                if self.expanded_parents.len() == before {
+                    break;
                 }
+                rows = build(&self.expanded_parents);
             }
         }
         // A selected branch that settles moves behind its parent's
@@ -152,14 +124,7 @@ impl AgentsViewMode {
                         && row.parent_identity.as_deref() == Some(parent.as_str())
                 });
             if folded && self.expanded_parents.insert(parent.clone()) {
-                let opened = build_rows(
-                    &filtered,
-                    self.options.scope.as_ref(),
-                    &self.expanded_parents,
-                    &self.program_shown_parents,
-                    &rollups,
-                    self.options.anchor_session_id.as_deref(),
-                );
+                let opened = build(&self.expanded_parents);
                 if opened.iter().any(|row| row.identity == identity) {
                     rows = opened;
                 } else {
@@ -180,35 +145,26 @@ impl AgentsViewMode {
         // session just left); until then the rebuild's default holds. The
         // sync below then pins the anchor row, so later rebuilds restore
         // onto it through the carried identity/key alone.
-        if let (true, Some(anchor)) = (
-            self.anchor_selection_pending,
-            self.options.anchor_session_id.as_deref(),
-        ) {
-            if let Some(index) = rows.iter().position(|row| {
+        if let Some(index) = pending_anchor.and_then(|anchor| {
+            rows.iter().position(|row| {
                 row.selectable()
                     && row.summary.get("sessionId").and_then(Value::as_str) == Some(anchor)
-            }) {
-                self.selected = index;
-                self.end_anchor_wait();
-            }
+            })
+        }) {
+            self.selected = index;
+            self.end_anchor_wait();
         }
         self.rows = rows;
         // The armed confirm only rides a row the list still carries
         // under the session key it armed with: a removed, re-created,
         // or re-keyed row retires it, so the hint always matches a row
         // the execution gate accepts.
-        if let Some(pending) = &self.pending_delete {
-            let still_there = self.rows.iter().any(|row| row.identity == pending.identity);
-            let unchanged_key = self
-                .rows
+        self.pending_delete = self.pending_delete.take().filter(|pending| {
+            self.rows
                 .iter()
                 .find(|row| row.identity == pending.identity)
-                .map(|row| self.armed_session_key(row))
-                .is_some_and(|key| key == pending.session_key);
-            if !still_there || !unchanged_key {
-                self.pending_delete = None;
-            }
-        }
+                .is_some_and(|row| self.armed_session_key(row) == pending.session_key.as_deref())
+        });
         self.sync_selected_row_state();
     }
 
@@ -268,58 +224,28 @@ impl AgentsViewMode {
     /// move is an explicit user choice: it cancels the entry anchor's wait,
     /// which must never override it.
     pub(super) fn move_selection(&mut self, delta: isize) {
-        self.anchor_selection_pending = false;
-        self.search_return = None;
-        self.clear_anchor_loading_hint();
-        let selectable: Vec<usize> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| row.selectable())
-            .map(|(index, _)| index)
-            .collect();
-        if selectable.is_empty() {
-            self.selected = 0;
-            self.sync_selected_row_state();
-            return;
-        }
+        let mut selectable = (0..self.rows.len()).filter(|&index| self.rows[index].selectable());
         let current = selectable
-            .iter()
-            .position(|index| *index == self.selected)
+            .clone()
+            .position(|index| index == self.selected)
             .unwrap_or(0);
-        let next = (current as isize + delta).clamp(0, selectable.len() as isize - 1) as usize;
-        self.selected = selectable[next];
-        self.sync_selected_row_state();
-        // TS `moveSelection` (:1487-1493): the reply stays armed only
-        // while the selection sits on the targeted agent row.
-        self.disarm_reply_off_selected();
+        let next = selectable
+            .clone()
+            .nth(current.saturating_add_signed(delta))
+            .or_else(|| selectable.next_back());
+        self.select_manually(next.unwrap_or(0));
+        if next.is_some() {
+            self.disarm_reply_off_selected();
+        }
     }
 
-    /// Jump the selection to the first or last selectable row
-    /// (`home`/`end` and their ctrl/super variants). The same contract
-    /// as `move_selection`: an explicit user choice ends the entry
-    /// anchor's wait and refreshes the carried identity/key so the next
-    /// roster rebuild resolves the selection back onto the landed row.
-    pub(super) fn move_selection_to(&mut self, edge: SelectionEdge) {
-        self.anchor_selection_pending = false;
+    /// Arrow, page and edge jumps all cancel the entry wait, forget the
+    /// pre-search return point and pin the new row for the next rebuild.
+    fn select_manually(&mut self, index: usize) {
+        self.end_anchor_wait();
         self.search_return = None;
-        self.clear_anchor_loading_hint();
-        let selectable: Vec<usize> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| row.selectable())
-            .map(|(index, _)| index)
-            .collect();
-        self.selected = match edge {
-            SelectionEdge::First => selectable.first().copied(),
-            SelectionEdge::Last => selectable.last().copied(),
-        }
-        .unwrap_or(0);
+        self.selected = index;
         self.sync_selected_row_state();
-        // The list-edge jumps are moves like TS's `moveSelection`: the
-        // reply disarms when the selection leaves the targeted row.
-        self.disarm_reply_off_selected();
     }
 
     /// Open the selected row (TS `openSelected`): the summary row toggles
@@ -479,7 +405,7 @@ impl AgentsViewMode {
     /// is the terminal rows minus the fixed frame chrome -- splash, search
     /// prompt, hints -- floored at 4 rows).
     pub(super) fn page_step(&self) -> usize {
-        self.last_height.saturating_sub(9).max(4).max(1)
+        self.last_height.saturating_sub(9).max(4)
     }
 
     /// Handle one key id. Every action dispatches through the effective
@@ -496,12 +422,9 @@ impl AgentsViewMode {
         // stay copy-pasteable while it is up), except the exit key,
         // which falls through so the double-press exit convention keeps
         // working with the panel open.
-        if self.notice.is_some() && !self.keybindings.matches(key, "app.clear") {
-            self.notice = None;
+        if self.notice.take().is_some() && !self.keybindings.matches(key, "app.clear") {
             return;
         }
-        self.notice = None;
-        // Any other key clears the exit hint (TS `clearCtrlCExitHint`).
         // Any other key clears the exit hint (TS `clearCtrlCExitHint`)
         // and the stop-or-delete confirm (TS `clearDeleteConfirmation`
         // at the top of `handleInput`).
@@ -629,11 +552,13 @@ impl AgentsViewMode {
         // TS `app.agents.expand` (default alt+right, search empty): toggle
         // the selected parent's list when it has children.
         if !has_query && self.keybindings.matches(key, "app.agents.expand") {
-            let selected = self.rows.get(self.selected).cloned();
-            if let Some(row) = selected {
-                if row.kind == RowKind::SubagentSummary || row.descendant_count > 0 {
-                    self.toggle_subagent_list(&row);
-                }
+            if let Some(row) = self
+                .rows
+                .get(self.selected)
+                .filter(|row| row.kind == RowKind::SubagentSummary || row.descendant_count > 0)
+                .cloned()
+            {
+                self.toggle_subagent_list(&row);
             }
             return;
         }
@@ -671,11 +596,23 @@ impl AgentsViewMode {
         // last row. The search editor keeps `ctrl+a`/`ctrl+e` for its
         // own line ends.
         if self.keybindings.matches(key, "tui.select.top") {
-            self.move_selection_to(SelectionEdge::First);
+            self.select_manually(
+                self.rows
+                    .iter()
+                    .position(AgentsViewRow::selectable)
+                    .unwrap_or(0),
+            );
+            self.disarm_reply_off_selected();
             return;
         }
         if self.keybindings.matches(key, "tui.select.bottom") {
-            self.move_selection_to(SelectionEdge::Last);
+            self.select_manually(
+                self.rows
+                    .iter()
+                    .rposition(AgentsViewRow::selectable)
+                    .unwrap_or(0),
+            );
+            self.disarm_reply_off_selected();
             return;
         }
         // The scoped view's parent key (TS `app.agents.back`, default
@@ -760,10 +697,8 @@ impl AgentsViewMode {
     /// `materialize_editor_autocomplete`). The search field and the
     /// provider-less editors park nothing.
     pub(super) fn materialize_composer_autocomplete(&mut self) {
-        match &mut self.composer {
-            Composer::Search => {}
-            Composer::Rename(rename) => rename.editor.materialize_autocomplete(),
-            Composer::Reply(reply) => reply.editor.materialize_autocomplete(),
+        if let Some(editor) = self.composer.editor_mut() {
+            editor.materialize_autocomplete();
         }
     }
 
@@ -774,18 +709,9 @@ impl AgentsViewMode {
     /// it through TS's paste path (inline, or an atomic marker for a
     /// large one); the search field ignores it, exactly as before.
     pub(super) fn handle_paste(&mut self, text: &str) {
-        match std::mem::replace(&mut self.composer, Composer::Search) {
-            Composer::Search => {}
-            Composer::Rename(mut rename) => {
-                rename.editor.handle_paste(text);
-                let _ = rename.editor.take_events();
-                self.composer = Composer::Rename(rename);
-            }
-            Composer::Reply(mut reply) => {
-                reply.editor.handle_paste(text);
-                let _ = reply.editor.take_events();
-                self.composer = Composer::Reply(reply);
-            }
+        if let Some(editor) = self.composer.editor_mut() {
+            editor.handle_paste(text);
+            let _ = editor.take_events();
         }
     }
 }

@@ -291,6 +291,18 @@ enum UiInput {
     SavedFailed {
         error: SavedCatalogError,
     },
+    Action(ActionUpdate),
+    /// A heartbeat-catalog fetch landed (TS `refreshHeartbeats`'s apply):
+    /// rows re-render their `@` counts.
+    HeartbeatsLoaded {
+        generation: u64,
+        heartbeats: Vec<crate::heartbeats_picker::HeartbeatEntry>,
+    },
+}
+
+/// Updates the view still applies while draining in-flight actions on
+/// exit, before snapshotting the catalog for the next run.
+enum ActionUpdate {
     /// One stop-or-delete dispatch landed (the ctrl+x flow): the status
     /// line reports the outcome in the tone the dispatch classified it
     /// with (success muted, a no-effect stop warning, a failure error).
@@ -328,12 +340,6 @@ enum UiInput {
     KillResult {
         key: String,
         outcome: Result<(), CommandFailed>,
-    },
-    /// A heartbeat-catalog fetch landed (TS `refreshHeartbeats`'s apply):
-    /// rows re-render their `@` counts.
-    HeartbeatsLoaded {
-        generation: u64,
-        heartbeats: Vec<crate::heartbeats_picker::HeartbeatEntry>,
     },
 }
 
@@ -393,13 +399,6 @@ impl AgentsViewLink {
 pub struct AgentsViewRun {
     pub outcome: AgentsViewOutcome,
     pub link: Option<AgentsViewLink>,
-}
-
-/// One end of the selectable rows: the `home`/`end` list jumps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SelectionEdge {
-    First,
-    Last,
 }
 
 /// The agents view state: roster + catalog data, search, selection, and
@@ -561,7 +560,47 @@ enum Composer {
     Reply(Box<reply::ReplyComposer>),
 }
 
+impl Composer {
+    fn editor_mut(&mut self) -> Option<&mut crate::editor::Editor> {
+        match self {
+            Self::Search => None,
+            Self::Rename(rename) => Some(&mut rename.editor),
+            Self::Reply(reply) => Some(&mut reply.editor),
+        }
+    }
+
+    /// The editor expands paste markers and trims on submit. Other
+    /// editor events have no host in the agents view.
+    fn submitted(editor: &mut crate::editor::Editor, key: &str) -> Option<String> {
+        editor.handle_input(key);
+        editor
+            .take_events()
+            .into_iter()
+            .find_map(|event| match event {
+                crate::editor::EditorEvent::Submitted(text) => Some(text),
+                _ => None,
+            })
+    }
+}
+
 impl AgentsViewMode {
+    fn apply_action(&mut self, update: ActionUpdate) {
+        match update {
+            ActionUpdate::DeleteResult {
+                message,
+                tone,
+                deleted_saved_path,
+            } => {
+                self.delete_result(&message, tone, deleted_saved_path);
+            }
+            ActionUpdate::RenameResult { rename, outcome } => self.rename_result(rename, outcome),
+            ActionUpdate::HeadlineResult { key, result } => self.headline_result(&key, result),
+            ActionUpdate::ReplyProgress(text) => self.set_status(&text),
+            ActionUpdate::ReplyResult { key, outcome } => self.reply_result(&key, outcome),
+            ActionUpdate::KillResult { key, outcome } => self.kill_result(&key, outcome),
+        }
+    }
+
     fn new(mut options: AgentsViewOptions) -> Self {
         let theme = options.theme.clone();
         let query = options.query.take().unwrap_or_default();
@@ -1116,32 +1155,7 @@ async fn run_agents_view_surface(
                         crate::screen_mode::WheelDirection::Down => rows,
                     });
                 }
-                UiInput::DeleteResult {
-                    message,
-                    tone,
-                    deleted_saved_path,
-                } => {
-                    mode.delete_result(&message, tone, deleted_saved_path);
-                }
-                UiInput::RenameResult { rename, outcome } => {
-                    mode.rename_result(rename, outcome);
-                }
-                UiInput::HeadlineResult { key, result } => {
-                    mode.headline_result(&key, result);
-                }
-                // The saved-resume path's own status (TS's mid-send
-                // "Sending reply..."): it lands between the resume and
-                // the prompt like any set_status, never queued behind
-                // the result it precedes.
-                UiInput::ReplyProgress(text) => {
-                    mode.set_status(&text);
-                }
-                UiInput::ReplyResult { key, outcome } => {
-                    mode.reply_result(&key, outcome);
-                }
-                UiInput::KillResult { key, outcome } => {
-                    mode.kill_result(&key, outcome);
-                }
+                UiInput::Action(update) => mode.apply_action(update),
                 // The saved-catalog scan landed (TS `armSavedSearchFetch`
                 // applying its result): the Inactive section builds now.
                 UiInput::SavedLoaded { sessions } => {
@@ -1416,47 +1430,8 @@ async fn run_agents_view_surface(
         .into_iter()
         .chain(std::iter::from_fn(|| ui_rx.try_recv().ok()))
     {
-        match input {
-            UiInput::DeleteResult {
-                message,
-                tone,
-                deleted_saved_path,
-            } => {
-                mode.delete_result(&message, tone, deleted_saved_path);
-            }
-            UiInput::RenameResult { rename, outcome } => {
-                mode.rename_result(rename, outcome);
-            }
-            // The reply outcomes apply on the exit path too (an
-            // Enter-then-exit): the statuses paint nothing on a run
-            // that ended, but the adoption actions (`reply_sent`,
-            // `killed`) must still reach the outcome -- and a `/name`
-            // result still disarms or restores the composer's draft for
-            // the run's final state.
-            UiInput::HeadlineResult { key, result } => {
-                mode.headline_result(&key, result);
-            }
-            UiInput::ReplyProgress(text) => {
-                mode.set_status(&text);
-            }
-            UiInput::ReplyResult { key, outcome } => {
-                mode.reply_result(&key, outcome);
-            }
-            UiInput::KillResult { key, outcome } => {
-                mode.kill_result(&key, outcome);
-            }
-            // The run ended: input, render barriers, and catalog
-            // answers have nothing left to apply to.
-            UiInput::Key(_)
-            | UiInput::Paste(_)
-            | UiInput::WaitRender { .. }
-            | UiInput::Resize
-            | UiInput::Wheel(_)
-            | UiInput::Settled
-            | UiInput::Done
-            | UiInput::SavedLoaded { .. }
-            | UiInput::SavedFailed { .. }
-            | UiInput::HeartbeatsLoaded { .. } => {}
+        if let UiInput::Action(update) = input {
+            mode.apply_action(update);
         }
     }
     // The force-quit deadline arms only after the drain: the drain
@@ -1539,12 +1514,7 @@ fn is_daemon_answer(input: &UiInput) -> bool {
         input,
         UiInput::SavedLoaded { .. }
             | UiInput::SavedFailed { .. }
-            | UiInput::DeleteResult { .. }
-            | UiInput::RenameResult { .. }
-            | UiInput::HeadlineResult { .. }
-            | UiInput::ReplyProgress(_)
-            | UiInput::ReplyResult { .. }
-            | UiInput::KillResult { .. }
+            | UiInput::Action(_)
             | UiInput::HeartbeatsLoaded { .. }
     )
 }

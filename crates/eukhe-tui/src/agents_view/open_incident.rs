@@ -7,6 +7,7 @@ use super::{
     ancestor_session_ids, has_session_children, scope_ancestors, AgentsViewMode, AgentsViewRow,
     Line, OpenedRow, PathBuf, RowKind, SessionSelection, Value, ANCHOR_LOADING_HINT,
 };
+use crate::agents_view_forest::{ancestor_rows, SessionTarget};
 
 impl AgentsViewMode {
     pub(super) fn open_selected(&mut self) {
@@ -79,11 +80,7 @@ impl AgentsViewMode {
     /// one line, one expansion set. An agent row with no descendants
     /// keeps the insert inert (its line never renders).
     pub(super) fn toggle_subagent_list(&mut self, row: &AgentsViewRow) {
-        let target = match row.kind {
-            RowKind::SubagentSummary => row.parent_identity.clone(),
-            _ => Some(row.identity.clone()),
-        };
-        let Some(target) = target else {
+        let Some(target) = row.program_owner().map(str::to_string) else {
             return;
         };
         if self.expanded_parents.remove(&target) {
@@ -112,8 +109,9 @@ impl AgentsViewMode {
         // child without its own runtime resolves to its top-level ancestor
         // (TS `createUnattachableChildOpenResult`): open the parent, keep
         // the child row selected, and surface why.
-        let root = self.find_subagent_root_row(row);
-        let Some(root) = root else {
+        let Some(root) = ancestor_rows(&self.rows, row.parent_identity.as_deref())
+            .find(|parent| parent.kind == RowKind::Agent)
+        else {
             self.set_status("Cannot open agent without an active runtime or saved session file");
             return;
         };
@@ -125,27 +123,6 @@ impl AgentsViewMode {
             Some("Child session is unavailable; opened its parent instead".to_string()),
             Some(row.identity.clone()),
         );
-    }
-
-    /// The top-level ancestor row of a nested row (TS `findSubagentRootRow`).
-    pub(super) fn find_subagent_root_row(&self, row: &AgentsViewRow) -> Option<&AgentsViewRow> {
-        let mut identity = row.parent_identity.as_deref();
-        let mut guard = 0;
-        while let Some(current) = identity {
-            guard += 1;
-            if guard > self.rows.len() {
-                return None;
-            }
-            let parent = self
-                .rows
-                .iter()
-                .find(|candidate| candidate.identity == current)?;
-            match parent.kind {
-                RowKind::Agent => return Some(parent),
-                _ => identity = parent.parent_identity.as_deref(),
-            }
-        }
-        None
     }
 
     /// Open a session row: attach a live session, or reopen the saved
@@ -163,48 +140,16 @@ impl AgentsViewMode {
         status_message: Option<String>,
         selected_identity: Option<String>,
     ) {
-        let summary = &row.summary;
-        if let Some(active) = summary
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        {
-            self.finish_open(
-                SessionSelection::Attach(active.to_string()),
-                row,
-                ancestors,
-                status_message,
-                selected_identity,
-            );
-            return;
-        }
-        if let Some(file) = summary
-            .get("sessionFile")
-            .and_then(Value::as_str)
-            .filter(|file| !file.is_empty())
-        {
-            self.finish_open(
-                SessionSelection::Resume(PathBuf::from(file)),
-                row,
-                ancestors,
-                status_message,
-                selected_identity,
-            );
-            return;
-        }
-        self.set_status("Cannot open agent without an active runtime or saved session file");
-    }
-
-    /// Record the open outcome (TS the run result the loop consumes): the
-    /// selection plus the row metadata the flow and the session carry.
-    pub(super) fn finish_open(
-        &mut self,
-        selection: SessionSelection,
-        row: &AgentsViewRow,
-        ancestors: Vec<String>,
-        status_message: Option<String>,
-        selected_identity: Option<String>,
-    ) {
+        let selection = match SessionTarget::from_summary(&row.summary) {
+            Some(SessionTarget::Live(active)) => SessionSelection::Attach(active.to_string()),
+            Some(SessionTarget::Saved(file)) => SessionSelection::Resume(PathBuf::from(file)),
+            None => {
+                self.set_status(
+                    "Cannot open agent without an active runtime or saved session file",
+                );
+                return;
+            }
+        };
         let key = crate::agents_view_forest::selection_key(&row.summary);
         let has_children = has_session_children(&self.records(), &key);
         self.opened = Some(OpenedRow {

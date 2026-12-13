@@ -4,9 +4,9 @@
 //! landed outcome's status -- moved with its concern.
 use serde_json::Value;
 
-use super::{AgentsViewMode, Composer, DaemonClient, UiInput};
-use crate::agents_view_forest::RowKind;
-use crate::editor::{Editor, EditorEvent};
+use super::{ActionUpdate, AgentsViewMode, Composer, DaemonClient, UiInput};
+use crate::agents_view_forest::{RowKind, SessionTarget};
+use crate::editor::Editor;
 use eukhe_client::daemon_client::CommandFailed;
 use eukhe_types::daemon::DaemonCommand;
 use tokio::sync::mpsc;
@@ -37,42 +37,36 @@ pub(super) enum RenameTarget {
     Saved { session_path: String },
 }
 
+impl From<SessionTarget<'_>> for RenameTarget {
+    fn from(target: SessionTarget<'_>) -> Self {
+        match target {
+            SessionTarget::Live(id) => Self::Live {
+                active_session_id: id.to_string(),
+            },
+            SessionTarget::Saved(path) => Self::Saved {
+                session_path: path.to_string(),
+            },
+        }
+    }
+}
+
 impl AgentsViewMode {
     /// The selected row's rename target and name prefill (TS
     /// `enterRenameMode`'s gate, :1868-1888): an agent or subagent row
     /// with a live session or a saved file. One definition of
     /// "renameable" -- the enter arm and the hint slot both read it.
-    pub(super) fn rename_target(&self) -> Option<(RenameTarget, String)> {
+    pub(super) fn rename_target(&self) -> Option<(SessionTarget<'_>, &str)> {
         let row = self
             .rows
             .get(self.selected)
             .filter(|row| matches!(row.kind, RowKind::Agent | RowKind::Subagent))?;
-        let active = row
-            .summary
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty());
-        let file = row
-            .summary
-            .get("sessionFile")
-            .and_then(Value::as_str)
-            .filter(|path| !path.is_empty());
-        let target = match (active, file) {
-            (Some(active), _) => RenameTarget::Live {
-                active_session_id: active.to_string(),
-            },
-            (None, Some(path)) => RenameTarget::Saved {
-                session_path: path.to_string(),
-            },
-            (None, None) => return None,
-        };
+        let target = SessionTarget::from_summary(&row.summary)?;
         Some((
             target,
             row.summary
                 .get("sessionName")
                 .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
+                .unwrap_or_default(),
         ))
     }
 
@@ -96,9 +90,12 @@ impl AgentsViewMode {
         };
         let mut editor = Editor::new();
         editor.set_keybindings(self.keybindings.clone());
-        editor.set_text(&name);
+        editor.set_text(name);
         editor.clear_autocomplete_provider();
-        self.composer = Composer::Rename(Box::new(RenameComposer { target, editor }));
+        self.composer = Composer::Rename(Box::new(RenameComposer {
+            target: target.into(),
+            editor,
+        }));
     }
 
     /// The rename-mode key routing (TS `handleInput`'s rename branch,
@@ -121,16 +118,7 @@ impl AgentsViewMode {
         // The editor owns Enter (TS `editor.handleInput` -> `confirmRename`):
         // its submit hands over the trimmed, paste-expanded draft; an empty
         // name exits (TS `exitRenameMode`). Its other events have no host here.
-        rename.editor.handle_input(key);
-        let submitted = rename
-            .editor
-            .take_events()
-            .into_iter()
-            .find_map(|event| match event {
-                EditorEvent::Submitted(text) => Some(text),
-                _ => None,
-            });
-        match submitted {
+        match Composer::submitted(&mut rename.editor, key) {
             Some(name) if !name.is_empty() => {
                 self.set_status("Renaming agent...");
                 self.pending_rename = Some(Rename {
@@ -157,19 +145,10 @@ impl AgentsViewMode {
         // (`disarmIfUnchanged`, no editor check); failure restores the
         // draft under the empty-editor guard.
         if let Composer::Reply(reply) = &mut self.composer {
-            if reply.in_flight.is_some() {
-                match &outcome {
-                    Ok(()) => {
-                        self.disarm_reply();
-                    }
-                    Err(_) => {
-                        if reply.editor.get_text().is_empty() {
-                            if let Some(draft) = reply.in_flight.take() {
-                                reply.editor.set_text(&draft);
-                            }
-                        }
-                    }
-                }
+            if outcome.is_ok() && reply.in_flight.is_some() {
+                self.disarm_reply();
+            } else if outcome.is_err() {
+                reply.restore_in_flight();
             }
         }
         match outcome {
@@ -223,6 +202,9 @@ pub(super) fn spawn_rename_dispatch(
             },
         };
         let outcome = CommandFailed::check(client.request(request).await).map(drop);
-        let _ = ui_tx.send(UiInput::RenameResult { rename, outcome });
+        let _ = ui_tx.send(UiInput::Action(ActionUpdate::RenameResult {
+            rename,
+            outcome,
+        }));
     })
 }

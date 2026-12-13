@@ -6,12 +6,12 @@
 use serde_json::Value;
 
 use super::delete::PendingDelete;
-use super::rename::{Rename, RenameTarget};
+use super::rename::Rename;
 use super::status::{Status, StatusTone};
-use super::{AgentsViewMode, Composer, DaemonClient, UiInput};
+use super::{ActionUpdate, AgentsViewMode, Composer, DaemonClient, UiInput};
 use crate::agent_delivery::DeliveryError;
-use crate::agents_view_forest::RowKind;
-use crate::editor::{Editor, EditorEvent};
+use crate::agents_view_forest::{RowKind, SessionTarget};
+use crate::editor::Editor;
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 use eukhe_client::daemon_client::CommandFailed;
@@ -21,11 +21,6 @@ use eukhe_types::slash_commands::{
     SESSION_SLASH_COMMAND_NAMES,
 };
 use tokio::sync::mpsc;
-
-/// The row-targeted view commands (TS `AGENTS_VIEW_COMMAND_NAMES`): the
-/// one name list the parser, the rejection rule, and the autocomplete
-/// entries all read.
-pub(super) const VIEW_COMMAND_NAMES: [&str; 2] = ["name", "kill"];
 
 /// TS `AGENTS_VIEW_COMMAND_DESCRIPTIONS` (the autocomplete entries'
 /// labels): the view commands' own descriptions, `/name`'s argument
@@ -121,6 +116,16 @@ pub(super) struct ReplyComposer {
 }
 
 impl ReplyComposer {
+    /// A failed send or view command restores only its in-flight draft,
+    /// never a replacement the user has already started typing.
+    pub(super) fn restore_in_flight(&mut self) {
+        if self.editor.get_text().is_empty() {
+            if let Some(draft) = self.in_flight.take() {
+                self.editor.set_text(&draft);
+            }
+        }
+    }
+
     /// The composer's placeholder (TS `setReplyTarget`'s editor
     /// placeholder switch): the live target replies, the saved target
     /// resumes.
@@ -138,11 +143,10 @@ impl ReplyComposer {
     /// dim loading/no-response line.
     pub(super) fn header_line(&self, theme: &Theme) -> Line {
         let headline = match &self.headline {
-            Headline::Loaded(Some(text)) => reply_headline(text).map_or_else(
+            Headline::Loaded(text) => text.as_deref().and_then(reply_headline).map_or_else(
                 || theme.fg(ThemeColor::Dim, "No response yet".to_string()),
                 Span::raw,
             ),
-            Headline::Loaded(None) => theme.fg(ThemeColor::Dim, "No response yet".to_string()),
             Headline::Loading => theme.fg(ThemeColor::Dim, "Loading last response...".to_string()),
         };
         if self.time.is_empty() {
@@ -168,13 +172,12 @@ fn reply_headline(text: &str) -> Option<String> {
 /// The replyable row's key (TS `toggleReplyTarget`'s
 /// `activeSessionId ?? id` -- the same derivation `moveSelection`'s
 /// disarm guard compares against).
-fn reply_key(summary: &Value) -> String {
+fn reply_key(summary: &Value) -> &str {
     summary
         .get("activeSessionId")
         .and_then(Value::as_str)
         .or_else(|| summary.get("id").and_then(Value::as_str))
         .unwrap_or_default()
-        .to_string()
 }
 
 /// A successful send's landed facts (TS `sendReply`'s return): the
@@ -215,7 +218,7 @@ impl AgentsViewMode {
     /// a top-level agent with a live session or a saved file, never the
     /// row an armed delete sits on) -- the arm key and the hint slot's
     /// one "replyable" predicate.
-    pub(super) fn reply_target(&self) -> Option<ReplyTarget> {
+    pub(super) fn reply_target(&self) -> Option<&Value> {
         let row = self
             .rows
             .get(self.selected)
@@ -227,22 +230,8 @@ impl AgentsViewMode {
         {
             return None;
         }
-        let summary = &row.summary;
-        let active = summary
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty());
-        let file = summary
-            .get("sessionFile")
-            .and_then(Value::as_str)
-            .filter(|path| !path.is_empty());
-        if active.is_none() && file.is_none() {
-            return None;
-        }
-        Some(ReplyTarget {
-            key: reply_key(summary),
-            summary: summary.clone(),
-        })
+        SessionTarget::from_summary(&row.summary)?;
+        Some(&row.summary)
     }
 
     /// Whether the composer is armed on the given key.
@@ -253,14 +242,18 @@ impl AgentsViewMode {
     /// TS `toggleReplyTarget` (:1795-1838): arm the reply composer over
     /// the selected agent row -- the same target disarms.
     pub(super) fn toggle_reply(&mut self) {
-        let Some(target) = self.reply_target() else {
+        let Some(summary) = self.reply_target() else {
             return;
         };
-        if self.reply_armed_on(&target.key) {
+        let key = reply_key(summary);
+        if self.reply_armed_on(key) {
             self.disarm_reply();
             return;
         }
-        self.arm_reply(target);
+        self.arm_reply(ReplyTarget {
+            key: key.to_string(),
+            summary: summary.clone(),
+        });
     }
 
     /// TS `setReplyTarget(target)`: the composer owns a fresh editor
@@ -284,23 +277,20 @@ impl AgentsViewMode {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .map(str::to_string);
-        let headline = match &active {
-            Some(_) => Headline::Loading,
-            None => Headline::Loaded(
+        let headline = if let Some(active) = active {
+            // The keyed fetch runs off the key loop and drops on retarget.
+            self.pending_headline = Some((target.key.clone(), active));
+            Headline::Loading
+        } else {
+            Headline::Loaded(
                 target
                     .summary
                     .get("summary")
                     .or_else(|| target.summary.get("firstMessage"))
                     .and_then(Value::as_str)
                     .map(str::to_string),
-            ),
+            )
         };
-        if let Some(active) = active {
-            // The headline fetch dispatches off the key loop (the
-            // mode holds no client); its result is keyed, and a
-            // re-targeted or disarmed composer drops it.
-            self.pending_headline = Some((target.key.clone(), active));
-        }
         let time = crate::agents_view_state::relative_age(
             target
                 .summary
@@ -330,13 +320,12 @@ impl AgentsViewMode {
     /// a move off it (a nested row, another agent, a re-keyed runtime)
     /// disarms.
     pub(super) fn disarm_reply_off_selected(&mut self) {
-        let on_target = match (&self.composer, self.rows.get(self.selected)) {
-            (Composer::Reply(reply), Some(row)) => {
-                row.kind == RowKind::Agent && reply_key(&row.summary) == reply.target.key
-            }
-            _ => false,
+        let Composer::Reply(reply) = &self.composer else {
+            return;
         };
-        if !on_target && matches!(self.composer, Composer::Reply(_)) {
+        if !self.rows.get(self.selected).is_some_and(|row| {
+            row.kind == RowKind::Agent && reply_key(&row.summary) == reply.target.key
+        }) {
             self.disarm_reply();
         }
     }
@@ -462,11 +451,9 @@ impl AgentsViewMode {
         // motions -- Left never moves the cursor in the TS reply composer
         // (a surprising TS behavior, ported for parity) -- and escape
         // disarms (the editor's `onEscape`).
-        if self.keybindings.matches(key, "app.agents.back") {
-            self.disarm_reply();
-            return;
-        }
-        if self.keybindings.matches(key, "app.input.clear") {
+        if self.keybindings.matches(key, "app.agents.back")
+            || self.keybindings.matches(key, "app.input.clear")
+        {
             self.disarm_reply();
             return;
         }
@@ -481,16 +468,7 @@ impl AgentsViewMode {
         // submits), turns a trailing backslash into a newline, and a submit
         // clears the buffer and hands over the trimmed, paste-expanded text.
         // The other events (change/autocomplete/clipboard) have no host here.
-        reply.editor.handle_input(key);
-        let submitted = reply
-            .editor
-            .take_events()
-            .into_iter()
-            .find_map(|event| match event {
-                EditorEvent::Submitted(text) => Some(text),
-                _ => None,
-            });
-        match submitted {
+        match Composer::submitted(&mut reply.editor, key) {
             Some(value) => self.submit_reply(reply, value, None),
             None => self.composer = Composer::Reply(reply),
         }
@@ -507,27 +485,36 @@ impl AgentsViewMode {
         value: String,
         follow_up: Option<StreamingBehavior>,
     ) {
-        let text = value.trim().to_string();
+        let text = value.trim();
         // TS `parseAgentsViewCommand` (the builtin alias resolution over
         // the one view-command name list): the submitted `value` restores
         // on the command's own failures (TS restores `value`, not `text`).
-        if let Some((name, args)) = parse_view_command(&text) {
-            if name == "name" {
-                self.submit_name_command(&mut reply, &value, &args);
-            } else {
-                self.submit_kill_command(&mut reply, &value);
+        if let Some((typed, args)) = parse_slash_command(text) {
+            let registry = SlashCommandRegistry::builtin_cached();
+            let name = registry.resolve_name(&typed).unwrap_or(typed.as_str());
+            if VIEW_COMMAND_DESCRIPTIONS
+                .iter()
+                .any(|entry| entry.0 == name)
+            {
+                if name == "name" {
+                    self.submit_name_command(&mut reply, &value, &args);
+                } else {
+                    self.submit_kill_command(&mut reply, &value);
+                }
+                self.composer = Composer::Reply(reply);
+                return;
             }
-            self.composer = Composer::Reply(reply);
-            return;
-        }
-        // TS `getReplyComposerCommandRejection`: a builtin that is
-        // neither session-owned nor a view command never goes to the
-        // model as prompt text; the draft stays.
-        if let Some(rejection) = reply_command_rejection(&text) {
-            self.set_status_tone(&rejection, StatusTone::Warning);
-            restore_reply_draft(&mut reply, &value);
-            self.composer = Composer::Reply(reply);
-            return;
+            // Builtins outside this view and the session are never sent
+            // as plain prompt text. Keep the original spelling in the draft.
+            if !is_session_slash_command_name(name) && registry.is_builtin(&typed) {
+                self.set_status_tone(
+                    &format!("/{typed} is not available here; open the session to run it"),
+                    StatusTone::Warning,
+                );
+                restore_reply_draft(&mut reply, &value);
+                self.composer = Composer::Reply(reply);
+                return;
+            }
         }
         if text.is_empty() {
             self.composer = Composer::Reply(reply);
@@ -541,6 +528,7 @@ impl AgentsViewMode {
         if current.get("activeSessionId").is_none() {
             self.set_status("Resuming session...");
         }
+        let text = text.to_string();
         reply.in_flight = Some(value);
         self.pending_reply = Some(ReplyRequest {
             key,
@@ -565,14 +553,17 @@ impl AgentsViewMode {
             return;
         }
         let current = self.current_reply_summary(&reply.target);
-        let Some(target) = rename_target_from_summary(&current) else {
+        let Some(target) = SessionTarget::from_summary(&current) else {
             self.set_status_tone("This session cannot be renamed", StatusTone::Warning);
             restore_reply_draft(reply, value);
             return;
         };
         reply.in_flight = Some(value.to_string());
         self.set_status("Renaming agent...");
-        self.pending_rename = Some(Rename { target, name });
+        self.pending_rename = Some(Rename {
+            target: target.into(),
+            name,
+        });
     }
 
     /// The `/kill` view command (TS `runAgentsViewCommand`'s kill arm):
@@ -619,19 +610,16 @@ impl AgentsViewMode {
         key: &str,
         result: Result<Option<String>, CommandFailed>,
     ) {
-        if !self.reply_armed_on(key) {
+        let Composer::Reply(reply) = &mut self.composer else {
+            return;
+        };
+        if reply.target.key != key {
             return;
         }
         match result {
-            Ok(text) => {
-                if let Composer::Reply(reply) = &mut self.composer {
-                    reply.headline = Headline::Loaded(text);
-                }
-            }
+            Ok(text) => reply.headline = Headline::Loaded(text),
             Err(error) => {
-                if let Composer::Reply(reply) = &mut self.composer {
-                    reply.headline = Headline::Loaded(None);
-                }
+                reply.headline = Headline::Loaded(None);
                 self.set_status(&format!("Failed to load latest response: {error}"));
             }
         }
@@ -655,19 +643,20 @@ impl AgentsViewMode {
                 // guard (`this.replyTarget === target`): a re-armed
                 // composer carries no in-flight draft, so a late result
                 // never disarms over the user's fresh compose.
-                if self.reply_in_flight(key) {
+                if let Some(reply) = self.reply_in_flight(key) {
+                    let empty = reply.editor.get_text().is_empty();
                     if let Some(resumed) = sent.resumed {
                         self.select_summary_row(&resumed);
                     }
-                    if self.reply_editor_empty(key) {
+                    if empty {
                         self.disarm_reply();
                     }
                 }
             }
             Err(error) => {
                 self.set_status(&format!("Failed to send reply: {error}"));
-                if self.reply_in_flight(key) && self.reply_editor_empty(key) {
-                    self.restore_reply_draft(key);
+                if let Some(reply) = self.reply_in_flight(key) {
+                    reply.restore_in_flight();
                 }
             }
         }
@@ -683,15 +672,15 @@ impl AgentsViewMode {
                 // TS's kill arm disarms the unchanged composer with no
                 // editor check (`disarmIfUnchanged`); the in-flight
                 // draft marks it.
-                if self.reply_in_flight(key) {
+                if self.reply_in_flight(key).is_some() {
                     self.disarm_reply();
                 }
                 self.set_status("Agent stopped");
             }
             Err(error) => {
                 self.set_status(&format!("Failed to run /kill: {error}"));
-                if self.reply_in_flight(key) && self.reply_editor_empty(key) {
-                    self.restore_reply_draft(key);
+                if let Some(reply) = self.reply_in_flight(key) {
+                    reply.restore_in_flight();
                 }
             }
         }
@@ -702,29 +691,11 @@ impl AgentsViewMode {
     /// re-armed composer on the same target carries no in-flight draft,
     /// so a late result never disarms or restores over the user's fresh
     /// compose).
-    fn reply_in_flight(&self, key: &str) -> bool {
-        matches!(&self.composer, Composer::Reply(reply)
-            if reply.target.key == key && reply.in_flight.is_some())
-    }
-
-    /// The armed composer's editor is empty (TS's
-    /// `this.editor.getText().length === 0` guard).
-    fn reply_editor_empty(&self, key: &str) -> bool {
-        matches!(&self.composer, Composer::Reply(reply)
-            if reply.target.key == key && reply.editor.get_text().is_empty())
-    }
-
-    /// TS's draft-restore guard: the in-flight draft goes back only when
-    /// the composer is still armed on the same target with an empty
-    /// editor (the user did not re-arm elsewhere or start typing).
-    fn restore_reply_draft(&mut self, key: &str) {
-        if let Composer::Reply(reply) = &mut self.composer {
-            if reply.target.key == key && reply.editor.get_text().is_empty() {
-                if let Some(draft) = reply.in_flight.take() {
-                    reply.editor.set_text(&draft);
-                }
-            }
-        }
+    fn reply_in_flight(&mut self, key: &str) -> Option<&mut ReplyComposer> {
+        let Composer::Reply(reply) = &mut self.composer else {
+            return None;
+        };
+        (reply.target.key == key && reply.in_flight.is_some()).then_some(reply)
     }
 
     /// TS `selectSummary`: land the selection on the resumed session's
@@ -744,66 +715,6 @@ fn restore_reply_draft(reply: &mut Box<ReplyComposer>, value: &str) {
     if reply.editor.get_text().is_empty() {
         reply.editor.set_text(value);
     }
-}
-
-/// TS `parseAgentsViewCommand`: the row-targeted view commands, through
-/// the builtin alias resolution.
-fn parse_view_command(text: &str) -> Option<(String, String)> {
-    let (typed, args) = parse_slash_command(text)?;
-    let registry = SlashCommandRegistry::builtin_cached();
-    let name = registry
-        .resolve_name(&typed)
-        .unwrap_or(typed.as_str())
-        .to_string();
-    VIEW_COMMAND_NAMES
-        .contains(&name.as_str())
-        .then_some((name, args))
-}
-
-/// TS `getReplyComposerCommandRejection`: a parsed slash command that
-/// resolves to a builtin that is neither session-owned nor a view
-/// command never goes to the model as plain prompt text.
-fn reply_command_rejection(text: &str) -> Option<String> {
-    let (typed, _args) = parse_slash_command(text)?;
-    let registry = SlashCommandRegistry::builtin_cached();
-    let name = registry
-        .resolve_name(&typed)
-        .unwrap_or(typed.as_str())
-        .to_string();
-    if is_session_slash_command_name(&name) {
-        return None;
-    }
-    if VIEW_COMMAND_NAMES.contains(&name.as_str()) {
-        return None;
-    }
-    if !registry.is_builtin(&typed) {
-        return None;
-    }
-    Some(format!(
-        "/{typed} is not available here; open the session to run it"
-    ))
-}
-
-/// The rename target a `/name` dispatches against (TS `renameSession`'s
-/// order: the live session first, the saved file second): the CURRENT
-/// summary's runtime or file -- `None` is the cannot-rename warning.
-fn rename_target_from_summary(summary: &Value) -> Option<RenameTarget> {
-    let active = summary
-        .get("activeSessionId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty());
-    if let Some(active) = active {
-        return Some(super::rename::RenameTarget::Live {
-            active_session_id: active.to_string(),
-        });
-    }
-    let file = summary
-        .get("sessionFile")
-        .and_then(Value::as_str)
-        .filter(|path| !path.is_empty())?;
-    Some(super::rename::RenameTarget::Saved {
-        session_path: file.to_string(),
-    })
 }
 
 /// One headline fetch (TS `getLastAssistantText`): the call runs off the
@@ -833,7 +744,10 @@ pub(super) fn spawn_headline_fetch(
                 .and_then(Value::as_str)
                 .map(str::to_string)
         });
-        let _ = ui_tx.send(UiInput::HeadlineResult { key, result });
+        let _ = ui_tx.send(UiInput::Action(ActionUpdate::HeadlineResult {
+            key,
+            result,
+        }));
     });
 }
 
@@ -850,7 +764,7 @@ pub(super) fn spawn_reply_dispatch(
     let key = request.key.clone();
     tokio::spawn(async move {
         let outcome = send_reply(client, &ui_tx, request).await;
-        let _ = ui_tx.send(UiInput::ReplyResult { key, outcome });
+        let _ = ui_tx.send(UiInput::Action(ActionUpdate::ReplyResult { key, outcome }));
     })
 }
 
@@ -872,7 +786,9 @@ async fn send_reply(
         },
         // TS's mid-send status (after the resume, before the prompt).
         || {
-            let _ = ui_tx.send(UiInput::ReplyProgress("Sending reply...".to_string()));
+            let _ = ui_tx.send(UiInput::Action(ActionUpdate::ReplyProgress(
+                "Sending reply...".to_string(),
+            )));
         },
     )
     .await?;
@@ -912,6 +828,6 @@ pub(super) fn spawn_kill_dispatch(
             }
             settled => CommandFailed::check(settled).map(drop),
         };
-        let _ = ui_tx.send(UiInput::KillResult { key, outcome });
+        let _ = ui_tx.send(UiInput::Action(ActionUpdate::KillResult { key, outcome }));
     })
 }

@@ -3,7 +3,7 @@ use serde_json::Value;
 use super::SelectionKey;
 
 /// A summary field's non-empty string value.
-fn get_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
+pub(super) fn get_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
     value
         .get(field)
         .and_then(Value::as_str)
@@ -59,12 +59,7 @@ pub fn session_title(summary: &Value) -> String {
 /// the roster-qualified child id for subagents, else file, active, session.
 #[must_use]
 pub fn summary_identity(summary: &Value) -> String {
-    let get = |field: &str| {
-        summary
-            .get(field)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-    };
+    let get = |field| get_str(summary, field);
     if get("runtimeKind") == Some("subagent") && summary.get("rlmChildId").is_some() {
         return format!(
             "agent:{}",
@@ -83,13 +78,7 @@ pub fn summary_identity(summary: &Value) -> String {
 /// The selection key of one summary (TS `getAgentsViewSelectionKey`).
 #[must_use]
 pub fn selection_key(summary: &Value) -> SelectionKey {
-    let get = |field: &str| {
-        summary
-            .get(field)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-    };
+    let get = |field| get_str(summary, field).map(str::to_string);
     SelectionKey {
         session_id: get("sessionId"),
         active_session_id: get("activeSessionId"),

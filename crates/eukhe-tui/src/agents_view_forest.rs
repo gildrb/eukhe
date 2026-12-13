@@ -33,9 +33,26 @@ mod summary;
 pub use lineage::{compute_rollups, has_session_children, scope_ancestors, scope_to_subtree};
 pub(crate) use lineage::{scope_root, ScopeRoot};
 pub(crate) use rows::build_rows;
+pub(crate) use selection::ancestor_rows;
 pub use selection::{ancestor_session_ids, resolve_selection};
 pub(crate) use summary::session_model;
 pub use summary::{selection_key, session_title, summary_identity};
+
+/// The session available to open, rename or reply to. An empty field
+/// never shadows a usable file. Presence-only checks (delete, fallback
+/// to a child's parent) deliberately have different wire semantics.
+pub(crate) enum SessionTarget<'a> {
+    Live(&'a str),
+    Saved(&'a str),
+}
+
+impl<'a> SessionTarget<'a> {
+    pub(crate) fn from_summary(summary: &'a Value) -> Option<Self> {
+        summary::get_str(summary, "activeSessionId")
+            .map(Self::Live)
+            .or_else(|| summary::get_str(summary, "sessionFile").map(Self::Saved))
+    }
+}
 
 /// The scope of a scoped agents view (TS `AgentsViewScopeKey` plus the
 /// display name): the subtree root the view lists descendants of.

@@ -305,7 +305,7 @@ impl AgentsViewMode {
         /// heading, or one row.
         enum DisplayItem<'a> {
             Spacer,
-            Heading(Section),
+            Heading(Section, usize),
             Row(&'a AgentsViewRow),
         }
         if max_rows == 0 {
@@ -323,41 +323,34 @@ impl AgentsViewMode {
         // The display-item sequence (TS `displayItems`): each non-empty
         // section contributes a spacer (when not first), its heading, then
         // its rows.
-        let counts: Vec<(Section, usize)> = [Section::Running, Section::Idle, Section::Inactive]
-            .into_iter()
-            .map(|section| {
-                (
-                    section,
-                    self.rows
-                        .iter()
-                        .filter(|row| row.kind == RowKind::Agent && row.section == section)
-                        .count(),
-                )
-            })
-            .collect();
-        let mut display: Vec<DisplayItem> = Vec::new();
+        let mut display = Vec::with_capacity(self.rows.len());
         // While a query is active the list is a ranked picker: one flat,
         // relevance-ordered run of hits (per-row icons carry the status),
         // not status section blocks. Without a query the sectioned
         // layout stays TS-identical.
         if self.query.trim().is_empty() {
-            for (section, count) in &counts {
-                if *count == 0 {
+            for section in [Section::Running, Section::Idle, Section::Inactive] {
+                let count = self
+                    .rows
+                    .iter()
+                    .filter(|row| row.kind == RowKind::Agent && row.section == section)
+                    .count();
+                if count == 0 {
                     continue;
                 }
                 if !display.is_empty() {
                     display.push(DisplayItem::Spacer);
                 }
-                display.push(DisplayItem::Heading(*section));
-                let mut include = false;
-                for row in &self.rows {
-                    if row.depth == 0 {
-                        include = row.kind == RowKind::Agent && row.section == *section;
-                    }
-                    if include {
-                        display.push(DisplayItem::Row(row));
-                    }
-                }
+                display.push(DisplayItem::Heading(section, count));
+                // A root owns every row up to the next root, regardless
+                // of a nested session's own activity section.
+                let trees = self.rows.chunk_by(|_, next| next.depth != 0);
+                display.extend(
+                    trees
+                        .filter(|tree| tree[0].kind == RowKind::Agent && tree[0].section == section)
+                        .flatten()
+                        .map(DisplayItem::Row),
+                );
             }
         } else {
             display.extend(self.rows.iter().map(DisplayItem::Row));
@@ -415,11 +408,7 @@ impl AgentsViewMode {
         for item in &display[slice_start..slice_end] {
             match item {
                 DisplayItem::Spacer => lines.push(Vec::new()),
-                DisplayItem::Heading(section) => {
-                    let count = counts
-                        .iter()
-                        .find(|(count_section, _)| count_section == section)
-                        .map_or(0, |(_, count)| *count);
+                DisplayItem::Heading(section, count) => {
                     lines.push(vec![self.theme.fg(
                         ThemeColor::Muted,
                         truncate_text(&format!("{} ({count})", section_title(*section)), width),
@@ -440,14 +429,16 @@ impl AgentsViewMode {
     /// carries the selection background.
     pub(super) fn render_row(&self, row: &AgentsViewRow, layout: &RowLayout, width: usize) -> Line {
         let theme = &self.theme;
+        let indent = row
+            .guide
+            .as_deref()
+            .map_or_else(|| Cow::Owned("  ".repeat(row.depth)), Cow::Borrowed);
         // TS `renderCodeRow`: a muted, truncated program line on the tool-panel
         // background; never selection-painted. Inside a live tree the
         // guide carries the parent's trunk through the program block.
         if row.kind == RowKind::Code {
-            let text = match &row.guide {
-                Some(guide) => format!("{guide}{}", row.title),
-                None => format!("{}  {}", "  ".repeat(row.depth), row.title),
-            };
+            let gap = if row.guide.is_some() { "" } else { "  " };
+            let text = format!("{indent}{gap}{}", row.title);
             let line = pad_line(
                 vec![theme.fg(ThemeColor::Muted, truncate_text(&text, width))],
                 width,
@@ -456,13 +447,17 @@ impl AgentsViewMode {
         }
         let selected = Some(row.identity.as_str())
             == self.rows.get(self.selected).map(|r| r.identity.as_str());
+        let details = || {
+            let text = layout
+                .details
+                .get(row.identity.as_str())
+                .cloned()
+                .unwrap_or_default();
+            theme.fg(ThemeColor::Dim, text)
+        };
         if row.kind == RowKind::SubagentSummary {
             // TS: `formatTableCell(`${indent}${marker} ${title}`, width)`;
             // a live tree's `N not running` line draws its guide instead.
-            let indent = row
-                .guide
-                .as_deref()
-                .map_or_else(|| Cow::Owned("  ".repeat(row.depth)), Cow::Borrowed);
             let marker = if row.expanded {
                 glyphs::EXPANDED
             } else {
@@ -478,42 +473,33 @@ impl AgentsViewMode {
             // row yields its leading cells to the cost column -- and the
             // aggregate rides the same right-aligned `${:.2}` cell the
             // agent rows print, leaving the Age column blank behind it.
-            if crate::agents_view_forest::is_summary_row_identity(&row.identity) {
+            let line = if crate::agents_view_forest::is_summary_row_identity(&row.identity) {
                 let zone = layout.name_width + 2 + layout.model_width;
                 let title = crate::agents_view_state::truncate_text(&text, zone);
                 let pad = zone.saturating_sub(str_width(&title));
-                let line: Line = vec![
+                vec![
                     crate::Span::raw(title),
                     crate::Span::raw(" ".repeat(pad)),
                     crate::Span::styled("  ".to_string(), crate::style::Style::default()),
-                    theme.fg(
-                        ThemeColor::Dim,
-                        layout
-                            .details
-                            .get(row.identity.as_str())
-                            .cloned()
-                            .unwrap_or_default(),
-                    ),
-                ];
-                // The summary rows always pad to the full width (their
-                // original shape); the finish adds the selection band.
-                let line = pad_line(line, width);
-                return finish_session_row(theme, line, selected, width);
-            }
-            let line: Line = vec![crate::Span::raw(crate::agents_view_state::truncate_text(
-                &text, width,
-            ))];
+                    details(),
+                ]
+            } else {
+                vec![crate::Span::raw(truncate_text(&text, width))]
+            };
+            // The summary always pads to full width before selection paint.
             let line = pad_line(line, width);
             return finish_session_row(theme, line, selected, width);
         }
         // A running agent whose model request waits for its provider's
         // admission slot (`providerMaxInFlight`) shows the half dot in the
         // warning color instead of the working pulse.
-        let queued = row.section == Section::Running
-            && eukhe_types::daemon::agent_roster::summary_admission(&row.summary)
-                == Some(eukhe_types::daemon::agent_roster::ModelAdmission::Queued);
         let (icon, icon_color) = match row.section {
-            Section::Running if queued => (glyphs::DOT_HALF, ThemeColor::Warning),
+            Section::Running
+                if eukhe_types::daemon::agent_roster::summary_admission(&row.summary)
+                    == Some(eukhe_types::daemon::agent_roster::ModelAdmission::Queued) =>
+            {
+                (glyphs::DOT_HALF, ThemeColor::Warning)
+            }
             Section::Running => (
                 glyphs::WORKING[self.pulse % glyphs::WORKING.len()],
                 ThemeColor::Text,
@@ -528,17 +514,13 @@ impl AgentsViewMode {
         // the name column, then the model cell, then the dim
         // cost/age details. A live tree's row draws its tree guide in
         // place of the indent.
-        let indent = row
-            .guide
-            .as_deref()
-            .map_or_else(|| Cow::Owned("  ".repeat(row.depth)), Cow::Borrowed);
         let indent_width = str_width(&indent);
         let mut line: Line = Vec::new();
         if indent_width > 0 {
-            let guide_style = match row.guide {
-                Some(_) => theme.fg_style(ThemeColor::Dim),
-                None => crate::style::Style::default(),
-            };
+            let guide_style = row
+                .guide
+                .as_ref()
+                .map_or_default(|_| theme.fg_style(ThemeColor::Dim));
             line.push(crate::Span::styled(indent, guide_style));
         }
         line.push(crate::Span::styled(icon, icon_style));
@@ -558,22 +540,24 @@ impl AgentsViewMode {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let active_session_id = row.summary.get("activeSessionId").and_then(Value::as_str);
-        let jobs: Vec<&crate::heartbeats_picker::HeartbeatJob> = self
+        let (count, active) = self
             .heartbeats
             .iter()
             .map(|entry| &entry.job)
             .filter(|job| job.in_session(active_session_id, session_id))
-            .collect();
+            .fold((0usize, false), |(count, active), job| {
+                (count + 1, active || job.is_active())
+            });
         // The badge rides only a name column with room for the row's
         // fixed prefix plus it: a too-narrow column would push the model
         // and cost/age cells right, so the row renders exactly as a
         // badge-less one instead.
-        let badge = (!jobs.is_empty())
-            .then(|| format!("{} {}", glyphs::HEARTBEAT, jobs.len()))
+        let badge = (count > 0)
+            .then(|| format!("{} {count}", glyphs::HEARTBEAT))
             .filter(|badge| layout.name_width > 2 + indent_width + str_width(badge));
         let badge_width = badge.as_deref().map_or(0, |badge| str_width(badge) + 1);
         if let Some(badge) = badge {
-            let color = if jobs.iter().any(|job| job.is_active()) {
+            let color = if active {
                 ThemeColor::Success
             } else {
                 ThemeColor::Warning
@@ -612,12 +596,7 @@ impl AgentsViewMode {
             "  ".to_string(),
             crate::style::Style::default(),
         ));
-        let details = layout
-            .details
-            .get(row.identity.as_str())
-            .cloned()
-            .unwrap_or_default();
-        line.push(theme.fg(ThemeColor::Dim, details));
+        line.push(details());
         finish_session_row(theme, line, selected, width)
     }
 
@@ -729,13 +708,15 @@ impl AgentsViewMode {
         // action for expand/collapse (TS `renderHints`'s `rightAction`);
         // the scoped view adds the parent-back hint.
         let right_action = match self.rows.get(self.selected) {
-            Some(row) if row.kind == RowKind::SubagentSummary => {
-                if row.expanded {
-                    "collapse"
-                } else {
-                    "expand"
-                }
-            }
+            Some(AgentsViewRow {
+                kind: RowKind::SubagentSummary,
+                expanded: true,
+                ..
+            }) => "collapse",
+            Some(AgentsViewRow {
+                kind: RowKind::SubagentSummary,
+                ..
+            }) => "expand",
             _ => "open",
         };
         // The bar lists every effective action key of the view, so a
@@ -762,9 +743,12 @@ impl AgentsViewMode {
         if let (Some(top), Some(bottom)) = (first("tui.select.top"), first("tui.select.bottom")) {
             segments.push(format!("{top}/{bottom} first/last"));
         }
-        if let Some(keys) = pair("tui.select.confirm", "app.agents.open") {
-            segments.push(format!("{keys} {right_action}"));
-        }
+        let mut add = |keys: Option<String>, action: &str| {
+            if let Some(keys) = keys {
+                segments.push(format!("{keys} {action}"));
+            }
+        };
+        add(pair("tui.select.confirm", "app.agents.open"), right_action);
         // The rename, stop-or-delete, program, and parent hints only show with an
         // empty search, and only when the selected row has a target for them.
         if self.query.is_empty() {
@@ -772,36 +756,31 @@ impl AgentsViewMode {
             // takes the whole set).
             let all =
                 |id: &str| Some(self.keybindings.key_text(id)).filter(|keys| !keys.is_empty());
-            if let Some(keys) = all("app.agents.rename").filter(|_| self.rename_target().is_some())
-            {
-                segments.push(format!("{keys} rename"));
-            }
+            add(
+                all("app.agents.rename").filter(|_| self.rename_target().is_some()),
+                "rename",
+            );
             // The reply slot (the operator's completeness directive: TS
             // shows none -- the space arm is undiscoverable without it):
             // only while the selected row is replyable.
-            if let Some(keys) = all("app.agents.reply").filter(|_| self.reply_target().is_some()) {
-                segments.push(format!("{keys} reply"));
-            }
+            add(
+                all("app.agents.reply").filter(|_| self.reply_target().is_some()),
+                "reply",
+            );
             if let Some(pending) = self.delete_arm_target() {
-                if let Some(keys) = all("app.agents.delete") {
-                    let word = if pending.stop { "stop" } else { "delete" };
-                    segments.push(format!("{keys} {word}"));
-                }
+                add(
+                    all("app.agents.delete"),
+                    if pending.stop { "stop" } else { "delete" },
+                );
             }
             if self.program_target().is_some() {
-                if let Some(keys) = all("app.agents.program") {
-                    segments.push(format!("{keys} program"));
-                }
+                add(all("app.agents.program"), "program");
             }
             if self.scope_active {
-                if let Some(back) = first("app.agents.back") {
-                    segments.push(format!("{back} parent"));
-                }
+                add(first("app.agents.back"), "parent");
             }
         }
-        if let Some(new) = first("app.agents.new") {
-            segments.push(format!("{new} new"));
-        }
+        add(first("app.agents.new"), "new");
         let hints = segments.join("   ");
         truncate_line(&vec![theme.fg(ThemeColor::Muted, hints)], width)
     }

@@ -6,62 +6,66 @@ use super::{AgentsViewScope, Rollup, SelectionKey};
 use crate::agents_view_state::{summary_for_record, UnifiedRecord};
 use crate::subagents::{depth_consistent_binding, is_subagent_summary, summary_parent_keys};
 
-/// The record hierarchy (TS `UnifiedSessionIndex`): every record by its
-/// aliases, and each record's children by parent linkage.
-struct RecordIndex {
-    by_key: HashMap<String, usize>,
-    children_by_parent: HashMap<usize, Vec<usize>>,
+/// Both the record hierarchy and the displayed forest have at most one
+/// parent per node. They differ in which links they admit (scope lifting,
+/// forks, filters), not in how to walk them.
+pub(super) struct Hierarchy {
+    pub(super) parents: Vec<Option<usize>>,
+    pub(super) children: Vec<Vec<usize>>,
 }
 
-/// Build the record hierarchy (TS `buildUnifiedSessionIndex`).
-fn build_record_index(records: &[UnifiedRecord]) -> RecordIndex {
-    let mut by_key: HashMap<String, usize> = HashMap::new();
-    for (index, record) in records.iter().enumerate() {
-        for alias in &record.aliases {
-            by_key.insert(alias.clone(), index);
-        }
-    }
-    let mut children_by_parent: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (index, _) in records.iter().enumerate() {
-        let Some(parent) = find_parent_index(records, &by_key, index) else {
-            continue;
-        };
-        if parent == index {
-            continue;
-        }
-        children_by_parent.entry(parent).or_default().push(index);
-    }
-    RecordIndex {
-        by_key,
-        children_by_parent,
-    }
-}
-
-/// The record one parent-reference key list resolves to (TS
-/// `findParentRecord`: daemon summary keys first, then the saved catalog's
-/// parent path).
-fn find_parent_index(
-    records: &[UnifiedRecord],
-    by_key: &HashMap<String, usize>,
-    index: usize,
-) -> Option<usize> {
-    let mut keys = parent_reference_keys(&records[index]);
-    if let Some(saved) = &records[index].saved {
-        if let Some(parent_path) = saved.get("parentSessionPath").and_then(Value::as_str) {
-            if !parent_path.is_empty() {
-                keys.push(format!("file:{parent_path}"));
+impl Hierarchy {
+    pub(super) fn new(parents: Vec<Option<usize>>) -> Self {
+        let mut children = vec![Vec::new(); parents.len()];
+        for (index, parent) in parents.iter().enumerate() {
+            if let Some(parent) = parent {
+                children[*parent].push(index);
             }
         }
+        Self { parents, children }
     }
-    keys.iter()
-        .find_map(|key| by_key.get(key).copied())
-        .filter(|parent| *parent != index)
+
+    /// Roots first, then breadth-first. Re-evaluate the bound as the
+    /// queue grows so even deep chains fold before their parents when
+    /// traversed in reverse. Cycles have no root and stay out of the walk.
+    pub(super) fn breadth_first(&self) -> Vec<usize> {
+        let mut order = Vec::with_capacity(self.parents.len());
+        order.extend((0..self.parents.len()).filter(|&i| self.parents[i].is_none()));
+        let mut slot = 0;
+        while slot < order.len() {
+            order.extend_from_slice(&self.children[order[slot]]);
+            slot += 1;
+        }
+        order
+    }
 }
 
-/// The parent-reference keys of one record's daemon summary (the same
-/// order TS `getParentKeys` uses).
-fn parent_reference_keys(record: &UnifiedRecord) -> Vec<String> {
-    record.daemon.as_ref().map_or_default(summary_parent_keys)
+/// TS `buildUnifiedSessionIndex`: aliases resolve in catalog order (last
+/// writer wins). Try daemon keys first, then the saved parent path. A
+/// self-reference stops lookup without creating an edge.
+fn record_parents(records: &[UnifiedRecord]) -> Vec<Option<usize>> {
+    let by_key: HashMap<_, _> = records
+        .iter()
+        .enumerate()
+        .flat_map(|(index, record)| record.aliases.iter().map(move |alias| (alias, index)))
+        .collect();
+    records
+        .iter()
+        .enumerate()
+        .map(|(index, record)| {
+            let mut keys = record.daemon.as_ref().map_or_default(summary_parent_keys);
+            if let Some(path) = record
+                .saved
+                .as_ref()
+                .and_then(|saved| super::summary::get_str(saved, "parentSessionPath"))
+            {
+                keys.push(format!("file:{path}"));
+            }
+            keys.iter()
+                .find_map(|key| by_key.get(key).copied())
+                .filter(|&parent| parent != index)
+        })
+        .collect()
 }
 
 /// The `parent` record's session file, live summary first, saved catalog
@@ -69,40 +73,47 @@ fn parent_reference_keys(record: &UnifiedRecord) -> Vec<String> {
 /// `--no-session` worker's in-memory store publishes one, and every other
 /// TUI accessor of the fact reads it the same way).
 fn parent_record_file(parent: &UnifiedRecord) -> Option<&str> {
-    parent
+    record_field(
+        parent,
+        |daemon| super::summary::get_str(daemon, "sessionFile"),
+        |saved| super::summary::get_str(saved, "path"),
+    )
+}
+
+/// A malformed or absent daemon field falls back to the saved value.
+fn record_field<'a, T>(
+    record: &'a UnifiedRecord,
+    live: impl FnOnce(&'a Value) -> Option<T>,
+    saved: impl FnOnce(&'a Value) -> Option<T>,
+) -> Option<T> {
+    record
         .daemon
         .as_ref()
-        .and_then(|daemon| daemon.get("sessionFile"))
-        .and_then(Value::as_str)
-        .filter(|file| !file.is_empty())
-        .or_else(|| {
-            parent
-                .saved
-                .as_ref()
-                .and_then(|saved| saved.get("path"))
-                .and_then(Value::as_str)
-                .filter(|file| !file.is_empty())
-        })
+        .and_then(live)
+        .or_else(|| record.saved.as_ref().and_then(saved))
+}
+
+fn record_depth(record: &UnifiedRecord) -> Option<u64> {
+    let depth = |summary: &Value| summary.get("rlmDepth").and_then(Value::as_u64);
+    record_field(record, depth, depth)
+}
+
+fn record_cost(record: &UnifiedRecord, field: &str) -> f64 {
+    let cost = |summary: &Value| {
+        summary
+            .get(field)
+            .and_then(|usage| usage.get("cost"))
+            .and_then(Value::as_f64)
+    };
+    record_field(record, cost, cost).unwrap_or(0.0)
 }
 
 /// Whether `parent` sits exactly one level above `child`'s live summary:
 /// a spawned child's parent binding is depth-consistent (the parent is
 /// one level up); a fork's source binding sits at the SAME depth and is
 /// a sibling, never a parent.
-pub(super) fn depth_consistent_parent(daemon: &Value, parent: &UnifiedRecord) -> bool {
-    let parent_depth = parent
-        .daemon
-        .as_ref()
-        .and_then(|daemon| daemon.get("rlmDepth"))
-        .and_then(Value::as_u64)
-        .or_else(|| {
-            parent
-                .saved
-                .as_ref()
-                .and_then(|saved| saved.get("rlmDepth"))
-                .and_then(Value::as_u64)
-        });
-    depth_consistent_binding(daemon, parent_record_file(parent), parent_depth)
+fn depth_consistent_parent(daemon: &Value, parent: &UnifiedRecord) -> bool {
+    depth_consistent_binding(daemon, parent_record_file(parent), record_depth(parent))
 }
 
 /// Whether `child` rolls up under `parent` (TS `isSubagentDescendantRecord`):
@@ -115,59 +126,18 @@ pub(super) fn is_subagent_descendant(child: &UnifiedRecord, parent: &UnifiedReco
     if let Some(daemon) = &child.daemon {
         return is_subagent_summary(daemon) || depth_consistent_parent(daemon, parent);
     }
-    let child_depth = child
-        .saved
-        .as_ref()
-        .and_then(|saved| saved.get("rlmDepth"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let parent_depth = parent
-        .daemon
-        .as_ref()
-        .and_then(|daemon| daemon.get("rlmDepth"))
-        .and_then(Value::as_u64)
-        .or_else(|| {
-            parent
-                .saved
-                .as_ref()
-                .and_then(|saved| saved.get("rlmDepth"))
-                .and_then(Value::as_u64)
-        })
-        .unwrap_or(0);
-    child_depth > parent_depth
+    record_depth(child).unwrap_or(0) > record_depth(parent).unwrap_or(0)
 }
 
 /// Roll costs and descendant counts over the whole hierarchy (TS
 /// `computeRecursiveRollups`), keyed by record identity so filters never
 /// change a row's totals.
+#[must_use]
 pub fn compute_rollups(records: &[UnifiedRecord]) -> HashMap<String, Rollup> {
-    let index = build_record_index(records);
-    // Roots first, then breadth-first: the bottom-up pass below sees every
-    // child before its parent.
-    let mut order: Vec<usize> = records
-        .iter()
-        .enumerate()
-        .filter(|(position, _)| find_parent_index(records, &index.by_key, *position).is_none())
-        .map(|(position, _)| position)
-        .collect();
-    // A growing `order` needs a re-evaluated bound: a `0..order.len()`
-    // range captures the roots' length once, and every depth-2+ descendant
-    // would silently drop out of the rollup walk (its cost vanishing from
-    // every ancestor's total).
-    let mut slot = 0;
-    while slot < order.len() {
-        for child in index
-            .children_by_parent
-            .get(&order[slot])
-            .into_iter()
-            .flatten()
-        {
-            order.push(*child);
-        }
-        slot += 1;
-    }
+    let index = Hierarchy::new(record_parents(records));
     let mut rollups = vec![Rollup::default(); records.len()];
-    for position in order.iter().rev() {
+    for &position in index.breadth_first().iter().rev() {
+        let record = &records[position];
         // The deleted-descendant bucket is read INDEPENDENTLY of the own
         // cost: an orchestrator parent with no own billable work (the
         // own-zero gate omits `usage` entirely) still bills its deleted
@@ -176,41 +146,12 @@ pub fn compute_rollups(records: &[UnifiedRecord]) -> HashMap<String, Rollup> {
         // fresher writer between the two -- the same `daemon ?? saved`
         // precedence as the own cost below -- so the title (roster rows
         // only) and the agents view bill the same bucket.
-        let deleted_descendants = records[*position]
-            .daemon
-            .as_ref()
-            .and_then(|daemon| daemon.get("deletedDescendantUsage"))
-            .and_then(|deleted| deleted.get("cost"))
-            .and_then(Value::as_f64)
-            .or_else(|| {
-                records[*position]
-                    .saved
-                    .as_ref()
-                    .and_then(|saved| saved.get("deletedDescendantUsage"))
-                    .and_then(|deleted| deleted.get("cost"))
-                    .and_then(Value::as_f64)
-            })
-            .unwrap_or(0.0);
+        let deleted_descendants = record_cost(record, "deletedDescendantUsage");
         // Deleted subagents keep no row, and their spend is already
         // subtracted from the parent's own usage by the attribution
         // entries: without this term a deletion erases the money from
         // the subtree total (TS #2506's `computeRecursiveRollups`).
-        let own_cost = records[*position]
-            .daemon
-            .as_ref()
-            .and_then(|daemon| daemon.get("usage"))
-            .and_then(|usage| usage.get("cost"))
-            .and_then(Value::as_f64)
-            .or_else(|| {
-                records[*position]
-                    .saved
-                    .as_ref()
-                    .and_then(|saved| saved.get("usage"))
-                    .and_then(|usage| usage.get("cost"))
-                    .and_then(Value::as_f64)
-            })
-            .unwrap_or(0.0)
-            + deleted_descendants;
+        let own_cost = record_cost(record, "usage") + deleted_descendants;
         // `descendants` starts at the deleted-descendant bucket: the
         // bucket is descendant spend, so the aggregate bills it even
         // though no live child row carries it (a nested child's own
@@ -220,17 +161,16 @@ pub fn compute_rollups(records: &[UnifiedRecord]) -> HashMap<String, Rollup> {
             descendants: deleted_descendants,
             descendant_count: 0,
         };
-        for child in index.children_by_parent.get(position).into_iter().flatten() {
-            if !is_subagent_descendant(&records[*child], &records[*position]) {
+        for &child in &index.children[position] {
+            if !is_subagent_descendant(&records[child], record) {
                 continue;
             }
-            rollup.cost += rollups[*child].cost;
-            rollup.descendants += rollups[*child].cost;
-            rollup.descendant_count += 1 + rollups[*child].descendant_count;
+            rollup.cost += rollups[child].cost;
+            rollup.descendants += rollups[child].cost;
+            rollup.descendant_count += 1 + rollups[child].descendant_count;
         }
-        rollups[*position] = rollup;
+        rollups[position] = rollup;
     }
-    order.clear();
     records
         .iter()
         .enumerate()
@@ -241,23 +181,21 @@ pub fn compute_rollups(records: &[UnifiedRecord]) -> HashMap<String, Rollup> {
 /// The record a scope key resolves to (TS `findScopeRecord`: active id
 /// first, then session id).
 fn scope_root_index(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Option<usize> {
-    if let Some(active) = &scope.active_session_id {
-        if let Some(position) = records.iter().position(|record| {
-            summary_for_record(record)
-                .get("activeSessionId")
-                .and_then(Value::as_str)
-                == Some(active.as_str())
-        }) {
-            return Some(position);
-        }
-    }
-    scope.session_id.as_ref().and_then(|session| {
-        records.iter().position(|record| {
-            summary_for_record(record)
-                .get("sessionId")
-                .and_then(Value::as_str)
-                == Some(session.as_str())
-        })
+    find_record(
+        records,
+        "activeSessionId",
+        scope.active_session_id.as_deref(),
+    )
+    .or_else(|| find_record(records, "sessionId", scope.session_id.as_deref()))
+}
+
+fn find_record(records: &[UnifiedRecord], field: &str, value: Option<&str>) -> Option<usize> {
+    let value = value?;
+    records.iter().position(|record| {
+        summary_for_record(record)
+            .get(field)
+            .and_then(Value::as_str)
+            == Some(value)
     })
 }
 
@@ -270,8 +208,8 @@ pub fn scope_to_subtree(
     records: &[UnifiedRecord],
     scope: &AgentsViewScope,
 ) -> Option<Vec<UnifiedRecord>> {
-    let index = build_record_index(records);
     let root = scope_root_index(records, scope)?;
+    let index = Hierarchy::new(record_parents(records));
     let mut retained: HashSet<usize> = HashSet::new();
     let mut queue = vec![root];
     let mut cursor = 0;
@@ -281,7 +219,7 @@ pub fn scope_to_subtree(
         if !retained.insert(current) {
             continue;
         }
-        queue.extend(index.children_by_parent.get(&current).into_iter().flatten());
+        queue.extend_from_slice(&index.children[current]);
     }
     Some(
         records
@@ -296,18 +234,17 @@ pub fn scope_to_subtree(
 /// Session ids of the scope root's own ancestors, root-most first (TS
 /// `getUnifiedSessionAncestorSessionIds`).
 pub fn scope_ancestors(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Vec<String> {
-    let index = build_record_index(records);
     let Some(mut current) = scope_root_index(records, scope) else {
         return Vec::new();
     };
+    let parents = record_parents(records);
     let mut visited: HashSet<usize> = HashSet::new();
     let mut ancestors: Vec<String> = Vec::new();
-    while let Some(parent) = find_parent_index(records, &index.by_key, current) {
+    while let Some(parent) = parents[current] {
         if !visited.insert(parent) {
             break;
         }
-        ancestors.insert(
-            0,
+        ancestors.push(
             summary_for_record(&records[parent])
                 .get("sessionId")
                 .and_then(Value::as_str)
@@ -316,6 +253,7 @@ pub fn scope_ancestors(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Ve
         );
         current = parent;
     }
+    ancestors.reverse();
     ancestors
 }
 
@@ -323,23 +261,13 @@ pub fn scope_ancestors(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Ve
 /// `hasUnifiedSessionChildren`).
 #[must_use]
 pub fn has_session_children(records: &[UnifiedRecord], key: &SelectionKey) -> bool {
-    let index = build_record_index(records);
-    let root = records.iter().position(|record| {
-        let summary = summary_for_record(record);
-        let active = summary.get("activeSessionId").and_then(Value::as_str);
-        let session = summary.get("sessionId").and_then(Value::as_str);
-        match (&key.active_session_id, &key.session_id) {
-            (Some(active_key), _) if Some(active_key.as_str()) == active => true,
-            (None, Some(session_key)) if Some(session_key.as_str()) == session => true,
-            _ => false,
-        }
-    });
-    root.is_some_and(|root| {
-        index
-            .children_by_parent
-            .get(&root)
-            .is_some_and(|children| !children.is_empty())
-    })
+    // Unlike scope lookup, a supplied active id never falls back to a
+    // different runtime of the same session.
+    let root = match key.active_session_id.as_deref() {
+        Some(active) => find_record(records, "activeSessionId", Some(active)),
+        None => find_record(records, "sessionId", key.session_id.as_deref()),
+    };
+    root.is_some_and(|root| record_parents(records).contains(&Some(root)))
 }
 
 /// The scope root's facts the scoped view renders and creates with:

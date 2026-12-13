@@ -2,8 +2,8 @@
 //! `pendingKillSubagent`), the wire dispatch the confirm executes, and
 //! the no-effect outcome summary (moved with its concern).
 use super::{
-    mpsc, AgentsViewMode, AgentsViewRow, DaemonClient, DaemonCommand, RowKind, StatusTone, UiInput,
-    Value,
+    mpsc, ActionUpdate, AgentsViewMode, AgentsViewRow, DaemonClient, DaemonCommand, RowKind,
+    StatusTone, UiInput, Value,
 };
 
 /// The armed stop-or-delete row (TS `pendingDeleteAgent` /
@@ -209,11 +209,11 @@ pub(super) fn spawn_delete_dispatch(
             | DeleteAction::DeleteSubagent { .. }
             | DeleteAction::StopAgent { .. } => None,
         };
-        let _ = ui_tx.send(UiInput::DeleteResult {
+        let _ = ui_tx.send(UiInput::Action(ActionUpdate::DeleteResult {
             message: outcome,
             tone,
             deleted_saved_path,
-        });
+        }));
     })
 }
 
@@ -239,58 +239,23 @@ impl AgentsViewMode {
 
     pub(super) fn delete_arm_target(&self) -> Option<PendingDelete> {
         let row = self.rows.get(self.selected)?;
-        let stop = Self::delete_arm_word(row);
-        match row.kind {
-            RowKind::SubagentSummary | RowKind::Code => None,
-            // An agent with a live session stops (TS `stopAgentForDeletion`
-            // keys on the session's existence -- an idle-but-live row still
-            // stops, never deletes its file); a saved-only row deletes.
-            RowKind::Agent if row.summary.get("activeSessionId").is_some() => row
-                .summary
-                .get("activeSessionId")
-                .map(Value::as_str)
-                .map(|_| ()),
-            // A scoped view's promoted direct child is an Agent-kind row
-            // carrying the child id: it rides the child arms, never the
-            // agent arms.
-            RowKind::Agent if row.summary.get("rlmChildId").is_some() => {
-                row.summary.get("rlmChildId").map(Value::as_str).map(|_| ())
-            }
-            RowKind::Agent => row
-                .summary
-                .get("sessionFile")
-                .map(Value::as_str)
-                .map(|_| ()),
-            RowKind::Subagent => row.summary.get("rlmChildId").map(Value::as_str).map(|_| ()),
-        }?;
-        // A child arm only when its dispatch can resolve: the parent
-        // session (the summary's parentActiveSessionId, or the parent
-        // row's live session) must exist, or the second press would be a
-        // confirmed no-op.
-        let parent_session_missing = !row
-            .summary
-            .get("parentActiveSessionId")
-            .is_some_and(Value::is_string)
-            && row
-                .parent_identity
-                .as_deref()
-                .and_then(|identity| self.rows.iter().find(|row| row.identity == identity))
-                .and_then(|parent| {
-                    parent
-                        .summary
-                        .get("activeSessionId")
-                        .and_then(Value::as_str)
-                })
-                .is_none();
-        if (row.kind == RowKind::Subagent || row.summary.get("rlmChildId").is_some())
-            && parent_session_missing
-        {
+        // Arming tests field presence, not the dispatch's string
+        // conversion. A promoted child still needs its parent's session.
+        let session_key = self.armed_session_key(row);
+        let eligible = if row.summary.get("rlmChildId").is_some() {
+            matches!(row.kind, RowKind::Agent | RowKind::Subagent) && session_key.is_some()
+        } else {
+            row.kind == RowKind::Agent
+                && (row.summary.get("activeSessionId").is_some()
+                    || row.summary.get("sessionFile").is_some())
+        };
+        if !eligible {
             return None;
         }
         Some(PendingDelete {
             identity: row.identity.clone(),
-            stop,
-            session_key: self.armed_session_key(row),
+            stop: Self::delete_arm_word(row),
+            session_key: session_key.map(str::to_string),
         })
     }
 
@@ -322,15 +287,14 @@ impl AgentsViewMode {
     /// row its file. A roster change that swaps the key (a re-parented
     /// child above all) retires the confirm: the second press acts on
     /// the session the first press confirmed.
-    pub(super) fn armed_session_key(&self, row: &AgentsViewRow) -> Option<String> {
+    pub(super) fn armed_session_key<'a>(&'a self, row: &'a AgentsViewRow) -> Option<&'a str> {
         if row.kind == RowKind::Subagent || row.summary.get("rlmChildId").is_some() {
-            return self.child_parent_session_key(row).map(str::to_string);
+            return self.child_parent_session_key(row);
         }
         row.summary
             .get("activeSessionId")
             .or_else(|| row.summary.get("sessionFile"))
             .and_then(Value::as_str)
-            .map(str::to_string)
     }
 
     /// The row's stop-or-delete word (the hint + the execution gate's
