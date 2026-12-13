@@ -45,9 +45,7 @@ pub trait AgentCronSchedulerHooks: Send + Sync {
         None
     }
     fn now(&self) -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or_default(|duration| duration.as_millis() as u64)
+        super::store::now_millis()
     }
     fn on_error(&self, _job: &super::AgentCronJob, _error: &str) {}
 }
@@ -217,53 +215,39 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
         end_dispatch: Option<Box<dyn FnOnce() + Send>>,
     ) -> Option<&'static str> {
         let dispatch: &AgentCronDispatch = running.dispatch();
-        let outcome = async {
-            let Some(job) = self.store.get_claimed_job(&dispatch.job.id) else {
-                if let Err(error) = self.store.record_dispatch_result(
-                    &dispatch.id,
-                    &DispatchResultOptions {
-                        now: Some(self.hooks.now()),
-                        outcome: DispatchOutcome::Skipped,
-                        error: None,
-                    },
-                ) {
-                    tracing::warn!(%error, "cron dispatch result not saved");
+        let (run_result, run_error) =
+            if let Some(job) = self.store.get_claimed_job(&dispatch.job.id) {
+                match self.hooks.run_job(&job).await {
+                    Ok(result) => (result, None),
+                    Err(error) => {
+                        let message = error.to_string();
+                        self.hooks.on_error(&job, &message);
+                        (None, Some(message))
+                    }
                 }
-                return Some("skipped");
-            };
-            let mut run_error: Option<String> = None;
-            let run_result = match self.hooks.run_job(&job).await {
-                Ok(result) => result,
-                Err(error) => {
-                    let message = error.to_string();
-                    self.hooks.on_error(&job, &message);
-                    run_error = Some(message);
-                    None
-                }
-            };
-            let outcome = if run_result == Some("skipped") && run_error.is_none() {
-                DispatchOutcome::Skipped
             } else {
-                DispatchOutcome::Ran
+                (Some("skipped"), None)
             };
-            if let Err(error) = self.store.record_dispatch_result(
-                &dispatch.id,
-                &DispatchResultOptions {
-                    now: Some(self.hooks.now()),
-                    outcome,
-                    error: run_error,
-                },
-            ) {
-                tracing::warn!(%error, "cron dispatch result not saved");
-            }
-            run_result
+        let outcome = if run_result == Some("skipped") {
+            DispatchOutcome::Skipped
+        } else {
+            DispatchOutcome::Ran
+        };
+        if let Err(error) = self.store.record_dispatch_result(
+            &dispatch.id,
+            &DispatchResultOptions {
+                now: Some(self.hooks.now()),
+                outcome,
+                error: run_error,
+            },
+        ) {
+            tracing::warn!(%error, "cron dispatch result not saved");
         }
-        .await;
         drop(running);
         if let Some(end) = end_dispatch {
             end();
         }
-        outcome
+        run_result
     }
 }
 

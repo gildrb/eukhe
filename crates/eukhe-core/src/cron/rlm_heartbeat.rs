@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::cron::store::{
     AgentCronJobStore, CreateAgentCronJobInput, RlmHeartbeatStatusUpdate, RlmHeartbeatUpdate,
 };
-use crate::cron::{AgentCronJob, DeliveryMode, JobStatus};
+use crate::cron::{AgentCronJob, DEFAULT_HEARTBEAT_DELIVERY_MODE};
 
 /// The embedding's cron wiring for the kernel's `rlm_heartbeat.*` host
 /// requests (TS daemon-mode wires its `AgentCronJobStore.forSessionArtifacts()`
@@ -62,44 +62,22 @@ impl std::fmt::Debug for KernelCronWiring {
 }
 
 /// The `snake_case` heartbeat payload returned to the rlm-heartbeat skill.
+#[must_use]
 pub fn rlm_heartbeat_host_response(job: &AgentCronJob) -> Value {
     json!({
         "id": job.id,
-        "status": status_name(job.status),
-        "label": nullable_string(job.label.clone()),
-        "delivery_mode": job.delivery_mode.map_or("steer", delivery_mode_name),
+        "status": job.status,
+        "label": job.label,
+        "delivery_mode": job.delivery_mode.unwrap_or(DEFAULT_HEARTBEAT_DELIVERY_MODE),
         "instruction": job.prompt,
         "schedule": serde_json::to_value(&job.schedule).unwrap_or(Value::Null),
         "created_at": job.created_at,
         "updated_at": job.updated_at,
-        "next_run_at": nullable_string(job.next_run_at.clone()),
-        "last_run_at": nullable_string(job.last_run_at.clone()),
-        "last_error": nullable_string(job.last_error.clone()),
+        "next_run_at": job.next_run_at,
+        "last_run_at": job.last_run_at,
+        "last_error": job.last_error,
         "run_count": job.run_count,
     })
-}
-
-fn status_name(status: JobStatus) -> &'static str {
-    match status {
-        JobStatus::Active => "active",
-        JobStatus::Paused => "paused",
-        JobStatus::Completed => "completed",
-        JobStatus::Cancelled => "cancelled",
-    }
-}
-
-fn delivery_mode_name(mode: DeliveryMode) -> &'static str {
-    match mode {
-        DeliveryMode::Steer => "steer",
-        DeliveryMode::FollowUp => "follow_up",
-    }
-}
-
-fn nullable_string(value: Option<String>) -> Value {
-    match value {
-        Some(text) => Value::String(text),
-        None => Value::Null,
-    }
 }
 
 /// One kernel `rlm_heartbeat.*` mutation: the changed job plus the
@@ -133,6 +111,15 @@ pub struct RlmHeartbeatHostOutcome {
     pub mutation: Option<RlmHeartbeatMutation>,
 }
 
+impl RlmHeartbeatHostOutcome {
+    fn changed(heartbeat: Option<AgentCronJob>, drop_queued: bool) -> Self {
+        Self {
+            response: json!({ "heartbeat": heartbeat.as_ref().map(rlm_heartbeat_host_response) }),
+            mutation: heartbeat.map(|job| RlmHeartbeatMutation { job, drop_queued }),
+        }
+    }
+}
+
 /// Handle an `rlm_heartbeat.*` host request from the bundled rlm-heartbeat
 /// skill. These heartbeats are internal to the active session and never read
 /// or mutate the user-level /heartbeat.
@@ -150,30 +137,30 @@ pub fn handle_rlm_heartbeat_host_request(
 ) -> anyhow::Result<RlmHeartbeatHostOutcome> {
     let empty = serde_json::Map::new();
     let record = payload.as_object().unwrap_or(&empty);
-    let string_field = |name: &str| -> anyhow::Result<Option<String>> {
-        match record.get(name) {
-            None | Some(Value::Null) => Ok(None),
-            Some(value) => value
-                .as_str()
-                .map(|text| Some(text.to_string()))
-                .ok_or_else(|| {
+    let required = |name: &str| {
+        record
+            .get(name)
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("{request_type} {name} must be a string"))
+    };
+    let provided = |name: &str| record.get(name).filter(|value| !value.is_null());
+    let string_field = |name: &str| {
+        provided(name)
+            .map(|value| {
+                value.as_str().map(str::to_owned).ok_or_else(|| {
                     anyhow::anyhow!(
                         "rlm_heartbeat.{request_type} {name} must be a string when provided"
                     )
-                }),
-        }
+                })
+            })
+            .transpose()
     };
-    let delivery_mode = match record.get("delivery_mode") {
-        None | Some(Value::Null) => None,
-        Some(value) => match value.as_str() {
-            Some("steer") => Some(DeliveryMode::Steer),
-            Some("follow_up") => Some(DeliveryMode::FollowUp),
-            _ => anyhow::bail!(
-                "rlm_heartbeat.{request_type} delivery_mode must be \"steer\" or \"follow_up\" when provided"
-            ),
-        },
-    };
-    let now = store_now();
+    let delivery_mode = provided("delivery_mode").map(|value| {
+        value.as_str().and_then(super::delivery_mode).ok_or_else(|| anyhow::anyhow!(
+            "rlm_heartbeat.{request_type} delivery_mode must be \"steer\" or \"follow_up\" when provided"
+        ))
+    }).transpose()?;
+    let now = super::store::now_millis();
     match request_type {
         "rlm_heartbeat.list" => {
             let include_inactive =
@@ -191,9 +178,7 @@ pub fn handle_rlm_heartbeat_host_request(
             })
         }
         "rlm_heartbeat.create" => {
-            let Some(instruction) = record.get("instruction").and_then(Value::as_str) else {
-                anyhow::bail!("rlm_heartbeat.create instruction must be a string");
-            };
+            let instruction = required("instruction")?;
             let interval = string_field("interval")?;
             let label = string_field("label")?;
             let create_input = CreateAgentCronJobInput {
@@ -210,37 +195,27 @@ pub fn handle_rlm_heartbeat_host_request(
                 ..Default::default()
             };
             let heartbeat = store.create_rlm_heartbeat(&create_input)?;
-            let response = json!({ "heartbeat": rlm_heartbeat_host_response(&heartbeat) });
             // TS `createRlmHeartbeatForState` never withdraws a queued
             // fire; it only wakes the scheduler.
-            Ok(RlmHeartbeatHostOutcome {
-                response,
-                mutation: Some(RlmHeartbeatMutation {
-                    job: heartbeat,
-                    drop_queued: false,
-                }),
-            })
+            Ok(RlmHeartbeatHostOutcome::changed(
+                Some(heartbeat),
+                /*drop_queued*/ false,
+            ))
         }
         "rlm_heartbeat.update" => {
-            let Some(id) = record.get("id").and_then(Value::as_str) else {
-                anyhow::bail!("rlm_heartbeat.update id must be a string");
-            };
+            let id = required("id")?;
             let instruction = string_field("instruction")?;
             let interval = string_field("interval")?;
             let label = string_field("label")?;
-            let status = match record.get("status") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(status)) => match status.as_str() {
-                    "pause" => Some(RlmHeartbeatStatusUpdate::Pause),
-                    "resume" => Some(RlmHeartbeatStatusUpdate::Resume),
+            let status = provided("status")
+                .map(|value| match value.as_str() {
+                    Some("pause") => Ok(RlmHeartbeatStatusUpdate::Pause),
+                    Some("resume") => Ok(RlmHeartbeatStatusUpdate::Resume),
                     _ => anyhow::bail!(
                         "rlm_heartbeat.update status must be \"pause\" or \"resume\" when provided"
                     ),
-                },
-                _ => anyhow::bail!(
-                    "rlm_heartbeat.update status must be \"pause\" or \"resume\" when provided"
-                ),
-            };
+                })
+                .transpose()?;
             if instruction.is_none()
                 && interval.is_none()
                 && label.is_none()
@@ -268,34 +243,17 @@ pub fn handle_rlm_heartbeat_host_request(
                     now: Some(now),
                 },
             )?;
-            Ok(RlmHeartbeatHostOutcome {
-                response: json!({
-                    "heartbeat": heartbeat
-                        .as_ref()
-                        .map_or(Value::Null, rlm_heartbeat_host_response),
-                }),
-                // TS wakes only when the update found the job.
-                mutation: heartbeat.map(|job| RlmHeartbeatMutation { job, drop_queued }),
-            })
+            // TS wakes only when the update found the job.
+            Ok(RlmHeartbeatHostOutcome::changed(heartbeat, drop_queued))
         }
         "rlm_heartbeat.delete" => {
-            let Some(id) = record.get("id").and_then(Value::as_str) else {
-                anyhow::bail!("rlm_heartbeat.delete id must be a string");
-            };
+            let id = required("id")?;
             let heartbeat = store.delete_rlm_heartbeat(active_session_id, id, now)?;
-            Ok(RlmHeartbeatHostOutcome {
-                response: json!({
-                    "heartbeat": heartbeat
-                        .as_ref()
-                        .map_or(Value::Null, rlm_heartbeat_host_response),
-                }),
-                // TS `deleteRlmHeartbeatForState` always withdraws the
-                // queued fire of the deleted job.
-                mutation: heartbeat.map(|job| RlmHeartbeatMutation {
-                    job,
-                    drop_queued: true,
-                }),
-            })
+            // TS `deleteRlmHeartbeatForState` always withdraws the
+            // queued fire of the deleted job.
+            Ok(RlmHeartbeatHostOutcome::changed(
+                heartbeat, /*drop_queued*/ true,
+            ))
         }
         _ => anyhow::bail!("unknown RLM heartbeat request type \"{request_type}\""),
     }
@@ -306,12 +264,6 @@ pub struct SessionBinding {
     pub session_id: String,
     pub session_file: String,
     pub cwd: String,
-}
-
-fn store_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or_default(|duration| duration.as_millis() as u64)
 }
 
 #[cfg(test)]

@@ -101,7 +101,6 @@ impl Serialize for CronJobsState {
 /// The file-backed job store.
 pub struct AgentCronJobStore {
     file_path: Option<PathBuf>,
-    session_artifact_mode: bool,
     /// Interior-mutex so a store shared behind `Arc` (the daemon worker
     /// keeps one store for its whole process) can register a session's
     /// artifact partition as sessions bind.
@@ -141,9 +140,12 @@ impl AgentCronJobStore {
 
     /// Store backed by a single file whose claims belong to `owner`.
     pub(crate) fn with_owner(file_path: PathBuf, owner: Arc<owner::ClaimOwner>) -> Self {
+        Self::with_files(Some(file_path), owner)
+    }
+
+    fn with_files(file_path: Option<PathBuf>, owner: Arc<owner::ClaimOwner>) -> Self {
         Self {
-            file_path: Some(file_path),
-            session_artifact_mode: false,
+            file_path,
             session_artifact_files: std::sync::Mutex::new(HashMap::new()),
             heartbeat_change_listeners: Vec::new(),
             job_change_listeners: Vec::new(),
@@ -154,14 +156,7 @@ impl AgentCronJobStore {
     /// Store spanning per-session artifact files.
     #[must_use]
     pub fn for_session_artifacts() -> Self {
-        Self {
-            file_path: None,
-            session_artifact_mode: true,
-            session_artifact_files: std::sync::Mutex::new(HashMap::new()),
-            heartbeat_change_listeners: Vec::new(),
-            job_change_listeners: Vec::new(),
-            owner: owner::ClaimOwner::this_process(),
-        }
+        Self::with_files(/*file_path*/ None, owner::ClaimOwner::this_process())
     }
 
     pub fn on_heartbeat_change(&mut self, listener: Box<dyn Fn() + Send + Sync>) {
@@ -186,32 +181,30 @@ impl AgentCronJobStore {
         }
     }
 
-    pub(crate) fn heartbeat_catalog_signature(jobs: &[AgentCronJob]) -> String {
-        let mut heartbeat_jobs: Vec<&AgentCronJob> = jobs
+    fn heartbeat_catalog_signature(states: &[CronJobsState]) -> String {
+        let mut heartbeat_jobs: Vec<&AgentCronJob> = states
             .iter()
-            .filter(|job| {
-                is_heartbeat_cron_job(job)
-                    && matches!(job.status, JobStatus::Active | JobStatus::Paused)
-            })
+            .flat_map(|state| &state.jobs)
+            .filter(|job| is_heartbeat_cron_job(job) && job.is_live())
             .collect();
         heartbeat_jobs.sort_by(|left, right| left.id.cmp(&right.id));
         serde_json::to_string(
             &heartbeat_jobs
                 .into_iter()
                 .map(|job| HeartbeatCatalogEntry {
-                    id: job.id.clone(),
+                    id: &job.id,
                     status: job.status,
                     source: job.source,
-                    runtime_kind: job.runtime_kind.clone(),
+                    runtime_kind: job.runtime_kind.as_deref(),
                     delivery_mode: job.delivery_mode,
-                    active_session_id: job.active_session_id.clone(),
-                    session_id: job.session_id.clone(),
-                    session_file: job.session_file.clone(),
-                    cwd: job.cwd.clone(),
-                    label: job.label.clone(),
-                    prompt: job.prompt.clone(),
-                    schedule: job.schedule.clone(),
-                    created_at: job.created_at.clone(),
+                    active_session_id: &job.active_session_id,
+                    session_id: &job.session_id,
+                    session_file: &job.session_file,
+                    cwd: &job.cwd,
+                    label: job.label.as_deref(),
+                    prompt: &job.prompt,
+                    schedule: &job.schedule,
+                    created_at: &job.created_at,
                 })
                 .collect::<Vec<_>>(),
         )
@@ -290,20 +283,20 @@ pub struct DispatchResultOptions {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct HeartbeatCatalogEntry {
-    id: String,
+struct HeartbeatCatalogEntry<'a> {
+    id: &'a str,
     status: JobStatus,
     source: JobSource,
-    runtime_kind: Option<String>,
+    runtime_kind: Option<&'a str>,
     delivery_mode: Option<DeliveryMode>,
-    active_session_id: String,
-    session_id: String,
-    session_file: String,
-    cwd: String,
-    label: Option<String>,
-    prompt: String,
-    schedule: AgentCronSchedule,
-    created_at: String,
+    active_session_id: &'a str,
+    session_id: &'a str,
+    session_file: &'a str,
+    cwd: &'a str,
+    label: Option<&'a str>,
+    prompt: &'a str,
+    schedule: &'a AgentCronSchedule,
+    created_at: &'a str,
 }
 
 /// Shared builder for [`CreateAgentCronJobInput`] used by the store's tests.

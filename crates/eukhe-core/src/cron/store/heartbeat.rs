@@ -5,24 +5,19 @@
 //! Section of the port of the `AgentCronJobStore` half of core/cron-jobs.ts.
 
 use crate::cron::JobSource;
-use uuid::Uuid;
 
-use eukhe_bend::rules::cron::{self as rule, Again, Cut, Halt};
+use eukhe_bend::rules::cron::{self as rule, Again, Halt};
 
-use super::facts::{fact_of, job_status, next_text, next_text_at};
-use super::state::{heartbeat_of, normalize_optional_label};
+use super::facts::{fact_of, job_status, next_text};
+use super::state::heartbeat_of;
 use super::{
-    iso_from_millis, now_millis, AgentCronJobStore, CreateAgentCronJobInput,
-    HeartbeatManagementAction,
+    iso_from_millis, AgentCronJobStore, CreateAgentCronJobInput, HeartbeatManagementAction,
 };
-use crate::cron::{
-    is_heartbeat_cron_job, parse_agent_cron_schedule, AgentCronJob, ScheduleKind,
-    DEFAULT_HEARTBEAT_DELIVERY_MODE,
-};
+use crate::cron::{is_heartbeat_cron_job, AgentCronJob};
 
 impl AgentCronJobStore {
     pub fn get_heartbeat(&self, active_session_id: &str) -> Option<AgentCronJob> {
-        heartbeat_of(&self.read_jobs(), active_session_id).cloned()
+        heartbeat_of(&self.read_jobs(), active_session_id).map(|(_, job)| job.clone())
     }
 
     /// Create the heartbeat job for a session, cancelling its existing
@@ -36,56 +31,13 @@ impl AgentCronJobStore {
         &self,
         input: &CreateAgentCronJobInput,
     ) -> anyhow::Result<AgentCronJob> {
-        let now = input.now.unwrap_or_else(now_millis);
-        let parsed = parse_agent_cron_schedule(&input.schedule_text, now)?;
-        if parsed.0.kind == ScheduleKind::Once {
-            anyhow::bail!("Heartbeat schedule must be recurring");
-        }
-        let prompt = input.prompt.trim();
-        if prompt.is_empty() {
-            anyhow::bail!("Heartbeat instruction cannot be empty");
-        }
-        let now_iso = iso_from_millis(now);
-        let made = rule::make(parsed.1);
-        let job = AgentCronJob {
-            id: Uuid::new_v4().to_string(),
-            status: job_status(made.status),
-            source: JobSource::Heartbeat,
-            runtime_kind: input.runtime_kind.clone(),
-            delivery_mode: Some(
-                input
-                    .delivery_mode
-                    .unwrap_or(DEFAULT_HEARTBEAT_DELIVERY_MODE),
-            ),
-            active_session_id: input.active_session_id.clone(),
-            session_id: input.session_id.clone(),
-            session_file: input.session_file.clone(),
-            cwd: input.cwd.clone(),
-            label: normalize_optional_label(input.label.as_deref()),
-            prompt: prompt.to_string(),
-            schedule: parsed.0,
-            created_at: now_iso.clone(),
-            updated_at: now_iso.clone(),
-            next_run_at: Some(iso_from_millis(made.next)),
-            last_run_at: None,
-            last_skipped_at: None,
-            last_error: None,
-            run_count: 0,
-            failure_streak: made.streak,
-        };
+        let job = input.heartbeat(JobSource::Heartbeat, "Heartbeat")?;
         self.mutate_jobs(|jobs| {
             // Stop the session's existing heartbeats (the compiled core
             // leaves a completed or cancelled one as it is).
             for existing in jobs.iter_mut() {
-                if existing.active_session_id != input.active_session_id
-                    || existing.source != JobSource::Heartbeat
-                {
-                    continue;
-                }
-                if let Cut::Cut { status, next } = rule::halt(&fact_of(existing), Halt::Stop) {
-                    existing.next_run_at = next_text_at(existing, next);
-                    existing.status = job_status(status);
-                    existing.updated_at.clone_from(&now_iso);
+                if existing.is_session_heartbeat(&input.active_session_id) {
+                    existing.halt(Halt::Stop, &job.created_at);
                 }
             }
             jobs.push(job.clone());
@@ -102,7 +54,7 @@ impl AgentCronJobStore {
         active_session_id: &str,
         now: u64,
     ) -> anyhow::Result<Option<AgentCronJob>> {
-        self.halt_heartbeat(active_session_id, Halt::Pause, now)
+        self.change_current_heartbeat(active_session_id, HeartbeatManagementAction::Pause, now)
     }
 
     /// Resume the heartbeat for a session, recomputing its next run time.
@@ -117,25 +69,7 @@ impl AgentCronJobStore {
         active_session_id: &str,
         now: u64,
     ) -> anyhow::Result<Option<AgentCronJob>> {
-        let now_iso = iso_from_millis(now);
-        self.mutate_jobs(|jobs| {
-            let Some(id) = heartbeat_of(jobs, active_session_id).map(|job| job.id.clone()) else {
-                return Ok(None);
-            };
-            let Some(job) = jobs.iter_mut().find(|job| job.id == id) else {
-                return Ok(None);
-            };
-            let becomes = match rule::resume(&fact_of(job), now) {
-                Again::Resumed(becomes) => becomes,
-                Again::Ended => return Ok(None),
-                Again::NotRecurring => anyhow::bail!("Heartbeat schedule must be recurring"),
-            };
-            job.next_run_at = next_text(job, becomes.next, now)?;
-            job.status = job_status(becomes.status);
-            job.failure_streak = becomes.streak;
-            job.updated_at = now_iso;
-            Ok(Some(job.clone()))
-        })
+        self.change_current_heartbeat(active_session_id, HeartbeatManagementAction::Resume, now)
     }
 
     /// # Errors
@@ -146,32 +80,20 @@ impl AgentCronJobStore {
         active_session_id: &str,
         now: u64,
     ) -> anyhow::Result<Option<AgentCronJob>> {
-        self.halt_heartbeat(active_session_id, Halt::Stop, now)
+        self.change_current_heartbeat(active_session_id, HeartbeatManagementAction::Stop, now)
     }
 
-    /// Pause or stop a session's heartbeat (the compiled core decides:
-    /// `rule::halt`); `None` when it has none or the core leaves it.
-    fn halt_heartbeat(
+    fn change_current_heartbeat(
         &self,
         active_session_id: &str,
-        how: Halt,
+        action: HeartbeatManagementAction,
         now: u64,
     ) -> anyhow::Result<Option<AgentCronJob>> {
-        let now_iso = iso_from_millis(now);
-        self.mutate_jobs(|jobs| {
-            let Some(id) = heartbeat_of(jobs, active_session_id).map(|job| job.id.clone()) else {
-                return Ok(None);
-            };
-            let Some(job) = jobs.iter_mut().find(|job| job.id == id) else {
-                return Ok(None);
-            };
-            let Cut::Cut { status, next } = rule::halt(&fact_of(job), how) else {
-                return Ok(None);
-            };
-            job.next_run_at = next_text_at(job, next);
-            job.status = job_status(status);
-            job.updated_at = now_iso;
-            Ok(Some(job.clone()))
+        self.change_heartbeat(action, now, |jobs| {
+            // The newest heartbeat names the job. As with cancel, the first
+            // record with that id is the one the store changes.
+            let (_, heartbeat) = heartbeat_of(jobs, active_session_id)?;
+            jobs.iter().position(|job| job.id == heartbeat.id)
         })
     }
 
@@ -190,28 +112,30 @@ impl AgentCronJobStore {
         action: HeartbeatManagementAction,
         now: u64,
     ) -> anyhow::Result<Option<AgentCronJob>> {
-        let now_iso = iso_from_millis(now);
-        self.mutate_jobs(|jobs| {
-            let Some(job) = jobs.iter_mut().find(|job| {
+        self.change_heartbeat(action, now, |jobs| {
+            jobs.iter().position(|job| {
                 job.id == id
                     && job.active_session_id == active_session_id
                     && is_heartbeat_cron_job(job)
-            }) else {
+            })
+        })
+    }
+
+    fn change_heartbeat(
+        &self,
+        action: HeartbeatManagementAction,
+        now: u64,
+        select: impl FnOnce(&[AgentCronJob]) -> Option<usize>,
+    ) -> anyhow::Result<Option<AgentCronJob>> {
+        let now_iso = iso_from_millis(now);
+        self.mutate_jobs(|jobs| {
+            let Some(index) = select(jobs) else {
                 return Ok(None);
             };
-            match action {
-                HeartbeatManagementAction::Pause | HeartbeatManagementAction::Stop => {
-                    let how = if action == HeartbeatManagementAction::Pause {
-                        Halt::Pause
-                    } else {
-                        Halt::Stop
-                    };
-                    let Cut::Cut { status, next } = rule::halt(&fact_of(job), how) else {
-                        return Ok(None);
-                    };
-                    job.next_run_at = next_text_at(job, next);
-                    job.status = job_status(status);
-                }
+            let job = &mut jobs[index];
+            let changed: Option<&AgentCronJob> = match action {
+                HeartbeatManagementAction::Pause => job.halt(Halt::Pause, &now_iso),
+                HeartbeatManagementAction::Stop => job.halt(Halt::Stop, &now_iso),
                 HeartbeatManagementAction::Resume => {
                     let becomes = match rule::resume(&fact_of(job), now) {
                         Again::Resumed(becomes) => becomes,
@@ -223,10 +147,11 @@ impl AgentCronJobStore {
                     job.next_run_at = next_text(job, becomes.next, now)?;
                     job.status = job_status(becomes.status);
                     job.failure_streak = becomes.streak;
+                    job.updated_at = now_iso;
+                    Some(job)
                 }
-            }
-            job.updated_at = now_iso;
-            Ok(Some(job.clone()))
+            };
+            Ok(changed.cloned())
         })
     }
 }

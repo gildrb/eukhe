@@ -14,7 +14,7 @@ use eukhe_types::platform::kill_point::kill_point;
 use uuid::Uuid;
 
 use super::state::{
-    claim_due_in_state, compare_optional_iso, id_keys, normalize_optional_label,
+    claim_due_in_state, compare_optional_iso, heartbeat_of, id_keys, normalize_optional_label,
     recover_interrupted_in_state, resolve_path, slots_of,
 };
 use eukhe_bend::rules::cron::{self as rule, Cut, Finished, Halt, Pin};
@@ -25,8 +25,87 @@ use super::{
     DispatchOutcome, DispatchResultOptions, RunningDispatch, SessionBinding,
 };
 use crate::cron::{
-    is_due_job, parse_agent_cron_schedule, parse_iso_millis, AgentCronJob, JobStatus,
+    is_due_job, parse_agent_cron_schedule, parse_iso_millis, AgentCronJob, AgentCronSchedule,
+    DeliveryMode, JobStatus, ScheduleKind, DEFAULT_HEARTBEAT_DELIVERY_MODE,
 };
+
+impl CreateAgentCronJobInput {
+    pub(super) fn heartbeat(&self, source: JobSource, name: &str) -> anyhow::Result<AgentCronJob> {
+        let now = self.now.unwrap_or_else(now_millis);
+        let parsed = parse_agent_cron_schedule(&self.schedule_text, now)?;
+        if parsed.0.kind == ScheduleKind::Once {
+            anyhow::bail!("{name} schedule must be recurring");
+        }
+        let prompt = self.prompt.trim();
+        if prompt.is_empty() {
+            anyhow::bail!("{name} instruction cannot be empty");
+        }
+        let delivery = self
+            .delivery_mode
+            .unwrap_or(DEFAULT_HEARTBEAT_DELIVERY_MODE);
+        Ok(self.make(now, parsed, prompt, source, Some(delivery)))
+    }
+
+    fn make(
+        &self,
+        now: u64,
+        (schedule, first_run): (AgentCronSchedule, u64),
+        prompt: &str,
+        source: JobSource,
+        delivery_mode: Option<DeliveryMode>,
+    ) -> AgentCronJob {
+        let now_iso = iso_from_millis(now);
+        let made = rule::make(first_run);
+        AgentCronJob {
+            id: Uuid::new_v4().to_string(),
+            status: job_status(made.status),
+            source,
+            runtime_kind: self.runtime_kind.clone(),
+            delivery_mode,
+            active_session_id: self.active_session_id.clone(),
+            session_id: self.session_id.clone(),
+            session_file: self.session_file.clone(),
+            cwd: self.cwd.clone(),
+            label: normalize_optional_label(self.label.as_deref()),
+            prompt: prompt.to_string(),
+            schedule,
+            created_at: now_iso.clone(),
+            updated_at: now_iso,
+            next_run_at: Some(iso_from_millis(made.next)),
+            last_run_at: None,
+            last_skipped_at: None,
+            last_error: None,
+            run_count: 0,
+            failure_streak: made.streak,
+        }
+    }
+}
+
+impl AgentCronJob {
+    pub(super) fn is_live(&self) -> bool {
+        matches!(self.status, JobStatus::Active | JobStatus::Paused)
+    }
+
+    pub(super) fn is_session_heartbeat(&self, active_session_id: &str) -> bool {
+        self.active_session_id == active_session_id && self.source == JobSource::Heartbeat
+    }
+
+    /// Only a cut changes the record; keep the stored text of an unchanged next run.
+    pub(super) fn apply_cut(&mut self, cut: Cut) -> Option<&mut Self> {
+        let Cut::Cut { status, next } = cut else {
+            return None;
+        };
+        self.next_run_at = next_text_at(self, next);
+        self.status = job_status(status);
+        Some(self)
+    }
+
+    pub(super) fn halt(&mut self, how: Halt, now_iso: &str) -> Option<&Self> {
+        self.apply_cut(rule::halt(&fact_of(self), how))?;
+        now_iso.clone_into(&mut self.updated_at);
+        Some(self)
+    }
+}
 
 impl AgentCronJobStore {
     pub fn list(&self) -> Vec<AgentCronJob> {
@@ -50,30 +129,11 @@ impl AgentCronJobStore {
         }
         let now = input.now.unwrap_or_else(now_millis);
         let parsed = parse_agent_cron_schedule(&input.schedule_text, now)?;
-        let now_iso = iso_from_millis(now);
-        let made = rule::make(parsed.1);
-        let job = AgentCronJob {
-            id: Uuid::new_v4().to_string(),
-            status: job_status(made.status),
-            source: input.source.unwrap_or(JobSource::Cron),
-            runtime_kind: input.runtime_kind.clone(),
-            delivery_mode: None,
-            active_session_id: input.active_session_id.clone(),
-            session_id: input.session_id.clone(),
-            session_file: input.session_file.clone(),
-            cwd: input.cwd.clone(),
-            label: normalize_optional_label(input.label.as_deref()),
-            prompt: prompt.to_string(),
-            schedule: parsed.0,
-            created_at: now_iso.clone(),
-            updated_at: now_iso,
-            next_run_at: Some(iso_from_millis(made.next)),
-            last_run_at: None,
-            last_skipped_at: None,
-            last_error: None,
-            run_count: 0,
-            failure_streak: made.streak,
-        };
+        let source = input.source.unwrap_or(JobSource::Cron);
+        self.insert_job(input.make(now, parsed, prompt, source, /*delivery_mode*/ None))
+    }
+
+    pub(super) fn insert_job(&self, job: AgentCronJob) -> anyhow::Result<AgentCronJob> {
         self.mutate_jobs(|jobs| {
             jobs.push(job.clone());
             Ok(())
@@ -120,33 +180,16 @@ impl AgentCronJobStore {
                 job.session_file.clone_from(&input.session_file);
                 job.cwd.clone_from(&input.cwd);
             }
-            let heartbeats: Vec<usize> = jobs
-                .iter()
-                .enumerate()
-                .filter(|(_, job)| {
-                    job.active_session_id == input.active_session_id
-                        && job.source == JobSource::Heartbeat
-                        && matches!(job.status, JobStatus::Active | JobStatus::Paused)
-                })
-                .map(|(index, _)| index)
-                .collect();
             // The heartbeat `get_heartbeat` reads: the newest.
-            let newest = heartbeats
-                .iter()
-                .copied()
-                .max_by_key(|index| parse_iso_millis(&jobs[*index].updated_at).unwrap_or(0));
-            for index in heartbeats {
-                if Some(index) == newest {
-                    continue;
+            let newest = heartbeat_of(jobs, &input.active_session_id).map(|(index, _)| index);
+            for (index, job) in jobs.iter_mut().enumerate() {
+                if Some(index) != newest
+                    && job.is_session_heartbeat(&input.active_session_id)
+                    && job.is_live()
+                    && job.halt(Halt::Stop, &now_iso).is_some()
+                {
+                    changed.push(index);
                 }
-                let job = &mut jobs[index];
-                let Cut::Cut { status, next } = rule::halt(&fact_of(job), Halt::Stop) else {
-                    continue;
-                };
-                job.next_run_at = next_text_at(job, next);
-                job.status = job_status(status);
-                job.updated_at.clone_from(&now_iso);
-                changed.push(index);
             }
             changed.sort_unstable();
             changed.dedup();
@@ -170,32 +213,33 @@ impl AgentCronJobStore {
     ) -> anyhow::Result<Vec<AgentCronJob>> {
         let now_iso = iso_from_millis(now);
         let target_session_file = input.session_file.as_ref().map(|file| resolve_path(file));
-        self.mutate_jobs(|jobs| {
-            let mut cancelled = Vec::new();
-            for job in jobs.iter_mut() {
-                let matches = input
-                    .active_session_id
+        self.stop_matching(&now_iso, |job| {
+            input
+                .active_session_id
+                .as_ref()
+                .is_some_and(|id| *id == job.active_session_id)
+                || input
+                    .session_id
                     .as_ref()
-                    .is_some_and(|id| *id == job.active_session_id)
-                    || input
-                        .session_id
-                        .as_ref()
-                        .is_some_and(|id| *id == job.session_id)
-                    || target_session_file
-                        .as_ref()
-                        .is_some_and(|file| resolve_path(&job.session_file) == *file);
-                if !matches {
-                    continue;
-                }
-                let Cut::Cut { status, next } = rule::halt(&fact_of(job), Halt::Stop) else {
-                    continue;
-                };
-                job.next_run_at = next_text_at(job, next);
-                job.status = job_status(status);
-                job.updated_at.clone_from(&now_iso);
-                cancelled.push(job.clone());
-            }
-            Ok(cancelled)
+                    .is_some_and(|id| *id == job.session_id)
+                || target_session_file
+                    .as_ref()
+                    .is_some_and(|file| resolve_path(&job.session_file) == *file)
+        })
+    }
+
+    pub(super) fn stop_matching(
+        &self,
+        now_iso: &str,
+        matches: impl Fn(&AgentCronJob) -> bool,
+    ) -> anyhow::Result<Vec<AgentCronJob>> {
+        self.mutate_jobs(|jobs| {
+            Ok(jobs
+                .iter_mut()
+                .filter(|job| matches(job))
+                .filter_map(|job| job.halt(Halt::Stop, now_iso))
+                .cloned()
+                .collect())
         })
     }
     /// # Errors
@@ -204,14 +248,13 @@ impl AgentCronJobStore {
     pub fn cancel(&self, id: &str, now: u64) -> anyhow::Result<Option<AgentCronJob>> {
         let now_iso = iso_from_millis(now);
         self.mutate_jobs(|jobs| {
-            let Some(job) = jobs.iter_mut().find(|job| job.id == id) else {
+            let Some(job) = jobs
+                .iter_mut()
+                .find(|job| job.id == id)
+                .and_then(|job| job.apply_cut(rule::cancel(&fact_of(job))))
+            else {
                 return Ok(None);
             };
-            let Cut::Cut { status, next } = rule::cancel(&fact_of(job)) else {
-                return Ok(None);
-            };
-            job.next_run_at = next_text_at(job, next);
-            job.status = job_status(status);
             job.updated_at = now_iso;
             Ok(Some(job.clone()))
         })
@@ -310,18 +353,19 @@ impl AgentCronJobStore {
                 .unread_dispatches
                 .retain(|_| keep.next().unwrap_or(true));
             for (job, finished) in state.jobs.iter_mut().zip(closed.jobs) {
-                let (ran, becomes) = match finished {
+                let becomes = match finished {
                     Finished::Untouched => continue,
-                    Finished::Ran(becomes) => (true, becomes),
-                    Finished::Skipped(becomes) => (false, becomes),
+                    Finished::Ran(becomes) => {
+                        job.last_run_at = Some(now_iso.clone());
+                        job.last_error.clone_from(&result.error);
+                        job.run_count += 1;
+                        becomes
+                    }
+                    Finished::Skipped(becomes) => {
+                        job.last_skipped_at = Some(now_iso.clone());
+                        becomes
+                    }
                 };
-                if ran {
-                    job.last_run_at = Some(now_iso.clone());
-                    job.last_error.clone_from(&result.error);
-                    job.run_count += 1;
-                } else {
-                    job.last_skipped_at = Some(now_iso.clone());
-                }
                 job.next_run_at = next_text(job, becomes.next, now).ok().flatten();
                 job.status = job_status(becomes.status);
                 job.failure_streak = becomes.streak;

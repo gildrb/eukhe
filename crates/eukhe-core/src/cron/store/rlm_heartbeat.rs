@@ -6,20 +6,22 @@
 //! Section of the port of the `AgentCronJobStore` half of core/cron-jobs.ts.
 
 use crate::cron::JobSource;
-use uuid::Uuid;
 
-use eukhe_bend::rules::cron::{self as rule, Again, Cut, Edit, Halt};
+use eukhe_bend::rules::cron::{self as rule, Again, Edit, Halt};
 
-use super::facts::{fact_of, job_status, next_text, next_text_at};
+use super::facts::{fact_of, job_status, next_text};
 use super::state::{compare_optional_iso, normalize_optional_label};
 use super::{
     iso_from_millis, now_millis, AgentCronJobStore, CreateAgentCronJobInput,
     RlmHeartbeatStatusUpdate, RlmHeartbeatUpdate,
 };
-use crate::cron::{
-    parse_agent_cron_schedule, AgentCronJob, JobStatus, ScheduleKind,
-    DEFAULT_HEARTBEAT_DELIVERY_MODE,
-};
+use crate::cron::{parse_agent_cron_schedule, AgentCronJob, ScheduleKind};
+
+impl AgentCronJob {
+    fn is_rlm_heartbeat(&self, active_session_id: &str) -> bool {
+        self.active_session_id == active_session_id && self.source == JobSource::RlmHeartbeat
+    }
+}
 
 impl AgentCronJobStore {
     pub fn list_rlm_heartbeats(
@@ -31,15 +33,7 @@ impl AgentCronJobStore {
             .read_jobs()
             .into_iter()
             .filter(|job| {
-                if job.active_session_id != active_session_id
-                    || job.source != JobSource::RlmHeartbeat
-                {
-                    return false;
-                }
-                if include_inactive {
-                    return true;
-                }
-                matches!(job.status, JobStatus::Active | JobStatus::Paused)
+                job.is_rlm_heartbeat(active_session_id) && (include_inactive || job.is_live())
             })
             .collect();
         jobs.sort_by(|left, right| {
@@ -59,48 +53,7 @@ impl AgentCronJobStore {
         &self,
         input: &CreateAgentCronJobInput,
     ) -> anyhow::Result<AgentCronJob> {
-        let now = input.now.unwrap_or_else(now_millis);
-        let parsed = parse_agent_cron_schedule(&input.schedule_text, now)?;
-        if parsed.0.kind == ScheduleKind::Once {
-            anyhow::bail!("RLM heartbeat schedule must be recurring");
-        }
-        let prompt = input.prompt.trim();
-        if prompt.is_empty() {
-            anyhow::bail!("RLM heartbeat instruction cannot be empty");
-        }
-        let now_iso = iso_from_millis(now);
-        let made = rule::make(parsed.1);
-        let job = AgentCronJob {
-            id: Uuid::new_v4().to_string(),
-            status: job_status(made.status),
-            source: JobSource::RlmHeartbeat,
-            runtime_kind: input.runtime_kind.clone(),
-            delivery_mode: Some(
-                input
-                    .delivery_mode
-                    .unwrap_or(DEFAULT_HEARTBEAT_DELIVERY_MODE),
-            ),
-            active_session_id: input.active_session_id.clone(),
-            session_id: input.session_id.clone(),
-            session_file: input.session_file.clone(),
-            cwd: input.cwd.clone(),
-            label: normalize_optional_label(input.label.as_deref()),
-            prompt: prompt.to_string(),
-            schedule: parsed.0,
-            created_at: now_iso.clone(),
-            updated_at: now_iso,
-            next_run_at: Some(iso_from_millis(made.next)),
-            last_run_at: None,
-            last_skipped_at: None,
-            last_error: None,
-            run_count: 0,
-            failure_streak: made.streak,
-        };
-        self.mutate_jobs(|jobs| {
-            jobs.push(job.clone());
-            Ok(())
-        })?;
-        Ok(job)
+        self.insert_job(input.heartbeat(JobSource::RlmHeartbeat, "RLM heartbeat")?)
     }
 
     /// Apply label, prompt, schedule, status, or delivery-mode updates to an
@@ -111,7 +64,6 @@ impl AgentCronJobStore {
     /// Returns an error when a matching job exists but the update was
     /// rejected because the new instruction is empty or the new schedule is
     /// invalid or not recurring.
-    #[allow(clippy::too_many_arguments)]
     pub fn update_rlm_heartbeat(
         &self,
         active_session_id: &str,
@@ -121,11 +73,10 @@ impl AgentCronJobStore {
         let now = update.now.unwrap_or_else(now_millis);
         let now_iso = iso_from_millis(now);
         self.mutate_jobs(|jobs| {
-            let Some(job) = jobs.iter_mut().find(|job| {
-                job.id == id
-                    && job.active_session_id == active_session_id
-                    && job.source == JobSource::RlmHeartbeat
-            }) else {
+            let Some(job) = jobs
+                .iter_mut()
+                .find(|job| job.id == id && job.is_rlm_heartbeat(active_session_id))
+            else {
                 return Ok(None);
             };
             let Some(edited) = edited_rlm_heartbeat(job, update, now, &now_iso) else {
@@ -149,20 +100,11 @@ impl AgentCronJobStore {
     ) -> anyhow::Result<Option<AgentCronJob>> {
         let now_iso = iso_from_millis(now);
         self.mutate_jobs(|jobs| {
-            let Some(job) = jobs.iter_mut().find(|job| {
-                job.id == id
-                    && job.active_session_id == active_session_id
-                    && job.source == JobSource::RlmHeartbeat
-            }) else {
-                return Ok(None);
-            };
-            let Cut::Cut { status, next } = rule::halt(&fact_of(job), Halt::Delete) else {
-                return Ok(None);
-            };
-            job.next_run_at = next_text_at(job, next);
-            job.status = job_status(status);
-            job.updated_at = now_iso;
-            Ok(Some(job.clone()))
+            Ok(jobs
+                .iter_mut()
+                .find(|job| job.id == id && job.is_rlm_heartbeat(active_session_id))
+                .and_then(|job| job.halt(Halt::Delete, &now_iso))
+                .cloned())
         })
     }
 
@@ -174,24 +116,8 @@ impl AgentCronJobStore {
         active_session_id: &str,
         now: u64,
     ) -> anyhow::Result<Vec<AgentCronJob>> {
-        let now_iso = iso_from_millis(now);
-        self.mutate_jobs(|jobs| {
-            let mut cancelled = Vec::new();
-            for job in jobs.iter_mut() {
-                if job.active_session_id != active_session_id
-                    || job.source != JobSource::RlmHeartbeat
-                {
-                    continue;
-                }
-                let Cut::Cut { status, next } = rule::halt(&fact_of(job), Halt::Stop) else {
-                    continue;
-                };
-                job.next_run_at = next_text_at(job, next);
-                job.status = job_status(status);
-                job.updated_at.clone_from(&now_iso);
-                cancelled.push(job.clone());
-            }
-            Ok(cancelled)
+        self.stop_matching(&iso_from_millis(now), |job| {
+            job.is_rlm_heartbeat(active_session_id)
         })
     }
 }
@@ -207,13 +133,18 @@ fn edited_rlm_heartbeat(
     now: u64,
     now_iso: &str,
 ) -> Option<AgentCronJob> {
-    let schedule = match &update.schedule_text {
-        None => None,
-        Some(schedule_text) => match parse_agent_cron_schedule(schedule_text, now) {
-            Ok(parsed) if parsed.0.kind != ScheduleKind::Once => Some(parsed),
-            _ => return None,
-        },
-    };
+    let schedule = update
+        .schedule_text
+        .as_deref()
+        .map(|text| parse_agent_cron_schedule(text, now))
+        .transpose()
+        .ok()?;
+    if schedule
+        .as_ref()
+        .is_some_and(|(schedule, _)| schedule.kind == ScheduleKind::Once)
+    {
+        return None;
+    }
     let fact = fact_of(job);
     let Edit::Edited {
         status,
@@ -226,9 +157,7 @@ fn edited_rlm_heartbeat(
     if let Some(label) = &update.label {
         next.label = normalize_optional_label(Some(label));
     }
-    if let Some(delivery_mode) = &update.delivery_mode {
-        next.delivery_mode = Some(*delivery_mode);
-    }
+    next.delivery_mode = update.delivery_mode.or(job.delivery_mode);
     if let Some(prompt) = &update.prompt {
         let prompt = prompt.trim();
         if prompt.is_empty() {
@@ -247,14 +176,7 @@ fn edited_rlm_heartbeat(
     }
     match update.status {
         Some(RlmHeartbeatStatusUpdate::Pause) => {
-            if let Cut::Cut {
-                status,
-                next: paused,
-            } = rule::halt(&fact_of(&next), Halt::Pause)
-            {
-                next.next_run_at = next_text_at(&next, paused);
-                next.status = job_status(status);
-            }
+            next.apply_cut(rule::halt(&fact_of(&next), Halt::Pause));
         }
         Some(RlmHeartbeatStatusUpdate::Resume) => {
             if let Again::Resumed(becomes) = rule::resume(&fact_of(&next), now) {
@@ -273,6 +195,7 @@ fn edited_rlm_heartbeat(
 mod tests {
     use super::*;
     use crate::cron::store::input;
+    use crate::cron::JobStatus;
 
     #[test]
     fn rlm_heartbeat_management() {

@@ -49,20 +49,20 @@ impl AgentCronJobStore {
     }
 
     pub(crate) fn read_states(&self) -> Vec<CronJobsState> {
-        if self.session_artifact_mode {
-            let files = self
-                .session_artifact_files
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            return files.values().map(|path| read_jobs_state(path)).collect();
+        if let Some(path) = &self.file_path {
+            return vec![read_jobs_state(path)];
         }
-        vec![read_jobs_state(&self.require_file_path())]
+        let files = self
+            .session_artifact_files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        files.values().map(|path| read_jobs_state(path)).collect()
     }
 
     /// The files of this store: the one file, or each registered session's
     /// artifact file with its session id.
     fn files(&self) -> Vec<(Option<String>, PathBuf)> {
-        if self.session_artifact_mode {
+        if self.file_path.is_none() {
             return self
                 .session_artifact_files
                 .lock()
@@ -99,7 +99,7 @@ impl AgentCronJobStore {
             .iter()
             .map(|state| serde_json::to_string(state).unwrap_or_default())
             .collect();
-        let heartbeats_before = Self::heartbeat_catalog_signature(&all_jobs(&states));
+        let heartbeats_before = Self::heartbeat_catalog_signature(&states);
         let result = change(&sessions, &mut states)?;
         let mut changed = false;
         for ((path, state), before) in paths.iter().zip(&states).zip(&before) {
@@ -114,7 +114,7 @@ impl AgentCronJobStore {
         drop(guards);
         if changed {
             self.notify_job_change();
-            if Self::heartbeat_catalog_signature(&all_jobs(&states)) != heartbeats_before {
+            if Self::heartbeat_catalog_signature(&states) != heartbeats_before {
                 self.notify_heartbeat_change();
             }
         }
@@ -152,15 +152,14 @@ impl AgentCronJobStore {
         change: impl FnOnce(&mut Vec<AgentCronJob>) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
         self.update_files(|sessions, states| {
+            if self.file_path.is_some() {
+                return change(&mut states[0].jobs);
+            }
             let mut jobs: Vec<AgentCronJob> = states
                 .iter_mut()
                 .flat_map(|state| std::mem::take(&mut state.jobs))
                 .collect();
             let result = change(&mut jobs)?;
-            if !self.session_artifact_mode {
-                states[0].jobs = jobs;
-                return Ok(result);
-            }
             partition_by_session(sessions, states, jobs)?;
             Ok(result)
         })
@@ -171,14 +170,6 @@ impl AgentCronJobStore {
             .clone()
             .expect("Cron job store requires a file path")
     }
-}
-
-/// Every job of `states`, in file order.
-fn all_jobs(states: &[CronJobsState]) -> Vec<AgentCronJob> {
-    states
-        .iter()
-        .flat_map(|state| state.jobs.iter().cloned())
-        .collect()
 }
 
 /// Artifact mode: each job goes to the file of its session (in their
@@ -253,17 +244,11 @@ pub(crate) fn normalize_optional_label(label: Option<&str>) -> Option<String> {
 pub(crate) fn heartbeat_of<'a>(
     jobs: &'a [AgentCronJob],
     active_session_id: &str,
-) -> Option<&'a AgentCronJob> {
+) -> Option<(usize, &'a AgentCronJob)> {
     jobs.iter()
-        .filter(|job| {
-            job.active_session_id == active_session_id
-                && job.source == crate::cron::JobSource::Heartbeat
-                && matches!(
-                    job.status,
-                    crate::cron::JobStatus::Active | crate::cron::JobStatus::Paused
-                )
-        })
-        .max_by_key(|job| parse_iso_millis(&job.updated_at).unwrap_or(0))
+        .enumerate()
+        .filter(|(_, job)| job.is_session_heartbeat(active_session_id) && job.is_live())
+        .max_by_key(|(_, job)| parse_iso_millis(&job.updated_at).unwrap_or(0))
 }
 
 /// The key of each job id of `jobs`: the place of its first job record.
@@ -435,14 +420,6 @@ fn lock_states(paths: &[PathBuf]) -> anyhow::Result<Vec<LockDir>> {
     Ok(guards)
 }
 
-/// What a jobs file holds.
-enum StateFile {
-    Missing,
-    Read(CronJobsState),
-    /// The file exists but cannot be read or parsed: the reason.
-    Corrupt(String),
-}
-
 /// The records of one list of the file: `None` when the value is not a list.
 fn record_list(value: Option<Value>) -> Option<Vec<Value>> {
     match value {
@@ -467,24 +444,26 @@ fn split_records<T: serde::de::DeserializeOwned>(records: Vec<Value>) -> (Vec<T>
     (read, unread)
 }
 
-fn read_state_file(path: &Path) -> StateFile {
+fn read_state_file(path: &Path, reading: Reading) -> anyhow::Result<CronJobsState> {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return StateFile::Missing,
-        Err(error) => return StateFile::Corrupt(format!("cannot be read: {error}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(CronJobsState::default())
+        }
+        Err(error) => return open_corrupt(path, &format!("cannot be read: {error}"), reading),
     };
     let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&raw) else {
-        return StateFile::Corrupt("is not a JSON object".to_string());
+        return open_corrupt(path, "is not a JSON object", reading);
     };
     let (Some(jobs), Some(dispatches)) = (
         record_list(object.shift_remove("jobs")),
         record_list(object.shift_remove("dispatches")),
     ) else {
-        return StateFile::Corrupt("has jobs or dispatches that are not a list".to_string());
+        return open_corrupt(path, "has jobs or dispatches that are not a list", reading);
     };
     let (jobs, unread_jobs) = split_records(jobs);
     let (dispatches, unread_dispatches) = split_records(dispatches);
-    StateFile::Read(CronJobsState {
+    Ok(CronJobsState {
         jobs,
         dispatches,
         unread_jobs,
@@ -531,16 +510,10 @@ fn open_corrupt(path: &Path, reason: &str, reading: Reading) -> anyhow::Result<C
 /// Read a jobs file without changing it. A corrupt file reads as no jobs
 /// and is reported.
 pub(crate) fn read_jobs_state(path: &Path) -> CronJobsState {
-    match read_state_file(path) {
-        StateFile::Missing => CronJobsState::default(),
-        StateFile::Read(state) => state,
-        StateFile::Corrupt(reason) => {
-            open_corrupt(path, &reason, Reading::Read).unwrap_or_else(|error| {
-                tracing::warn!(%error, "cron jobs file is corrupt; read as no jobs");
-                CronJobsState::default()
-            })
-        }
-    }
+    read_state_file(path, Reading::Read).unwrap_or_else(|error| {
+        tracing::warn!(%error, "cron jobs file is corrupt; read as no jobs");
+        CronJobsState::default()
+    })
 }
 
 /// Read a jobs file for an update, under its lock. A corrupt file is
@@ -551,21 +524,16 @@ pub(crate) fn read_jobs_state(path: &Path) -> CronJobsState {
 ///
 /// Returns an error when a corrupt file cannot be moved aside.
 pub(crate) fn load_jobs_state(path: &Path) -> anyhow::Result<CronJobsState> {
-    match read_state_file(path) {
-        StateFile::Missing => Ok(CronJobsState::default()),
-        StateFile::Read(state) => {
-            let unread = state.unread_jobs.len() + state.unread_dispatches.len();
-            if unread > 0 {
-                tracing::warn!(
-                    path = %path.display(),
-                    unread,
-                    "cron jobs file holds records this build cannot read; they are kept unchanged"
-                );
-            }
-            Ok(state)
-        }
-        StateFile::Corrupt(reason) => open_corrupt(path, &reason, Reading::Update),
+    let state = read_state_file(path, Reading::Update)?;
+    let unread = state.unread_jobs.len() + state.unread_dispatches.len();
+    if unread > 0 {
+        tracing::warn!(
+            path = %path.display(),
+            unread,
+            "cron jobs file holds records this build cannot read; they are kept unchanged"
+        );
     }
+    Ok(state)
 }
 
 pub(crate) fn write_jobs_state(path: &Path, state: &CronJobsState) -> anyhow::Result<()> {

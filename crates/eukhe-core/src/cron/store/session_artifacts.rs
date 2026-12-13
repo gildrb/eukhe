@@ -16,7 +16,7 @@ impl AgentCronJobStore {
     /// Register one session's artifact partition. Idempotent: re-registering
     /// the same directory is a no-op, so call sites can bind on every read.
     pub fn register_session_artifact(&self, session_id: &str, artifact_dir: &Path) -> bool {
-        if !self.session_artifact_mode {
+        if self.file_path.is_some() {
             return false;
         }
         let path = artifact_dir.join(SESSION_SCHEDULED_JOBS_FILENAME);

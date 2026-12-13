@@ -243,13 +243,20 @@ fn parse_every_delay(rest: &str, now_millis: u64) -> anyhow::Result<Option<u64>>
 pub fn normalize_heartbeat_delivery_mode(
     value: Option<&str>,
 ) -> anyhow::Result<Option<DeliveryMode>> {
+    value
+        .map(|mode| {
+            delivery_mode(mode).ok_or_else(|| {
+                anyhow::anyhow!("Heartbeat delivery mode must be \"steer\" or \"follow_up\"")
+            })
+        })
+        .transpose()
+}
+
+fn delivery_mode(value: &str) -> Option<DeliveryMode> {
     match value {
-        None => Ok(None),
-        Some("steer") => Ok(Some(DeliveryMode::Steer)),
-        Some("follow_up") => Ok(Some(DeliveryMode::FollowUp)),
-        Some(_) => Err(anyhow::anyhow!(
-            "Heartbeat delivery mode must be \"steer\" or \"follow_up\""
-        )),
+        "steer" => Some(DeliveryMode::Steer),
+        "follow_up" => Some(DeliveryMode::FollowUp),
+        _ => None,
     }
 }
 
@@ -295,12 +302,9 @@ pub fn next_run_at_for_schedule(
     match schedule.kind {
         ScheduleKind::Once => Ok(None),
         ScheduleKind::Interval => {
-            let Some(interval_ms) = schedule.interval_ms else {
+            let Some(interval_ms) = schedule.interval_ms.filter(|ms| *ms > 0) else {
                 anyhow::bail!("Invalid interval schedule: {}", schedule.expression);
             };
-            if interval_ms == 0 {
-                anyhow::bail!("Invalid interval schedule: {}", schedule.expression);
-            }
             Ok(Some(after_millis + interval_ms))
         }
         ScheduleKind::Cron => next_cron_run_after(&schedule.expression, after_millis).map(Some),
@@ -389,40 +393,29 @@ fn parse_cron_field(field: &str, min: u32, max: u32) -> anyhow::Result<BTreeSet<
         if part.is_empty() {
             anyhow::bail!("Invalid cron field: {field}");
         }
-        let (range_text, step_text) = match part.split_once('/') {
-            Some((range, step)) => (range, Some(step)),
-            None => (part, None),
-        };
-        let step = match step_text {
-            None => 1,
-            Some(step) => parse_cron_number(Some(step), 1, max)?,
+        let (range_text, step) = match part.split_once('/') {
+            Some((range, step)) => (range, parse_cron_number(step, 1, max)?),
+            None => (part, 1),
         };
         let (start, end) = if range_text == "*" {
             (min, max)
         } else if let Some((start_text, end_text)) = range_text.split_once('-') {
-            let start = parse_cron_number(Some(start_text), min, max)?;
-            let end = parse_cron_number(Some(end_text), min, max)?;
+            let start = parse_cron_number(start_text, min, max)?;
+            let end = parse_cron_number(end_text, min, max)?;
             if start > end {
                 anyhow::bail!("Invalid cron range: {range_text}");
             }
             (start, end)
         } else {
-            let value = parse_cron_number(Some(range_text), min, max)?;
+            let value = parse_cron_number(range_text, min, max)?;
             (value, value)
         };
-        let mut value = start;
-        while value <= end {
-            values.insert(value);
-            value += step;
-        }
+        values.extend((start..=end).step_by(step as usize));
     }
     Ok(values)
 }
 
-fn parse_cron_number(value: Option<&str>, min: u32, max: u32) -> anyhow::Result<u32> {
-    let Some(value) = value.filter(|value| !value.is_empty()) else {
-        anyhow::bail!("Invalid cron number: ");
-    };
+fn parse_cron_number(value: &str, min: u32, max: u32) -> anyhow::Result<u32> {
     if !value.chars().all(|char| char.is_ascii_digit()) {
         anyhow::bail!("Invalid cron number: {value}");
     }
@@ -455,17 +448,13 @@ fn civil_time(timestamp_ms: u64) -> (u32, u32, u32, u32, u32) {
     let hour = seconds_of_day / 3600;
     // Civil date from days-since-epoch (Howard Hinnant's algorithm).
     let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
     let weekday = ((days + 4) % 7) as u32; // 1970-01-01 was a Thursday.
-    let _ = year;
     (
         minute as u32,
         hour as u32,
@@ -540,7 +529,7 @@ fn parse_time_with_offset(time: &str) -> Option<(i64, i64)> {
         (time, 0)
     };
     let parts: Vec<&str> = time.split(':').collect();
-    if parts.is_empty() || parts.len() > 3 {
+    if parts.len() > 3 {
         return None;
     }
     let hours: i64 = parts.first()?.parse().ok()?;
