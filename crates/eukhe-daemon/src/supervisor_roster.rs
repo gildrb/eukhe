@@ -73,10 +73,10 @@ impl Supervisor {
             let descriptor = resident.descriptor.lock().await;
             let root = descriptor
                 .session_file
-                .clone()
-                .or_else(|| descriptor.create_command.session_path.clone());
+                .as_deref()
+                .or(descriptor.create_command.session_path.as_deref());
             if let Some(root) = root {
-                roots.insert(crate::rlm_roster::session_family_key(Path::new(&root)));
+                roots.insert(crate::rlm_roster::session_family_key(Path::new(root)));
             }
         }
         roots
@@ -127,11 +127,9 @@ impl Supervisor {
         // single frame the one push carries (TS `applyWorkerRosterDelta`
         // + its coalescing `scheduleRosterPush`), never one push per
         // mutation.
-        let mut changed = Vec::new();
-        let mut removed_ids = Vec::new();
-        {
+        let (entry, removed_ids) = {
             let mut descriptor = resident.descriptor.lock().await;
-            {
+            let (entry, removed_ids) = {
                 let mut roster = self.roster.lock().unwrap();
                 if !roster.accept_delta_sequence(
                     &resident.worker_id,
@@ -140,8 +138,7 @@ impl Supervisor {
                 ) {
                     return response_success(Some(command_id), type_name, None);
                 }
-                let written =
-                    roster.write_summary(summary.clone(), Some(&resident.worker_id), None);
+                let written = roster.write_summary(summary, Some(&resident.worker_id), None);
                 // The delta is the worker's live word: the row's
                 // `lastHeardFromAt` moves with it, so a running agent whose
                 // stamp stops moving reads as quiet to every viewer.
@@ -158,18 +155,15 @@ impl Supervisor {
                 // the superseded session, and the roster must not keep
                 // presenting it as the worker's live root (TS
                 // `flushRoster`'s swapped-in-place removal).
-                for swapped in roster.swapped_out_root_rows(&resident.worker_id, &entry) {
-                    roster.delete(&swapped);
-                    removed_ids.push(swapped);
-                }
-                changed.push(entry);
+                let mut removed_ids = roster.retire_swapped_roots(&resident.worker_id, &entry);
                 for agent_id in removed {
                     if roster.get(&agent_id).is_some() {
                         roster.delete(&agent_id);
                         removed_ids.push(agent_id);
                     }
                 }
-            }
+                (entry, removed_ids)
+            };
             // The roster write is the worker's live word on what it
             // serves: the supervisor-side identity follows it inside the
             // same critical section (the fork-isolation seam — the
@@ -180,14 +174,21 @@ impl Supervisor {
             // whether the worker's own root row carried the live word —
             // a subagent/child summary (keying under its own address)
             // never lifts the root's fence.
-            let root_identity_bearing =
-                self.sync_root_identity_from_roster(&resident, &mut descriptor);
-            if root_identity_bearing {
-                resident.clear_identity_quarantine();
-            }
-        }
-        self.push_roster_update(changed, removed_ids);
+            self.follow_roster_identity(&resident, &mut descriptor);
+            (entry, removed_ids)
+        };
+        self.push_roster_update(vec![entry], removed_ids);
         response_success(Some(command_id), type_name, None)
+    }
+
+    fn follow_roster_identity(
+        &self,
+        resident: &Arc<ResidentWorker>,
+        descriptor: &mut tokio::sync::MutexGuard<'_, eukhe_types::daemon::DaemonWorkerDescriptor>,
+    ) {
+        if self.sync_root_identity_from_roster(resident, descriptor) {
+            resident.clear_identity_quarantine();
+        }
     }
 
     /// Write one summary into the roster and push the change to
@@ -260,20 +261,13 @@ impl Supervisor {
                 // replacement): the superseded row retires with the write,
                 // and the identity follow below re-binds the
                 // supervisor-side identity onto the moved-to session.
-                let swapped = roster.swapped_out_root_rows(&resident.worker_id, &entry);
-                for agent_id in &swapped {
-                    roster.delete(agent_id);
-                }
+                let swapped = roster.retire_swapped_roots(&resident.worker_id, &entry);
                 (entry, swapped)
             };
             // The pull is the worker's own root state by construction, so
             // its accepted write lifts the boot reconciliation quarantine
             // with the identity it just reconciled.
-            let root_identity_bearing =
-                self.sync_root_identity_from_roster(resident, &mut descriptor);
-            if root_identity_bearing {
-                resident.clear_identity_quarantine();
-            }
+            self.follow_roster_identity(resident, &mut descriptor);
             (entry, swapped)
         };
         self.push_roster_update(vec![entry.clone()], swapped);
@@ -299,13 +293,12 @@ impl Supervisor {
                 RouteAdmission::Control,
             )
             .await;
-        let Ok(response) = response else {
-            return false;
-        };
-        if !response.success {
-            return false;
-        }
-        let Some(data) = response.data else {
+        let Ok(DaemonResponse {
+            success: true,
+            data: Some(data),
+            ..
+        }) = response
+        else {
             return false;
         };
         self.write_roster_summary_for_resident(resident, &data)
@@ -335,11 +328,6 @@ impl Supervisor {
     ) {
         let (owned, unowned_at_start) = {
             let mut roster = self.roster.lock().unwrap();
-            let owned: Vec<AgentRosterEntry> = roster
-                .entries_for_worker(worker_id)
-                .into_iter()
-                .cloned()
-                .collect();
             // The unowned rows this pass may settle, snapshotted where
             // `owned` is: a family whose root registers while this pass
             // awaits (its registration seed writes fresh unowned rows)
@@ -350,11 +338,11 @@ impl Supervisor {
             // the stop began - the only rows whose anchors this stop can
             // have changed - and the revalidation below still settles
             // rows a later pass owns.
-            let unowned_at_start: Vec<AgentRosterEntry> = roster
+            let (owned, unowned_at_start): (Vec<_>, Vec<_>) = roster
                 .entries()
                 .into_iter()
-                .filter(|entry| entry.worker_id.is_none())
-                .collect();
+                .filter(|entry| entry.worker_id.as_deref().is_none_or(|id| id == worker_id))
+                .partition(|entry| entry.worker_id.is_some());
             // The sequence slot dies with the rows' snapshot, BEFORE the
             // ledger/roots awaits: a stop that awaits first races a
             // re-registration of the same session (the replacement flips
@@ -377,11 +365,10 @@ impl Supervisor {
         // successful read (a transient ledger failure must not read as
         // "no anchors anywhere" for the display rows).
         let ledger_view = self.live_edges_and_parents().await;
-        let empty_view: (
-            Vec<crate::rlm_ledger::RlmLedgerEdge>,
-            HashMap<PathBuf, PathBuf>,
-        ) = (Vec::new(), HashMap::new());
-        let (_, parent_by_child) = ledger_view.as_ref().unwrap_or(&empty_view);
+        let empty_parents = HashMap::new();
+        let parent_by_child = ledger_view
+            .as_ref()
+            .map_or(&empty_parents, |(_, parents)| parents);
         let roots = self.roster_seed_roots().await;
         // The stop's own ledger event: an RLM delete tombstoned its child
         // before the stop began, and the shutdown route was the
@@ -422,21 +409,48 @@ impl Supervisor {
                 changed.extend(roster.set_deleted_descendant_usage(ticket, bucket));
             }
             let mut settle: Vec<AgentRosterEntry> = owned;
-            for late in roster.entries_for_worker(worker_id).into_iter().cloned() {
+            for late in roster.entries_for_worker(worker_id) {
                 if !settle
                     .iter()
                     .any(|entry: &AgentRosterEntry| entry.agent_id == late.agent_id)
                 {
-                    settle.push(late);
+                    settle.push(late.clone());
                 }
             }
-            for entry in settle {
+            // The unowned rows - the ones the boot/registration seeds
+            // wrote and earlier stops passivated - carry no worker, so
+            // no stop ever revisited them: the rows a departed root's
+            // registration seeded outlived the root (the registration
+            // walk runs at register time, while the root is resident),
+            // and the agents view rendered them as top-level rows until
+            // the saved catalog re-parented them minutes later - the
+            // operator's agents-view flash. The passivation's own anchor
+            // rule settles them with the same verdict as the owned rows:
+            // a subagent row whose family walk no longer reaches a
+            // surviving resident root returns to the saved catalog
+            // alone (the dead family stays resumable there), while the
+            // anchored passivated rows keep their display. The sweep is
+            // scoped to the unowned rows snapshotted at the pass's start
+            // (rows seeded while this pass awaits belong to a family
+            // this stop never anchored - their own registration proved
+            // the root resident), and each row is revalidated under this
+            // lock: a row that vanished, or a worker claimed since the
+            // snapshot, is not this pass's to settle. The sweep needs
+            // the ledger view the pass already read; a failed read
+            // leaves the display rows untouched.
+            // Settle the stopped worker first, then the eligible sweep.
+            let sweep = ledger_view
+                .is_ok()
+                .then_some(unowned_at_start)
+                .into_iter()
+                .flatten();
+            for entry in settle.into_iter().chain(sweep) {
                 // The snapshot predates the ledger/roots awaits: a
                 // resumed worker can replace a row meanwhile, and only
-                // rows this worker still owns settle here.
+                // rows with the same owner (including no owner) settle here.
                 if roster
                     .get(&entry.agent_id)
-                    .is_none_or(|current| current.worker_id.as_deref() != Some(worker_id))
+                    .is_none_or(|current| current.worker_id != entry.worker_id)
                 {
                     continue;
                 }
@@ -471,71 +485,22 @@ impl Supervisor {
                                     family_descends_from(parent_by_child, parent, &roots)
                                 })
                         });
-                if !ephemeral && entry.queued_child != Some(true) && anchored {
-                    let passivated =
-                        roster.write_summary(passivated_summary(entry.summary), None, None);
-                    changed.push(passivated);
+                // Only seeded subagent rows are the sweep's business:
+                // a passivated TOP-LEVEL row is unowned too (the stop
+                // pass cleared its worker), but it is a stopped
+                // session's visible row, not a dead family's flash.
+                if anchored && entry.worker_id.is_none() {
+                    continue;
+                }
+                if anchored && !ephemeral && entry.queued_child != Some(true) {
+                    changed.push(roster.write_summary(
+                        passivated_summary(entry.summary),
+                        None,
+                        None,
+                    ));
                 } else {
                     roster.delete(&entry.agent_id);
                     removed.push(entry.agent_id);
-                }
-            }
-            // The unowned rows - the ones the boot/registration seeds
-            // wrote and the loop above passivated - carry no worker, so
-            // no stop ever revisited them: the rows a departed root's
-            // registration seeded outlived the root (the registration
-            // walk runs at register time, while the root is resident),
-            // and the agents view rendered them as top-level rows until
-            // the saved catalog re-parented them minutes later - the
-            // operator's agents-view flash. The passivation's own anchor
-            // rule settles them with the same verdict as the owned rows:
-            // a subagent row whose family walk no longer reaches a
-            // surviving resident root returns to the saved catalog
-            // alone (the dead family stays resumable there), while the
-            // anchored passivated rows keep their display. The sweep is
-            // scoped to the unowned rows snapshotted at the pass's start
-            // (rows seeded while this pass awaits belong to a family
-            // this stop never anchored - their own registration proved
-            // the root resident), and each row is revalidated under this
-            // lock: a row that vanished, or a worker claimed since the
-            // snapshot, is not this pass's to settle. The sweep needs
-            // the ledger view the pass already read; a failed read
-            // leaves the display rows untouched.
-            if ledger_view.is_ok() {
-                for entry in &unowned_at_start {
-                    if roster
-                        .get(&entry.agent_id)
-                        .is_none_or(|current| current.worker_id.is_some())
-                    {
-                        continue;
-                    }
-                    let subagent = entry
-                        .summary
-                        .get("rlmChildId")
-                        .and_then(Value::as_str)
-                        .is_some();
-                    // Only seeded subagent rows are the sweep's business:
-                    // a passivated TOP-LEVEL row is unowned too (the stop
-                    // pass cleared its worker), but it is a stopped
-                    // session's visible row, not a dead family's flash.
-                    if !subagent {
-                        continue;
-                    }
-                    let anchored = entry
-                        .summary
-                        .get("sessionFile")
-                        .and_then(Value::as_str)
-                        .is_some_and(|file| {
-                            parent_by_child
-                                .get(&crate::rlm_roster::session_family_key(Path::new(file)))
-                                .is_some_and(|parent| {
-                                    family_descends_from(parent_by_child, parent, &roots)
-                                })
-                        });
-                    if !anchored {
-                        roster.delete(&entry.agent_id);
-                        removed.push(entry.agent_id.clone());
-                    }
                 }
             }
         }
@@ -564,13 +529,9 @@ impl Supervisor {
             let Some(published) = serde_json::to_value(entry).ok() else {
                 return true; // an unserializable entry always ships
             };
-            let id = entry.agent_id.clone();
-            let is_new = match last.get(&id) {
-                Some(previous) => *previous != published,
-                None => true,
-            };
+            let is_new = last.get(&entry.agent_id) != Some(&published);
             if is_new {
-                last.insert(id, published);
+                last.insert(entry.agent_id.clone(), published);
             }
             is_new
         });
@@ -579,19 +540,7 @@ impl Supervisor {
         if changed.is_empty() && removed.is_empty() {
             return;
         }
-        let update = DaemonOutbound::RosterUpdate {
-            changed: serde_json::to_value(changed).unwrap_or(Value::Null),
-            removed: (!removed.is_empty()).then_some(removed),
-            resync: None,
-            rest: Map::default(),
-        };
-        let Ok(payload) = serde_json::to_value(&update) else {
-            return;
-        };
-        let _ = self.events.send((
-            ClientRouting::RosterSubscribers,
-            std::sync::Arc::new(payload),
-        ));
+        self.broadcast_roster_update(&changed, removed);
     }
 
     /// Broadcast one `roster_update` WITHOUT the content-diff guard: the
@@ -626,6 +575,11 @@ impl Supervisor {
         for id in &removed {
             last.remove(id);
         }
+        self.broadcast_roster_update(changed, removed);
+    }
+
+    /// Both publication paths hold the baseline lock through this send.
+    fn broadcast_roster_update(&self, changed: &[AgentRosterEntry], removed: Vec<String>) {
         let update = DaemonOutbound::RosterUpdate {
             changed: serde_json::to_value(changed).unwrap_or(Value::Null),
             removed: (!removed.is_empty()).then_some(removed),
@@ -642,6 +596,16 @@ impl Supervisor {
     }
 }
 
+impl crate::agent_roster::AgentRoster {
+    fn retire_swapped_roots(&mut self, worker_id: &str, entry: &AgentRosterEntry) -> Vec<String> {
+        let swapped = self.swapped_out_root_rows(worker_id, entry);
+        for agent_id in &swapped {
+            self.delete(agent_id);
+        }
+        swapped
+    }
+}
+
 /// TS `passivatedWorkerRosterEntry`: the stop keeps every durable display
 /// field - the model selector, the thinking level, the cwd, the session
 /// identity rows - and strips only the live-runtime fields; the heartbeat
@@ -651,11 +615,8 @@ fn passivated_summary(summary: Value) -> Value {
     let Some(object) = summary.as_object_mut() else {
         return summary;
     };
-    let keep_heartbeat = object
-        .get("hasRegisteredHeartbeat")
-        .and_then(Value::as_bool)
-        == Some(true);
-    let keep_cron = object.get("hasRegisteredCronJob").and_then(Value::as_bool) == Some(true);
+    let registrations = ["hasRegisteredHeartbeat", "hasRegisteredCronJob"]
+        .map(|key| (key, object.get(key).and_then(Value::as_bool) == Some(true)));
     for key in [
         "activeSessionId",
         "directAttachedClients",
@@ -675,11 +636,10 @@ fn passivated_summary(summary: Value) -> Value {
     object.insert("isStreaming".to_string(), json!(false));
     object.insert("isCompacting".to_string(), json!(false));
     object.insert("attachedClients".to_string(), json!(0));
-    if keep_heartbeat {
-        object.insert("hasRegisteredHeartbeat".to_string(), json!(true));
-    }
-    if keep_cron {
-        object.insert("hasRegisteredCronJob".to_string(), json!(true));
+    for (key, registered) in registrations {
+        if registered {
+            object.insert(key.to_string(), json!(true));
+        }
     }
     if let Some(session_id) = object.get("sessionId").and_then(Value::as_str) {
         object.insert("id".to_string(), json!(session_id));

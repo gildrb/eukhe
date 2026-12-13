@@ -78,18 +78,84 @@ pub(crate) struct PassiveCatalogSnapshot {
 /// refresh re-scans (TS `PASSIVE_SCHEDULED_JOBS_REFRESH_MS`).
 const PASSIVE_CATALOG_REFRESH_MS: u64 = 5_000;
 
+impl PassiveCatalogSnapshot {
+    fn is_fresh(&self) -> bool {
+        self.scanned_at.elapsed() < std::time::Duration::from_millis(PASSIVE_CATALOG_REFRESH_MS)
+    }
+}
+
+/// The default listing and passive management cut, before deduplication.
+fn listed_job(job: &AgentCronJob, include_inactive: bool) -> bool {
+    include_inactive || matches!(job.status, JobStatus::Active | JobStatus::Paused)
+}
+
+/// A worker's unfiltered catalog serves both listing and owner search.
+fn unfiltered_cron_list() -> DaemonCommand {
+    DaemonCommand::CronList {
+        id: None,
+        active_session_id: None,
+        include_inactive: Some(true),
+        rest: Map::default(),
+    }
+}
+
+/// Successful replies without a rows array are good empty snapshots.
+/// Consume the response so the worker's entire JSON tree need not be cloned.
+fn catalog_rows(mut data: Option<Value>, field: &str) -> Vec<Value> {
+    let rows = data
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .and_then(|object| object.remove(field));
+    let Some(Value::Array(rows)) = rows else {
+        return Vec::new();
+    };
+    rows
+}
+
+async fn current_heartbeats(resident: &ResidentWorker) -> Option<Vec<Value>> {
+    let snapshot = resident.heartbeat_snapshot.lock().await;
+    snapshot
+        .as_ref()
+        .filter(|snapshot| {
+            snapshot.generation
+                == resident
+                    .heartbeat_snapshot_generation
+                    .load(Ordering::Relaxed)
+        })
+        .map(|snapshot| snapshot.rows.clone())
+}
+
+fn catalog_failure(command_id: &str, type_name: &str, error: &str) -> (Vec<Value>, bool) {
+    (
+        vec![response_line(&response_failure(
+            Some(command_id),
+            type_name,
+            error,
+            None,
+        ))],
+        false,
+    )
+}
+
+fn catalog_success(command_id: &str, type_name: &str, data: Value) -> (Vec<Value>, bool) {
+    (
+        vec![response_line(&response_success(
+            Some(command_id),
+            type_name,
+            Some(data),
+        ))],
+        false,
+    )
+}
+
 /// TS `sortCronJobs`: by next run time, jobs without one last. The ISO
 /// timestamps share one format, so the string compare matches the TS
 /// epoch compare.
 fn sort_cron_jobs(jobs: &mut [AgentCronJob]) {
-    jobs.sort_by(
-        |left, right| match (&left.next_run_at, &right.next_run_at) {
-            (Some(left), Some(right)) => left.cmp(right),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        },
-    );
+    fn key(job: &AgentCronJob) -> (bool, Option<&str>) {
+        (job.next_run_at.is_none(), job.next_run_at.as_deref())
+    }
+    jobs.sort_by(|left, right| key(left).cmp(&key(right)));
 }
 
 /// The TS heartbeat-management action vocabulary: pause/stop are explicit,
@@ -202,7 +268,7 @@ impl Supervisor {
     fn scan_passive_candidates(agent_dir: &Path, include_inactive: bool) -> Vec<PassiveJob> {
         let mut out = Vec::new();
         for job in scan_scheduled_jobs(agent_dir) {
-            if !include_inactive && !matches!(job.status, JobStatus::Active | JobStatus::Paused) {
+            if !listed_job(&job, include_inactive) {
                 continue;
             }
             // The session still exists: its storage directory, or a
@@ -266,10 +332,7 @@ impl Supervisor {
         {
             let snapshot = self.passive_catalog.lock().unwrap();
             if let Some(snapshot) = snapshot.as_ref() {
-                if snapshot.scanned_at.elapsed()
-                    >= std::time::Duration::from_millis(PASSIVE_CATALOG_REFRESH_MS)
-                    && !self.shutting_down.load(Ordering::SeqCst)
-                {
+                if !snapshot.is_fresh() && !self.shutting_down.load(Ordering::SeqCst) {
                     // Stale-while-revalidate (TS #2487): serve the
                     // bounded-stale rows now, refresh in the background
                     // without dropping them; a failure only logs, the
@@ -279,31 +342,17 @@ impl Supervisor {
                 return Self::filter_passive_rows_with(include_inactive, &snapshot.rows);
             }
         }
-        let rows = self.shared_passive_scan().await;
-        Self::filter_passive_rows_with(include_inactive, &rows)
-    }
-
-    /// The active-status cut over a worker slice's unfiltered jobs (the
-    /// worker's own default `cron_list` rule): the default spelling keeps
-    /// active and paused rows, `include_inactive` keeps everything.
-    fn filter_cron_rows(include_inactive: bool, jobs: Vec<AgentCronJob>) -> Vec<AgentCronJob> {
-        if include_inactive {
-            return jobs;
-        }
-        jobs.into_iter()
-            .filter(|job| matches!(job.status, JobStatus::Active | JobStatus::Paused))
-            .collect()
+        let mut rows = self.shared_passive_scan().await;
+        rows.retain(|passive| listed_job(&passive.job, include_inactive));
+        rows
     }
 
     /// The active-status filter over raw scan rows (TS
     /// `activeScheduledJobs`): the default spelling keeps active and
     /// paused rows, `include_inactive` keeps everything.
     fn filter_passive_rows_with(include_inactive: bool, rows: &[PassiveJob]) -> Vec<PassiveJob> {
-        if include_inactive {
-            return rows.to_vec();
-        }
         rows.iter()
-            .filter(|passive| matches!(passive.job.status, JobStatus::Active | JobStatus::Paused))
+            .filter(|passive| listed_job(&passive.job, include_inactive))
             .cloned()
             .collect()
     }
@@ -324,10 +373,7 @@ impl Supervisor {
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|snapshot| {
-                snapshot.scanned_at.elapsed()
-                    < std::time::Duration::from_millis(PASSIVE_CATALOG_REFRESH_MS)
-            });
+            .is_some_and(PassiveCatalogSnapshot::is_fresh);
         if still_fresh {
             if let Some(snapshot) = self.passive_catalog.lock().unwrap().as_ref() {
                 return snapshot.rows.clone();
@@ -453,21 +499,18 @@ impl Supervisor {
         client_id: &str,
     ) -> DaemonResponse {
         match client_command_payload(command, client_id) {
-            Ok((command_type, payload)) => {
-                match self
-                    .route_command_typed(
-                        resident,
-                        command_type,
-                        payload,
-                        CATALOG_FORWARD_TIMEOUT_MS,
-                        RouteAdmission::ClientRequest,
-                    )
-                    .await
-                {
-                    Ok(response) => response,
-                    Err(error) => response_failure(None, command_type, &error.to_string(), None),
-                }
-            }
+            Ok((command_type, payload)) => self
+                .route_command_typed(
+                    resident,
+                    command_type,
+                    payload,
+                    CATALOG_FORWARD_TIMEOUT_MS,
+                    RouteAdmission::ClientRequest,
+                )
+                .await
+                .unwrap_or_else(|error| {
+                    response_failure(None, command_type, &error.to_string(), None)
+                }),
             Err(error) => response_failure(None, command.wire_name(), &error.to_string(), None),
         }
     }
@@ -481,14 +524,20 @@ impl Supervisor {
         command_id: &str,
         type_name: &str,
     ) -> (Vec<Value>, bool) {
-        let include_inactive = match command {
+        let include_inactive = matches!(
+            command,
             DaemonCommand::CronList {
-                include_inactive, ..
-            } => *include_inactive == Some(true),
-            _ => false,
-        };
+                include_inactive: Some(true),
+                ..
+            }
+        );
         let mut jobs: Vec<AgentCronJob> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
+        let mut add_job = |job: AgentCronJob| {
+            if seen.insert(job.id.clone()) {
+                jobs.push(job);
+            }
+        };
         // The slice stores the worker's UNFILTERED answer (the passive
         // snapshot's pattern: one row set serves every caller's filter), so
         // the listing forward opens the inactive cut — exactly like the
@@ -496,12 +545,7 @@ impl Supervisor {
         // applies the request's `include_inactive` (the worker's own
         // default cut is the same Active|Paused rule, so a served slice is
         // byte-identical to a fresh default forward).
-        let listing_command = DaemonCommand::CronList {
-            id: None,
-            active_session_id: None,
-            include_inactive: Some(true),
-            rest: Map::default(),
-        };
+        let listing_command = unfiltered_cron_list();
         for resident in self.live_workers_in_creation_order().await {
             // TS #2487: the supervisor serves each worker's own catalog
             // slice while it is current, so a `cron_list` consults a worker
@@ -525,65 +569,42 @@ impl Supervisor {
                     })
                     .map(|snapshot| snapshot.jobs.clone())
             };
-            let worker_jobs: Option<Vec<AgentCronJob>> = if let Some(jobs) = served_slice {
-                Some(jobs)
+            let worker_jobs = if let Some(jobs) = served_slice {
+                jobs
             } else {
                 let response = self
                     .forward_with_catalog_timeout(&resident, &listing_command, client_id)
                     .await;
-                if response.success {
-                    let list = response
-                        .data
-                        .as_ref()
-                        .and_then(|data| data.get("jobs"))
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    let mut parsed = Vec::new();
-                    for job in list {
-                        let Ok(job) = serde_json::from_value::<AgentCronJob>(job) else {
-                            continue;
-                        };
-                        parsed.push(job);
-                    }
-                    resident
-                        .store_cron_snapshot(parsed.clone(), generation)
-                        .await;
-                    Some(parsed)
-                } else {
+                if !response.success {
                     self.log_line(&format!(
                         "Could not list scheduled jobs from a worker: {}",
                         response.error.unwrap_or_default()
                     ));
-                    None
+                    continue;
                 }
+                let parsed: Vec<AgentCronJob> = catalog_rows(response.data, "jobs")
+                    .into_iter()
+                    .filter_map(|row| serde_json::from_value(row).ok())
+                    .collect();
+                resident
+                    .store_cron_snapshot(parsed.clone(), generation)
+                    .await;
+                parsed
             };
-            let worker_jobs =
-                worker_jobs.map(|jobs| Self::filter_cron_rows(include_inactive, jobs));
-            for job in worker_jobs.unwrap_or_default() {
-                if seen.insert(job.id.clone()) {
-                    jobs.push(job);
-                }
-            }
+            worker_jobs
+                .into_iter()
+                .filter(|job| listed_job(job, include_inactive))
+                .for_each(&mut add_job);
         }
         for passive in self.passive_catalog_rows(include_inactive).await {
-            if seen.insert(passive.job.id.clone()) {
-                jobs.push(passive.job);
-            }
+            add_job(passive.job);
         }
         sort_cron_jobs(&mut jobs);
         let jobs: Vec<Value> = jobs
             .into_iter()
             .map(|job| serde_json::to_value(&job).unwrap_or(Value::Null))
             .collect();
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                Some(json!({ "jobs": jobs })),
-            ))],
-            false,
-        )
+        catalog_success(command_id, type_name, json!({ "jobs": jobs }))
     }
 
     /// Selector-less `heartbeats_list` (TS supervisor arm): merge every
@@ -622,19 +643,7 @@ impl Supervisor {
             // next consult). A stale or missing slice forwards once —
             // under the generation-discipline store below — and the
             // busy-worker fallback keeps serving the last-good rows.
-            let served_slice = {
-                let snapshot = resident.heartbeat_snapshot.lock().await;
-                snapshot
-                    .as_ref()
-                    .filter(|snapshot| {
-                        snapshot.generation
-                            == resident
-                                .heartbeat_snapshot_generation
-                                .load(Ordering::Relaxed)
-                    })
-                    .map(|snapshot| snapshot.rows.clone())
-            };
-            let list = if let Some(rows) = served_slice {
+            let list = if let Some(rows) = current_heartbeats(&resident).await {
                 rows
             } else {
                 let response = self
@@ -642,38 +651,18 @@ impl Supervisor {
                     .await;
                 // TS `heartbeatsFromResponse`: a success without a rows array is
                 // an empty catalog (a good snapshot), not a failure.
-                let list = if response.success {
-                    Some(
-                        response
-                            .data
-                            .as_ref()
-                            .and_then(|data| data.get("heartbeats"))
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default(),
-                    )
+                if response.success {
+                    catalog_rows(response.data, "heartbeats")
                 } else {
                     self.log_line(&format!(
                         "Could not list heartbeats from a worker: {}",
-                        response.error.clone().unwrap_or_default()
+                        response.error.as_deref().unwrap_or_default()
                     ));
-                    None
-                };
-                if let Some(list) = list {
-                    list
-                } else {
-                    let snapshot = resident.heartbeat_snapshot.lock().await;
-                    if let Some(snapshot) = snapshot.as_ref().filter(|snapshot| {
-                        snapshot.generation
-                            == resident
-                                .heartbeat_snapshot_generation
-                                .load(Ordering::Relaxed)
-                    }) {
-                        snapshot.rows.clone()
-                    } else {
+                    let Some(rows) = current_heartbeats(&resident).await else {
                         failed.get_or_insert(response);
                         continue;
-                    }
+                    };
+                    rows
                 }
             };
             // The stored snapshot carries the generation captured before
@@ -726,14 +715,7 @@ impl Supervisor {
             }
             heartbeats.push(heartbeat);
         }
-        (
-            vec![response_line(&response_success(
-                Some(command_id),
-                type_name,
-                Some(json!({ "heartbeats": heartbeats })),
-            ))],
-            false,
-        )
+        catalog_success(command_id, type_name, json!({ "heartbeats": heartbeats }))
     }
 
     /// `heartbeat_manage` (TS supervisor arm): a passive job is managed
@@ -754,15 +736,7 @@ impl Supervisor {
             ..
         } = command
         else {
-            return (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    "invalid command",
-                    None,
-                ))],
-                false,
-            );
+            return catalog_failure(command_id, type_name, "invalid command");
         };
         let passive = self
             .collect_passive_scheduled_jobs(false)
@@ -789,16 +763,12 @@ impl Supervisor {
                     crate::util::now_ms(),
                 ) {
                     self.broadcast_heartbeats_changed();
-                    return (
-                        vec![response_line(&response_success(
-                            Some(command_id),
-                            type_name,
-                            Some(json!({
-                                "heartbeat": serde_json::to_value(&heartbeat)
-                                    .unwrap_or(Value::Null),
-                            })),
-                        ))],
-                        false,
+                    return catalog_success(
+                        command_id,
+                        type_name,
+                        json!({
+                            "heartbeat": serde_json::to_value(&heartbeat).unwrap_or(Value::Null),
+                        }),
                     );
                 }
             }
@@ -877,15 +847,7 @@ impl Supervisor {
             Err(_) => Ok(()), // the worker it answered for is gone; nothing to promote
         };
         if let Err(error) = promoted {
-            return (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    &error.to_string(),
-                    None,
-                ))],
-                false,
-            );
+            return catalog_failure(command_id, type_name, &error.to_string());
         }
         outcome
     }
@@ -934,24 +896,11 @@ impl Supervisor {
         type_name: &str,
     ) -> (Vec<Value>, bool) {
         let DaemonCommand::CronCancel { job_id, .. } = command else {
-            return (
-                vec![response_line(&response_failure(
-                    Some(command_id),
-                    type_name,
-                    "invalid command",
-                    None,
-                ))],
-                false,
-            );
+            return catalog_failure(command_id, type_name, "invalid command");
         };
         // The owner search lists each worker's catalog with the inactive
         // cut open (TS forwards `{ type: "cron_list", includeInactive: true }`).
-        let listing_command = DaemonCommand::CronList {
-            id: None,
-            active_session_id: None,
-            include_inactive: Some(true),
-            rest: Map::default(),
-        };
+        let listing_command = unfiltered_cron_list();
         for resident in self.live_workers_in_creation_order().await {
             let listing = self
                 .forward_with_catalog_timeout(&resident, &listing_command, client_id)
@@ -959,15 +908,10 @@ impl Supervisor {
             if !listing.success {
                 continue;
             }
-            let owns_job = listing
-                .data
-                .as_ref()
-                .and_then(|data| data.get("jobs"))
-                .and_then(Value::as_array)
-                .is_some_and(|jobs| {
-                    jobs.iter()
-                        .any(|job| job.get("id").and_then(Value::as_str) == Some(job_id))
-                });
+            // Owner search only needs the id, even on an otherwise malformed row.
+            let owns_job = catalog_rows(listing.data, "jobs")
+                .iter()
+                .any(|job| job.get("id").and_then(Value::as_str) == Some(job_id));
             if !owns_job {
                 continue;
             }
@@ -987,39 +931,24 @@ impl Supervisor {
             match store.cancel(job_id, crate::util::now_ms()) {
                 Ok(Some(job)) => {
                     self.broadcast_heartbeats_changed();
-                    return (
-                        vec![response_line(&response_success(
-                            Some(command_id),
-                            type_name,
-                            Some(
-                                json!({ "job": serde_json::to_value(&job).unwrap_or(Value::Null) }),
-                            ),
-                        ))],
-                        false,
+                    return catalog_success(
+                        command_id,
+                        type_name,
+                        json!({
+                            "job": serde_json::to_value(&job).unwrap_or(Value::Null),
+                        }),
                     );
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    return (
-                        vec![response_line(&response_failure(
-                            Some(command_id),
-                            type_name,
-                            &error.to_string(),
-                            None,
-                        ))],
-                        false,
-                    );
+                    return catalog_failure(command_id, type_name, &error.to_string());
                 }
             }
         }
-        (
-            vec![response_line(&response_failure(
-                Some(command_id),
-                type_name,
-                &format!("No cron job found: {job_id}"),
-                None,
-            ))],
-            false,
+        catalog_failure(
+            command_id,
+            type_name,
+            &format!("No cron job found: {job_id}"),
         )
     }
 }
