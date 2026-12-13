@@ -101,36 +101,24 @@ impl BudgetGate {
         report: &BudgetReport,
         text: impl FnOnce() -> String,
     ) -> Option<Notice> {
-        {
+        let slug = {
             let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-            let given = match kind {
-                NoticeKind::Set => &mut told.set,
-                NoticeKind::Low => &mut told.low,
-                NoticeKind::WrapUp => &mut told.wrap_up,
+            let (given, slug) = match kind {
+                NoticeKind::Set => (&mut told.set, "set"),
+                NoticeKind::Low => (&mut told.low, "low"),
+                NoticeKind::WrapUp => (&mut told.wrap_up, "wrap-up"),
             };
             if std::mem::replace(given, true) {
                 return None;
             }
-        }
-        let slug = match kind {
-            NoticeKind::Set => "set",
-            NoticeKind::Low => "low",
-            NoticeKind::WrapUp => "wrap-up",
+            slug
         };
-        let mut budget: Vec<String> = BudgetDimension::ALL
+        let budget: Vec<String> = BudgetDimension::ALL
             .into_iter()
-            .map(|dimension| {
-                report
-                    .limits
-                    .get(dimension)
-                    .map_or_else(|| "-".to_owned(), |limit| limit.to_string())
-            })
+            .map(|dimension| report.limits.get(dimension))
+            .chain([report.deadline_ms])
+            .map(|limit| limit.map_or_else(|| "-".to_owned(), |limit| limit.to_string()))
             .collect();
-        budget.push(
-            report
-                .deadline_ms
-                .map_or_else(|| "-".to_owned(), |deadline| deadline.to_string()),
-        );
         Some(Notice {
             kind,
             request_id: format!("budget:{}:{slug}:{}", self.agent(), budget.join(":")),

@@ -207,26 +207,58 @@ pub enum LedgerError {
     Core(#[from] eukhe_bend::Error),
 }
 
-enum ReleaseAction {
-    Member,
-    Recover,
-    None,
+/// Both a normal recovery and the release of a non-member write a
+/// recovery record only if this agent holds something.
+fn recover_op(state: &State, agent: &str) -> Option<Op> {
+    state
+        .account
+        .holds
+        .iter()
+        .any(|hold| hold.agent == agent)
+        .then(|| Op::Recover {
+            agent: agent.to_owned(),
+        })
 }
 
-fn release_op(state: Option<&State>, agent: &str) -> ReleaseAction {
-    match state {
-        Some(state)
-            if state
-                .members
-                .get(agent)
-                .is_some_and(|member| member.parent.is_some()) =>
-        {
-            ReleaseAction::Member
+/// A dry run and a durable reservation ask the same question. The label,
+/// key and low-budget step do not decide whether an offer fits.
+struct ReservationAsk<'a> {
+    agent: &'a str,
+    use_: Use,
+    keep: BudgetAmounts,
+    offers: &'a [BudgetAmounts],
+    min_ms: u64,
+}
+
+impl ReservationAsk<'_> {
+    fn operation(
+        self,
+        state: &State,
+        now: u64,
+        label: &str,
+        key: Option<&str>,
+        step: BudgetAmounts,
+    ) -> Op {
+        let Self {
+            agent,
+            use_,
+            keep,
+            offers,
+            min_ms,
+        } = self;
+        let keep = side_keep(state, agent, use_, keep);
+        Op::Reserve {
+            id: state.next_id,
+            agent: agent.to_owned(),
+            use_: use_record(use_),
+            label: label.to_owned(),
+            key: key.map(str::to_owned),
+            now_ms: now,
+            keep,
+            step,
+            share: sharing(state, agent),
+            offers: clip_offers(state, agent, use_, keep, offers, min_ms, now),
         }
-        Some(state) if state.account.holds.iter().any(|hold| hold.agent == agent) => {
-            ReleaseAction::Recover
-        }
-        Some(_) | None => ReleaseAction::None,
     }
 }
 
@@ -369,18 +401,6 @@ fn receive_op(
         }
     }
 }
-fn join_op(state: &State, agent: &str, parent: &str) -> Result<Option<Op>, LedgerError> {
-    if state.members.contains_key(agent) {
-        return Ok(None);
-    }
-    if !state.members.contains_key(parent) {
-        return Err(LedgerError::NotMember(parent.to_owned()));
-    }
-    Ok(Some(Op::Join {
-        agent: agent.to_owned(),
-        parent: parent.to_owned(),
-    }))
-}
 
 impl Ledger {
     /// The ledger as `session_id` sees it under `dir` (`<agent
@@ -474,15 +494,39 @@ impl Ledger {
         }
     }
 
-    /// The session's account, locked, with its owner.
+    /// Missing file, link to a missing file and no complete record all
+    /// mean no budget. File and parse errors still refuse the operation.
+    fn existing(&self) -> Result<Option<(Owner, Locked)>, LedgerError> {
+        let Some(owner) = self.owner()? else {
+            return Ok(None);
+        };
+        Ok(Locked::open(&owner.path, OpenMode::Existing)?
+            .filter(|locked| locked.state().is_some())
+            .map(|locked| (owner, locked)))
+    }
+
     fn lock(&self) -> Result<(Owner, Locked), LedgerError> {
-        let owner = self
-            .owner()?
-            .ok_or_else(|| LedgerError::NoBudget(self.session_id.clone()))?;
-        match Locked::open(&owner.path, OpenMode::Existing)? {
-            Some(locked) if locked.state().is_some() => Ok((owner, locked)),
-            Some(_) | None => Err(LedgerError::NoBudget(self.session_id.clone())),
-        }
+        self.existing()?
+            .ok_or_else(|| LedgerError::NoBudget(self.session_id.clone()))
+    }
+
+    fn create_account(&self) -> Result<Locked, LedgerError> {
+        Locked::open(&self.path(), OpenMode::Create)?
+            .ok_or_else(|| LedgerError::NoBudget(self.session_id.clone()))
+    }
+
+    /// A change whose answer is the report alone. Decide, append if
+    /// needed, then report under one lock at one time.
+    fn update(
+        &self,
+        agent: &str,
+        change: impl FnOnce(&State, u64) -> Option<Op>,
+    ) -> Result<BudgetReport, LedgerError> {
+        let (owner, locked) = self.lock()?;
+        let now = (self.clock)();
+        let op = change(&locked.current, now);
+        let locked = locked.apply_all(op, now)?;
+        Ok(locked.report(&owner.session_id, agent, now))
     }
 
     /// Sets a root session's budget: the limits, and a deadline
@@ -497,9 +541,7 @@ impl Ledger {
         if self.link_path().is_file() {
             return Err(LedgerError::AlreadyOpen(self.session_id.clone()));
         }
-        let Some(locked) = Locked::open(&self.path(), OpenMode::Create)? else {
-            return Err(LedgerError::NoBudget(self.session_id.clone()));
-        };
+        let locked = self.create_account()?;
         if locked.state().is_some() {
             return Err(LedgerError::AlreadyOpen(self.session_id.clone()));
         }
@@ -553,16 +595,15 @@ impl Ledger {
                 source,
             })?;
         }
-        let locked = match Locked::open(&owner.path, OpenMode::Existing)? {
-            Some(locked) if locked.state().is_some() => locked,
-            Some(_) | None => return Err(LedgerError::NoBudget(parent_session_id.to_owned())),
-        };
-        let empty = State::default();
-        let op = join_op(
-            locked.state().unwrap_or(&empty),
-            &self.session_id,
-            parent_session_id,
-        )?;
+        let locked = Locked::open(&owner.path, OpenMode::Existing)?
+            .filter(|locked| locked.state().is_some())
+            .ok_or_else(|| LedgerError::NoBudget(parent_session_id.to_owned()))?;
+        // An existing member needs no Join. Otherwise step_join checks
+        // the parent before the record or link can be written.
+        let op = (!locked.current.members.contains_key(&self.session_id)).then(|| Op::Join {
+            agent: self.session_id.clone(),
+            parent: parent_session_id.to_owned(),
+        });
         let locked = locked.apply_all(op, now)?;
         // The Join is on disk: the link follows, renamed into place whole.
         let link = self.link_path();
@@ -586,17 +627,9 @@ impl Ledger {
     ///
     /// The file's failures.
     pub fn report(&self, agent: &str) -> Result<Option<BudgetReport>, LedgerError> {
-        let Some(owner) = self.owner()? else {
-            return Ok(None);
-        };
-        match Locked::open(&owner.path, OpenMode::Existing)? {
-            Some(locked) if locked.state().is_some() => Ok(Some(locked.report(
-                &owner.session_id,
-                agent,
-                (self.clock)(),
-            ))),
-            Some(_) | None => Ok(None),
-        }
+        Ok(self
+            .existing()?
+            .map(|(owner, locked)| locked.report(&owner.session_id, agent, (self.clock)())))
     }
 
     /// The agents drawing from the session's account, the owner among
@@ -606,13 +639,9 @@ impl Ledger {
     ///
     /// The file's failures.
     pub fn members(&self) -> Result<BTreeMap<String, Member>, LedgerError> {
-        let Some(owner) = self.owner()? else {
-            return Ok(BTreeMap::new());
-        };
-        Ok(Locked::open(&owner.path, OpenMode::Existing)?
-            .as_ref()
-            .and_then(Locked::state)
-            .map_or_else(Default::default, |state| state.members.clone()))
+        Ok(self
+            .existing()?
+            .map_or_else(BTreeMap::new, |(_, locked)| locked.current.members))
     }
 
     /// The children `agent` gave a budget of their own from the session's
@@ -623,20 +652,15 @@ impl Ledger {
     ///
     /// The file's failures.
     pub fn lent_children(&self, agent: &str) -> Result<Vec<String>, LedgerError> {
-        let Some(owner) = self.owner()? else {
-            return Ok(Vec::new());
-        };
-        Ok(Locked::open(&owner.path, OpenMode::Existing)?
-            .as_ref()
-            .and_then(Locked::state)
-            .map_or_else(Default::default, |state| {
-                state
-                    .children
-                    .iter()
-                    .filter(|(_, lent)| lent.agent == agent)
-                    .map(|(child, _)| child.clone())
-                    .collect()
-            }))
+        Ok(self.existing()?.map_or_else(Vec::new, |(_, locked)| {
+            locked
+                .current
+                .children
+                .into_iter()
+                .filter(|(_, lent)| lent.agent == agent)
+                .map(|(child, _)| child)
+                .collect()
+        }))
     }
 
     /// The open reservations of `agent`: what it holds now, each with the
@@ -648,21 +672,15 @@ impl Ledger {
     ///
     /// The file's failures.
     pub fn holds(&self, agent: &str) -> Result<Vec<HoldRecord>, LedgerError> {
-        let Some(owner) = self.owner()? else {
-            return Ok(Vec::new());
-        };
-        Ok(Locked::open(&owner.path, OpenMode::Existing)?
-            .as_ref()
-            .and_then(Locked::state)
-            .map_or_else(Default::default, |state| {
-                state
-                    .account
-                    .holds
-                    .iter()
-                    .filter(|hold| hold.agent == agent)
-                    .cloned()
-                    .collect()
-            }))
+        Ok(self.existing()?.map_or_else(Vec::new, |(_, locked)| {
+            locked
+                .current
+                .account
+                .holds
+                .into_iter()
+                .filter(|hold| hold.agent == agent)
+                .collect()
+        }))
     }
 
     /// Reserves for `agent` the first of `offers` (the wanted amount, then
@@ -717,27 +735,16 @@ impl Ledger {
     ) -> Result<Reserved, LedgerError> {
         let (owner, locked) = self.lock()?;
         let now = (self.clock)();
-        let empty = State::default();
-        let state = locked.state().unwrap_or(&empty);
-        let id = state.next_id;
-        let keep = side_keep(state, agent, use_, keep);
-        let offers = clip_offers(state, agent, use_, keep, offers, min_ms, now);
-        let share = sharing(state, agent);
-        let (locked, outcome) = locked.apply(
-            Op::Reserve {
-                id,
-                agent: agent.to_owned(),
-                use_: use_record(use_),
-                label: label.to_owned(),
-                key: key.map(str::to_owned),
-                now_ms: now,
-                keep,
-                step,
-                share,
-                offers,
-            },
-            now,
-        )?;
+        let id = locked.current.next_id;
+        let op = ReservationAsk {
+            agent,
+            use_,
+            keep,
+            offers,
+            min_ms,
+        }
+        .operation(&locked.current, now, label, key, step);
+        let (locked, outcome) = locked.apply(op, now)?;
         let report = locked.report(&owner.session_id, agent, now);
         Ok(match outcome {
             Outcome::Granted { index, amount, low } => Reserved::Granted {
@@ -786,23 +793,15 @@ impl Ledger {
     ) -> Result<bool, LedgerError> {
         let (_, locked) = self.lock()?;
         let now = (self.clock)();
-        let empty = State::default();
-        let state = locked.state().unwrap_or(&empty);
-        let keep = side_keep(state, agent, use_, keep);
-        let op = Op::Reserve {
-            id: state.next_id,
-            agent: agent.to_owned(),
-            use_: use_record(use_),
-            label: String::new(),
-            key: None,
-            now_ms: now,
+        let op = ReservationAsk {
+            agent,
+            use_,
             keep,
-            // A step only says whether a grant runs low.
-            step: BudgetAmounts::default(),
-            share: sharing(state, agent),
-            offers: clip_offers(state, agent, use_, keep, offers, min_ms, now),
-        };
-        let (_, outcome) = step(state, &op)?;
+            offers,
+            min_ms,
+        }
+        .operation(&locked.current, now, "", None, BudgetAmounts::default());
+        let (_, outcome) = step(locked.current, &op)?;
         Ok(match outcome {
             Outcome::Granted { .. } => true,
             Outcome::Refused { .. } | Outcome::Done => false,
@@ -818,10 +817,7 @@ impl Ledger {
     ///
     /// [`LedgerError::NoBudget`] and the file's or the core's failures.
     pub fn settle(&self, id: u64, actual: BudgetAmounts) -> Result<BudgetReport, LedgerError> {
-        let (owner, locked) = self.lock()?;
-        let now = (self.clock)();
-        let (locked, _) = locked.apply(Op::Settle { id, actual }, now)?;
-        Ok(locked.report(&owner.session_id, &self.session_id, now))
+        self.update(&self.session_id, |_, _| Some(Op::Settle { id, actual }))
     }
 
     /// Settles every open reservation of `agent` at its held amount: what
@@ -833,16 +829,7 @@ impl Ledger {
     ///
     /// [`LedgerError::NoBudget`] and the file's or the core's failures.
     pub fn recover(&self, agent: &str) -> Result<BudgetReport, LedgerError> {
-        let (owner, locked) = self.lock()?;
-        let now = (self.clock)();
-        let recover = locked
-            .state()
-            .is_some_and(|state| state.account.holds.iter().any(|hold| hold.agent == agent))
-            .then(|| Op::Recover {
-                agent: agent.to_owned(),
-            });
-        let locked = locked.apply_all(recover, now)?;
-        Ok(locked.report(&owner.session_id, agent, now))
+        self.update(agent, |state, _| recover_op(state, agent))
     }
 
     /// A child that shared the account ended: its open reservations are
@@ -856,22 +843,21 @@ impl Ledger {
     pub fn release(&self, agent: &str) -> Result<(), LedgerError> {
         let (_, locked) = self.lock()?;
         let now = (self.clock)();
-        match release_op(locked.state(), agent) {
-            ReleaseAction::Member => {
-                let op = Op::Release {
-                    agent: agent.to_owned(),
-                };
-                // The link goes while the account is still locked.
-                let (_locked, _) = locked.apply(op, now)?;
-                remove_link(&self.dir, agent)
-            }
-            ReleaseAction::Recover => {
-                let op = Op::Recover {
-                    agent: agent.to_owned(),
-                };
-                locked.apply(op, now).map(drop)
-            }
-            ReleaseAction::None => Ok(()),
+        if locked
+            .current
+            .members
+            .get(agent)
+            .is_some_and(|member| member.parent.is_some())
+        {
+            let op = Op::Release {
+                agent: agent.to_owned(),
+            };
+            // The link goes while the account is still locked.
+            let (_locked, _) = locked.apply(op, now)?;
+            remove_link(&self.dir, agent)
+        } else {
+            let recover = recover_op(&locked.current, agent);
+            locked.apply_all(recover, now).map(drop)
         }
     }
 
@@ -887,10 +873,7 @@ impl Ledger {
     /// or the core's failures.
     pub fn fund(&self, amounts: BudgetAmounts) -> Result<BudgetReport, LedgerError> {
         let (owner, locked) = self.lock()?;
-        if locked
-            .state()
-            .is_some_and(|state| matches!(standing(state), Standing::Carved(_)))
-        {
+        if matches!(standing(&locked.current), Standing::Carved(_)) {
             return Err(LedgerError::NotRoot(self.session_id.clone()));
         }
         let now = (self.clock)();
@@ -914,21 +897,12 @@ impl Ledger {
     /// [`LedgerError::NoBudget`], [`LedgerError::TooLarge`], and the
     /// file's or the core's failures.
     pub fn limit(&self, limits: BudgetLimits) -> Result<BudgetReport, LedgerError> {
-        let (owner, locked) = self.lock()?;
-        let now = (self.clock)();
-        let limit = locked
-            .state()
-            .is_some_and(|state| {
-                BudgetDimension::ALL.into_iter().any(|dimension| {
-                    state.limits.get(dimension).is_none() && limits.get(dimension).is_some()
-                })
-            })
-            .then_some(Op::Limit {
-                limits,
-                now_ms: now,
-            });
-        let locked = locked.apply_all(limit, now)?;
-        Ok(locked.report(&owner.session_id, &self.session_id, now))
+        self.update(&self.session_id, |state, now_ms| {
+            step::new_limits(&state.limits, &limits)
+                .next()
+                .is_some()
+                .then_some(Op::Limit { limits, now_ms })
+        })
     }
 
     /// `agent` gives the child `child_session_id` a budget of its own out
@@ -953,8 +927,7 @@ impl Ledger {
     ) -> Result<CarveOutcome, LedgerError> {
         let (owner, locked) = self.lock()?;
         let now = (self.clock)();
-        let empty = State::default();
-        let state = locked.state().unwrap_or(&empty);
+        let state = &locked.current;
         let shared = state.members.contains_key(child_session_id);
         let carve = state.next_carve;
         let (op, limits) = carve_op(state, agent, child_session_id, limits, carve, now)?;
@@ -970,8 +943,9 @@ impl Ledger {
         });
         let locked = locked.apply_all(release, now)?;
         let until = locked
-            .state()
-            .and_then(|state| state.children.get(child_session_id))
+            .current
+            .children
+            .get(child_session_id)
             .map_or(BUDGET_AMOUNT_MAX, |lent| lent.until);
         // The parent's record is on disk: the child's ledger follows, then
         // its link goes. A crash between the two leaves the allotment lent
@@ -1001,9 +975,7 @@ impl Ledger {
         until: u64,
         parent: ParentRef,
     ) -> Result<(), LedgerError> {
-        let Some(locked) = Locked::open(&self.path(), OpenMode::Create)? else {
-            return Err(LedgerError::NoBudget(self.session_id.clone()));
-        };
+        let locked = self.create_account()?;
         let now = (self.clock)();
         let op = receive_op(locked.state(), &self.session_id, limits, until, parent, now);
         locked.apply_all(op, now).map(drop)
@@ -1022,17 +994,10 @@ impl Ledger {
         &self,
         parent_session_id: &str,
     ) -> Result<Option<BudgetReport>, LedgerError> {
-        let Some(owner) = self.sibling(parent_session_id).owner()? else {
+        let Some((owner, parent_locked)) = self.sibling(parent_session_id).existing()? else {
             return Ok(None);
         };
-        let Some(parent_locked) = Locked::open(&owner.path, OpenMode::Existing)? else {
-            return Ok(None);
-        };
-        let Some(lent) = parent_locked
-            .state()
-            .and_then(|state| state.children.get(&self.session_id))
-            .cloned()
-        else {
+        let Some(lent) = parent_locked.current.children.get(&self.session_id) else {
             return Ok(None);
         };
         // The parent's lock is held: no carve or reclaim runs meanwhile.
@@ -1066,12 +1031,8 @@ impl Ledger {
         force: bool,
     ) -> Result<ReclaimOutcome, LedgerError> {
         let (owner, locked) = self.lock()?;
-        let Some((lent, limits)) = locked.state().and_then(|state| {
-            state
-                .children
-                .get(child_session_id)
-                .map(|lent| (lent.clone(), state.limits))
-        }) else {
+        let limits = locked.current.limits;
+        let Some(lent) = locked.current.children.get(child_session_id) else {
             return Ok(ReclaimOutcome::NotLent);
         };
         let in_flight = if force {
@@ -1081,15 +1042,16 @@ impl Ledger {
         };
         let Some(handed) =
             self.sibling(child_session_id)
-                .hand_back(&owner.session_id, &lent, in_flight)?
+                .hand_back(&owner.session_id, lent, in_flight)?
         else {
             return Ok(ReclaimOutcome::Busy);
         };
         let now = (self.clock)();
+        let carve = lent.carve;
         let (locked, outcome) = locked.apply(
             Op::Reclaim {
                 child: child_session_id.to_owned(),
-                carve: lent.carve,
+                carve,
                 account: handed.clone(),
             },
             now,
@@ -1147,24 +1109,19 @@ impl Ledger {
         let (_, locked) = self.lock()?;
         let now = (self.clock)();
         // Every agent with a hold, once each, in order.
-        let agents: BTreeSet<String> = locked.state().map_or_else(Default::default, |state| {
-            state
-                .account
-                .holds
-                .iter()
-                .map(|hold| hold.agent.clone())
-                .collect()
-        });
-        let locked = match (agents.is_empty(), in_flight) {
-            (false, InFlight::Wait) => return Ok(None),
-            (true, InFlight::Wait | InFlight::Charge) => locked,
-            (false, InFlight::Charge) => {
-                locked.apply_all(agents.into_iter().map(|agent| Op::Recover { agent }), now)?
-            }
-        };
-        let account = locked
-            .state()
-            .map_or_else(Default::default, |state| state.account.clone());
+        if matches!(in_flight, InFlight::Wait) && !locked.current.account.holds.is_empty() {
+            return Ok(None);
+        }
+        let agents: BTreeSet<String> = locked
+            .current
+            .account
+            .holds
+            .iter()
+            .map(|hold| hold.agent.clone())
+            .collect();
+        let locked =
+            locked.apply_all(agents.into_iter().map(|agent| Op::Recover { agent }), now)?;
+        let account = locked.current.account.clone();
         let op = Op::Return {
             carve: lent.carve,
             account: account.clone(),
@@ -1207,13 +1164,13 @@ fn replay(path: &Path, text: &str) -> Result<Audit, LedgerError> {
             line: records,
             reason: error.to_string(),
         })?;
-        let replays = step(&state, &record.op).is_ok_and(|(replayed, outcome)| {
+        settled = settled_after(settled, &state, &record);
+        let replays = step(state, &record.op).is_ok_and(|(replayed, outcome)| {
             replayed == record.state && outcome == record.outcome && record.seq == records
         });
         if first_mismatch.is_none() && !replays {
             first_mismatch = Some(records);
         }
-        settled = settled_after(settled, &state, &record);
         state = record.state;
         records += 1;
     }

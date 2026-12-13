@@ -43,8 +43,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use eukhe_budget::{
-    CarveOutcome, Ledger, LedgerError, Member, ReclaimOutcome, Reserved, Use, REQUEST_MIN_MS,
-    TOOL_MIN_MS,
+    CarveOutcome, Ledger, LedgerError, Member, ReclaimOutcome, Reservation, Reserved, Use,
+    REQUEST_MIN_MS, TOOL_MIN_MS,
 };
 use eukhe_types::budget::{BudgetAmounts, BudgetLimits, BudgetPhase, BudgetReport, RunKind};
 use tokio::sync::watch;
@@ -123,6 +123,21 @@ struct Steps {
     /// sent, on the clock that stops a request at its granted time;
     /// `None` before the first (B14).
     longest_request_ms: Option<u64>,
+}
+
+/// An answer published to the gate. A work turn keeps its original
+/// offers only if the ledger clipped the time of the one it granted.
+enum Admission {
+    Pass,
+    Granted {
+        reservation: Reservation,
+        report: BudgetReport,
+        offers: Vec<BudgetAmounts>,
+    },
+    Refused {
+        short: &'static str,
+        report: BudgetReport,
+    },
 }
 
 impl BudgetGate {
@@ -604,7 +619,7 @@ impl BudgetGate {
 
     /// [`Ledger::reserve_keyed`] for this agent on a blocking thread, its
     /// report published; `key` is the idempotency key of the model request
-    /// it is for. `None`: the session has no budget (its ledger holds no
+    /// it is for. `Pass`: the session has no budget (its ledger holds no
     /// record), so the caller passes its request or tool call through.
     async fn reserve(
         self: &Arc<Self>,
@@ -614,7 +629,7 @@ impl BudgetGate {
         keep: BudgetAmounts,
         offers: Vec<BudgetAmounts>,
         min_ms: u64,
-    ) -> Result<Option<Reserved>, BudgetError> {
+    ) -> Result<Admission, BudgetError> {
         let step = match use_ {
             Use::Work => self.work_step(),
             Use::Side | Use::Final => self.step(),
@@ -622,17 +637,14 @@ impl BudgetGate {
         let gate = Arc::clone(self);
         let reserved = tokio::task::spawn_blocking(move || {
             // The session's first effect starts its first run.
-            match gate.ensure_run() {
-                Ok(()) => {}
-                Err(RunError::Ledger(error)) => return Err(error),
-                Err(error) => {
-                    return Err(LedgerError::Io {
-                        path: gate.ledger.path(),
-                        source: std::io::Error::other(error.to_string()),
-                    })
-                }
-            }
-            gate.ledger.reserve_keyed(
+            gate.ensure_run().map_err(|error| match error {
+                RunError::Ledger(error) => error,
+                error => LedgerError::Io {
+                    path: gate.ledger.path(),
+                    source: std::io::Error::other(error.to_string()),
+                },
+            })?;
+            let reserved = gate.ledger.reserve_keyed(
                 gate.agent(),
                 use_,
                 &label,
@@ -641,20 +653,34 @@ impl BudgetGate {
                 step,
                 &offers,
                 min_ms,
-            )
+            )?;
+            Ok((reserved, offers))
         })
         .await
         .map_err(|error| self.task_failed(error))?;
         match reserved {
-            Ok(reserved) => {
-                match &reserved {
-                    Reserved::Granted { report, .. } | Reserved::Refused { report, .. } => {
-                        self.publish(report);
-                    }
-                }
-                Ok(Some(reserved))
+            Ok((
+                Reserved::Granted {
+                    reservation,
+                    report,
+                },
+                offers,
+            )) => {
+                self.publish(&report);
+                Ok(Admission::Granted {
+                    reservation,
+                    report,
+                    offers,
+                })
             }
-            Err(LedgerError::NoBudget(_)) => Ok(None),
+            Ok((Reserved::Refused { refusal, report }, _)) => {
+                self.publish(&report);
+                Ok(Admission::Refused {
+                    short: notices::short_label(refusal, &report),
+                    report,
+                })
+            }
+            Err(LedgerError::NoBudget(_)) => Ok(Admission::Pass),
             Err(error) => Err(error),
         }
     }
@@ -710,14 +736,14 @@ struct Held {
 }
 
 impl Held {
-    /// The reservation `id` of `gate` for `use_`, holding `amount`.
-    fn start(gate: &Arc<BudgetGate>, id: u64, amount: BudgetAmounts, use_: Use) -> Held {
+    /// The granted reservation of `gate` for `use_`.
+    fn start(gate: &Arc<BudgetGate>, reservation: &Reservation, use_: Use) -> Held {
         Held {
             gate: Arc::clone(gate),
-            id,
+            id: reservation.id,
             full: BudgetAmounts {
                 time_ms: 0,
-                ..amount
+                ..reservation.amount
             },
             use_,
             settled: false,

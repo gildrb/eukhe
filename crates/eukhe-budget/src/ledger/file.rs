@@ -55,7 +55,7 @@ enum Search {
 /// The search after the chunk `bytes` read at `from`, given the end of the
 /// last complete line found in the chunks after it, if any.
 fn search(bytes: &[u8], from: u64, end: Option<u64>) -> Search {
-    let newlines = bytes
+    let mut newlines = bytes
         .iter()
         .enumerate()
         .rev()
@@ -63,34 +63,13 @@ fn search(bytes: &[u8], from: u64, end: Option<u64>) -> Search {
         .map(|(at, _)| from + at as u64 + 1);
     // At most two newlines decide it: the one ending the line, the one
     // before it.
-    let found =
-        newlines.take(2).fold(
-            end.map_or(Found::Nothing, Found::End),
-            |found, after| match found {
-                Found::Nothing => Found::End(after),
-                Found::End(end) => Found::Line { start: after, end },
-                Found::Line { start, end } => Found::Line { start, end },
-            },
-        );
-    match (found, from) {
-        (Found::Line { start, end }, _) => Search::Line { start, end },
-        (Found::End(end), 0) => Search::Line { start: 0, end },
-        (Found::End(end), _) => Search::Before { end: Some(end) },
-        (Found::Nothing, 0) => Search::Empty,
-        (Found::Nothing, _) => Search::Before { end: None },
+    let end = end.or_else(|| newlines.next());
+    match (end, newlines.next(), from) {
+        (Some(end), Some(start), _) => Search::Line { start, end },
+        (Some(end), None, 0) => Search::Line { start: 0, end },
+        (None, _, 0) => Search::Empty,
+        (end, _, _) => Search::Before { end },
     }
-}
-
-/// The newlines a backward search has passed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Found {
-    Nothing,
-    /// The newline that ends the last complete line: the position after it.
-    End(u64),
-    Line {
-        start: u64,
-        end: u64,
-    },
 }
 
 /// The file's last complete line as read from its end, and where it ends.
@@ -183,8 +162,10 @@ fn parse(path: &Path, line: &[u8]) -> Result<LastRecord, LedgerError> {
 pub(super) struct Locked {
     path: PathBuf,
     file: File,
-    /// The last record, if the file has one.
-    last: Option<LastRecord>,
+    /// State before the next operation, initially the empty account.
+    pub(super) current: State,
+    /// Only a complete record establishes a budget.
+    seq: Option<u64>,
     /// Where the last complete line ends.
     end: u64,
     after: After,
@@ -228,10 +209,15 @@ impl Locked {
         file.lock().map_err(io)?;
         let len = file.metadata().map_err(io)?.len();
         let tail = read_tail(path, &file, len)?;
+        let (seq, current) = match tail.last {
+            Some(record) => (Some(record.seq), record.state),
+            None => (None, State::default()),
+        };
         Ok(Some(Locked {
             path: path.to_path_buf(),
             file,
-            last: tail.last,
+            current,
+            seq,
             end: tail.end,
             after: tail.after,
             line_len: tail.line_len,
@@ -240,24 +226,21 @@ impl Locked {
 
     /// The account's state: the last record's, `None` before the first.
     pub(super) fn state(&self) -> Option<&State> {
-        self.last.as_ref().map(|record| &record.state)
+        self.seq.map(|_| &self.current)
     }
 
     /// The budget as `agent` sees it at `now`, in the account of `owner`.
     pub(super) fn report(&self, owner: &str, agent: &str, now: u64) -> BudgetReport {
-        let empty = State::default();
-        let state = self.state().unwrap_or(&empty);
+        let state = &self.current;
         let member = state.members.get(agent);
         let phase = member.map_or(BudgetPhase::Working, |member| member.phase);
+        let deadline_ms = state.limits.time_ms.map(|_| state.account.until);
         BudgetReport {
             session_id: owner.to_owned(),
             agent_session_id: agent.to_owned(),
             limits: state.limits,
             free: BudgetAmounts {
-                time_ms: match state.limits.time_ms {
-                    Some(_) => state.account.until.saturating_sub(now),
-                    None => 0,
-                },
+                time_ms: deadline_ms.map_or(0, |deadline| deadline.saturating_sub(now)),
                 ..state.account.free
             },
             held: state.account.held(),
@@ -271,7 +254,7 @@ impl Locked {
                     member.and_then(|member| member.short)
                 }
             },
-            deadline_ms: state.limits.time_ms.map(|_| state.account.until),
+            deadline_ms,
             parent_session_id: state
                 .parent
                 .as_ref()
@@ -289,11 +272,10 @@ impl Locked {
 
     /// Applies `op` to the state, appends the record (written at `at_ms`)
     /// and syncs it: the file after it, and the core's answer.
-    pub(super) fn apply(self, op: Op, at_ms: u64) -> Result<(Locked, Outcome), LedgerError> {
-        let empty = State::default();
-        let (state, outcome) = step(self.state().unwrap_or(&empty), &op)?;
+    pub(super) fn apply(mut self, op: Op, at_ms: u64) -> Result<(Locked, Outcome), LedgerError> {
+        let (state, outcome) = step(std::mem::take(&mut self.current), &op)?;
         let record = Record {
-            seq: self.last.as_ref().map_or(0, |record| record.seq + 1),
+            seq: self.seq.map_or(0, |seq| seq + 1),
             at_ms,
             op,
             outcome,
@@ -326,10 +308,8 @@ impl Locked {
                 end: self.end + line.len() as u64,
                 after: After::Nothing,
                 line_len,
-                last: Some(LastRecord {
-                    seq: record.seq,
-                    state: record.state,
-                }),
+                seq: Some(record.seq),
+                current: record.state,
                 ..self
             },
             outcome,

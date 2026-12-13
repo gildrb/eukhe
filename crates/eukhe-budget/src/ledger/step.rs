@@ -71,14 +71,13 @@ pub(super) fn above(state: &State, agent: &str) -> BudgetAmounts {
         .get(agent)
         .and_then(|member| member.parent.as_deref());
     // A chain longer than the members is a cycle in a forged file.
-    (0..state.members.len())
-        .fold((BudgetAmounts::default(), first), |(sum, at), _| {
-            match at.and_then(|parent| state.members.get(parent)) {
-                Some(member) => (add(sum, member.keep), member.parent.as_deref()),
-                None => (sum, None),
-            }
-        })
-        .0
+    std::iter::successors(first.and_then(|id| state.members.get(id)), |member| {
+        state.members.get(member.parent.as_deref()?)
+    })
+    .take(state.members.len())
+    .fold(BudgetAmounts::default(), |sum, member| {
+        add(sum, member.keep)
+    })
 }
 
 /// `offers` of a reservation of `agent` for `use_` at `now`, each clipped
@@ -110,11 +109,7 @@ pub(super) fn clip_offers(
             offers
                 .iter()
                 .map(|offer| BudgetAmounts {
-                    time_ms: if offer.time_ms <= min_ms {
-                        offer.time_ms
-                    } else {
-                        offer.time_ms.min(left.max(min_ms))
-                    },
+                    time_ms: offer.time_ms.min(left.max(min_ms)),
                     ..*offer
                 })
                 .collect()
@@ -178,44 +173,30 @@ pub(super) fn use_record(use_: Use) -> UseRecord {
 /// The account after every open hold of `agent` was settled at its held
 /// amount: what a crashed or ended agent left in flight has an unknown
 /// cost, bounded by its reservation.
-pub(super) fn settle_held(
-    state: &State,
-    agent: &str,
-    before: Vec<HoldRecord>,
-) -> Result<Account, LedgerError> {
-    let acct = state
-        .account
+fn settle_held(account: Account, agent: &str) -> Result<Account, LedgerError> {
+    let acct = account
         .holds
         .iter()
         .filter(|hold| hold.agent == agent)
-        .try_fold(state.account.to_acct(), |acct, hold| {
+        .try_fold(account.to_acct(), |acct, hold| {
             core::settle(hold.id, to_amt(hold.amount), &acct)
         })?;
-    Ok(Account::from_acct(&acct, before, None))
+    Ok(Account::from_acct(&acct, account.holds, None))
 }
 
 /// Every member back to `Working`, as after added budget or a new
 /// allotment.
-pub(super) fn resume(members: BTreeMap<String, Member>) -> BTreeMap<String, Member> {
+pub(super) fn resume(mut members: BTreeMap<String, Member>) -> BTreeMap<String, Member> {
+    for member in members.values_mut() {
+        member.phase = BudgetPhase::Working;
+        member.short = None;
+    }
     members
-        .into_iter()
-        .map(|(agent, member)| {
-            (
-                agent,
-                Member {
-                    phase: BudgetPhase::Working,
-                    short: None,
-                    ..member
-                },
-            )
-        })
-        .collect()
 }
 
 /// The state and the core's answer after `op` on `state`: the one place an
 /// account's state changes, used to write a record and to audit one.
-pub(super) fn step(state: &State, op: &Op) -> Result<(State, Outcome), LedgerError> {
-    let next = state.clone();
+pub(super) fn step(state: State, op: &Op) -> Result<(State, Outcome), LedgerError> {
     match op {
         Op::Open {
             agent,
@@ -225,7 +206,6 @@ pub(super) fn step(state: &State, op: &Op) -> Result<(State, Outcome), LedgerErr
             run,
         } => step_open(
             state,
-            next,
             agent,
             limits,
             *deadline_ms,
@@ -240,9 +220,11 @@ pub(super) fn step(state: &State, op: &Op) -> Result<(State, Outcome), LedgerErr
             program_runs,
             next_run,
         } => step_renew(state, limits, run, *now_ms, *mark, *program_runs, next_run),
-        Op::NextRun { next_run } => Ok(step_next_run(next, next_run)),
-        Op::PlanWrap { agent, plan } => step_plan_wrap(state, agent, plan),
-        Op::Join { agent, parent } => step_join(state, next, agent, parent),
+        Op::NextRun { next_run } => Ok(step_next_run(state, next_run)),
+        Op::PlanWrap { agent, plan } => {
+            Ok((runs::plan_wrapped(state, agent, plan)?, Outcome::Done))
+        }
+        Op::Join { agent, parent } => step_join(state, agent, parent),
         Op::Reserve {
             id,
             agent,
@@ -256,7 +238,6 @@ pub(super) fn step(state: &State, op: &Op) -> Result<(State, Outcome), LedgerErr
             offers,
         } => step_reserve(
             state,
-            next,
             ReserveRequest {
                 id: *id,
                 agent,
@@ -270,38 +251,40 @@ pub(super) fn step(state: &State, op: &Op) -> Result<(State, Outcome), LedgerErr
                 offers,
             },
         ),
-        Op::Settle { id, actual } => step_settle(state, next, *id, *actual),
-        Op::Recover { agent } => step_recover(state, next, agent),
-        Op::Release { agent } => step_release(state, next, agent),
+        Op::Settle { id, actual } => step_settle(state, *id, *actual),
+        Op::Recover { agent } => Ok((
+            State {
+                account: settle_held(state.account, agent)?,
+                ..state
+            },
+            Outcome::Done,
+        )),
+        Op::Release { agent } => step_release(state, agent),
         Op::Carve {
             agent,
             child,
             carve,
             limits,
             now_ms,
-        } => step_carve(state, next, agent, child, *carve, limits, *now_ms),
-        Op::Return { account, .. } => step_return(state, next, account),
-        Op::Reclaim { child, account, .. } => step_reclaim(state, next, child, account),
+        } => step_carve(state, agent, child, *carve, limits, *now_ms),
+        Op::Return { account, .. } => step_return(state, account),
+        Op::Reclaim { child, account, .. } => step_reclaim(state, child, account),
         Op::Fund {
             amount,
             parent,
             now_ms,
-        } => step_fund(state, next, amount, parent.as_ref(), *now_ms),
-        Op::Limit { limits, now_ms } => step_limit(state, next, limits, *now_ms),
+        } => step_fund(state, amount, parent.as_ref(), *now_ms),
+        Op::Limit { limits, now_ms } => step_limit(state, limits, *now_ms),
     }
 }
 
-fn step_open(
-    state: &State,
-    mut next: State,
-    agent: &str,
+/// Both opening and renewing a run validate the limits and the absolute
+/// deadline before calling the compiled core.
+pub(super) fn checked_amounts(
     limits: &BudgetLimits,
-    deadline_ms: Option<u64>,
-    parent: Option<&crate::record::ParentRef>,
-    run: Option<&RunRecord>,
-) -> Result<(State, Outcome), LedgerError> {
+    until: u64,
+) -> Result<BudgetAmounts, LedgerError> {
     let amounts = limits_amounts(limits);
-    let until = deadline_ms.unwrap_or(BUDGET_AMOUNT_MAX);
     if until > BUDGET_AMOUNT_MAX
         || BudgetDimension::ALL
             .into_iter()
@@ -309,7 +292,20 @@ fn step_open(
     {
         return Err(LedgerError::TooLarge);
     }
-    let mut members = resume(std::mem::take(&mut next.members));
+    Ok(amounts)
+}
+
+fn step_open(
+    state: State,
+    agent: &str,
+    limits: &BudgetLimits,
+    deadline_ms: Option<u64>,
+    parent: Option<&crate::record::ParentRef>,
+    run: Option<&RunRecord>,
+) -> Result<(State, Outcome), LedgerError> {
+    let until = deadline_ms.unwrap_or(BUDGET_AMOUNT_MAX);
+    let amounts = checked_amounts(limits, until)?;
+    let mut members = resume(state.members);
     members.entry(agent.to_owned()).or_default().parent = None;
     let opened = core::fund(
         core::Ask {
@@ -319,7 +315,7 @@ fn step_open(
         &core::Acct::default(),
     )?;
     let next = State {
-        account: Account::from_acct(&opened, std::mem::take(&mut next.account.holds), None),
+        account: Account::from_acct(&opened, state.account.holds, None),
         limits: *limits,
         next_id: state.next_id,
         next_carve: state.next_carve,
@@ -332,7 +328,7 @@ fn step_open(
 }
 
 fn step_renew(
-    state: &State,
+    state: State,
     limits: &BudgetLimits,
     run: &RunRecord,
     now_ms: u64,
@@ -359,76 +355,44 @@ fn step_next_run(next: State, next_run: &eukhe_types::budget::NextRun) -> (State
     )
 }
 
-fn step_plan_wrap(
-    state: &State,
-    agent: &str,
-    plan: &eukhe_types::budget::PlanShare,
-) -> Result<(State, Outcome), LedgerError> {
-    Ok((runs::plan_wrapped(state, agent, plan)?, Outcome::Done))
-}
-
-fn step_join(
-    state: &State,
-    next: State,
-    agent: &str,
-    parent: &str,
-) -> Result<(State, Outcome), LedgerError> {
+fn step_join(state: State, agent: &str, parent: &str) -> Result<(State, Outcome), LedgerError> {
     if !state.members.contains_key(parent) {
         return Err(LedgerError::NotMember(parent.to_owned()));
     }
-    let mut members = next.members;
+    let mut members = state.members;
     members.entry(agent.to_owned()).or_insert_with(|| Member {
         parent: Some(parent.to_owned()),
         ..Member::default()
     });
-    Ok((State { members, ..next }, Outcome::Done))
+    Ok((State { members, ..state }, Outcome::Done))
 }
 
 fn step_settle(
-    state: &State,
-    mut next: State,
+    state: State,
     id: u64,
     actual: BudgetAmounts,
 ) -> Result<(State, Outcome), LedgerError> {
     let acct = state.account.to_acct();
     let settled = core::settle(id, to_amt(mask(actual, &state.limits)), &acct)?;
-    let account = Account::from_acct(&settled, std::mem::take(&mut next.account.holds), None);
     let tally = if state.run.is_some() && state.account.holds.iter().any(|hold| hold.id == id) {
         add(state.tally, unlimited(actual, &state.limits))
     } else {
-        next.tally
+        state.tally
     };
     Ok((
         State {
-            account,
+            account: Account::from_acct(&settled, state.account.holds, None),
             tally,
-            ..next
+            ..state
         },
         Outcome::Done,
     ))
 }
 
-fn step_recover(
-    state: &State,
-    mut next: State,
-    agent: &str,
-) -> Result<(State, Outcome), LedgerError> {
-    let account = settle_held(state, agent, std::mem::take(&mut next.account.holds))?;
-    Ok((State { account, ..next }, Outcome::Done))
-}
-
-fn step_release(
-    state: &State,
-    mut next: State,
-    agent: &str,
-) -> Result<(State, Outcome), LedgerError> {
-    let account = settle_held(state, agent, std::mem::take(&mut next.account.holds))?;
-    let mut members = next.members;
-    let gone = state
-        .members
-        .get(agent)
-        .and_then(|member| member.parent.clone());
-    if let Some(up) = gone {
+fn step_release(state: State, agent: &str) -> Result<(State, Outcome), LedgerError> {
+    let account = settle_held(state.account, agent)?;
+    let mut members = state.members;
+    if let Some(up) = members.get(agent).and_then(|member| member.parent.clone()) {
         members.remove(agent);
         for member in members.values_mut() {
             if member.parent.as_deref() == Some(agent) {
@@ -440,7 +404,7 @@ fn step_release(
         State {
             account,
             members,
-            ..next
+            ..state
         },
         Outcome::Done,
     ))
@@ -461,82 +425,62 @@ struct ReserveRequest<'a> {
 }
 
 fn step_reserve(
-    state: &State,
-    mut next: State,
+    mut state: State,
     request: ReserveRequest<'_>,
 ) -> Result<(State, Outcome), LedgerError> {
+    let base = above(&state, request.agent);
     let member = state
         .members
-        .get(request.agent)
+        .get_mut(request.agent)
         .ok_or_else(|| LedgerError::NotMember(request.agent.to_owned()))?;
     let acct = state.account.to_acct();
-    let (start, grant) = reserve_grant(state, &request, member.phase, &acct)?;
-    let mut members = next.members;
-    members.entry(request.agent.to_owned()).or_default().keep = request.keep;
-    let (account, next_id, program_runs, outcome) = match grant {
+    let (start, grant) = reserve_grant(&state.limits, base, &request, member.phase, &acct)?;
+    member.keep = request.keep;
+    let outcome = match grant {
         core::Grant::Granted {
             index,
             ask,
             acct,
             low,
         } => {
-            let account = Account::from_acct(
+            let amount = from_ask(ask);
+            state.account = Account::from_acct(
                 &acct,
-                std::mem::take(&mut next.account.holds),
+                state.account.holds,
                 Some(HoldRecord {
                     id: request.id,
                     agent: request.agent.to_owned(),
-                    amount: from_ask(ask),
+                    amount,
                     key: request.key.map(str::to_owned),
                 }),
             );
-            let program_runs = if request.label.starts_with(PROGRAM_LABEL) && state.run.is_some() {
-                state.program_runs.saturating_add(1)
-            } else {
-                next.program_runs
-            };
-            (
-                account,
-                request.id.saturating_add(1),
-                program_runs,
-                Outcome::Granted {
-                    index: start + index,
-                    amount: from_ask(ask),
-                    low,
-                },
-            )
+            state.next_id = request.id.saturating_add(1);
+            if request.label.starts_with(PROGRAM_LABEL) && state.run.is_some() {
+                state.program_runs = state.program_runs.saturating_add(1);
+            }
+            Outcome::Granted {
+                index: start + index,
+                amount,
+                low,
+            }
         }
         core::Grant::Refused { why, phase } => {
-            let after = members.entry(request.agent.to_owned()).or_default();
-            after.phase = budget_phase(phase);
+            member.phase = budget_phase(phase);
             if let (core::Why::Short(dim), UseRecord::Work | UseRecord::Final) = (why, request.use_)
             {
-                after.short = Some(dimension(dim));
+                member.short = Some(dimension(dim));
             }
-            (
-                next.account,
-                next.next_id,
-                next.program_runs,
-                Outcome::Refused {
-                    refusal: refusal_record(why),
-                },
-            )
+            Outcome::Refused {
+                refusal: refusal_record(why),
+            }
         }
     };
-    Ok((
-        State {
-            account,
-            next_id,
-            members,
-            program_runs,
-            ..next
-        },
-        outcome,
-    ))
+    Ok((state, outcome))
 }
 
 fn reserve_grant(
-    state: &State,
+    limits: &BudgetLimits,
+    base: BudgetAmounts,
     request: &ReserveRequest<'_>,
     phase: BudgetPhase,
     acct: &core::Acct,
@@ -544,11 +488,11 @@ fn reserve_grant(
     let offers: Vec<core::Ask> = request
         .offers
         .iter()
-        .map(|offer| to_ask(mask(*offer, &state.limits)))
+        .map(|offer| to_ask(mask(*offer, limits)))
         .collect();
     let use_core = core_use(request.use_);
-    let base = to_ask(mask(above(state, request.agent), &state.limits));
-    let keep = to_ask(mask(request.keep, &state.limits));
+    let base = to_ask(mask(base, limits));
+    let keep = to_ask(mask(request.keep, limits));
     let (want, less) = offers.split_first().ok_or(LedgerError::NoOffer)?;
     let start = core::share_start(
         request.share,
@@ -572,7 +516,7 @@ fn reserve_grant(
         request.now_ms,
         base,
         keep,
-        to_ask(mask(request.step, &state.limits)),
+        to_ask(mask(request.step, limits)),
         *want,
         less,
         acct,
@@ -581,8 +525,7 @@ fn reserve_grant(
 }
 
 fn step_carve(
-    state: &State,
-    mut next: State,
+    state: State,
     agent: &str,
     child: &str,
     carve: u64,
@@ -601,14 +544,13 @@ fn step_carve(
             |ms| ms.min(BUDGET_AMOUNT_MAX),
         ),
     };
-    let base = mask(add(member.keep, above(state, agent)), &state.limits);
+    let base = mask(add(member.keep, above(&state, agent)), &state.limits);
     match core::carve(core_phase(member.phase), now_ms, want, to_ask(base), &acct)? {
         core::Carve::Carved {
             parent,
             child: carved,
         } => {
-            let account =
-                Account::from_acct(&parent, std::mem::take(&mut next.account.holds), None);
+            let account = Account::from_acct(&parent, state.account.holds, None);
             let lent = if let Some(before) = state.children.get(child) {
                 let until = before.until.max(carved.until);
                 ChildCarve {
@@ -629,20 +571,20 @@ fn step_carve(
                     until: carved.until,
                 }
             };
-            let mut children = next.children;
+            let mut children = state.children;
             children.insert(child.to_owned(), lent);
             Ok((
                 State {
                     account,
                     next_carve: carve.saturating_add(1),
                     children,
-                    ..next
+                    ..state
                 },
                 Outcome::Done,
             ))
         }
         core::Carve::Kept(why) => Ok((
-            next,
+            state,
             Outcome::Refused {
                 refusal: refusal_record(why),
             },
@@ -650,36 +592,21 @@ fn step_carve(
     }
 }
 
-fn step_return(
-    state: &State,
-    mut next: State,
-    account: &Account,
-) -> Result<(State, Outcome), LedgerError> {
+fn step_return(state: State, account: &Account) -> Result<(State, Outcome), LedgerError> {
     match core::close(&account.to_acct(), &core::Acct::default())? {
         core::Close::Closed { child, .. } => {
-            let account = Account::from_acct(&child, std::mem::take(&mut next.account.holds), None);
-            let limits = BudgetDimension::ALL.into_iter().fold(
-                state.limits,
-                |limits, dimension| match limits.get(dimension) {
-                    Some(_) => limits.with(dimension, Some(0)),
-                    None => limits,
-                },
-            );
-            let returned = account.clone();
-            let members = next
-                .members
+            let account = Account::from_acct(&child, state.account.holds, None);
+            let limits = BudgetDimension::ALL
                 .into_iter()
-                .map(|(agent, member)| {
-                    (
-                        agent,
-                        Member {
-                            phase: BudgetPhase::Exhausted,
-                            short: None,
-                            ..member
-                        },
-                    )
-                })
-                .collect();
+                .fold(state.limits, |limits, dimension| {
+                    limits.with(dimension, limits.get(dimension).map(|_| 0))
+                });
+            let returned = account.clone();
+            let mut members = state.members;
+            for member in members.values_mut() {
+                member.phase = BudgetPhase::Exhausted;
+                member.short = None;
+            }
             Ok((
                 State {
                     account,
@@ -687,13 +614,13 @@ fn step_return(
                     members,
                     parent: None,
                     returned: Some(returned),
-                    ..next
+                    ..state
                 },
                 Outcome::Done,
             ))
         }
         core::Close::Busy => Ok((
-            next,
+            state,
             Outcome::Refused {
                 refusal: RefusalRecord::Held,
             },
@@ -702,8 +629,7 @@ fn step_return(
 }
 
 fn step_reclaim(
-    state: &State,
-    mut next: State,
+    state: State,
     child: &str,
     account: &Account,
 ) -> Result<(State, Outcome), LedgerError> {
@@ -718,21 +644,20 @@ fn step_reclaim(
     };
     match core::close(&handed.to_acct(), &acct)? {
         core::Close::Closed { parent, .. } => {
-            let account =
-                Account::from_acct(&parent, std::mem::take(&mut next.account.holds), None);
-            let mut children = next.children;
+            let account = Account::from_acct(&parent, state.account.holds, None);
+            let mut children = state.children;
             children.remove(child);
             Ok((
                 State {
                     account,
                     children,
-                    ..next
+                    ..state
                 },
                 Outcome::Done,
             ))
         }
         core::Close::Busy => Ok((
-            next,
+            state,
             Outcome::Refused {
                 refusal: RefusalRecord::Held,
             },
@@ -740,105 +665,91 @@ fn step_reclaim(
     }
 }
 
-fn step_fund(
-    state: &State,
-    mut next: State,
-    amount: &BudgetAmounts,
-    parent: Option<&crate::record::ParentRef>,
-    now_ms: u64,
+/// The dimensions newly limited by a change, including an explicit
+/// limit of zero. Preflight, funding and the run's sources agree.
+pub(super) fn new_limits<'a>(
+    before: &'a BudgetLimits,
+    after: &'a BudgetLimits,
+) -> impl Iterator<Item = (BudgetDimension, u64)> + 'a {
+    BudgetDimension::ALL.into_iter().filter_map(|dimension| {
+        match (before.get(dimension), after.get(dimension)) {
+            (None, Some(limit)) => Some((dimension, limit)),
+            (Some(_), _) | (None, None) => None,
+        }
+    })
+}
+
+/// Funding extends a running clock through the core. A newly limited
+/// clock starts at its own deadline only after the core succeeds.
+fn funded(
+    state: State,
+    limits: BudgetLimits,
+    amount: BudgetAmounts,
+    extension_ms: u64,
+    new_deadline_ms: Option<u64>,
 ) -> Result<(State, Outcome), LedgerError> {
-    let limits = raise(state.limits, *amount)?;
-    let run = runs::set_where_limited(state.run.as_ref(), &state.limits, &limits);
-    let timed = state.limits.time_ms.is_some();
-    let ms = if timed { amount.time_ms } else { 0 };
-    if state.account.until.saturating_add(ms) > BUDGET_AMOUNT_MAX {
-        return Err(LedgerError::TooLarge);
-    }
     let funded = core::fund(
         core::Ask {
-            amt: to_amt(*amount),
-            ms,
+            amt: to_amt(amount),
+            ms: extension_ms,
         },
         &state.account.to_acct(),
     )?;
-    let mut account = Account::from_acct(&funded, std::mem::take(&mut next.account.holds), None);
-    if !timed && amount.time_ms > 0 {
-        let until = now_ms.saturating_add(amount.time_ms);
+    let mut account = Account::from_acct(&funded, state.account.holds, None);
+    if let Some(until) = new_deadline_ms {
         if until > BUDGET_AMOUNT_MAX {
             return Err(LedgerError::TooLarge);
         }
-        account = Account { until, ..account };
+        account.until = until;
     }
-    let members = resume(next.members);
-    let (parent, returned) = match parent {
-        Some(parent) => (Some(parent.clone()), None),
-        None => (next.parent.clone(), next.returned.clone()),
-    };
+    let run = runs::set_where_limited(state.run, &state.limits, &limits);
     Ok((
         State {
             account,
             limits,
-            members,
-            parent,
-            returned,
             run,
-            ..next
+            ..state
         },
         Outcome::Done,
     ))
 }
 
+fn step_fund(
+    mut state: State,
+    amount: &BudgetAmounts,
+    parent: Option<&crate::record::ParentRef>,
+    now_ms: u64,
+) -> Result<(State, Outcome), LedgerError> {
+    let limits = raise(state.limits, *amount)?;
+    let timed = state.limits.time_ms.is_some();
+    let ms = if timed { amount.time_ms } else { 0 };
+    if state.account.until.saturating_add(ms) > BUDGET_AMOUNT_MAX {
+        return Err(LedgerError::TooLarge);
+    }
+    let deadline = (!timed && amount.time_ms > 0).then(|| now_ms.saturating_add(amount.time_ms));
+    state.members = resume(state.members);
+    if let Some(parent) = parent {
+        state.parent = Some(parent.clone());
+        state.returned = None;
+    }
+    funded(state, limits, *amount, ms, deadline)
+}
+
 fn step_limit(
-    state: &State,
-    mut next: State,
+    state: State,
     limits: &BudgetLimits,
     now_ms: u64,
 ) -> Result<(State, Outcome), LedgerError> {
-    let new =
-        BudgetDimension::ALL
-            .into_iter()
-            .fold(BudgetLimits::default(), |new, dimension| {
-                match (state.limits.get(dimension), limits.get(dimension)) {
-                    (None, Some(limit)) => new.with(dimension, Some(limit)),
-                    (Some(_), _) | (None, None) => new,
-                }
-            });
-    let amounts = limits_amounts(&new);
-    if BudgetDimension::ALL
-        .into_iter()
-        .any(|dimension| amounts.get(dimension) > BUDGET_AMOUNT_MAX)
-    {
-        return Err(LedgerError::TooLarge);
-    }
-    let funded = core::fund(
-        core::Ask {
-            amt: to_amt(amounts),
-            ms: 0,
+    let (limits, new) = new_limits(&state.limits, limits).fold(
+        (state.limits, BudgetLimits::default()),
+        |(all, new), (dimension, limit)| {
+            (
+                all.with(dimension, Some(limit)),
+                new.with(dimension, Some(limit)),
+            )
         },
-        &state.account.to_acct(),
-    )?;
-    let mut account = Account::from_acct(&funded, std::mem::take(&mut next.account.holds), None);
-    if let Some(ms) = new.time_ms {
-        let until = now_ms.saturating_add(ms);
-        if until > BUDGET_AMOUNT_MAX {
-            return Err(LedgerError::TooLarge);
-        }
-        account = Account { until, ..account };
-    }
-    let limits = BudgetDimension::ALL
-        .into_iter()
-        .fold(state.limits, |limits, dimension| match new.get(dimension) {
-            Some(limit) => limits.with(dimension, Some(limit)),
-            None => limits,
-        });
-    let run = runs::set_where_limited(state.run.as_ref(), &state.limits, &limits);
-    Ok((
-        State {
-            account,
-            limits,
-            run,
-            ..next
-        },
-        Outcome::Done,
-    ))
+    );
+    let amounts = checked_amounts(&new, 0)?;
+    let deadline = new.time_ms.map(|ms| now_ms.saturating_add(ms));
+    funded(state, limits, amounts, 0, deadline)
 }

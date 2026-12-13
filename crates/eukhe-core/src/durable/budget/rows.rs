@@ -4,6 +4,7 @@
 //! generation. A row registered on the collection later passes the gate
 //! too ([`Models::layer_new_providers`]).
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,9 +14,7 @@ use eukhe_ai::api::{
 use eukhe_ai::models::{Models, Provider};
 use eukhe_ai::utils::context_tokens::model_tokenizer;
 use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
-use eukhe_budget::{
-    actual_spend, worst_case_cost_micros, RequestBound, Reserved, Use, REQUEST_MIN_MS,
-};
+use eukhe_budget::{actual_spend, worst_case_cost_micros, RequestBound, Use, REQUEST_MIN_MS};
 use eukhe_types::budget::{BudgetAmounts, BUDGET_AMOUNT_MAX};
 use eukhe_types::pi_ai::{
     AssistantImages, AssistantMessageEvent, ClassifierResult, ClassifierStopReason, DoneReason,
@@ -25,7 +24,7 @@ use futures::{FutureExt as _, StreamExt as _};
 
 use super::gate::{deferred_key, failed_spend, GatedOptions, Request, Row, DEFAULT_DEADLINE_MS};
 use super::notices;
-use super::BudgetGate;
+use super::{Admission, BudgetGate, Held};
 use crate::durable::rlm::now_millis;
 
 /// The output a classifier answer is bounded by: its answers are labels
@@ -47,10 +46,7 @@ fn gated<O: GatedOptions>(
     if !gate.fills_runs() && !gate.ledger.exists() {
         return inner(model, context, options);
     }
-    gate.saw(super::runs::SeenModel {
-        provider: model.provider.as_str().to_owned(),
-        priced: model.cost.input > 0.0 || model.cost.output > 0.0,
-    });
+    gate.saw(super::runs::SeenModel::from(model));
     let outer = AssistantMessageEventStream::new();
     let request = Request {
         gate: Arc::clone(gate),
@@ -165,28 +161,18 @@ fn gate_fetch_deferred(gate: Arc<BudgetGate>, inner: FetchDeferredFn) -> FetchDe
                     Some(AssistantMessageEvent::Error { error, .. }) => Some(error),
                     Some(_) | None => None,
                 };
-                let streamed = started
-                    .map(|partial| partial.snapshot())
-                    .or_else(|| error.cloned());
-                let reported: Usage = error.map_or_else(
-                    || {
-                        streamed
-                            .as_ref()
-                            .map_or_else(Usage::default, |streamed| streamed.usage)
-                    },
-                    |error| error.usage,
-                );
-                match streamed {
-                    Some(streamed) => failed_spend(
-                        &model.cost,
-                        &model_tokenizer(&model),
-                        &reported,
-                        &streamed,
-                        held.full,
-                    ),
+                let snapshot = started.map(|partial| partial.snapshot());
+                let Some(streamed) = snapshot.as_ref().or(error) else {
                     // The stream ended with no event: nothing is known.
-                    None => held.full,
-                }
+                    return held.full;
+                };
+                failed_spend(
+                    &model.cost,
+                    &model_tokenizer(&model),
+                    &error.unwrap_or(streamed).usage,
+                    streamed,
+                    held.full,
+                )
             });
             held.settle(spend).await;
             if let Some(last) = last {
@@ -216,15 +202,17 @@ fn gate_cancel_deferred(gate: Arc<BudgetGate>, inner: CancelDeferredFn) -> Cance
     })
 }
 
-/// What a request that is no chat request reserves and how long it may
-/// run: a side request (spec/README.md B6) of the agent, its worst case
-/// `bound` and no model request (a side request is no turn of the agent);
-/// `None` without a budget. `Err` is the refusal text.
-async fn reserve_other(
+/// Classifier and image requests are side requests (B6). Start the
+/// provider only after a grant or a pass. A timeout or missing usage
+/// settles the whole hold before the caller gets the answer.
+async fn run_other<T, F: Future<Output = T>>(
     gate: &Arc<BudgetGate>,
     label: String,
     bound: BudgetAmounts,
-) -> Result<Option<(super::Held, Option<Duration>)>, String> {
+    dispatch: impl FnOnce() -> F,
+    usage: impl FnOnce(&T) -> Option<&Usage>,
+    refused: impl FnOnce(String) -> T,
+) -> T {
     let reserved = gate
         .reserve(
             Use::Side,
@@ -239,22 +227,32 @@ async fn reserve_other(
             REQUEST_MIN_MS,
         )
         .await;
-    match reserved {
-        Ok(None) => Ok(None),
-        Err(error) => Err(notices::ledger_failed("the request was not sent", &error)),
-        Ok(Some(Reserved::Refused { refusal, report })) => Err(notices::request_refused(
-            notices::short_label(refusal, &report),
-        )),
-        Ok(Some(Reserved::Granted {
+    let (reservation, report) = match reserved {
+        Ok(Admission::Pass) => return dispatch().await,
+        Err(error) => return refused(notices::ledger_failed("the request was not sent", &error)),
+        Ok(Admission::Refused { short, .. }) => return refused(notices::request_refused(short)),
+        Ok(Admission::Granted {
             reservation,
             report,
-        })) => Ok(Some((
-            super::Held::start(gate, reservation.id, reservation.amount, Use::Side),
-            report
-                .deadline_ms
-                .map(|_| Duration::from_millis(reservation.amount.time_ms)),
-        ))),
-    }
+            ..
+        }) => (reservation, report),
+    };
+    let held = Held::start(gate, &reservation, Use::Side);
+    let call = dispatch();
+    let result = if report.deadline_ms.is_some() {
+        let after = Duration::from_millis(reservation.amount.time_ms);
+        let Ok(result) = tokio::time::timeout(after, call).await else {
+            let full = held.full;
+            held.settle(full).await;
+            return refused(notices::REQUEST_STOPPED.to_owned());
+        };
+        result
+    } else {
+        call.await
+    };
+    let spend = usage(&result).map_or(held.full, actual_spend);
+    held.settle(spend).await;
+    result
 }
 
 /// A classifier request reserves its worst case (its whole context window
@@ -295,26 +293,15 @@ fn gate_classify(gate: Arc<BudgetGate>, inner: ClassifyFn) -> ClassifyFn {
                 timestamp: now_millis(),
             };
             let label = format!("classify:{}/{}", model.provider, model.id);
-            let (held, stop_after) = match reserve_other(&gate, label, bound).await {
-                Ok(None) => return inner(&model, &context, options).await,
-                Ok(Some(granted)) => granted,
-                Err(text) => return refused(text),
-            };
-            let call = inner(&model, &context, options);
-            let result = match stop_after {
-                None => call.await,
-                Some(after) => {
-                    let Ok(result) = tokio::time::timeout(after, call).await else {
-                        let full = held.full;
-                        held.settle(full).await;
-                        return refused(notices::REQUEST_STOPPED.to_owned());
-                    };
-                    result
-                }
-            };
-            let spend = result.usage.as_ref().map_or(held.full, actual_spend);
-            held.settle(spend).await;
-            result
+            run_other(
+                &gate,
+                label,
+                bound,
+                || inner(&model, &context, options),
+                |result| result.usage.as_ref(),
+                refused,
+            )
+            .await
         }
         .boxed()
     })
@@ -351,26 +338,15 @@ fn gate_generate_images(gate: Arc<BudgetGate>, inner: GenerateImagesFn) -> Gener
                 timestamp: now_millis(),
             };
             let label = format!("images:{}/{}", model.provider, model.id);
-            let (held, stop_after) = match reserve_other(&gate, label, bound).await {
-                Ok(None) => return inner(&model, &context, options).await,
-                Ok(Some(granted)) => granted,
-                Err(text) => return refused(text),
-            };
-            let call = inner(&model, &context, options);
-            let result = match stop_after {
-                None => call.await,
-                Some(after) => {
-                    let Ok(result) = tokio::time::timeout(after, call).await else {
-                        let full = held.full;
-                        held.settle(full).await;
-                        return refused(notices::REQUEST_STOPPED.to_owned());
-                    };
-                    result
-                }
-            };
-            let spend = result.usage.as_ref().map_or(held.full, actual_spend);
-            held.settle(spend).await;
-            result
+            run_other(
+                &gate,
+                label,
+                bound,
+                || inner(&model, &context, options),
+                |result| result.usage.as_ref(),
+                refused,
+            )
+            .await
         }
         .boxed()
     })

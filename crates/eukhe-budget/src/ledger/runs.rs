@@ -9,8 +9,10 @@ use eukhe_types::budget::{
     PlanShare, BUDGET_AMOUNT_MAX,
 };
 
-use super::{resume, standing, Ledger, LedgerError, Locked, OpenMode, Standing};
-use crate::amounts::{add, dimension, limits_amounts, mask, to_amt, to_ask, unlimited};
+use super::{
+    resume, standing, step::checked_amounts, Ledger, LedgerError, Locked, OpenMode, Standing,
+};
+use crate::amounts::{add, dimension, mask, to_amt, to_ask, unlimited};
 use crate::record::{Account, Op, RunRecord, State};
 
 /// Where a renewal counts the run's spend from.
@@ -57,41 +59,30 @@ pub fn floor(
 /// puts the deadline `time_ms` from now, none removes it; every agent of
 /// the account works again.
 pub(super) fn renewed(
-    state: &State,
+    mut state: State,
     limits: &BudgetLimits,
     run: &RunRecord,
     now_ms: u64,
     mark: BudgetAmounts,
     program_runs: u64,
 ) -> Result<State, LedgerError> {
-    let amounts = limits_amounts(limits);
     let until = limits
         .time_ms
         .map_or(BUDGET_AMOUNT_MAX, |ms| now_ms.saturating_add(ms));
-    if until > BUDGET_AMOUNT_MAX
-        || BudgetDimension::ALL
-            .into_iter()
-            .any(|dimension| amounts.get(dimension) > BUDGET_AMOUNT_MAX)
-    {
-        return Err(LedgerError::TooLarge);
-    }
+    checked_amounts(limits, until)?;
     let total = add(state.account.spent, state.tally);
-    let account = Account {
-        free: mask(state.account.free, limits),
-        spent: mask(total, limits),
-        over: mask(state.account.over, limits),
-        until: BUDGET_AMOUNT_MAX,
-        ..state.account.clone()
-    };
+    state.account.free = mask(state.account.free, limits);
+    state.account.spent = mask(total, limits);
+    state.account.over = mask(state.account.over, limits);
+    state.account.until = BUDGET_AMOUNT_MAX;
     let acct = renew(
         &lims(limits),
         to_amt(mask(mark, limits)),
         now_ms,
-        &account.to_acct(),
+        &state.account.to_acct(),
     )?;
-    let mut next = state.clone();
-    let members = resume(std::mem::take(&mut next.members));
-    let account = Account::from_acct(&acct, std::mem::take(&mut next.account.holds), None);
+    let members = resume(state.members);
+    let account = Account::from_acct(&acct, state.account.holds, None);
     Ok(State {
         account,
         limits: *limits,
@@ -101,7 +92,7 @@ pub(super) fn renewed(
         mark,
         program_runs,
         plan: None,
-        ..next
+        ..state
     })
 }
 
@@ -109,51 +100,35 @@ pub(super) fn renewed(
 /// limits recorded as set by the principal: budget added to or limits put
 /// on the run (B16).
 pub(super) fn set_where_limited(
-    run: Option<&RunRecord>,
+    run: Option<RunRecord>,
     before: &BudgetLimits,
     after: &BudgetLimits,
 ) -> Option<RunRecord> {
     run.map(|run| RunRecord {
-        sources: BudgetDimension::ALL
-            .into_iter()
-            .filter(|dimension| before.get(*dimension).is_none() && after.get(*dimension).is_some())
-            .fold(run.sources.clone(), |sources, dimension| {
+        sources: super::step::new_limits(before, after)
+            .fold(run.sources, |sources, (dimension, _)| {
                 sources.with(dimension, LimitSource::Set)
             }),
-        ..run.clone()
+        ..run
     })
 }
 
 /// `state` with `agent` wrapping up at the plan share `plan`.
 pub(super) fn plan_wrapped(
-    state: &State,
+    mut state: State,
     agent: &str,
     plan: &PlanShare,
 ) -> Result<State, LedgerError> {
-    if !state.members.contains_key(agent) {
-        return Err(LedgerError::NotMember(agent.to_owned()));
-    }
-    let members = state
+    let member = state
         .members
-        .iter()
-        .map(|(name, current)| {
-            let member = if name == agent && current.phase == BudgetPhase::Working {
-                crate::record::Member {
-                    phase: BudgetPhase::WrapUp,
-                    short: None,
-                    ..current.clone()
-                }
-            } else {
-                current.clone()
-            };
-            (name.clone(), member)
-        })
-        .collect();
-    Ok(State {
-        members,
-        plan: Some(plan.clone()),
-        ..state.clone()
-    })
+        .get_mut(agent)
+        .ok_or_else(|| LedgerError::NotMember(agent.to_owned()))?;
+    if member.phase == BudgetPhase::Working {
+        member.phase = BudgetPhase::WrapUp;
+        member.short = None;
+    }
+    state.plan = Some(plan.clone());
+    Ok(state)
 }
 
 fn renew_op(
@@ -163,56 +138,30 @@ fn renew_op(
     run: RunRecord,
     mark: Mark,
     now: u64,
-) -> Result<Op, LedgerError> {
+) -> Op {
     match state {
-        None => Ok(Op::Open {
+        None => Op::Open {
             agent: session_id.to_owned(),
             limits,
             deadline_ms: limits.time_ms.map(|ms| now.saturating_add(ms)),
             parent: None,
             run: Some(run),
-        }),
-        Some(state) if !matches!(standing(state), Standing::Root) => {
-            Err(LedgerError::NotRoot(session_id.to_owned()))
-        }
+        },
         Some(state) => {
             let (mark, program_runs, next_run) = match mark {
                 Mark::Now => (add(state.account.spent, state.tally), 0, NextRun::default()),
                 Mark::Kept => (state.mark, state.program_runs, state.next_run.clone()),
             };
-            Ok(Op::Renew {
+            Op::Renew {
                 limits,
                 run,
                 now_ms: now,
                 mark,
                 program_runs,
                 next_run,
-            })
+            }
         }
     }
-}
-
-fn next_run_op(
-    state: Option<&State>,
-    session_id: &str,
-    change: impl FnOnce(&NextRun) -> NextRun,
-) -> Result<(Option<Op>, Op), LedgerError> {
-    let current = match state {
-        None => None,
-        Some(state) if !matches!(standing(state), Standing::Root) => {
-            return Err(LedgerError::NotRoot(session_id.to_owned()));
-        }
-        Some(state) => Some(state.next_run.clone()),
-    };
-    let open = current.is_none().then(|| Op::Open {
-        agent: session_id.to_owned(),
-        limits: BudgetLimits::default(),
-        deadline_ms: None,
-        parent: None,
-        run: None,
-    });
-    let next_run = change(&current.unwrap_or_default());
-    Ok((open, Op::NextRun { next_run }))
 }
 
 impl Ledger {
@@ -254,15 +203,31 @@ impl Ledger {
         run: RunRecord,
         mark: Mark,
     ) -> Result<BudgetReport, LedgerError> {
+        self.update_run(|state, now| {
+            (
+                None,
+                renew_op(state, &self.session_id, limits, run, mark, now),
+            )
+        })
+    }
+
+    /// Only a root can start or configure a run. With no record yet,
+    /// setting a future run writes an `Open` before the `NextRun`.
+    fn update_run(
+        &self,
+        change: impl FnOnce(Option<&State>, u64) -> (Option<Op>, Op),
+    ) -> Result<BudgetReport, LedgerError> {
         if self.link_path().is_file() {
             return Err(LedgerError::NotRoot(self.session_id.clone()));
         }
-        let Some(locked) = Locked::open(&self.path(), OpenMode::Create)? else {
-            return Err(LedgerError::NoBudget(self.session_id.clone()));
-        };
+        let locked = self.create_account()?;
         let now = (self.clock)();
-        let op = renew_op(locked.state(), &self.session_id, limits, run, mark, now)?;
-        let (locked, _) = locked.apply(op, now)?;
+        let state = locked.state();
+        if state.is_some_and(|state| !matches!(standing(state), Standing::Root)) {
+            return Err(LedgerError::NotRoot(self.session_id.clone()));
+        }
+        let (open, op) = change(state, now);
+        let locked = locked.apply_all(open.into_iter().chain([op]), now)?;
         Ok(locked.report(&self.session_id, &self.session_id, now))
     }
 
@@ -325,16 +290,21 @@ impl Ledger {
         &self,
         change: impl FnOnce(&NextRun) -> NextRun,
     ) -> Result<BudgetReport, LedgerError> {
-        if self.link_path().is_file() {
-            return Err(LedgerError::NotRoot(self.session_id.clone()));
-        }
-        let Some(locked) = Locked::open(&self.path(), OpenMode::Create)? else {
-            return Err(LedgerError::NoBudget(self.session_id.clone()));
-        };
-        let now = (self.clock)();
-        let (open, op) = next_run_op(locked.state(), &self.session_id, change)?;
-        let locked = locked.apply_all(open.into_iter().chain([op]), now)?;
-        Ok(locked.report(&self.session_id, &self.session_id, now))
+        self.update_run(|state, _| {
+            let (open, next_run) = if let Some(state) = state {
+                (None, change(&state.next_run))
+            } else {
+                let open = Op::Open {
+                    agent: self.session_id.clone(),
+                    limits: BudgetLimits::default(),
+                    deadline_ms: None,
+                    parent: None,
+                    run: None,
+                };
+                (Some(open), change(&NextRun::default()))
+            };
+            (open, Op::NextRun { next_run })
+        })
     }
 
     /// `agent`'s run reached its share of a plan's quota (`plan`): the
@@ -346,15 +316,11 @@ impl Ledger {
     /// [`LedgerError::NoBudget`], [`LedgerError::NotMember`], and the
     /// file's or the core's failures.
     pub fn plan_wrap(&self, agent: &str, plan: PlanShare) -> Result<BudgetReport, LedgerError> {
-        let (owner, locked) = self.lock()?;
-        let now = (self.clock)();
-        let (locked, _) = locked.apply(
-            Op::PlanWrap {
+        self.update(agent, |_, _| {
+            Some(Op::PlanWrap {
                 agent: agent.to_owned(),
                 plan,
-            },
-            now,
-        )?;
-        Ok(locked.report(&owner.session_id, agent, now))
+            })
+        })
     }
 }

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 /// What starts a provider request, or builds or fills the collection one
 /// goes through.
-const ENTRIES: [&str; 14] = [
+const ENTRIES: [&str; 15] = [
     ".stream(",
     ".stream_simple(",
     ".complete(",
@@ -23,6 +23,7 @@ const ENTRIES: [&str; 14] = [
     ".generate_images(",
     "create_models(",
     "create_pi_models(",
+    "provider_command::load_models(",
     ".set_provider(",
     "Models::new(",
     "SettingsSummarizer::new(",
@@ -45,7 +46,7 @@ const DAEMON: &str = "BudgetGate::daemon (the daemon account)";
 const GATED: &[(&str, &str, usize, &str)] = &[
     ("crates/eukhe-cli/src/chat_command.rs", "SettingsSummarizer::in_process(", 1, "the shared chat's compactor: SettingsSummarizer's default gate, BudgetGate::daemon"),
     ("crates/eukhe-cli/src/headless_session.rs", "SettingsSummarizer::in_process(", 1, "SettingsSummarizer::for_session(the session whose chat it compacts)"),
-    ("crates/eukhe-cli/src/models_refresh_command.rs", "create_models(", 1, DAEMON),
+    ("crates/eukhe-cli/src/models_refresh_command.rs", "provider_command::load_models(", 1, DAEMON),
     ("crates/eukhe-cli/src/provider_command.rs", "create_models(", 1, DAEMON),
     ("crates/eukhe-cli/src/tiny_command.rs", "create_models(", 1, DAEMON),
     ("crates/eukhe-core/src/durable/acceptance/evidence.rs", ".complete_simple(", 1, SESSION),

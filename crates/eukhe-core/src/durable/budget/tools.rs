@@ -9,14 +9,14 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eukhe_budget::{Reserved, Use, PROGRAM_LABEL, TOOL_MIN_MS};
+use eukhe_budget::{Use, PROGRAM_LABEL, TOOL_MIN_MS};
 use eukhe_chord::context::{with_cancel, Context};
 use eukhe_durable::harness::types::{ToolExecute, ToolExecutionResult};
 use eukhe_types::budget::BudgetAmounts;
 use futures::FutureExt as _;
 
 use super::notices::{self, NoticeKind};
-use super::{BudgetGate, Held};
+use super::{Admission, BudgetGate, Held};
 use crate::durable::tool_contract;
 
 /// What one tool call asks: the call, and longer than any call blocks. A
@@ -76,22 +76,21 @@ impl BudgetGate {
             )
             .await;
         let (reservation, report) = match reserved {
-            Ok(None) => return ToolOutcome::Ran(run(cx).await),
+            Ok(Admission::Pass) => return ToolOutcome::Ran(run(cx).await),
             Err(error) => {
                 return ToolOutcome::Refused(notices::ledger_failed(
                     "this tool call was not run",
                     &error,
                 ))
             }
-            Ok(Some(Reserved::Refused { refusal, report })) => {
-                return ToolOutcome::Refused(notices::tool_refused(notices::short_label(
-                    refusal, &report,
-                )))
+            Ok(Admission::Refused { short, .. }) => {
+                return ToolOutcome::Refused(notices::tool_refused(short))
             }
-            Ok(Some(Reserved::Granted {
+            Ok(Admission::Granted {
                 reservation,
                 report,
-            })) => (reservation, report),
+                ..
+            }) => (reservation, report),
         };
         if reservation.low {
             let keep = self.keep();
@@ -99,7 +98,7 @@ impl BudgetGate {
                 notices::low_text(&report, keep)
             });
         }
-        let held = Held::start(self, reservation.id, reservation.amount, Use::Work);
+        let held = Held::start(self, &reservation, Use::Work);
         let outcome = if report.deadline_ms.is_none() {
             ToolOutcome::Ran(run(cx).await)
         } else {

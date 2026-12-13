@@ -41,7 +41,8 @@ use eukhe_ai::utils::context_tokens::{context_tokens, message_tokens, model_toke
 use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
 use eukhe_ai::utils::retry::BUDGET_REFUSAL_DIAGNOSTIC;
 use eukhe_budget::{
-    actual_spend, worst_case_cost_micros, RequestBound, Reserved, Use, FINAL_MIN_MS, REQUEST_MIN_MS,
+    actual_spend, worst_case_cost_micros, RequestBound, Reservation, Use, FINAL_MIN_MS,
+    REQUEST_MIN_MS,
 };
 use eukhe_chord::context::{AbortController, AbortSignal};
 use eukhe_durable::harness::generation::IDEMPOTENCY_KEY_HEADER;
@@ -57,7 +58,7 @@ use futures::StreamExt as _;
 
 use super::notices::{self, NoticeKind};
 use super::runs::{Checked, SeenModel};
-use super::{BudgetGate, Held};
+use super::{Admission, BudgetGate, Held};
 use crate::durable::rlm::now_millis;
 
 /// Chat-template framing charged per locally counted message (as
@@ -373,6 +374,15 @@ fn request_key(options: &impl GatedOptions) -> Option<String> {
 pub(super) type Row<O> =
     Arc<dyn Fn(&Model, &TranscriptContext, O) -> AssistantMessageEventStream + Send + Sync>;
 
+impl From<&Model> for SeenModel {
+    fn from(model: &Model) -> Self {
+        Self {
+            provider: model.provider.as_str().to_owned(),
+            priced: model.cost.input > 0.0 || model.cost.output > 0.0,
+        }
+    }
+}
+
 /// How a sent request's stream ended.
 enum End {
     Done {
@@ -396,8 +406,7 @@ pub(super) struct Request<O> {
 /// was asked for: its granted time runs from then (the ledger granted it
 /// no earlier), not from when it was sent.
 struct Granted {
-    id: u64,
-    amount: BudgetAmounts,
+    reservation: Reservation,
     use_: Use,
     report: BudgetReport,
     context: TranscriptContext,
@@ -424,11 +433,11 @@ struct Again {
 }
 
 /// What a sent request is, for what its stop at its granted time does.
-enum Turn {
+enum Turn<O> {
     /// A side request: it ends with the budget's error.
     Side,
     /// An agent's work turn: stopped, it is sent again as its final answer.
-    Work(Finale),
+    Work { finale: Finale, options: O },
     /// An agent's final answer: it ends with the budget's error.
     Final(Opened),
 }
@@ -825,13 +834,12 @@ impl<O: GatedOptions> Request<O> {
     /// Reserve, send what was granted, forward its events and settle.
     pub(super) async fn run(self, context: TranscriptContext, mut options: O) {
         let model = &self.model;
-        let max_output = self.max_output();
         let facts = self.cost_facts(&options);
         let want_cap = options
             .stream()
             .max_tokens
-            .unwrap_or(max_output)
-            .clamp(1, max_output);
+            .unwrap_or(facts.max_output)
+            .clamp(1, facts.max_output);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -843,58 +851,39 @@ impl<O: GatedOptions> Request<O> {
         };
         let tokenizer = model_tokenizer(model);
         let input = prompt_tokens(&tokenizer, context.messages());
-        let (own_keep, caps, work) = offers(&facts, input, want_cap, deadline_ms);
+        let (own_keep, caps, mut offered) = offers(&facts, input, want_cap, deadline_ms);
         // An agent turn leaves its own final answer free; any other request
         // of the agent is a side request: it leaves the reserve of the
         // agent's last turn and is no turn (it holds no model request).
         let agent_turn = declares_tools(&context);
-        let target = format!("{}/{}", model.provider, model.id);
-        let (use_, keep, offered) = if agent_turn {
+        let mut finale = Finale {
+            input,
+            target: format!("{}/{}", model.provider, model.id),
+            again: None,
+        };
+        let (use_, keep) = if agent_turn {
             self.gate.set_keep(own_keep);
             self.gate.step_started(now_millis());
-            if let Some(smallest) = work.last() {
-                *self
-                    .gate
-                    .turn
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = *smallest;
-            }
-            (Use::Work, own_keep, work)
-        } else {
-            let side = work
-                .into_iter()
-                .map(|amount| BudgetAmounts {
-                    requests: 0,
-                    ..amount
-                })
-                .collect();
-            (Use::Side, self.gate.keep(), side)
-        };
-        if agent_turn {
+            // offers always starts with the requested cap.
+            let first = offered[offered.len() - 1];
+            *self
+                .gate
+                .turn
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = first;
             let gate = Arc::clone(&self.gate);
-            let seen = SeenModel {
-                provider: model.provider.as_str().to_owned(),
-                priced: model.cost.input > 0.0 || model.cost.output > 0.0,
-            };
-            let first = offered.last().copied().unwrap_or_default();
+            let seen = SeenModel::from(model);
             let checked =
-                tokio::task::spawn_blocking(move || gate.check_work(&seen, first, keep)).await;
+                tokio::task::spawn_blocking(move || gate.check_work(&seen, first, own_keep))
+                    .await
+                    .unwrap_or_else(|error| Err(self.gate.task_failed(error).into()));
             match checked {
                 Err(error) => {
-                    let error = self.gate.task_failed(error);
                     return self.refuse(notices::ledger_failed("the request was not sent", &error));
                 }
-                Ok(Err(error)) => {
-                    return self.refuse(notices::ledger_failed("the request was not sent", &error));
-                }
-                Ok(Ok(Checked::Go)) => {}
-                Ok(Ok(Checked::Floor(text))) => return self.refuse(text),
-                Ok(Ok(Checked::Plan(plan))) => {
-                    let finale = Finale {
-                        input,
-                        target,
-                        again: None,
-                    };
+                Ok(Checked::Go) => {}
+                Ok(Checked::Floor(text)) => return self.refuse(text),
+                Ok(Checked::Plan(plan)) => {
                     return self
                         .final_answer(context, options, &tokenizer, finale, Opened::No, |cap| {
                             notices::plan_wrap_text(&plan, cap)
@@ -902,79 +891,78 @@ impl<O: GatedOptions> Request<O> {
                         .await;
                 }
             }
-        }
-        // What an agent turn asks again when it is stopped at a granted
-        // time the deadline cut.
-        let asked = agent_turn.then(|| offered.clone());
+            (Use::Work, own_keep)
+        } else {
+            for offer in &mut offered {
+                offer.requests = 0;
+            }
+            (Use::Side, self.gate.keep())
+        };
         let asked_at = tokio::time::Instant::now();
         let reserved = self
             .gate
             .reserve(
                 use_,
-                format!("model:{target}"),
+                format!("model:{}", finale.target),
                 request_key(&options),
                 keep,
                 offered,
                 REQUEST_MIN_MS,
             )
             .await;
-        let (granted, again) = match reserved {
-            Ok(None) => return self.pass(&context, options).await,
+        let (granted, turn) = match reserved {
+            Ok(Admission::Pass) => return self.pass(&context, options).await,
             Err(error) => {
                 return self.refuse(notices::ledger_failed("the request was not sent", &error))
             }
-            Ok(Some(Reserved::Granted {
+            Ok(Admission::Granted {
                 reservation,
                 report,
-            })) => {
+                offers,
+            }) => {
                 options.stream_mut().max_tokens = Some(caps[reservation.index]);
                 // The agent reads that it runs low in its next request: this
                 // one is built.
-                if agent_turn && reservation.low {
-                    let keep = self.gate.keep();
-                    self.gate.tell_next(NoticeKind::Low, &report, || {
-                        notices::low_text(&report, keep)
-                    });
-                }
-                let again = asked
-                    .filter(|offers| reservation.amount.time_ms < offers[reservation.index].time_ms)
-                    .map(|offers| Again { keep, offers });
+                let turn = if agent_turn {
+                    if reservation.low {
+                        let keep = self.gate.keep();
+                        self.gate.tell_next(NoticeKind::Low, &report, || {
+                            notices::low_text(&report, keep)
+                        });
+                    }
+                    // Ask again only when the deadline cut the granted time.
+                    if reservation.amount.time_ms < offers[reservation.index].time_ms {
+                        finale.again = Some(Again { keep, offers });
+                    }
+                    // A stopped turn's final answer needs the options without
+                    // this request's stop signal.
+                    Turn::Work {
+                        finale,
+                        options: options.clone(),
+                    }
+                } else {
+                    Turn::Side
+                };
                 let granted = Granted {
-                    id: reservation.id,
-                    amount: reservation.amount,
+                    reservation,
                     use_,
                     report,
                     context,
                     asked: asked_at,
                 };
-                (granted, again)
+                (granted, turn)
             }
-            Ok(Some(Reserved::Refused { refusal, report })) => {
-                let short = notices::short_label(refusal, &report);
+            Ok(Admission::Refused { short, report }) => {
                 if !agent_turn {
                     return self.refuse(notices::request_refused(short));
                 }
                 // An agent turn: its final answer, from what the reserve kept.
-                let finale = Finale {
-                    input,
-                    target,
-                    again: None,
-                };
                 return self
                     .final_answer(context, options, &tokenizer, finale, Opened::No, |cap| {
                         notices::wrap_up_text(short, &report, cap)
                     })
                     .await;
             }
-        };
-        let turn = if agent_turn {
-            Turn::Work(Finale {
-                input,
-                target,
-                again,
-            })
-        } else {
-            Turn::Side
         };
         if let Some(stopped) = self.send(granted, &tokenizer, options, turn).await {
             let Stopped {
@@ -1021,21 +1009,20 @@ impl<O: GatedOptions> Request<O> {
             )
             .await;
         match asked {
-            Ok(Some(Reserved::Refused { refusal, report })) => {
-                (notices::short_label(refusal, &report), report)
-            }
+            Ok(Admission::Refused { short, report }) => (short, report),
             // Budget was added since the turn was granted: work fits again,
             // but the turn is cut. The grant goes back unspent.
-            Ok(Some(Reserved::Granted {
+            Ok(Admission::Granted {
                 reservation,
                 report,
-            })) => {
-                Held::start(&self.gate, reservation.id, reservation.amount, Use::Work)
+                ..
+            }) => {
+                Held::start(&self.gate, &reservation, Use::Work)
                     .settle(BudgetAmounts::default())
                     .await;
                 (time, self.gate.reports.borrow().clone().unwrap_or(report))
             }
-            Ok(None) => (time, report),
+            Ok(Admission::Pass) => (time, report),
             Err(error) => {
                 tracing::warn!(%error, "the stopped turn's work was not asked again");
                 (time, report)
@@ -1100,15 +1087,14 @@ impl<O: GatedOptions> Request<O> {
             )
             .await;
         match answered {
-            Ok(None) => self.pass(&context, options).await,
+            Ok(Admission::Pass) => self.pass(&context, options).await,
             Err(error) => self.refuse(notices::ledger_failed("the request was not sent", &error)),
-            Ok(Some(Reserved::Refused { refusal, report })) => self.refuse(
-                notices::request_refused(notices::short_label(refusal, &report)),
-            ),
-            Ok(Some(Reserved::Granted {
+            Ok(Admission::Refused { short, .. }) => self.refuse(notices::request_refused(short)),
+            Ok(Admission::Granted {
                 reservation,
                 report: granted,
-            })) => {
+                ..
+            }) => {
                 let cap = final_caps[reservation.index];
                 let notice = notice(cap);
                 self.gate
@@ -1122,8 +1108,7 @@ impl<O: GatedOptions> Request<O> {
                 options.stream_mut().max_tokens = Some(cap);
                 let context = TranscriptContext::from_normalized_messages(messages);
                 let granted = Granted {
-                    id: reservation.id,
-                    amount: reservation.amount,
+                    reservation,
                     use_: Use::Final,
                     report: granted,
                     context,
@@ -1149,11 +1134,10 @@ impl<O: GatedOptions> Request<O> {
         granted: Granted,
         tokenizer: &Tokenizer,
         mut options: O,
-        mut turn: Turn,
+        mut turn: Turn<O>,
     ) -> Option<Stopped<O>> {
         let Granted {
-            id,
-            amount,
+            reservation,
             use_,
             report,
             context,
@@ -1164,13 +1148,7 @@ impl<O: GatedOptions> Request<O> {
         // counted from when it was asked for.
         let stop_at = report
             .deadline_ms
-            .map(|_| asked + Duration::from_millis(amount.time_ms));
-        // The options a stopped work turn's final answer is sent with:
-        // without this request's stop signal.
-        let unstopped = match turn {
-            Turn::Work(_) => Some(options.clone()),
-            Turn::Side | Turn::Final(_) => None,
-        };
+            .map(|_| asked + Duration::from_millis(reservation.amount.time_ms));
         let stopper = AbortController::new();
         if stop_at.is_some() {
             let request = &mut options.stream_mut().request;
@@ -1179,7 +1157,7 @@ impl<O: GatedOptions> Request<O> {
                 None => stopper.signal(),
             });
         }
-        let held = Held::start(&self.gate, id, amount, use_);
+        let held = Held::start(&self.gate, &reservation, use_);
         let sent = tokio::time::Instant::now();
         let mut events = (self.inner)(model, &context, options).events();
         let stop = async {
@@ -1218,7 +1196,7 @@ impl<O: GatedOptions> Request<O> {
                     started = Some(partial.clone());
                     match turn {
                         Turn::Final(Opened::Yes | Opened::Streamed(_)) => {}
-                        Turn::Side | Turn::Work(_) | Turn::Final(Opened::No) => {
+                        Turn::Side | Turn::Work { .. } | Turn::Final(Opened::No) => {
                             self.sink.push(AssistantMessageEvent::Start { partial });
                         }
                     }
@@ -1238,7 +1216,7 @@ impl<O: GatedOptions> Request<O> {
                         Turn::Final(Opened::Streamed(streamed)) => {
                             self.sink.push(streamed.follow(event));
                         }
-                        Turn::Side | Turn::Work(_) | Turn::Final(Opened::No | Opened::Yes) => {
+                        Turn::Side | Turn::Work { .. } | Turn::Final(Opened::No | Opened::Yes) => {
                             seen.see(&event);
                             self.sink.push(event);
                         }
@@ -1250,57 +1228,37 @@ impl<O: GatedOptions> Request<O> {
         // Settle before the consumer sees the end: its next request finds
         // what this one did not spend free again.
         let (spend, last) = match end {
-            End::Done { reason, message } => match (reason, message.deferred.as_ref()) {
+            End::Done {
+                reason,
+                mut message,
+            } => {
                 // The response comes later, through its handle: the
                 // reservation stays open until the fetch settles it.
-                (DoneReason::Deferred, Some(handle)) => {
+                if let (DoneReason::Deferred, Some(handle)) = (reason, message.deferred.as_ref()) {
                     self.gate.park_deferred(deferred_key(handle), held);
                     self.sink
                         .push(AssistantMessageEvent::Done { reason, message });
                     self.sink.end(None);
                     return None;
                 }
-                (
-                    DoneReason::Stop
-                    | DoneReason::Length
-                    | DoneReason::ToolUse
-                    | DoneReason::Deferred,
-                    _,
-                ) => {
-                    // One of the agent's own requests ended with its
-                    // response: its final answer's time follows it (B14).
-                    match &turn {
-                        Turn::Work(_) | Turn::Final(_) => {
-                            let ms = sent.elapsed().as_millis();
-                            self.gate
-                                .request_ended(u64::try_from(ms).unwrap_or(u64::MAX));
-                        }
-                        Turn::Side => {}
+                // Only an agent's own response updates its longest request
+                // (B14) and whether its last reply was a final answer.
+                if !matches!(turn, Turn::Side) {
+                    let ms = sent.elapsed().as_millis();
+                    self.gate
+                        .request_ended(u64::try_from(ms).unwrap_or(u64::MAX));
+                    if let Turn::Final(Opened::Streamed(streamed)) = &turn {
+                        message = streamed.finish(message);
                     }
-                    let message = match &turn {
-                        Turn::Final(Opened::Streamed(streamed)) => streamed.finish(message),
-                        Turn::Side | Turn::Work(_) | Turn::Final(Opened::No | Opened::Yes) => {
-                            message
-                        }
-                    };
-                    // The agent's last delivered reply: its final answer
-                    // when one ended with its text, a work turn's else.
-                    let answered = match turn {
-                        Turn::Final(_) => {
-                            Some(matches!(reason, DoneReason::Stop | DoneReason::Length))
-                        }
-                        Turn::Work(_) => Some(false),
-                        Turn::Side => None,
-                    };
-                    if let Some(answered) = answered {
-                        self.gate.final_answered.store(answered, Ordering::Relaxed);
-                    }
-                    (
-                        actual_spend(&message.usage),
-                        Some(AssistantMessageEvent::Done { reason, message }),
-                    )
+                    let answered = matches!(turn, Turn::Final(_))
+                        && matches!(reason, DoneReason::Stop | DoneReason::Length);
+                    self.gate.final_answered.store(answered, Ordering::Relaxed);
                 }
-            },
+                (
+                    actual_spend(&message.usage),
+                    Some(AssistantMessageEvent::Done { reason, message }),
+                )
+            }
             End::Failed(last) => {
                 let spend = match &started {
                     None => BudgetAmounts {
@@ -1322,11 +1280,11 @@ impl<O: GatedOptions> Request<O> {
                 };
                 if timed_out {
                     held.settle(spend).await;
-                    return match (turn, unstopped) {
+                    return match turn {
                         // The turn is sent again as the final answer, from
                         // what the reserve kept, into the message the
                         // consumer holds.
-                        (Turn::Work(finale), Some(options)) => {
+                        Turn::Work { finale, options } => {
                             let opened = match started {
                                 Some(partial) if content => Opened::Streamed(Box::new(
                                     Streamed::cut(partial, seen, &self.sink),
@@ -1342,7 +1300,7 @@ impl<O: GatedOptions> Request<O> {
                                 report: self.gate.reports.borrow().clone().unwrap_or(report),
                             })
                         }
-                        (Turn::Work(_) | Turn::Side | Turn::Final(_), _) => {
+                        Turn::Side | Turn::Final(_) => {
                             self.refuse(notices::REQUEST_STOPPED.to_owned());
                             None
                         }

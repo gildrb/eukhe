@@ -639,15 +639,20 @@ impl BudgetGate {
         let auth = core_auth(facts.auth);
         let presets = names
             .iter()
-            .map(|name| match entry(&facts.presets, name) {
-                Value::Null => match name.as_str() {
-                    "quick" => Ok(run_limits(&core::preset(core::Scale::Quick, kind, auth)?)),
-                    "deep" => Ok(run_limits(&core::preset(core::Scale::Deep, kind, auth)?)),
-                    _ => Err(RunError::Preset(name.clone())),
-                },
-                preset => layer(&format!("presets.{name}"), preset),
+            .map(|name| {
+                let preset = entry(&facts.presets, name);
+                if !preset.is_null() {
+                    return layer(&format!("presets.{name}"), preset)
+                        .map(|limits| core_lims(&limits));
+                }
+                let scale = match name.as_str() {
+                    "quick" => core::Scale::Quick,
+                    "deep" => core::Scale::Deep,
+                    _ => return Err(RunError::Preset(name.clone())),
+                };
+                Ok(core::preset(scale, kind, auth)?)
             })
-            .collect::<Result<Vec<RunLimits>, RunError>>()?;
+            .collect::<Result<Vec<_>, RunError>>()?;
         let own = layer(
             &format!("profile.{}", start.kind.slug()),
             entry(&facts.profile, start.kind.slug()),
@@ -661,7 +666,7 @@ impl BudgetGate {
                 kind,
                 auth,
                 &core_lims(&asked.over(standing)),
-                &presets.iter().map(core_lims).collect::<Vec<_>>(),
+                &presets,
                 &core_lims(&own),
             )
         };
@@ -867,13 +872,13 @@ impl BudgetGate {
 /// ask below the floor keeps its own).
 fn clipped(first: BudgetAmounts, limits: &BudgetLimits, keep: BudgetAmounts) -> BudgetAmounts {
     match limits.time_ms {
-        Some(limit) if first.time_ms > REQUEST_MIN_MS => BudgetAmounts {
+        Some(limit) => BudgetAmounts {
             time_ms: first
                 .time_ms
                 .min(limit.saturating_sub(keep.time_ms).max(REQUEST_MIN_MS)),
             ..first
         },
-        Some(_) | None => first,
+        None => first,
     }
 }
 
