@@ -43,7 +43,6 @@
     clippy::struct_excessive_bools,
     clippy::struct_field_names
 )]
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -51,6 +50,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+#[path = "support/command_client.rs"]
+mod command_client;
+#[path = "support/listed_sessions.rs"]
+mod listed_sessions;
 #[path = "support/supervisor.rs"]
 mod supervisor;
 use supervisor::spawn_supervisor;
@@ -58,89 +61,7 @@ use supervisor::spawn_supervisor;
 const TASK: &str = "keep the lane alive until merged";
 
 /// One client connection over the supervisor socket.
-struct Client {
-    reader: BufReader<std::os::unix::net::UnixStream>,
-    writer: std::os::unix::net::UnixStream,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(5);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn request(&mut self, id: &str, command: &Value) -> Value {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer
-            .write_all(line.as_bytes())
-            .unwrap_or_else(|error| panic!("write command {id}: {error}"));
-        let deadline = Instant::now() + Duration::from_mins(5);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-        }
-    }
-
-    /// The active sessions the supervisor lists (active id + session id).
-    fn listed_sessions(&mut self) -> Vec<(String, String)> {
-        let response = self.request("list", &json!({ "type": "list" }));
-        assert_eq!(response["success"], true, "list failed: {response}");
-        response["data"]["sessions"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .iter()
-            .map(|summary| {
-                (
-                    summary["id"].as_str().unwrap_or_default().to_string(),
-                    summary["sessionId"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string(),
-                )
-            })
-            .collect()
-    }
-}
+type Client = command_client::Client<300, 300>;
 
 /// One faux-scripted session over the daemon: its identities — the active
 /// id (the worker's addressable id) and the durable session id (the
@@ -163,7 +84,7 @@ fn create_session(
 ) -> Session {
     let sessions_dir = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions_dir).expect("session dir");
-    let created = client.request(
+    let created = client.exchange(
         id,
         &json!({
             "type": "create",
@@ -294,7 +215,7 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
     // The first daemon generation: sessions A (`/auto` + heartbeat) and B
     // (heartbeat) over one supervisor.
     let supervisor = spawn_supervisor(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let a = create_session(&mut client, "c-a", &dir, &agent_dir, &script, "stop-lane-a");
     let b = create_session(&mut client, "c-b", &dir, &agent_dir, &script, "stop-lane-b");
 
@@ -322,7 +243,7 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
 
     // A: the zombie-orchestrator shape — an autonomous run plus a
     // lane-liveness heartbeat.
-    let started = client.request(
+    let started = client.exchange(
         "a-auto",
         &json!({
             "type": "prompt_and_wait",
@@ -336,7 +257,7 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
             .is_some_and(|run| run["enabled"] == true),
         "the started run persisted its state"
     );
-    let heartbeat = client.request(
+    let heartbeat = client.exchange(
         "a-hb",
         &json!({
             "type": "heartbeat_set",
@@ -352,7 +273,7 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
     assert_eq!(a.job_status().as_deref(), Some("active"));
 
     // B: the crashed sibling — a heartbeat, no stop.
-    let heartbeat = client.request(
+    let heartbeat = client.exchange(
         "b-hb",
         &json!({
             "type": "heartbeat_set",
@@ -369,7 +290,7 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
 
     // THE STOP: A dies through the wire kill. Its jobs cancel durably
     // (TS cancelScheduledJobsForSession) and its file archives.
-    let killed = client.request(
+    let killed = client.exchange(
         "a-kill",
         &json!({ "type": "kill", "activeSessionId": a.active_id }),
     );
@@ -450,7 +371,7 @@ fn kill_cancels_auto_and_heartbeat_and_no_wake_revives_the_session() {
     // The second generation: the adoption scan must finish A's stop (the
     // tombstone) and relaunch B (the plain crash).
     let supervisor = spawn_supervisor(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
 
     // The tombstoned stop finishes instead of relaunching: the planted
     // descriptor goes away.

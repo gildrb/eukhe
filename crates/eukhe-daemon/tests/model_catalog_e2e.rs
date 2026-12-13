@@ -2,12 +2,13 @@
 //! daemon's `get_model_catalog` command must serve the local registry
 //! snapshot (the built-in catalog plus models.json, with the providers
 //! that have configured auth).
-use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
+#[path = "support/command_client.rs"]
+mod command_client;
 #[path = "support/daemon.rs"]
 mod daemon;
 #[path = "support/process.rs"]
@@ -35,68 +36,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, package_dir: &Path) -> Daem
     )
 }
 
-struct Client {
-    reader: BufReader<std::os::unix::net::UnixStream>,
-    writer: std::os::unix::net::UnixStream,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(1);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn request(&mut self, id: &str, command: &Value) -> Value {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer
-            .write_all(line.as_bytes())
-            .unwrap_or_else(|error| panic!("write command {id}: {error}"));
-        let deadline = Instant::now() + Duration::from_mins(2);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-        }
-    }
-}
+type Client = command_client::Client<60, 120>;
 
 fn write_models_json(agent_dir: &Path, base_url: &str) {
     std::fs::create_dir_all(agent_dir).expect("agent dir");
@@ -130,7 +70,7 @@ fn write_models_json(agent_dir: &Path, base_url: &str) {
 /// catalog with the configured providers.
 fn served_catalog(client: &mut Client, dir: &Path, agent_dir: &Path) -> Value {
     let session_dir = agent_dir.join("sessions");
-    let created = client.request(
+    let created = client.exchange(
         "create-1",
         &json!({
             "type": "create",
@@ -148,7 +88,7 @@ fn served_catalog(client: &mut Client, dir: &Path, agent_dir: &Path) -> Value {
         .or_else(|| created["data"]["sessionId"].as_str())
         .expect("session id")
         .to_string();
-    let response = client.request(
+    let response = client.exchange(
         "catalog-1",
         &json!({ "type": "get_model_catalog", "activeSessionId": session_id }),
     );
@@ -207,7 +147,7 @@ fn a_bundle_without_a_compiled_model_still_lists_it() {
     )
     .expect("write auth.json");
     let supervisor = spawn_supervisor(&socket, &agent_dir, &package_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let data = served_catalog(&mut client, dir, &agent_dir);
     let haiku = data["models"]
         .as_array()
@@ -246,7 +186,7 @@ fn daemon_serves_the_local_catalog() {
     write_models_json(&agent_dir, "http://127.0.0.1:9/v1");
     // An install without a bundled catalog: the compiled catalog serves.
     let supervisor = spawn_supervisor(&socket, &agent_dir, &dir.join("package"));
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let data = served_catalog(&mut client, dir, &agent_dir);
     let models = data["models"].as_array().expect("models array");
     assert!(

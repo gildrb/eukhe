@@ -22,13 +22,13 @@
 //! its own supervisor's workers started (found while the supervisor
 //! lives, so a kernel orphaned by the leak stays followed), so the kernels
 //! of other runs on the same box never interfere.
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::json;
 
+#[path = "support/command_client.rs"]
+mod command_client;
 #[path = "support/daemon.rs"]
 mod daemon;
 #[path = "support/process.rs"]
@@ -114,73 +114,7 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, lost_window_ms: &str) -> Da
 }
 
 /// JSONL supervisor client (command envelopes, id-matched responses).
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> (Self, Value) {
-        let stream =
-            eukhe_types::platform::transport::connect_std(socket).expect("connect supervisor");
-        let writer = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-        };
-        let hello = client.read_line();
-        (client, hello)
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        self.write_line(&json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        }));
-    }
-
-    fn write_line(&mut self, value: &Value) {
-        let mut line = serde_json::to_string(value).expect("serialize line");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(4);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-        }
-    }
-}
+type Client = command_client::Client<120, 240>;
 
 /// A faux script whose single turn runs one python cell that writes a
 /// receipt: the turn boots the session's kernel and proves it executed

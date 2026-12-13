@@ -46,12 +46,12 @@
     clippy::struct_excessive_bools,
     clippy::struct_field_names
 )]
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+#[path = "support/command_client.rs"]
+mod command_client;
 #[path = "support/supervisor.rs"]
 mod supervisor;
 use supervisor::process::Daemon;
@@ -61,74 +61,8 @@ use supervisor::spawn_supervisor;
 #[path = "../../eukhe-cli/tests/support/durable_store.rs"]
 mod durable_store;
 
-/// One client connection: request/response plus every session event that
-/// streamed while the response was outstanding.
-struct Client {
-    reader: BufReader<std::os::unix::net::UnixStream>,
-    writer: std::os::unix::net::UnixStream,
-}
-
-impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(5);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer
-            .write_all(line.as_bytes())
-            .unwrap_or_else(|error| panic!("write command {id}: {error}"));
-    }
-
-    /// The response for `id`, skipping every session event on the way.
-    fn request(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(5);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-        }
-    }
-}
+/// Each response skips earlier session events on the connection.
+type Client = command_client::Client<300, 300>;
 
 /// The harness: a supervisor, a faux-scripted session over the real agent
 /// engine (compaction enabled with a tiny keep window so a manual compact
@@ -160,7 +94,7 @@ fn setup(name: &str) -> Harness {
     .expect("write faux script");
     let socket = dir.path().join(format!("{name}.sock"));
     let supervisor = spawn_supervisor(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     client.send_command(
         "c1",
         &json!({
@@ -173,7 +107,7 @@ fn setup(name: &str) -> Harness {
             },
         }),
     );
-    let created = client.request("c1");
+    let created = client.read_response("c1");
     assert_eq!(created["success"], true, "create failed: {created}");
     let session_id = created["data"]["activeSessionId"]
         .as_str()
@@ -311,7 +245,7 @@ fn imported_session_compacts() {
             "cwdOverride": harness.dir.path().to_string_lossy(),
         }),
     );
-    let imported = harness.client.request("i-1");
+    let imported = harness.client.read_response("i-1");
     assert_eq!(imported["success"], true, "import failed: {imported}");
     assert_eq!(imported["data"], json!({ "cancelled": false }));
 
@@ -350,7 +284,7 @@ fn imported_session_compacts() {
             "message": "one turn on the imported session",
         }),
     );
-    let turned = harness.client.request("p-1");
+    let turned = harness.client.read_response("p-1");
     assert_eq!(turned["success"], true, "prompt failed: {turned}");
 
     // Compact: must run (TS parity), not refuse as too short.
@@ -358,7 +292,7 @@ fn imported_session_compacts() {
         "cp-1",
         &json!({ "type": "compact", "activeSessionId": harness.session_id }),
     );
-    let compact = harness.client.request("cp-1");
+    let compact = harness.client.read_response("cp-1");
     assert_eq!(
         compact["success"], true,
         "the imported session must compact: {compact}"

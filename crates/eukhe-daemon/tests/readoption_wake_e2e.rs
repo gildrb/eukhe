@@ -42,15 +42,18 @@
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+#[path = "support/command_client.rs"]
+mod command_client;
 #[path = "support/daemon.rs"]
 mod daemon;
+#[path = "support/listed_sessions.rs"]
+mod listed_sessions;
 #[path = "support/process.rs"]
 mod process;
 use daemon::supervisor_command;
@@ -190,90 +193,11 @@ fn serve(mut stream: TcpStream, next: &AtomicUsize) -> std::io::Result<()> {
     )
 }
 
-struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-}
+type Client = command_client::Client<120, 120>;
 
 impl Client {
-    fn connect(socket: &Path) -> Client {
-        let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
-        let writer = stream.try_clone().expect("clone");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer,
-        };
-        let hello = client.read_line();
-        assert_eq!(hello["type"], "daemon_hello");
-        client
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_mins(2);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
-        }
-    }
-
-    fn request(&mut self, id: &str, command: &Value) -> Value {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize");
-        line.push('\n');
-        self.writer
-            .write_all(line.as_bytes())
-            .unwrap_or_else(|error| panic!("write command {id}: {error}"));
-        let deadline = Instant::now() + Duration::from_mins(2);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(Value::as_str) == Some(id) {
-                return line;
-            }
-        }
-    }
-
-    fn listed_sessions(&mut self) -> Vec<(String, String)> {
-        let response = self.request("list", &json!({ "type": "list" }));
-        assert_eq!(response["success"], true, "list failed: {response}");
-        response["data"]["sessions"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .iter()
-            .map(|summary| {
-                (
-                    summary["id"].as_str().unwrap_or_default().to_string(),
-                    summary["sessionId"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string(),
-                )
-            })
-            .collect()
-    }
-
     fn messages(&mut self, active_session_id: &str) -> String {
-        let response = self.request(
+        let response = self.exchange(
             "gm",
             &json!({ "type": "get_messages", "activeSessionId": active_session_id }),
         );
@@ -297,7 +221,7 @@ fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T 
 fn create_session(client: &mut Client, id: &str, dir: &Path, agent_dir: &Path) -> (String, String) {
     let sessions = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions).expect("sessions dir");
-    let created = client.request(
+    let created = client.exchange(
         id,
         &json!({
             "type": "create",
@@ -359,9 +283,9 @@ fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart
     // First generation: the session starts the detached watcher and goes
     // idle (the turn settles while `sleep 12` keeps running).
     let mut supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let (active_id, session_id) = create_session(&mut client, "c1", &dir, &agent_dir);
-    let started = client.request(
+    let started = client.exchange(
         "p1",
         &json!({
             "type": "prompt_and_wait",
@@ -388,7 +312,7 @@ fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart
     supervisor.kill_supervisor();
     std::fs::remove_file(&socket).ok();
     let _supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     wait_until(Duration::from_secs(30), || {
         client
             .listed_sessions()
@@ -417,7 +341,7 @@ fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart
 
     // Teardown: stop the session through the live supervisor so the
     // worker (and its kernel + watcher) do not leak past the test.
-    client.request(
+    client.exchange(
         "k1",
         &json!({ "type": "kill", "activeSessionId": active_id }),
     );
@@ -451,10 +375,10 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
 
     // First generation: a scripted session with a 5s heartbeat.
     let mut supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let sessions = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions).expect("sessions dir");
-    let created = client.request(
+    let created = client.exchange(
         "c1",
         &json!({
             "type": "create",
@@ -477,7 +401,7 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
         .expect("session id")
         .to_string();
     let session_file = agent_dir.join("sessions").join(&session_id);
-    let heartbeat = client.request(
+    let heartbeat = client.exchange(
         "hb",
         &json!({
             "type": "heartbeat_set",
@@ -490,7 +414,7 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
         heartbeat["success"], true,
         "heartbeat_set failed: {heartbeat}"
     );
-    let first_turn = client.request(
+    let first_turn = client.exchange(
         "p1",
         &json!({
             "type": "prompt_and_wait",
@@ -514,7 +438,7 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
     supervisor.kill_supervisor();
     std::fs::remove_file(&socket).ok();
     let _supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     wait_until(Duration::from_secs(30), || {
         client
             .listed_sessions()
@@ -535,7 +459,7 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
         "no heartbeat fired after the restart ({rows_before_restart} rows)"
     );
 
-    client.request(
+    client.exchange(
         "k1",
         &json!({ "type": "kill", "activeSessionId": active_id }),
     );
@@ -574,12 +498,12 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
     .expect("write faux script");
 
     let mut supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     let sessions = agent_dir.join("sessions");
     std::fs::create_dir_all(&sessions).expect("sessions dir");
     let mut created_ids = Vec::new();
     for name in ["wake-lane", "dead-lane"] {
-        let created = client.request(
+        let created = client.exchange(
             name,
             &json!({
                 "type": "create",
@@ -610,7 +534,7 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
 
     // The wake lane carries the due heartbeat; the dead lane is wire-
     // killed (its jobs cancel and its file archives — the stop gates).
-    let heartbeat = client.request(
+    let heartbeat = client.exchange(
         "hb",
         &json!({
             "type": "heartbeat_set",
@@ -623,7 +547,7 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
         heartbeat["success"], true,
         "heartbeat_set failed: {heartbeat}"
     );
-    let killed = client.request(
+    let killed = client.exchange(
         "kill",
         &json!({ "type": "kill", "activeSessionId": dead_active }),
     );
@@ -642,7 +566,7 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
     supervisor.kill_supervisor();
     std::fs::remove_file(&socket).ok();
     let _supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+    let mut client = Client::connect_checked(&socket);
     wait_until(Duration::from_secs(30), || {
         client
             .listed_sessions()
@@ -672,7 +596,7 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
         "no heartbeat fired after the restart ({rows_before_restart} rows)"
     );
 
-    client.request(
+    client.exchange(
         "k1",
         &json!({ "type": "kill", "activeSessionId": wake_active }),
     );
