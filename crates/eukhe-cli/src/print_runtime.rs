@@ -68,12 +68,9 @@ enum HeadlessModeError {
     /// The compiled core refused the exit facts (an inconsistent build).
     #[error("{0}")]
     Exit(#[source] eukhe_bend::Error),
-    /// No daemon supervisor could be reached or spawned for ACP.
+    /// Interactive and daemon startup, or the ACP supervisor or transport.
     #[error("{0:#}")]
     Daemon(#[source] anyhow::Error),
-    /// The ACP transport over the daemon session failed.
-    #[error("{0:#}")]
-    Acp(#[source] anyhow::Error),
     #[error("{0}")]
     Rpc(#[from] RpcModeError),
     #[error("system prompt input: {0}")]
@@ -111,54 +108,32 @@ impl crate::mode::Runtime for PrintRuntime {
             crate::list_models::run(options);
             return Ok(0);
         }
-        match options.app_mode {
-            // Runtime failures print themselves and exit non-zero; the typed
-            // MissingSubsystem channel stays reserved for unwired subsystems.
-            AppMode::Print | AppMode::Json => match run_print_mode(options) {
-                Ok(code) => Ok(code),
-                Err(error) => {
-                    eprintln!("Error: {error}");
-                    Ok(1)
-                }
-            },
+        // Runtime failures print themselves and exit non-zero; the typed
+        // MissingSubsystem channel stays reserved for unwired subsystems.
+        let result = match options.app_mode {
+            AppMode::Print | AppMode::Json => with_print_runtime(options, |options, lease| {
+                Box::pin(print_mode_main(options, lease))
+            }),
             // The interactive TUI attaches through the daemon (spawning a
             // supervisor when none is running); the daemon mode runs the
             // supervisor in-process.
-            AppMode::Interactive => match crate::interactive_mode::run_interactive_mode(options) {
-                Ok(code) => Ok(code),
-                Err(error) => {
-                    eprintln!("Error: {error:#}");
-                    Ok(1)
-                }
-            },
+            AppMode::Interactive => crate::interactive_mode::run_interactive_mode(options)
+                .map_err(HeadlessModeError::Daemon),
             AppMode::Daemon => {
-                match crate::daemon_mode::run_daemon_mode(options.daemon_socket.as_deref()) {
-                    Ok(code) => Ok(code),
-                    Err(error) => {
-                        eprintln!("Error: {error:#}");
-                        Ok(1)
-                    }
-                }
+                crate::daemon_mode::run_daemon_mode(options.daemon_socket.as_deref())
+                    .map_err(HeadlessModeError::Daemon)
             }
             // ACP mode: a thin JSON-RPC stdio transport over a daemon
             // session.
-            AppMode::Acp => match run_on_runtime(acp_mode_main(options)) {
-                Ok(code) => Ok(code),
-                Err(error) => {
-                    eprintln!("Error: {error}");
-                    Ok(1)
-                }
-            },
+            AppMode::Acp => run_on_runtime(acp_mode_main(options)),
             // RPC mode: the TS `modes/rpc` JSONL command surface over the
             // same in-process durable session the print mode uses.
-            AppMode::Rpc => match run_on_runtime(rpc_mode_main(options)) {
-                Ok(code) => Ok(code),
-                Err(error) => {
-                    eprintln!("Error: {error}");
-                    Ok(1)
-                }
-            },
-        }
+            AppMode::Rpc => run_on_runtime(rpc_mode_main(options)),
+        };
+        Ok(result.unwrap_or_else(|error| {
+            eprintln!("Error: {error}");
+            1
+        }))
     }
 }
 
@@ -180,9 +155,8 @@ fn run_on_runtime(
 async fn acp_mode_main(options: &RunOptions) -> Result<i32, HeadlessModeError> {
     // Flag > env > default: the same `EUKHE_DAEMON_SOCKET` contract as
     // every other mode.
-    let socket_path = eukhe_client::paths::resolve_daemon_socket_path(
-        options.daemon_socket.as_deref().map(std::path::Path::new),
-    );
+    let socket_path =
+        crate::interactive_mode::resolve_socket_path(options.daemon_socket.as_deref());
     // An editor starts ACP, not the user at a terminal: it never replaces
     // a running daemon.
     let ready = crate::interactive_mode::ensure_daemon_running(
@@ -199,7 +173,7 @@ async fn acp_mode_main(options: &RunOptions) -> Result<i32, HeadlessModeError> {
     let options = daemon_acp_options(options, socket_path, &BACKGROUND_CONTEXT).await?;
     eukhe_daemon::acp::daemon::run_daemon_attached_acp_mode(options)
         .await
-        .map_err(HeadlessModeError::Acp)
+        .map_err(HeadlessModeError::Daemon)
 }
 
 /// The ACP connection's sessions (TS main.ts `defaultSessionConfig`): the
@@ -265,11 +239,10 @@ async fn daemon_acp_options(
     let mut create_config = serde_json::json!({
         "sessionDir": sessions_dir(options).display().to_string(),
     });
-    if let Some(provider) = &config.provider {
-        create_config["provider"] = serde_json::json!(provider);
-    }
-    if let Some(model) = &config.model {
-        create_config["model"] = serde_json::json!(model);
+    for (key, value) in [("provider", &config.provider), ("model", &config.model)] {
+        if let Some(value) = value {
+            create_config[key] = serde_json::json!(value);
+        }
     }
     if let Some(thinking) = config.thinking {
         create_config["thinking"] = serde_json::json!(thinking.wire_name());
@@ -306,16 +279,15 @@ async fn daemon_acp_options(
     if let Some(acceptance) = &config.acceptance {
         create_config["acceptance"] = serde_json::json!(acceptance);
     }
-    // Verification seam (the interactive mode's contract): a scripted daemon
-    // session from a script FILE path. The product never sets it.
-    if let Some(script) = std::env::var_os("EUKHE_FAUX_SCRIPT") {
-        create_config["script"] = serde_json::Value::String(script.to_string_lossy().to_string());
-    }
-    // Verification seam: a scripted parent session's children run this
-    // script FILE. The product never sets it.
-    if let Some(child_script) = std::env::var_os("EUKHE_FAUX_CHILD_SCRIPT") {
-        create_config["childScript"] =
-            serde_json::Value::String(child_script.to_string_lossy().to_string());
+    // Verification seams: scripted parent and child sessions from script
+    // FILE paths. The product never sets them.
+    for (key, var) in [
+        ("script", "EUKHE_FAUX_SCRIPT"),
+        ("childScript", "EUKHE_FAUX_CHILD_SCRIPT"),
+    ] {
+        if let Some(path) = std::env::var_os(var) {
+            create_config[key] = serde_json::Value::String(path.to_string_lossy().into_owned());
+        }
     }
     Ok(eukhe_daemon::acp::daemon::DaemonAcpOptions {
         socket_path,
@@ -373,13 +345,6 @@ fn rpc_engine_factory(options: &RunOptions) -> eukhe_daemon::rpc::session::RpcEn
     })
 }
 
-/// Print/json mode on its own runtime, the session lease owned outside it.
-fn run_print_mode(options: &RunOptions) -> Result<i32, HeadlessModeError> {
-    with_print_runtime(options, |options, lease| {
-        Box::pin(print_mode_main(options, lease))
-    })
-}
-
 /// Own the print lease through runtime shutdown, including errors and
 /// unwinding: the runtime drop joins blocking writers and cancels the
 /// async tasks still holding the session (a detached host request, an
@@ -395,17 +360,10 @@ fn with_print_runtime<Ctx>(
         Box<dyn Future<Output = Result<i32, HeadlessModeError>> + 'a>,
     >,
 ) -> Result<i32, HeadlessModeError> {
-    // Declared before the runtime so unwinding also drops the runtime (and
-    // stops its tasks) before the lease releases.
+    // run_on_runtime drops its runtime (and stops its tasks) before this
+    // scope releases the lease, including during unwinding.
     let mut lease = None;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(HeadlessModeError::Runtime)?;
-    let result = runtime.block_on(run(context, &mut lease));
-    drop(runtime);
-    drop(lease);
-    result
+    run_on_runtime(run(context, &mut lease))
 }
 
 /// Print/json mode: open the selected session, run every prompt, print the
@@ -437,27 +395,28 @@ async fn print_mode_main(
 
 /// The prompts of this invocation: the combined initial message (with the
 /// `@file` images; TS `initialImages`), then the later CLI messages.
-fn prompts(options: &RunOptions) -> impl Iterator<Item = (&str, Vec<ImageContent>)> {
-    let images = options.initial_images.clone();
+fn prompts(options: &RunOptions) -> impl Iterator<Item = (&str, &[ImageContent])> {
     options
         .initial_message
         .iter()
-        .map(move |prompt| (prompt.as_str(), images.clone()))
+        .map(|prompt| (prompt.as_str(), options.initial_images.as_slice()))
         .chain(
             options
                 .messages
                 .iter()
-                .map(|prompt| (prompt.as_str(), Vec::new())),
+                .map(|prompt| (prompt.as_str(), &[][..])),
         )
 }
 
 /// The prompt as TS `AgentSession.prompt` sends it: a text block, then the
 /// images.
-fn user_content(prompt: &str, images: Vec<ImageContent>) -> UserContent {
-    let mut blocks = vec![UserContentBlock::Text(
+fn user_content(prompt: &str, images: impl IntoIterator<Item = ImageContent>) -> UserContent {
+    let images = images.into_iter();
+    let mut blocks = Vec::with_capacity(1 + images.size_hint().0);
+    blocks.push(UserContentBlock::Text(
         eukhe_types::pi_ai::TextContent::new(prompt),
-    )];
-    blocks.extend(images.into_iter().map(UserContentBlock::Image));
+    ));
+    blocks.extend(images.map(UserContentBlock::Image));
     UserContent::Blocks(blocks)
 }
 
@@ -491,24 +450,24 @@ async fn run_prompts(
     let conversation = session.main();
     // A run with prompts needs a model: a session that resolved none must
     // fail loudly (exit 1), never idle through every prompt in silence.
-    if prompts(options).next().is_some() {
-        let agent = conversation
-            .agent(cx)
-            .await
-            .map_err(HeadlessModeError::Durable)?;
-        if agent.model.is_none() {
-            if json_mode {
-                crate::json_out::print_json_error("error", "login_required", NO_MODEL_REPORT);
-                return Ok(1);
-            }
-            return Err(HeadlessModeError::NoModel);
+    if prompts(options).next().is_some() && conversation.agent(cx).await?.model.is_none() {
+        if json_mode {
+            crate::json_out::print_json_error("error", "login_required", NO_MODEL_REPORT);
+            return Ok(1);
         }
+        return Err(HeadlessModeError::NoModel);
     }
     let harness = session.harness();
     // json mode prints every event on stdout; text mode with stderr on a
     // terminal traces the run there (stdout keeps the bare answer).
     let sink = if json_mode {
-        println!("{}", session_header(opened));
+        let header = header_for(
+            &opened.session_id,
+            &opened.cwd,
+            opened.parent_session.as_deref(),
+            opened.notice.as_ref(),
+        );
+        println!("{header}");
         Some(EventSink::Json)
     } else if std::io::stderr().is_terminal() {
         Some(EventSink::Progress(Box::new(PrintTrace::for_terminal())))
@@ -535,7 +494,7 @@ async fn run_prompts(
     if let Some(events) = events {
         events.finish().await;
     }
-    print_run_reports(&opened.reports.take(), json_mode);
+    print_run_reports(opened.reports.take(), json_mode);
     let exit = run_exit(opened, &conversation, watch, ended?, options, cx).await?;
     let exit = task_exit(opened, &conversation, exit, since, json_mode, cx).await?;
     // "Done" is a claim: with acceptance checks the run exits 0 only when
@@ -576,15 +535,15 @@ async fn run_prompts(
 /// The end-of-run reports of the runs (spec I6), after the runs' events:
 /// the text on stderr in both modes, and in json mode each as a
 /// `run_report` event.
-fn print_run_reports(reports: &[eukhe_types::effects::RunReport], json_mode: bool) {
+fn print_run_reports(reports: Vec<eukhe_types::effects::RunReport>, json_mode: bool) {
     for report in reports {
-        if let Some(text) = eukhe_types::effects::run_report_text(report) {
+        if let Some(text) = eukhe_types::effects::run_report_text(&report) {
             eprintln!("{text}");
         }
         if json_mode {
             print_event(&SessionEvent::RunReport {
-                ran: report.ran.clone(),
-                unknown: report.unknown.clone(),
+                ran: report.ran,
+                unknown: report.unknown,
             });
         }
     }
@@ -696,15 +655,14 @@ async fn run_exit(
         {
             facts.run = RunEnd::Unanswered(Unanswered::BudgetRefused);
         }
-        for outcome in result.compaction_outcomes {
-            if !json_mode {
+        facts.compaction_failed = result
+            .compaction_outcomes
+            .iter()
+            .any(|outcome| outcome.outcome == crate::headless_terminal::CompactionResult::Failed);
+        if !json_mode {
+            for outcome in result.compaction_outcomes {
                 eprintln!("{}", outcome.content);
             }
-            if outcome.outcome == crate::headless_terminal::CompactionResult::Failed {
-                facts.compaction_failed = true;
-            }
-        }
-        if !json_mode {
             for warning in result.warnings {
                 eprintln!("{warning}");
             }
@@ -723,35 +681,20 @@ async fn run_exit(
         tokio::task::spawn_blocking(move || (gate.report(), gate.final_answer_delivered()))
             .await
             .map_err(HeadlessModeError::BudgetReport)?;
-    facts.budget_answered = final_answer
-        && budget.as_ref().is_some_and(|report| match report.phase {
-            BudgetPhase::Working => false,
-            BudgetPhase::WrapUp | BudgetPhase::Exhausted => true,
-        });
+    let budget_ended = budget
+        .as_ref()
+        .is_some_and(|report| report.phase != BudgetPhase::Working);
+    facts.budget_answered = final_answer && budget_ended;
     let exit = eukhe_bend::rules::headless::exit(&facts).map_err(HeadlessModeError::Exit)?;
     // The state the line and the update carry: the budget ended the run
     // after its final answer.
-    let state = match exit.cause {
-        ExitCause::BudgetLimited => Some(BUDGET_LIMITED),
-        ExitCause::Answered
-        | ExitCause::CommandFailed
-        | ExitCause::GaveUp
-        | ExitCause::RunFailed(_)
-        | ExitCause::ProviderError
-        | ExitCause::Aborted
-        | ExitCause::Unfinished
-        | ExitCause::SlashFailed
-        | ExitCause::CompactionFailed
-        | ExitCause::BudgetUnanswered => None,
-    };
+    let state = (exit.cause == ExitCause::BudgetLimited).then_some(BUDGET_LIMITED);
     let refused = facts.primary == Primary::BudgetRefused
-        || matches!(
-            exit.cause,
-            ExitCause::BudgetLimited | ExitCause::BudgetUnanswered
-        );
-    if let Some(report) = budget.filter(|report| {
-        refused || !report.limits.is_unlimited() || !matches!(report.phase, BudgetPhase::Working)
-    }) {
+        || state.is_some()
+        || exit.cause == ExitCause::BudgetUnanswered;
+    if let Some(report) =
+        budget.filter(|report| refused || budget_ended || !report.limits.is_unlimited())
+    {
         let detail =
             eukhe_tui::budget_text::report_detail(&report, eukhe_tui::budget_text::now_ms());
         match state {
@@ -762,13 +705,16 @@ async fn run_exit(
             let event = SessionEvent::BudgetUpdate {
                 budget: Some(report),
             };
-            match (state, serde_json::to_value(&event)) {
-                (None, _) => print_event(&event),
-                (Some(state), Ok(mut line)) => {
-                    line["state"] = state.into();
-                    println!("{line}");
+            if let Some(state) = state {
+                match serde_json::to_value(&event) {
+                    Ok(mut line) => {
+                        line["state"] = state.into();
+                        println!("{line}");
+                    }
+                    Err(error) => eprintln!("a session event does not serialize: {error}"),
                 }
-                (Some(_), Err(error)) => eprintln!("a session event does not serialize: {error}"),
+            } else {
+                print_event(&event);
             }
         }
     }
@@ -926,14 +872,7 @@ fn incomplete_text(remaining: &[String]) -> String {
     let remaining = match remaining {
         [] => "eukhe: remaining: not listed; see the final answer".to_owned(),
         [item] => format!("eukhe: remaining: {item}"),
-        items => format!(
-            "eukhe: remaining:\n{}",
-            items
-                .iter()
-                .map(|item| format!("- {item}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        ),
+        items => format!("eukhe: remaining:\n- {}", items.join("\n- ")),
     };
     format!("eukhe: the task is incomplete: {why}\n{remaining}")
 }
@@ -986,6 +925,23 @@ fn unanswered_line(stop: &RunStop, detail: Option<&str>) -> Option<String> {
 /// `budget_update` (`state`).
 const BUDGET_LIMITED: &str = "budget-limited";
 
+/// Both live reports tolerate a lagged receiver and stop with the session.
+fn watch_reports<T: Clone + Send + 'static>(
+    mut reports: tokio::sync::broadcast::Receiver<T>,
+    print: impl Fn(T) + Send + 'static,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    tokio::spawn(async move {
+        loop {
+            match reports.recv().await {
+                Ok(report) => print(report),
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return,
+            }
+        }
+    });
+}
+
 /// The prompt loop: each prompt, then the wait for quiescence.
 async fn drive_prompts(
     opened: &HeadlessSession,
@@ -1006,42 +962,26 @@ async fn drive_prompts(
     let mut first = Some(begin_message(session.budget(), false, first).await?);
     // With limits off, a plan window past the reserve line is told once on
     // stderr; the run continues.
-    let mut notices = session.budget().plan_notices();
-    tokio::spawn(async move {
-        loop {
-            match notices.recv().await {
-                Ok(notice) => eprintln!(
-                    "{}",
-                    eukhe_daemon::limits_text::plan_usage_line(
-                        &notice.window,
-                        notice.reserve_percent,
-                        eukhe_tui::budget_text::now_ms(),
-                        &eukhe_daemon::limits_text::local_clock,
-                    )
-                ),
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-            }
-        }
+    watch_reports(session.budget().plan_notices(), |notice| {
+        eprintln!(
+            "{}",
+            eukhe_daemon::limits_text::plan_usage_line(
+                &notice.window,
+                notice.reserve_percent,
+                eukhe_tui::budget_text::now_ms(),
+                &eukhe_daemon::limits_text::local_clock,
+            )
+        );
     });
     // Each report of a child's hand-back check (its start, each interval
     // while it runs, its end): its status line on stderr, and in json mode
     // a `check_update` event.
-    let mut checks = session.checks();
     let json_mode = options.app_mode == AppMode::Json;
-    tokio::spawn(async move {
-        loop {
-            match checks.recv().await {
-                Ok(check) => {
-                    let text = check.text();
-                    eprintln!("{text}");
-                    if json_mode {
-                        print_event(&SessionEvent::CheckUpdate { check, text });
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-            }
+    watch_reports(session.checks(), move |check| {
+        let text = check.text();
+        eprintln!("{text}");
+        if json_mode {
+            print_event(&SessionEvent::CheckUpdate { check, text });
         }
     });
     // The CLI autonomous flags turn the run on for the main conversation
@@ -1094,7 +1034,7 @@ async fn drive_prompts(
                 .submit(
                     InputSubmissionDraft {
                         request_id: None,
-                        content: user_content(&prompt, images),
+                        content: user_content(&prompt, images.iter().cloned()),
                         when_busy: Some(WhenBusy::Steer),
                         origin: InputOrigin::User,
                         entry: None,
@@ -1135,15 +1075,6 @@ async fn begin_message(
 /// `parentSession?`, `rlmDepth`), and `notice` when the open did something
 /// in place of the session the flags named (a fork of another project's
 /// session, a gone working directory).
-fn session_header(opened: &HeadlessSession) -> serde_json::Value {
-    header_for(
-        &opened.session_id,
-        &opened.cwd,
-        opened.parent_session.as_deref(),
-        opened.notice.as_ref(),
-    )
-}
-
 fn header_for(
     session_id: &str,
     cwd: &std::path::Path,

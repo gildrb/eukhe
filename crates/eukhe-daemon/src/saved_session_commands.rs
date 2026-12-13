@@ -37,16 +37,16 @@ use eukhe_core::durable::{
 use eukhe_durable::harness::json::assign_json;
 use eukhe_durable::session::{Session, SessionError};
 use eukhe_durable::storage::jsonl::{open_native_jsonl_storage, JsonlStorageOptions};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use eukhe_types::daemon::DaemonCommand;
 
 use crate::lease::canonical_session_path;
-use crate::protocol::{response_failure, response_line, response_success, DaemonResponse};
+use crate::protocol::{response_failure, response_line, response_success};
 use crate::session_store::read_session_info;
 use crate::supervisor::Supervisor;
 use crate::worker::durable_host::meta::SESSION_META_DOC;
-use crate::worker::Worker;
+use crate::worker::{CommandResult, Worker};
 
 /// The durable storage's commit log; a directory without it is no session.
 const MAIN_FILE: &str = "main.jsonl";
@@ -1307,19 +1307,15 @@ impl Worker {
     /// `rename_saved_session` (TS daemon-mode case): the live session
     /// renames through its own rename path (answering with no data, the TS
     /// shape); an offline session gets the catalog rename.
-    pub(crate) async fn handle_rename_saved_session(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "rename_saved_session";
-        if let Err(response) = self.require_created(COMMAND) {
-            return response;
-        }
+    pub(crate) async fn handle_rename_saved_session(&self, payload: &Value) -> CommandResult {
+        self.ready()?;
         let name = payload
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default()
-            .trim()
-            .to_string();
+            .trim();
         if name.is_empty() {
-            return response_failure(None, COMMAND, "Session name cannot be empty", None);
+            return Err(anyhow::Error::msg("Session name cannot be empty"));
         }
         let session_path = payload
             .get("sessionPath")
@@ -1329,51 +1325,35 @@ impl Worker {
         if is_own_session(self.session.get().as_deref(), path) {
             // The live form answers `success(id, "rename_saved_session")`
             // with no data, unlike the `rename` command's summary.
-            let mut payload = Map::new();
-            payload.insert("name".to_string(), json!(name));
-            let mut response = self.handle_rename(COMMAND, &Value::Object(payload)).await;
-            response.data = None;
-            return response;
+            let hosted = self.ready_session()?;
+            self.rename_session(&hosted, name, "").await?;
+            return Ok(None);
         }
         if read_saved_session(path, &BACKGROUND_CONTEXT)
             .await
             .is_none()
         {
-            return response_failure(
-                None,
-                COMMAND,
-                &format!("Session not found: {session_path}"),
-                None,
-            );
+            return Err(anyhow::anyhow!("Session not found: {session_path}"));
         }
-        match rename_saved_session_storage(path, &name, &self.config.agent_dir, &BACKGROUND_CONTEXT)
-            .await
-        {
-            Ok(()) => response_success(None, COMMAND, None),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+        rename_saved_session_storage(path, name, &self.config.agent_dir, &BACKGROUND_CONTEXT)
+            .await?;
+        Ok(None)
     }
 
     /// `delete_saved_session` (TS daemon-mode case): refuse the live
     /// session, delete the saved session and its artifacts, tombstone the
     /// ledger, answer the delete result.
-    pub(crate) async fn handle_delete_saved_session(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "delete_saved_session";
-        if let Err(response) = self.require_created(COMMAND) {
-            return response;
-        }
+    pub(crate) async fn handle_delete_saved_session(&self, payload: &Value) -> CommandResult {
+        self.ready()?;
         let session_path = payload
             .get("sessionPath")
             .and_then(Value::as_str)
             .unwrap_or_default();
         let path = Path::new(session_path);
         if is_own_session(self.session.get().as_deref(), path) {
-            return response_failure(
-                None,
-                COMMAND,
+            return Err(anyhow::Error::msg(
                 "Cannot delete the currently active session",
-                None,
-            );
+            ));
         }
         let sessions_dir = crate::paths::sessions_dir(&self.config.agent_dir)
             .unwrap_or_else(|_| self.config.agent_dir.join("sessions"));
@@ -1398,7 +1378,7 @@ impl Worker {
             );
             self.scheduled.wake().await;
         }
-        response_success(None, COMMAND, Some(result))
+        Ok(Some(result))
     }
 }
 

@@ -14,15 +14,16 @@ use eukhe_durable::tree::{
     TreeRecord,
 };
 use eukhe_types::daemon::{
-    DaemonOutbound, DaemonResponse, StateRewindPlanReply, StateTreeEffect, StateTreeKind,
-    StateTreeNode, StateTreeNodeRef, StateTreeOp, StateTreeRecord, StateTreeRecords,
-    StateTreeReply, StateTreeSnapshot,
+    DaemonOutbound, StateRewindPlanReply, StateTreeEffect, StateTreeKind, StateTreeNode,
+    StateTreeNodeRef, StateTreeOp, StateTreeRecord, StateTreeRecords, StateTreeReply,
+    StateTreeSnapshot,
 };
 use serde_json::Value;
 use tokio::sync::watch;
 
-use super::{lock_core, EventPump, HostedSession, OutboundFrame, SessionCore, Worker};
-use crate::protocol::{response_failure, response_success};
+use super::{
+    lock_core, CommandResult, EventPump, HostedSession, OutboundFrame, SessionCore, Worker,
+};
 
 /// Why the state tree did not convert to its wire form.
 #[derive(Debug, thiserror::Error)]
@@ -68,33 +69,14 @@ impl Worker {
     /// state tree with its cursor, or the records after the client cursor
     /// `since`. The supervisor keeps the subscription; for the worker both
     /// are the same read.
-    pub(crate) async fn handle_get_state_tree(
-        &self,
-        command: &'static str,
-        payload: &Value,
-    ) -> DaemonResponse {
-        let hosted = match self.hosted(command) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let since = match payload.get("since") {
-            None | Some(Value::Null) => None,
-            Some(since) => match since.as_u64().and_then(|since| usize::try_from(since).ok()) {
-                Some(since) => Some(since),
-                None => {
-                    return response_failure(
-                        None,
-                        command,
-                        &format!("invalid since: {since}"),
-                        None,
-                    )
-                }
-            },
-        };
-        let session = match hosted.session() {
-            Ok(session) => session,
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
-        };
+    pub(crate) async fn handle_get_state_tree(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let since = payload
+            .get("since")
+            .filter(|value| !value.is_null())
+            .map(|value| cursor(value).ok_or_else(|| anyhow::anyhow!("invalid since: {value}")))
+            .transpose()?;
+        let session = hosted.session()?;
         let reply = session
             .state_tree()
             .read(|state| match since {
@@ -110,29 +92,19 @@ impl Worker {
                 Some(since) => records(state, since).map(StateTreeReply::Records),
             })
             .await;
-        respond(command, reply)
+        respond(reply)
     }
 
     /// `get_state_rewind_plan { cursor }` (Rust-native, advertised by the
     /// `state_tree` capability): what a rewind of the state tree to the
     /// tree at `cursor` does to the work of each node.
-    pub(crate) async fn handle_get_state_rewind_plan(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "get_state_rewind_plan";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let Some(target) = payload
+    pub(crate) async fn handle_get_state_rewind_plan(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let target = payload
             .get("cursor")
-            .and_then(Value::as_u64)
-            .and_then(|cursor| usize::try_from(cursor).ok())
-        else {
-            return response_failure(None, COMMAND, "cursor must be a number", None);
-        };
-        let session = match hosted.session() {
-            Ok(session) => session,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
+            .and_then(cursor)
+            .ok_or_else(|| anyhow::Error::msg("cursor must be a number"))?;
+        let session = hosted.session()?;
         let reply = session
             .state_tree()
             .read(|state| {
@@ -156,23 +128,18 @@ impl Worker {
                 })
             })
             .await;
-        respond(COMMAND, reply)
+        respond(reply)
     }
 }
 
+fn cursor(value: &Value) -> Option<usize> {
+    usize::try_from(value.as_u64()?).ok()
+}
+
 /// The response for a read of the tree: `None` when its build failed.
-fn respond<T: serde::Serialize>(
-    command: &str,
-    reply: Option<Result<T, StateTreeWireError>>,
-) -> DaemonResponse {
-    match reply {
-        Some(Ok(reply)) => match serde_json::to_value(reply) {
-            Ok(data) => response_success(None, command, Some(data)),
-            Err(error) => response_failure(None, command, &error.to_string(), None),
-        },
-        Some(Err(error)) => response_failure(None, command, &error.to_string(), None),
-        None => response_failure(None, command, "the state tree build failed", None),
-    }
+fn respond<T: serde::Serialize>(reply: Option<Result<T, StateTreeWireError>>) -> CommandResult {
+    let data = reply.ok_or_else(|| anyhow::Error::msg("the state tree build failed"))??;
+    Ok(Some(serde_json::to_value(data)?))
 }
 
 /// Send each new record batch of the tree as a `state_tree_update` frame.

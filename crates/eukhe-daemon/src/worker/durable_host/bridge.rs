@@ -55,10 +55,29 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// How a queued input waits in the inbox.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum QueuedMode {
     Steer,
     FollowUp,
+}
+
+impl From<WhenBusy> for QueuedMode {
+    fn from(mode: WhenBusy) -> Self {
+        match mode {
+            WhenBusy::Steer => Self::Steer,
+            WhenBusy::FollowUp | WhenBusy::Reject => Self::FollowUp,
+        }
+    }
+}
+
+impl From<QueuedMode> for WhenBusy {
+    fn from(mode: QueuedMode) -> Self {
+        match mode {
+            QueuedMode::Steer => Self::Steer,
+            QueuedMode::FollowUp => Self::FollowUp,
+        }
+    }
 }
 
 /// One queued input with its preview text.
@@ -893,10 +912,7 @@ pub(crate) async fn resubmit_queued(
                 InputSubmissionDraft {
                     request_id: None,
                     content: input.content,
-                    when_busy: Some(match input.mode {
-                        QueuedMode::Steer => WhenBusy::Steer,
-                        QueuedMode::FollowUp => WhenBusy::FollowUp,
-                    }),
+                    when_busy: Some(input.mode.into()),
                     origin: input.origin,
                     entry: input.entry,
                 },

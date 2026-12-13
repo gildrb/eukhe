@@ -31,8 +31,8 @@ const SESSIONS_HEADERS: [&str; 6] = ["name", "status", "activity", "last heard",
 
 /// One-line-per-agent operator table for `eukhe sessions` (TS
 /// `formatSessionsTable`).
-pub(crate) fn format_sessions_table(sessions: &[&Value], now_ms: u64) -> String {
-    let mut sorted = sessions.to_vec();
+pub(crate) fn format_sessions_table(sessions: &[Value], now_ms: u64) -> String {
+    let mut sorted: Vec<_> = sessions.iter().collect();
     sorted.sort_by_key(|summary| sessions_sort_key(summary));
     let rows: Vec<[String; 6]> = sorted
         .iter()
@@ -306,8 +306,7 @@ mod tests {
     /// The exact-row harness (TS `expectTable`): the rendered table must be
     /// the expected rows padded to their own widest cell.
     fn expect_table(case: &str, sessions: &[Value], expected_rows: &[[&str; 6]]) {
-        let rows: Vec<&Value> = sessions.iter().collect();
-        let table = format_sessions_table(&rows, NOW_MS);
+        let table = format_sessions_table(sessions, NOW_MS);
         let widths: [usize; 6] = std::array::from_fn(|column| {
             str_width(SESSIONS_HEADERS[column]).max(
                 expected_rows
@@ -524,8 +523,7 @@ mod tests {
                 "summary": "\u{1f680}".repeat(40),
             })),
         ];
-        let rows: Vec<&Value> = sessions.iter().collect();
-        let table = format_sessions_table(&rows, NOW_MS);
+        let table = format_sessions_table(&sessions, NOW_MS);
         let lines: Vec<&str> = table.lines().collect();
         // Scalar-length padding would misalign the CJK name; the recap cap
         // counts display columns, pair-safe.

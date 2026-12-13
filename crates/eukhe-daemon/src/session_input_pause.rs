@@ -20,10 +20,9 @@ use eukhe_durable::harness::AbortSubmissionResult;
 use eukhe_durable::session::SessionResult;
 use serde_json::{json, Value};
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::durable_host::bridge::inbox_previews;
+use crate::worker::durable_host::bridge::{inbox_previews, QueuedInput};
 use crate::worker::durable_host::suspended::WithdrawnInput;
-use crate::worker::{mutate_withdrawn, Worker};
+use crate::worker::{mutate_withdrawn, CommandResult, HostedSession, Worker};
 
 /// One held pause: the session it gates, the owning client identity, and
 /// the lease key (the supervisor embeds `[connectionId, ownerClientId,
@@ -131,50 +130,57 @@ impl InputPauseTable {
     }
 }
 
+impl HostedSession {
+    /// Withdraw only inputs the run has not already placed.
+    pub(crate) async fn withdraw_inbox(
+        &self,
+        inbox: Vec<QueuedInput>,
+        main_id: Option<eukhe_durable::types::ConversationId>,
+    ) -> SessionResult<Vec<QueuedInput>> {
+        let mut withdrawn = Vec::new();
+        for input in inbox {
+            if let AbortSubmissionResult::Aborted = self
+                .harness()
+                .abort_submission(input.id, main_id, &BACKGROUND_CONTEXT)
+                .await?
+            {
+                withdrawn.push(input);
+            }
+        }
+        Ok(withdrawn)
+    }
+}
+
 impl Worker {
     /// `acquire_session_input_pause`: the pause id wire object `{ pauseId
     /// }`, with the dedupe on the identical lease.
     pub(crate) async fn handle_acquire_session_input_pause(
         &self,
         payload: &Value,
-    ) -> DaemonResponse {
-        if let Err(response) = self.require_created("acquire_session_input_pause") {
-            return response;
-        }
+    ) -> CommandResult {
+        self.ready()?;
+        let lease_key = payload
+            .get("leaseKey")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::Error::msg("acquire_session_input_pause requires a leaseKey"))?;
+        let (active_session_id, owner_client_id) = self.pause_owner(payload);
+        let pause_id = self
+            .input_pauses
+            .acquire(active_session_id, owner_client_id, lease_key);
+        self.hold_queued_inputs().await?;
+        Ok(Some(json!({ "pauseId": pause_id })))
+    }
+
+    fn pause_owner<'a>(&'a self, payload: &'a Value) -> (&'a str, &'a str) {
         let active_session_id = payload
             .get("activeSessionId")
             .and_then(Value::as_str)
-            .unwrap_or(&self.config.active_session_id)
-            .to_string();
-        let Some(lease_key) = payload.get("leaseKey").and_then(Value::as_str) else {
-            return response_failure(
-                None,
-                "acquire_session_input_pause",
-                "acquire_session_input_pause requires a leaseKey",
-                None,
-            );
-        };
+            .unwrap_or(&self.config.active_session_id);
         let owner_client_id = payload
             .get("clientId")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let pause_id = self
-            .input_pauses
-            .acquire(&active_session_id, &owner_client_id, lease_key);
-        if let Err(error) = self.hold_queued_inputs().await {
-            return response_failure(
-                None,
-                "acquire_session_input_pause",
-                &error.to_string(),
-                None,
-            );
-        }
-        response_success(
-            None,
-            "acquire_session_input_pause",
-            Some(json!({ "pauseId": pause_id })),
-        )
+            .unwrap_or_default();
+        (active_session_id, owner_client_id)
     }
 
     /// Move the main conversation's queued inputs into the pause-held list:
@@ -188,19 +194,7 @@ impl Worker {
         };
         let main = hosted.main()?;
         let inbox = inbox_previews(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
-        let mut withdrawn = Vec::new();
-        for input in inbox {
-            match hosted
-                .harness()
-                .abort_submission(input.id, Some(main.id()), &BACKGROUND_CONTEXT)
-                .await?
-            {
-                AbortSubmissionResult::Aborted => withdrawn.push(input),
-                AbortSubmissionResult::AlreadyPlaced
-                | AbortSubmissionResult::Settled
-                | AbortSubmissionResult::NotFound => {}
-            }
-        }
+        let withdrawn = hosted.withdraw_inbox(inbox, Some(main.id())).await?;
         if withdrawn.is_empty() {
             return Ok(());
         }
@@ -222,60 +216,34 @@ impl Worker {
     pub(crate) async fn handle_release_session_input_pause(
         &self,
         payload: &Value,
-    ) -> DaemonResponse {
-        if let Err(response) = self.require_created("release_session_input_pause") {
-            return response;
-        }
+    ) -> CommandResult {
+        self.ready()?;
         let pause_id = payload
             .get("pauseId")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let active_session_id = payload
-            .get("activeSessionId")
-            .and_then(Value::as_str)
-            .unwrap_or(&self.config.active_session_id)
-            .to_string();
-        let owner_client_id = payload
-            .get("clientId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let (active_session_id, owner_client_id) = self.pause_owner(payload);
         match self
             .input_pauses
-            .release(pause_id, &owner_client_id, &active_session_id)
+            .release(pause_id, owner_client_id, active_session_id)
         {
-            ReleaseOutcome::Released => match self.admit_held_inputs().await {
-                // The gate lifted: inputs held while paused admit now.
-                Ok(()) => response_success(None, "release_session_input_pause", None),
-                Err(error) => response_failure(
-                    None,
-                    "release_session_input_pause",
-                    &error.to_string(),
-                    None,
-                ),
-            },
-            ReleaseOutcome::Unknown => response_success(None, "release_session_input_pause", None),
-            ReleaseOutcome::OwnedByAnotherClient => response_failure(
-                None,
-                "release_session_input_pause",
-                &format!("Session input pause is owned by another client: {pause_id}"),
-                None,
-            ),
+            // The gate lifted: inputs held while paused admit now.
+            ReleaseOutcome::Released => self.admit_held_inputs().await?,
+            ReleaseOutcome::Unknown => {}
+            ReleaseOutcome::OwnedByAnotherClient => {
+                return Err(anyhow::anyhow!(
+                    "Session input pause is owned by another client: {pause_id}"
+                ))
+            }
         }
+        Ok(None)
     }
 
     /// `detach` (TS worker arm): every pause this client holds on the
     /// detaching session goes with the detach.
     pub(crate) fn release_input_pauses_for_detach(&self, owner_client_id: &str) {
-        if self.input_pauses.release_all_for_owner(owner_client_id) {
-            self.resume_inputs_after_pause();
-        }
-    }
-
-    /// Admit the inputs the pause held (the durable store's `held` list)
-    /// once no pause remains, in the background (the detach path).
-    fn resume_inputs_after_pause(&self) {
-        if self.input_pauses.paused() {
+        // Admit the durable held list in the background once no pause remains.
+        if !self.input_pauses.release_all_for_owner(owner_client_id) || self.input_pauses.paused() {
             return;
         }
         let Some(hosted) = self.session.get() else {

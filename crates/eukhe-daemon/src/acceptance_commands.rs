@@ -10,8 +10,7 @@ use eukhe_types::acceptance::{owner_checks, AcceptanceState, CheckSpec};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::Worker;
+use crate::worker::{CommandResult, Worker};
 
 /// The payload of `set_acceptance` (the `DaemonCommand::SetAcceptance`
 /// fields; the routing fields are ignored).
@@ -59,66 +58,32 @@ impl Worker {
     /// of the main conversation's task as its owner and answer the new
     /// `AcceptanceState`. A check with no command or condition, or more
     /// checks than a task may carry, answers as the command's error.
-    pub(crate) async fn handle_set_acceptance(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "set_acceptance";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let request = match AcceptanceRequest::parse(payload) {
-            Ok(request) => request,
-            Err(error) => {
-                return response_failure(
-                    None,
-                    COMMAND,
-                    &format!("Invalid acceptance checks: {error}"),
-                    None,
-                );
-            }
-        };
+    pub(crate) async fn handle_set_acceptance(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let request = AcceptanceRequest::parse(payload)
+            .map_err(|error| anyhow::anyhow!("Invalid acceptance checks: {error}"))?;
         let (specs, max_returns) = request.specs();
-        let set = async {
-            let main = hosted.main()?;
-            let state = set_acceptance(
-                hosted.harness(),
-                main.id(),
-                specs,
-                max_returns,
-                &hosted.deps().cwd,
-                &BACKGROUND_CONTEXT,
-            )
-            .await?;
-            anyhow::Ok(state)
-        }
-        .await;
-        match set {
-            Ok(state) => {
-                // The change reaches attached clients as `acceptance_update`;
-                // answer once it is on the wire.
-                hosted.events_delivered().await;
-                response_success(None, COMMAND, Some(state_data(&state)))
-            }
-            Err(error) => response_failure(None, COMMAND, &format!("{error:#}"), None),
-        }
+        let state = set_acceptance(
+            hosted.harness(),
+            hosted.main()?.id(),
+            specs,
+            max_returns,
+            &hosted.deps().cwd,
+            &BACKGROUND_CONTEXT,
+        )
+        .await?;
+        // The change reaches attached clients as `acceptance_update`;
+        // answer once it is on the wire.
+        hosted.events_delivered().await;
+        Ok(Some(state_data(&state)))
     }
 
     /// `get_acceptance`: the main conversation's `AcceptanceState`.
-    pub(crate) async fn handle_get_acceptance(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_acceptance";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let read = async {
-            let main = hosted.main()?;
-            let state = acceptance_state(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
-            anyhow::Ok(state)
-        }
-        .await;
-        match read {
-            Ok(state) => response_success(None, COMMAND, Some(state_data(&state))),
-            Err(error) => response_failure(None, COMMAND, &format!("{error:#}"), None),
-        }
+    pub(crate) async fn handle_get_acceptance(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let state =
+            acceptance_state(hosted.harness(), hosted.main()?.id(), &BACKGROUND_CONTEXT).await?;
+        Ok(Some(state_data(&state)))
     }
 }
 

@@ -12,63 +12,40 @@ use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::children::{list_workers, pause_own_tree, pause_workers, PauseAction};
 use serde_json::{json, Value};
 
-use super::{response_failure, response_success, Worker};
-use crate::protocol::DaemonResponse;
+use super::{CommandResult, Worker};
 
 impl Worker {
     pub(crate) async fn handle_pause_workers(
         &self,
         payload: &Value,
         action: PauseAction,
-    ) -> DaemonResponse {
-        let command = match action {
-            PauseAction::Pause => "pause_workers",
-            PauseAction::Resume => "resume_workers",
-        };
-        let hosted = match self.hosted(command) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let main = match hosted.main() {
-            Ok(main) => main,
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
-        };
-        let Some(host) = hosted.deps().children.clone() else {
-            return response_failure(
-                None,
-                command,
-                "This session has no child runtime: it has no workers",
-                None,
-            );
-        };
+    ) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let main = hosted
+            .main()
+            .map_err(|error| anyhow::Error::msg(error.to_string()))?;
+        let deps = hosted.deps();
+        let host = deps.children.as_deref().ok_or_else(|| {
+            anyhow::Error::msg("This session has no child runtime: it has no workers")
+        })?;
         let cx = &BACKGROUND_CONTEXT;
         let own_run = payload.get("ownRun").and_then(Value::as_bool) == Some(true);
         let workers = if own_run {
-            match pause_own_tree(
+            pause_own_tree(
                 hosted.harness(),
-                host.as_ref(),
-                &hosted.deps().run_pause,
+                host,
+                &deps.run_pause,
                 main.id(),
                 action,
                 cx,
             )
-            .await
-            {
-                Ok(()) => list_workers(hosted.harness(), main.id(), cx)
-                    .await
-                    .map_err(anyhow::Error::new),
-                Err(error) => Err(error),
-            }
+            .await?;
+            list_workers(hosted.harness(), main.id(), cx).await?
         } else {
-            pause_workers(hosted.harness(), host.as_ref(), main.id(), action, cx).await
+            pause_workers(hosted.harness(), host, main.id(), action, cx).await?
         };
-        match workers {
-            Ok(workers) => {
-                self.push_roster_delta();
-                response_success(None, command, Some(json!({ "workers": workers })))
-            }
-            Err(error) => response_failure(None, command, &format!("{error:#}"), None),
-        }
+        self.push_roster_delta();
+        Ok(Some(json!({ "workers": workers })))
     }
 }
 

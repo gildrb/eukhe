@@ -19,7 +19,9 @@ use eukhe_types::daemon::{
 };
 use serde_json::Value;
 
-use super::{emit_event_locked, lock_core, EventPump, HostedSession, SessionCore, Worker};
+use super::{
+    emit_event_locked, lock_core, CommandResult, EventPump, HostedSession, SessionCore, Worker,
+};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 
 /// What a create does to its session's budget before the first turn.
@@ -166,9 +168,9 @@ impl Worker {
 
     /// `get_budget` (Rust-native): the session's budget, `budget` null for
     /// a session without one.
-    pub(crate) async fn handle_get_budget(&self) -> DaemonResponse {
-        self.answer_budget("get_budget", |gate| {
-            Ok::<_, BudgetError>(BudgetReply {
+    pub(crate) async fn handle_get_budget(&self) -> CommandResult {
+        self.answer_budget(|gate| {
+            Ok(BudgetReply {
                 budget: gate.report(),
             })
         })
@@ -179,26 +181,22 @@ impl Worker {
     /// session's running run, or, while it runs nothing, of its next run;
     /// with `standing`, the session's standing limits (every run's, the
     /// current one's included); a number or `unlimited` per dimension.
-    pub(crate) async fn handle_set_budget(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "set_budget";
-        let limits: RunLimits = match field(COMMAND, payload, "limits") {
-            Ok(limits) => limits,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_set_budget(&self, payload: &Value) -> CommandResult {
+        let limits: RunLimits = field(payload, "limits")?;
         let standing = payload
             .get("standing")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let live = self.run_live();
-        self.answer_budget(COMMAND, move |gate| {
+        self.answer_budget(move |gate| {
             let report = if standing {
-                gate.set_standing(limits).map_err(|error| error.to_string())
+                gate.set_standing(limits)?
             } else if live {
-                gate.set(limits).map_err(|error| error.to_string())
+                gate.set(limits)?
             } else {
-                gate.set_next(limits).map_err(|error| error.to_string())
+                gate.set_next(limits)?
             };
-            report.map(|report| BudgetReply {
+            Ok(BudgetReply {
                 budget: Some(report),
             })
         })
@@ -211,14 +209,18 @@ impl Worker {
     /// session's login.
     pub(crate) async fn handle_set_budget_limits(&self, payload: &Value) -> DaemonResponse {
         const COMMAND: &str = "set_budget_limits";
-        let on: bool = match field(COMMAND, payload, "on") {
+        let on = match field(payload, "on") {
             Ok(on) => on,
-            Err(response) => return response,
+            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
         };
-        match self.set_budget_limits(COMMAND, on).await {
+        self.answer_budget_limits(COMMAND, on).await
+    }
+
+    pub(super) async fn answer_budget_limits(&self, command: &str, on: bool) -> DaemonResponse {
+        match self.set_budget_limits(command, on).await {
             Ok(text) => response_success(
                 None,
-                COMMAND,
+                command,
                 serde_json::to_value(BudgetLimitsReply { text }).ok(),
             ),
             Err(response) => response,
@@ -263,20 +265,16 @@ impl Worker {
     /// `add_budget { amounts }` (Rust-native): `amounts` more budget for
     /// the session's running run, or, while it runs nothing, for its next
     /// run; a session without a budget gets them as its budget.
-    pub(crate) async fn handle_add_budget(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "add_budget";
-        let amounts: BudgetAmounts = match field(COMMAND, payload, "amounts") {
-            Ok(amounts) => amounts,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_add_budget(&self, payload: &Value) -> CommandResult {
+        let amounts: BudgetAmounts = field(payload, "amounts")?;
         let live = self.run_live();
-        self.answer_budget(COMMAND, move |gate| {
+        self.answer_budget(move |gate| {
             let report = if live {
-                gate.add(amounts).map_err(|error| error.to_string())
+                gate.add(amounts)?
             } else {
-                gate.add_next(amounts).map_err(|error| error.to_string())
+                gate.add_next(amounts)?
             };
-            report.map(|report| BudgetReply {
+            Ok(BudgetReply {
                 budget: Some(report),
             })
         })
@@ -291,9 +289,10 @@ impl Worker {
 
     /// `audit_budget` (Rust-native): the ledger replayed record by record,
     /// and its settled spends against the total it reports.
-    pub(crate) async fn handle_audit_budget(&self) -> DaemonResponse {
-        self.answer_budget("audit_budget", |gate| {
-            gate.audit().map(|audit| BudgetAuditReply {
+    pub(crate) async fn handle_audit_budget(&self) -> CommandResult {
+        self.answer_budget(|gate| {
+            let audit = gate.audit()?;
+            Ok(BudgetAuditReply {
                 audit: BudgetAudit {
                     records: audit.records,
                     settled: audit.settled,
@@ -306,63 +305,29 @@ impl Worker {
         .await
     }
 
-    /// Answer `command` with what `call` reads from or does to the
-    /// session's budget, or with the ledger's error.
-    async fn answer_budget<
-        T: serde::Serialize + Send + 'static,
-        E: std::fmt::Display + Send + 'static,
-    >(
+    /// Answer with what `call` reads from or does to the session's budget,
+    /// or with the ledger's error.
+    async fn answer_budget<T: serde::Serialize + Send + 'static>(
         &self,
-        command: &'static str,
-        call: impl FnOnce(&BudgetGate) -> Result<T, E> + Send + 'static,
-    ) -> DaemonResponse {
-        let hosted = match self.hosted(command) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let session = match hosted.session() {
-            Ok(session) => session,
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
-        };
+        call: impl FnOnce(&BudgetGate) -> anyhow::Result<T> + Send + 'static,
+    ) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let session = hosted.session()?;
         let gate = session.budget();
-        let reply = match tokio::task::spawn_blocking(move || call(&gate)).await {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(error)) => return response_failure(None, command, &error.to_string(), None),
-            Err(error) => {
-                return response_failure(
-                    None,
-                    command,
-                    &format!("the budget ledger call did not finish: {error}"),
-                    None,
-                )
-            }
-        };
-        match serde_json::to_value(reply) {
-            Ok(data) => response_success(None, command, Some(data)),
-            Err(error) => response_failure(None, command, &error.to_string(), None),
-        }
+        let reply = tokio::task::spawn_blocking(move || call(&gate))
+            .await
+            .map_err(|error| anyhow::anyhow!("the budget ledger call did not finish: {error}"))??;
+        Ok(Some(serde_json::to_value(reply)?))
     }
 }
 
 /// The field `key` of a budget command, or the refusal that names it.
-// DaemonResponse is the wire response struct and is deliberately wide;
-// the error channel carries the whole response.
-#[allow(clippy::result_large_err)]
-fn field<T: serde::de::DeserializeOwned>(
-    command: &str,
-    payload: &Value,
-    key: &str,
-) -> Result<T, DaemonResponse> {
-    let Some(value) = payload.get(key) else {
-        return Err(response_failure(
-            None,
-            command,
-            &format!("{key} is required"),
-            None,
-        ));
-    };
+fn field<T: serde::de::DeserializeOwned>(payload: &Value, key: &str) -> anyhow::Result<T> {
+    let value = payload
+        .get(key)
+        .ok_or_else(|| anyhow::anyhow!("{key} is required"))?;
     serde::Deserialize::deserialize(value)
-        .map_err(|error| response_failure(None, command, &format!("invalid {key}: {error}"), None))
+        .map_err(|error| anyhow::anyhow!("invalid {key}: {error}"))
 }
 
 /// Send the budget `gate` reports, then each change of it: the report

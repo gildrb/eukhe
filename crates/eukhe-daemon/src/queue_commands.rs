@@ -10,7 +10,7 @@
 //! admits them again in the new order.
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
-use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};
+use eukhe_durable::harness::types::InputSubmissionDraft;
 use eukhe_durable::harness::AbortSubmissionResult;
 use eukhe_durable::session::SessionResult;
 use eukhe_types::input_origin::InputOrigin;
@@ -18,13 +18,10 @@ use eukhe_types::pi_ai::{TextContent, UserContent, UserContentBlock};
 use eukhe_types::platform::kill_point::kill_point;
 use serde_json::{json, Value};
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::durable_host::bridge::{content_preview, QueuedInput, QueuedMode};
 use crate::worker::durable_host::suspended::{resubmit_request, SuspendedState, WithdrawnInput};
 use crate::worker::{lock_core, mutate_withdrawn, set_withdrawn};
-use crate::worker::{HostedSession, Worker};
-
-const COMMAND: &str = "mutate_queued_message";
+use crate::worker::{resubmit_suspended, CommandResult, HostedSession, Worker};
 
 /// TS `QueuedMessageLane`: wire names `"steering"` and `"followUp"`.
 fn wire_lane(value: Option<&Value>) -> Option<QueuedMode> {
@@ -107,58 +104,30 @@ impl Mutation {
 impl Worker {
     /// `mutate_queued_message { lane, index, expectedText, mutation }`.
     /// Rejections are statuses, not errors; only a malformed request fails.
-    pub(crate) async fn handle_mutate_queued_message(&self, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let Some(lane) = wire_lane(payload.get("lane")) else {
-            return response_failure(
-                None,
-                COMMAND,
-                "mutate_queued_message requires lane \"steering\" or \"followUp\"",
-                None,
-            );
-        };
-        let Some(index) = payload
+    pub(crate) async fn handle_mutate_queued_message(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let lane = wire_lane(payload.get("lane")).ok_or_else(|| {
+            anyhow::Error::msg("mutate_queued_message requires lane \"steering\" or \"followUp\"")
+        })?;
+        let index = payload
             .get("index")
             .and_then(Value::as_u64)
             .and_then(|index| usize::try_from(index).ok())
-        else {
-            return response_failure(
-                None,
-                COMMAND,
-                "mutate_queued_message requires an index",
-                None,
-            );
-        };
+            .ok_or_else(|| anyhow::Error::msg("mutate_queued_message requires an index"))?;
         let expected = payload
             .get("expectedText")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let Some(mutation) = payload.get("mutation") else {
-            return response_failure(
-                None,
-                COMMAND,
-                "mutate_queued_message requires a mutation",
-                None,
-            );
-        };
-        let mutation = match Mutation::parse(mutation) {
-            Ok(mutation) => mutation,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
-        let status = match self
-            .mutate_queue(&hosted, lane, index, expected, mutation)
-            .await
-        {
-            Ok(status) => status,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
+        let mutation = payload
+            .get("mutation")
+            .ok_or_else(|| anyhow::Error::msg("mutate_queued_message requires a mutation"))?;
+        let status = self
+            .mutate_queue(&hosted, lane, index, expected, Mutation::parse(mutation)?)
+            .await?;
         if status == MutationStatus::Applied {
             self.emit_action_update();
         }
-        response_success(None, COMMAND, Some(json!({ "status": status })))
+        Ok(Some(json!({ "status": status })))
     }
 
     async fn mutate_queue(
@@ -191,12 +160,12 @@ impl Worker {
             .filter(|(_, (_, input))| input.mode == lane)
             .map(|(position, _)| position)
             .collect();
-        let Some(&position) = positions.get(index) else {
+        let Some(&position) = positions
+            .get(index)
+            .filter(|&&position| queue[position].1.text == expected)
+        else {
             return Ok(MutationStatus::Rejected);
         };
-        if queue[position].1.text != expected {
-            return Ok(MutationStatus::Rejected);
-        }
         let original = queue.clone();
         match mutation {
             Mutation::Delete => {
@@ -207,12 +176,12 @@ impl Worker {
                     .ok()
                     .and_then(|index| index.checked_add(direction))
                     .and_then(|target| usize::try_from(target).ok());
-                let Some(&other) = target.and_then(|target| positions.get(target)) else {
+                let Some(&other) = target
+                    .filter(|&target| target != index)
+                    .and_then(|target| positions.get(target))
+                else {
                     return Ok(MutationStatus::Rejected);
                 };
-                if direction == 0 {
-                    return Ok(MutationStatus::Rejected);
-                }
                 queue.swap(position, other);
             }
             Mutation::Replace {
@@ -231,14 +200,9 @@ impl Worker {
                 };
                 if let Some(target) = target.filter(|target| *target != lane) {
                     // A lane change moves the item to the back of the queue.
+                    input.mode = target;
                     let item = queue.remove(position);
-                    queue.push((
-                        item.0,
-                        QueuedInput {
-                            mode: target,
-                            ..item.1
-                        },
-                    ));
+                    queue.push(item);
                 }
             }
         }
@@ -277,9 +241,8 @@ impl Worker {
             .filter(|(origin, _)| *origin == Origin::Inbox)
             .map(|(_, input)| WithdrawnInput::from(input))
             .collect();
-        let stashed = stash.clone();
-        mutate_withdrawn(hosted, &self.core, &self.events, move |mut state| {
-            state.suspended.extend(stashed);
+        mutate_withdrawn(hosted, &self.core, &self.events, |mut state| {
+            state.suspended.extend_from_slice(&stash);
             (state, ())
         })
         .await?;
@@ -322,10 +285,17 @@ impl Worker {
             let core = lock_core(&self.core);
             core.held.iter().map(|input| input.id).collect()
         };
-        let mut withdrawn = Vec::new();
+        let mut state = SuspendedState::default();
         for (index, (origin, input)) in next.into_iter().enumerate() {
             match origin {
-                Origin::Withdrawn => withdrawn.push(input),
+                Origin::Withdrawn => {
+                    let list = if held_ids.contains(&input.id) {
+                        &mut state.held
+                    } else {
+                        &mut state.suspended
+                    };
+                    list.push(WithdrawnInput::from(&input));
+                }
                 Origin::Inbox if index >= unchanged => {
                     // Under the withdrawn submission's request id: an edit
                     // a client repeats after a lost answer, or a replay of
@@ -334,10 +304,7 @@ impl Worker {
                         InputSubmissionDraft {
                             request_id: Some(resubmit_request(input.id)),
                             content: input.content,
-                            when_busy: Some(match input.mode {
-                                QueuedMode::Steer => WhenBusy::Steer,
-                                QueuedMode::FollowUp => WhenBusy::FollowUp,
-                            }),
+                            when_busy: Some(input.mode.into()),
                             origin: input.origin,
                             entry: input.entry,
                         },
@@ -348,13 +315,6 @@ impl Worker {
                 Origin::Inbox => {}
             }
         }
-        let (suspended, held): (Vec<QueuedInput>, Vec<QueuedInput>) = withdrawn
-            .into_iter()
-            .partition(|input| !held_ids.contains(&input.id));
-        let state = SuspendedState {
-            suspended: suspended.iter().map(WithdrawnInput::from).collect(),
-            held: held.iter().map(WithdrawnInput::from).collect(),
-        };
         set_withdrawn(hosted, &self.core, &self.events, state).await?;
         kill_point("message", "finished");
         Ok(MutationStatus::Applied)
@@ -362,23 +322,16 @@ impl Worker {
 
     /// `resume_queue`: the inputs an abort suspended are admitted again;
     /// the failure string is TS-verbatim for the empty queue.
-    pub(crate) async fn handle_resume_queue(&self) -> DaemonResponse {
-        const RESUME: &str = "resume_queue";
-        let hosted = match self.hosted(RESUME) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let resumed = match self.resume_suspended_inputs(&hosted).await {
-            Ok(resumed) => resumed,
-            Err(error) => return response_failure(None, RESUME, &error.to_string(), None),
-        };
+    pub(crate) async fn handle_resume_queue(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let resumed = resubmit_suspended(&hosted, &self.core, &self.events).await?;
         let queued = lock_core(&self.core)
             .view
             .as_ref()
             .is_some_and(|view| !view.inbox.is_empty());
         if !resumed && !queued {
-            return response_failure(None, RESUME, "No queued work to resume", None);
+            return Err(anyhow::Error::msg("No queued work to resume"));
         }
-        response_success(None, RESUME, None)
+        Ok(None)
     }
 }

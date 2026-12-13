@@ -25,7 +25,7 @@ pub struct PublicCommandResult {
     pub exit_code: Option<i32>,
 }
 
-const HANDLED: fn() -> PublicCommandResult = || PublicCommandResult {
+const HANDLED: PublicCommandResult = PublicCommandResult {
     handled: true,
     args: vec![],
     explicit_agents_view: false,
@@ -37,9 +37,7 @@ fn continue_with(args: Vec<String>) -> PublicCommandResult {
     PublicCommandResult {
         handled: false,
         args,
-        explicit_agents_view: false,
-        attach_agent: None,
-        exit_code: None,
+        ..HANDLED
     }
 }
 
@@ -69,42 +67,36 @@ pub(crate) fn exit_code_for(error: &anyhow::Error) -> i32 {
     i32::from(error.downcast_ref::<UsageError>().is_some()) + 1
 }
 
-/// The error message used when a routed command needs a runtime subsystem that
-/// is not linked into this build yet.
-fn fail(message: impl AsRef<str>, hint: Option<String>) -> PublicCommandResult {
+fn failure(code: i32, message: impl AsRef<str>, hint: Option<String>) -> PublicCommandResult {
     eprintln!("Error: {}", message.as_ref());
     if let Some(hint) = hint {
         eprintln!("{hint}");
     }
-    PublicCommandResult {
-        handled: true,
-        args: vec![],
-        explicit_agents_view: false,
-        attach_agent: None,
-        exit_code: Some(1),
-    }
+    handled_with_exit(code)
 }
 
 /// A usage failure (unknown command or option, missing or invalid
 /// arguments, a declined or impossible confirmation): exit `2`.
 fn fail_usage(message: impl AsRef<str>, hint: Option<String>) -> PublicCommandResult {
-    let mut result = fail(message, hint);
-    result.exit_code = Some(2);
-    result
+    failure(2, message, hint)
 }
 
 /// Whether the invocation asked for the machine format (`--json` before
 /// the `--` handoff): a router-side usage failure then reports through the
 /// one-line JSON error document instead of the human `Error:` line.
-fn wants_json(args: &[String]) -> bool {
+fn wants_json(args: &[impl AsRef<str>]) -> bool {
     args.iter()
-        .take_while(|arg| arg.as_str() != "--")
-        .any(|arg| arg == "--json")
+        .take_while(|arg| arg.as_ref() != "--")
+        .any(|arg| arg.as_ref() == "--json")
 }
 
 /// A router-side usage failure for an invocation that may have asked for
 /// JSON: same exit class, machine format when selected.
-fn fail_usage_json(args: &[String], message: String, hint: Option<String>) -> PublicCommandResult {
+fn fail_usage_json(
+    args: &[impl AsRef<str>],
+    message: String,
+    hint: Option<String>,
+) -> PublicCommandResult {
     if wants_json(args) {
         crate::json_out::print_json_error("error", "invalid_arguments", &message);
         return handled_with_exit(2);
@@ -112,44 +104,17 @@ fn fail_usage_json(args: &[String], message: String, hint: Option<String>) -> Pu
     fail_usage(message, hint)
 }
 
-fn handled() -> PublicCommandResult {
-    HANDLED()
-}
-
-/// Override the exit code of an already-printed failure (the class decides:
-/// a `UsageError` root exits 2, an operational failure 1).
-trait WithCode {
-    fn with_code(self, code: i32) -> PublicCommandResult;
-}
-
-impl WithCode for PublicCommandResult {
-    fn with_code(mut self, code: i32) -> PublicCommandResult {
-        self.exit_code = Some(code);
-        self
-    }
+/// A shaped argument error exits 2, an operational failure 1.
+fn command_failure(error: &anyhow::Error) -> PublicCommandResult {
+    failure(exit_code_for(error), error.to_string(), None)
 }
 
 /// A handled invocation whose driver already printed everything, with its own
 /// process exit code (shutdown failures exit 1).
 fn handled_with_exit(exit_code: i32) -> PublicCommandResult {
     PublicCommandResult {
-        handled: true,
-        args: vec![],
-        explicit_agents_view: false,
-        attach_agent: None,
         exit_code: Some(exit_code),
-    }
-}
-
-/// A handled invocation whose `fail()` branch already printed a usage
-/// error (argument shape, unknown subcommand): the exit code is 2.
-fn handled_failed() -> PublicCommandResult {
-    PublicCommandResult {
-        handled: true,
-        args: vec![],
-        explicit_agents_view: false,
-        attach_agent: None,
-        exit_code: Some(2),
+        ..HANDLED
     }
 }
 
@@ -172,7 +137,7 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
             return print_requested_help(&help_path);
         }
         println!("{}", format_top_level_help());
-        return handled();
+        return HANDLED;
     }
 
     let Some(command) = args.first() else {
@@ -184,98 +149,86 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
         return reject_removed_command(&args);
     }
     if !public.contains(command) {
-        return continue_with(args.clone());
+        return continue_with(args);
     }
 
-    let separator_index = args.iter().position(|a| a == "--");
-    let help_index = args.iter().enumerate().position(|(index, arg)| {
-        index > 0
-            && (separator_index.is_none() || index < separator_index.unwrap())
-            && (arg == "--help" || arg == "-h")
-    });
+    let help_index = args
+        .iter()
+        .take_while(|arg| arg.as_str() != "--")
+        .position(|arg| matches!(arg.as_str(), "--help" | "-h"));
     if let Some(help_index) = help_index {
-        return print_requested_help(&get_command_path(&args[..help_index]));
+        return print_requested_help(get_command_path(&args[..help_index]));
     }
 
-    let rest: Vec<String> = args[1..].to_vec();
-    match command {
-        "agents" => PublicCommandResult {
-            handled: false,
-            args: rest,
-            explicit_agents_view: true,
-            attach_agent: None,
-            exit_code: None,
-        },
-        "list" => run_internal_agent_command("list", &rest),
-        "sessions" => run_internal_agent_command("sessions", &rest),
-        "attach" => run_attach(&rest),
-        "stop" => {
-            if !require_operand_count(&rest, 1, Some(1), "stop") {
-                return handled_failed();
+    let rest = &args[1..];
+    let code = match command {
+        "agents" => {
+            return PublicCommandResult {
+                explicit_agents_view: true,
+                ..continue_with(args.into_iter().skip(1).collect())
             }
-            run_internal_agent_command("kill", &rest)
         }
-        "rename" => {
-            if !require_operand_count(&rest, 2, None, "rename") {
-                return handled_failed();
+        "list" | "sessions" | "state" | "effects" | "send" => {
+            return run_internal_agent_command(command, rest);
+        }
+        "attach" => return run_attach(rest),
+        "stop" | "rename" => {
+            let (internal, count) = if command == "stop" {
+                ("kill", 1..=1)
+            } else {
+                ("rename", 2..=usize::MAX)
+            };
+            if !valid_operands(rest, count) {
+                let usage = get_command_spec(&[command]).map_or(command, |s| s.usage);
+                return fail_usage_json(rest, format!("Usage: {APP_NAME} {usage}"), None);
             }
-            run_internal_agent_command("rename", &rest)
+            return run_internal_agent_command(internal, rest);
         }
-        "state" => run_internal_agent_command("state", &rest),
-        "effects" => run_internal_agent_command("effects", &rest),
-        "send" => run_internal_agent_command("send", &rest),
-        "messages" => handled_with_exit(crate::session_reads::run_messages_command(&rest)),
-        "events" => handled_with_exit(crate::session_reads::run_events_command(&rest)),
-        "schedule" => run_nested_agent_command("schedule", "cron", &rest),
-        "status" => run_status(&rest),
-        "doctor" => run_doctor(&rest),
-        "incident" => run_incident_command(&rest),
-        "shutdown" => run_shutdown(&rest),
-        "package" => run_package(&rest),
-        "mcp" => run_mcp(&rest),
-        "update" => run_update(&rest),
-        "model" if rest.first().map(String::as_str) == Some("refresh") => handled_with_exit(
-            crate::models_refresh_command::run_models_refresh_command(&rest[1..]),
-        ),
-        "model" => rewrite_nested_command("model", "list", "--list-models", &rest),
-        "session" => rewrite_nested_command("session", "export", "--export", &rest),
-        "prompt" => handled_with_exit(crate::prompt_command::run_prompt_command(&rest)),
-        "factory" => handled_with_exit(crate::factory_command::run_factory_command(&rest)),
-        "provider" => handled_with_exit(crate::provider_command::run_provider_command(&rest)),
-        "login" => handled_with_exit(crate::login_command::run_login_command(&rest)),
-        "logout" => handled_with_exit(crate::provider_command::run_provider_command(
-            &[vec!["logout".to_string()], rest].concat(),
-        )),
-        "budget" => handled_with_exit(crate::budget_command::run_budget_command(&rest)),
-        "usage" => handled_with_exit(crate::usage_command::run_usage_command(&rest)),
-        "undo" => handled_with_exit(crate::undo_command::run_undo_command(
-            crate::undo_command::Which::Undo,
-            &rest,
-        )),
-        "diff" => handled_with_exit(crate::undo_command::run_undo_command(
-            crate::undo_command::Which::Diff,
-            &rest,
-        )),
-        "chat" => handled_with_exit(crate::chat_command::run_chat_command(&rest)),
-        "gateway" => handled_with_exit(crate::gateway_command::run_gateway_command(&rest)),
-        "dashboard" => handled_with_exit(crate::dashboard_command::run_dashboard_command(&rest)),
-        "kernel" => handled_with_exit(crate::kernel_command::run_kernel_command(&rest)),
-        "tiny-models" => {
-            handled_with_exit(crate::tiny_models_command::run_tiny_models_command(&rest))
-        }
-        "translate" => handled_with_exit(crate::tiny_command::run_translate_command(&rest)),
-        "say" => handled_with_exit(crate::tiny_command::run_say_command(&rest)),
-        "transcribe" => handled_with_exit(crate::tiny_command::run_transcribe_command(&rest)),
-        "acp" => run_acp(&rest),
-        "completion" => handled_with_exit(crate::shell_completion::run_completion_command(&rest)),
-        "config" => {
-            if !rest.is_empty() {
-                return fail_usage(format!("Usage: {APP_NAME} config"), None);
+        "messages" => crate::session_reads::run_messages_command(rest),
+        "events" => crate::session_reads::run_events_command(rest),
+        "schedule" | "package" => return run_nested_command(command, rest),
+        "status" | "doctor" | "shutdown" => return run_discovery(command, rest),
+        "incident" => return run_incident_command(rest),
+        "mcp" => {
+            return match run_mcp_management_command(rest) {
+                Ok(message) => {
+                    println!("{message}");
+                    HANDLED
+                }
+                Err(error) => command_failure(&error),
             }
-            continue_with(args.clone())
         }
-        _ => continue_with(args.clone()),
-    }
+        "update" => return run_update(rest),
+        "model" if rest.first().map(String::as_str) == Some("refresh") => {
+            crate::models_refresh_command::run_models_refresh_command(&rest[1..])
+        }
+        "model" => return rewrite_nested_command("model", "list", "--list-models", rest, 0..=1),
+        "session" => return rewrite_nested_command("session", "export", "--export", rest, 1..=2),
+        "prompt" => crate::prompt_command::run_prompt_command(rest),
+        "factory" => crate::factory_command::run_factory_command(rest),
+        "provider" => crate::provider_command::run_provider_command(rest),
+        "login" => crate::login_command::run_login_command(rest),
+        "logout" => crate::provider_command::run_provider_command(&args),
+        "budget" => crate::budget_command::run_budget_command(rest),
+        "usage" => crate::usage_command::run_usage_command(rest),
+        "undo" => crate::undo_command::run_undo_command(crate::undo_command::Which::Undo, rest),
+        "diff" => crate::undo_command::run_undo_command(crate::undo_command::Which::Diff, rest),
+        "chat" => crate::chat_command::run_chat_command(rest),
+        "gateway" => crate::gateway_command::run_gateway_command(rest),
+        "dashboard" => crate::dashboard_command::run_dashboard_command(rest),
+        "kernel" => crate::kernel_command::run_kernel_command(rest),
+        "tiny-models" => crate::tiny_models_command::run_tiny_models_command(rest),
+        "translate" => crate::tiny_command::run_translate_command(rest),
+        "say" => crate::tiny_command::run_say_command(rest),
+        "transcribe" => crate::tiny_command::run_transcribe_command(rest),
+        "acp" => return run_acp(rest),
+        "completion" => crate::shell_completion::run_completion_command(rest),
+        "config" if !rest.is_empty() => {
+            return fail_usage(format!("Usage: {APP_NAME} config"), None)
+        }
+        _ => return continue_with(args),
+    };
+    handled_with_exit(code)
 }
 
 /// A command's alias (`eukhe models ...`, `eukhe help tiny`) as its command.
@@ -314,7 +267,7 @@ fn run_acp(rest: &[String]) -> PublicCommandResult {
 fn print_requested_help(path: &[String]) -> PublicCommandResult {
     if path.is_empty() {
         println!("{}", format_top_level_help());
-        return handled();
+        return HANDLED;
     }
     if REMOVED_COMMAND_NAMES.contains(&path[0].as_str()) {
         return reject_removed_command(path);
@@ -322,38 +275,32 @@ fn print_requested_help(path: &[String]) -> PublicCommandResult {
     let path_ref: Vec<&str> = path.iter().map(String::as_str).collect();
     if let Some(help) = format_command_help(&path_ref) {
         println!("{help}");
-        return handled();
+        return HANDLED;
     }
-    let parent: Vec<&str> = path[..path.len() - 1].iter().map(String::as_str).collect();
-    let candidates: Vec<&str> = get_child_command_specs(&parent)
+    let parent = &path_ref[..path_ref.len() - 1];
+    let candidates: Vec<&str> = get_child_command_specs(parent)
         .into_iter()
         .map(|spec| spec.path[spec.path.len() - 1])
         .collect();
     let suggestion = eukhe_bend::rules::slash::suggestion(&path[path.len() - 1], &candidates);
-    let mut message = format!("Unknown command: {}", path.join(" "));
+    let message = format!("Unknown command: {}", path.join(" "));
     let hint = suggestion.map(|suggestion| {
-        let mut full = parent.clone();
+        let mut full = parent.to_vec();
         full.push(suggestion);
         format!("Did you mean \"{APP_NAME} help {}\"?", full.join(" "))
     });
-    if suggestion.is_none() {
-        // The exact TS message includes no hint when there is no suggestion.
-        message = format!("Unknown command: {}", path.join(" "));
-    }
     fail_usage(message, hint)
 }
 
-fn get_command_path(args: &[String]) -> Vec<String> {
-    let mut path: Vec<String> = Vec::new();
-    for arg in args {
-        let mut candidate: Vec<&str> = path.iter().map(String::as_str).collect();
-        candidate.push(arg);
-        if get_command_spec(&candidate).is_none() {
-            break;
+fn get_command_path(args: &[String]) -> &[String] {
+    let mut path = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        path.push(arg.as_str());
+        if get_command_spec(&path).is_none() {
+            return &args[..index];
         }
-        path.push(arg.clone());
     }
-    path
+    args
 }
 
 fn reject_removed_command(args: &[String]) -> PublicCommandResult {
@@ -379,118 +326,106 @@ fn reject_removed_command(args: &[String]) -> PublicCommandResult {
 /// `runInternalAgentCommand`/`runNestedAgentCommand` in public-command.ts.
 fn run_internal_agent_command(command: &str, args: &[String]) -> PublicCommandResult {
     match crate::daemon_command::run_daemon_command(command, args) {
-        Ok(()) => handled(),
-        // A `--json` run printed its error document already: keep the
-        // class's exit code, print nothing more.
-        Err(error)
-            if error
-                .downcast_ref::<crate::daemon_command::JsonErrorPrinted>()
-                .is_some() =>
-        {
-            handled_with_exit(
-                error
-                    .downcast_ref::<crate::daemon_command::JsonErrorPrinted>()
-                    .map_or(1, |printed| printed.0),
-            )
-        }
-        // A shaped argument error (a `UsageError` in the chain) exits 2;
-        // every daemon-side failure stays operational (1).
-        Err(error) => fail(error.to_string(), None).with_code(exit_code_for(&error)),
+        Ok(exit_code) => PublicCommandResult {
+            exit_code,
+            ..HANDLED
+        },
+        Err(error) => command_failure(&error),
     }
 }
 
-fn run_nested_agent_command(
-    parent: &str,
-    internal_command: &str,
-    args: &[String],
-) -> PublicCommandResult {
+fn nested_usage(parent: &str, candidate: Option<&str>, children: &[&str]) -> PublicCommandResult {
+    let usage = || format!("Run \"{APP_NAME} help {parent}\" for usage.");
+    let Some(candidate) = candidate else {
+        return fail_usage(format!("Missing {parent} command."), Some(usage()));
+    };
+    let suggestion = find_command_suggestion(candidate, children);
+    fail_usage(
+        format!("Unknown {parent} command: {candidate}"),
+        Some(suggestion.map_or_else(usage, |name| {
+            format!("Did you mean \"{APP_NAME} {parent} {name}\"?")
+        })),
+    )
+}
+
+fn run_nested_command(parent: &str, args: &[String]) -> PublicCommandResult {
     let subcommand = args.first().map(String::as_str);
+    if (parent, subcommand) == ("package", Some("uninstall")) {
+        return fail_usage(
+            "Unknown package command: uninstall",
+            Some("Use \"eukhe package remove\".".to_string()),
+        );
+    }
     let children: Vec<&str> = get_child_command_specs(&[parent])
         .into_iter()
         .map(|spec| spec.path[spec.path.len() - 1])
         .collect();
-    let Some(subcommand) = subcommand else {
-        return fail_usage(
-            format!("Missing {parent} command."),
-            Some(format!("Run \"{APP_NAME} help {parent}\" for usage.")),
-        );
+    let Some(subcommand) = subcommand.filter(|name| children.contains(name)) else {
+        return nested_usage(parent, subcommand, &children);
     };
-    if !children.contains(&subcommand) {
-        let suggestion = find_command_suggestion(subcommand, &children);
-        return fail_usage(
-            format!("Unknown {parent} command: {subcommand}"),
-            Some(suggestion.map_or_else(
-                || format!("Run \"{APP_NAME} help {parent}\" for usage."),
-                |s| format!("Did you mean \"{APP_NAME} {parent} {s}\"?"),
-            )),
-        );
+    let rest = &args[1..];
+    if parent == "package" {
+        if subcommand == "list" && !rest.is_empty() {
+            return fail_usage(format!("Usage: {APP_NAME} package list"), None);
+        }
+        if subcommand == "update"
+            && rest
+                .first()
+                .is_some_and(|source| source == "self" || source == APP_NAME)
+        {
+            return failure(
+                1,
+                format!("Run \"{APP_NAME} update\" to update {APP_NAME}."),
+                None,
+            );
+        }
+        return PublicCommandResult {
+            exit_code: handle_package_command(args).exit_code,
+            ..HANDLED
+        };
     }
-    if parent == "schedule" && !validate_schedule_args(args) {
-        return handled_failed();
-    }
-    run_internal_agent_command(internal_command, args)
-}
-
-fn validate_schedule_args(args: &[String]) -> bool {
-    let subcommand = args[0].as_str();
+    let operands = rest
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| *arg != "--json");
     if subcommand == "list" {
-        let mut agent_count = 0;
-        for arg in &args[1..] {
-            if arg == "--all" || arg == "-a" || arg == "--json" {
-                continue;
-            }
-            if arg.starts_with('-') {
-                fail_usage("Usage: eukhe schedule list [--all] [agent] [--json]", None);
-                return false;
-            }
-            agent_count += 1;
-            if agent_count > 1 {
-                fail_usage("Usage: eukhe schedule list [--all] [agent] [--json]", None);
-                return false;
-            }
+        let mut agents = operands.filter(|arg| !matches!(*arg, "--all" | "-a"));
+        if agents.next().is_some_and(|arg| arg.starts_with('-')) || agents.next().is_some() {
+            return fail_usage("Usage: eukhe schedule list [--all] [agent] [--json]", None);
         }
-        return true;
-    }
-    if subcommand == "cancel" {
-        let operands: Vec<&String> = args[1..].iter().filter(|arg| *arg != "--json").collect();
-        if operands.len() == 1 && !operands[0].starts_with('-') {
-            return true;
+    } else if subcommand == "cancel" {
+        let mut jobs = operands;
+        if jobs.next().is_none_or(|arg| arg.starts_with('-')) || jobs.next().is_some() {
+            return fail_usage("Usage: eukhe schedule cancel <job>", None);
         }
-        fail_usage("Usage: eukhe schedule cancel <job>", None);
-        return false;
     }
-    true
+    run_internal_agent_command("cron", args)
 }
 
-fn parse_boolean_options(
-    args: &[String],
+fn validate_boolean_options(
+    args: &[&str],
     allowed: &[&str],
     command: &str,
-) -> Option<HashSet<String>> {
-    let mut options = HashSet::new();
-    for arg in args {
-        if !allowed.contains(&arg.as_str()) {
-            let bare: Vec<&str> = allowed
-                .iter()
-                .map(|option| option.trim_start_matches('-'))
-                .collect();
-            let suggestion = find_command_suggestion(arg.trim_start_matches('-'), &bare);
-            let message = match suggestion {
-                Some(suggestion) => {
-                    format!("Unknown option for {command}: {arg}. Did you mean --{suggestion}?")
-                }
-                None => format!("Unknown option for {command}: {arg}"),
-            };
-            fail_usage_json(
-                args,
-                message,
-                Some(format!("Run \"{APP_NAME} help {command}\" for usage.")),
-            );
-            return None;
-        }
-        options.insert(arg.clone());
+) -> Result<(), PublicCommandResult> {
+    if let Some(&arg) = args.iter().find(|arg| !allowed.contains(arg)) {
+        let bare: Vec<&str> = allowed
+            .iter()
+            .map(|option| option.trim_start_matches('-'))
+            .collect();
+        let suggestion = find_command_suggestion(arg.trim_start_matches('-'), &bare);
+        let message = match suggestion {
+            Some(suggestion) => {
+                format!("Unknown option for {command}: {arg}. Did you mean --{suggestion}?")
+            }
+            None => format!("Unknown option for {command}: {arg}"),
+        };
+        return Err(fail_usage_json(
+            args,
+            message,
+            Some(format!("Run \"{APP_NAME} help {command}\" for usage.")),
+        ));
     }
-    Some(options)
+    Ok(())
 }
 
 /// The options of a daemon-discovery command (`status`, `doctor`,
@@ -498,185 +433,69 @@ fn parse_boolean_options(
 /// scopes the invocation to that daemon alone (else `EUKHE_DAEMON_SOCKET`,
 /// else `EUKHE_CODING_AGENT_DIR`, else this user's default scope; see
 /// `daemon_discovery::current_state_root`).
-struct DiscoveryOptions {
-    flags: HashSet<String>,
-    daemon_socket: Option<String>,
-}
-
-impl DiscoveryOptions {
-    fn state_root(&self) -> daemon_discovery::DaemonStateRoot {
-        daemon_discovery::current_state_root(self.daemon_socket.as_deref())
-    }
-}
-
-fn parse_discovery_options(
-    args: &[String],
-    allowed: &[&str],
-    command: &str,
-) -> Option<DiscoveryOptions> {
+fn run_discovery(command: &str, args: &[String]) -> PublicCommandResult {
     let mut flags = Vec::new();
     let mut daemon_socket = None;
-    let mut index = 0;
-    while index < args.len() {
-        let arg = &args[index];
-        if arg == "--daemon-socket" || arg == "--socket" {
-            let Some(value) = args.get(index + 1) else {
-                fail_usage_json(args, format!("{arg} requires a value"), None);
-                return None;
+    let mut words = args.iter().map(String::as_str);
+    while let Some(arg) = words.next() {
+        if matches!(arg, "--daemon-socket" | "--socket") {
+            let Some(value) = words.next() else {
+                return fail_usage_json(args, format!("{arg} requires a value"), None);
             };
-            daemon_socket = Some(value.clone());
-            index += 2;
-            continue;
+            daemon_socket = Some(value);
+        } else {
+            flags.push(arg);
         }
-        flags.push(arg.clone());
-        index += 1;
     }
-    let flags = parse_boolean_options(&flags, allowed, command)?;
-    Some(DiscoveryOptions {
-        flags,
-        daemon_socket,
-    })
-}
-
-fn run_status(args: &[String]) -> PublicCommandResult {
-    let Some(options) = parse_discovery_options(args, &["--json"], "status") else {
-        return handled_failed();
+    let allowed: &[&str] = match command {
+        "doctor" => &["--fix", "--json"],
+        "shutdown" => &["--force", "--json"],
+        _ => &["--json"],
     };
-    handled_with_exit(daemon_discovery::run_ps(
-        options.flags.contains("--json"),
-        &options.state_root(),
-    ))
-}
-
-fn run_doctor(args: &[String]) -> PublicCommandResult {
-    let Some(options) = parse_discovery_options(args, &["--fix", "--json"], "doctor") else {
-        return handled_failed();
-    };
-    // `doctor` inspects; `doctor --fix` reaps clearly-safe services (TS
-    // runDoctor: runReap with force=false, else runPs).
-    let json = options.flags.contains("--json");
-    if options.flags.contains("--fix") {
-        handled_with_exit(daemon_discovery::run_reap(json, &options.state_root()))
+    if let Err(failure) = validate_boolean_options(&flags, allowed, command) {
+        return failure;
+    }
+    let root = daemon_discovery::current_state_root(daemon_socket);
+    let json = flags.contains(&"--json");
+    // The discovery driver knows whether there are daemons to stop and
+    // owns the confirmation decision (including the non-TTY failure).
+    let code = if command == "shutdown" {
+        daemon_discovery::run_shutdown_all(json, flags.contains(&"--force"), &root)
+    } else if flags.contains(&"--fix") {
+        daemon_discovery::run_reap(json, &root)
     } else {
-        handled_with_exit(daemon_discovery::run_ps(json, &options.state_root()))
-    }
+        daemon_discovery::run_ps(json, &root)
+    };
+    handled_with_exit(code)
 }
 
 /// `eukhe incident` (TS `runIncidentCommand`): parse the options,
 /// resolve the window once, and print the timeline.
 fn run_incident_command(args: &[String]) -> PublicCommandResult {
-    let options = match crate::incident::parse_incident_options(args) {
-        Ok(options) => options,
-        Err(error) => {
-            return fail_usage(
-                error.to_string(),
-                Some(format!("Run \"{APP_NAME} help incident\" for usage.")),
-            )
-        }
-    };
+    let hint = || Some(format!("Run \"{APP_NAME} help incident\" for usage."));
     // Resolve once: re-resolving later can cross UTC midnight and render a
     // different window than the one that was validated.
-    let now_ms = crate::util_time::now_ms() as i64;
-    let window = match crate::incident::resolve_incident_window(&options, now_ms) {
-        Ok(window) => window,
-        Err(error) => {
-            return fail_usage(
-                error.to_string(),
-                Some(format!("Run \"{APP_NAME} help incident\" for usage.")),
-            )
-        }
+    let parsed = crate::incident::parse_incident_options(args).and_then(|options| {
+        let now_ms = crate::util_time::now_ms() as i64;
+        crate::incident::resolve_incident_window(&options, now_ms).map(|window| (options, window))
+    });
+    let (options, window) = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => return fail_usage(error.to_string(), hint()),
     };
-    if let Err(error) = crate::incident::run_incident(&options, Some(window)) {
-        return fail(
-            error.to_string(),
-            Some(format!("Run \"{APP_NAME} help incident\" for usage.")),
-        );
-    }
-    handled()
-}
-
-fn run_shutdown(args: &[String]) -> PublicCommandResult {
-    let Some(options) = parse_discovery_options(args, &["--force", "--json"], "shutdown") else {
-        return handled_failed();
-    };
-    let force = options.flags.contains("--force");
-    let json = options.flags.contains("--json");
-    // The confirmation decision (including the non-TTY failure, which TS
-    // only raises once there are daemons to stop) lives with the discovery
-    // driver, which knows the daemon count.
-    let exit_code = daemon_discovery::run_shutdown_all(json, force, &options.state_root());
-    handled_with_exit(exit_code)
-}
-
-fn run_mcp(args: &[String]) -> PublicCommandResult {
-    match run_mcp_management_command(args) {
-        Ok(message) => {
-            println!("{message}");
-            handled()
-        }
-        Err(error) => fail(error.to_string(), None).with_code(exit_code_for(&error)),
-    }
-}
-
-fn run_package(args: &[String]) -> PublicCommandResult {
-    let Some(subcommand) = args.first().map(String::as_str) else {
-        return fail_usage(
-            "Missing package command.",
-            Some("Run \"eukhe help package\" for usage.".to_string()),
-        );
-    };
-    if subcommand == "uninstall" {
-        return fail_usage(
-            "Unknown package command: uninstall",
-            Some("Use \"eukhe package remove\".".to_string()),
-        );
-    }
-    let children: Vec<&str> = get_child_command_specs(&["package"])
-        .into_iter()
-        .map(|spec| spec.path[spec.path.len() - 1])
-        .collect();
-    if !children.contains(&subcommand) {
-        let suggestion = find_command_suggestion(subcommand, &children);
-        return fail_usage(
-            format!("Unknown package command: {subcommand}"),
-            Some(suggestion.map_or_else(
-                || "Run \"eukhe help package\" for usage.".to_string(),
-                |s| format!("Did you mean \"{APP_NAME} package {s}\"?"),
-            )),
-        );
-    }
-    let rest = &args[1..];
-    if subcommand == "list" && !rest.is_empty() {
-        return fail_usage(format!("Usage: {APP_NAME} package list"), None);
-    }
-    if subcommand == "update"
-        && rest
-            .first()
-            .is_some_and(|source| source == "self" || source == APP_NAME)
-    {
-        return fail(
-            format!("Run \"{APP_NAME} update\" to update {APP_NAME}."),
-            None,
-        );
-    }
-    let mut package_args: Vec<String> = vec![subcommand.to_string()];
-    package_args.extend(rest.iter().cloned());
-    let result = handle_package_command(&package_args);
-    PublicCommandResult {
-        handled: true,
-        args: vec![],
-        explicit_agents_view: false,
-        attach_agent: None,
-        exit_code: result.exit_code,
+    match crate::incident::run_incident(&options, Some(window)) {
+        Ok(()) => HANDLED,
+        Err(error) => failure(1, error.to_string(), hint()),
     }
 }
 
 /// `eukhe update`: installs the newest release; `--check` (alias
 /// `--version`) prints the running and the newest version.
 fn run_update(args: &[String]) -> PublicCommandResult {
-    let Some(options) = parse_boolean_options(args, &["--check", "--version"], "update") else {
-        return handled_failed();
-    };
+    let options: Vec<_> = args.iter().map(String::as_str).collect();
+    if let Err(failure) = validate_boolean_options(&options, &["--check", "--version"], "update") {
+        return failure;
+    }
     let mode = if options.is_empty() {
         crate::update_command::Mode::Install
     } else {
@@ -699,15 +518,12 @@ fn run_attach(rest: &[String]) -> PublicCommandResult {
             None,
         );
     }
-    let agent = agent.as_str();
-    let mut args: Vec<String> = vec!["--resume".to_string(), agent.to_string()];
-    args.extend(options.iter().cloned());
+    let mut args = Vec::with_capacity(rest.len() + 1);
+    args.push("--resume".to_string());
+    args.extend_from_slice(rest);
     PublicCommandResult {
-        handled: false,
-        args,
-        explicit_agents_view: false,
-        attach_agent: Some(agent.to_string()),
-        exit_code: None,
+        attach_agent: Some(agent.clone()),
+        ..continue_with(args)
     }
 }
 
@@ -732,100 +548,44 @@ fn rewrite_nested_command(
     subcommand: &str,
     flag: &str,
     args: &[String],
+    count: std::ops::RangeInclusive<usize>,
 ) -> PublicCommandResult {
-    if args.first().map(String::as_str) != Some(subcommand) {
-        let candidate = args.first().map(String::as_str);
-        return match candidate {
-            Some(candidate) => {
-                let suggestion = find_command_suggestion(candidate, &[subcommand]);
-                fail_usage(
-                    format!("Unknown {parent} command: {candidate}"),
-                    Some(suggestion.map_or_else(
-                        || format!("Run \"{APP_NAME} help {parent}\" for usage."),
-                        |s| format!("Did you mean \"{APP_NAME} {parent} {s}\"?"),
-                    )),
-                )
-            }
-            None => fail_usage(
-                format!("Missing {parent} command."),
-                Some(format!("Run \"{APP_NAME} help {parent}\" for usage.")),
-            ),
-        };
+    let candidate = args.first().map(String::as_str);
+    if candidate != Some(subcommand) {
+        return nested_usage(parent, candidate, &[subcommand]);
     }
-    let usage = get_command_spec(&[parent, subcommand]).map_or_else(
-        || format!("{APP_NAME} {parent} {subcommand}"),
-        |spec| format!("{APP_NAME} {}", spec.usage),
-    );
-    let Some((operands, options)) = split_operands_and_options(&args[1..]) else {
-        return fail_usage(format!("Usage: {usage}"), None);
-    };
-    let valid_count = if parent == "model" {
-        operands.len() <= 1
-    } else {
-        !operands.is_empty() && operands.len() <= 2
-    };
-    if !valid_count {
+    let rest = &args[1..];
+    let operands = rest.iter().take_while(|arg| !arg.starts_with('-')).count();
+    if !count.contains(&operands)
+        || (operands < rest.len() && has_positional_arguments(&rest[operands..]))
+    {
+        let usage = get_command_spec(&[parent, subcommand]).map_or_else(
+            || format!("{APP_NAME} {parent} {subcommand}"),
+            |spec| format!("{APP_NAME} {}", spec.usage),
+        );
         return fail_usage(format!("Usage: {usage}"), None);
     }
-    let mut args: Vec<String> = vec![
-        INTERNAL_RUNTIME_COMMAND_MARKER.to_string(),
-        flag.to_string(),
-    ];
-    args.extend(operands);
-    args.extend(options);
-    continue_with(args)
+    let mut rewritten = Vec::with_capacity(args.len() + 1);
+    rewritten.push(INTERNAL_RUNTIME_COMMAND_MARKER.to_string());
+    rewritten.push(flag.to_string());
+    rewritten.extend_from_slice(rest);
+    continue_with(rewritten)
 }
 
-fn split_operands_and_options(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
-    let options_start = args.iter().position(|arg| arg.starts_with('-'));
-    match options_start {
-        None => Some((args.to_vec(), vec![])),
-        Some(start) => {
-            let options = &args[start..];
-            if has_positional_arguments(options) {
-                return None;
+fn valid_operands(args: &[String], count: std::ops::RangeInclusive<usize>) -> bool {
+    let mut operands = 0;
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            "--json" => {}
+            "--socket" | "--daemon-socket" => {
+                args.next();
             }
-            Some((args[..start].to_vec(), options.to_vec()))
+            option if option.starts_with('-') => return false,
+            _ => operands += 1,
         }
     }
-}
-
-fn require_operand_count(
-    args: &[String],
-    minimum: usize,
-    maximum: Option<usize>,
-    command: &str,
-) -> bool {
-    let usage_line = || {
-        format!(
-            "Usage: {APP_NAME} {}",
-            get_command_spec(&[command]).map_or(command, |s| s.usage)
-        )
-    };
-    let mut operands: Vec<&str> = Vec::new();
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
-        if arg == "--json" {
-            index += 1;
-            continue;
-        }
-        if arg == "--socket" || arg == "--daemon-socket" {
-            index += 2;
-            continue;
-        }
-        if arg.starts_with('-') {
-            fail_usage_json(args, usage_line(), None);
-            return false;
-        }
-        operands.push(arg);
-        index += 1;
-    }
-    if operands.len() >= minimum && maximum.is_none_or(|max| operands.len() <= max) {
-        return true;
-    }
-    fail_usage_json(args, usage_line(), None);
-    false
+    count.contains(&operands)
 }
 
 /// The incident command's dispatch contract (the TS public-command.test.ts

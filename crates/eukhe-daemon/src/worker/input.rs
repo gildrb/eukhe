@@ -257,6 +257,12 @@ fn start_command(committed: &mut Option<CommittedAdmission>) -> Result<(), Admis
         .map_or(Ok(()), CommittedAdmission::command)
 }
 
+enum HeldReply {
+    Acknowledge,
+    Queued,
+    Wait,
+}
+
 impl Worker {
     /// Admit one input on the hosted session's main conversation.
     ///
@@ -309,8 +315,7 @@ impl Worker {
         hosted: &HostedSession,
         request: &InputRequest,
         command: &str,
-        wait: bool,
-        queued_payload: bool,
+        reply: HeldReply,
         mut committed: Option<CommittedAdmission>,
     ) -> DaemonResponse {
         let entry = match request.entry() {
@@ -354,17 +359,15 @@ impl Worker {
             }
             Err(error) => return response_failure(None, command, &error.to_string(), None),
         }
-        if wait {
-            return response_failure(None, command, "Session input is paused", None);
+        match reply {
+            HeldReply::Wait => response_failure(None, command, "Session input is paused", None),
+            HeldReply::Queued => response_success(None, command, Some(json!({ "queued": true }))),
+            HeldReply::Acknowledge => response_success(None, command, None),
         }
-        if queued_payload {
-            return response_success(None, command, Some(json!({ "queued": true })));
-        }
-        response_success(None, command, None)
     }
 
-    pub(crate) async fn handle_prompt(&self, payload: &Value, wait: bool) -> DaemonResponse {
-        let command = if wait { "prompt_and_wait" } else { "prompt" };
+    pub(crate) async fn handle_prompt(&self, command: &str, payload: &Value) -> DaemonResponse {
+        let wait = command == "prompt_and_wait";
         let hosted = match self.hosted(command) {
             Ok(hosted) => hosted,
             Err(response) => return response,
@@ -423,20 +426,11 @@ impl Worker {
                 if let Err(error) = start_command(&mut committed) {
                     return cancelled(error);
                 }
-                return match self.set_budget_limits(command, on).await {
-                    Ok(text) => response_success(
-                        None,
-                        command,
-                        serde_json::to_value(eukhe_types::daemon::BudgetLimitsReply { text }).ok(),
-                    ),
-                    Err(response) => response,
-                };
+                return self.answer_budget_limits(command, on).await;
             }
-        }
-        // Typed session commands (`/compact`, `/auto`, ...) run on the
-        // session instead of becoming model input. The follow-up key
-        // queues a `/compact` behind a running turn.
-        if images.is_empty() && custom_row.is_none() {
+            // Typed session commands (`/compact`, `/auto`, ...) run on the
+            // session instead of becoming model input. The follow-up key
+            // queues a `/compact` behind a running turn.
             if let Some(session_command) = eukhe_core::durable::classify_session_command(message) {
                 let committed = match commit_admission() {
                     Ok(committed) => committed,
@@ -473,7 +467,6 @@ impl Worker {
             Ok(_) => message.to_owned(),
             Err(response) => return response,
         };
-        let message = message.as_str();
         let mut committed = match commit_admission() {
             Ok(committed) => committed,
             Err(error) => return cancelled(error),
@@ -481,14 +474,14 @@ impl Worker {
         // The first prompt of an unnamed top-level session starts its
         // generated title in the background (never awaited here).
         if custom_row.is_none() {
-            self.start_title(&hosted, message);
+            self.start_title(&hosted, &message);
         }
         let when_busy = match payload.get("streamingBehavior").and_then(Value::as_str) {
             Some("steer") => WhenBusy::Steer,
             Some(_) | None => WhenBusy::FollowUp,
         };
         let request = InputRequest {
-            text: message.to_string(),
+            text: message,
             images,
             custom_row,
             when_busy,
@@ -512,8 +505,13 @@ impl Worker {
         // until the release delivers it; a waiting prompt answers the
         // pause error instead of waiting the lease out.
         if self.input_pauses.paused() {
+            let reply = if wait {
+                HeldReply::Wait
+            } else {
+                HeldReply::Acknowledge
+            };
             return self
-                .hold_input(&hosted, &request, command, wait, false, committed)
+                .hold_input(&hosted, &request, command, reply, committed)
                 .await;
         }
         let admitted = match committed.as_mut() {
@@ -527,11 +525,11 @@ impl Worker {
                 return response_failure(None, command, &ErrorChain(&error).to_string(), None)
             }
         };
-        if let (Some(committed), Some(id)) = (committed, &admission_id) {
+        if let (Some(committed), Some(id)) = (committed, admission_id) {
             // The admission stays owned until its submission settles.
             committed.admitted(handle.id());
             let admissions = self.prompt_admissions.clone();
-            let (id, settled) = (id.clone(), handle.clone());
+            let settled = handle.clone();
             tokio::spawn(async move {
                 let _ = settled.wait(&BACKGROUND_CONTEXT).await;
                 admissions.clear(&id);
@@ -540,25 +538,18 @@ impl Worker {
         // A prompt is the user's words or main's hand-over: it wakes a
         // paused run, which places it at the boundary it parked at.
         self.heard_waking(&hosted).await;
-        if !wait {
-            return response_success(None, "prompt", None);
+        if wait {
+            let settled = match handle.wait(&BACKGROUND_CONTEXT).await {
+                Ok(settled) => settled,
+                Err(error) => return response_failure(None, command, &error.to_string(), None),
+            };
+            hosted.events_delivered().await;
+            let state = &settled.record().state;
+            if state.status() != SubmissionStatus::Done {
+                return response_failure(None, command, &unsettled_text(state), None);
+            }
         }
-        match handle.wait(&BACKGROUND_CONTEXT).await {
-            Ok(settled) => match settled.record().state.status() {
-                SubmissionStatus::Done => {
-                    hosted.events_delivered().await;
-                    response_success(None, "prompt_and_wait", None)
-                }
-                SubmissionStatus::Unanswered
-                | SubmissionStatus::Queued
-                | SubmissionStatus::Placed => {
-                    hosted.events_delivered().await;
-                    let reason = unsettled_text(&settled.record().state);
-                    response_failure(None, "prompt_and_wait", &reason, None)
-                }
-            },
-            Err(error) => response_failure(None, "prompt_and_wait", &error.to_string(), None),
-        }
+        response_success(None, command, None)
     }
 
     /// Run one typed session command on the main conversation. The answer
@@ -699,13 +690,10 @@ impl Worker {
 
     pub(crate) async fn handle_queue(
         &self,
+        command: &str,
         payload: &Value,
         when_busy: WhenBusy,
     ) -> DaemonResponse {
-        let command = match when_busy {
-            WhenBusy::Steer => "steer",
-            WhenBusy::FollowUp | WhenBusy::Reject => "follow_up",
-        };
         let hosted = match self.hosted(command) {
             Ok(hosted) => hosted,
             Err(response) => return response,
@@ -746,7 +734,7 @@ impl Worker {
         // the release delivers it.
         if self.input_pauses.paused() {
             return self
-                .hold_input(&hosted, &request, command, false, true, None)
+                .hold_input(&hosted, &request, command, HeldReply::Queued, None)
                 .await;
         }
         match self.admit_input(&hosted, &request).await {
@@ -816,7 +804,13 @@ impl Worker {
         // release delivers the prompt.
         if self.input_pauses.paused() {
             return self
-                .hold_input(&hosted, &delivery.request, COMMAND, false, false, None)
+                .hold_input(
+                    &hosted,
+                    &delivery.request,
+                    COMMAND,
+                    HeldReply::Acknowledge,
+                    None,
+                )
                 .await;
         }
         if let Err(error) = self.admit_input(&hosted, &delivery.request).await {

@@ -52,6 +52,9 @@ pub(crate) use summary::{
 };
 
 mod commands;
+/// Plain worker replies carry optional wire data. Dispatch adds the command
+/// name and renders failures; typed refusals keep their `DaemonResponse`.
+pub(crate) type CommandResult = Result<Option<Value>>;
 pub(crate) use commands::resubmit_suspended;
 pub(crate) use commands::{drain_withdrawn, mutate_withdrawn, set_withdrawn, WithdrawnList};
 
@@ -387,10 +390,8 @@ impl Worker {
     // the error channel carries the whole response.
     #[allow(clippy::result_large_err)]
     pub(crate) fn hosted(&self, command_type: &str) -> Result<Arc<HostedSession>, DaemonResponse> {
-        self.require_created(command_type)?;
-        self.session.get().ok_or_else(|| {
-            response_failure(None, command_type, "Session is still initializing", None)
-        })
+        self.ready_session()
+            .map_err(|error| response_failure(None, command_type, &error.to_string(), None))
     }
 
     /// The bridge sink of this worker: the core, the event pump, and the

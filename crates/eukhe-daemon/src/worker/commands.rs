@@ -16,56 +16,76 @@ use eukhe_durable::types::SubmissionStatus;
 use eukhe_types::daemon::SessionEvent;
 use serde_json::{json, Value};
 
-use super::durable_host::bridge::{QueuedInput, QueuedMode};
+use super::durable_host::bridge::{content_preview, QueuedMode};
 use super::durable_host::meta;
 use super::durable_host::suspended::{write_suspended, SuspendedState, WithdrawnInput};
 use super::durable_host::wire_messages::entry_wire_message;
 use super::{
-    lock_core, response_failure, response_success, HostedSession, KillCloseReason, RunAdmission,
-    Worker,
+    lock_core, response_failure, response_success, CommandResult, HostedSession, KillCloseReason,
+    RunAdmission, Worker,
 };
 use crate::protocol::DaemonResponse;
+use crate::side_question::SideQuestionManager;
 
 /// How long a kill waits for every attached client to take its
 /// `session_closed` notice before it answers anyway.
 const KILL_NOTICE_BUDGET: Duration = Duration::from_secs(1);
+const INITIALIZING: &str = "Session is still initializing";
 
 impl Worker {
     pub(crate) async fn dispatch(&self, command_type: &str, payload: &Value) -> DaemonResponse {
+        let respond = |result: Result<_, String>| match result {
+            Ok(data) => response_success(None, command_type, data),
+            Err(error) => response_failure(None, command_type, &error, None),
+        };
+        let reply = |result: CommandResult| respond(result.map_err(|error| error.to_string()));
+        // These commands include the causes of the error on the wire.
+        let detailed =
+            |result: CommandResult| respond(result.map_err(|error| format!("{error:#}")));
+        let side_question = |handle: fn(&SideQuestionManager, &Value) -> DaemonResponse| match self
+            .require_created(command_type)
+        {
+            Ok(()) => handle(&self.side_questions, payload),
+            Err(response) => response,
+        };
         match command_type {
             "create" => self.handle_create(payload).await,
             "attach" => self.handle_attach(payload, self.run_limit_error().await),
             "detach" => self.handle_detach(payload),
-            "prompt" => self.handle_prompt(payload, false).await,
-            "prompt_and_wait" => self.handle_prompt(payload, true).await,
-            "steer" => self.handle_queue(payload, WhenBusy::Steer).await,
-            "follow_up" => self.handle_queue(payload, WhenBusy::FollowUp).await,
+            "prompt" | "prompt_and_wait" => self.handle_prompt(command_type, payload).await,
+            "steer" => {
+                self.handle_queue(command_type, payload, WhenBusy::Steer)
+                    .await
+            }
+            "follow_up" => {
+                self.handle_queue(command_type, payload, WhenBusy::FollowUp)
+                    .await
+            }
             "abort" => {
-                let response = self.handle_abort(AbortQueue::Suspend).await;
+                let response = reply(self.handle_abort(AbortQueue::Suspend).await);
+                // A parent cancelling this RLM child ends its detached shells
+                // and cells (with their process trees) through each job's kill.
+                // A child settling on its own keeps them.
                 if payload.get(crate::rlm_children::RLM_CANCEL) == Some(&Value::Bool(true)) {
-                    self.kill_background_jobs();
+                    if let Some(hosted) = self.session.get() {
+                        for job in hosted.deps().jobs.jobs() {
+                            job.kill();
+                        }
+                    }
                 }
                 response
             }
-            "abort_and_send_queued" => self.handle_abort(AbortQueue::Send).await,
-            "abort_and_clear_queue" => self.handle_abort(AbortQueue::Clear).await,
-            "pause_workers" => self.handle_pause_workers(payload, PauseAction::Pause).await,
-            "resume_workers" => {
+            "abort_and_send_queued" => reply(self.handle_abort(AbortQueue::Send).await),
+            "abort_and_clear_queue" => reply(self.handle_abort(AbortQueue::Clear).await),
+            "pause_workers" => {
+                detailed(self.handle_pause_workers(payload, PauseAction::Pause).await)
+            }
+            "resume_workers" => detailed(
                 self.handle_pause_workers(payload, PauseAction::Resume)
-                    .await
-            }
-            "start_side_question" => {
-                if let Err(response) = self.require_created("start_side_question") {
-                    return response;
-                }
-                self.side_questions.start(payload)
-            }
-            "abort_side_question" => {
-                if let Err(response) = self.require_created("abort_side_question") {
-                    return response;
-                }
-                self.side_questions.abort(payload)
-            }
+                    .await,
+            ),
+            "start_side_question" => side_question(SideQuestionManager::start),
+            "abort_side_question" => side_question(SideQuestionManager::abort),
             "answer_editor_permission" => self.editor_permissions.answer(payload),
             "relay_editor_permission" => self.editor_permissions.relay(payload).await,
             "compact" => self.handle_compaction(payload).await,
@@ -75,63 +95,63 @@ impl Worker {
             "wait_for_headless_completion" => {
                 self.handle_wait_for_headless_completion(payload).await
             }
-            "get_state" => self.handle_get_state().await,
-            "get_messages" => self.handle_get_messages(),
-            "get_session_header" => self.handle_get_session_header(),
-            "get_session_stats" => self.handle_get_session_stats(),
-            "get_budget" => self.handle_get_budget().await,
-            "set_budget" => self.handle_set_budget(payload).await,
+            "get_state" => reply(self.handle_get_state().await),
+            "get_messages" => reply(self.handle_get_messages()),
+            "get_session_header" => reply(self.handle_get_session_header()),
+            "get_session_stats" => reply(self.handle_get_session_stats()),
+            "get_budget" => reply(self.handle_get_budget().await),
+            "set_budget" => reply(self.handle_set_budget(payload).await),
             "set_budget_limits" => self.handle_set_budget_limits(payload).await,
-            "add_budget" => self.handle_add_budget(payload).await,
-            "audit_budget" => self.handle_audit_budget().await,
-            "undo_turn" => self.handle_undo_turn().await,
-            "get_turn_diff" => self.handle_get_turn_diff(payload).await,
+            "add_budget" => reply(self.handle_add_budget(payload).await),
+            "audit_budget" => reply(self.handle_audit_budget().await),
+            "undo_turn" | "get_turn_diff" => {
+                self.handle_workspace_snapshot(command_type, payload).await
+            }
             "get_model_catalog" => self.handle_get_model_catalog(),
             "refresh_models" => self.handle_refresh_models(payload).await,
-            "get_queue" => self.handle_get_queue(),
-            "clear_queue" => self.handle_clear_queue().await,
-            "get_last_assistant_text" => self.handle_get_last_assistant_text(),
-            "get_run_outcome" => self.handle_get_run_outcome().await,
-            "get_unknown_effects" => self.handle_get_unknown_effects().await,
-            "get_ran_effects" => self.handle_get_ran_effects().await,
-            "relay_ran_effect" => self.handle_relay_ran_effect(payload).await,
-            "resolve_unknown_effect" => self.handle_resolve_unknown_effect(payload).await,
-            "set_acceptance" => self.handle_set_acceptance(payload).await,
-            "get_acceptance" => self.handle_get_acceptance().await,
-            "get_connection_state" => self.handle_get_connection_state(),
+            "get_queue" => reply(self.handle_get_queue()),
+            "clear_queue" => reply(self.handle_clear_queue().await),
+            "get_last_assistant_text" => reply(self.handle_get_last_assistant_text()),
+            "get_run_outcome" => reply(self.handle_get_run_outcome().await),
+            "get_unknown_effects" => reply(self.handle_get_unknown_effects().await),
+            "get_ran_effects" => reply(self.handle_get_ran_effects().await),
+            "relay_ran_effect" => reply(self.handle_relay_ran_effect(payload).await),
+            "resolve_unknown_effect" => reply(self.handle_resolve_unknown_effect(payload).await),
+            "set_acceptance" => detailed(self.handle_set_acceptance(payload).await),
+            "get_acceptance" => detailed(self.handle_get_acceptance().await),
+            "get_connection_state" => reply(self.handle_get_connection_state()),
             "get_mcp_connections" => self.handle_get_mcp_connections().await,
             "set_mcp_static_token" => self.handle_set_mcp_static_token(payload).await,
             "remove_mcp_connection" => self.handle_remove_mcp_connection(payload).await,
             "get_rlm_children" => self.handle_get_rlm_children().await,
-            "get_context_tree" => self.handle_get_context_tree().await,
-            "get_commands" => self.handle_get_commands(),
-            "get_resource_snapshot" => self.handle_get_resource_snapshot(),
-            "get_session_context" => self.handle_get_session_context().await,
-            "get_system_prompt" => self.handle_get_system_prompt().await,
-            "get_chat_view" => self.handle_get_chat_view().await,
-            "get_memory" => self.handle_get_memory(payload).await,
-            "get_memory_tree" => self.handle_get_memory_tree(payload).await,
-            "get_state_tree" => self.handle_get_state_tree("get_state_tree", payload).await,
-            "subscribe_state_tree" => {
-                self.handle_get_state_tree("subscribe_state_tree", payload)
-                    .await
+            "get_context_tree" => reply(self.handle_get_context_tree().await),
+            "get_commands" => reply(self.handle_get_commands()),
+            "get_resource_snapshot" => reply(self.handle_get_resource_snapshot()),
+            "get_session_context" => reply(self.handle_get_session_context().await),
+            "get_system_prompt" => reply(self.handle_get_system_prompt().await),
+            "get_chat_view" => reply(self.handle_get_chat_view().await),
+            "get_memory" => detailed(self.handle_get_memory(payload).await),
+            "get_memory_tree" => detailed(self.handle_get_memory_tree(payload).await),
+            "get_state_tree" | "subscribe_state_tree" => {
+                reply(self.handle_get_state_tree(payload).await)
             }
-            "get_state_rewind_plan" => self.handle_get_state_rewind_plan(payload).await,
-            "get_tool_definition" => self.handle_get_tool_definition(payload).await,
+            "get_state_rewind_plan" => reply(self.handle_get_state_rewind_plan(payload).await),
+            "get_tool_definition" => reply(self.handle_get_tool_definition(payload).await),
             "get_rlm_max_depth_status" => self.handle_get_rlm_max_depth_status().await,
-            "get_available_models" => self.handle_get_available_models().await,
+            "get_available_models" => reply(self.handle_get_available_models().await),
             "worker_deliver_message" => self.handle_worker_deliver_message(payload).await,
-            "kill" => self.handle_kill(payload).await,
+            "kill" => reply(self.handle_kill(payload).await),
             "shutdown" => self.handle_shutdown().await,
             "worker_quiesce" => self.handle_quiesce().await,
             "worker_release" => self.handle_release(),
             "worker_handover" => self.handle_handover().await,
-            "rename" => self.handle_rename("rename", payload).await,
-            "set_session_name" => self.handle_rename("set_session_name", payload).await,
-            "mark_anthropic_warning_shown" => self.handle_mark_anthropic_warning_shown().await,
+            "rename" | "set_session_name" => reply(self.handle_rename(payload).await),
+            "mark_anthropic_warning_shown" => {
+                reply(self.handle_mark_anthropic_warning_shown().await)
+            }
             "agent_reply" => self.handle_agent_reply(payload).await,
-            "rename_saved_session" => self.handle_rename_saved_session(payload).await,
-            "delete_saved_session" => self.handle_delete_saved_session(payload).await,
+            "rename_saved_session" => reply(self.handle_rename_saved_session(payload).await),
+            "delete_saved_session" => reply(self.handle_delete_saved_session(payload).await),
             "replace_acp_mcp_servers" => self.handle_replace_acp_mcp_servers(payload),
             "set_model" => self.handle_set_model(payload).await,
             "set_thinking_level" => self.handle_set_thinking_level(payload).await,
@@ -169,12 +189,12 @@ impl Worker {
             "fork" => self.handle_fork(payload).await,
             "abort_branch_summary" => {
                 self.tree_navigation.abort();
-                response_success(None, "abort_branch_summary", None)
+                reply(Ok(None))
             }
             "export_html" => self.exports.export_html(payload).await,
             "export_jsonl" => self.exports.export_jsonl(payload).await,
-            "mutate_queued_message" => self.handle_mutate_queued_message(payload).await,
-            "resume_queue" => self.handle_resume_queue().await,
+            "mutate_queued_message" => reply(self.handle_mutate_queued_message(payload).await),
+            "resume_queue" => reply(self.handle_resume_queue().await),
             "factory_activity" => self.handle_factory_activity(payload).await,
             "workflow_activity" => self.handle_workflow_activity().await,
             "workflow_cancel" => self.handle_workflow_cancel(payload).await,
@@ -185,16 +205,22 @@ impl Worker {
                 self.handle_kernel_bash_activity(command_type, payload)
                     .await
             }
-            "append_custom_message" => self.handle_append_custom_message(payload).await,
-            "restore_next_turn" => self.handle_restore_next_turn(payload).await,
-            "restore_actions" => self.handle_restore_actions(payload).await,
-            "refine" => self.handle_refine(payload).await,
-            "reload" => self.handle_reload(),
+            "append_custom_message" => detailed(self.handle_append_custom_message(payload).await),
+            "restore_next_turn" => detailed(self.handle_restore_next_turn(payload).await),
+            "restore_actions" => reply(self.handle_restore_actions(payload).await),
+            "refine" => detailed(self.handle_refine(payload).await),
+            // Settings, provider auth and MCP user servers reload on use.
+            // `reload` only needs to acknowledge a ready session.
+            "reload" => reply(self.ready().map(|()| None)),
             "cancel_rlm_child" => self.handle_cancel_rlm_child(payload).await,
             "delete_rlm_subagent" => self.handle_delete_rlm_subagent(payload).await,
             "set_rlm_max_depth" => self.handle_set_rlm_max_depth(payload).await,
-            "acquire_session_input_pause" => self.handle_acquire_session_input_pause(payload).await,
-            "release_session_input_pause" => self.handle_release_session_input_pause(payload).await,
+            "acquire_session_input_pause" => {
+                reply(self.handle_acquire_session_input_pause(payload).await)
+            }
+            "release_session_input_pause" => {
+                reply(self.handle_release_session_input_pause(payload).await)
+            }
             "cancel_prompt_admission" => self.handle_cancel_prompt_admission(payload).await,
             "new_session" => self.handle_new_session(payload).await,
             "switch_session" => self.handle_switch_session(payload).await,
@@ -211,12 +237,7 @@ impl Worker {
             "heartbeat_get" => self.handle_heartbeat_get(payload),
             "heartbeat_set" => self.handle_heartbeat_set(payload).await,
             "heartbeat_update" => self.handle_heartbeat_update(payload).await,
-            other => response_failure(
-                None,
-                command_type,
-                &format!("Unknown worker command: {other}"),
-                None,
-            ),
+            other => respond(Err(format!("Unknown worker command: {other}"))),
         }
     }
 
@@ -224,24 +245,26 @@ impl Worker {
     // the error channel carries the whole response.
     #[allow(clippy::result_large_err)]
     pub(crate) fn require_created(&self, command_type: &str) -> Result<(), DaemonResponse> {
+        self.ready()
+            .map_err(|error| response_failure(None, command_type, &error.to_string(), None))
+    }
+
+    pub(crate) fn ready_session(&self) -> anyhow::Result<Arc<HostedSession>> {
+        self.ready()?;
+        self.session
+            .get()
+            .ok_or_else(|| anyhow::Error::msg(INITIALIZING))
+    }
+
+    pub(crate) fn ready(&self) -> anyhow::Result<()> {
         let core = lock_core(&self.core);
         if !core.created {
-            return Err(response_failure(
-                None,
-                command_type,
-                "Session is still initializing",
-                None,
-            ));
+            return Err(anyhow::Error::msg(INITIALIZING));
         }
         // A command dispatched while the graceful stop is closing must not
         // start new work the exit would orphan.
         if core.shutdown_requested {
-            return Err(response_failure(
-                None,
-                command_type,
-                "Session is shutting down",
-                None,
-            ));
+            return Err(anyhow::Error::msg("Session is shutting down"));
         }
         Ok(())
     }
@@ -291,74 +314,42 @@ impl Worker {
         }
     }
 
-    /// A parent cancelled this RLM child: its background jobs (detached
-    /// shells and cells, with their process trees) end with its run, through
-    /// each job's own kill. A child that settles on its own keeps them.
-    fn kill_background_jobs(&self) {
-        if let Some(hosted) = self.session.get() {
-            for job in hosted.deps().jobs.jobs() {
-                job.kill();
-            }
-        }
-    }
-
     /// Abort the main conversation's run. Durable `abort` withdraws the
     /// queued inputs; the worker keeps them per `queue`: suspended (shown,
     /// resubmitted by `resume_queue` or the next steered prompt), sent
     /// again at once, or dropped. The withdrawn inputs live in the durable
     /// `eukhe.daemon.suspended` document on the main conversation, so a
     /// worker restart keeps them.
-    pub(crate) async fn handle_abort(&self, queue: AbortQueue) -> DaemonResponse {
-        let command = queue.command();
-        let hosted = match self.hosted(command) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let main = match hosted.main() {
-            Ok(main) => main,
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
-        };
+    async fn handle_abort(&self, queue: AbortQueue) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let main = hosted.main()?;
         // The inbox as committed (the bridge's preview mirror may lag a
         // just-queued input): the inputs the abort withdraws.
-        let withdrawn = match super::durable_host::bridge::inbox_previews(
+        let withdrawn = super::durable_host::bridge::inbox_previews(
             hosted.harness(),
             main.id(),
             &BACKGROUND_CONTEXT,
         )
-        .await
-        {
-            Ok(inbox) => inbox,
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
-        };
+        .await?;
         // The user's interrupt pauses a running `/loop` before the abort;
         // every other abort of the run is a failed turn of the loop.
-        if let Err(error) = eukhe_core::durable::loop_mode::interrupt_loop(
+        eukhe_core::durable::loop_mode::interrupt_loop(
             hosted.harness(),
             &main,
             &BACKGROUND_CONTEXT,
         )
-        .await
-        {
-            return response_failure(None, command, &error.to_string(), None);
-        }
-        if let Err(error) = main
-            .abort(ConversationAbortOptions::default(), &BACKGROUND_CONTEXT)
-            .await
-        {
-            return response_failure(None, command, &error.to_string(), None);
-        }
+        .await?;
+        main.abort(ConversationAbortOptions::default(), &BACKGROUND_CONTEXT)
+            .await?;
         // The turn's abort reaches the agent tree below this node: every
         // child still running is cancelled, and through its own abort, its
         // subtree.
-        if let Err(error) = eukhe_core::durable::children::cancel_tree(
+        eukhe_core::durable::children::cancel_tree(
             hosted.harness(),
             main.id(),
             &BACKGROUND_CONTEXT,
         )
-        .await
-        {
-            return response_failure(None, command, &error.to_string(), None);
-        }
+        .await?;
         // The durable rewrite: the withdrawn inbox inputs join the
         // suspended and held ones, then `queue` decides their fate. A
         // live input-pause lease keeps a `send` queued as held (the
@@ -367,113 +358,72 @@ impl Worker {
         // A `send` passes the run gate before the inputs leave the store:
         // inputs taken out while a quiesce holds the gate would be lost to
         // the stop that follows it.
-        let admission = match queue {
-            AbortQueue::Send => Some(RunAdmission::enter(&self.core).await),
-            AbortQueue::Suspend | AbortQueue::Clear => None,
+        let admission = if queue == AbortQueue::Send {
+            Some(RunAdmission::enter(&self.core).await)
+        } else {
+            None
         };
-        let cleared = match mutate_withdrawn(&hosted, &self.core, &self.events, move |mut state| {
-            state
-                .suspended
-                .extend(withdrawn.iter().map(WithdrawnInput::from));
-            match queue {
-                AbortQueue::Suspend => {
-                    state.suspended.append(&mut state.held);
-                    (state, Vec::new())
-                }
-                AbortQueue::Send => {
-                    let mut taken = std::mem::take(&mut state.suspended);
-                    taken.append(&mut state.held);
-                    if paused {
-                        state.held = taken;
-                        (state, Vec::new())
-                    } else {
-                        // They stay in the store until they are submitted
-                        // again: a crash before then loses none, and their
-                        // request ids make a repeat deliver each once.
-                        state.suspended.clone_from(&taken);
-                        (state, taken)
+        let (resend, data) =
+            mutate_withdrawn(&hosted, &self.core, &self.events, move |mut state| {
+                state
+                    .suspended
+                    .extend(withdrawn.iter().map(WithdrawnInput::from));
+                state.suspended.append(&mut state.held);
+                let mut resend = Vec::new();
+                let mut data = None;
+                match queue {
+                    AbortQueue::Suspend => {}
+                    AbortQueue::Send if paused => state.held = std::mem::take(&mut state.suspended),
+                    AbortQueue::Send => {
+                        // They stay in the store until they are submitted again:
+                        // a crash before then loses none, and their request ids
+                        // make a repeat deliver each once.
+                        resend.clone_from(&state.suspended);
+                    }
+                    AbortQueue::Clear => {
+                        data = Some(lane_texts(
+                            state
+                                .suspended
+                                .drain(..)
+                                .map(|input| (input.mode, content_preview(&input.content))),
+                        ));
                     }
                 }
-                AbortQueue::Clear => {
-                    let mut taken = std::mem::take(&mut state.suspended);
-                    taken.append(&mut state.held);
-                    (state, taken)
-                }
-            }
-        })
-        .await
-        {
-            Ok(cleared) => cleared,
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
-        };
+                (state, (resend, data))
+            })
+            .await?;
         self.emit_action_update();
-        let data = match queue {
-            AbortQueue::Suspend => None,
-            AbortQueue::Send => {
-                if let Some(admission) = &admission {
-                    if let Err(error) = resubmit(&hosted, cleared.clone(), admission).await {
-                        return response_failure(None, command, &error.to_string(), None);
-                    }
-                    if let Err(error) =
-                        mutate_withdrawn(&hosted, &self.core, &self.events, move |mut state| {
-                            state.suspended.retain(|input| !cleared.contains(input));
-                            (state, ())
-                        })
-                        .await
-                    {
-                        return response_failure(None, command, &error.to_string(), None);
-                    }
-                }
-                None
-            }
-            AbortQueue::Clear => Some(lane_texts(
-                &cleared
-                    .iter()
-                    .map(WithdrawnInput::queued)
-                    .collect::<Vec<_>>(),
-            )),
-        };
+        if let Some(admission) = &admission {
+            resubmit(&hosted, resend.clone(), admission).await?;
+            mutate_withdrawn(&hosted, &self.core, &self.events, move |mut state| {
+                state.suspended.retain(|input| !resend.contains(input));
+                (state, ())
+            })
+            .await?;
+        }
         hosted.events_delivered().await;
-        response_success(None, command, data)
-    }
-
-    /// Resubmit the suspended inputs (an abort suspended them; a cron or
-    /// heartbeat fire resumes them — the pause-held ones resume through
-    /// the pause release instead).
-    pub(crate) async fn resume_suspended_inputs(
-        &self,
-        hosted: &HostedSession,
-    ) -> SessionResult<bool> {
-        resubmit_suspended(hosted, &self.core, &self.events).await
+        Ok(data)
     }
 
     /// `get_state`: the session summary, its `waitingOn` read fresh (a
     /// failed read keeps the last one the summary showed), with what the
     /// last run found left (`left`).
-    async fn handle_get_state(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("get_state") {
-            return response;
-        }
+    async fn handle_get_state(&self) -> CommandResult {
+        self.ready()?;
         let waiting_on = super::summary::read_waiting_on(&self.session).await;
         let left = super::summary::read_left(&self.session).await;
         let mut core = lock_core(&self.core);
         core.note_waiting_on(waiting_on);
         let mut summary = self.summary_locked(&core);
         summary.left = left;
-        response_success(
-            None,
-            "get_state",
-            Some(serde_json::to_value(&summary).unwrap_or(Value::Null)),
-        )
+        Ok(Some(serde_json::to_value(&summary).unwrap_or(Value::Null)))
     }
 
     /// `get_session_header`: the session header (`{ header: ... }`), in the
     /// TS `SessionHeader` key order (`type`, `version`, `id`, `timestamp`,
     /// `cwd`, `rlmDepth`); TS headers carry `rlmDepth` at every depth.
-    fn handle_get_session_header(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("get_session_header") {
-            return response;
-        }
+    fn handle_get_session_header(&self) -> CommandResult {
+        self.ready()?;
         let core = lock_core(&self.core);
         let header = json!({
             "type": "session",
@@ -483,28 +433,18 @@ impl Worker {
             "cwd": core.cwd,
             "rlmDepth": core.rlm_depth,
         });
-        response_success(
-            None,
-            "get_session_header",
-            Some(json!({ "header": header })),
-        )
+        Ok(Some(json!({ "header": header })))
     }
 
     /// `get_session_stats`: message counts, the main conversation's
     /// cumulative usage (`pi.usage`), and the tray's context usage.
-    fn handle_get_session_stats(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("get_session_stats") {
-            return response;
-        }
+    fn handle_get_session_stats(&self) -> CommandResult {
+        self.ready()?;
         let core = lock_core(&self.core);
-        let Some(view) = core.view.as_ref() else {
-            return response_failure(
-                None,
-                "get_session_stats",
-                "Session is still initializing",
-                None,
-            );
-        };
+        let view = core
+            .view
+            .as_ref()
+            .ok_or_else(|| anyhow::Error::msg(INITIALIZING))?;
         let mirror = view.translator.mirror();
         let messages: Vec<Value> = mirror
             .entries
@@ -568,81 +508,54 @@ impl Worker {
             stats["contextUsage"] =
                 crate::state_getters::mirror_context_usage(&mirror.entries, &meter);
         }
-        response_success(None, "get_session_stats", Some(stats))
+        Ok(Some(stats))
     }
 
-    fn handle_get_messages(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("get_messages") {
-            return response;
-        }
+    fn handle_get_messages(&self) -> CommandResult {
+        self.ready()?;
         let core = lock_core(&self.core);
         let messages: Vec<Value> = core.view.as_ref().map_or_default(|view| {
             crate::state_getters::mirror_context_rows(&view.translator.mirror().entries).collect()
         });
-        response_success(None, "get_messages", Some(json!({ "messages": messages })))
+        Ok(Some(json!({ "messages": messages })))
     }
 
-    fn handle_get_queue(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("get_queue") {
-            return response;
-        }
+    fn handle_get_queue(&self) -> CommandResult {
+        self.ready()?;
         let snapshot = {
             let core = lock_core(&self.core);
             super::session_snapshot(&core)
         };
-        response_success(
-            None,
-            "get_queue",
-            Some(json!({
+        Ok(Some(json!({
                 "steering": snapshot.steering.into_iter().map(|item| item.text).collect::<Vec<_>>(),
                 "followUp": snapshot.follow_ups.into_iter().map(|item| item.text).collect::<Vec<_>>(),
-            })),
-        )
+        })))
     }
 
     /// `clear_queue`: withdraw every queued input (inbox, suspended, and
     /// held) and answer their texts. The durable store clears with them.
-    async fn handle_clear_queue(&self) -> DaemonResponse {
-        const COMMAND: &str = "clear_queue";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    async fn handle_clear_queue(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
         let inbox = {
             let core = lock_core(&self.core);
             core.view.as_ref().map_or_default(|view| view.inbox.clone())
         };
         let main_id = hosted.main().ok().map(|main| main.id());
-        let mut cleared = Vec::new();
-        for input in inbox {
-            match hosted
-                .harness()
-                .abort_submission(input.id, main_id, &BACKGROUND_CONTEXT)
-                .await
-            {
-                Ok(eukhe_durable::harness::AbortSubmissionResult::Aborted) => cleared.push(input),
-                Ok(_) => {}
-                Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-            }
-        }
-        let withdrawn = match mutate_withdrawn(&hosted, &self.core, &self.events, |state| {
+        let mut cleared = hosted.withdraw_inbox(inbox, main_id).await?;
+        let withdrawn = mutate_withdrawn(&hosted, &self.core, &self.events, |state| {
             let cleared = state.queued();
             (SuspendedState::default(), cleared)
         })
-        .await
-        {
-            Ok(withdrawn) => withdrawn,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
+        .await?;
         cleared.extend(withdrawn);
         self.emit_action_update();
-        response_success(None, COMMAND, Some(lane_texts(&cleared)))
+        Ok(Some(lane_texts(
+            cleared.into_iter().map(|input| (input.mode, input.text)),
+        )))
     }
 
-    fn handle_get_last_assistant_text(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("get_last_assistant_text") {
-            return response;
-        }
+    fn handle_get_last_assistant_text(&self) -> CommandResult {
+        self.ready()?;
         let core = lock_core(&self.core);
         let text = core.view.as_ref().and_then(|view| {
             view.translator
@@ -655,11 +568,7 @@ impl Worker {
                 .find_map(entry_wire_message)
                 .map(|message| crate::types::message_text(&message))
         });
-        response_success(
-            None,
-            "get_last_assistant_text",
-            Some(json!({ "text": text })),
-        )
+        Ok(Some(json!({ "text": text })))
     }
 
     /// `kill`: abort the run, close the session (Harness close, lease
@@ -667,20 +576,17 @@ impl Worker {
     /// session's scheduled jobs and archives it; `replaced` cancels its RLM
     /// heartbeats; `shutdown` keeps both (the later wake resumes it). The
     /// kill answers once the announcement is on every connection's socket.
-    async fn handle_kill(&self, payload: &Value) -> DaemonResponse {
+    async fn handle_kill(&self, payload: &Value) -> CommandResult {
         let reason = KillCloseReason::from_payload(payload);
         self.side_questions
             .abort_all_and_settle(super::SIDE_QUESTION_SETTLE_TIMEOUT)
             .await;
         // The store cancel is durable, so the stopped session's own
         // heartbeats can never revive it; a failed cancel fails the kill.
-        let cancel_result = match reason {
-            KillCloseReason::Killed => self.cancel_session_scheduled_jobs().await,
-            KillCloseReason::Replaced => self.cancel_session_rlm_heartbeats().await,
-            KillCloseReason::Shutdown => Ok(()),
-        };
-        if let Err(error) = cancel_result {
-            return response_failure(None, "kill", &error.to_string(), None);
+        match reason {
+            KillCloseReason::Killed => self.cancel_session_scheduled_jobs().await?,
+            KillCloseReason::Replaced => self.cancel_session_rlm_heartbeats().await?,
+            KillCloseReason::Shutdown => {}
         }
         // TS `closeSessionOnce(reason)` cascades the close to the session's
         // resident RLM children with the same reason before its own close.
@@ -694,10 +600,7 @@ impl Worker {
         }
         if let Some(hosted) = self.session.get() {
             if reason != KillCloseReason::Shutdown {
-                if let Err(error) = meta::mark_archived(hosted.harness(), &BACKGROUND_CONTEXT).await
-                {
-                    return response_failure(None, "kill", &error.to_string(), None);
-                }
+                meta::mark_archived(hosted.harness(), &BACKGROUND_CONTEXT).await?;
             }
         }
         lock_core(&self.core).created = false;
@@ -732,7 +635,7 @@ impl Worker {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
         reporter.release().await;
-        response_success(None, "kill", None)
+        Ok(None)
     }
 
     /// Abort the run and close the hosted session (the Harness flushes,
@@ -764,52 +667,50 @@ impl Worker {
     }
 
     /// `mark_anthropic_warning_shown`: the once-per-session marker.
-    async fn handle_mark_anthropic_warning_shown(&self) -> DaemonResponse {
-        const NAME: &str = "mark_anthropic_warning_shown";
-        let hosted = match self.hosted(NAME) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let shown = lock_core(&self.core).anthropic_warning_shown;
-        if shown {
-            return response_success(None, NAME, None);
+    async fn handle_mark_anthropic_warning_shown(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        if !lock_core(&self.core).anthropic_warning_shown {
+            meta::mark_anthropic_warning_shown(hosted.harness(), &BACKGROUND_CONTEXT).await?;
+            lock_core(&self.core).anthropic_warning_shown = true;
         }
-        match meta::mark_anthropic_warning_shown(hosted.harness(), &BACKGROUND_CONTEXT).await {
-            Ok(()) => {
-                lock_core(&self.core).anthropic_warning_shown = true;
-                response_success(None, NAME, None)
-            }
-            Err(error) => response_failure(None, NAME, &error.to_string(), None),
-        }
+        Ok(None)
     }
 
-    pub(crate) async fn handle_rename(&self, command: &str, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted(command) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    async fn handle_rename(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
         let name = payload.get("name").and_then(Value::as_str).unwrap_or("");
         if name.trim().is_empty() {
-            return response_failure(None, command, "Session name cannot be empty", None);
+            return Err(anyhow::Error::msg("Session name cannot be empty"));
         }
+        let suffix = if payload.get("renamedBy").and_then(Value::as_str)
+            == Some(AgentFamilyRelationship::Parent.as_str())
+        {
+            " by parent"
+        } else {
+            ""
+        };
+        let summary = self.rename_session(&hosted, name, suffix).await?;
+        Ok(Some(serde_json::to_value(&summary).unwrap_or(Value::Null)))
+    }
+
+    pub(crate) async fn rename_session(
+        &self,
+        hosted: &HostedSession,
+        name: &str,
+        suffix: &str,
+    ) -> SessionResult<eukhe_types::daemon::SessionSummary> {
         // One rename at a time: the previous-name read, the name write, and
         // its notice must not interleave with another rename's (the notice
         // would name a contradicted history).
         let _rename = self.rename_gate.lock().await;
         let previous = lock_core(&self.core).session_name.clone();
-        let summary = match self.commit_session_name(&hosted, name).await {
-            Ok(summary) => summary,
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
-        };
+        let summary = self.commit_session_name(hosted, name).await?;
         // TS #2529 `applyStateSessionName`: a rename that changed an
         // existing name leaves the renamed session a displayed transcript
         // notice (" by parent" when the parent session directed it); a
         // first name leaves none. The notice is advisory: the name already
         // committed, so a failed notice is reported, never the rename's.
         if let Some(previous) = previous.filter(|previous| previous != name) {
-            let renamed_by_parent = payload.get("renamedBy").and_then(Value::as_str)
-                == Some(AgentFamilyRelationship::Parent.as_str());
-            let suffix = if renamed_by_parent { " by parent" } else { "" };
             let notice = json!({
                 "customType": SESSION_RENAMED_CUSTOM_TYPE,
                 "content": format!("Session renamed `{previous}` -> `{name}`{suffix}"),
@@ -825,11 +726,7 @@ impl Worker {
                 eprintln!("eukhe-daemon worker: the session_renamed notice failed: {error:#}");
             }
         }
-        response_success(
-            None,
-            command,
-            Some(serde_json::to_value(&summary).unwrap_or(Value::Null)),
-        )
+        Ok(summary)
     }
 
     /// Write `name` as the session name and tell everyone: the durable
@@ -867,23 +764,13 @@ impl Worker {
 
 /// What an abort does with the queued inputs it withdraws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AbortQueue {
+enum AbortQueue {
     /// `abort`: keep them suspended.
     Suspend,
     /// `abort_and_send_queued`: submit them again at once.
     Send,
     /// `abort_and_clear_queue`: drop them.
     Clear,
-}
-
-impl AbortQueue {
-    fn command(self) -> &'static str {
-        match self {
-            Self::Suspend => "abort",
-            Self::Send => "abort_and_send_queued",
-            Self::Clear => "abort_and_clear_queue",
-        }
-    }
 }
 
 /// Submit the withdrawn `inputs` again on the main conversation, in order,
@@ -901,10 +788,7 @@ async fn resubmit(
             InputSubmissionDraft {
                 request_id: input.request,
                 content: input.content,
-                when_busy: Some(match QueuedMode::from(input.mode) {
-                    QueuedMode::Steer => WhenBusy::Steer,
-                    QueuedMode::FollowUp => WhenBusy::FollowUp,
-                }),
+                when_busy: Some(input.mode.into()),
                 origin: input.origin,
                 entry: input.entry,
             },
@@ -916,15 +800,16 @@ async fn resubmit(
 }
 
 /// `{ steering: [...], followUp: [...] }` of `inputs`.
-fn lane_texts(inputs: &[QueuedInput]) -> Value {
-    let lane = |mode: QueuedMode| {
-        inputs
-            .iter()
-            .filter(|input| input.mode == mode)
-            .map(|input| input.text.clone())
-            .collect::<Vec<String>>()
-    };
-    json!({ "steering": lane(QueuedMode::Steer), "followUp": lane(QueuedMode::FollowUp) })
+fn lane_texts(inputs: impl Iterator<Item = (QueuedMode, String)>) -> Value {
+    let mut steering = Vec::new();
+    let mut follow_up = Vec::new();
+    for (mode, text) in inputs {
+        match mode {
+            QueuedMode::Steer => steering.push(text),
+            QueuedMode::FollowUp => follow_up.push(text),
+        }
+    }
+    json!({ "steering": steering, "followUp": follow_up })
 }
 
 /// The cached withdrawn-input state as the durable document's value.
@@ -1012,13 +897,13 @@ pub(crate) async fn drain_withdrawn(
     events: &Arc<super::EventPump>,
     list: WithdrawnList,
 ) -> SessionResult<bool> {
-    let empty = |state: &SuspendedState| match list {
-        WithdrawnList::Suspended => state.suspended.is_empty(),
-        WithdrawnList::Held => state.held.is_empty(),
-    };
     let gate = {
         let core = lock_core(core);
-        if empty(&withdrawn_of(&core)) {
+        let inputs = match list {
+            WithdrawnList::Suspended => &core.suspended,
+            WithdrawnList::Held => &core.held,
+        };
+        if inputs.is_empty() {
             return Ok(false);
         }
         std::sync::Arc::clone(&core.withdrawn_gate)
@@ -1029,36 +914,26 @@ pub(crate) async fn drain_withdrawn(
     // store until they are resubmitted, so the wait loses nothing.
     let admission = RunAdmission::enter(core).await;
     let _serialized = gate.lock().await;
-    let current = {
+    let mut next = {
         let core = lock_core(core);
         withdrawn_of(&core)
     };
-    if empty(&current) {
+    let inputs = match list {
+        WithdrawnList::Suspended => std::mem::take(&mut next.suspended),
+        WithdrawnList::Held => std::mem::take(&mut next.held),
+    };
+    if inputs.is_empty() {
         return Ok(false);
     }
     let main = hosted.main()?;
     let mut drained = Vec::new();
-    for input in match list {
-        WithdrawnList::Suspended => &current.suspended,
-        WithdrawnList::Held => &current.held,
-    } {
-        if still_owed(hosted, input).await? {
-            drained.push(input.clone());
+    for input in inputs {
+        if still_owed(hosted, &input).await? {
+            drained.push(input);
         }
     }
     resubmit(hosted, drained, &admission).await?;
     drop(admission);
-    let next = match list {
-        WithdrawnList::Suspended => SuspendedState {
-            suspended: Vec::new(),
-            held: current.held,
-        },
-        WithdrawnList::Held => SuspendedState {
-            suspended: current.suspended,
-            held: Vec::new(),
-        },
-    };
-
     write_suspended(hosted.harness(), main.id(), &next, &BACKGROUND_CONTEXT).await?;
     {
         let mut core = lock_core(core);

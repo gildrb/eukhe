@@ -30,8 +30,7 @@ use eukhe_types::effects::{
 use serde::Deserialize as _;
 use serde_json::Value;
 
-use super::{lock_core, response_failure, response_success, SessionCore, Worker};
-use crate::protocol::DaemonResponse;
+use super::{lock_core, CommandResult, SessionCore, Worker};
 use crate::supervisor_link::SupervisorLink;
 
 /// The session `core` is a child of, if any (its persisted id, else its
@@ -110,67 +109,40 @@ pub(crate) fn relay(
 impl Worker {
     /// `get_unknown_effects`: the ledger, oldest first, corrected or not.
     #[tracing::instrument(skip(self))]
-    pub(crate) async fn handle_get_unknown_effects(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_unknown_effects";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let read = async {
-            let main = hosted.main()?;
-            read_unknown_effects(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await
-        };
-        match read.await {
-            Ok(effects) => response_success(
-                None,
-                COMMAND,
-                Some(serde_json::to_value(UnknownEffectsReply { effects }).unwrap_or(Value::Null)),
-            ),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+    pub(crate) async fn handle_get_unknown_effects(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let effects =
+            read_unknown_effects(hosted.harness(), hosted.main()?.id(), &BACKGROUND_CONTEXT)
+                .await?;
+        Ok(Some(
+            serde_json::to_value(UnknownEffectsReply { effects }).unwrap_or(Value::Null),
+        ))
     }
 
     /// `get_ran_effects`: the session's ledger of irreversible effects
     /// that ran, by id (a root session's: its subagents' too).
     #[tracing::instrument(skip(self))]
-    pub(crate) async fn handle_get_ran_effects(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_ran_effects";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let read = async {
-            let main = hosted.main()?;
-            read_ran_effects(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await
-        };
-        match read.await {
-            Ok(effects) => response_success(
-                None,
-                COMMAND,
-                Some(serde_json::to_value(RanEffectsReply { effects }).unwrap_or(Value::Null)),
-            ),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+    pub(crate) async fn handle_get_ran_effects(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let effects =
+            read_ran_effects(hosted.harness(), hosted.main()?.id(), &BACKGROUND_CONTEXT).await?;
+        Ok(Some(
+            serde_json::to_value(RanEffectsReply { effects }).unwrap_or(Value::Null),
+        ))
     }
 
     /// `relay_ran_effect`: an irreversible effect a subagent below this
     /// session ran. The root records it in its ledger; any other session
     /// hands it on to its parent. The data is the effect as recorded.
     #[tracing::instrument(skip(self, payload))]
-    pub(crate) async fn handle_relay_ran_effect(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "relay_ran_effect";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let Some(draft) = payload
+    pub(crate) async fn handle_relay_ran_effect(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let draft = payload
             .get("effect")
             .and_then(|effect| RanEffectDraft::deserialize(effect).ok())
-        else {
-            return response_failure(None, COMMAND, "Invalid irreversible effect relay", None);
-        };
+            .ok_or_else(|| anyhow::Error::msg("Invalid irreversible effect relay"))?;
         let child = parent_of(&lock_core(&self.core)).is_some();
-        let recorded = if child {
+        let effect = if child {
             relay_up(
                 &self.core,
                 &self.supervisor_link,
@@ -179,21 +151,15 @@ impl Worker {
             )
             .await
         } else {
-            match hosted.main() {
-                Ok(main) => {
-                    record_on(hosted.harness(), main.id(), draft, &BACKGROUND_CONTEXT).await
-                }
-                Err(error) => Err(error),
-            }
-        };
-        match recorded {
-            Ok(effect) => response_success(
-                None,
-                COMMAND,
-                Some(serde_json::to_value(effect).unwrap_or(Value::Null)),
-            ),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+            record_on(
+                hosted.harness(),
+                hosted.main()?.id(),
+                draft,
+                &BACKGROUND_CONTEXT,
+            )
+            .await
+        }?;
+        Ok(Some(serde_json::to_value(effect).unwrap_or(Value::Null)))
     }
 
     /// `resolve_unknown_effect`: settle the open effect `effectId` as
@@ -201,38 +167,24 @@ impl Worker {
     /// the ledger holds no open effect of (never noted, or settled
     /// already) changes nothing and fails.
     #[tracing::instrument(skip(self, payload))]
-    pub(crate) async fn handle_resolve_unknown_effect(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "resolve_unknown_effect";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let Some(effect_id) = payload
+    pub(crate) async fn handle_resolve_unknown_effect(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let effect_id = payload
             .get("effectId")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
-        else {
-            return response_failure(
-                None,
-                COMMAND,
-                "resolve_unknown_effect requires an effectId",
-                None,
-            );
-        };
-        let Some(resolution) = payload
+            .ok_or_else(|| anyhow::Error::msg("resolve_unknown_effect requires an effectId"))?;
+        let resolution = payload
             .get("resolution")
             .and_then(|resolution| EffectResolution::deserialize(resolution).ok())
-        else {
-            return response_failure(
-                None,
-                COMMAND,
-                "resolve_unknown_effect requires resolution \"ran\" or \"notRun\"",
-                None,
-            );
-        };
+            .ok_or_else(|| {
+                anyhow::Error::msg(
+                    "resolve_unknown_effect requires resolution \"ran\" or \"notRun\"",
+                )
+            })?;
         let id = effect_id.to_owned();
-        let resolved = async {
-            let conversation_id = hosted.main()?.id();
+        let conversation_id = hosted.main()?.id();
+        let effect =
             hosted
                 .harness()
                 .commit(
@@ -241,21 +193,10 @@ impl Worker {
                     },
                     &BACKGROUND_CONTEXT,
                 )
-                .await
-        };
-        match resolved.await {
-            Ok(Some(effect)) => response_success(
-                None,
-                COMMAND,
-                Some(serde_json::to_value(ResolvedEffectReply { effect }).unwrap_or(Value::Null)),
-            ),
-            Ok(None) => response_failure(
-                None,
-                COMMAND,
-                &format!("No open unknown effect: {effect_id}"),
-                None,
-            ),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("No open unknown effect: {effect_id}"))?;
+        Ok(Some(
+            serde_json::to_value(ResolvedEffectReply { effect }).unwrap_or(Value::Null),
+        ))
     }
 }

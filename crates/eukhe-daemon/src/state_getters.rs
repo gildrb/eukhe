@@ -14,8 +14,8 @@ use eukhe_ai::utils::transcript::get_current_system_message;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_core::models::ModelRegistry;
 use eukhe_durable::harness::compaction::context_tokens;
+use eukhe_durable::harness::derive_view;
 use eukhe_durable::harness::types::{ContextOptions, ContextView, PromptInput};
-use eukhe_durable::harness::{derive_view, Conversation};
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::EntryRecord;
 use eukhe_tokens::{ModelRef, Tokenizer};
@@ -27,28 +27,25 @@ use eukhe_types::pi_ai::{IndexMap, Model};
 use serde_json::{json, Value};
 
 use crate::context_tree_cache::WalkRequest;
-use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::durable_host::wire_messages::{
     assistant_context_tokens, entry_wire_message_with, transcript_messages_of, transcript_rows,
 };
-use crate::worker::{lock_core, model_metadata, HostedSession, Worker};
+use crate::worker::{lock_core, model_metadata, CommandResult, HostedSession, Worker};
 
 impl Worker {
     /// `get_connection_state`: the connection state block (the same shape
     /// the attach snapshot carries) with the TS `createConnectionState`
     /// `heartbeat` overlay (this worker owns no cron store, so the
     /// overlay is the TS null).
-    pub(crate) fn handle_get_connection_state(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("get_connection_state") {
-            return response;
-        }
+    pub(crate) fn handle_get_connection_state(&self) -> CommandResult {
+        self.ready()?;
         let state = {
             let core = lock_core(&self.core);
             self.connection_state_locked(&core)
         };
         let mut value = serde_json::to_value(&state).unwrap_or(Value::Null);
         value["heartbeat"] = Value::Null;
-        response_success(None, "get_connection_state", Some(value))
+        Ok(Some(value))
     }
 
     /// `get_context_tree` (TS `session.getContextTree`): the root node is
@@ -60,12 +57,8 @@ impl Worker {
     /// context-tree cache (`context_tree_cache`), never this request path:
     /// the response serves the cached walk with the fresh live identity
     /// overlaid.
-    pub(crate) async fn handle_get_context_tree(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_context_tree";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_get_context_tree(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
         let (label, ledger, model, session_id, parent_id) = {
             let core = lock_core(&self.core);
             (
@@ -81,27 +74,19 @@ impl Worker {
             )
         };
         let meter = ContextMeter::of_wire(model.as_ref());
-        let main = match hosted.main() {
-            Ok(main) => main,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
+        let main = hosted.main()?;
         let context_usage = match meter {
-            Some(meter) => match main
-                .context(&BACKGROUND_CONTEXT, ContextOptions::default())
-                .await
-            {
-                Ok(view) => Some(context_usage(&view, &meter)),
-                Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-            },
+            Some(meter) => {
+                let view = main
+                    .context(&BACKGROUND_CONTEXT, ContextOptions::default())
+                    .await?;
+                Some(context_usage(&view, &meter))
+            }
             None => None,
         };
-        let snapshots =
-            match crate::rlm_surface::rlm_child_snapshots(&hosted, parent_id.as_deref()).await {
-                Ok(snapshots) => snapshots,
-                Err(error) => {
-                    return response_failure(None, COMMAND, &format!("{error:#}"), None);
-                }
-            };
+        let snapshots = crate::rlm_surface::rlm_child_snapshots(&hosted, parent_id.as_deref())
+            .await
+            .map_err(|error| anyhow::anyhow!("{error:#}"))?;
         // The children come from the cache instantly (fresh live-roster
         // identity and status over the cached bodies).
         let children = self
@@ -135,7 +120,7 @@ impl Worker {
         if let Some(by_model) = own_usage_by_model {
             tree["ownUsageByModel"] = json!(by_model);
         }
-        response_success(None, COMMAND, Some(tree))
+        Ok(Some(tree))
     }
 
     /// Arm the background context-tree walk (`context_tree_cache`) for
@@ -161,80 +146,57 @@ impl Worker {
 
     /// `get_commands` (TS `createAgentConnectionCommands`): prompt
     /// templates, then skills, from the session's loaded resources.
-    pub(crate) fn handle_get_commands(&self) -> DaemonResponse {
-        let hosted = match self.hosted("get_commands") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) fn handle_get_commands(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
         let commands = resources::connection_commands(&hosted.deps().resources);
-        response_success(None, "get_commands", Some(json!({ "commands": commands })))
+        Ok(Some(json!({ "commands": commands })))
     }
 
     /// `get_resource_snapshot` (TS
     /// `createAgentConnectionResourceSnapshot`) over the session's loaded
     /// resources.
-    pub(crate) fn handle_get_resource_snapshot(&self) -> DaemonResponse {
-        let hosted = match self.hosted("get_resource_snapshot") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) fn handle_get_resource_snapshot(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
         let deps = hosted.deps();
         let snapshot =
             resources::resource_snapshot(&deps.resources, hosted.session_id(), &deps.cwd);
-        response_success(None, "get_resource_snapshot", Some(snapshot))
+        Ok(Some(snapshot))
     }
 
     /// `get_session_context` (TS `session.buildSessionContext`): the main
     /// conversation's active context — its messages (wire `AgentMessage`
     /// rows from the context head on), the effective thinking level, the
     /// service-tier preference, and the model selector.
-    pub(crate) async fn handle_get_session_context(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_session_context";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_get_session_context(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let main = hosted.main()?;
         let cx = &BACKGROUND_CONTEXT;
-        let read = async {
-            let main = hosted.main()?;
-            let messages = context_messages(&main, cx).await?;
-            let agent = main.agent(cx).await?;
-            SessionResult::Ok((messages, agent))
+        // The active context as wire `AgentMessage` rows (TS `session.state.messages`).
+        let messages = {
+            let view = main.context(cx, ContextOptions::default()).await?;
+            transcript_messages_of(view.entries.iter().map(AsRef::as_ref))
         };
-        let (messages, agent) = match read.await {
-            Ok(read) => read,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
+        let agent = main.agent(cx).await?;
         let service_tier = lock_core(&self.core).service_tier;
-        response_success(
-            None,
-            COMMAND,
-            Some(json!({
-                "context": {
-                    "messages": messages,
-                    "thinkingLevel": agent.thinking_level.as_str(),
-                    "serviceTier": service_tier,
-                    "model": agent.model.map(|model| json!({
-                        "provider": model.provider,
-                        "modelId": model.model_id,
-                    })),
-                }
-            })),
-        )
+        Ok(Some(json!({
+            "context": {
+                "messages": messages,
+                "thinkingLevel": agent.thinking_level.as_str(),
+                "serviceTier": service_tier,
+                "model": agent.model.map(|model| json!({
+                    "provider": model.provider,
+                    "modelId": model.model_id,
+                })),
+            }
+        })))
     }
 
     /// `get_system_prompt` (TS `{ systemPrompt }`): the main conversation's
     /// system prompt as its next request renders it.
-    pub(crate) async fn handle_get_system_prompt(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_system_prompt";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        match render_system_prompt(&hosted, &BACKGROUND_CONTEXT).await {
-            Ok(prompt) => response_success(None, COMMAND, Some(json!({ "systemPrompt": prompt }))),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+    pub(crate) async fn handle_get_system_prompt(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let prompt = render_system_prompt(&hosted, &BACKGROUND_CONTEXT).await?;
+        Ok(Some(json!({ "systemPrompt": prompt })))
     }
 
     /// `get_chat_view` (Rust-native, advertised by the `chat_view`
@@ -246,23 +208,15 @@ impl Worker {
     /// the session keeps no chat memory (a subagent, or a scripted
     /// session), or when nothing is pinned (a fresh conversation, or one
     /// whose transcript holds every message).
-    pub(crate) async fn handle_get_chat_view(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_chat_view";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_get_chat_view(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
         let view = match hosted.deps().memory.as_ref() {
-            Some(_) => match pinned_chat_view(&hosted).await {
-                Ok(view) => view,
-                Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-            },
+            Some(_) => pinned_chat_view(&hosted).await?,
             None => None,
         };
-        match serde_json::to_value(eukhe_types::daemon::ChatViewReply { view }) {
-            Ok(data) => response_success(None, COMMAND, Some(data)),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+        Ok(Some(serde_json::to_value(
+            eukhe_types::daemon::ChatViewReply { view },
+        )?))
     }
 
     /// `get_memory { zoom? }` (Rust-native, advertised by the `memory`
@@ -271,32 +225,14 @@ impl Worker {
     /// tool's answer, for `/memory` and the status gauge; `{ "memory": null }`
     /// when the session keeps no chat memory (a subagent, or a scripted
     /// session).
-    pub(crate) async fn handle_get_memory(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "get_memory";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let zoom = match payload.get("zoom") {
-            None | Some(Value::Null) => None,
-            Some(zoom) => match serde_json::from_value::<MemoryZoom>(zoom.clone()) {
-                Ok(zoom) => Some(zoom),
-                Err(error) => {
-                    return response_failure(None, COMMAND, &format!("invalid zoom: {error}"), None)
-                }
-            },
-        };
+    pub(crate) async fn handle_get_memory(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let zoom = memory_zoom(payload, "zoom")?;
         let memory = match hosted.deps().memory.as_ref() {
-            Some(memory) => match memory_snapshot(memory, zoom, &self.config.agent_dir).await {
-                Ok(snapshot) => Some(snapshot),
-                Err(error) => return response_failure(None, COMMAND, &format!("{error:#}"), None),
-            },
+            Some(memory) => Some(memory_snapshot(memory, zoom, &self.config.agent_dir).await?),
             None => None,
         };
-        match serde_json::to_value(MemoryReply { memory }) {
-            Ok(data) => response_success(None, COMMAND, Some(data)),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+        Ok(Some(serde_json::to_value(MemoryReply { memory })?))
     }
 
     /// `get_memory_tree { node? }` (Rust-native, advertised by the
@@ -304,32 +240,14 @@ impl Worker {
     /// the view's lines, or what line `node` opens into -- with the
     /// memory's status, for the `/memory` tree and the dashboard;
     /// `{ "tree": null }` when the session keeps no chat memory.
-    pub(crate) async fn handle_get_memory_tree(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "get_memory_tree";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let node = match payload.get("node") {
-            None | Some(Value::Null) => None,
-            Some(node) => match serde_json::from_value::<MemoryZoom>(node.clone()) {
-                Ok(node) => Some(node),
-                Err(error) => {
-                    return response_failure(None, COMMAND, &format!("invalid node: {error}"), None)
-                }
-            },
-        };
+    pub(crate) async fn handle_get_memory_tree(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let node = memory_zoom(payload, "node")?;
         let tree = match hosted.deps().memory.as_ref() {
-            Some(memory) => match memory_tree(memory, node, &self.config.agent_dir).await {
-                Ok(tree) => Some(tree),
-                Err(error) => return response_failure(None, COMMAND, &format!("{error:#}"), None),
-            },
+            Some(memory) => Some(memory_tree(memory, node, &self.config.agent_dir).await?),
             None => None,
         };
-        match serde_json::to_value(MemoryTreeReply { tree }) {
-            Ok(data) => response_success(None, COMMAND, Some(data)),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+        Ok(Some(serde_json::to_value(MemoryTreeReply { tree })?))
     }
 
     /// `get_tool_definition { name }` (TS
@@ -337,23 +255,13 @@ impl Worker {
     /// the main conversation's next request offers; an unknown name
     /// answers success with the key omitted, exactly like the TS
     /// `undefined` field.
-    pub(crate) async fn handle_get_tool_definition(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "get_tool_definition";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let Some(name) = payload.get("name").and_then(Value::as_str) else {
-            return response_failure(None, COMMAND, "get_tool_definition requires a name", None);
-        };
-        let agent = match hosted.main() {
-            Ok(main) => main.agent(&BACKGROUND_CONTEXT).await,
-            Err(error) => Err(error),
-        };
-        let agent = match agent {
-            Ok(agent) => agent,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
+    pub(crate) async fn handle_get_tool_definition(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let name = payload
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::Error::msg("get_tool_definition requires a name"))?;
+        let agent = hosted.main()?.agent(&BACKGROUND_CONTEXT).await?;
         let mut data = serde_json::Map::new();
         if let Some(tool) = agent.tools.iter().find(|tool| tool.name == name) {
             data.insert(
@@ -368,26 +276,19 @@ impl Worker {
                 }),
             );
         }
-        response_success(None, COMMAND, Some(Value::Object(data)))
+        Ok(Some(Value::Object(data)))
     }
 
     /// `get_available_models` (TS `refreshAvailableModels`): the session's
     /// models whose providers have credentials.
-    pub(crate) async fn handle_get_available_models(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_available_models";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        match hosted
+    pub(crate) async fn handle_get_available_models(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let models = hosted
             .deps()
             .models
             .get_available(None, AuthOperationOptions::default())
-            .await
-        {
-            Ok(models) => response_success(None, COMMAND, Some(json!({ "models": models }))),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+            .await?;
+        Ok(Some(json!({ "models": models })))
     }
 }
 
@@ -414,13 +315,9 @@ async fn pinned_chat_view(hosted: &HostedSession) -> SessionResult<Option<ChatVi
     }))
 }
 
-/// The active context of `conversation` as wire `AgentMessage` rows (TS
-/// `session.state.messages`).
-async fn context_messages(conversation: &Conversation, cx: &Context) -> SessionResult<Vec<Value>> {
-    let view = conversation.context(cx, ContextOptions::default()).await?;
-    Ok(transcript_messages_of(
-        view.entries.iter().map(AsRef::as_ref),
-    ))
+fn memory_zoom(payload: &Value, key: &str) -> anyhow::Result<Option<MemoryZoom>> {
+    serde::Deserialize::deserialize(payload.get(key).unwrap_or(&Value::Null))
+        .map_err(|error| anyhow::anyhow!("invalid {key}: {error}"))
 }
 
 /// What the context usage the clients show measures against: the session
@@ -610,7 +507,7 @@ async fn render_system_prompt(hosted: &HostedSession, cx: &Context) -> SessionRe
             })
             .map_or_else(Tokenizer::unknown_model, |model| model_tokenizer(&model)),
         env: None,
-        shown: shown.clone(),
+        shown,
         read: Arc::new(hosted.harness().clone()),
     };
     let mut parts = Vec::with_capacity(agent.sections.len());
@@ -629,7 +526,7 @@ async fn render_system_prompt(hosted: &HostedSession, cx: &Context) -> SessionRe
                 if cx.aborted() {
                     return Err(error);
                 }
-                match shown.get(&section.key) {
+                match input.shown.get(&section.key) {
                     Some(kept) => kept.clone(),
                     None => continue,
                 }

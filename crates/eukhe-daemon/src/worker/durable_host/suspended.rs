@@ -23,43 +23,6 @@ use serde::{Deserialize, Serialize};
 
 use super::bridge::{content_preview, QueuedInput, QueuedMode};
 
-/// How one withdrawn input waits (the inbox item's `mode` names).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum WithdrawnMode {
-    #[serde(rename = "steer")]
-    Steer,
-    #[serde(rename = "followUp")]
-    FollowUp,
-}
-
-impl From<QueuedMode> for WithdrawnMode {
-    fn from(mode: QueuedMode) -> Self {
-        match mode {
-            QueuedMode::Steer => Self::Steer,
-            QueuedMode::FollowUp => Self::FollowUp,
-        }
-    }
-}
-
-impl From<WithdrawnMode> for QueuedMode {
-    fn from(mode: WithdrawnMode) -> Self {
-        match mode {
-            WithdrawnMode::Steer => Self::Steer,
-            WithdrawnMode::FollowUp => Self::FollowUp,
-        }
-    }
-}
-
-impl From<eukhe_durable::harness::types::WhenBusy> for WithdrawnMode {
-    fn from(mode: eukhe_durable::harness::types::WhenBusy) -> Self {
-        match mode {
-            eukhe_durable::harness::types::WhenBusy::Steer => Self::Steer,
-            eukhe_durable::harness::types::WhenBusy::FollowUp
-            | eukhe_durable::harness::types::WhenBusy::Reject => Self::FollowUp,
-        }
-    }
-}
-
 /// One withdrawn input: its lane, content, the entry it is placed as when
 /// not `pi.user`, and origin. `id` is the withdrawn submission's id when the
 /// input had one (an abort withdrew it from the inbox); admissions an input
@@ -72,7 +35,7 @@ impl From<eukhe_durable::harness::types::WhenBusy> for WithdrawnMode {
 pub(crate) struct WithdrawnInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) id: Option<eukhe_durable::types::SubmissionId>,
-    pub(crate) mode: WithdrawnMode,
+    pub(crate) mode: QueuedMode,
     pub(crate) content: UserContent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) entry: Option<InputEntry>,
@@ -85,7 +48,7 @@ impl From<&QueuedInput> for WithdrawnInput {
     fn from(input: &QueuedInput) -> Self {
         Self {
             id: Some(input.id),
-            mode: input.mode.into(),
+            mode: input.mode,
             content: input.content.clone(),
             entry: input.entry.clone(),
             origin: input.origin.clone(),
@@ -111,7 +74,7 @@ impl WithdrawnInput {
             id: self
                 .id
                 .unwrap_or_else(|| eukhe_durable::types::SubmissionId::from_number(0)),
-            mode: self.mode.into(),
+            mode: self.mode,
             text: content_preview(&self.content),
             content: self.content.clone(),
             entry: self.entry.clone(),

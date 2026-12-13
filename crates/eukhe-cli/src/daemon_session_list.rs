@@ -35,49 +35,32 @@ impl ListStatus {
     }
 }
 
-/// A validated session summary row ready for the table, borrowed from the
-/// daemon's reply.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SessionSummary<'a> {
-    id: &'a str,
-    session_name: Option<&'a str>,
-    status: ListStatus,
-    modified: Option<&'a str>,
-    model: Option<(&'a str, &'a str)>,
-    message_count: u64,
-    attached_clients: u64,
-}
-
 /// `isSessionSummary`: a structural guard so malformed daemon rows fall back
 /// to raw JSON output exactly like the TS client.
 fn is_session_summary(value: &Value) -> bool {
-    if !value.is_object() {
-        return false;
-    }
-    string_field(value, "id").is_some()
-        && string_field(value, "sessionId").is_some()
-        && string_field(value, "cwd").is_some()
-        && string_field(value, "lifecycle").is_some()
-        && string_field(value, "activity").is_some()
-        && bool_field(value, "isSessionActive").is_some()
-        && bool_field(value, "isStreaming").is_some()
-        && bool_field(value, "isCompacting").is_some()
-        && number_field(value, "attachedClients").is_some()
-        && number_field(value, "messageCount").is_some()
-        && (value.get("unfinishedActionCount").is_none()
-            || number_field(value, "unfinishedActionCount").is_some())
-        && value.get("sessionActions").is_some_and(Value::is_object)
-        && number_field(value, "sessionActions.queuedCount").is_some()
-        && pointer(value, "sessionActions.steering").is_some_and(Value::is_array)
-        && pointer(value, "sessionActions.followUps").is_some_and(Value::is_array)
+    ["id", "sessionId", "cwd", "lifecycle", "activity"]
+        .iter()
+        .all(|key| value.get(key).is_some_and(Value::is_string))
+        && ["isSessionActive", "isStreaming", "isCompacting"]
+            .iter()
+            .all(|key| value.get(key).is_some_and(Value::is_boolean))
+        && [
+            "attachedClients",
+            "messageCount",
+            "sessionActions.queuedCount",
+        ]
+        .iter()
+        .all(|key| number_field(value, key).is_some())
+        && value
+            .get("unfinishedActionCount")
+            .is_none_or(|count| count.as_f64().is_some())
+        && ["sessionActions.steering", "sessionActions.followUps"]
+            .iter()
+            .all(|key| pointer(value, key).is_some_and(Value::is_array))
 }
 
 pub(crate) fn string_field<'a>(value: &'a Value, path: &str) -> Option<&'a str> {
     pointer(value, path).and_then(Value::as_str)
-}
-
-fn bool_field(value: &Value, path: &str) -> Option<bool> {
-    pointer(value, path).and_then(Value::as_bool)
 }
 
 fn number_field(value: &Value, path: &str) -> Option<f64> {
@@ -90,57 +73,24 @@ fn pointer<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
         .try_fold(value, |current, key| current.get(key))
 }
 
-/// `isLiveSessionSummary`: a session summary with a routable active id.
-fn is_live_session_summary(value: &Value) -> bool {
-    is_session_summary(value) && string_field(value, "activeSessionId").is_some()
-}
-
-fn session_summary_from_value(value: &Value) -> Option<SessionSummary<'_>> {
-    if !is_session_summary(value) {
-        return None;
-    }
-    let model = value.get("model").and_then(|model| {
-        let provider = model.get("provider")?.as_str()?;
-        let id = model.get("id")?.as_str()?;
-        Some((provider, id))
-    });
-    Some(SessionSummary {
-        id: string_field(value, "id")?,
-        session_name: string_field(value, "sessionName"),
-        status: ListStatus::of(
-            string_field(value, "lifecycle")?,
-            string_field(value, "activity")?,
-        ),
-        modified: string_field(value, "modified"),
-        model,
-        message_count: number_field(value, "messageCount")? as u64,
-        attached_clients: number_field(value, "attachedClients")? as u64,
-    })
-}
-
-/// `getSessionSummaries` for surfaces that read the wire rows directly (the
-/// sessions table): `Some(rows)` when every row validates, else `None` so
-/// the caller prints raw JSON like the TS client.
-pub(crate) fn validated_session_values(data: &Value) -> Option<Vec<&Value>> {
+/// `getSessionSummaries`: both tables borrow the wire rows. One malformed
+/// row sends the whole document back to the raw JSON renderer.
+pub(crate) fn get_session_summaries(data: &Value) -> Option<&[Value]> {
     let sessions = data.get("sessions")?.as_array()?;
-    sessions
-        .iter()
-        .map(|session| is_session_summary(session).then_some(session))
-        .collect()
+    sessions.iter().all(is_session_summary).then_some(sessions)
 }
 
-/// `getSessionSummaries`: `Some(rows)` when every row validates, else `None`
-/// so the caller prints raw JSON like the TS client.
-pub(crate) fn get_session_summaries(data: &Value) -> Option<Vec<SessionSummary<'_>>> {
-    validated_session_values(data)?
-        .into_iter()
-        .map(session_summary_from_value)
-        .collect()
+/// `isLiveSessionSummary`: return the routable id only for a valid summary.
+pub(crate) fn live_session_summary(data: &Value) -> Option<&str> {
+    string_field(data, "activeSessionId").filter(|_| is_session_summary(data))
 }
 
-/// `isLiveSessionSummary` as a public guard for create/rename output paths.
-pub(crate) fn live_session_summary(data: &Value) -> Option<&Value> {
-    is_live_session_summary(data).then_some(data)
+fn model_fields(summary: &Value) -> Option<(&str, &str)> {
+    let model = summary.get("model")?;
+    model
+        .get("provider")
+        .and_then(Value::as_str)
+        .zip(model.get("id").and_then(Value::as_str))
 }
 
 /// One session of `sessions --json` as a jsonl row: the identity, status,
@@ -170,13 +120,11 @@ pub(crate) fn session_jsonl_row(summary: &Value) -> Value {
             row.insert(key.to_owned(), Value::from(text));
         }
     }
-    if let Some(model) = summary.get("model").and_then(|model| {
-        Some(json!({
-            "provider": model.get("provider")?.as_str()?,
-            "id": model.get("id")?.as_str()?,
-        }))
-    }) {
-        row.insert("model".to_owned(), model);
+    if let Some((provider, id)) = model_fields(summary) {
+        row.insert(
+            "model".to_owned(),
+            json!({ "provider": provider, "id": id }),
+        );
     }
     if let Some(depth) = number_field(summary, "rlmDepth") {
         row.insert("rlmDepth".to_owned(), json!(depth as u64));
@@ -227,23 +175,32 @@ const LIST_HEADERS: [&str; 7] = [
 
 /// The fixed-column table, mirroring `formatSessionListTable` (colors are
 /// TTY-only in TS; this output is color-free like TS piped output).
-pub(crate) fn format_session_list_table(sessions: &[SessionSummary<'_>]) -> String {
+pub(crate) fn format_session_list_table(sessions: &[Value]) -> String {
     let now = now_ms();
-    let mut sorted: Vec<&SessionSummary<'_>> = sessions.iter().collect();
-    sorted.sort_by_key(|session| session.status);
-    let rows: Vec<[String; 7]> = sorted
+    let mut sorted: Vec<_> = sessions
         .iter()
         .map(|session| {
+            let status = ListStatus::of(
+                session["lifecycle"].as_str().expect("validated lifecycle"),
+                session["activity"].as_str().expect("validated activity"),
+            );
+            (status, session)
+        })
+        .collect();
+    sorted.sort_by_key(|(status, _)| *status);
+    let rows: Vec<[String; 7]> = sorted
+        .into_iter()
+        .map(|(status, session)| {
+            let count =
+                |key| (number_field(session, key).expect("validated count") as u64).to_string();
             [
-                crate::sanitize::line(session.session_name.unwrap_or_default()),
-                format_session_display_id(session.id),
-                session.status.label().to_owned(),
-                format_session_age(session.modified, now),
-                session
-                    .model
-                    .map_or_default(|(provider, id)| format!("{provider}/{id}")),
-                session.message_count.to_string(),
-                session.attached_clients.to_string(),
+                crate::sanitize::line(string_field(session, "sessionName").unwrap_or_default()),
+                format_session_display_id(session["id"].as_str().expect("validated id")),
+                status.label().to_owned(),
+                format_session_age(string_field(session, "modified"), now),
+                model_fields(session).map_or_default(|(provider, id)| format!("{provider}/{id}")),
+                count("messageCount"),
+                count("attachedClients"),
             ]
         })
         .collect();
@@ -525,7 +482,7 @@ mod tests {
     fn table_matches_captured_ts_golden_shape() {
         let data = json!({ "sessions": [summary()] });
         let sessions = get_session_summaries(&data).unwrap();
-        let table = format_session_list_table(&sessions);
+        let table = format_session_list_table(sessions);
         let lines: Vec<&str> = table.lines().collect();
         assert_eq!(
             lines[0],
@@ -549,7 +506,7 @@ mod tests {
         working["activity"] = json!("working");
         let data = json!({ "sessions": [archived, working, summary()] });
         let sessions = get_session_summaries(&data).unwrap();
-        let table = format_session_list_table(&sessions);
+        let table = format_session_list_table(sessions);
         let lines: Vec<&str> = table.lines().collect();
         assert!(lines[1].contains("working"), "{lines:?}");
         assert!(lines[2].contains("idle"), "{lines:?}");

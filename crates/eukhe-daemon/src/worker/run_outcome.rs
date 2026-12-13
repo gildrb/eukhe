@@ -39,8 +39,7 @@ use eukhe_types::pi_ai::{
 
 use super::session_core::SessionCore;
 use super::summary::{last_assistant, queued_inputs};
-use super::{lock_core, response_failure, response_success, Worker};
-use crate::protocol::DaemonResponse;
+use super::{lock_core, CommandResult, Worker};
 
 /// The diagnostic a terminal provider stream failure records; its
 /// `details.kind` is the [`StreamFailureKind`].
@@ -48,25 +47,11 @@ const PROVIDER_STREAM_FAILURE: &str = "provider_stream_failure";
 
 impl Worker {
     /// `get_run_outcome`: the main conversation's [`RlmChildOutcome`].
-    pub(crate) async fn handle_get_run_outcome(&self) -> DaemonResponse {
-        const COMMAND: &str = "get_run_outcome";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let main = match hosted.main() {
-            Ok(main) => main,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
-        let children =
-            match unsettled_children(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await {
-                Ok(children) => children,
-                Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-            };
-        let runs = match unsettled_runs(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await {
-            Ok(runs) => runs,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
+    pub(crate) async fn handle_get_run_outcome(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let main = hosted.main()?;
+        let children = unsettled_children(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
+        let runs = unsettled_runs(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
         let pending_jobs =
             children.count + runs.count + kernel_background_jobs(hosted.deps(), main.id());
         let job_progress = kernel_job_progress(hosted.deps(), main.id()).await;
@@ -103,21 +88,12 @@ impl Worker {
             state.state,
             RlmChildRunState::Answered { .. } | RlmChildRunState::Failed { .. }
         ) {
-            state.acceptance =
-                match acceptance_state(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await {
-                    Ok(acceptance) => RlmChildVerdict::of(&acceptance),
-                    Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-                };
-            state.items =
-                match items_account(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await {
-                    Ok(items) => items,
-                    Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-                };
+            let acceptance =
+                acceptance_state(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
+            state.acceptance = RlmChildVerdict::of(&acceptance);
+            state.items = items_account(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
         }
-        match serde_json::to_value(&state) {
-            Ok(data) => response_success(None, COMMAND, Some(data)),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+        Ok(Some(serde_json::to_value(&state)?))
     }
 }
 
