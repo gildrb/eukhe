@@ -17,12 +17,7 @@ pub fn run(options: &RunOptions) {
     let auth = eukhe_core::auth::AuthStorage::create(&config.agent_dir);
     let registry =
         eukhe_core::models::ModelRegistry::create(auth, config.agent_dir.join("models.json"));
-    if !registry.diagnostics().is_empty() {
-        eprintln!(
-            "Warning: errors loading models.json:\n{}",
-            registry.diagnostics().join("\n")
-        );
-    }
+    crate::config::warn_model_diagnostics(registry.diagnostics());
     if let Some(fallback) = eukhe_core::models::ModelRegistry::built_in_catalog_fallback() {
         eprintln!("Warning: {fallback}");
     }
@@ -50,9 +45,7 @@ pub fn run(options: &RunOptions) {
     };
     filtered.sort_by(|a, b| a.provider.cmp(&b.provider).then_with(|| a.id.cmp(&b.id)));
     let overlay = eukhe_core::models::refresh::load_overlay(&config.agent_dir);
-    for line in table_lines(&filtered, &overlay) {
-        println!("{line}");
-    }
+    println!("{}", table_text(&filtered, &overlay));
 }
 
 /// The TS `formatNoModelsAvailableMessage`: guidance plus the bundled docs
@@ -82,45 +75,21 @@ fn no_models_available_message() -> String {
 }
 
 /// One table row's rendered columns.
-struct Row {
-    provider: String,
-    model: String,
-    context: String,
-    max_out: String,
-    thinking: String,
-    images: String,
-    offer: AccountOffer,
-}
-
-impl Row {
-    fn from_model(model: &eukhe_types::ai::Model, offer: AccountOffer) -> Self {
-        Row {
-            provider: model.provider.clone(),
-            model: model.id.to_string(),
-            context: format_token_count(model.context_window),
-            max_out: format_token_count(model.max_tokens),
-            thinking: yes_no(model.reasoning),
-            images: yes_no(
-                model
-                    .input
-                    .iter()
-                    .any(|input| matches!(input, eukhe_types::ai::ModelInput::Image)),
-            ),
-            offer,
-        }
-    }
-
-    fn cells(&self) -> [&str; 7] {
-        [
-            &self.provider,
-            &self.model,
-            &self.context,
-            &self.max_out,
-            &self.thinking,
-            &self.images,
-            account_cell(self.offer),
-        ]
-    }
+fn row_cells(model: &eukhe_types::ai::Model, offer: AccountOffer) -> [String; 7] {
+    [
+        model.provider.clone(),
+        model.id.to_string(),
+        format_token_count(model.context_window),
+        format_token_count(model.max_tokens),
+        yes_no(model.reasoning),
+        yes_no(
+            model
+                .input
+                .iter()
+                .any(|input| matches!(input, eukhe_types::ai::ModelInput::Image)),
+        ),
+        account_cell(offer).to_owned(),
+    ]
 }
 
 /// The `account` cell: `unavailable` for a model the provider's listing
@@ -166,50 +135,33 @@ const NOT_OFFERED_NOTE: &str =
 /// widest value (trailing padding included, like the TS `padEnd` render),
 /// on a terminal and piped alike. The `account` column and its note show
 /// only when a model is unavailable for the account (`overlay`).
-fn table_lines(models: &[eukhe_types::ai::Model], overlay: &RefreshOverlay) -> Vec<String> {
+fn table_text(models: &[eukhe_types::ai::Model], overlay: &RefreshOverlay) -> String {
     const HEADERS: [&str; 7] = [
         "provider", "model", "context", "max-out", "thinking", "images", "account",
     ];
-    let rows: Vec<Row> = models
+    let marked = models
         .iter()
-        .map(|model| Row::from_model(model, overlay.account_offer(&model.provider, &model.id)))
+        .any(|model| overlay.account_offer(&model.provider, &model.id) == AccountOffer::NotOffered);
+    let rows: Vec<[String; 7]> = models
+        .iter()
+        .map(|model| row_cells(model, overlay.account_offer(&model.provider, &model.id)))
         .collect();
-    let marked = rows.iter().any(|row| row.offer == AccountOffer::NotOffered);
-    let columns = if marked {
-        HEADERS.len()
+    let table = if marked {
+        crate::table::format_table(&HEADERS, &rows)
     } else {
-        HEADERS.len() - 1
-    };
-    let mut widths = [0usize; 7];
-    for (index, header) in HEADERS.iter().enumerate() {
-        widths[index] = header.chars().count();
-    }
-    for row in &rows {
-        for (index, cell) in row.cells().iter().enumerate() {
-            widths[index] = widths[index].max(cell.chars().count());
-        }
-    }
-    let line = |cells: [&str; 7]| -> String {
-        cells[..columns]
+        // Without an unavailable model the `account` column and its note
+        // are absent, not empty.
+        let headers: [&str; 6] = std::array::from_fn(|column| HEADERS[column]);
+        let rows: Vec<[&str; 6]> = rows
             .iter()
-            .zip(widths)
-            .map(|(cell, width)| pad_end(cell, width))
-            .collect::<Vec<_>>()
-            .join("  ")
+            .map(|row| std::array::from_fn(|column| row[column].as_str()))
+            .collect();
+        crate::table::format_table(&headers, &rows)
     };
-    let note = marked.then(|| ["", NOT_OFFERED_NOTE].map(str::to_owned));
-    std::iter::once(line(HEADERS))
-        .chain(rows.iter().map(|row| line(row.cells())))
-        .chain(note.into_iter().flatten())
-        .collect()
-}
-
-pub(crate) fn pad_end(value: &str, width: usize) -> String {
-    let len = value.chars().count();
-    if len >= width {
-        value.to_string()
+    if marked {
+        format!("{table}\n\n{NOT_OFFERED_NOTE}")
     } else {
-        format!("{value}{}", " ".repeat(width - len))
+        table
     }
 }
 
@@ -225,12 +177,6 @@ mod tests {
         assert_eq!(format_token_count(1_310_720), "1.3M");
         assert_eq!(format_token_count(1_000_000), "1M");
         assert_eq!(format_token_count(4_000), "4K");
-    }
-
-    #[test]
-    fn pad_end_pads_to_width() {
-        assert_eq!(pad_end("yes", 6), "yes   ");
-        assert_eq!(pad_end("images", 6), "images");
     }
 
     fn codex_model(id: &str) -> eukhe_types::ai::Model {
@@ -260,27 +206,27 @@ mod tests {
         .expect("an overlay");
         assert_eq!(
             (
-                table_lines(&models, &refreshed),
-                table_lines(&models, &RefreshOverlay::default()),
+                table_text(&models, &refreshed),
+                table_text(&models, &RefreshOverlay::default()),
             ),
             (
-                vec![
-                    "provider      model       context  max-out  thinking  images  account    "
-                        .to_owned(),
-                    format!(
+                [
+                    "provider      model       context  max-out  thinking  images  account    ",
+                    &format!(
                         "openai-codex  gpt-6-luna  272K     128K     yes       yes     {:11}",
                         ""
                     ),
-                    "openai-codex  gpt-6-sol   272K     128K     yes       yes     unavailable"
-                        .to_owned(),
-                    String::new(),
-                    NOT_OFFERED_NOTE.to_owned(),
-                ],
-                vec![
-                    "provider      model       context  max-out  thinking  images".to_owned(),
-                    "openai-codex  gpt-6-luna  272K     128K     yes       yes   ".to_owned(),
-                    "openai-codex  gpt-6-sol   272K     128K     yes       yes   ".to_owned(),
-                ],
+                    "openai-codex  gpt-6-sol   272K     128K     yes       yes     unavailable",
+                    "",
+                    NOT_OFFERED_NOTE,
+                ]
+                .join("\n"),
+                [
+                    "provider      model       context  max-out  thinking  images",
+                    "openai-codex  gpt-6-luna  272K     128K     yes       yes   ",
+                    "openai-codex  gpt-6-sol   272K     128K     yes       yes   ",
+                ]
+                .join("\n"),
             )
         );
     }

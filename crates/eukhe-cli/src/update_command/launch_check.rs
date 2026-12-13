@@ -132,10 +132,9 @@ fn spawn(install: Installer, platform: &'static str, restarter: Arc<InstallResta
             if let Some(version) = swap::newest_placed(&install, running) {
                 restarter.stage(version);
             }
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            // A runtime that will not start is its own warning, not a
+            // stopped check: the launch's log says which failed.
+            let runtime = match crate::public_command::current_thread_runtime() {
                 Ok(runtime) => runtime,
                 Err(error) => {
                     tracing::warn!("the launch update check cannot start a runtime: {error}");

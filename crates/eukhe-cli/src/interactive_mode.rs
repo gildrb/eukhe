@@ -41,10 +41,8 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
             eukhe_tui::prompt_stash::PromptStashStore::default(),
         )),
     )?;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .context("build the interactive runtime")?;
+    let runtime =
+        crate::public_command::multi_thread_runtime().context("build the interactive runtime")?;
     let relaunch = runtime.block_on(async {
         // Only this interactive start may replace an older daemon.
         //
@@ -657,14 +655,12 @@ fn continue_startup_selection(options: &RunOptions) -> Result<Option<SessionSele
     {
         return Ok(None);
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let listing = runtime.block_on(eukhe_core::durable::most_recent_session_for_cwd(
-        &crate::headless_session::sessions_dir(options),
-        &options.config.cwd,
-        &eukhe_chord::context::BACKGROUND_CONTEXT,
-    ));
+    let listing =
+        crate::public_command::block_on(eukhe_core::durable::most_recent_session_for_cwd(
+            &crate::headless_session::sessions_dir(options),
+            &options.config.cwd,
+            &eukhe_chord::context::BACKGROUND_CONTEXT,
+        ))?;
     listing
         .map(|listing| {
             std::path::absolute(listing.location.path())
@@ -688,10 +684,7 @@ fn continue_startup_selection(options: &RunOptions) -> Result<Option<SessionSele
 /// The selector error (with the browse hint), an empty or invalid source,
 /// or the fork failure.
 fn fork_startup_selection(options: &RunOptions, selector: &str) -> Result<SessionSelection> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(async {
+    crate::public_command::block_on(async {
         let cx = &*eukhe_chord::context::BACKGROUND_CONTEXT;
         let source = crate::headless_session::resolve_fork_source(options, selector, cx)
             .await
@@ -701,7 +694,7 @@ fn fork_startup_selection(options: &RunOptions, selector: &str) -> Result<Sessio
                 .await
                 .map_err(anyhow::Error::msg)?;
         Ok(SessionSelection::Resume(dir))
-    })
+    })?
 }
 
 /// TS `shouldOpenAgentsViewForDaemonInteractive`: a selector, continuation,

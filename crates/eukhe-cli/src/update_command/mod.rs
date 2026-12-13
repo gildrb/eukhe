@@ -75,11 +75,7 @@ pub(crate) enum Mode {
 
 /// Runs `eukhe update`; returns the exit code.
 pub(crate) fn run(mode: Mode) -> i32 {
-    if let Err(error) = run_update(mode) {
-        eprintln!("Error: {error:#}");
-        return 1;
-    }
-    0
+    crate::public_command::finish(run_update(mode))
 }
 
 fn run_update(mode: Mode) -> Result<()> {
@@ -88,9 +84,7 @@ fn run_update(mode: Mode) -> Result<()> {
         Mode::Check => None,
         Mode::Install => Some(require_installer(detect()?)?),
     };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
+    let runtime = crate::public_command::current_thread_runtime()
         .map_err(|error| anyhow!("cannot start the async runtime: {error}"))?;
     let installed = runtime.block_on(update(running, install.as_ref()))?;
     // Outside the runtime: the daemon probe runs one of its own.

@@ -7,6 +7,7 @@ use eukhe_core::resources::{load_resources, ResourceLoaderOptions};
 use eukhe_core::settings::SettingsManager;
 
 use crate::config::get_agent_dir;
+use crate::public_command::ArgumentError;
 
 /// The command's parsed arguments.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -24,16 +25,7 @@ enum PromptRequest {
     Run(PromptCommandArgs),
 }
 
-/// Why the `prompt` arguments do not parse.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-enum PromptUsageError {
-    #[error("{0} requires a value")]
-    MissingValue(&'static str),
-    #[error("unknown option: {0}")]
-    UnknownOption(String),
-}
-
-fn parse_args(args: &[String]) -> Result<PromptRequest, PromptUsageError> {
+fn parse_args(args: &[String]) -> Result<PromptRequest, ArgumentError> {
     let mut parsed = PromptCommandArgs::default();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -42,15 +34,17 @@ fn parse_args(args: &[String]) -> Result<PromptRequest, PromptUsageError> {
             "--model" => {
                 let value = rest
                     .next()
-                    .ok_or(PromptUsageError::MissingValue("--model"))?;
+                    .ok_or_else(|| ArgumentError::MissingValue("--model".to_owned()))?;
                 parsed.model = Some(value.clone());
             }
             "--cwd" => {
-                let value = rest.next().ok_or(PromptUsageError::MissingValue("--cwd"))?;
+                let value = rest
+                    .next()
+                    .ok_or_else(|| ArgumentError::MissingValue("--cwd".to_owned()))?;
                 parsed.cwd = Some(value.clone());
             }
             "--help" | "-h" => return Ok(PromptRequest::Help),
-            other => return Err(PromptUsageError::UnknownOption(other.to_owned())),
+            other => return Err(ArgumentError::UnknownOption(other.to_owned())),
         }
     }
     Ok(PromptRequest::Run(parsed))
@@ -85,10 +79,7 @@ pub fn run_prompt_command(args: &[String]) -> i32 {
             print_text(&breakdown);
             0
         }
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            1
-        }
+        Err(error) => crate::public_command::fail(error),
     }
 }
 
@@ -218,7 +209,7 @@ mod tests {
         assert!(parsed.json);
         assert_eq!(
             parse_args(&["--bogus".to_string()]),
-            Err(PromptUsageError::UnknownOption("--bogus".to_string()))
+            Err(ArgumentError::UnknownOption("--bogus".to_string()))
         );
         assert_eq!(
             parse_args(&["--model".to_string()]).map_err(|error| error.to_string()),

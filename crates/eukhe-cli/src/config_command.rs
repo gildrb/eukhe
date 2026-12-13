@@ -27,10 +27,7 @@ pub fn run() -> i32 {
     let manager = PackageManager::new(cwd.clone(), agent_dir.clone(), resolve_settings);
     let resolved = match manager.resolve() {
         Ok(resolved) => resolved,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            return 1;
-        }
+        Err(error) => return crate::public_command::fail(error),
     };
     // The selector has no chat: packages that are not installed print
     // before it mounts, each with the command that installs it.
@@ -69,10 +66,7 @@ pub fn run() -> i32 {
     };
     match run_config_selector(selector, options, &mut on_toggle) {
         Ok(()) => 0,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            1
-        }
+        Err(error) => crate::public_command::fail(error),
     }
 }
 

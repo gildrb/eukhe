@@ -26,9 +26,10 @@ pub(crate) enum SessionExportError {
 /// `Error: ...` prefix + exit 1). Theme warnings print before it.
 pub(crate) fn run(parsed: &Args, cwd: &Path, agent_dir: &Path) -> Result<i32, SessionExportError> {
     let Some(input) = parsed.export.as_deref() else {
-        eprintln!("Error: --export requires a value");
-        eprintln!("Usage: eukhe session export <file> [output]");
-        return Ok(2);
+        return Ok(crate::public_command::usage_failure_line(
+            "--export requires a value",
+            "Usage: eukhe session export <file> [output]",
+        ));
     };
     let output = parsed.messages.first().map(String::as_str);
     let sources = eukhe_core::resources::theme_sources(&ThemePathOptions {
@@ -44,10 +45,8 @@ pub(crate) fn run(parsed: &Args, cwd: &Path, agent_dir: &Path) -> Result<i32, Se
     for warning in &resolved.warnings {
         eprintln!("Warning: {warning}");
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(SessionExportError::Runtime)?;
+    let runtime =
+        crate::public_command::current_thread_runtime().map_err(SessionExportError::Runtime)?;
     let exported = runtime.block_on(eukhe_core::export_html::export_from_path(
         Path::new(input),
         output,

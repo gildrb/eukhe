@@ -57,6 +57,9 @@ pub(crate) enum ArgumentError {
     OutWithoutPath,
     #[error("unknown option: {0}")]
     UnknownOption(String),
+    /// A flag that takes a value came last (or with no value at all).
+    #[error("{0} requires a value")]
+    MissingValue(String),
     #[error("unknown option {0:?}")]
     UnknownChatOption(String),
     #[error("Usage: {APP_NAME} {0}")]
@@ -119,8 +122,21 @@ pub(crate) fn parse_subcommand(
 }
 
 pub(crate) fn usage_failure(command: &str, error: impl std::fmt::Display) -> i32 {
+    usage_failure_line(
+        error,
+        format!("Run \"{APP_NAME} help {command}\" for usage."),
+    )
+}
+
+/// A usage failure whose guidance is a printed line of its own (the
+/// command's usage line rather than the help path): the message, then the
+/// guidance, exit `2`.
+pub(crate) fn usage_failure_line(
+    error: impl std::fmt::Display,
+    guidance: impl std::fmt::Display,
+) -> i32 {
     eprintln!("Error: {error}");
-    eprintln!("Run \"{APP_NAME} help {command}\" for usage.");
+    eprintln!("{guidance}");
     2
 }
 
@@ -136,15 +152,70 @@ pub(crate) fn run_parsed<T, E: std::fmt::Display>(
     }
 }
 
-/// A command that prints its own output and reports operational errors with context.
-pub(crate) fn finish(result: Result<(), impl std::fmt::Display>) -> i32 {
-    match result {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
+/// An operational failure: the error with its whole context chain on
+/// stderr, exit `1`. The one place the CLI decides how a failed run
+/// reports (a usage failure is [`usage_failure`], a shaped error
+/// [`exit_code_for`]).
+pub(crate) fn fail(error: impl std::fmt::Display) -> i32 {
+    eprintln!("Error: {error:#}");
+    1
+}
+
+/// A provider auth flow's answer on the plain terminal: the status line on
+/// stdout (exit `0`), else the failure as `Error: ...` on stderr (exit `1`).
+/// A cancelled flow has no answer of its own, so its surface names what it
+/// cancelled, or passes `None` when it has nothing to add.
+pub(crate) fn report_auth_outcome(
+    outcome: eukhe_tui::provider_auth::ProviderAuthOutcome,
+    cancelled: Option<&str>,
+) -> i32 {
+    use eukhe_tui::provider_auth::ProviderAuthOutcome;
+    match outcome {
+        ProviderAuthOutcome::Status(message) => {
+            println!("{message}");
+            0
+        }
+        ProviderAuthOutcome::Error(message) => {
+            eprintln!("Error: {message}");
             1
         }
+        ProviderAuthOutcome::Cancelled => match cancelled {
+            Some(line) => {
+                eprintln!("Error: {line}");
+                1
+            }
+            None => 1,
+        },
     }
+}
+
+/// A command that prints its own output and reports operational errors with context.
+pub(crate) fn finish(result: Result<(), impl std::fmt::Display>) -> i32 {
+    result.map_or_else(fail, |()| 0)
+}
+
+/// The runtime a one-shot command runs its async work on: a current-thread
+/// runtime with every driver enabled. Its failure is the caller's to
+/// report, since each command words it for its own surface.
+pub(crate) fn current_thread_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+}
+
+/// Run one future on a fresh current-thread runtime: how a one-shot command
+/// reaches the async APIs without keeping a runtime alive. The failure is
+/// the runtime's, for the caller to word.
+pub(crate) fn block_on<T>(future: impl std::future::Future<Output = T>) -> std::io::Result<T> {
+    Ok(current_thread_runtime()?.block_on(future))
+}
+
+/// The runtime a long-lived mode runs on: a multi-thread runtime with every
+/// driver enabled. Its failure is the caller's to report.
+pub(crate) fn multi_thread_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
 }
 
 /// Both foreground services send the log to stderr before starting their runtime.
@@ -158,10 +229,7 @@ pub(crate) fn foreground_runtime(name: &str) -> Option<tokio::runtime::Runtime> 
         eprintln!("Error: could not start the {name} log: {error}");
         return None;
     }
-    match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
+    match multi_thread_runtime() {
         Ok(runtime) => Some(runtime),
         Err(error) => {
             eprintln!("Error: could not start the {name} runtime: {error}");
@@ -172,10 +240,7 @@ pub(crate) fn foreground_runtime(name: &str) -> Option<tokio::runtime::Runtime> 
 
 /// The current-thread runtime for kernel and tiny-model downloads.
 pub(crate) fn async_runtime() -> Option<tokio::runtime::Runtime> {
-    match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    match current_thread_runtime() {
         Ok(runtime) => Some(runtime),
         Err(error) => {
             eprintln!("Error: cannot start the async runtime: {error}");
@@ -227,7 +292,7 @@ fn fail_usage(message: impl AsRef<str>, hint: Option<String>) -> PublicCommandRe
 /// Whether the invocation asked for the machine format (`--json` before
 /// the `--` handoff): a router-side usage failure then reports through the
 /// one-line JSON error document instead of the human `Error:` line.
-fn wants_json(args: &[impl AsRef<str>]) -> bool {
+pub(crate) fn wants_json(args: &[impl AsRef<str>]) -> bool {
     args.iter()
         .take_while(|arg| arg.as_ref() != "--")
         .any(|arg| arg.as_ref() == "--json")

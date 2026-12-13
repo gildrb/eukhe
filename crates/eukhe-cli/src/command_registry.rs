@@ -1,7 +1,7 @@
 //! Command specs and help formatting, ported from `cli/command-registry.ts`.
 
 use crate::config::APP_NAME;
-use crate::list_models::pad_end;
+use crate::table::pad_end;
 
 /// A registered public command.
 #[derive(Debug, Clone)]

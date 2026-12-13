@@ -5,7 +5,7 @@ fn parse(args: &[&str]) -> Result<BudgetCommand, String> {
     parse_budget_command(&args).map_err(|error| error.to_string())
 }
 
-fn command(verb: Verb, account: &str, amounts: BudgetLimits, output: Output) -> BudgetCommand {
+fn command(verb: Verb, account: &str, amounts: BudgetLimits, output: Format) -> BudgetCommand {
     BudgetCommand {
         verb,
         account: account.to_owned(),
@@ -41,8 +41,8 @@ fn the_subcommands_read_their_account_and_amounts() {
             parse(&["audit"]),
         ],
         [
-            Ok(command(Verb::Show, "daemon", none, Output::Text)),
-            Ok(command(Verb::Show, "0192-sess", none, Output::Json)),
+            Ok(command(Verb::Show, "daemon", none, Format::Text)),
+            Ok(command(Verb::Show, "0192-sess", none, Format::Json)),
             Ok(command(
                 Verb::Set,
                 "daemon",
@@ -53,7 +53,7 @@ fn the_subcommands_read_their_account_and_amounts() {
                     tool_calls: Some(50),
                     requests: Some(30),
                 },
-                Output::Text,
+                Format::Text,
             )),
             Ok(command(
                 Verb::Add,
@@ -62,9 +62,9 @@ fn the_subcommands_read_their_account_and_amounts() {
                     time_ms: Some(90_000),
                     ..none
                 },
-                Output::Text,
+                Format::Text,
             )),
-            Ok(command(Verb::Audit, "daemon", none, Output::Text)),
+            Ok(command(Verb::Audit, "daemon", none, Format::Text)),
         ]
     );
 }
@@ -113,7 +113,7 @@ fn the_daemon_account_is_set_reset_added_to_shown_and_audited_on_its_ledger() {
         ..BudgetLimits::default()
     };
     let run = |verb: Verb, amounts: BudgetLimits| {
-        on_ledger(&command(verb, "daemon", amounts, Output::Text), dir.path())
+        on_ledger(&command(verb, "daemon", amounts, Format::Text), dir.path())
             .map_err(|error| format!("{error:#}"))
     };
     let before = run(Verb::Show, BudgetLimits::default());
@@ -177,9 +177,9 @@ fn answers_print_under_the_accounts_name() {
     let show = |output| command(Verb::Show, "daemon", BudgetLimits::default(), output);
     assert_eq!(
         [
-            render(&show(Output::Text), &Answer::Report(Some(report))),
-            render(&show(Output::Text), &Answer::Report(None)),
-            render(&show(Output::Json), &Answer::Report(None)),
+            render(&show(Format::Text), &Answer::Report(Some(report))),
+            render(&show(Format::Text), &Answer::Report(None)),
+            render(&show(Format::Json), &Answer::Report(None)),
         ],
         [
             "daemon: budget: 3/30 requests (set)".to_string(),

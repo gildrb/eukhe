@@ -41,10 +41,10 @@ fn parses_the_listing_and_the_logins() {
         parsed,
         vec![
             Ok(LoginCommand::List {
-                output: Output::Table
+                output: Format::Text
             }),
             Ok(LoginCommand::List {
-                output: Output::Json
+                output: Format::Json
             }),
             Ok(login(
                 "anthropic",

@@ -36,6 +36,18 @@ pub fn version() -> &'static str {
     })
 }
 
+/// The models.json problems a reader found, as the one warning line every
+/// model surface prints before its answer: one indented line per problem.
+pub(crate) fn warn_model_diagnostics(diagnostics: &[String]) {
+    if diagnostics.is_empty() {
+        return;
+    }
+    eprintln!(
+        "Warning: errors loading models.json:\n{}",
+        diagnostics.join("\n")
+    );
+}
+
 /// The packaged package-dir (`EUKHE_PACKAGE_DIR` wins, else the directory of
 /// the executable -- the TS `getPackageDir` bun-binary layout).
 fn package_dir() -> PathBuf {

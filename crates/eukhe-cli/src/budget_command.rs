@@ -20,6 +20,7 @@ use eukhe_types::budget_input::{self, BudgetTextError};
 use eukhe_types::daemon::{BudgetAudit, DaemonCommand};
 use serde_json::{json, Map, Value};
 
+use crate::json_out::Format;
 use crate::public_command::{finish, run_parsed, ArgumentError};
 
 /// What the command does to the account.
@@ -31,13 +32,6 @@ enum Verb {
     Audit,
 }
 
-/// How the answer prints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Output {
-    Text,
-    Json,
-}
-
 /// The parsed `eukhe budget` invocation.
 #[derive(Debug, PartialEq, Eq)]
 struct BudgetCommand {
@@ -46,7 +40,7 @@ struct BudgetCommand {
     account: String,
     /// The amounts of `set` and `add` (each named dimension's).
     amounts: BudgetLimits,
-    output: Output,
+    output: Format,
     /// `--daemon-socket`: the daemon a live session is looked up in.
     daemon_socket: Option<String>,
 }
@@ -56,12 +50,8 @@ struct BudgetCommand {
 enum BudgetUsageError {
     #[error(transparent)]
     Command(#[from] ArgumentError),
-    #[error("unknown option: {0}")]
-    UnknownOption(String),
     #[error("unexpected argument: {0}")]
     Operand(String),
-    #[error("{0} requires a value")]
-    MissingValue(String),
     #[error("{0} is given twice")]
     Repeated(String),
     #[error("budget {0} takes no amounts")]
@@ -97,7 +87,7 @@ fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageErr
     let mut account: Option<String> = None;
     let mut daemon_socket: Option<String> = None;
     let mut amounts = BudgetLimits::default();
-    let mut output = Output::Text;
+    let mut output = Format::Text;
     let mut rest = args[1..].iter();
     while let Some(arg) = rest.next() {
         let (option, inline) = arg
@@ -109,10 +99,10 @@ fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageErr
         let mut value = || {
             inline
                 .or_else(|| rest.next().map(String::as_str))
-                .ok_or_else(|| BudgetUsageError::MissingValue(option.to_owned()))
+                .ok_or_else(|| ArgumentError::MissingValue(option.to_owned()))
         };
         match option {
-            "--json" => output = Output::Json,
+            "--json" => output = Format::Json,
             "--account" => {
                 if account.replace(value()?.to_owned()).is_some() {
                     return Err(BudgetUsageError::Repeated(option.to_owned()));
@@ -128,7 +118,7 @@ fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageErr
                     amounts = amounts.with(dimension, Some(amount));
                 }
                 None if option.starts_with('-') => {
-                    return Err(BudgetUsageError::UnknownOption(option.to_owned()));
+                    return Err(ArgumentError::UnknownOption(option.to_owned()).into());
                 }
                 None => return Err(BudgetUsageError::Operand(arg.clone())),
             },
@@ -253,10 +243,7 @@ fn through_daemon(command: &BudgetCommand) -> Option<Result<Answer>> {
     }
     let socket: PathBuf =
         crate::interactive_mode::resolve_socket_path(command.daemon_socket.as_deref());
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match crate::public_command::current_thread_runtime() {
         Ok(runtime) => runtime,
         Err(error) => return Some(Err(error.into())),
     };
@@ -342,21 +329,21 @@ fn on_ledger(command: &BudgetCommand, agent_dir: &Path) -> Result<Answer> {
 /// The answer as the command prints it.
 fn render(command: &BudgetCommand, answer: &Answer) -> String {
     match (command.output, answer) {
-        (Output::Json, Answer::Report(budget)) => {
+        (Format::Json, Answer::Report(budget)) => {
             json!({ "account": command.account, "budget": budget }).to_string()
         }
-        (Output::Json, Answer::Audit(audit)) => {
+        (Format::Json, Answer::Audit(audit)) => {
             json!({ "account": command.account, "audit": audit }).to_string()
         }
-        (Output::Text, Answer::Report(Some(report))) => format!(
+        (Format::Text, Answer::Report(Some(report))) => format!(
             "{}: {}",
             command.account,
             budget_text::report_detail(report, budget_text::now_ms())
         ),
-        (Output::Text, Answer::Report(None)) => {
+        (Format::Text, Answer::Report(None)) => {
             format!("{}: no budget set", command.account)
         }
-        (Output::Text, Answer::Audit(audit)) => {
+        (Format::Text, Answer::Audit(audit)) => {
             format!("{}: {}", command.account, budget_text::audit_line(audit))
         }
     }

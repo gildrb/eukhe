@@ -37,8 +37,8 @@ fn usage() -> String {
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum DashboardUsageError {
     /// A flag that takes a value came last.
-    #[error("{0} requires a value")]
-    MissingValue(String),
+    #[error(transparent)]
+    MissingValue(#[from] crate::public_command::ArgumentError),
     #[error("--port takes a port number (1-65535), not {0}")]
     Port(String),
     #[error("--allow-host takes a host name such as box.tail1234.ts.net, not {0}")]
@@ -48,7 +48,11 @@ enum DashboardUsageError {
 }
 
 fn parse_args(args: &[String]) -> Result<Args<'_>, DashboardUsageError> {
-    let missing = |flag: &str| DashboardUsageError::MissingValue(flag.to_owned());
+    let missing = |flag: &str| {
+        DashboardUsageError::MissingValue(crate::public_command::ArgumentError::MissingValue(
+            flag.to_owned(),
+        ))
+    };
     let mut parsed = Args {
         daemon_socket: None,
         port: eukhe_dashboard::Port::Free,
@@ -96,18 +100,11 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, DashboardUsageError> {
 pub fn run_dashboard_command(args: &[String]) -> i32 {
     let args = match parse_args(args) {
         Ok(args) => args,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            eprintln!("{}", usage());
-            return 2;
-        }
+        Err(error) => return crate::public_command::usage_failure_line(error, usage()),
     };
     let config = match dashboard_config(args.daemon_socket, args.allowed_hosts) {
         Ok(config) => config,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            return 1;
-        }
+        Err(error) => return crate::public_command::fail(error),
     };
     let Some(runtime) = crate::public_command::foreground_runtime("dashboard") else {
         return 1;
@@ -115,17 +112,11 @@ pub fn run_dashboard_command(args: &[String]) -> i32 {
     let launcher =
         match crate::interactive_mode::own_launcher(&config.socket_path, &config.new_session_cwd) {
             Ok(launcher) => launcher,
-            Err(error) => {
-                eprintln!("Error: {error:#}");
-                return 1;
-            }
+            Err(error) => return crate::public_command::fail(error),
         };
     let token = match eukhe_dashboard::pairing_token(&config.token_path, args.rotation) {
         Ok(token) => token,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            return 1;
-        }
+        Err(error) => return crate::public_command::fail(error),
     };
     let served = runtime.block_on(async move {
         let listener = eukhe_dashboard::bind(args.port).await?;

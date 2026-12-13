@@ -62,10 +62,7 @@ fn check() -> i32 {
             );
             1
         }
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            1
-        }
+        Err(error) => crate::public_command::fail(error),
     }
 }
 

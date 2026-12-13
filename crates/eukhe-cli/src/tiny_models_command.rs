@@ -72,21 +72,10 @@ fn print_list(home: &TinyHome) {
             ]
         })
         .collect();
-    let header = ["ID", "KIND", "ROLES", "SIZE", "STATE"].map(str::to_owned);
-    let mut widths = header.clone().map(|cell| cell.len());
-    for row in &rows {
-        for (width, cell) in widths.iter_mut().zip(row) {
-            *width = (*width).max(cell.len());
-        }
-    }
-    for row in std::iter::once(&header).chain(&rows) {
-        let line: Vec<String> = row
-            .iter()
-            .zip(widths)
-            .map(|(cell, width)| format!("{cell:<width$}"))
-            .collect();
-        println!("{}", line.join("  ").trim_end());
-    }
+    println!(
+        "{}",
+        crate::table::format_pad_end_table(&["ID", "KIND", "ROLES", "SIZE", "STATE"], &rows)
+    );
     // The models dir belongs to the listing, so it goes to stdout with the
     // list.
     println!("Models dir: {}", home.models.display());

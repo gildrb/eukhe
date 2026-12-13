@@ -572,19 +572,16 @@ fn login_blocking_on_panel(
 ) -> ProviderAuthOutcome {
     if let Some(server) = provider_row.id.strip_prefix("mcp:") {
         let auth = crate::mcp_login::TerminalMcpAuth::new(cwd, agent_dir);
-        let outcome = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_or_else(
-                |error: std::io::Error| format!("login failed: {error}"),
-                |runtime| {
-                    runtime.block_on(eukhe_tui::client_auth::run_mcp_auth_command(
-                        &auth,
-                        &format!("login {server}"),
-                        panel,
-                    ))
-                },
-            );
+        let outcome = crate::public_command::current_thread_runtime().map_or_else(
+            |error: std::io::Error| format!("login failed: {error}"),
+            |runtime| {
+                runtime.block_on(eukhe_tui::client_auth::run_mcp_auth_command(
+                    &auth,
+                    &format!("login {server}"),
+                    panel,
+                ))
+            },
+        );
         return if outcome.starts_with("Usage:") {
             ProviderAuthOutcome::Error(outcome)
         } else {
@@ -598,26 +595,23 @@ fn login_blocking_on_panel(
     // callback, or the device flow -- and the credential write, all
     // through the inline auth panel (TS the login dialog).
     if let Some(flow) = eukhe_core::auth::subscription_oauth_flow(&provider_row.id) {
-        return tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_or_else(
-                |error: std::io::Error| {
-                    ProviderAuthOutcome::Error(format!(
-                        "Failed to login to {}: {error}",
-                        provider_row.name
-                    ))
-                },
-                |runtime| {
-                    runtime.block_on(crate::subscription_login::run_subscription_login(
-                        &agent_dir,
-                        &provider_row.id,
-                        &provider_row.name,
-                        flow.as_ref(),
-                        &crate::subscription_login::LoginSurface::new(panel),
-                    ))
-                },
-            );
+        return crate::public_command::current_thread_runtime().map_or_else(
+            |error: std::io::Error| {
+                ProviderAuthOutcome::Error(format!(
+                    "Failed to login to {}: {error}",
+                    provider_row.name
+                ))
+            },
+            |runtime| {
+                runtime.block_on(crate::subscription_login::run_subscription_login(
+                    &agent_dir,
+                    &provider_row.id,
+                    &provider_row.name,
+                    flow.as_ref(),
+                    &crate::subscription_login::LoginSurface::new(panel),
+                ))
+            },
+        );
     }
     // Any other row that reaches the panel body answers the silent
     // cancel (the session routes only the ported rows here -- never an

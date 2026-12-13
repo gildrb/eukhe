@@ -125,10 +125,7 @@ pub fn run_factory_command(args: &[String]) -> i32 {
         };
         match resolve_kernel_python().and_then(|python| dispatch_via_kernel(&python, &payload)) {
             Ok(result) => print_dispatch_result(&result, json, operation),
-            Err(error) => {
-                eprintln!("Error: {error}");
-                1
-            }
+            Err(error) => crate::public_command::fail(error),
         }
     })
 }
@@ -197,7 +194,7 @@ fn render_list(result: &Value) -> i32 {
 fn listing_row(machine: &MachineListing, name_width: usize) -> String {
     format!(
         "{}  {}  {}",
-        crate::list_models::pad_end(&machine.name, name_width),
+        crate::table::pad_end(&machine.name, name_width),
         machine.source.as_str(),
         machine.description
     )
@@ -206,10 +203,8 @@ fn listing_row(machine: &MachineListing, name_width: usize) -> String {
 /// Resolve the kernel Python (Eukhe's pinned interpreter, fetched first
 /// when it is absent), the same interpreter the factory gate lives in.
 fn resolve_kernel_python() -> Result<eukhe_core::kernel::KernelPython, FactoryDispatchError> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(FactoryDispatchError::Runtime)?;
+    let runtime =
+        crate::public_command::current_thread_runtime().map_err(FactoryDispatchError::Runtime)?;
     let cwd = std::env::current_dir().ok();
     runtime
         .block_on(eukhe_core::kernel::ensure_kernel_python(

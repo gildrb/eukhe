@@ -117,9 +117,7 @@ struct Daemon {
 
 impl Daemon {
     fn connect(socket_path: &Path) -> Result<Self> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let runtime = crate::public_command::current_thread_runtime()?;
         let (client, events) = runtime
             .block_on(DaemonClient::connect_probe(socket_path, HELLO_TIMEOUT_MS))
             .map_err(|error| connect_error(error, socket_path))?;
@@ -338,7 +336,7 @@ fn normalize_socket_path(value: &str) -> PathBuf {
 }
 
 fn print_json(value: &Value) -> Result<()> {
-    crate::json_out::print_json_document(value).map_err(anyhow::Error::msg)
+    crate::json_out::print_json_document(value)
 }
 
 /// `requireActiveSessionId`: the first operand.
@@ -370,8 +368,7 @@ fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> 
         for summary in session_rows(&data)? {
             crate::json_out::print_json_line(&crate::daemon_session_list::session_jsonl_row(
                 summary,
-            ))
-            .map_err(anyhow::Error::msg)?;
+            ))?;
         }
         return Ok(());
     }

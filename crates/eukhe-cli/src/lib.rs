@@ -69,6 +69,7 @@ pub(crate) mod sessions_table_format;
 pub(crate) mod shell_completion;
 pub(crate) mod styling;
 pub(crate) mod subscription_login;
+pub(crate) mod table;
 pub(crate) mod tiny_command;
 pub(crate) mod tiny_models_command;
 pub(crate) mod undo_command;
@@ -397,10 +398,7 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
 /// Run the daemon session-worker runtime (the process the supervisor spawns
 /// for each live session).
 fn run_worker_mode() -> Result<i32, CliError> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(CliError::WorkerRuntime)?;
+    let runtime = crate::public_command::multi_thread_runtime().map_err(CliError::WorkerRuntime)?;
     runtime
         .block_on(eukhe_daemon::worker::run_worker())
         .map_err(CliError::Worker)?;

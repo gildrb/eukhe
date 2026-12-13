@@ -17,9 +17,7 @@ use eukhe_types::daemon::agent_roster::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::daemon_session_list::{
-    format_session_age, format_session_display_id, format_table, string_field,
-};
+use crate::daemon_session_list::{format_session_age, format_session_display_id, string_field};
 
 /// Display-width cap for free-text cells (names, recaps, error text) so one
 /// long line never stretches the row; wide glyphs count as their terminal
@@ -53,7 +51,7 @@ pub(crate) fn format_sessions_table(sessions: &[Value], now_ms: u64) -> String {
             ]
         })
         .collect();
-    format_table(&SESSIONS_HEADERS, &rows)
+    crate::table::format_table(&SESSIONS_HEADERS, &rows)
 }
 
 /// Failures first, then recovering/running, then idle, then everything else

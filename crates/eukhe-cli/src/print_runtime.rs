@@ -127,19 +127,14 @@ impl crate::mode::Runtime for PrintRuntime {
             // same in-process durable session the print mode uses.
             AppMode::Rpc => run_on_runtime(rpc_mode_main(options)),
         };
-        Ok(result.unwrap_or_else(|error| {
-            eprintln!("Error: {error}");
-            1
-        }))
+        Ok(result.unwrap_or_else(crate::public_command::fail))
     }
 }
 
 fn run_on_runtime(
     future: impl Future<Output = Result<i32, HeadlessModeError>>,
 ) -> Result<i32, HeadlessModeError> {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
+    crate::public_command::multi_thread_runtime()
         .map_err(HeadlessModeError::Runtime)?
         .block_on(future)
 }

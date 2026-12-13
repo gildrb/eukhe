@@ -132,42 +132,6 @@ pub(crate) fn session_jsonl_row(summary: &Value) -> Value {
     Value::Object(row)
 }
 
-/// The shared CLI table renderer (TS `formatTable`): every column pads to
-/// the widest cell's terminal display width, so a wide glyph (CJK, emoji)
-/// cannot drift the columns after it, with two spaces between columns.
-/// Piped stdout gets the same padded layout (padding is kept when piped,
-/// never swapped for tabs), so scripts can split it on spaces.
-pub(crate) fn format_table<const N: usize>(headers: &[&str; N], rows: &[[String; N]]) -> String {
-    let widths: [usize; N] = std::array::from_fn(|column| {
-        rows.iter()
-            .map(|row| eukhe_tui::width::str_width(&row[column]))
-            .chain(std::iter::once(eukhe_tui::width::str_width(
-                headers[column],
-            )))
-            .max()
-            .unwrap_or(0)
-    });
-    let padded_row = |row: &[String; N]| {
-        row.iter()
-            .zip(widths)
-            .map(|(cell, width)| {
-                // TS `padCell`: pad only, never truncate -- a cell wider
-                // than its column (an unsanitized ANSI name) renders whole
-                // like TS, its escape bytes skipped by both measures.
-                let pad = width.saturating_sub(eukhe_tui::width::str_width(cell));
-                format!("{cell}{}", " ".repeat(pad))
-            })
-            .collect::<Vec<_>>()
-            .join("  ")
-    };
-    let header_row: [String; N] = std::array::from_fn(|column| headers[column].to_string());
-    let mut lines = vec![padded_row(&header_row)];
-    for row in rows {
-        lines.push(padded_row(row));
-    }
-    lines.join("\n")
-}
-
 /// The `list` table's columns.
 const LIST_HEADERS: [&str; 7] = [
     "name", "id", "status", "age", "model", "messages", "clients",
@@ -204,7 +168,7 @@ pub(crate) fn format_session_list_table(sessions: &[Value]) -> String {
             ]
         })
         .collect();
-    format_table(&LIST_HEADERS, &rows)
+    crate::table::format_table(&LIST_HEADERS, &rows)
 }
 
 /// `formatSessionDisplayId`: the last 12 chars of a hex-normalized id.
@@ -250,27 +214,10 @@ pub(crate) fn format_session_age(modified: Option<&str>, now_ms: u64) -> String 
     let Some(modified_ms) = parse_iso_ms(modified) else {
         return String::new();
     };
-    let age_seconds = now_ms.saturating_sub(modified_ms) / 1000;
-    if age_seconds < 60 {
-        return format!("{age_seconds}s");
-    }
-    let age_minutes = age_seconds / 60;
-    if age_minutes < 60 {
-        return format!("{age_minutes}m");
-    }
-    let age_hours = age_minutes / 60;
-    if age_hours < 24 {
-        return format!("{age_hours}h");
-    }
-    let age_days = age_hours / 24;
-    if age_days < 7 {
-        return format!("{age_days}d");
-    }
-    let age_weeks = age_days / 7;
-    if age_weeks < 52 {
-        return format!("{age_weeks}w");
-    }
-    format!("{}y", age_weeks / 52)
+    crate::util_time::duration_unit(
+        now_ms.saturating_sub(modified_ms) / 1000,
+        &[(60, "m"), (60, "h"), (24, "d"), (7, "w"), (52, "y")],
+    )
 }
 
 /// RFC 3339 timestamp to epoch milliseconds, the subset `new Date(text)`

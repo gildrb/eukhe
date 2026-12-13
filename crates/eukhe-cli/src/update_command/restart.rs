@@ -39,10 +39,7 @@ pub(crate) fn print_build_identity() -> i32 {
             println!("{line}");
             0
         }
-        Err(error) => {
-            eprintln!("Error: {error}");
-            1
-        }
+        Err(error) => crate::public_command::fail(error),
     }
 }
 

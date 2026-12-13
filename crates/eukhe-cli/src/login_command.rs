@@ -15,9 +15,10 @@ use eukhe_tui::auth_panel::AuthPanelHandle;
 use eukhe_tui::provider_auth::{AuthStatusStyle, AuthType, ProviderAuthOutcome, ProviderRow};
 use serde_json::{json, Value};
 
-use crate::list_models::pad_end;
+use crate::json_out::Format;
 use crate::provider_login::{login_blocking, ProviderAuth};
 use crate::subscription_login::{run_subscription_login, BrowserOpener, LoginMethod, LoginSurface};
+use crate::table::format_pad_end_table;
 
 mod terminal_panel;
 
@@ -28,13 +29,6 @@ const API_KEY_ENV: &str = "EUKHE_LOGIN_API_KEY";
 /// Subscription's is an option (`--device`); xAI and GitHub Copilot have
 /// only that one.
 const DEVICE_CODE_PROVIDERS: [&str; 3] = ["openai-codex", "github-copilot", "xai"];
-
-/// How the listing prints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Output {
-    Table,
-    Json,
-}
 
 /// The credential a login stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +51,7 @@ enum Browser {
 #[derive(Debug, PartialEq, Eq)]
 enum LoginCommand {
     /// The providers and their login state.
-    List { output: Output },
+    List { output: Format },
     Login {
         provider: String,
         credential: Credential,
@@ -99,25 +93,28 @@ pub fn run_login_command(args: &[String]) -> i32 {
             credential,
             method,
             browser,
-        } => match chosen_row(rows, &provider, credential, method) {
-            Ok(row) => report(match row.auth_type {
-                AuthType::Oauth => run_subscription(&row, &agent_dir, method, browser),
-                AuthType::ApiKey => store_api_key(&row, &agent_dir),
-            }),
-            Err(error) => crate::public_command::usage_failure("login", error),
-        },
+        } => {
+            let outcome = match chosen_row(rows, &provider, credential, method) {
+                Ok(row) => match row.auth_type {
+                    AuthType::Oauth => run_subscription(&row, &agent_dir, method, browser),
+                    AuthType::ApiKey => store_api_key(&row, &agent_dir),
+                },
+                Err(error) => return crate::public_command::usage_failure("login", error),
+            };
+            crate::public_command::report_auth_outcome(outcome, Some("login cancelled"))
+        }
     }
 }
 
 fn parse_login_command(args: &[String]) -> Result<LoginCommand, LoginUsageError> {
-    let mut output = Output::Table;
+    let mut output = Format::Text;
     let mut credential = Credential::Default;
     let mut method = LoginMethod::Default;
     let mut browser = Browser::Open;
     let mut operands: Vec<String> = Vec::new();
     for arg in args {
         match arg.as_str() {
-            "--json" => output = Output::Json,
+            "--json" => output = Format::Json,
             "--key" => credential = Credential::ApiKey,
             "--device" => method = LoginMethod::DeviceCode,
             "--no-browser" => browser = Browser::Skip,
@@ -131,10 +128,10 @@ fn parse_login_command(args: &[String]) -> Result<LoginCommand, LoginUsageError>
         ([], output, Credential::Default, LoginMethod::Default, Browser::Open) => {
             Ok(LoginCommand::List { output })
         }
-        ([provider], Output::Table, Credential::ApiKey, LoginMethod::Default, browser)
+        ([provider], Format::Text, Credential::ApiKey, LoginMethod::Default, browser)
         | (
             [provider],
-            Output::Table,
+            Format::Text,
             Credential::Default,
             LoginMethod::Default | LoginMethod::DeviceCode,
             browser,
@@ -183,25 +180,6 @@ fn chosen_row(
     }
 }
 
-/// The login's one line: the status on stdout (exit 0), or the error on
-/// stderr (exit 1).
-fn report(outcome: ProviderAuthOutcome) -> i32 {
-    match outcome {
-        ProviderAuthOutcome::Status(status) => {
-            println!("{status}");
-            0
-        }
-        ProviderAuthOutcome::Error(error) => {
-            eprintln!("Error: {error}");
-            1
-        }
-        ProviderAuthOutcome::Cancelled => {
-            eprintln!("Error: login cancelled");
-            1
-        }
-    }
-}
-
 /// Whether a row's provider is logged in: the row's status is the
 /// configured one (a stored credential of its kind, or an API key from the
 /// environment or models.json).
@@ -213,13 +191,12 @@ fn logged_in(row: &ProviderRow) -> bool {
 }
 
 /// The listing, then exit 0 when a provider is logged in, else 1.
-fn print_listing(rows: &[ProviderRow], output: Output) -> i32 {
+fn print_listing(rows: &[ProviderRow], output: Format) -> i32 {
     match output {
-        Output::Table => println!("{}", listing_table(rows)),
-        Output::Json => {
+        Format::Text => println!("{}", listing_table(rows)),
+        Format::Json => {
             if let Err(error) = crate::json_out::print_json_document(&listing_json(rows)) {
-                eprintln!("Error: {error}");
-                return 1;
+                return crate::public_command::fail(error);
             }
         }
     }
@@ -243,22 +220,7 @@ fn listing_table(rows: &[ProviderRow]) -> String {
             ]
         })
         .collect();
-    let widths = cells.iter().fold(HEADERS.map(str::len), |widths, row| {
-        std::array::from_fn(|at| widths[at].max(row[at].chars().count()))
-    });
-    std::iter::once(HEADERS)
-        .chain(cells)
-        .map(|row| {
-            row.iter()
-                .zip(widths)
-                .map(|(cell, width)| pad_end(cell, width))
-                .collect::<Vec<_>>()
-                .join("  ")
-                .trim_end()
-                .to_owned()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    format_pad_end_table(&HEADERS, &cells)
 }
 
 /// `{"providers":[{"provider","name","method":"oauth"|"api_key",
@@ -293,10 +255,7 @@ fn run_subscription(
     let Some(flow) = eukhe_core::auth::subscription_oauth_flow(&row.id) else {
         return ProviderAuthOutcome::Error(format!("{} has no subscription login", row.name));
     };
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match crate::public_command::current_thread_runtime() {
         Ok(runtime) => runtime,
         Err(error) => {
             return ProviderAuthOutcome::Error(format!("Failed to login to {}: {error}", row.name));

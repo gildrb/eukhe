@@ -44,10 +44,7 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
     };
     let config = match gateway_config(daemon_socket, caller) {
         Ok(config) => config,
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            return 1;
-        }
+        Err(error) => return crate::public_command::fail(error),
     };
     // `/model` and the Signal model read the settings the gateway's
     // sessions run with; a gateway model that names no provider stops the
@@ -58,8 +55,7 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
         crate::client_settings::CliThemeFlags::default(),
     );
     if let Err(error) = eukhe_gateway::signal_model(settings.as_ref()) {
-        eprintln!("Error: {error:#}");
-        return 1;
+        return crate::public_command::fail(error);
     }
     if caller == Caller::Terminal && eukhe_gateway::service_installed() {
         return crate::public_command::finish(eukhe_gateway::restart_service().map(|()| {
@@ -77,10 +73,7 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
     let launcher =
         match crate::interactive_mode::own_launcher(&config.socket_path, &config.new_session_cwd) {
             Ok(launcher) => launcher,
-            Err(error) => {
-                eprintln!("Error: {error:#}");
-                return 1;
-            }
+            Err(error) => return crate::public_command::fail(error),
         };
     // `/restart`, and the launch's update check behind it (on its own
     // thread); after the log starts, so its warnings reach it.
@@ -105,10 +98,7 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
             );
             1
         }
-        Err(error) => {
-            eprintln!("Error: {error:#}");
-            1
-        }
+        Err(error) => crate::public_command::fail(error),
     }
 }
 

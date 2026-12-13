@@ -43,10 +43,7 @@ fn parse_chat_command(args: &[String]) -> Result<ChatCommand, ArgumentError> {
 /// Run the `chat` command; returns the process exit code.
 pub fn run_chat_command(args: &[String]) -> i32 {
     run_parsed("chat", parse_chat_command(args), |command| {
-        let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-        else {
+        let Ok(runtime) = crate::public_command::multi_thread_runtime() else {
             eprintln!("Error: could not start the chat runtime.");
             return 1;
         };
@@ -75,7 +72,7 @@ async fn run(command: ChatCommand) -> anyhow::Result<()> {
                     "unsummarized": view.unsummarized,
                     "owner": view.live,
                 });
-                crate::json_out::print_json_document(&document).map_err(anyhow::Error::msg)?;
+                crate::json_out::print_json_document(&document)?;
             } else {
                 println!("Chat:          {}", dir.display());
                 println!("Messages:      {}", view.messages);

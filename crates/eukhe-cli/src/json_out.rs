@@ -6,11 +6,35 @@
 
 use std::io::IsTerminal as _;
 
+/// The output format an invocation selected: the human form, or the one
+/// JSON document the machine format promises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    /// The human text form.
+    Text,
+    /// One JSON document on stdout (pretty on a terminal, compact when
+    /// piped).
+    Json,
+}
+
+impl Format {
+    /// The format a `--json` flag selects: the flag picks [`Format::Json`],
+    /// its absence [`Format::Text`].
+    pub(crate) fn of(json: bool) -> Self {
+        if json {
+            Self::Json
+        } else {
+            Self::Text
+        }
+    }
+}
+
 /// Serialize `value` for stdout: pretty 2-space JSON on a TTY, compact
-/// single-line JSON otherwise. The error is the caller's `Error:` text.
-pub(crate) fn json_document<T: serde::Serialize>(value: &T) -> Result<String, String> {
+/// single-line JSON otherwise. A serialization failure is an operational
+/// error, the kind the command's own `Error:` line reports.
+pub(crate) fn json_document<T: serde::Serialize>(value: &T) -> anyhow::Result<String> {
     if std::io::stdout().is_terminal() {
-        serde_json::to_string_pretty(value).map_err(|error| error.to_string())
+        serde_json::to_string_pretty(value).map_err(anyhow::Error::msg)
     } else {
         json_line(value)
     }
@@ -21,7 +45,7 @@ pub(crate) fn json_document<T: serde::Serialize>(value: &T) -> Result<String, St
 /// # Errors
 ///
 /// The document does not serialize (a contract bug, reported to the caller).
-pub(crate) fn print_json_document<T: serde::Serialize>(value: &T) -> Result<(), String> {
+pub(crate) fn print_json_document<T: serde::Serialize>(value: &T) -> anyhow::Result<()> {
     println!("{}", json_document(value)?);
     Ok(())
 }
@@ -38,7 +62,7 @@ pub(crate) fn print_result<T: serde::Serialize>(value: &T) -> i32 {
 /// # Errors
 ///
 /// The value does not serialize (a contract bug, reported to the caller).
-pub(crate) fn print_json_line<T: serde::Serialize>(value: &T) -> Result<(), String> {
+pub(crate) fn print_json_line<T: serde::Serialize>(value: &T) -> anyhow::Result<()> {
     println!("{}", json_line(value)?);
     Ok(())
 }
@@ -48,8 +72,8 @@ pub(crate) fn print_json_line<T: serde::Serialize>(value: &T) -> Result<(), Stri
 /// # Errors
 ///
 /// The value does not serialize (a contract bug, reported to the caller).
-pub(crate) fn json_line<T: serde::Serialize>(value: &T) -> Result<String, String> {
-    serde_json::to_string(value).map_err(|error| error.to_string())
+pub(crate) fn json_line<T: serde::Serialize>(value: &T) -> anyhow::Result<String> {
+    serde_json::to_string(value).map_err(anyhow::Error::msg)
 }
 
 /// The single-line JSON error document a `--json` run prints on stderr

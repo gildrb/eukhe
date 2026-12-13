@@ -10,12 +10,7 @@ use eukhe_ai::quota::{
 use eukhe_core::auth::{AuthCredential, AuthStorage};
 use serde_json::json;
 
-/// How the answer prints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Output {
-    Text,
-    Json,
-}
+use crate::json_out::Format;
 
 /// One provider's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,8 +29,8 @@ enum Answer {
 /// Run the `usage` command; returns the process exit code.
 pub fn run_usage_command(args: &[String]) -> i32 {
     let output = match args {
-        [] => Output::Text,
-        [flag] if flag == "--json" => Output::Json,
+        [] => Format::Text,
+        [flag] if flag == "--json" => Format::Json,
         [other, ..] => {
             return crate::public_command::usage_failure(
                 "usage",
@@ -59,8 +54,8 @@ pub fn run_usage_command(args: &[String]) -> i32 {
         println!(
             "{}",
             match output {
-                Output::Text => render_text(&answers, crate::util_time::now_ms(), &local_clock),
-                Output::Json => render_json(&answers),
+                Format::Text => render_text(&answers, crate::util_time::now_ms(), &local_clock),
+                Format::Json => render_json(&answers),
             }
         );
         i32::from(failed)

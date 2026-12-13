@@ -10,30 +10,20 @@ use std::time::SystemTime;
 use eukhe_core::models::refresh::{local_clock, refresh_models, report_lines, ProviderSelection};
 use eukhe_types::models_refresh::RefreshOutcome;
 
+use crate::json_out::Format;
 use crate::public_command::{run_parsed, ArgumentError, CommandOptions};
-
-/// How the command prints its report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Output {
-    Lines,
-    Json,
-}
 
 /// The parsed invocation.
 #[derive(Debug, PartialEq, Eq)]
 struct RefreshCommand {
     selection: ProviderSelection,
-    output: Output,
+    output: Format,
 }
 
 /// Parse the operands (providers) and `--json`.
 fn parse_refresh_command(args: &[String]) -> Result<RefreshCommand, ArgumentError> {
     let options = CommandOptions::parse("model refresh", args)?;
-    let output = if options.json {
-        Output::Json
-    } else {
-        Output::Lines
-    };
+    let output = Format::of(options.json);
     let providers = options.operands;
     let selection = if providers.is_empty() {
         ProviderSelection::SignedIn
@@ -49,7 +39,7 @@ pub fn run_models_refresh_command(args: &[String]) -> i32 {
         let agent_dir = crate::config::get_agent_dir();
         let models = crate::provider_command::load_models(&agent_dir);
         crate::provider_command::with_runtime(|runtime| {
-            if command.output == Output::Lines && std::io::stderr().is_terminal() {
+            if command.output == Format::Text && std::io::stderr().is_terminal() {
                 eprintln!("Refreshing model lists...");
             }
             let refreshed = match runtime.block_on(refresh_models(
@@ -59,18 +49,15 @@ pub fn run_models_refresh_command(args: &[String]) -> i32 {
                 SystemTime::now(),
             )) {
                 Ok(refreshed) => refreshed,
-                Err(error) => {
-                    eprintln!("Error: {error:#}");
-                    return 1;
-                }
+                Err(error) => return crate::public_command::fail(error),
             };
             // A partial failure is a failed command: the report still prints (the
             // document and the lines carry each provider's outcome), and the exit
             // says so, like `usage` does. `Skipped` is a no-op, not a failure.
             let failed = any_provider_failed(&refreshed.report);
             let printed = match command.output {
-                Output::Json => crate::json_out::print_json_document(&refreshed.report),
-                Output::Lines => {
+                Format::Json => crate::json_out::print_json_document(&refreshed.report),
+                Format::Text => {
                     let clock = local_clock(&refreshed.report.refreshed_at);
                     for line in report_lines(&refreshed.report, &clock) {
                         println!("{line}");
@@ -79,8 +66,7 @@ pub fn run_models_refresh_command(args: &[String]) -> i32 {
                 }
             };
             if let Err(error) = printed {
-                eprintln!("Error: {error}");
-                return 1;
+                return crate::public_command::fail(error);
             }
             i32::from(failed)
         })
@@ -154,14 +140,14 @@ mod tests {
             (
                 Ok(RefreshCommand {
                     selection: ProviderSelection::SignedIn,
-                    output: Output::Lines,
+                    output: Format::Text,
                 }),
                 Ok(RefreshCommand {
                     selection: ProviderSelection::Named(vec![
                         "openai-codex".to_owned(),
                         "anthropic".to_owned(),
                     ]),
-                    output: Output::Json,
+                    output: Format::Json,
                 }),
                 Err(ArgumentError::UnknownOption("--yaml".to_owned())),
             )

@@ -11,6 +11,7 @@ use eukhe_types::daemon::DaemonCommand;
 use eukhe_types::undo::{diff_text, undo_text, DiffScope, TurnDiffReply, UndoReply};
 use serde_json::{Map, Value};
 
+use crate::json_out::Format;
 use crate::public_command::{finish, run_parsed};
 
 /// The command the user typed.
@@ -27,20 +28,13 @@ enum Verb {
     Diff(DiffScope),
 }
 
-/// How the answer prints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Output {
-    Text,
-    Json,
-}
-
 /// The parsed invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UndoCommand {
     verb: Verb,
     /// The session id; `None`: the live session of the current directory.
     session: Option<String>,
-    output: Output,
+    output: Format,
     daemon_socket: Option<String>,
 }
 
@@ -51,14 +45,14 @@ fn parse(which: Which, args: &[String]) -> Result<UndoCommand, String> {
             Which::Diff => Verb::Diff(DiffScope::Turn),
         },
         session: None,
-        output: Output::Text,
+        output: Format::Text,
         daemon_socket: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match (arg.as_str(), command.verb) {
             ("--all", Verb::Diff(_)) => command.verb = Verb::Diff(DiffScope::All),
-            ("--json", _) => command.output = Output::Json,
+            ("--json", _) => command.output = Format::Json,
             ("--daemon-socket", _) => {
                 command.daemon_socket =
                     Some(args.next().ok_or("--daemon-socket needs a path")?.clone());
@@ -86,9 +80,7 @@ fn run(command: &UndoCommand) -> Result<String> {
     let socket: PathBuf =
         crate::interactive_mode::resolve_socket_path(command.daemon_socket.as_deref());
     let cwd = std::env::current_dir().context("the working directory does not read")?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
+    let runtime = crate::public_command::current_thread_runtime()?;
     runtime.block_on(async {
         let (client, _events) =
             DaemonClient::connect_probe(&socket, crate::daemon_command::HELLO_TIMEOUT_MS)
@@ -149,24 +141,25 @@ fn live_session(listed: &Value, session: Option<&str>, cwd: &str) -> Result<Stri
     }
 }
 
-fn render_undo(reply: &UndoReply, output: Output) -> String {
+/// A reply in the selected format: the shared text renderer's lines, or
+/// the reply as a pretty JSON document followed by a newline (the
+/// `print!` below adds no line of its own).
+fn render<T: serde::Serialize>(reply: &T, output: Format, text: fn(&T) -> String) -> String {
     match output {
-        Output::Json => format!(
+        Format::Json => format!(
             "{}\n",
             serde_json::to_string_pretty(reply).unwrap_or_default()
         ),
-        Output::Text => undo_text(reply),
+        Format::Text => text(reply),
     }
 }
 
-fn render_diff(reply: &TurnDiffReply, output: Output) -> String {
-    match output {
-        Output::Json => format!(
-            "{}\n",
-            serde_json::to_string_pretty(reply).unwrap_or_default()
-        ),
-        Output::Text => diff_text(reply),
-    }
+fn render_undo(reply: &UndoReply, output: Format) -> String {
+    render(reply, output, undo_text)
+}
+
+fn render_diff(reply: &TurnDiffReply, output: Format) -> String {
+    render(reply, output, diff_text)
 }
 
 #[cfg(test)]
@@ -191,7 +184,7 @@ mod tests {
                 Ok(UndoCommand {
                     verb: Verb::Diff(DiffScope::All),
                     session: Some("s1".to_owned()),
-                    output: Output::Text,
+                    output: Format::Text,
                     daemon_socket: None,
                 }),
                 Ok(Verb::Undo),

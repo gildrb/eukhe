@@ -29,15 +29,9 @@ const PLAYERS: [&str; 3] = ["pw-play", "paplay", "aplay"];
 /// `eukhe tiny-worker <model> --backend onnx ...`: the shared worker of one
 /// model (spawned by the tiny client, never by hand).
 pub fn run_tiny_worker(args: &[String]) -> i32 {
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match crate::public_command::multi_thread_runtime() {
         Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            return 1;
-        }
+        Err(error) => return crate::public_command::fail(error),
     };
     let code = runtime.block_on(eukhe_tiny::run_worker(args, eukhe_tiny_onnx::open));
     i32::from(code != ExitCode::SUCCESS)
@@ -144,10 +138,8 @@ enum TinyCommandError {
 }
 
 fn block_on<T>(future: impl Future<Output = T>) -> Result<T, TinyCommandError> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(TinyCommandError::Runtime)?;
+    let runtime =
+        crate::public_command::current_thread_runtime().map_err(TinyCommandError::Runtime)?;
     Ok(runtime.block_on(future))
 }
 

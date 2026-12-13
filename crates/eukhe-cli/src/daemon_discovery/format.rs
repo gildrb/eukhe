@@ -42,7 +42,7 @@ pub(crate) fn format_daemon_list_table(daemons: &[DaemonInfo], styling: Styling)
             ]
         })
         .collect();
-    let table = crate::daemon_session_list::format_table(&headers, &rows);
+    let table = crate::table::format_table(&headers, &rows);
     if daemons.iter().any(|daemon| daemon.is_default) {
         format!(
             "{table}\n\n{}",
@@ -58,22 +58,7 @@ pub(crate) fn format_uptime(uptime_seconds: Option<u64>) -> String {
     let Some(seconds) = uptime_seconds else {
         return String::new();
     };
-    if seconds < 60 {
-        return format!("{seconds}s");
-    }
-    let minutes = seconds / 60;
-    if minutes < 60 {
-        return format!("{minutes}m");
-    }
-    let hours = minutes / 60;
-    if hours < 24 {
-        return format!("{hours}h");
-    }
-    let days = hours / 24;
-    if days < 7 {
-        return format!("{days}d");
-    }
-    format!("{}w", days / 7)
+    crate::util_time::duration_unit(seconds, &[(60, "m"), (60, "h"), (24, "d"), (7, "w")])
 }
 
 /// Print successes first, then the services kept or failed. The labels

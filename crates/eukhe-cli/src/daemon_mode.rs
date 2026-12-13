@@ -58,9 +58,7 @@ pub fn run_daemon_mode(daemon_socket: Option<&str>) -> Result<i32> {
         socket_path,
         agent_dir,
     };
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
+    let runtime = crate::public_command::multi_thread_runtime()?;
     runtime.block_on(eukhe_daemon::supervisor::run_supervisor(options))?;
     Ok(0)
 }

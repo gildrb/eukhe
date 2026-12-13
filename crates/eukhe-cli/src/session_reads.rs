@@ -127,7 +127,7 @@ fn run_read_command(
     follow_flag: bool,
     print: fn(&ReadCommand) -> Result<()>,
 ) -> i32 {
-    let json = wants_json(args);
+    let json = crate::public_command::wants_json(args);
     let command = match parse_read_command(name, usage, args, from_flag, follow_flag) {
         Ok(command) => command,
         Err(error) => return report(&error, json),
@@ -136,14 +136,6 @@ fn run_read_command(
         Ok(()) => 0,
         Err(error) => report(&error, command.json),
     }
-}
-
-/// Whether the invocation asked for the machine error format: a `--json`
-/// before the `--` handoff.
-fn wants_json(args: &[String]) -> bool {
-    args.iter()
-        .take_while(|arg| arg.as_str() != "--")
-        .any(|arg| arg == "--json")
 }
 
 /// The error report for one failure: the human `Error:` line, or the
@@ -201,10 +193,7 @@ fn print_event_lines(command: &ReadCommand) -> Result<()> {
 
 /// The one current-thread runtime a read command's storage reads run on.
 fn command_runtime() -> Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| anyhow!("{error}"))
+    crate::public_command::current_thread_runtime().map_err(|error| anyhow!("{error}"))
 }
 
 /// The transcript as attach-shaped jsonl lines, oldest first, `--limit`
@@ -221,7 +210,7 @@ fn message_lines(
     transcript_messages(&entries)
         .into_iter()
         .take(take)
-        .map(|message| crate::json_out::json_line(&message).map_err(anyhow::Error::msg))
+        .map(|message| crate::json_out::json_line(&message))
         .collect()
 }
 
@@ -252,7 +241,7 @@ fn event_lines(
 
 /// One entry record as its compact jsonl line.
 fn entry_line(entry: &EntryRecord) -> Result<String> {
-    crate::json_out::json_line(entry).map_err(anyhow::Error::msg)
+    crate::json_out::json_line(entry)
 }
 
 /// The main conversation's recorded entries, oldest first, read through a
@@ -356,9 +345,7 @@ mod tests {
         std::thread::scope(|scope| {
             scope
                 .spawn(|| {
-                    tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
+                    crate::public_command::current_thread_runtime()
                         .expect("runtime")
                         .block_on(eukhe_core::durable::import_legacy_session(
                             &legacy,

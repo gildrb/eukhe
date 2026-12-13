@@ -390,13 +390,7 @@ fn probe_socket(
     hello_timeout_ms: u64,
     on_hello: impl AsyncFnOnce(DaemonClient, UnboundedReceiver<DaemonClientEvent>),
 ) -> bool {
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
-        return false;
-    };
-    runtime.block_on(async {
+    crate::public_command::block_on(async {
         match DaemonClient::connect_probe(socket_path, hello_timeout_ms).await {
             Ok((client, events)) => {
                 on_hello(client, events).await;
@@ -405,6 +399,7 @@ fn probe_socket(
             Err(error) => !is_connect_failure(&error),
         }
     })
+    .unwrap_or(false)
 }
 
 /// Probe one socket: connect, read the hello (1500ms), and ask for the
