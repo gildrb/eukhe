@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use super::host::{RlmRenameRequest, RlmRenameTarget};
 use super::registry::{tx_children, tx_update_row, ChildStatus};
-use super::requests::{commit, conversation_of, session_error};
+use super::requests::{commit, conversation_of, trimmed};
 use super::spawn::spawn_name_unavailable;
 use super::Children;
 use crate::agent_messaging::assert_direct_agent_message_target;
@@ -38,34 +38,28 @@ enum Reservation {
     Unresolved { by_name: bool },
 }
 
-/// The validated new name: the spawn normalizer (absent or non-string
-/// names read as the TS "must be a string" error) plus the broadcast guard.
-fn requested_name(data: &Value) -> anyhow::Result<String> {
+/// `rlm.rename { name, session_id? }`: answers `{ name }` with the applied
+/// name.
+pub(super) async fn rename(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
+    // Apply the spawn normalizer and broadcast guard. Missing or non-string
+    // names carry the same error.
     let Some(name) = normalize_requested_rlm_subagent_session_name(
-        data.get("name").and_then(Value::as_str),
+        call.data.get("name").and_then(Value::as_str),
         OPERATION,
     )?
     else {
         bail!("rlm.rename name must be a string");
     };
     assert_direct_agent_message_target(&name)?;
-    Ok(name)
-}
-
-/// The optional `session_id` selector, trimmed.
-fn requested_session_id(data: &Value) -> anyhow::Result<Option<String>> {
-    match data.get("session_id") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(raw)) if !raw.trim().is_empty() => Ok(Some(raw.trim().to_owned())),
-        Some(_) => bail!("rlm.rename session_id must be a non-empty string"),
-    }
-}
-
-/// `rlm.rename { name, session_id? }`: answers `{ name }` with the applied
-/// name.
-pub(super) async fn rename(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
-    let name = requested_name(&call.data)?;
-    let selector = requested_session_id(&call.data)?
+    let selector = call
+        .data
+        .get("session_id")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            trimmed(value)
+                .ok_or_else(|| anyhow::anyhow!("rlm.rename session_id must be a non-empty string"))
+        })
+        .transpose()?
         .filter(|selector| *selector != children.services.parent_session_id);
     match selector {
         None => rename_self(&children, &name, None).await?,
@@ -94,15 +88,15 @@ async fn rename_self(
 async fn rename_child(
     children: &Children,
     conversation_id: ConversationId,
-    selector: String,
+    selector: &str,
     name: String,
 ) -> anyhow::Result<()> {
-    let harness = children.harness.require().map_err(session_error)?;
+    let harness = children.harness.require()?;
     let sibling_depth = children.services.rlm_depth + 1;
-    let (target, new_name) = (selector.clone(), name.clone());
+    let (target, new_name) = (selector.to_owned(), name.clone());
     let reservation = commit(&harness, conversation_id, move |tx| async move {
         let state = tx_children(&tx, conversation_id).await?;
-        let mut live = state.children.values().filter(|row| !row.is_deleted());
+        let mut live = state.live();
         let Some(row) = live.clone().find(|row| row.matches_id(&target)) else {
             return Ok(Reservation::Unresolved {
                 by_name: live.any(|row| row.session_name == target),
@@ -150,7 +144,7 @@ async fn rename_child(
         // Not a child: the host renames itself when the selector is its own
         // routing id, else refuses.
         Reservation::Unresolved { by_name: false } => {
-            return rename_self(children, &name, Some(selector)).await;
+            return rename_self(children, &name, Some(selector.to_owned())).await;
         }
     };
     let renamed = children

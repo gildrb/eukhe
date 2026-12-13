@@ -11,7 +11,6 @@ use std::sync::Arc;
 use eukhe_chord::json::to_json;
 use eukhe_durable::harness::types::{ToolExecutionApi, ToolExecutionApiExt};
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{TaskOptions, TaskOwnership};
 use serde_json::{Map, Value};
 
 use super::host::ChildMessageKind;
@@ -19,7 +18,7 @@ use super::notice::rlm_child_label;
 use super::registry::{resolve, tx_children, tx_put_row, ChildStatus, Resolved};
 use super::requests::cx;
 use super::spawn::root_running;
-use super::task::{ChildTaskInput, ReportMode, TreeSpawn};
+use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn};
 use super::Children;
 
 /// One re-task: the prompt, what it is to the child, its row details, and
@@ -72,10 +71,7 @@ pub(crate) async fn assign(
     api.commit(
         move |tx| async move {
             let state = tx_children(&tx, conversation_id).await?;
-            let mut row = match resolve(
-                state.children.values().filter(|row| !row.is_deleted()),
-                &target,
-            ) {
+            let mut row = match resolve(state.live(), &target) {
                 Resolved::One(row) => row.clone(),
                 Resolved::None => {
                     return Err(SessionError::error(format!(
@@ -88,16 +84,12 @@ pub(crate) async fn assign(
                     )))
                 }
             };
-            if !row.settled || !row.status.is_terminal() {
+            if !row.idle() {
                 return Err(SessionError::error(child_busy(&row.session_name)));
             }
             // A worker is the agent tree's root: one runs at a time.
-            if row.worker {
-                if let Some(root) = state.children.values().find(|other| {
-                    other.worker && !other.is_deleted() && !other.status.is_terminal()
-                }) {
-                    return Err(SessionError::error(root_running(&root.session_name)));
-                }
+            if let Some(root) = row.worker.then(|| state.running_root()).flatten() {
+                return Err(SessionError::error(root_running(&root.session_name)));
             }
             let label = rlm_child_label(&assignment.prompt);
             let input = ChildTaskInput {
@@ -118,16 +110,7 @@ pub(crate) async fn assign(
                 items: assignment.items,
             };
             let task_id = tx
-                .create_task(
-                    task,
-                    to_json(&input)?,
-                    TaskOptions {
-                        ownership: TaskOwnership::Conversation,
-                        conversation_id: Some(conversation_id),
-                        background: Some(true),
-                        abandon_on_restart: None,
-                    },
-                )
+                .create_task(task, to_json(&input)?, child_options(conversation_id))
                 .await?;
             row.status = ChildStatus::Running;
             row.task = Some(task_id.get());

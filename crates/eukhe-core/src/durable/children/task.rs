@@ -24,16 +24,15 @@
 //! the watch's last poll, an abort) gives its budget back.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_bend::rules::agent_tree::Patch;
-use eukhe_bend::wire::{Reader, WireError, Writer};
-use eukhe_bend::Entry;
-use eukhe_chord::context::Context;
+use eukhe_bend::wire::Writer;
+use eukhe_bend::{decide, Entry};
+use eukhe_chord::context::{AbortSignal, Context};
 use eukhe_chord::json::{from_json, to_json, JsonValue};
-use eukhe_durable::harness::types::{
-    ConversationHandle, InputSubmissionDraft, Submission, SubmissionAbort, WhenBusy,
-};
+use eukhe_durable::harness::types::{InputSubmissionDraft, Submission, SubmissionAbort, WhenBusy};
 use eukhe_durable::session::{SessionError, SessionResult, Tx};
 use eukhe_durable::tasks::{
     define_task, AnyTask, Migrated, NextTaskState, RunningTask, Task, TaskDefinition, TaskRuntime,
@@ -61,7 +60,7 @@ use super::registry::{
 };
 use super::requests::whole_ms;
 use super::tree::{self, End, Local, Slot};
-use super::watch::{get_report, verdict, Call, Obs, Report, Vigil, CHILD_POLL_FAILURES};
+use super::watch::{get_clock, get_report, verdict, Call, Obs, Report, Vigil, CHILD_POLL_FAILURES};
 use super::work_list::{task_text, HandBack, Stopped};
 use crate::child_workspace::{CheckRun, WorkspaceMode};
 use crate::durable::budget::BudgetGate;
@@ -163,10 +162,10 @@ impl TreeSpawn {
 
 /// What the child spent in the session crown's dimension.
 fn tree_spent(local: &Local, usage: Option<&Usage>) -> u64 {
-    match (local.dimension, usage) {
-        (Some(dimension), Some(usage)) => tree::spent(usage, dimension),
-        (None, _) | (_, None) => 0,
-    }
+    local
+        .dimension
+        .zip(usage)
+        .map_or(0, |(dimension, usage)| tree::spent(usage, dimension))
 }
 
 /// Input of one child task (the validated `rlm.spawn` request).
@@ -258,10 +257,7 @@ impl ReportMode {
         reason = "serde's skip_serializing_if passes the field by reference"
     )]
     fn is_inbox(&self) -> bool {
-        match self {
-            Self::Inbox => true,
-            Self::Silent => false,
-        }
+        *self == Self::Inbox
     }
 }
 
@@ -275,16 +271,6 @@ pub(crate) struct OwedReport {
     pub(crate) report: ChildReport,
     /// Submissions the parent withdrew so far.
     pub(crate) withdrawn: u32,
-}
-
-impl OwedReport {
-    /// The checkpoint of the task that carries the report on.
-    fn checkpoint(&self) -> ChildCheckpoint {
-        ChildCheckpoint::Report {
-            report: self.report.clone(),
-            withdrawn: self.withdrawn,
-        }
-    }
 }
 
 /// Checkpoint of one child task.
@@ -318,6 +304,17 @@ pub(crate) type ChildTask = Task<ChildTaskInput, ChildCheckpoint, ChildStatus, (
 type Runtime = TaskRuntime<ChildTaskInput, ChildCheckpoint, ChildStatus, ()>;
 type Running = RunningTask<ChildTaskInput, ChildCheckpoint, ChildStatus>;
 type Next = NextTaskState<ChildCheckpoint, ChildStatus>;
+
+/// A spawn, re-task or replacement reporter belongs to the conversation,
+/// not to its calling tool.
+pub(super) fn child_options(conversation_id: ConversationId) -> TaskOptions {
+    TaskOptions {
+        ownership: TaskOwnership::Conversation,
+        conversation_id: Some(conversation_id),
+        background: Some(true),
+        abandon_on_restart: None,
+    }
+}
 
 /// The follow-up request id of submission `ordinal` of the report of child
 /// task `task_id`.
@@ -381,28 +378,6 @@ fn withdrawn_of(ordinal: u64) -> SessionResult<u32> {
         .ok_or_else(|| SessionError::error(format!("a report ordinal out of range: {ordinal}")))
 }
 
-/// The child task's request to the compiled core, and its reply decoded
-/// by `decode`.
-fn ask<T>(request: &mut Writer, decode: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>) -> T {
-    let answer = (|| -> Result<T, eukhe_bend::Error> {
-        let reply = eukhe_bend::call(Entry::Child, &request.finish()?)?;
-        let mut reply = Reader::reply(&reply)?;
-        let value = decode(&mut reply)?;
-        reply.end()?;
-        Ok(value)
-    })();
-    eukhe_bend::expect_core(Entry::Child, answer)
-}
-
-/// The report phase's move as the core answers it (`Move` in
-/// `bend/child.bend`).
-enum Move {
-    Submit(u64),
-    Await,
-    Resubmit(u64),
-    Delivered,
-}
-
 /// The one report rule (`owe.next` in `bend/child.bend`, run by the
 /// compiled Bend core; `child_ffi_answers`): the move of the report phase
 /// whose report had `withdrawn` submissions withdrawn, when its current
@@ -413,73 +388,35 @@ pub(crate) fn report_step<S>(
     withdrawn: u32,
     fate: Option<Fate<S>>,
 ) -> SessionResult<ReportStep<S>> {
-    let mut request = Writer::new();
-    request.tag(1);
-    let queued = match fate {
-        None => {
-            request.none();
-            None
-        }
-        Some(Fate::Queued(submission)) => {
-            request.some().tag(0);
-            Some(submission)
-        }
-        Some(Fate::Withdrawn) => {
-            request.some().tag(1);
-            None
-        }
-        Some(Fate::Placed) => {
-            request.some().tag(2);
-            None
-        }
-        Some(Fate::Read) => {
-            request.some().tag(3);
-            None
-        }
+    let (tag, queued) = match fate {
+        None => (None, None),
+        Some(Fate::Queued(submission)) => (Some(0), Some(submission)),
+        Some(Fate::Withdrawn) => (Some(1), None),
+        Some(Fate::Placed) => (Some(2), None),
+        Some(Fate::Read) => (Some(3), None),
     };
-    request.nat(u64::from(report_ordinal(withdrawn)));
-    let next = ask(&mut request, |reply| {
-        Ok(match reply.tag_of(4, "a report move")? {
-            0 => Move::Submit(reply.nat()?),
-            1 => Move::Await,
-            2 => Move::Resubmit(reply.nat()?),
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => Move::Delivered,
-        })
-    });
-    Ok(match next {
-        Move::Submit(ordinal) => ReportStep::Submit(report_ordinal(withdrawn_of(ordinal)?)),
-        Move::Await => ReportStep::Wait(queued.ok_or_else(|| {
-            SessionError::error("the RLM child report move waits on no queued submission")
-        })?),
-        Move::Resubmit(ordinal) => ReportStep::Again(withdrawn_of(ordinal)?),
-        Move::Delivered => ReportStep::Done,
-    })
-}
-
-/// The report kind of `report` (`Report` in `bend/child.bend`).
-fn report_kind(report: &ChildReport) -> u32 {
-    match report {
-        ChildReport::CompletedWithoutReply { .. } | ChildReport::Stopped { .. } => 0,
-        ChildReport::Failed {
-            failure: Some(ChildFailure::Stalled),
-            ..
-        } => 3,
-        ChildReport::Failed {
-            failure: Some(ChildFailure::Unreachable),
-            ..
-        } => 4,
-        ChildReport::Failed { .. } => 1,
-        ChildReport::Cancelled { .. } => 2,
-    }
-}
-
-/// The task's phase after an abort, as the core answers it (`Ph` in
-/// `bend/child.bend`).
-enum Phase {
-    Watching,
-    Owing(Report, u64),
-    Ended,
+    decide(
+        Entry::Child,
+        |request| {
+            request
+                .tag(1)
+                .optional(tag, Writer::tag)
+                .nat(u64::from(report_ordinal(withdrawn)));
+        },
+        |reply| {
+            Ok(match reply.tag_of(4, "a report move")? {
+                0 => withdrawn_of(reply.nat()?)
+                    .map(report_ordinal)
+                    .map(ReportStep::Submit),
+                1 => queued.map(ReportStep::Wait).ok_or_else(|| {
+                    SessionError::error("the RLM child report move waits on no queued submission")
+                }),
+                2 => withdrawn_of(reply.nat()?).map(ReportStep::Again),
+                // `tag_of` answers a tag below 4: this is 3.
+                _ => Ok(ReportStep::Done),
+            })
+        },
+    )
 }
 
 /// The report an abort of the task at `checkpoint` hands on (`cut.ph` in
@@ -491,108 +428,108 @@ fn owed_on_abort(
     child: TaskId,
     row: &ChildRow,
 ) -> SessionResult<Option<OwedReport>> {
-    let mut request = Writer::new();
-    request.tag(2);
-    match checkpoint {
-        ChildCheckpoint::Report { report, withdrawn } => {
-            request
-                .tag(1)
-                .tag(report_kind(report))
-                .nat(u64::from(report_ordinal(*withdrawn)));
-        }
-        // The abort reads no clock: the watch phase goes as an empty one.
-        ChildCheckpoint::Spawn | ChildCheckpoint::Prompt | ChildCheckpoint::Watch { .. } => {
-            request.tag(0).none().nat(0).nat(0);
-        }
-    }
-    // A delete of a child that has not ended owes the cancelled report.
-    request.bool(row.delete_requested() && !row.status.is_terminal());
-    let phase = ask(&mut request, |reply| {
-        Ok(match reply.tag_of(3, "a child task's phase")? {
-            0 => {
-                // Its clock, which the abort carries unread.
-                if reply.maybe()? {
-                    reply.nat()?;
-                }
-                reply.nat()?;
-                reply.nat()?;
-                Phase::Watching
+    let pending = match checkpoint {
+        ChildCheckpoint::Report { report, withdrawn } => Some((report, *withdrawn)),
+        ChildCheckpoint::Spawn | ChildCheckpoint::Prompt | ChildCheckpoint::Watch { .. } => None,
+    };
+    let owed = decide(
+        Entry::Child,
+        |request| {
+            request.tag(2);
+            if let Some((report, withdrawn)) = pending {
+                let kind = match report {
+                    ChildReport::CompletedWithoutReply { .. } | ChildReport::Stopped { .. } => 0,
+                    ChildReport::Failed {
+                        failure: Some(ChildFailure::Stalled),
+                        ..
+                    } => 3,
+                    ChildReport::Failed {
+                        failure: Some(ChildFailure::Unreachable),
+                        ..
+                    } => 4,
+                    ChildReport::Failed { .. } => 1,
+                    ChildReport::Cancelled { .. } => 2,
+                };
+                request
+                    .tag(1)
+                    .tag(kind)
+                    .nat(u64::from(report_ordinal(withdrawn)));
+            } else {
+                // The abort reads no clock: the watch phase goes as an empty one.
+                request.tag(0).none().nat(0).nat(0);
             }
-            1 => Phase::Owing(get_report(reply)?, reply.nat()?),
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Phase::Ended,
-        })
-    });
-    let (kind, ordinal) = match phase {
-        Phase::Ended => return Ok(None),
-        Phase::Owing(kind, ordinal) => (kind, ordinal),
-        Phase::Watching => {
-            return Err(SessionError::error(
-                "the RLM child abort left the task watching",
-            ))
-        }
+            // A delete of a child that has not ended owes the cancelled report.
+            request.bool(row.delete_requested() && !row.status.is_terminal());
+        },
+        |reply| {
+            Ok(match reply.tag_of(3, "a child task's phase")? {
+                0 => {
+                    get_clock(reply)?;
+                    Err(SessionError::error(
+                        "the RLM child abort left the task watching",
+                    ))
+                }
+                1 => Ok(Some((get_report(reply)?, reply.nat()?))),
+                // `tag_of` answers a tag below 3: this is 2.
+                _ => Ok(None),
+            })
+        },
+    )?;
+    let Some((kind, ordinal)) = owed else {
+        return Ok(None);
     };
     let withdrawn = withdrawn_of(ordinal)?;
-    Ok(Some(match (checkpoint, kind) {
-        (ChildCheckpoint::Report { report, .. }, _) => OwedReport {
-            child: child.get(),
-            report: report.clone(),
-            withdrawn,
+    let report = match (pending, kind) {
+        (Some((report, _)), _) => report.clone(),
+        (None, Report::Cancelled) => ChildReport::Cancelled {
+            session_name: row.session_name.clone(),
+            reason: Some(DELETED_BY_PARENT.to_owned()),
+            handback: row.handback.clone(),
         },
-        (
-            ChildCheckpoint::Spawn | ChildCheckpoint::Prompt | ChildCheckpoint::Watch { .. },
-            Report::Cancelled,
-        ) => OwedReport {
-            child: child.get(),
-            report: ChildReport::Cancelled {
-                session_name: row.session_name.clone(),
-                reason: Some(DELETED_BY_PARENT.to_owned()),
-                handback: row.handback.clone(),
-            },
-            withdrawn,
-        },
-        (
-            ChildCheckpoint::Spawn | ChildCheckpoint::Prompt | ChildCheckpoint::Watch { .. },
-            Report::Completed | Report::Failed | Report::Stalled | Report::Unreachable,
-        ) => {
+        (None, Report::Completed | Report::Failed | Report::Stalled | Report::Unreachable) => {
             return Err(SessionError::error(
                 "the RLM child abort owes a report other than cancelled",
             ))
         }
+    };
+    Ok(Some(OwedReport {
+        child: child.get(),
+        report,
+        withdrawn,
     }))
 }
 
 /// Define the child task over `services`.
 pub(crate) fn child_task(services: &Arc<ChildrenServices>) -> ChildTask {
-    let phase = |run: fn(Arc<ChildrenServices>, Running, Runtime, Context) -> PhaseFuture| {
+    fn phase<F>(
+        services: &Arc<ChildrenServices>,
+        run: fn(Arc<ChildrenServices>, Running, Runtime, Context) -> F,
+    ) -> impl Fn(Running, Runtime, Context) -> F {
         let services = Arc::clone(services);
-        move |task: Running, runtime: Runtime, cx: Context| {
-            run(Arc::clone(&services), task, runtime, cx)
-        }
-    };
+        move |task, runtime, cx| run(Arc::clone(&services), task, runtime, cx)
+    }
     define_task(
         TaskDefinition::new(
             CHILD_TASK_KIND,
             2,
             |input: &ChildTaskInput| {
                 Ok(match (&input.owed, input.child) {
-                    (Some(owed), _) => owed.checkpoint(),
+                    (Some(owed), _) => ChildCheckpoint::Report {
+                        report: owed.report.clone(),
+                        withdrawn: owed.withdrawn,
+                    },
                     (None, Some(_)) => ChildCheckpoint::Prompt,
                     (None, None) => ChildCheckpoint::Spawn,
                 })
             },
-            phase(|services, task, runtime, cx| Box::pin(abort(services, task, runtime, cx))),
+            phase(services, abort),
         )
         // Version 1 stored a report as its text only: the watch derives the
         // report again from the settled child, and the request id keeps a
         // report already submitted from queueing twice.
         .migrate(|input, checkpoint, _version| {
             let checkpoint = match checkpoint.get("phase").and_then(JsonValue::as_str) {
-                Some("report") => ChildCheckpoint::Watch {
-                    poll: 0,
-                    next_poll_at: 0.0,
-                    vigil: Vigil::default(),
-                },
+                Some("report") => fresh_watch(0, 0.0),
                 Some(_) | None => from_json(checkpoint)?,
             };
             Ok(Migrated {
@@ -600,26 +537,56 @@ pub(crate) fn child_task(services: &Arc<ChildrenServices>) -> ChildTask {
                 checkpoint,
             })
         })
-        .phase(
-            "spawn",
-            phase(|services, task, runtime, cx| Box::pin(spawn(services, task, runtime, cx))),
-        )
-        .phase(
-            "prompt",
-            phase(|services, task, runtime, cx| Box::pin(prompt(services, task, runtime, cx))),
-        )
-        .phase(
-            "watch",
-            phase(|services, task, runtime, cx| Box::pin(watch(services, task, runtime, cx))),
-        )
-        .phase(
-            "report",
-            phase(|services, task, runtime, cx| Box::pin(report(services, task, runtime, cx))),
-        ),
+        .phase("spawn", phase(services, spawn))
+        .phase("prompt", phase(services, prompt))
+        .phase("watch", phase(services, watch))
+        .phase("report", phase(services, report)),
     )
 }
 
-type PhaseFuture = futures::future::BoxFuture<'static, SessionResult<()>>;
+fn fresh_watch(poll: u64, next_poll_at: f64) -> ChildCheckpoint {
+    ChildCheckpoint::Watch {
+        poll,
+        next_poll_at,
+        vigil: Vigil::default(),
+    }
+}
+
+/// A watch or delivery wait yields to an abort mark or a closing Harness.
+async fn interruptible<F: Future>(signal: &AbortSignal, work: F) -> SessionResult<F::Output> {
+    tokio::select! {
+        value = work => Ok(value),
+        reason = signal.cancelled() => Err(SessionError::Aborted(reason)),
+    }
+}
+
+impl ChildrenServices {
+    async fn release(&self, runtime: &Runtime, session_id: &str) -> SessionResult<()> {
+        if let Err(error) = super::budget::give_back(&self.budget, session_id).await {
+            runtime.report(error)?;
+        }
+        Ok(())
+    }
+
+    async fn cancel(
+        &self,
+        runtime: &Runtime,
+        task_id: TaskId,
+        session_id: &str,
+        context: &str,
+    ) -> SessionResult<()> {
+        let request = RlmChildCancelRequest {
+            idempotency_key: format!("rlm:{task_id}:cancel"),
+            session_id: session_id.to_owned(),
+        };
+        if let Err(error) = self.host.cancel(request).await {
+            runtime.report(SessionError::error(format!(
+                "RLM child {task_id} cancel{context}: {error:#}"
+            )))?;
+        }
+        Ok(())
+    }
+}
 
 /// The child task whose work `task` serves: its own, or, for a task
 /// carrying an aborted child task's report, that task's. Its id names the
@@ -641,24 +608,11 @@ fn row_task_id(task: &Running) -> TaskId {
 
 async fn require_row(runtime: &Runtime, task: &Running, cx: &Context) -> SessionResult<ChildRow> {
     let task_id = row_task_id(task);
-    let state = read_children(runtime, task.conversation_id, cx).await?;
-    state
+    read_children(runtime, task.conversation_id, cx)
+        .await?
         .children
-        .get(&task_id.to_string())
-        .cloned()
+        .swap_remove(&task_id.to_string())
         .ok_or_else(|| SessionError::error(format!("RLM child task {task_id} has no registry row")))
-}
-
-fn failed(message: String) -> Next {
-    NextTaskState::Terminal {
-        outcome: TaskOutcome::Failed {
-            error: TaskOutcomeError {
-                message,
-                detail: None,
-            },
-            result: None,
-        },
-    }
 }
 
 /// `spawn`: create the child session under the task's identity. A failed
@@ -679,13 +633,13 @@ async fn spawn(
     let request = RlmChildSpawnRequest {
         idempotency_key: format!("rlm:{task_id}:spawn"),
         child: child_identity(&services.parent_session_id, task_id),
-        name: row.session_name.clone(),
-        prompt: task.input.prompt.clone(),
-        model: task.input.model.clone(),
-        thinking: task.input.thinking.clone(),
+        name: row.session_name,
+        prompt: task.input.prompt,
+        model: task.input.model,
+        thinking: task.input.thinking,
         depth: services.rlm_depth + 1,
         max_depth: task.input.max_depth.unwrap_or(services.rlm_max_depth),
-        spawned_by_request_id: task.input.spawned_by_request_id.clone(),
+        spawned_by_request_id: task.input.spawned_by_request_id,
         parent_task_id: task_id.to_string(),
         workspace: task
             .input
@@ -693,22 +647,18 @@ async fn spawn(
             .as_ref()
             .map_or(WorkspaceMode::Shared, TreeSpawn::workspace),
         worker: task.input.worker,
-        acceptance: task.input.accept.clone(),
+        acceptance: task.input.accept,
         tree: task.input.tree.as_ref().map(|tree| tree.place.clone()),
     };
     kill_point("spawn", "started");
     let spawned = services.host.spawn(request).await;
     // No child exists after a failed spawn: the allotment carved for it at
     // admission returns whole.
-    let returned = match &spawned {
-        Ok(_) => Ok(()),
-        Err(_) => super::budget::give_back(&services.budget, &row.session_id).await,
-    };
-    if let Err(error) = returned {
-        runtime.report(error)?;
+    if spawned.is_err() {
+        services.release(&runtime, &row.session_id).await?;
     }
     let conversation_id = task.conversation_id;
-    let tree = task.input.tree.clone();
+    let tree = task.input.tree;
     runtime
         .commit(
             move |tx, _current| async move {
@@ -730,7 +680,15 @@ async fn spawn(
                         tx_remove_row(&tx, conversation_id, task_id).await?;
                         tx_settle(&tx, conversation_id, tree.as_ref(), None, &End::Cancelled)
                             .await?;
-                        Ok(Some(failed(format!("{error:#}"))))
+                        Ok(Some(Next::Terminal {
+                            outcome: TaskOutcome::Failed {
+                                error: TaskOutcomeError {
+                                    message: format!("{error:#}"),
+                                    detail: None,
+                                },
+                                result: None,
+                            },
+                        }))
                     }
                 }
             },
@@ -804,58 +762,46 @@ async fn prompt(
             None => format!("spawn:{}", identity.rlm_child_id),
             Some(_) => format!("task:{task_id}"),
         },
-        details: task.input.details.clone(),
+        details: task.input.details,
         images,
     };
     // The child of a spawn draws from this session's account, or holds the
     // allotment its admission carved. A child that gave its budget back
     // when its last task ended (a re-task) joins the account again first;
     // without that the prompt is not sent.
-    let lent = super::budget::relend(&services.budget, &identity.session_id).await;
-    let prompted = match lent {
-        Ok(()) => match services.host.prompt(request.clone()).await {
-            Ok(()) => Ok(()),
-            Err(_) => services.host.prompt(request).await,
-        },
-        Err(error) => Err(anyhow::Error::new(error)),
-    };
-    let failure = match prompted {
-        Ok(()) => None,
-        Err(error) => {
-            let cancel = RlmChildCancelRequest {
-                idempotency_key: format!("rlm:{task_id}:cancel"),
-                session_id: identity.session_id.clone(),
-            };
-            if let Err(cancel_error) = services.host.cancel(cancel).await {
-                runtime.report(SessionError::error(format!(
-                    "RLM child {task_id} cancel after a failed prompt: {cancel_error:#}"
-                )))?;
-            }
-            // The child got no task: its budget goes back.
-            if let Err(reclaim_error) =
-                super::budget::give_back(&services.budget, &identity.session_id).await
-            {
-                runtime.report(reclaim_error)?;
-            }
-            Some(format!("{error:#}"))
+    let prompted = async {
+        super::budget::relend(&services.budget, &identity.session_id).await?;
+        if services.host.prompt(request.clone()).await.is_err() {
+            services.host.prompt(request).await?;
         }
-    };
+        anyhow::Ok(())
+    }
+    .await;
+    if prompted.is_err() {
+        services
+            .cancel(
+                &runtime,
+                task_id,
+                &identity.session_id,
+                " after a failed prompt",
+            )
+            .await?;
+        // The child got no task: its budget goes back.
+        services.release(&runtime, &identity.session_id).await?;
+    }
     let now = runtime.now()?;
     let conversation_id = task.conversation_id;
     let report = task.input.report;
-    let tree = task.input.tree.clone();
+    let tree = task.input.tree;
     runtime
         .commit(
             move |tx, _current| async move {
-                let Some(error) = failure else {
-                    return Ok(Some(NextTaskState::Running {
-                        checkpoint: ChildCheckpoint::Watch {
-                            poll: 0,
-                            next_poll_at: now,
-                            vigil: Vigil::default(),
-                        },
+                let Err(error) = prompted else {
+                    return Ok(Some(Next::Running {
+                        checkpoint: fresh_watch(0, now),
                     }));
                 };
+                let error = format!("{error:#}");
                 let row = tx_update_row(&tx, conversation_id, row_id, |row| {
                     row.status = ChildStatus::Error;
                     row.error = Some(error.clone());
@@ -881,16 +827,18 @@ async fn prompt(
                         handback: None,
                         acceptance: None,
                     }),
-                    ReportMode::Silent => NextTaskState::Terminal {
-                        outcome: TaskOutcome::Completed {
-                            result: ChildStatus::Error,
-                        },
-                    },
+                    ReportMode::Silent => completed(row.status),
                 }))
             },
             &cx,
         )
         .await
+}
+
+fn completed(result: ChildStatus) -> Next {
+    Next::Terminal {
+        outcome: TaskOutcome::Completed { result },
+    }
 }
 
 fn report_next(report: ChildReport) -> Next {
@@ -922,58 +870,6 @@ enum Seen {
     },
 }
 
-impl Seen {
-    /// The items a child that answered left, when it stopped with some.
-    fn stopped(&self) -> Option<Stopped> {
-        match self {
-            Self::Answered {
-                work: HandBack::Stopped(stopped),
-                ..
-            } => Some(stopped.clone()),
-            Self::Answered {
-                work: HandBack::Finished,
-                ..
-            }
-            | Self::Unsettled
-            | Self::Unreached { .. }
-            | Self::Failed { .. } => None,
-        }
-    }
-
-    /// The poll as the watch's call reads it; `replied`: the child already
-    /// replied to its parent (read for an answer only). A reply of a child
-    /// that stopped with items left is no hand-back: its parent gets the
-    /// stopped report.
-    fn obs(&self, progress: Option<u64>, replied: bool) -> Obs {
-        match self {
-            Self::Unsettled => Obs::Busy { progress },
-            Self::Unreached { .. } => Obs::Lost,
-            Self::Failed { .. } => Obs::Broke,
-            Self::Answered {
-                work: HandBack::Finished,
-                ..
-            } => Obs::Answered { replied },
-            Self::Answered {
-                work: HandBack::Stopped(_),
-                ..
-            } => Obs::Answered { replied: false },
-        }
-    }
-}
-
-/// The report the watch gives up on a child with, or `None`.
-fn gives_up(call: &Call) -> Option<Report> {
-    match call {
-        Call::Reports(report @ (Report::Stalled | Report::Unreachable))
-        | Call::Settles(Some(report @ (Report::Stalled | Report::Unreachable))) => Some(*report),
-        Call::Watches(_)
-        | Call::Reports(Report::Completed | Report::Failed | Report::Cancelled)
-        | Call::Settles(None | Some(Report::Completed | Report::Failed | Report::Cancelled)) => {
-            None
-        }
-    }
-}
-
 /// The task's next state after the watch's poll `poll`, which ended at
 /// `now`, read `seen` and got `call` (`verdict` in `bend/child.bend`):
 /// watch on, report, or end; `row` takes the child's end and the verdict
@@ -1002,64 +898,39 @@ fn watched_next(
         Call::Reports(report) => (Some(report), true),
         Call::Settles(why) => (why, false),
     };
-    let misfit = |why: Option<Report>| {
-        SessionError::error(format!(
-            "the RLM child watch's call ({why:?}) does not fit its poll"
-        ))
-    };
-    let report = match seen {
-        Seen::Answered {
-            answer_preview,
-            acceptance,
-            work,
-        } => match why {
-            None | Some(Report::Completed) => {
-                row.answer_preview.clone_from(&answer_preview);
-                if acceptance.is_some() {
-                    row.acceptance.clone_from(&acceptance);
-                }
-                match work {
-                    HandBack::Finished => {
-                        row.status = ChildStatus::Done;
-                        ChildReport::CompletedWithoutReply {
-                            session_name: row.session_name.clone(),
-                            last_assistant_text_preview: answer_preview,
-                            handback: row.handback.clone(),
-                            acceptance,
-                        }
+    let report = match (seen, why) {
+        (Seen::Answered { answer_preview, acceptance, work }, None | Some(Report::Completed)) => {
+            row.answer_preview.clone_from(&answer_preview);
+            if acceptance.is_some() {
+                row.acceptance.clone_from(&acceptance);
+            }
+            match work {
+                HandBack::Finished => {
+                    row.status = ChildStatus::Done;
+                    ChildReport::CompletedWithoutReply {
+                        session_name: row.session_name.clone(),
+                        last_assistant_text_preview: answer_preview,
+                        handback: row.handback.clone(),
+                        acceptance,
                     }
-                    HandBack::Stopped(stopped) => {
-                        row.status = ChildStatus::Stopped;
-                        row.stopped = Some(stopped.clone());
-                        ChildReport::Stopped {
-                            session_name: row.session_name.clone(),
-                            stopped,
-                            last_assistant_text_preview: answer_preview,
-                            handback: row.handback.clone(),
-                            acceptance,
-                        }
+                }
+                HandBack::Stopped(stopped) => {
+                    row.status = ChildStatus::Stopped;
+                    row.stopped = Some(stopped.clone());
+                    ChildReport::Stopped {
+                        session_name: row.session_name.clone(),
+                        stopped,
+                        last_assistant_text_preview: answer_preview,
+                        handback: row.handback.clone(),
+                        acceptance,
                     }
                 }
             }
-            Some(Report::Failed | Report::Cancelled | Report::Stalled | Report::Unreachable) => {
-                return Err(misfit(why))
-            }
-        },
-        Seen::Failed {
-            failure,
-            error,
-            acceptance,
-        } => match why {
-            Some(Report::Failed) => watch_failed(row, failure, error, acceptance),
-            None
-            | Some(
-                Report::Completed | Report::Cancelled | Report::Stalled | Report::Unreachable,
-            ) => return Err(misfit(why)),
-        },
-        Seen::Unsettled | Seen::Unreached { .. }
-            if matches!(why, Some(Report::Stalled)) =>
-        {
-            watch_failed(
+        }
+        (Seen::Failed { failure, error, acceptance }, Some(Report::Failed)) => {
+            watch_failed(row, failure, error, acceptance)
+        }
+        (Seen::Unsettled | Seen::Unreached { .. }, Some(Report::Stalled)) => watch_failed(
                 row,
                 ChildFailure::Stalled,
                 format!(
@@ -1067,9 +938,8 @@ fn watched_next(
                     stall.as_secs_f64()
                 ),
                 None,
-            )
-        }
-        Seen::Unreached { error } if matches!(why, Some(Report::Unreachable)) => watch_failed(
+        ),
+        (Seen::Unreached { error }, Some(Report::Unreachable)) => watch_failed(
             row,
             ChildFailure::Unreachable,
             format!(
@@ -1077,15 +947,17 @@ fn watched_next(
             ),
             None,
         ),
-        Seen::Unsettled | Seen::Unreached { .. } => return Err(misfit(why)),
+        (Seen::Answered { .. } | Seen::Failed { .. } | Seen::Unsettled | Seen::Unreached { .. }, _) => {
+            return Err(SessionError::error(format!(
+                "the RLM child watch's call ({why:?}) does not fit its poll"
+            )))
+        }
     };
     Ok(if reports {
         report_next(report)
     } else {
         row.settled = true;
-        NextTaskState::Terminal {
-            outcome: TaskOutcome::Completed { result: row.status },
-        }
+        completed(row.status)
     })
 }
 
@@ -1155,76 +1027,39 @@ async fn watch(
     // The long poll yields to an abort mark or a closing Harness: the
     // invocation is joined before the abort handler runs.
     let signal = runtime.signal();
-    let observed = tokio::select! {
-        observed = services.host.wait_settled(RlmChildWaitRequest {
+    let observed = interruptible(
+        &signal,
+        services.host.wait_settled(RlmChildWaitRequest {
             session_id: identity.session_id.clone(),
             rlm_child_id: identity.rlm_child_id.clone(),
             timeout_ms: WATCH_WAIT_SLICE_MS,
-        }) => observed,
-        reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
-    };
+        }),
+    )
+    .await?;
     let now = runtime.now()?;
-    // A settled child's return is claimed on the parent's ledger BEFORE
-    // the commit that delivers its notice (TS records the return before
-    // the notice triggers the parent's next turn): the child's last
-    // committed request, read from its ledger in its RLM session dir; a
-    // child with no ledger returns nothing (an absent edge beats a wrong
-    // one).
-    let claim_child_return = {
-        let settled = matches!(
-            &observed,
-            Ok(observation) if matches!(observation.state, RlmChildRunState::Answered { .. })
-        );
-        let services = Arc::clone(&services);
-        let session_id = identity.session_id.clone();
-        move |row: &ChildRow| {
-            if !settled {
-                return;
-            }
-            let Some(recorder) = services.semantic_edges.as_ref() else {
-                return;
-            };
-            let ledger = row
-                .session_dir
-                .as_deref()
-                .map(|dir| std::path::Path::new(dir).join(SEMANTIC_EDGES_LEDGER_FILENAME));
-            recorder.record_child_returned(
-                &session_id,
-                ledger.as_deref().and_then(last_committed_request_id),
-            );
-        }
-    };
     let stall = services.settings.manager().get_subagent_stall();
     let report = task.input.report;
     // A paused child starts nothing, so it owes no progress: the time of a
     // wait that saw it paused is not the stall clock's.
-    let paused = matches!(&observed, Ok(observation) if observation.paused);
-    let elapsed = if paused {
+    let elapsed = if observed
+        .as_ref()
+        .is_ok_and(|observation| observation.paused)
+    {
         0.0
     } else {
         (now - started).max(0.0)
     };
-    let call = move |seen: &Seen, progress, replied| {
-        verdict(
-            vigil,
-            stall.as_secs_f64() * 1000.0,
-            elapsed,
-            seen.obs(progress, replied),
-            report,
-        )
-    };
-    let mut answer = None;
-    let (usage, progress, seen) = match observed {
+    let call = move |obs| verdict(vigil, stall.as_secs_f64() * 1000.0, elapsed, obs, report);
+    let (usage, progress, answer, seen) = match observed {
         Ok(RlmChildObservation {
             state,
             usage,
             progress,
-            answer: full,
+            answer,
             paused: _,
             acceptance,
             items,
         }) => {
-            answer = full;
             let seen = match state {
                 RlmChildRunState::Running | RlmChildRunState::Idle { .. } => Seen::Unsettled,
                 RlmChildRunState::Answered { answer_preview } => Seen::Answered {
@@ -1238,20 +1073,31 @@ async fn watch(
                     acceptance,
                 },
             };
-            (usage, progress, seen)
+            (usage, progress, answer, seen)
         }
-        Err(error) => (None, None, Seen::Unreached { error }),
+        Err(error) => (None, None, None, Seen::Unreached { error }),
     };
     // An answer's call reads whether the child replied to its parent, on
     // the row the commit holds; every other call is made here, before the
     // watch acts on it.
-    let called = match &seen {
-        Seen::Answered { .. } => None,
-        Seen::Unsettled | Seen::Unreached { .. } | Seen::Failed { .. } => {
-            Some(call(&seen, progress, false))
-        }
+    let (called, stopped) = match &seen {
+        Seen::Answered {
+            work: HandBack::Finished,
+            ..
+        } => (None, None),
+        Seen::Answered {
+            work: HandBack::Stopped(stopped),
+            ..
+        } => (None, Some(stopped)),
+        Seen::Unsettled => (Some(call(Obs::Busy { progress })), None),
+        Seen::Unreached { .. } => (Some(call(Obs::Lost)), None),
+        Seen::Failed { .. } => (Some(call(Obs::Broke)), None),
     };
-    if called.as_ref().and_then(gives_up).is_some() {
+    if let Some(
+        Call::Reports(Report::Stalled | Report::Unreachable)
+        | Call::Settles(Some(Report::Stalled | Report::Unreachable)),
+    ) = called
+    {
         // Abort its run, then stop its agent, so its worker is released.
         // Each may take its full host timeout: an abort mark ends the wait
         // (the abort handler cancels the child itself).
@@ -1259,15 +1105,8 @@ async fn watch(
             idempotency_key: format!("rlm:{task_id}:{verb}"),
             session_id: identity.session_id.clone(),
         };
-        let (cancelled, stopped) = tokio::select! {
-            cancelled = services.host.cancel(request("cancel")) => {
-                tokio::select! {
-                    stopped = services.host.stop(request("stop")) => (cancelled, stopped),
-                    reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
-                }
-            }
-            reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
-        };
+        let cancelled = interruptible(&signal, services.host.cancel(request("cancel"))).await?;
+        let stopped = interruptible(&signal, services.host.stop(request("stop"))).await?;
         for (verb, outcome) in [("cancel", cancelled), ("stop", stopped)] {
             if let Err(error) = outcome {
                 runtime.report(SessionError::error(format!(
@@ -1277,32 +1116,69 @@ async fn watch(
         }
     }
     let ended = !matches!(called, Some(Call::Watches(_)));
-    let answered = matches!(seen, Seen::Answered { .. });
-    let tree_spawn = task.input.tree.clone();
+    let answered = called.is_none();
+    let tree_spawn = task.input.tree.as_ref();
     // A failed split child runs again once, from its partial work, when
-    // the core admits the redo (T11).
-    let redone = match (&tree_spawn, ended && !answered) {
-        (
-            Some(
-                spawn @ TreeSpawn {
-                    slot: Slot::Side { dir },
-                    ..
-                },
-            ),
-            true,
-        ) => {
-            let redo = Redo {
-                spawn,
-                dir: (*dir).into(),
-                usage: usage.as_ref(),
-                failure: failure_text(&seen),
+    // the core admits the redo (T11). Record its failure and partial patch,
+    // then grant the child's limit again. A refusal or undelivered redo
+    // prompt leaves the failure to be reported.
+    let redone = if let (
+        Some(
+            spawn @ TreeSpawn {
+                slot: Slot::Side { dir },
+                ..
+            },
+        ),
+        true,
+    ) = (tree_spawn, ended && !answered)
+    {
+        let redo = async {
+            let Some(local) =
+                tree::read_local(&runtime.hook_api(), task.conversation_id, &cx).await?
+            else {
+                return Ok(None);
             };
-            tokio::select! {
-                redone = redo_child(&services, &runtime, &task, &redo, &cx) => redone?,
-                reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
+            let request = spawn.handback(&identity.session_id, &identity.rlm_child_id);
+            let patch = measure(services.host.as_ref(), request).await;
+            let failed = local.settle(
+                spawn.slot,
+                tree_spent(&local, usage.as_ref()),
+                &End::Failed(patch),
+            );
+            let dir = (*dir).into();
+            let extra = match local.crown().tree.at(&[dir]).map(|node| node.info().limit) {
+                Some(eukhe_bend::rules::agent_tree::Lim::Value(limit)) => limit,
+                Some(eukhe_bend::rules::agent_tree::Lim::Unlimited) | None => 0,
+            };
+            let Ok(redone) = failed.redo(dir, extra) else {
+                return Ok(None);
+            };
+            let failure = match &seen {
+                Seen::Failed { error, .. } => error.as_str(),
+                Seen::Unreached { error } => &format!("{error:#}"),
+                Seen::Unsettled => "it showed no progress and was stopped",
+                Seen::Answered { .. } => return Ok(None),
+            };
+            let prompt = RlmChildPromptRequest::task(
+                format!("rlm:{task_id}:redo"),
+                identity.session_id.clone(),
+                identity.rlm_child_id.clone(),
+                format!(
+                    "Your previous run failed: {failure}\nYour workspace keeps your partial work. Continue the task from there:\n\n{}",
+                    task_text(&task.input.prompt, &task.input.items)
+                ),
+            );
+            if let Err(error) = services.host.prompt(prompt).await {
+                runtime.report(SessionError::error(format!(
+                    "RLM child {task_id} redo prompt: {error:#}"
+                )))?;
+                return Ok(None);
             }
-        }
-        _ => None,
+            Ok::<_, SessionError>(Some(redone))
+        };
+        interruptible(&signal, redo).await??
+    } else {
+        None
     };
     let ending = ended && redone.is_none();
     let (handback, patch) = if ending {
@@ -1311,73 +1187,54 @@ async fn watch(
         // member leaves the account), before the commit that ends the
         // watch (a rerun gives back nothing twice; after a failure the
         // next open asks again).
-        if let Err(error) = super::budget::give_back(&services.budget, &identity.session_id).await {
-            runtime.report(error)?;
-        }
+        services.release(&runtime, &identity.session_id).await?;
         // A writer that finished hands its scope's writes back at once,
         // then its checks run (which may wait long for a slot); one that
         // failed keeps its partial work in its workspace (applied only
         // when the parent absorbs it), and its run is cancelled so its own
         // subtree is too.
         let writer = tree_spawn
-            .as_ref()
-            .filter(|spawn| spawn.workspace() == WorkspaceMode::Isolated);
+            .filter(|spawn| spawn.workspace() == WorkspaceMode::Isolated)
+            .map(|spawn| spawn.handback(&identity.session_id, &identity.rlm_child_id));
         match (writer, answered) {
             (None, _) => (None, None),
-            (Some(spawn), true) => {
-                let request = spawn.handback(&identity.session_id, &identity.rlm_child_id);
-                let integrated = tokio::select! {
-                    outcome = hand_back(services.host.as_ref(), request.clone()) => outcome,
-                    reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
-                };
-                let checked = match integrated {
-                    Some(HandbackOutcome::Done { handback }) => {
-                        let stopped = seen.stopped();
-                        show_integration(
+            (Some(request), true) => {
+                let mut integrated =
+                    interruptible(&signal, hand_back(services.host.as_ref(), request.clone()))
+                        .await?;
+                if let Some(HandbackOutcome::Done { handback }) = &mut integrated {
+                    show_integration(
+                        &runtime,
+                        task.conversation_id,
+                        row_id,
+                        handback,
+                        stopped.cloned(),
+                        &cx,
+                    )
+                    .await?;
+                    let request = RlmChildCheckRequest {
+                        handback: request,
+                        progress: services.checks.clone(),
+                    };
+                    let checks =
+                        interruptible(&signal, check(services.host.as_ref(), request)).await?;
+                    handback.child_check = checks.child_check;
+                    handback.parent_check = checks.parent_check;
+                }
+                (integrated, None)
+            }
+            (Some(request), false) => {
+                let patch =
+                    interruptible(&signal, measure(services.host.as_ref(), request)).await?;
+                if matches!(seen, Seen::Failed { .. }) {
+                    services
+                        .cancel(
                             &runtime,
-                            task.conversation_id,
-                            row_id,
-                            &handback,
-                            stopped,
-                            &cx,
+                            task_id,
+                            &identity.session_id,
+                            " after its run failed",
                         )
                         .await?;
-                        let request = RlmChildCheckRequest {
-                            handback: request,
-                            progress: services.checks.clone(),
-                        };
-                        let checks = tokio::select! {
-                            checks = check(services.host.as_ref(), request) => checks,
-                            reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
-                        };
-                        Some(HandbackOutcome::Done {
-                            handback: Box::new(RlmChildHandback {
-                                child_check: checks.child_check,
-                                parent_check: checks.parent_check,
-                                ..*handback
-                            }),
-                        })
-                    }
-                    unchecked @ (Some(HandbackOutcome::Failed { .. }) | None) => unchecked,
-                };
-                (checked, None)
-            }
-            (Some(spawn), false) => {
-                let request = spawn.handback(&identity.session_id, &identity.rlm_child_id);
-                let patch = tokio::select! {
-                    patch = measure(services.host.as_ref(), request) => patch,
-                    reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
-                };
-                if matches!(seen, Seen::Failed { .. }) {
-                    let cancel = RlmChildCancelRequest {
-                        idempotency_key: format!("rlm:{task_id}:cancel"),
-                        session_id: identity.session_id.clone(),
-                    };
-                    if let Err(error) = services.host.cancel(cancel).await {
-                        runtime.report(SessionError::error(format!(
-                            "RLM child {task_id} cancel after its run failed: {error:#}"
-                        )))?;
-                    }
                 }
                 (None, Some(patch))
             }
@@ -1385,13 +1242,9 @@ async fn watch(
     } else {
         (None, None)
     };
-    let end = match (&handback, answered) {
-        (Some(HandbackOutcome::Done { handback }), true) => {
-            End::Finished(handback.handback.patch.clone())
-        }
-        (Some(HandbackOutcome::Failed { .. }) | None, true) => End::Finished(Vec::new()),
-        (_, false) => End::Failed(patch.clone().unwrap_or_default()),
-    };
+    let tree_spawn = task.input.tree;
+    let recorder = services.semantic_edges.clone();
+    let finished = stopped.is_none();
     let conversation_id = task.conversation_id;
     let tick_now = whole_ms(super::requests::now_ms());
     let late = Arc::new(Mutex::new(Vec::new()));
@@ -1404,7 +1257,22 @@ async fn watch(
                         "RLM child task {task_id} has no registry row"
                     )));
                 };
-                claim_child_return(&row);
+                // A settled child's return is claimed on the parent's ledger BEFORE
+                // the commit that delivers its notice (TS records the return before
+                // the notice triggers the parent's next turn): the child's last
+                // committed request, read from its ledger in its RLM session dir; a
+                // child with no ledger returns nothing (an absent edge beats a wrong
+                // one).
+                if let (true, Some(recorder)) = (answered, recorder) {
+                    let ledger = row
+                        .session_dir
+                        .as_deref()
+                        .map(|dir| std::path::Path::new(dir).join(SEMANTIC_EDGES_LEDGER_FILENAME));
+                    recorder.record_child_returned(
+                        &identity.session_id,
+                        ledger.as_deref().and_then(last_committed_request_id),
+                    );
+                }
                 if let Some(usage) = &usage {
                     tx_attribute_usage(&tx, conversation_id, &mut row, usage).await?;
                 }
@@ -1414,14 +1282,19 @@ async fn watch(
                     tree::tx_put_local(&tx, conversation_id, &local).await?;
                     super::registry::tx_put_row(&tx, conversation_id, &row).await?;
                     return Ok(Some(NextTaskState::Running {
-                        checkpoint: ChildCheckpoint::Watch {
-                            poll: poll + 1,
-                            next_poll_at: now,
-                            vigil: Vigil::default(),
-                        },
+                        checkpoint: fresh_watch(poll + 1, now),
                     }));
                 }
                 if ending {
+                    let end = match (&handback, answered) {
+                        (Some(HandbackOutcome::Done { handback }), true) => {
+                            End::Finished(handback.handback.patch.clone())
+                        }
+                        (Some(HandbackOutcome::Failed { .. }) | None, true) => {
+                            End::Finished(Vec::new())
+                        }
+                        (_, false) => End::Failed(patch.clone().unwrap_or_default()),
+                    };
                     row.handback = handback;
                     row.patch = patch;
                     tx_settle(
@@ -1442,13 +1315,15 @@ async fn watch(
                         *late_tasks.lock().unwrap_or_else(PoisonError::into_inner) = cancelled;
                     }
                 }
-                if report == ReportMode::Silent && matches!(seen, Seen::Answered { .. }) {
+                if report == ReportMode::Silent && answered {
                     row.answer = answer;
                 }
-                let called = match called {
-                    Some(called) => called,
-                    None => call(&seen, progress, row.replied_since_task),
-                };
+                // A reply with items left is no hand-back: the parent gets the stopped report.
+                let called = called.unwrap_or_else(|| {
+                    call(Obs::Answered {
+                        replied: finished && row.replied_since_task,
+                    })
+                });
                 let next = watched_next(called, seen, poll, now, &mut row, stall)?;
                 super::registry::tx_put_row(&tx, conversation_id, &row).await?;
                 Ok(Some(next))
@@ -1459,92 +1334,12 @@ async fn watch(
     // A tick cancelled the children past their deadline (and those under
     // them): their tasks abort.
     let late = std::mem::take(&mut *late.lock().unwrap_or_else(PoisonError::into_inner));
-    if !late.is_empty() {
-        if let Some(harness) = services.harness.get() {
-            for id in late {
-                harness.abort_task(TaskId::from_number(id), &cx).await?;
-            }
+    if let Some(harness) = services.harness.get() {
+        for id in late {
+            harness.abort_task(TaskId::from_number(id), &cx).await?;
         }
     }
     Ok(())
-}
-
-/// A failed split child the watch asks to run again.
-struct Redo<'a> {
-    spawn: &'a TreeSpawn,
-    dir: eukhe_bend::rules::agent_tree::Dir,
-    usage: Option<&'a Usage>,
-    failure: String,
-}
-
-/// What a child's failure says, for its redo prompt.
-fn failure_text(seen: &Seen) -> String {
-    match seen {
-        Seen::Failed { error, .. } => error.clone(),
-        Seen::Unreached { error } => format!("{error:#}"),
-        Seen::Unsettled => "it showed no progress and was stopped".to_owned(),
-        Seen::Answered { .. } => String::new(),
-    }
-}
-
-/// Run the failed split child of `redo` again when the core admits it
-/// (once per side, with the child's limit again to spend): its failure
-/// is recorded with its partial patch, then the redo, and the child is
-/// told to continue from its partial work. `None`: no redo (the side
-/// already ran again, the core refused it, or the prompt did not reach
-/// the child); the failure is reported.
-async fn redo_child(
-    services: &ChildrenServices,
-    runtime: &Runtime,
-    task: &Running,
-    redo: &Redo<'_>,
-    cx: &Context,
-) -> SessionResult<Option<Local>> {
-    let Some(local) = tree::read_local(&runtime.hook_api(), task.conversation_id, cx).await? else {
-        return Ok(None);
-    };
-    let identity = child_identity(&services.parent_session_id, row_task_id(task));
-    let request = redo
-        .spawn
-        .handback(&identity.session_id, &identity.rlm_child_id);
-    let patch = measure(services.host.as_ref(), request).await;
-    let failed = local.settle(
-        redo.spawn.slot,
-        tree_spent(&local, redo.usage),
-        &End::Failed(patch),
-    );
-    let extra = match local
-        .crown()
-        .tree
-        .at(&[redo.dir])
-        .map(|node| node.info().limit)
-    {
-        Some(eukhe_bend::rules::agent_tree::Lim::Value(limit)) => limit,
-        Some(eukhe_bend::rules::agent_tree::Lim::Unlimited) | None => 0,
-    };
-    let Ok(redone) = failed.redo(redo.dir, extra) else {
-        return Ok(None);
-    };
-    let prompt = RlmChildPromptRequest::task(
-        format!("rlm:{}:redo", task.id),
-        identity.session_id,
-        identity.rlm_child_id,
-        format!(
-            "Your previous run failed: {}\nYour workspace keeps your partial work. Continue the task from there:\n\n{}",
-            redo.failure,
-            task_text(&task.input.prompt, &task.input.items)
-        ),
-    );
-    match services.host.prompt(prompt).await {
-        Ok(()) => Ok(Some(redone)),
-        Err(error) => {
-            runtime.report(SessionError::error(format!(
-                "RLM child {} redo prompt: {error:#}",
-                task.id
-            )))?;
-            Ok(None)
-        }
-    }
 }
 
 /// Hand an ended writer's workspace back into the parent's by its
@@ -1635,56 +1430,6 @@ async fn measure(host: &dyn RlmSubagentHost, request: RlmChildHandbackRequest) -
     }
 }
 
-/// The conversation that owns child task `task`.
-async fn owner(
-    runtime: &Runtime,
-    task: &Running,
-    cx: &Context,
-) -> SessionResult<Arc<dyn ConversationHandle>> {
-    runtime
-        .conversation(task.conversation_id, cx)
-        .await?
-        .ok_or_else(|| {
-            SessionError::error(format!(
-                "RLM child task {} lost its conversation {}",
-                task.id, task.conversation_id
-            ))
-        })
-}
-
-/// Submit `report` to the parent as a follow-up under submission
-/// `ordinal`. The request id makes a rerun (a crash between the submission
-/// and the next commit) return the first submission instead of queueing a
-/// second report. A closing parent admits none: its close aborts the run
-/// and withdraws the queued inputs first, so a report admitted after that
-/// would start a run on the closing session. The report stays owed to the
-/// reopened session, and the invocation waits for the close to end it.
-async fn submit_report(
-    services: &ChildrenServices,
-    runtime: &Runtime,
-    task: &Running,
-    report: &ChildReport,
-    ordinal: u32,
-    cx: &Context,
-) -> SessionResult<Arc<dyn Submission>> {
-    let conversation = owner(runtime, task, cx).await?;
-    let draft = InputSubmissionDraft {
-        request_id: Some(report_request_id(report_task_id(task), ordinal)),
-        content: UserContent::Text(report.text()),
-        when_busy: Some(WhenBusy::FollowUp),
-        origin: report.origin(),
-        entry: None,
-    };
-    match services
-        .closing
-        .admit(|| conversation.submit(draft, cx))
-        .await
-    {
-        Some(submitted) => submitted,
-        None => Err(SessionError::Aborted(runtime.signal().cancelled().await)),
-    }
-}
-
 /// `report`: deliver the owed report, then end the task. The child is
 /// settled once its report is admitted, but the report stays owed until
 /// it reaches the parent's transcript: a queued input the parent's inbox
@@ -1702,13 +1447,24 @@ async fn report(
     runtime: Runtime,
     cx: Context,
 ) -> SessionResult<()> {
-    let ChildCheckpoint::Report { report, withdrawn } = &task.checkpoint else {
+    let (conversation_id, task_id) = (task.conversation_id, row_task_id(&task));
+    let report_id = report_task_id(&task);
+    let ChildCheckpoint::Report { report, withdrawn } = task.checkpoint else {
         return Err(SessionError::error(
             "RLM child report phase without its checkpoint",
         ));
     };
-    let (report, withdrawn) = (report.clone(), *withdrawn);
-    let (conversation_id, task_id) = (task.conversation_id, row_task_id(&task));
+    let owner = || async {
+        runtime
+            .conversation(conversation_id, &cx)
+            .await?
+            .ok_or_else(|| {
+                SessionError::error(format!(
+                    "RLM child task {} lost its conversation {conversation_id}",
+                    task.id
+                ))
+            })
+    };
     // The waits yield to an abort mark or a closing Harness; a rerun finds
     // the same submission by its request id.
     let signal = runtime.signal();
@@ -1732,9 +1488,10 @@ async fn report(
                     SubmissionAbort::Aborted => Fate::Read,
                     SubmissionAbort::AlreadyPlaced => Fate::Placed,
                     SubmissionAbort::Settled => {
-                        match Fate::of(&submission.status(&cx).await?.state, ()) {
-                            Fate::Placed => Fate::Placed,
-                            Fate::Queued(()) | Fate::Withdrawn | Fate::Read => Fate::Read,
+                        if submission.status(&cx).await?.state.entry().is_some() {
+                            Fate::Placed
+                        } else {
+                            Fate::Read
                         }
                     }
                 },
@@ -1743,14 +1500,30 @@ async fn report(
         fate = Some(match report_step(withdrawn, fate)? {
             ReportStep::Submit(ordinal) => {
                 if withdrawn > 0 {
-                    let conversation = owner(&runtime, &task, &cx).await?;
-                    tokio::select! {
-                        idle = conversation.wait_for_idle(&cx) => idle?,
-                        reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
-                    }
+                    let conversation = owner().await?;
+                    interruptible(&signal, conversation.wait_for_idle(&cx)).await??;
                 }
-                let submission =
-                    submit_report(&services, &runtime, &task, &report, ordinal, &cx).await?;
+                // Submit under this ordinal: a replay between submission and commit
+                // finds the same request instead of queueing a second report. A
+                // closing parent aborts its run and withdraws queued inputs first;
+                // admitting a report then would start another run on it. Wait for
+                // close to end this invocation; the reopened session delivers it.
+                let conversation = owner().await?;
+                let draft = InputSubmissionDraft {
+                    request_id: Some(report_request_id(report_id, ordinal)),
+                    content: UserContent::Text(report.text()),
+                    when_busy: Some(WhenBusy::FollowUp),
+                    origin: report.origin(),
+                    entry: None,
+                };
+                let Some(submitted) = services
+                    .closing
+                    .admit(|| conversation.submit(draft, &cx))
+                    .await
+                else {
+                    return Err(SessionError::Aborted(signal.cancelled().await));
+                };
+                let submission = submitted?;
                 let id = submission.id();
                 runtime
                     .commit(
@@ -1768,10 +1541,7 @@ async fn report(
                 Fate::Queued(submission)
             }
             ReportStep::Wait(submission) => {
-                let settled = tokio::select! {
-                    settled = submission.wait(&cx) => settled?,
-                    reason = signal.cancelled() => return Err(SessionError::Aborted(reason)),
-                };
+                let settled = interruptible(&signal, submission.wait(&cx)).await??;
                 Fate::of(&settled.state, submission)
             }
             ReportStep::Again(withdrawn) => break Some(withdrawn),
@@ -1793,9 +1563,7 @@ async fn report(
                     row.report_submission = None;
                 })
                 .await?;
-                Ok(Some(NextTaskState::Terminal {
-                    outcome: TaskOutcome::Completed { result: row.status },
-                }))
+                Ok(Some(completed(row.status)))
             },
             &cx,
         )
@@ -1825,60 +1593,50 @@ async fn abort(
     let running = !row.status.is_terminal();
     let prompt_admissible = !matches!(task.checkpoint, ChildCheckpoint::Spawn);
     if running && prompt_admissible && !row.delete_requested() {
-        let cancel = RlmChildCancelRequest {
-            idempotency_key: format!("rlm:{task_id}:cancel"),
-            session_id: row.session_id.clone(),
-        };
-        if let Err(error) = services.host.cancel(cancel).await {
-            runtime.report(SessionError::error(format!(
-                "RLM child {task_id} cancel: {error:#}"
-            )))?;
-        }
+        services
+            .cancel(&runtime, task_id, &row.session_id, "")
+            .await?;
     }
     // The abort ends the run of the child this task served (a task in its
     // report phase serves none: its child ended, and may hold the budget
     // of a later task): its budget goes back.
-    let returned = match task.checkpoint {
-        ChildCheckpoint::Spawn | ChildCheckpoint::Prompt | ChildCheckpoint::Watch { .. } => {
-            super::budget::give_back(&services.budget, &row.session_id).await
-        }
-        ChildCheckpoint::Report { .. } => Ok(()),
-    };
-    if let Err(error) = returned {
-        runtime.report(error)?;
+    if !matches!(task.checkpoint, ChildCheckpoint::Report { .. }) {
+        services.release(&runtime, &row.session_id).await?;
     }
     // A cancelled writer keeps its partial work in its workspace (applied
     // only when the parent absorbs it): its patch is measured, nothing is
     // taken back. A writer the abort met after its integration, while its
     // checks ran, finished: its work landed. Its checks did not run, and
     // its checkout closes.
-    let tree_spawn = task.input.tree.clone();
-    let writer = tree_spawn
+    let writer = task
+        .input
+        .tree
         .as_ref()
-        .filter(|spawn| spawn.workspace() == WorkspaceMode::Isolated);
+        .filter(|spawn| running && spawn.workspace() == WorkspaceMode::Isolated);
     let integrated = row
         .handback
         .as_ref()
-        .and_then(HandbackOutcome::cut_checks)
-        .filter(|_| running);
+        .filter(|_| running)
+        .and_then(HandbackOutcome::cut_checks);
     let patch = match (writer, &integrated) {
-        (Some(spawn), None) if prompt_admissible && running => Some(
+        (Some(spawn), None) if prompt_admissible => Some(
             measure(
                 services.host.as_ref(),
                 spawn.handback(&row.session_id, &row.rlm_child_id),
             )
             .await,
         ),
-        (Some(_) | None, None | Some(_)) => None,
-    };
-    if let (Some(spawn), Some(_)) = (writer, &integrated) {
-        let request = spawn.handback(&row.session_id, &row.rlm_child_id);
-        if let Err(error) = services.host.close(request).await {
-            runtime.report(SessionError::error(format!(
-                "RLM child {task_id} checkout close: {error:#}"
-            )))?;
+        (Some(spawn), Some(_)) => {
+            let request = spawn.handback(&row.session_id, &row.rlm_child_id);
+            if let Err(error) = services.host.close(request).await {
+                runtime.report(SessionError::error(format!(
+                    "RLM child {task_id} checkout close: {error:#}"
+                )))?;
+            }
+            None
         }
-    }
+        (None, _) | (Some(_), None) => None,
+    };
     let end = match &integrated {
         Some(handback) => End::Finished(handback.handback.patch.clone()),
         None => End::Cancelled,
@@ -1887,20 +1645,17 @@ async fn abort(
         ReportMode::Inbox => owed_on_abort(&task.checkpoint, task_id, &row)?,
         ReportMode::Silent => None,
     };
-    let reporter = match owed {
-        Some(owed) => {
-            let definition = runtime
-                .registry()
-                .task(CHILD_TASK_KIND)
-                .map(AnyTask::as_definition_ref)
-                .ok_or_else(|| SessionError::error(format!("{CHILD_TASK_KIND} is not defined")))?;
-            let input = to_json(&ChildTaskInput {
-                owed: Some(owed),
-                ..task.input.clone()
-            })?;
-            Some((definition, input))
-        }
-        None => None,
+    let mut input = task.input;
+    let reporter = if let Some(owed) = owed {
+        let definition = runtime
+            .registry()
+            .task(CHILD_TASK_KIND)
+            .map(AnyTask::as_definition_ref)
+            .ok_or_else(|| SessionError::error(format!("{CHILD_TASK_KIND} is not defined")))?;
+        input.owed = Some(owed);
+        Some((definition, to_json(&input)?))
+    } else {
+        None
     };
     let reason = if row.delete_requested() {
         DELETED_BY_PARENT
@@ -1909,24 +1664,17 @@ async fn abort(
     };
     let conversation_id = task.conversation_id;
     let usage = row.usage;
+    let tree_spawn = input.tree;
     runtime
         .commit(
             move |tx, _current| async move {
-                let reporter = match reporter {
-                    Some((definition, input)) => Some(
-                        tx.create_task(
-                            definition,
-                            input,
-                            TaskOptions {
-                                ownership: TaskOwnership::Conversation,
-                                conversation_id: Some(conversation_id),
-                                background: Some(true),
-                                abandon_on_restart: None,
-                            },
-                        )
-                        .await?,
-                    ),
-                    None => None,
+                let reporter = if let Some((definition, input)) = reporter {
+                    Some(
+                        tx.create_task(definition, input, child_options(conversation_id))
+                            .await?,
+                    )
+                } else {
+                    None
                 };
                 if running {
                     tx_settle(
@@ -1957,7 +1705,7 @@ async fn abort(
                         }
                     }
                     if patch.is_some() {
-                        row.patch.clone_from(&patch);
+                        row.patch = patch;
                     }
                     match reporter {
                         // The new task settles the row once it admits the

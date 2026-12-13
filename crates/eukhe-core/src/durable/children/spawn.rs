@@ -28,28 +28,26 @@ use eukhe_durable::harness::types::{
 };
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::SessionError;
-use eukhe_durable::types::{
-    ConversationId, DocumentObserverExt, TaskId, TaskOptions, TaskOutcome, TaskOwnership, TaskState,
-};
+use eukhe_durable::types::{ConversationId, TaskId, TaskOutcome, TaskState};
 use eukhe_types::acceptance::{AcceptanceSeed, CheckSpec};
 use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetLimits, BudgetReport};
 use eukhe_types::custom_type::SPAWN_FAILED_NOTICE_CUSTOM_TYPE;
 use eukhe_types::daemon::agent_tree::{TreePlace, TreeRole};
-use futures::FutureExt;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use tokio::sync::Notify;
 
 use super::budget::{allot, give_back, named_budget, Allotment};
 use super::depth::read_max_depth_override;
 use super::host::{ChildMessageKind, RlmChildVerdict};
 use super::notice::rlm_child_label;
 use super::registry::{
-    child_identity, read_children, tx_children, tx_put_row, tx_update_row, ChildDeletion, ChildRow,
-    ChildStatus, ChildrenState, CHILDREN_DOC,
+    child_identity, read_children, tx_children, tx_put_row, tx_update_row, ChildRow, ChildStatus,
+    ChildrenState,
 };
-use super::requests::{commit, conversation_of, cx, now_ms, session_error};
-use super::task::{ChildTaskInput, ReportMode, TreeSpawn};
+use super::requests::{
+    commit, conversation_of, cx, now_ms, optional_count, trimmed, watch_children,
+};
+use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn};
 use super::tree::{self, Half, Local, Slot, SplitRequest};
 use super::wire::RlmSpawnHandle;
 use super::Children;
@@ -103,8 +101,15 @@ fn spawn_kwargs(
     operation: &str,
     more: &[&str],
 ) -> anyhow::Result<SpawnKwargs> {
-    let supported: Vec<&str> = SPAWN_KEYS.iter().chain(more).copied().collect();
-    reject_unsupported_kwargs(kwargs, operation, &supported)?;
+    let mut unsupported: Vec<&str> = kwargs
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !SPAWN_KEYS.contains(key) && !more.contains(key))
+        .collect();
+    if !unsupported.is_empty() {
+        unsupported.sort_unstable();
+        bail!("Unsupported {operation} kwargs: {}", unsupported.join(", "));
+    }
     let name = optional_string_kwarg(kwargs, "name", operation)?;
     let name = normalize_requested_rlm_subagent_session_name(name, operation)?;
     if let Some(name) = &name {
@@ -368,11 +373,7 @@ fn place_children(
             })
         }
         Admission::Root { .. } => {
-            if let Some(root) = rows
-                .children
-                .values()
-                .find(|row| row.worker && !row.is_deleted() && !row.status.is_terminal())
-            {
+            if let Some(root) = rows.running_root() {
                 return Err(root_running(&root.session_name));
             }
             Ok(Placed {
@@ -406,13 +407,12 @@ pub(super) async fn admit_spawns(
     let Some(api) = call.call.clone() else {
         bail!("rlm.spawn must run inside a tool call");
     };
-    let harness = children.harness.require().map_err(session_error)?;
+    let harness = children.harness.require()?;
     let conversation_id = api.conversation_id();
     // The runtime bound (`set_rlm_max_depth`) of the calling conversation
     // overrides the configured one; the child inherits it.
     let max_depth = read_max_depth_override(&harness, conversation_id, &cx())
-        .await
-        .map_err(session_error)?
+        .await?
         .unwrap_or(children.services.rlm_max_depth);
     let child_depth = children.services.rlm_depth + 1;
     let gate = Arc::clone(&children.services.budget);
@@ -436,10 +436,7 @@ pub(super) async fn admit_spawns(
     // What the commit carved out of this session's budget: it returns
     // when the commit does not land.
     let carved = Arc::new(Mutex::new(Vec::new()));
-    // The crown as it stood before the commit placed the children: an
-    // admission whose every child failed to start writes it back.
-    let previous_local = Arc::new(Mutex::new(None));
-    let previous_in_commit = Arc::clone(&previous_local);
+    // Keep the original crown for rollback if no child starts.
     let taken = Arc::clone(&carved);
     let committed = api
         .commit(
@@ -448,10 +445,7 @@ pub(super) async fn admit_spawns(
                 let mut batch_names: Vec<&str> = Vec::new();
                 for name in specs.iter().filter_map(|spec| spec.kwargs.name.as_deref()) {
                     let taken = batch_names.contains(&name)
-                        || state
-                            .children
-                            .values()
-                            .any(|row| !row.is_deleted() && row.session_name == name);
+                        || state.live().any(|row| row.session_name == name);
                     if taken {
                         return Err(SessionError::error(spawn_name_unavailable(
                             name,
@@ -462,12 +456,8 @@ pub(super) async fn admit_spawns(
                 }
                 let named: Vec<Option<BudgetLimits>> =
                     specs.iter().map(|spec| spec.kwargs.budget).collect();
-                let local = tree::tx_local(&tx, conversation_id).await?;
-                previous_in_commit
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone_from(&local);
-                let placed = place_children(&admission, local.as_ref(), &facts, &state, &named)
+                let previous = tree::tx_local(&tx, conversation_id).await?;
+                let placed = place_children(&admission, previous.as_ref(), &facts, &state, &named)
                     .map_err(SessionError::error)?;
                 let mut local = placed.local;
                 let mut task_ids = Vec::with_capacity(specs.len());
@@ -496,12 +486,7 @@ pub(super) async fn admit_spawns(
                         .create_task(
                             Arc::clone(&task),
                             to_json(&input)?,
-                            TaskOptions {
-                                ownership: TaskOwnership::Conversation,
-                                conversation_id: Some(conversation_id),
-                                background: Some(true),
-                                abandon_on_restart: None,
-                            },
+                            child_options(conversation_id),
                         )
                         .await?;
                     if let Some(local) = local.as_mut() {
@@ -579,13 +564,13 @@ pub(super) async fn admit_spawns(
                 // disk.
                 let allotted = allot(&gate, allotments).await?;
                 *taken.lock().unwrap_or_else(PoisonError::into_inner) = allotted;
-                Ok(task_ids)
+                Ok((task_ids, previous))
             },
             &cx(),
         )
         .await;
-    let task_ids = match committed {
-        Ok(task_ids) => task_ids,
+    let (task_ids, previous) = match committed {
+        Ok(admitted) => admitted,
         Err(error) => {
             // No child was admitted: what the commit carved returns now
             // (after a failure here, at this session's next open).
@@ -630,15 +615,11 @@ pub(super) async fn admit_spawns(
         // failed would hold the node split forever: never splittable
         // again, its node bound spent on ghosts, its carves never
         // returned.
-        let previous = previous_local
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
         rollback_admission(
             &harness,
             children,
             conversation_id,
-            &task_ids,
+            task_ids,
             &carved,
             previous,
         )
@@ -661,12 +642,10 @@ async fn rollback_admission(
     harness: &Harness,
     children: &Children,
     conversation_id: ConversationId,
-    task_ids: &[TaskId],
+    tasks: Vec<TaskId>,
     carved: &Mutex<Vec<String>>,
     previous: Option<Local>,
 ) {
-    let tasks = task_ids.to_vec();
-
     let rollback = commit(harness, conversation_id, move |tx| async move {
         // The crown first: it is what the next split reads. A row may
         // already be gone (the spawn failure removed it); its tombstone
@@ -681,10 +660,7 @@ async fn rollback_admission(
         }
         for task_id in &tasks {
             if let Err(error) = tx_update_row(&tx, conversation_id, *task_id, |row| {
-                row.deletion = Some(ChildDeletion::Deleted);
-                if row.error.is_none() {
-                    row.error = Some("the child never started: its spawn failed".to_owned());
-                }
+                row.mark_deleted("the child never started: its spawn failed");
             })
             .await
             {
@@ -756,22 +732,15 @@ pub(super) async fn run(children: Arc<Children>, call: HostCall) -> anyhow::Resu
 }
 
 /// The paths of a split half's or own scope.
-fn scope_paths(value: Option<&Value>, what: &str) -> anyhow::Result<Vec<String>> {
-    let Some(Value::Array(items)) = value else {
-        bail!("rlm.split {what} must be a non-empty list of paths");
-    };
-    let paths = items
+fn scope_paths(items: &[Value], what: &str) -> anyhow::Result<Vec<String>> {
+    items
         .iter()
         .map(|item| {
             item.as_str()
                 .map(tree::unit_path)
                 .ok_or_else(|| anyhow!("rlm.split {what} must be a list of path strings"))
         })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    if paths.is_empty() {
-        bail!("rlm.split {what} must be a non-empty list of paths");
-    }
-    Ok(paths)
+        .collect()
 }
 
 /// The items of a task's work list (`items` of a split half, a spawn or
@@ -785,9 +754,7 @@ pub(super) fn item_list(value: Option<&Value>, operation: &str) -> anyhow::Resul
     let ids = items
         .iter()
         .map(|item| {
-            item.as_str()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
+            trimmed(item)
                 .map(str::to_owned)
                 .ok_or_else(|| anyhow!("{operation} items must be non-empty strings"))
         })
@@ -812,7 +779,14 @@ fn half_spec(data: &Value, side: &str) -> anyhow::Result<(Vec<String>, SpawnSpec
     let Some(task) = half.get("task").and_then(Value::as_str) else {
         bail!("{operation} task must be a string");
     };
-    let scope = scope_paths(half.get("scope"), &format!("{side} scope"))?;
+    let Some(paths) = half
+        .get("scope")
+        .and_then(Value::as_array)
+        .filter(|paths| !paths.is_empty())
+    else {
+        bail!("rlm.split {side} scope must be a non-empty list of paths");
+    };
+    let scope = scope_paths(paths, &format!("{side} scope"))?;
     let spec = SpawnSpec {
         prompt: task.to_owned(),
         kwargs: spawn_kwargs(half, &operation, &["scope", "task", "items"])?,
@@ -834,26 +808,10 @@ pub(super) async fn split(children: Arc<Children>, call: HostCall) -> anyhow::Re
     let (right, right_spec) = half_spec(data, "right")?;
     let own = match data.get("own") {
         None | Some(Value::Null) => None,
-        Some(Value::Array(items)) => Some(
-            items
-                .iter()
-                .map(|item| {
-                    item.as_str()
-                        .map(tree::unit_path)
-                        .ok_or_else(|| anyhow!("rlm.split own must be a list of path strings"))
-                })
-                .collect::<anyhow::Result<Vec<_>>>()?,
-        ),
+        Some(Value::Array(items)) => Some(scope_paths(items, "own")?),
         Some(_) => bail!("rlm.split own must be a list of paths or None"),
     };
-    let hold = match data.get("hold") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(
-            value
-                .as_u64()
-                .ok_or_else(|| anyhow!("rlm.split hold must be a non-negative integer"))?,
-        ),
-    };
+    let hold = optional_count(data.get("hold"), "rlm.split", "hold")?;
     let request = SplitRequest {
         left,
         right,
@@ -934,15 +892,9 @@ async fn session_local(
     let Some(place) = &children.services.place else {
         bail!("{}", tree::OUTSIDE_TREE);
     };
-    Ok(
-        match tree::read_local(harness, conversation_id, &cx())
-            .await
-            .map_err(session_error)?
-        {
-            Some(local) => local,
-            None => open_local(place, children.services.budget.report().as_ref()),
-        },
-    )
+    Ok(tree::read_local(harness, conversation_id, &cx())
+        .await?
+        .unwrap_or_else(|| open_local(place, children.services.budget.report().as_ref())))
 }
 
 /// An amount of `dimension` as the `budget` kwarg names it.
@@ -964,7 +916,7 @@ fn budget_kwarg(dimension: BudgetDimension, amount: u64) -> Value {
 /// may still hold, what it may still spend (as a `budget` kwarg) and its
 /// deadline.
 pub(super) async fn tree_facts(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
-    let harness = children.harness.require().map_err(session_error)?;
+    let harness = children.harness.require()?;
     let local = session_local(&children, &harness, conversation_of(&call)).await?;
     let facts = local.facts();
     let free = match (facts.free, local.dimension) {
@@ -998,7 +950,7 @@ pub(super) async fn tree_lend(children: Arc<Children>, call: HostCall) -> anyhow
     let Some(nodes) = call.data.get("nodes").and_then(Value::as_u64) else {
         bail!("rlm.tree_lend nodes must be a non-negative integer");
     };
-    let harness = children.harness.require().map_err(session_error)?;
+    let harness = children.harness.require()?;
     let conversation_id = conversation_of(&call);
     let local = session_local(&children, &harness, conversation_id).await?;
     commit(&harness, conversation_id, move |tx| async move {
@@ -1015,7 +967,7 @@ pub(super) async fn tree_lend(children: Arc<Children>, call: HostCall) -> anyhow
 /// `rlm.tree_return`: the nodes lent under `key` come back (once).
 pub(super) async fn tree_return(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
     let key = lend_key(&call.data, "rlm.tree_return")?;
-    let harness = children.harness.require().map_err(session_error)?;
+    let harness = children.harness.require()?;
     let conversation_id = conversation_of(&call);
     let local = session_local(&children, &harness, conversation_id).await?;
     commit(&harness, conversation_id, move |tx| async move {
@@ -1127,13 +1079,7 @@ fn spawn_acceptance(
         Some(Value::Bool(intent)) => *intent,
         Some(_) => bail!("{operation} accept_intent must be a bool"),
     };
-    let max_returns =
-        match given("accept_returns") {
-            None => None,
-            Some(value) => Some(value.as_u64().ok_or_else(|| {
-                anyhow!("{operation} accept_returns must be a non-negative integer")
-            })?),
-        };
+    let max_returns = optional_count(given("accept_returns"), operation, "accept_returns")?;
     let seed = AcceptanceSeed {
         checks,
         max_returns,
@@ -1174,25 +1120,10 @@ async fn wait_for_admission(
     conversation_id: ConversationId,
     task_id: TaskId,
 ) -> anyhow::Result<ChildRow> {
-    let changed = Arc::new(Notify::new());
-    let watch = harness
-        .watch_doc(&CHILDREN_DOC, conversation_id, &cx())
-        .await
-        .map_err(session_error)?;
-    if let Some(watch) = &watch {
-        let changed = Arc::clone(&changed);
-        watch
-            .start(Arc::new(move |_value, _ops, _cx| {
-                changed.notify_one();
-                futures::future::ready(Ok(())).boxed()
-            }))
-            .map_err(session_error)?;
-    }
+    let (changed, watch) = watch_children(harness, conversation_id).await?;
     let key = task_id.to_string();
     let outcome = loop {
-        let mut state = read_children(harness, conversation_id, &cx())
-            .await
-            .map_err(session_error)?;
+        let mut state = read_children(harness, conversation_id, &cx()).await?;
         if let Some(row) = state
             .children
             .swap_remove(&key)
@@ -1200,17 +1131,14 @@ async fn wait_for_admission(
         {
             break Ok(row);
         }
-        let record = harness
-            .get_task(task_id, &cx())
-            .await
-            .map_err(session_error)?;
+        let record = harness.get_task(task_id, &cx()).await?;
         if let Some(failure) = record.and_then(|record| admission_failure(task_id, &record.state)) {
             break Err(failure);
         }
         tokio::select! {
             () = changed.notified() => {}
             settled = harness.wait_for_task(task_id, &cx()) => {
-                settled.map_err(session_error)?;
+                settled?;
             }
         }
     };
@@ -1235,21 +1163,4 @@ fn optional_string_kwarg<'a>(
         Some(Value::String(value)) => Ok(Some(value)),
         Some(_) => bail!("{operation} {key} must be a string"),
     }
-}
-
-fn reject_unsupported_kwargs(
-    kwargs: &Map<String, Value>,
-    operation: &str,
-    supported: &[&str],
-) -> anyhow::Result<()> {
-    let mut unsupported: Vec<&str> = kwargs
-        .keys()
-        .map(String::as_str)
-        .filter(|key| !supported.contains(key))
-        .collect();
-    if unsupported.is_empty() {
-        return Ok(());
-    }
-    unsupported.sort_unstable();
-    bail!("Unsupported {operation} kwargs: {}", unsupported.join(", "));
 }

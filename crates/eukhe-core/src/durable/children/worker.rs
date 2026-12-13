@@ -29,7 +29,7 @@ use std::sync::Arc;
 use eukhe_ai::typebox::Type;
 use eukhe_bend::rules::worker::forward_pick;
 use eukhe_chord::context::{await_with_context, Context};
-use eukhe_chord::json::{from_json, to_json, JsonValue};
+use eukhe_chord::json::to_json;
 use eukhe_durable::documents::{ConversationDoc, DocDefinition};
 use eukhe_durable::entries::{UserData, USER_ENTRY};
 use eukhe_durable::harness::define::define_tool;
@@ -40,7 +40,7 @@ use eukhe_durable::harness::{ConversationEntryQuery, Harness};
 use eukhe_durable::session::{CommitListener, SessionError, SessionResult, Tx, Unsubscribe};
 use eukhe_durable::types::{
     CommitChange, CommitPublication, ConversationId, DocumentCommitChange, DocumentIdentity,
-    DocumentReader, DocumentReaderExt, EntryData, EntryId, EntryRecord, LatestFork, ScanOrder,
+    DocumentReader, EntryData, EntryId, EntryRecord, LatestFork, ScanOrder,
 };
 use eukhe_types::daemon::{SessionWorker, WorkerRunState};
 use eukhe_types::input_origin::InputOrigin;
@@ -57,10 +57,11 @@ use super::host::{
     RlmChildPromptRequest, RlmSubagentHost,
 };
 use super::pause::RunPause;
-use super::registry::{read_children, ChildRow, ChildStatus, CHILDREN_DOC};
+use super::registry::{read_children, ChildRow, CHILDREN_DOC};
 use super::spawn::{admit_spawns, Admission, SpawnKwargs, SpawnSpec};
 use super::task::ReportMode;
 use super::Children;
+use crate::durable::autonomous::read_doc;
 use crate::durable::deps::HostCall;
 use crate::durable::optchat::{user_images, user_text};
 use crate::durable::tool_contract;
@@ -130,10 +131,9 @@ async fn read_state(
     conversation_id: ConversationId,
     cx: &Context,
 ) -> SessionResult<WorkersState> {
-    match reader.snapshot(&WORKERS_DOC, conversation_id, cx).await? {
-        None => Ok(WorkersState::default()),
-        Some(value) => Ok(from_json(&JsonValue::Object(value))?),
-    }
+    Ok(read_doc(reader, &WORKERS_DOC, conversation_id, cx)
+        .await?
+        .unwrap_or_default())
 }
 
 /// Inside a commit: the user's messages through entry `cursor` are handed
@@ -345,20 +345,12 @@ async fn worker_rows(
 
 /// Where a worker row stands, `paused` when main paused the tree.
 fn run_state(row: &ChildRow, paused: bool) -> WorkerRunState {
-    if row.is_deleted() {
-        return WorkerRunState::Stopped;
-    }
-    match row.status {
-        ChildStatus::Spawning | ChildStatus::Running if paused => WorkerRunState::Paused,
-        ChildStatus::Spawning | ChildStatus::Running => WorkerRunState::Running,
-        ChildStatus::Done | ChildStatus::Stopped | ChildStatus::Error | ChildStatus::Cancelled
-            if !row.settled =>
-        {
-            WorkerRunState::Running
-        }
-        ChildStatus::Done | ChildStatus::Stopped | ChildStatus::Error | ChildStatus::Cancelled => {
-            WorkerRunState::Idle
-        }
+    if row.idle() {
+        WorkerRunState::Idle
+    } else if paused && !row.status.is_terminal() {
+        WorkerRunState::Paused
+    } else {
+        WorkerRunState::Running
     }
 }
 
@@ -531,14 +523,8 @@ pub async fn pause_own_tree(
     cx: &Context,
 ) -> anyhow::Result<()> {
     pause.set(action, cx).await?;
-    let rows = read_children(harness, conversation_id, cx).await?.children;
-    pause_rows(
-        host,
-        rows.values()
-            .filter(|row| !row.is_deleted() && !row.settled),
-        action,
-    )
-    .await
+    let state = read_children(harness, conversation_id, cx).await?;
+    pause_rows(host, state.live().filter(|row| !row.settled), action).await
 }
 
 /// Pause or resume the tree of each child of `rows`.
@@ -651,7 +637,7 @@ async fn assign_call(
     let task = match row {
         None => {
             let spec = SpawnSpec {
-                prompt: handed.body.clone(),
+                prompt: handed.body,
                 kwargs: SpawnKwargs {
                     name: Some(name.clone()),
                     model: children.services.settings.manager().get_worker_model(),
@@ -663,7 +649,7 @@ async fn assign_call(
                     accept: None,
                 },
                 details: Some(details.clone()),
-                user_entries: handed.entries.clone(),
+                user_entries: handed.entries,
                 worker: true,
                 items,
             };
@@ -687,16 +673,16 @@ async fn assign_call(
             .map_err(|error| SessionError::error(format!("{error:#}")))?;
             "created it"
         }
-        Some(row) if row.settled && row.status.is_terminal() => {
+        Some(row) if row.idle() => {
             assign(
                 &children,
                 &api,
                 row.session_id.clone(),
                 Assignment {
-                    prompt: handed.body.clone(),
+                    prompt: handed.body,
                     kind: ChildMessageKind::Task,
                     details: Some(details.clone()),
-                    user_entries: handed.entries.clone(),
+                    user_entries: handed.entries,
                     items,
                 },
                 Some(handed.cursor),
@@ -743,24 +729,24 @@ async fn forward_call(
     };
     let handed = hand_over(&harness, &*api, note, &cx).await?;
     let details = handed.details(kind, &name);
-    if row.settled && row.status.is_terminal() {
+    if row.idle() {
         // No running work to join: the words start a new watched task.
         assign(
             &children,
             &api,
             row.session_id.clone(),
             Assignment {
-                prompt: handed.body.clone(),
+                prompt: handed.body,
                 kind,
                 details: Some(details.clone()),
-                user_entries: handed.entries.clone(),
+                user_entries: handed.entries,
                 items: Vec::new(),
             },
             Some(handed.cursor),
         )
         .await?;
     } else {
-        let call_id = api.call_id().to_owned();
+        let call_id = api.call_id();
         // A worker whose task ended (its report is still owed) gave its
         // budget back: it joins this session's account again first.
         relend(&children.services.budget, &row.session_id).await?;
@@ -771,11 +757,11 @@ async fn forward_call(
                 idempotency_key: format!("rlm:forward:{call_id}"),
                 session_id: row.session_id.clone(),
                 rlm_child_id: row.rlm_child_id.clone(),
-                prompt: handed.body.clone(),
+                prompt: handed.body,
                 kind,
                 row_id: format!("forward:{call_id}"),
                 details: Some(details.clone()),
-                images: handed.images.clone(),
+                images: handed.images,
             })
             .await
             .map_err(|error| SessionError::error(format!("{error:#}")))?;

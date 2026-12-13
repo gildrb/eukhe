@@ -7,24 +7,23 @@
 use super::host::{RlmChildHandback, RlmChildIdentity, RlmChildVerdict};
 use super::work_list::Stopped;
 use crate::child_workspace::CheckRun;
+use crate::durable::autonomous::read_doc;
 use crate::durable::observe::rlm_usage::{
     attributed_aggregate, attribution_draft, entry_assistant_usage, CHILD_USAGE_ATTRIBUTED_KIND,
 };
 use eukhe_chord::context::Context;
-use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
+use eukhe_chord::json::{from_json, to_json};
 use eukhe_durable::documents::{ConversationDoc, DocDefinition};
 use eukhe_durable::harness::usage::{record_usage, UsageBucket};
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::{SessionError, SessionResult, Tx};
 use eukhe_durable::types::{
-    ConversationId, DocumentReader, DocumentReaderExt, EntryId, EntryQuery, LatestFork,
-    SubmissionId, TaskId,
+    ConversationId, DocumentReader, EntryId, EntryQuery, LatestFork, SubmissionId, TaskId,
 };
 use eukhe_types::input_origin::ChildFailure;
 use eukhe_types::pi_ai::{IndexMap, Usage, UsageCost};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
 
 /// The `pi.usage` tools-bucket key child spend is attributed under: the
 /// parent's billable totals include every child's spend; the per-child split
@@ -36,6 +35,21 @@ pub(crate) const CHILD_USAGE_KEY: &str = "eukhe.rlm.child";
 pub(crate) struct ChildrenState {
     /// Rows keyed by the child task id (decimal string).
     pub(crate) children: IndexMap<String, ChildRow>,
+}
+
+impl ChildrenState {
+    pub(super) fn live(&self) -> impl Iterator<Item = &ChildRow> + Clone {
+        self.children.values().filter(|row| !row.is_deleted())
+    }
+
+    pub(super) fn running_root(&self) -> Option<&ChildRow> {
+        self.live()
+            .find(|row| row.worker && !row.status.is_terminal())
+    }
+
+    pub(super) fn select(&self, target: &str, kind: &str) -> anyhow::Result<Option<&ChildRow>> {
+        resolve(self.live(), target).selected(target, kind)
+    }
 }
 
 /// Run status of a child.
@@ -79,11 +93,9 @@ impl ChildStatus {
     /// `error` | `cancelled`.
     pub(crate) fn roster_status(self) -> &'static str {
         match self {
-            Self::Spawning | Self::Running => "running",
+            Self::Spawning => "running",
             Self::Done => "completed",
-            Self::Stopped => "stopped",
-            Self::Error => "error",
-            Self::Cancelled => "cancelled",
+            Self::Running | Self::Stopped | Self::Error | Self::Cancelled => self.collect_status(),
         }
     }
 }
@@ -239,6 +251,19 @@ impl HandbackOutcome {
 const CHECKS_CUT: &str = "an abort stopped the checks after the integration";
 
 impl ChildRow {
+    pub(super) fn idle(&self) -> bool {
+        self.settled && self.status.is_terminal()
+    }
+
+    pub(super) fn unread_result(&self) -> bool {
+        self.status.is_terminal() && !self.read
+    }
+
+    pub(super) fn mark_deleted(&mut self, reason: &str) {
+        self.deletion = Some(ChildDeletion::Deleted);
+        self.error.get_or_insert_with(|| reason.to_owned());
+    }
+
     /// The selector set a child answers to: its child id, routing id,
     /// session name, or session id.
     pub(crate) fn matches(&self, target: &str) -> bool {
@@ -314,20 +339,15 @@ pub(crate) fn child_identity(parent_session_id: &str, task_id: TaskId) -> RlmChi
     }
 }
 
-fn decode_state(value: Option<Arc<JsonObject>>) -> SessionResult<ChildrenState> {
-    match value {
-        None => Ok(ChildrenState::default()),
-        Some(value) => Ok(from_json(&JsonValue::Object(value))?),
-    }
-}
-
 /// The committed children of `conversation_id`.
 pub(crate) async fn read_children(
     reader: &(impl DocumentReader + ?Sized),
     conversation_id: ConversationId,
     cx: &Context,
 ) -> SessionResult<ChildrenState> {
-    decode_state(reader.snapshot(&CHILDREN_DOC, conversation_id, cx).await?)
+    Ok(read_doc(reader, &CHILDREN_DOC, conversation_id, cx)
+        .await?
+        .unwrap_or_default())
 }
 
 /// The verdicts of the children of `conversation_id` that carry checks,
@@ -347,9 +367,7 @@ pub(crate) async fn children_verdicts(
 ) -> SessionResult<Vec<String>> {
     let state = read_children(harness, conversation_id, cx).await?;
     Ok(state
-        .children
-        .values()
-        .filter(|row| !row.is_deleted())
+        .live()
         .filter_map(|row| {
             let verdict = row.acceptance.as_ref()?;
             let ended = if row.status.is_terminal() {
@@ -635,6 +653,18 @@ pub(crate) enum Resolved<'a> {
     One(&'a ChildRow),
     None,
     Ambiguous,
+}
+
+impl<'a> Resolved<'a> {
+    pub(super) fn selected(self, target: &str, kind: &str) -> anyhow::Result<Option<&'a ChildRow>> {
+        match self {
+            Self::One(row) => Ok(Some(row)),
+            Self::None => Ok(None),
+            Self::Ambiguous => anyhow::bail!(
+                "RLM {kind} selector \"{target}\" is ambiguous in the current parent session"
+            ),
+        }
+    }
 }
 
 /// The one row among `rows` that `target` selects.

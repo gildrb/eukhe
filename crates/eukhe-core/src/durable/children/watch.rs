@@ -13,7 +13,7 @@
 //! saturate at the wire's [`NAT_MAX`] (a stall of 3000 years).
 
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
-use eukhe_bend::Entry;
+use eukhe_bend::{decide, Entry};
 use serde::{Deserialize, Serialize};
 
 use super::task::ReportMode;
@@ -90,78 +90,63 @@ pub(crate) fn verdict(
     obs: Obs,
     mode: ReportMode,
 ) -> Call {
-    eukhe_bend::expect_core(Entry::Child, ask(vigil, stall_ms, elapsed_ms, obs, mode))
-}
-
-fn ask(
-    vigil: Vigil,
-    stall_ms: f64,
-    elapsed_ms: f64,
-    obs: Obs,
-    mode: ReportMode,
-) -> Result<Call, eukhe_bend::Error> {
+    let token = |value: u64| value.min(NAT_MAX);
     let stall = whole_ms(stall_ms);
     let fails = u64::from(CHILD_POLL_FAILURES);
-    let mut request = Writer::new();
-    request.tag(0).nat(stall).nat(fails);
-    put_clock(&mut request, vigil.progress);
-    request
-        .nat(stall.saturating_sub(whole_ms(vigil.quiet_ms)))
-        .nat(fails.saturating_sub(u64::from(vigil.failures)))
-        .nat(whole_ms(elapsed_ms));
-    match obs {
-        Obs::Busy { progress } => {
-            request.tag(0);
-            put_clock(&mut request, progress);
-        }
-        Obs::Lost => {
-            request.tag(1);
-        }
-        Obs::Answered { replied } => {
-            request.tag(2).bool(replied);
-        }
-        Obs::Broke => {
-            request.tag(3);
-        }
-    }
-    request.tag(match mode {
-        ReportMode::Inbox => 0,
-        ReportMode::Silent => 1,
-    });
-    let reply = eukhe_bend::call(Entry::Child, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let call = match reply.tag_of(3, "a child task's call")? {
-        0 => {
-            let progress = if reply.maybe()? {
-                Some(reply.nat()?)
-            } else {
-                None
+    decide(
+        Entry::Child,
+        |request| {
+            request
+                .tag(0)
+                .nat(stall)
+                .nat(fails)
+                // Progress tokens count acts and never approach the wire limit.
+                .optional(vigil.progress.map(token), Writer::nat)
+                .nat(stall.saturating_sub(whole_ms(vigil.quiet_ms)))
+                .nat(fails.saturating_sub(u64::from(vigil.failures)))
+                .nat(whole_ms(elapsed_ms));
+            match obs {
+                Obs::Busy { progress } => request.tag(0).optional(progress.map(token), Writer::nat),
+                Obs::Lost => request.tag(1),
+                Obs::Answered { replied } => request.tag(2).bool(replied),
+                Obs::Broke => request.tag(3),
             };
-            let left = reply.nat()?;
-            let tries = reply.nat()?;
-            Call::Watches(Vigil {
-                progress,
-                quiet_ms: stall.saturating_sub(left) as f64,
-                // At most CHILD_POLL_FAILURES.
-                failures: fails.saturating_sub(tries) as u32,
+            request.tag(match mode {
+                ReportMode::Inbox => 0,
+                ReportMode::Silent => 1,
+            });
+        },
+        |reply| {
+            Ok(match reply.tag_of(3, "a child task's call")? {
+                0 => {
+                    let (progress, left, tries) = get_clock(reply)?;
+                    Call::Watches(Vigil {
+                        progress,
+                        quiet_ms: stall.saturating_sub(left) as f64,
+                        // At most CHILD_POLL_FAILURES.
+                        failures: fails.saturating_sub(tries) as u32,
+                    })
+                }
+                1 => Call::Reports(get_report(reply)?),
+                // `tag_of` answers a tag below 3: this is 2.
+                _ => Call::Settles(if reply.maybe()? {
+                    Some(get_report(reply)?)
+                } else {
+                    None
+                }),
             })
-        }
-        1 => Call::Reports(get_report(&mut reply)?),
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Call::Settles(if reply.maybe()? {
-            Some(get_report(&mut reply)?)
-        } else {
-            None
-        }),
-    };
-    reply.end()?;
-    Ok(call)
+        },
+    )
 }
 
-/// A progress token, saturated at the wire's largest Nat: a count of acts
-/// never comes near it.
-fn put_clock(request: &mut Writer, progress: Option<u64>) {
-    request.optional(progress.map(|token| token.min(NAT_MAX)), Writer::nat);
+/// Both a watch call and a watching phase carry the core's countdown clock.
+pub(super) fn get_clock(reply: &mut Reader<'_>) -> Result<(Option<u64>, u64, u64), WireError> {
+    let progress = if reply.maybe()? {
+        Some(reply.nat()?)
+    } else {
+        None
+    };
+    Ok((progress, reply.nat()?, reply.nat()?))
 }
 
 pub(super) fn get_report(reply: &mut Reader<'_>) -> Result<Report, WireError> {

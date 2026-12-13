@@ -9,10 +9,8 @@ use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{ConversationId, DocumentReader};
 
 use super::host::RlmSubagentHost;
-use super::registry::{
-    read_children, resolve, tx_children, tx_put_row, ChildRow, ChildrenState, Resolved,
-};
-use super::requests::{commit, delete_child_row, entry, now_ms, session_error};
+use super::registry::{read_children, tx_children, tx_put_row, ChildRow};
+use super::requests::{commit, delete_child_row, entry, now_ms};
 use super::wire::RlmSubagentEntry;
 
 /// What `delete_inactive_child` did.
@@ -41,10 +39,8 @@ pub async fn delete_inactive_child(
     target: &str,
     cx: &Context,
 ) -> anyhow::Result<DeleteChildOutcome> {
-    let state = read_children(harness, conversation_id, cx)
-        .await
-        .map_err(session_error)?;
-    match live_row(&state, target)? {
+    let state = read_children(harness, conversation_id, cx).await?;
+    match state.select(target, "subagent")? {
         None => return Ok(DeleteChildOutcome::NotFound),
         Some(row) if !row.settled => return Ok(DeleteChildOutcome::Running),
         Some(_) => {}
@@ -69,9 +65,8 @@ pub async fn cancel_tree(
 ) -> SessionResult<()> {
     let state = read_children(harness, conversation_id, cx).await?;
     let running = state
-        .children
-        .values()
-        .filter(|row| !row.worker && !row.is_deleted() && !row.status.is_terminal());
+        .live()
+        .filter(|row| !row.worker && !row.status.is_terminal());
     for row in running {
         harness.abort_task(row.live_task(), cx).await?;
     }
@@ -118,9 +113,7 @@ pub async fn list_children(
     let state = read_children(reader, conversation_id, cx).await?;
     let now = now_ms();
     Ok(state
-        .children
-        .values()
-        .filter(|row| !row.is_deleted())
+        .live()
         .map(|row| RlmChildRecord::of(row, now))
         .collect())
 }
@@ -136,27 +129,9 @@ pub async fn find_child(
     target: &str,
     cx: &Context,
 ) -> anyhow::Result<Option<RlmChildRecord>> {
-    let state = read_children(reader, conversation_id, cx)
-        .await
-        .map_err(session_error)?;
-    let row = live_row(&state, target)?;
+    let state = read_children(reader, conversation_id, cx).await?;
+    let row = state.select(target, "subagent")?;
     Ok(row.map(|row| RlmChildRecord::of(row, now_ms())))
-}
-
-/// The live row `target` selects (TS selector errors on ambiguity).
-fn live_row<'a>(state: &'a ChildrenState, target: &str) -> anyhow::Result<Option<&'a ChildRow>> {
-    match resolve(
-        state.children.values().filter(|row| !row.is_deleted()),
-        target,
-    ) {
-        Resolved::None => Ok(None),
-        Resolved::One(row) => Ok(Some(row)),
-        Resolved::Ambiguous => {
-            anyhow::bail!(
-                "RLM subagent selector \"{target}\" is ambiguous in the current parent session"
-            )
-        }
-    }
 }
 
 /// Cancel the in-flight run of the child `target` selects: abort its
@@ -174,33 +149,16 @@ pub async fn cancel_child(
     target: &str,
     cx: &Context,
 ) -> anyhow::Result<Option<RlmSubagentEntry>> {
-    let state = read_children(harness, conversation_id, cx)
-        .await
-        .map_err(session_error)?;
-    let Some(row) = live_row(&state, target)?.cloned() else {
+    let state = read_children(harness, conversation_id, cx).await?;
+    let Some(row) = state.select(target, "subagent")?.filter(|row| !row.settled) else {
         return Ok(None);
     };
-    if row.settled {
-        return Ok(None);
-    }
     let task_id = row.live_task();
-    harness
-        .abort_task(task_id, cx)
-        .await
-        .map_err(session_error)?;
-    harness
-        .wait_for_task(task_id, cx)
-        .await
-        .map_err(session_error)?;
-    let after = read_children(harness, conversation_id, cx)
-        .await
-        .map_err(session_error)?;
-    let row = after
-        .children
-        .get(&row.task_id.to_string())
-        .cloned()
-        .unwrap_or(row);
-    Ok(Some(entry(&row, None, now_ms())))
+    harness.abort_task(task_id, cx).await?;
+    harness.wait_for_task(task_id, cx).await?;
+    let after = read_children(harness, conversation_id, cx).await?;
+    let row = after.children.get(&row.task_id.to_string()).unwrap_or(row);
+    Ok(Some(entry(row, None, now_ms())))
 }
 
 /// Record that the child named by any of `sender_ids` (its live id, durable

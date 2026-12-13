@@ -25,14 +25,15 @@ use eukhe_bend::rules::agent_tree::{
     Status,
 };
 use eukhe_chord::context::Context;
-use eukhe_chord::json::{from_json, to_json, JsonValue};
+use eukhe_chord::json::{from_json, to_json};
 use eukhe_durable::documents::{ConversationDoc, DocDefinition};
 use eukhe_durable::session::{SessionResult, Tx};
-use eukhe_durable::types::{ConversationId, DocumentReader, DocumentReaderExt, LatestFork};
+use eukhe_durable::types::{ConversationId, DocumentReader, LatestFork};
 use eukhe_types::budget::BudgetDimension;
 use eukhe_types::daemon::agent_tree::{TreePlace, TreeRole};
 use serde::{Deserialize, Serialize};
 
+use crate::durable::autonomous::read_doc;
 use crate::durable::deps::{SessionRole, SessionShape};
 use crown::CrownDoc;
 pub(crate) use crown::DirDoc;
@@ -222,11 +223,9 @@ pub(crate) async fn read_local(
     conversation_id: ConversationId,
     cx: &Context,
 ) -> SessionResult<Option<Local>> {
-    let value = reader.snapshot(&TREE_DOC, conversation_id, cx).await?;
-    Ok(match value {
-        None => None,
-        Some(value) => from_json::<TreeState>(&JsonValue::Object(value))?.local,
-    })
+    Ok(read_doc(reader, &TREE_DOC, conversation_id, cx)
+        .await?
+        .and_then(|state| state.local))
 }
 
 /// The local crown inside a commit.
