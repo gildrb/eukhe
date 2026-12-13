@@ -16,6 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod headless;
+#[path = "empty_session/snapshot.rs"]
+mod snapshot;
+use snapshot::Snapshot;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
 use headless::options;
@@ -92,7 +95,12 @@ fn serve(listener: &UnixListener) {
                     "sessionFile": "/tmp/sess-1.jsonl",
                 }),
             ),
-            "attach" => respond(&writer, &id, "attach", &attach_data()),
+            "attach" => respond(
+                &writer,
+                &id,
+                "attach",
+                &Snapshot::from("speed session").data(),
+            ),
             "cvar" => respond(
                 &writer,
                 &id,
@@ -110,33 +118,6 @@ fn serve(listener: &UnixListener) {
     for turn in turns {
         turn.join().expect("scripted turn");
     }
-}
-
-fn attach_data() -> Value {
-    json!({
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "activeSessionId": "s1",
-        "snapshot": {
-            "activeSessionId": "s1",
-            "summary": { "id": "s1", "cwd": "/tmp" },
-            "state": {
-                "activeSessionId": "s1",
-                "cwd": "/tmp",
-                "sessionId": "sess-1",
-                "sessionName": "speed session",
-                "model": null,
-                "isStreaming": false,
-                "isCompacting": false,
-                "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-            },
-            "messages": [],
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
-        "client": { "id": "mock", "capabilities": [] },
-        "lastEventSequence": 0,
-        "lastEventCursor": null,
-    })
 }
 
 fn usage(input: u64, cache_read: u64, output: u64) -> Value {

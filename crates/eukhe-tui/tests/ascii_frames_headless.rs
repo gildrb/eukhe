@@ -16,6 +16,9 @@ use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 mod headless;
+#[path = "empty_session/snapshot.rs"]
+mod snapshot;
+use snapshot::Snapshot;
 
 use eukhe_tui::interactive::{
     run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
@@ -109,30 +112,7 @@ fn response(id: &str, command: &str, data: &Value) -> Value {
 
 /// An idle, empty session (the new-chat splash renders).
 fn attach_data() -> Value {
-    json!({
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "activeSessionId": "s1",
-        "snapshot": {
-            "activeSessionId": "s1",
-            "summary": { "id": "s1", "cwd": "/tmp" },
-            "state": {
-                "activeSessionId": "s1",
-                "cwd": "/tmp",
-                "sessionId": "sess-1",
-                "sessionName": "ascii session",
-                "model": null,
-                "isStreaming": false,
-                "isCompacting": false,
-                "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-            },
-            "messages": [],
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
-        "client": { "id": "mock", "capabilities": [] },
-        "lastEventSequence": 0,
-        "lastEventCursor": null,
-    })
+    Snapshot::from("ascii session").data()
 }
 
 fn tool_calls() -> Value {

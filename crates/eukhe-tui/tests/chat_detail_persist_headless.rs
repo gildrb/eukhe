@@ -38,7 +38,9 @@ use supervisor_wire::write_json;
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+mod empty_session;
 mod headless;
+use empty_session::snapshot::Snapshot;
 
 use eukhe_tui::interactive::{
     run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
@@ -119,36 +121,14 @@ impl MockSupervisor {
 
 /// The slim attach result: one empty session.
 fn attach_data(id: &str, session: &MockSession) -> Value {
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": session.active,
-            "snapshot": {
-                "activeSessionId": session.active,
-                "summary": { "id": session.active, "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": session.active,
-                    "cwd": "/tmp",
-                    "sessionId": session.wire,
-                    "sessionName": session.name,
-                    "model": null,
-                    "isStreaming": false,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": [],
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
+    empty_session::attach_data(
+        id,
+        Snapshot {
+            active: session.active,
+            session: session.wire,
+            ..Snapshot::from(session.name)
         },
-    })
+    )
 }
 
 /// A minimal settings seam for the harness: every getter returns its TS

@@ -16,6 +16,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 
+mod empty_session;
 mod headless;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
@@ -101,7 +102,10 @@ impl MockSupervisor {
                         }),
                     ),
                 ),
-                "attach" => write_json(&mut writer, &attach_data(id)),
+                "attach" => write_json(
+                    &mut writer,
+                    &empty_session::attach_data(id, "failed turn session"),
+                ),
                 "prompt" => {
                     // The daemon side stays silent for the admission window,
                     // then admits the prompt and streams the incident's turn.
@@ -197,37 +201,6 @@ fn incident_events() -> Vec<Value> {
         json!({ "type": "turn_end", "message": failed_message(), "toolResults": [] }),
         json!({ "type": "agent_end", "messages": [user, failed_message()] }),
     ]
-}
-
-fn attach_data(id: &str) -> Value {
-    response(
-        id,
-        "attach",
-        &json!({
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "failed turn session",
-                    "model": null,
-                    "isStreaming": false,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": [],
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        }),
-    )
 }
 
 #[test]

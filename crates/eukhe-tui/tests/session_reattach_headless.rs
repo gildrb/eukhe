@@ -15,6 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod headless;
+#[path = "empty_session/snapshot.rs"]
+mod snapshot;
+use snapshot::Snapshot;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
 use eukhe_types::daemon::framing::{
@@ -30,33 +33,6 @@ const RECONNECT_WINDOW_ENV: &str = "EUKHE_TEST_SESSION_RECONNECT_WINDOW_MS";
 
 fn response(id: &str, command: &str, data: &Value) -> Value {
     json!({ "type": "response", "id": id, "command": command, "success": true, "data": data })
-}
-
-fn attach_data(active_session_id: &str) -> Value {
-    json!({
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "activeSessionId": active_session_id,
-        "snapshot": {
-            "activeSessionId": active_session_id,
-            "summary": { "id": active_session_id, "cwd": "/tmp" },
-            "state": {
-                "activeSessionId": active_session_id,
-                "cwd": "/tmp",
-                "sessionId": "sess-1",
-                "sessionName": "reattach",
-                "model": null,
-                "isStreaming": false,
-                "isCompacting": false,
-                "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-            },
-            "messages": [],
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
-        "client": { "id": "mock", "capabilities": [] },
-        "lastEventSequence": 0,
-        "lastEventCursor": null,
-    })
 }
 
 fn frame(header: &Value, payload: &Value) -> Vec<u8> {
@@ -98,7 +74,7 @@ fn serve_worker(listener: &UnixListener, died: &AtomicBool) {
                 ),
                 "attach" => {
                     attached = true;
-                    (true, attach_data("s1"))
+                    (true, Snapshot::from("reattach").data())
                 }
                 _ => (false, Value::Null),
             };
@@ -208,7 +184,7 @@ fn serve_supervisor(listener: &UnixListener, worker_socket: &Path, died: &Atomic
                 "success": false,
                 "error": "Session worker is not connected",
             })),
-            "attach" => write(&response(&id, "attach", &attach_data("s1"))),
+            "attach" => write(&response(&id, "attach", &Snapshot::from("reattach").data())),
             "prompt" if reachable => {
                 write(&response(&id, "prompt", &json!({})));
                 let user = json!({

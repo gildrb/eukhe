@@ -24,7 +24,9 @@ use std::path::PathBuf;
 use supervisor_wire::write_json;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+mod empty_session;
 mod headless;
+use empty_session::snapshot::Snapshot;
 use eukhe_tui::interactive::{
     run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
@@ -143,36 +145,13 @@ fn serve_connection(stream: UnixStream, stall_attach: bool) {
 
 /// The attach result: one live session with an empty transcript.
 fn attach_data(id: &str) -> Value {
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "stash reopen probe",
-                    "model": "faux-1",
-                    "isStreaming": false,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": [],
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
+    empty_session::attach_data(
+        id,
+        Snapshot {
+            model: json!("faux-1"),
+            ..Snapshot::from("stash reopen probe")
         },
-    })
+    )
 }
 
 fn options(

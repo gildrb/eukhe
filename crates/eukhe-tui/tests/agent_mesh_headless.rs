@@ -14,6 +14,10 @@ use std::path::PathBuf;
 use supervisor_wire::write_json;
 
 mod headless;
+mod settled;
+#[path = "empty_session/snapshot.rs"]
+mod snapshot;
+use snapshot::Snapshot;
 
 use eukhe_tui::interactive::{
     run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
@@ -87,45 +91,12 @@ fn serve(listener: &UnixListener) -> Vec<Value> {
 }
 
 fn attach_data() -> Value {
-    json!({
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "activeSessionId": "s1",
-        "snapshot": {
-            "activeSessionId": "s1",
-            "summary": { "id": "s1", "cwd": "/tmp" },
-            "state": {
-                "activeSessionId": "s1",
-                "cwd": "/tmp",
-                "sessionId": "sess-1",
-                "sessionName": "lead",
-                "model": "faux-1",
-                "isStreaming": false,
-                "isCompacting": false,
-                "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-            },
-            "messages": [
-                { "role": "user", "content": "hello", "timestamp": 1 },
-                {
-                    "role": "assistant",
-                    "content": [{ "type": "text", "text": "settled answer" }],
-                    "api": "scripted",
-                    "provider": "scripted",
-                    "model": "faux-1",
-                    "usage": {
-                        "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-                        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
-                    },
-                    "stopReason": "stop",
-                    "timestamp": 2,
-                },
-            ],
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
-        "client": { "id": "mock", "capabilities": [] },
-        "lastEventSequence": 0,
-        "lastEventCursor": null,
-    })
+    Snapshot {
+        model: json!("faux-1"),
+        messages: &settled::messages(),
+        ..Snapshot::from("lead")
+    }
+    .data()
 }
 
 fn options(socket: PathBuf) -> InteractiveOptions {

@@ -11,7 +11,9 @@ mod supervisor_wire;
 use std::os::unix::net::UnixListener;
 use supervisor_wire::write_json;
 
+mod empty_session;
 mod headless;
+use empty_session::snapshot::Snapshot;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
 use headless::options;
@@ -122,42 +124,18 @@ fn attach_data(id: &str) -> Value {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock after the epoch")
         .as_millis();
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "quiet turn session",
-                    "model": null,
-                    "isStreaming": true,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [{ "type": "text", "text": "run the sweep" }],
-                        "timestamp": now_ms,
-                    },
-                ],
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
+    empty_session::attach_data(
+        id,
+        Snapshot {
+            streaming: true,
+            messages: &[json!({
+                "role": "user",
+                "content": [{ "type": "text", "text": "run the sweep" }],
+                "timestamp": now_ms,
+            })],
+            ..Snapshot::from("quiet turn session")
         },
-    })
+    )
 }
 
 /// How long the mock's turn stays silent before `turn_end`.

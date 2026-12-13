@@ -39,7 +39,9 @@ use mock_supervisor::MockSupervisor;
 use std::path::PathBuf;
 use supervisor_wire::write_json;
 
+mod empty_session;
 mod headless;
+use empty_session::snapshot::Snapshot;
 
 mod plan;
 
@@ -181,36 +183,13 @@ impl MockSupervisor {
 /// The slim attach result: one session on an `OpenRouter` completions model
 /// (the catalog entry whose served tiers the completions read).
 fn attach_data(id: &str) -> Value {
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "tier session",
-                    "model": { "id": "openai/gpt-5.5", "provider": "openrouter" },
-                    "isStreaming": false,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": [],
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
+    empty_session::attach_data(
+        id,
+        Snapshot {
+            model: json!({ "id": "openai/gpt-5.5", "provider": "openrouter" }),
+            ..Snapshot::from("tier session")
         },
-    })
+    )
 }
 
 /// The composition-root catalog seed (the options snapshot).

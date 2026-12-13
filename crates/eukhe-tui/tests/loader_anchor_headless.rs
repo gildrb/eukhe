@@ -46,7 +46,9 @@ use std::os::unix::net::UnixListener;
 use supervisor_wire::write_json;
 
 use crossterm::event::KeyCode;
+mod empty_session;
 mod headless;
+use empty_session::snapshot::Snapshot;
 
 use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode};
 use headless::options;
@@ -161,42 +163,18 @@ fn attach_data(id: &str, prompt_age_ms: u64) -> Value {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or_default(|since| since.as_millis() as u64);
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "loader anchor session",
-                    "model": null,
-                    "isStreaming": true,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [{ "type": "text", "text": "run the sweep" }],
-                        "timestamp": now_ms.saturating_sub(prompt_age_ms),
-                    },
-                ],
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
+    empty_session::attach_data(
+        id,
+        Snapshot {
+            streaming: true,
+            messages: &[json!({
+                "role": "user",
+                "content": [{ "type": "text", "text": "run the sweep" }],
+                "timestamp": now_ms.saturating_sub(prompt_age_ms),
+            })],
+            ..Snapshot::from("loader anchor session")
         },
-    })
+    )
 }
 
 /// Run one headless leg against a fresh mock whose prompt is

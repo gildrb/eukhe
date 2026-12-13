@@ -14,6 +14,9 @@ use supervisor_wire::write_json;
 use base64::Engine as _;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 mod headless;
+#[path = "empty_session/snapshot.rs"]
+mod snapshot;
+use snapshot::Snapshot;
 
 use eukhe_tui::interactive::{
     run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
@@ -166,33 +169,13 @@ fn stream_turn(writer: &mut UnixStream) {
 /// An idle session with one user message of two lines and a finished
 /// answer.
 fn attach_data() -> Value {
-    json!({
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "activeSessionId": "s1",
-        "snapshot": {
-            "activeSessionId": "s1",
-            "summary": { "id": "s1", "cwd": "/tmp" },
-            "state": {
-                "activeSessionId": "s1",
-                "cwd": "/tmp",
-                "sessionId": "sess-1",
-                "sessionName": "ascii session",
-                "model": null,
-                "isStreaming": false,
-                "isCompacting": false,
-                "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-            },
-            "messages": [
-                { "role": "user", "content": [{ "type": "text", "text": "alpha bravo\ncharlie delta" }], "timestamp": 1 },
-                assistant(&json!([{ "type": "text", "text": ANSWER }])),
-            ],
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
-        "client": { "id": "mock", "capabilities": [] },
-        "lastEventSequence": 0,
-        "lastEventCursor": null,
-    })
+    Snapshot {
+messages: &[
+    json!({ "role": "user", "content": [{ "type": "text", "text": "alpha bravo\ncharlie delta" }], "timestamp": 1 }),
+    assistant(&json!([{ "type": "text", "text": ANSWER }])),
+],
+..Snapshot::from("ascii session")
+}.data()
 }
 
 fn options(socket: PathBuf, screen_mode: ScreenMode) -> InteractiveOptions {

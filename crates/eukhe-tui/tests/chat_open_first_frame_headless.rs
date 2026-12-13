@@ -41,7 +41,10 @@ use mock_supervisor::MockSupervisor;
 use std::path::PathBuf;
 use supervisor_wire::write_json;
 
+mod empty_session;
 mod headless;
+mod settled;
+use empty_session::snapshot::Snapshot;
 
 use eukhe_tui::interactive::{
     run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
@@ -152,56 +155,19 @@ impl MockSupervisor {
 /// The attach result: one live session whose transcript either carries
 /// a settled exchange or is empty.
 fn attach_data(id: &str, with_content: bool) -> Value {
-    let messages = if with_content {
-        json!([
-            { "role": "user", "content": "hello", "timestamp": 1 },
-            {
-                "role": "assistant",
-                "content": [{ "type": "text", "text": "settled answer" }],
-                "api": "scripted",
-                "provider": "scripted",
-                "model": "faux-1",
-                "usage": {
-                    "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-                    "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
-                },
-                "stopReason": "stop",
-                "timestamp": 2,
-            },
-        ])
+    let messages: &[Value] = if with_content {
+        &settled::messages()
     } else {
-        json!([])
+        &[]
     };
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "layout probe",
-                    "model": "faux-1",
-                    "isStreaming": false,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": messages,
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
+    empty_session::attach_data(
+        id,
+        Snapshot {
+            model: json!("faux-1"),
+            messages,
+            ..Snapshot::from("layout probe")
         },
-    })
+    )
 }
 
 fn options(socket: PathBuf) -> InteractiveOptions {
