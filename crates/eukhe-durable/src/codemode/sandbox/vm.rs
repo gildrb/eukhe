@@ -149,12 +149,7 @@ pub(super) fn run_vm(
     let counters = Arc::new(Counters::default());
     match start_vm(data, post, stop, &counters) {
         Ok(vm) => serve(&vm, post, commands, stop, &counters),
-        Err(error) => {
-            let _ = post.send(VmMessage::Crash {
-                message: error.to_string(),
-            });
-            wait_for_stop(commands);
-        }
+        Err(error) => crash(post, commands, &error),
     }
 }
 
@@ -510,36 +505,20 @@ fn serve(
 ) {
     let mut next_seq: u64 = 1;
     let mut early: BTreeMap<u64, VmDelivery> = BTreeMap::new();
-    let mut failed = false;
-    while let Ok(command) = commands.recv() {
-        let delivery = match command {
-            VmCommand::Deliver(delivery) => delivery,
-            VmCommand::Stop => return,
-        };
-        if failed {
-            continue;
-        }
+    while let Ok(VmCommand::Deliver(delivery)) = commands.recv() {
         if delivery.seq < next_seq || early.contains_key(&delivery.seq) {
-            let _ = post.send(VmMessage::Crash {
-                message: VmError::OutOfOrder {
-                    id: delivery.id,
-                    seq: delivery.seq,
-                    expected: next_seq,
-                }
-                .to_string(),
-            });
-            failed = true;
-            continue;
+            let error = VmError::OutOfOrder {
+                id: delivery.id,
+                seq: delivery.seq,
+                expected: next_seq,
+            };
+            return crash(post, commands, &error);
         }
         early.insert(delivery.seq, delivery);
         while let Some(next) = early.remove(&next_seq) {
             counters.current.store(next_seq, Ordering::SeqCst);
             if let Err(error) = apply(vm, next, stop) {
-                let _ = post.send(VmMessage::Crash {
-                    message: error.to_string(),
-                });
-                failed = true;
-                break;
+                return crash(post, commands, &error);
             }
             let _ = post.send(VmMessage::Idle {
                 seq: next_seq,
@@ -550,11 +529,11 @@ fn serve(
     }
 }
 
-fn wait_for_stop(commands: &Receiver<VmCommand>) {
-    while let Ok(command) = commands.recv() {
-        match command {
-            VmCommand::Deliver(_) => {}
-            VmCommand::Stop => return,
-        }
-    }
+/// Report one failure, then keep the VM alive without applying further
+/// deliveries until the host stops it or drops its sender.
+fn crash(post: &UnboundedSender<VmMessage>, commands: &Receiver<VmCommand>, error: &VmError) {
+    let _ = post.send(VmMessage::Crash {
+        message: error.to_string(),
+    });
+    while let Ok(VmCommand::Deliver(_)) = commands.recv() {}
 }

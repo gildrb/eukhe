@@ -341,20 +341,18 @@ impl CodemodeSandbox {
         if !options.started_at.is_finite() || options.started_at < 0.0 {
             return Err(CodemodeStartError::StartedAt);
         }
-        let names: HashSet<&str> = options
-            .tools
-            .iter()
-            .map(|tool| tool.name.as_str())
-            .collect();
-        if names.len() != options.tools.len() {
+        // Check tool names first so a conflict in both sets reports the
+        // original tool, not its script alias.
+        let mut names = HashSet::with_capacity(options.tools.len());
+        if options.tools.iter().any(|tool| !names.insert(&tool.name)) {
             return Err(CodemodeStartError::DuplicateTool);
         }
-        let script_names: HashSet<&str> = options
+        names.clear();
+        if options
             .tools
             .iter()
-            .map(|tool| tool.js_name.as_str())
-            .collect();
-        if script_names.len() != options.tools.len() {
+            .any(|tool| !names.insert(&tool.js_name))
+        {
             return Err(CodemodeStartError::DuplicateScriptName);
         }
         check_globals(&options.globals)?;
@@ -508,14 +506,10 @@ fn parse_store_writes(json: &str) -> Result<CodemodeStoreWrites, BridgeError> {
         let malformed = || BridgeError("store writes contain a malformed entry".to_owned());
         let items = entry.as_array().ok_or_else(malformed)?;
         match items {
-            [key] => writes
-                .delete
-                .push(key.as_str().ok_or_else(malformed)?.to_owned()),
-            [key, value] => {
-                let key = key.as_str().ok_or_else(malformed)?;
-                let value = value.as_str().ok_or_else(malformed)?;
+            [JsonValue::String(key)] => writes.delete.push(key.to_string()),
+            [JsonValue::String(key), JsonValue::String(value)] => {
                 let parsed = parse_bridge_json(value, &format!("store value for {key:?}"))?;
-                writes.set.insert(key.to_owned(), parsed);
+                writes.set.insert(key.to_string(), parsed);
             }
             _ => return Err(malformed()),
         }
@@ -529,14 +523,11 @@ fn parse_script_error(json: &str) -> Result<CodemodeError, BridgeError> {
         .as_object()
         .ok_or_else(|| BridgeError("script error is not an object".to_owned()))?;
     let malformed = || BridgeError("script error is malformed".to_owned());
-    let optional = |key: &str| -> Result<Option<String>, BridgeError> {
-        match object.get(key) {
-            None => Ok(None),
-            Some(value) => value
-                .as_str()
-                .map(|text| Some(text.to_owned()))
-                .ok_or_else(malformed),
-        }
+    let optional = |key: &str| {
+        object
+            .get(key)
+            .map(|value| value.as_str().map(str::to_owned).ok_or_else(malformed))
+            .transpose()
     };
     let message = object
         .get("message")
@@ -575,13 +566,31 @@ struct Execution {
 }
 
 /// How the run ended, before its result is assembled.
-enum Finish {
-    Failed(CodemodeError, Option<CodemodeDuring>),
-    Completed(
-        Option<JsonValue>,
-        CodemodeStoreWrites,
-        Option<CodemodeDuring>,
-    ),
+struct Finish {
+    ending: CodemodeEnding,
+    during: Option<CodemodeDuring>,
+}
+
+impl Finish {
+    /// Host failures happen outside the script's result processing.
+    fn failed(error: CodemodeError) -> Self {
+        Self {
+            ending: CodemodeEnding::Failed(error),
+            during: None,
+        }
+    }
+}
+
+fn decode_ending(outcome: VmDoneOutcome) -> Result<CodemodeEnding, BridgeError> {
+    match outcome {
+        VmDoneOutcome::Failed { error } => parse_script_error(&error).map(CodemodeEnding::Failed),
+        VmDoneOutcome::Completed { value, writes } => Ok(CodemodeEnding::Completed {
+            value: value
+                .map(|json| parse_bridge_json(&json, "return value"))
+                .transpose()?,
+            store_writes: parse_store_writes(&writes)?,
+        }),
+    }
 }
 
 impl Execution {
@@ -609,12 +618,11 @@ impl Execution {
                             break finish;
                         }
                     }
-                    None => break Finish::Failed(
-                        sandbox_error("The sandbox VM stopped without a result".to_owned()),
-                        None,
-                    ),
+                    None => break Finish::failed(sandbox_error(
+                        "The sandbox VM stopped without a result".to_owned(),
+                    )),
                 },
-                () = timer => break Finish::Failed(
+                () = timer => break Finish::failed(
                     CodemodeError {
                         kind: CodemodeErrorKind::Timeout,
                         name: None,
@@ -625,17 +633,18 @@ impl Execution {
                         ),
                         stack: None,
                     },
-                    None,
                 ),
                 () = self.control.abort.notified() => {
                     let message = lock(&self.control.state)
                         .abort
                         .clone()
                         .unwrap_or_else(|| "Execution aborted".to_owned());
-                    break Finish::Failed(
-                        CodemodeError { kind: CodemodeErrorKind::Aborted, name: None, message, stack: None },
-                        None,
-                    );
+                    break Finish::failed(CodemodeError {
+                        kind: CodemodeErrorKind::Aborted,
+                        name: None,
+                        message,
+                        stack: None,
+                    });
                 }
             }
         };
@@ -648,20 +657,10 @@ impl Execution {
         let _ = lock(&self.control.commands).send(VmCommand::Stop);
         // The thread ends after disposing the VM, dropping its sender.
         let _ = vm_stopped.await;
-        let (ending, during) = match finish {
-            Finish::Failed(error, during) => (CodemodeEnding::Failed(error), during),
-            Finish::Completed(value, store_writes, during) => (
-                CodemodeEnding::Completed {
-                    value,
-                    store_writes,
-                },
-                during,
-            ),
-        };
         let _ = self.events.send(CodemodeRunEvent::Finished(CodemodeResult {
-            ending,
+            ending: finish.ending,
             output: self.output,
-            during,
+            during: finish.during,
         }));
     }
 
@@ -682,18 +681,17 @@ impl Execution {
                 name,
                 args,
             } => {
-                let args = match args {
-                    None => None,
-                    Some(json) => match parse_bridge_json(&json, "call arguments") {
-                        Ok(value) => Some(value),
-                        Err(error) => return Some(Finish::Failed(bridge_failure(&error), None)),
-                    },
+                let args = match args
+                    .map(|json| parse_bridge_json(&json, "call arguments"))
+                    .transpose()
+                {
+                    Ok(args) => args,
+                    Err(error) => return Some(Finish::failed(bridge_failure(&error))),
                 };
                 if !lock(&self.control.state).pending.insert(id) {
-                    return Some(Finish::Failed(
-                        bridge_failure(&BridgeError(format!("duplicate call id {id}"))),
-                        None,
-                    ));
+                    return Some(Finish::failed(bridge_failure(&BridgeError(format!(
+                        "duplicate call id {id}"
+                    )))));
                 }
                 let _ = self.events.send(CodemodeRunEvent::Call(CodemodeHostCall {
                     id,
@@ -709,29 +707,11 @@ impl Execution {
             }
             VmMessage::Done(VmDone { outcome, during }) => {
                 let during = during.map(|(seq, issued)| CodemodeDuring { seq, issued });
-                Some(match outcome {
-                    VmDoneOutcome::Failed { error } => match parse_script_error(&error) {
-                        Ok(error) => Finish::Failed(error, during),
-                        Err(error) => Finish::Failed(bridge_failure(&error), during),
-                    },
-                    VmDoneOutcome::Completed { value, writes } => {
-                        let value = match value
-                            .map(|json| parse_bridge_json(&json, "return value"))
-                            .transpose()
-                        {
-                            Ok(value) => value,
-                            Err(error) => {
-                                return Some(Finish::Failed(bridge_failure(&error), during))
-                            }
-                        };
-                        match parse_store_writes(&writes) {
-                            Ok(writes) => Finish::Completed(value, writes, during),
-                            Err(error) => Finish::Failed(bridge_failure(&error), during),
-                        }
-                    }
-                })
+                let ending = decode_ending(outcome)
+                    .unwrap_or_else(|error| CodemodeEnding::Failed(bridge_failure(&error)));
+                Some(Finish { ending, during })
             }
-            VmMessage::Crash { message } => Some(Finish::Failed(sandbox_error(message), None)),
+            VmMessage::Crash { message } => Some(Finish::failed(sandbox_error(message))),
         }
     }
 }

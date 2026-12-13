@@ -60,19 +60,22 @@ pub(crate) const CLASSIFY_TOOL: &str = "pi.codemode.models.classify";
 /// The internal tool behind `models.generateImages()`.
 pub(crate) const GENERATE_IMAGES_TOOL: &str = "pi.codemode.models.generateImages";
 
+const CLASSIFY_GLOBAL: &str = "models.classify";
+const GENERATE_IMAGES_GLOBAL: &str = "models.generateImages";
+
 /// `MODEL_CALLS`: the internal tool behind a script global
 /// (`models.classify` → [`CLASSIFY_TOOL`], `models.generateImages` →
 /// [`GENERATE_IMAGES_TOOL`]).
 pub(crate) fn model_call_tool(global: &str) -> Option<&'static str> {
     match global {
-        "models.classify" => Some(CLASSIFY_TOOL),
-        "models.generateImages" => Some(GENERATE_IMAGES_TOOL),
+        CLASSIFY_GLOBAL => Some(CLASSIFY_TOOL),
+        GENERATE_IMAGES_GLOBAL => Some(GENERATE_IMAGES_TOOL),
         _ => None,
     }
 }
 
 /// The globals of `MODEL_CALLS`, in `Object.keys` order.
-pub(crate) const MODEL_CALL_GLOBALS: [&str; 2] = ["models.classify", "models.generateImages"];
+pub(crate) const MODEL_CALL_GLOBALS: [&str; 2] = [CLASSIFY_GLOBAL, GENERATE_IMAGES_GLOBAL];
 
 /// The catalog functions, host globals of the `models` namespace.
 pub(crate) const CATALOG_GLOBALS: [&str; 3] = [
@@ -105,15 +108,12 @@ fn record(value: Option<&PiJsonValue>) -> Option<&serde_json::Map<String, PiJson
 
 /// `JSON.stringify(value)`; `undefined` for an absent value.
 fn stringify(value: Option<&PiJsonValue>) -> String {
-    match value {
-        None => "undefined".to_owned(),
-        Some(value) => match to_json(value) {
-            Ok(json) => json.to_string(),
-            // Parsed JSON is always strict JSON; serde's text is the closest
-            // rendering of anything else.
-            Err(_) => value.to_string(),
-        },
-    }
+    let Some(value) = value else {
+        return "undefined".to_owned();
+    };
+    // Parsed JSON is always strict JSON; serde's text is the closest
+    // rendering of anything else.
+    to_json(value).map_or_else(|_| value.to_string(), |json| json.to_string())
 }
 
 /// A script value in an error message: `undefined`, `a string`, `an array`,
@@ -330,10 +330,8 @@ pub(crate) async fn catalog_call(
     models: &Models,
     cx: &Context,
 ) -> Result<Option<JsonValue>, ModelsCallError> {
-    let list = match args.map(serde_json::Value::from) {
-        Some(PiJsonValue::Array(items)) => items,
-        Some(_) | None => Vec::new(),
-    };
+    let list = args.and_then(JsonValue::as_array).unwrap_or_default();
+    let list: Vec<_> = list.iter().map(PiJsonValue::from).collect();
     let (type_arg, provider, id) = (list.first(), list.get(1), list.get(2));
     if name == "models.getModelsOfType" {
         let found = models.get_models_of_type(to_model_type(type_arg)?, to_provider(provider)?);
@@ -373,11 +371,9 @@ pub(crate) async fn catalog_call(
 const CLASSIFIER_CONTEXT_SHAPE: &str = "{ state: { ... }, images?: [{ type: \"image\", data: <base64>, mimeType }], questions: { <id>: { type: \"choice\", instructions, criteria: { <label>: <meaning> } } | { type: \"score\", instructions, criteria: [<lowest level>, ..., <highest level>] } | { type: \"bool\", instructions, criteria: { true: <meaning>, false: <meaning> } } } }";
 
 fn is_image_block(value: &PiJsonValue) -> bool {
-    value.as_object().is_some_and(|block| {
-        block.get("type").and_then(PiJsonValue::as_str) == Some("image")
-            && block.get("data").is_some_and(PiJsonValue::is_string)
-            && block.get("mimeType").is_some_and(PiJsonValue::is_string)
-    })
+    value.get("type").and_then(PiJsonValue::as_str) == Some("image")
+        && value.get("data").is_some_and(PiJsonValue::is_string)
+        && value.get("mimeType").is_some_and(PiJsonValue::is_string)
 }
 
 fn is_strings<'a>(mut values: impl ExactSizeIterator<Item = &'a PiJsonValue>) -> bool {
@@ -489,10 +485,8 @@ fn check_images_context(context: Option<&PiJsonValue>) -> Result<(), ModelsCallE
         });
     };
     let is_text = |block: &PiJsonValue| {
-        block.as_object().is_some_and(|block| {
-            block.get("type").and_then(PiJsonValue::as_str) == Some("text")
-                && block.get("text").is_some_and(PiJsonValue::is_string)
-        })
+        block.get("type").and_then(PiJsonValue::as_str) == Some("text")
+            && block.get("text").is_some_and(PiJsonValue::is_string)
     };
     match blocks
         .iter()
@@ -556,12 +550,12 @@ fn resolve_model(
 /// the script, usage counted by the Harness.
 fn model_result<T: Serialize>(
     label: &str,
-    ok: bool,
     stop_reason: &str,
     error_message: Option<&str>,
     usage: Option<&Usage>,
     value: &T,
 ) -> SessionResult<ToolExecutionResult> {
+    let ok = stop_reason == "stop";
     let text = if ok {
         format!("{label} done")
     } else {
@@ -607,7 +601,6 @@ async fn classify(
     cx: Context,
     default: ClassifierDefault,
 ) -> SessionResult<ToolExecutionResult> {
-    const NAME: &str = "models.classify";
     let models = api.models();
     let model = match (args.get("model"), default) {
         (None | Some(PiJsonValue::Null), ClassifierDefault::Resolver(resolve)) => {
@@ -621,27 +614,25 @@ async fn classify(
                 .map_err(|error| SessionError::Other(Arc::from(error)))?
         }
         (model, ClassifierDefault::Unset | ClassifierDefault::Resolver(_)) => {
-            match resolve_model(NAME, ModelType::Classifier, model, &models)
+            match resolve_model(CLASSIFY_GLOBAL, ModelType::Classifier, model, &models)
                 .map_err(SessionError::other)?
             {
                 AnyModel::Classifier(model) => model,
                 other @ (AnyModel::Chat(_) | AnyModel::Image(_)) => {
-                    return Err(wrong_type(NAME, &other));
+                    return Err(wrong_type(CLASSIFY_GLOBAL, &other));
                 }
             }
         }
     };
     let context = args.get("context");
     check_classifier_context(context).map_err(SessionError::other)?;
-    let context: ClassifierContext = read_context(NAME, context)?;
+    let context: ClassifierContext = read_context(CLASSIFY_GLOBAL, context)?;
     let mut options = ModelsClassifierOptions::default();
     options.options.request.signal = cx.abort_signal();
     let result = models.classify(&model, &context, options).await;
-    let stop_reason = result.stop_reason.as_str();
     model_result(
         &format!("classify {}/{}", model.provider, model.id),
-        stop_reason == "stop",
-        stop_reason,
+        result.stop_reason.as_str(),
         result.error_message.as_deref(),
         result.usage.as_ref(),
         &result,
@@ -653,27 +644,29 @@ async fn generate_images(
     api: Arc<dyn ToolExecutionApi>,
     cx: Context,
 ) -> SessionResult<ToolExecutionResult> {
-    const NAME: &str = "models.generateImages";
     let models = api.models();
-    let resolved = resolve_model(NAME, ModelType::Image, args.get("model"), &models)
-        .map_err(SessionError::other)?;
+    let resolved = resolve_model(
+        GENERATE_IMAGES_GLOBAL,
+        ModelType::Image,
+        args.get("model"),
+        &models,
+    )
+    .map_err(SessionError::other)?;
     let model = match resolved {
         AnyModel::Image(model) => model,
         other @ (AnyModel::Chat(_) | AnyModel::Classifier(_)) => {
-            return Err(wrong_type(NAME, &other));
+            return Err(wrong_type(GENERATE_IMAGES_GLOBAL, &other));
         }
     };
     let context = args.get("context");
     check_images_context(context).map_err(SessionError::other)?;
-    let context: ImagesContext = read_context(NAME, context)?;
+    let context: ImagesContext = read_context(GENERATE_IMAGES_GLOBAL, context)?;
     let mut options = ModelsImagesOptions::default();
     options.options.request.signal = cx.abort_signal();
     let result = models.generate_images(&model, &context, options).await;
-    let stop_reason = result.stop_reason.as_str();
     model_result(
         &format!("generateImages {}/{}", model.provider, model.id),
-        stop_reason == "stop",
-        stop_reason,
+        result.stop_reason.as_str(),
         result.error_message.as_deref(),
         result.usage.as_ref(),
         &result,

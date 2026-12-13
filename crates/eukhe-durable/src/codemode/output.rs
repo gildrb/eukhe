@@ -106,7 +106,7 @@ fn utf16_len(text: &str) -> usize {
 /// The first `units` UTF-16 code units of `text`. A character the bound
 /// splits is left out: JS would keep its lone surrogate, which a Rust
 /// string cannot hold.
-fn utf16_prefix(text: &str, units: usize) -> &str {
+pub(super) fn utf16_prefix(text: &str, units: usize) -> &str {
     let mut count = 0;
     let mut end = 0;
     for (index, c) in text.char_indices() {
@@ -219,9 +219,14 @@ fn value_text(value: &JsonValue) -> String {
 /// Lay out the script's output so the model can tell items apart: with more
 /// than one text item, each starts with a `==> text N/M <==` line;
 /// `console` lines follow all other output in one `<console_output>` block.
-fn format_items(output: &[CodemodeOutputItem]) -> Vec<Item> {
+fn format_items(output: &[CodemodeOutputItem], value: Option<&JsonValue>) -> Vec<Item> {
+    let returned = value.map(|value| CodemodeOutputItem::Text {
+        text: value_text(value),
+        origin: TextOrigin::Script,
+    });
+    let output = output.iter().chain(&returned);
     let total = output
-        .iter()
+        .clone()
         .filter(|item| {
             matches!(
                 item,
@@ -503,26 +508,20 @@ pub(crate) async fn format_result<W: OutputFiles>(
     options: FormatOptions<'_>,
     files: &W,
 ) -> FormattedResult {
-    let mut output = result.output.clone();
-    let failure = match &result.ending {
-        CodemodeEnding::Completed { value, .. } => {
-            if let Some(value) = value {
-                output.push(CodemodeOutputItem::Text {
-                    text: value_text(value),
-                    origin: TextOrigin::Script,
-                });
-            }
-            None
+    let (mut items, status) = match &result.ending {
+        CodemodeEnding::Completed { value, .. } => (
+            format_items(&result.output, value.as_ref()),
+            "Script completed",
+        ),
+        CodemodeEnding::Failed(error) => {
+            let mut items = format_items(&result.output, None);
+            items.push(Item::Text(format!(
+                "Script error:\n{}",
+                format_error(error, options.calls)
+            )));
+            (items, "Script failed")
         }
-        CodemodeEnding::Failed(error) => Some(error),
     };
-    let mut items = format_items(&output);
-    if let Some(error) = failure {
-        items.push(Item::Text(format!(
-            "Script error:\n{}",
-            format_error(error, options.calls)
-        )));
-    }
     let generated = options.generated_images;
     if generated > 0 && !items.iter().any(|item| matches!(item, Item::Image { .. })) {
         let plural = if generated == 1 { "" } else { "s" };
@@ -541,11 +540,6 @@ pub(crate) async fn format_result<W: OutputFiles>(
     // After truncation, which joins the text items and moves images after
     // them, so each path stays next to its image.
     let content = join_adjacent_text(save_images(truncated, files).await);
-    let status = if failure.is_some() {
-        "Script failed"
-    } else {
-        "Script completed"
-    };
     let header = format!(
         "{status}\nWall time {} seconds\nOutput:\n",
         to_fixed_1(options.wall_ms / 1000.0)
