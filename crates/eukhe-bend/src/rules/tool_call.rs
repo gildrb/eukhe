@@ -19,7 +19,7 @@
 //! answers are the spec's (`tool_call_gate_is_spec`).
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Stepper};
+use crate::{expect_core, Entry, Stepper};
 
 /// Which attempt of a call opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,22 +106,14 @@ enum How {
 
 fn read_begin(reply: &str) -> Result<Begin, WireError> {
     let mut r = Reader::reply(reply)?;
-    let begin = match r.tag_of(2, "an open's record")? {
-        0 => Begin::Start,
-        // `tag_of` answers a tag below 2: this is 1.
-        _ => Begin::Clear,
-    };
+    let begin = r.choice("an open's record", &[Begin::Start, Begin::Clear])?;
     r.end()?;
     Ok(begin)
 }
 
 fn read_report(reply: &str) -> Result<bool, WireError> {
     let mut r = Reader::reply(reply)?;
-    let kept = match r.tag_of(2, "a report's answer: keep or refuse")? {
-        0 => true,
-        // `tag_of` answers a tag below 2: this is 1.
-        _ => false,
-    };
+    let kept = r.tag_of(2, "a report's answer: keep or refuse")? == 0;
     r.end()?;
     Ok(kept)
 }
@@ -129,12 +121,10 @@ fn read_report(reply: &str) -> Result<bool, WireError> {
 fn read_end(reply: &str) -> Result<Option<How>, WireError> {
     let mut r = Reader::reply(reply)?;
     let how = match r.tag_of(4, "an end's answer")? {
-        2 => Some(match r.tag_of(3, "a settle's ending")? {
-            0 => How::Finished,
-            1 => How::Failed,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => How::Cancelled,
-        }),
+        2 => Some(r.choice(
+            "a settle's ending",
+            &[How::Finished, How::Failed, How::Cancelled],
+        )?),
         3 => None,
         // Tags 0 and 1 answer a report.
         _ => {
@@ -344,47 +334,34 @@ pub fn stop<C>(call: Option<C>, cause: AbortCause, intent: Intent) -> Stop<C> {
     )
 }
 
-fn put_replay(request: &mut Writer, replay: Replay) {
+fn put_replay(request: &mut Writer, replay: Replay) -> &mut Writer {
     request.tag(match replay {
         Replay::Safe => 0,
         Replay::Unsafe => 1,
-    });
+    })
 }
 
 /// The tool as resolved now: 0 gone, 1 offered (its policy follows).
 fn put_now(request: &mut Writer, tool: Option<Replay>) {
-    match tool {
-        None => {
-            request.tag(0);
-        }
-        Some(replay) => {
-            request.tag(1);
-            put_replay(request, replay);
-        }
-    }
+    request.optional(tool, put_replay);
 }
 
 /// The gate's answer to the question `request` spells.
 fn ask(request: &mut Writer) -> Go {
-    let request = expect_core(Entry::ToolCall, request.finish());
-    let reply = expect_core(Entry::ToolCall, call(Entry::ToolCall, &request));
-    expect_core(Entry::ToolCall, read_go(&reply))
-}
-
-fn read_go(reply: &str) -> Result<Go, WireError> {
-    let mut r = Reader::reply(reply)?;
-    let go = match r.tag_of(7, "a gate's answer")? {
-        0 => Go::Run,
-        1 => Go::Missing,
-        2 => Go::Unavailable,
-        3 => Go::Rerun,
-        4 => Go::Interrupted,
-        5 => Go::Aborted,
-        // `tag_of` answers a tag below 7: this is 6.
-        _ => Go::Abandoned,
-    };
-    r.end()?;
-    Ok(go)
+    Entry::ToolCall.evaluate(request, |r| {
+        r.choice(
+            "a gate's answer",
+            &[
+                Go::Run,
+                Go::Missing,
+                Go::Unavailable,
+                Go::Rerun,
+                Go::Interrupted,
+                Go::Aborted,
+                Go::Abandoned,
+            ],
+        )
+    })
 }
 
 #[cfg(test)]

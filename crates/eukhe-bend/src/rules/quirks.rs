@@ -89,15 +89,13 @@ impl Book {
         let (stepper, reply) = Stepper::open(Entry::Quirks, &request.finish()?)?;
         let mut reply = Reader::reply(&reply)?;
         let compiles = reply.bool()?;
-        let count = reply.count()?;
-        let mut verdicts = Vec::with_capacity(count);
-        for _ in 0..count {
-            verdicts.push(match reply.tag_of(3, "a verdict")? {
+        let verdicts = reply.list(|reply| {
+            Ok(match reply.tag_of(3, "a verdict")? {
                 0 => Verdict::Fine,
                 1 => Verdict::UnknownDirective,
                 _ => Verdict::ClashesWith(reply.count()?),
-            });
-        }
+            })
+        })?;
         reply.end()?;
         Ok((compiles.then_some(Book { stepper }), verdicts))
     }

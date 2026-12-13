@@ -120,10 +120,7 @@ pub fn start(
     Entry::Scan.query(&mut request, |reply| {
         Ok(match reply.tag_of(2, "a scan start")? {
             0 => {
-                let order = match reply.tag_of(2, "an order")? {
-                    0 => Order::Ascending,
-                    _ => Order::Descending,
-                };
+                let order = reply.choice("an order", &[Order::Ascending, Order::Descending])?;
                 Start::Begin {
                     order,
                     after: reply.bool()?,

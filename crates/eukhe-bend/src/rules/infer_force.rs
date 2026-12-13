@@ -60,12 +60,10 @@ pub fn after(attempt: u32, retries: u32, reply: Reply) -> Step {
         .nat(u64::from(retries))
         .bool(reply == Reply::Called);
     Entry::InferForce.evaluate(&mut request, |reader| {
-        Ok(match reader.tag_of(3, "a forced call's step")? {
-            0 => Step::Called,
-            1 => Step::Retry,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Step::Failed,
-        })
+        reader.choice(
+            "a forced call's step",
+            &[Step::Called, Step::Retry, Step::Failed],
+        )
     })
 }
 

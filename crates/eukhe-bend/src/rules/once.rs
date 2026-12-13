@@ -256,15 +256,17 @@ fn read_life(reply: &str) -> Result<Life, WireError> {
 
 fn read_verdict(reply: &str) -> Result<Verdict, WireError> {
     let mut r = Reader::reply(reply)?;
-    let verdict = match r.tag_of(6, "a verdict")? {
-        0 => Verdict::Skip,
-        1 => Verdict::Launch,
-        2 => Verdict::Adopt,
-        3 => Verdict::Interrupt,
-        4 => Verdict::Abandon,
-        // `tag_of` answers a tag below 6: this is 5.
-        _ => Verdict::Settled,
-    };
+    let verdict = r.choice(
+        "a verdict",
+        &[
+            Verdict::Skip,
+            Verdict::Launch,
+            Verdict::Adopt,
+            Verdict::Interrupt,
+            Verdict::Abandon,
+            Verdict::Settled,
+        ],
+    )?;
     r.end()?;
     Ok(verdict)
 }

@@ -162,6 +162,16 @@ pub(crate) fn put_ask(w: &mut Writer, ask: Ask) {
     w.nat(ask.ms);
 }
 
+impl Use {
+    fn tag(self) -> u32 {
+        match self {
+            Self::Work => 0,
+            Self::Final => 1,
+            Self::Side => 2,
+        }
+    }
+}
+
 fn put_phase(w: &mut Writer, phase: Phase) {
     w.tag(match phase {
         Phase::Working => 0,
@@ -200,12 +210,10 @@ fn get_ask(r: &mut Reader<'_>) -> Result<Ask, WireError> {
 }
 
 fn get_phase(r: &mut Reader<'_>) -> Result<Phase, WireError> {
-    Ok(match r.tag_of(3, "a budget phase")? {
-        0 => Phase::Working,
-        1 => Phase::WrapUp,
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Phase::Exhausted,
-    })
+    r.choice(
+        "a budget phase",
+        &[Phase::Working, Phase::WrapUp, Phase::Exhausted],
+    )
 }
 
 pub(crate) fn get_acct(r: &mut Reader<'_>) -> Result<Acct, WireError> {
@@ -213,14 +221,12 @@ pub(crate) fn get_acct(r: &mut Reader<'_>) -> Result<Acct, WireError> {
     let spent = get_amt(r)?;
     let lent = get_amt(r)?;
     let over = get_amt(r)?;
-    let n = r.count()?;
-    let mut holds = Vec::with_capacity(n);
-    for _ in 0..n {
-        holds.push(Hold {
+    let holds = r.list(|r| {
+        Ok(Hold {
             id: r.nat()?,
             amt: get_amt(r)?,
-        });
-    }
+        })
+    })?;
     Ok(Acct {
         free,
         spent,
@@ -231,16 +237,24 @@ pub(crate) fn get_acct(r: &mut Reader<'_>) -> Result<Acct, WireError> {
     })
 }
 
+impl Dim {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, WireError> {
+        r.choice(
+            "a budget dimension",
+            &[
+                Self::Cost,
+                Self::Tokens,
+                Self::Time,
+                Self::Calls,
+                Self::Reqs,
+            ],
+        )
+    }
+}
+
 fn get_why(r: &mut Reader<'_>) -> Result<Why, WireError> {
     Ok(match r.tag_of(3, "a budget refusal")? {
-        0 => Why::Short(match r.tag_of(5, "a budget dimension")? {
-            0 => Dim::Cost,
-            1 => Dim::Tokens,
-            2 => Dim::Time,
-            3 => Dim::Calls,
-            // `tag_of` answers a tag below 5: this is 4.
-            _ => Dim::Reqs,
-        }),
+        0 => Why::Short(Dim::read(r)?),
         1 => Why::Held,
         // `tag_of` answers a tag below 3: this is 2.
         _ => Why::Stopped,
@@ -276,11 +290,7 @@ pub fn reserve(
 ) -> Result<Grant, Error> {
     Entry::Budget.try_decide(
         |w| {
-            w.tag(0).tag(match use_ {
-                Use::Work => 0,
-                Use::Final => 1,
-                Use::Side => 2,
-            });
+            w.tag(0).tag(use_.tag());
             put_phase(w, phase);
             w.nat(id).nat(now);
             put_ask(w, base);
@@ -434,11 +444,7 @@ pub fn share_start(
     until: u64,
 ) -> Result<usize, Error> {
     let mut request = Writer::new();
-    request.nat(n).tag(match use_ {
-        Use::Work => 0,
-        Use::Final => 1,
-        Use::Side => 2,
-    });
+    request.nat(n).tag(use_.tag());
     put_ask(&mut request, base);
     put_ask(&mut request, keep);
     put_ask(&mut request, want);

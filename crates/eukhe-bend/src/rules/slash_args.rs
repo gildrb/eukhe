@@ -6,7 +6,7 @@
 //! checked to fit a `u64`.
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, expect_core, Entry, Error};
+use crate::Entry;
 
 /// The name `/auto` was typed as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,24 +64,17 @@ const AUTO: u32 = 1;
 const WORDS: u32 = 2;
 const AUTONOMOUS: u32 = 4;
 
-fn ask(tag: u32, text: &str) -> Result<String, Error> {
-    Ok(call(
-        Entry::SlashArgs,
-        &Writer::new().tag(tag).str(text).finish()?,
-    )?)
-}
-
 /// What `/auto <args>` asks, typed as `name`.
 #[must_use]
 pub fn auto(name: AutoName, args: &str) -> AutoArgs {
-    expect_core(Entry::SlashArgs, auto_call(name, args))
+    Entry::SlashArgs.evaluate(Writer::new().tag(name_tag(name)).str(args), answer)
 }
 
 /// The one answer of the removed `/goal <args>`, whatever the args: the
 /// text pointing to `/auto`.
 #[must_use]
 pub fn goal_pointer(args: &str) -> String {
-    expect_core(Entry::SlashArgs, goal_pointer_call(args))
+    Entry::SlashArgs.evaluate(Writer::new().tag(GOAL).str(args), crate::wire::read_string)
 }
 
 /// The words of a command's argument text: whitespace splits outside
@@ -89,7 +82,7 @@ pub fn goal_pointer(args: &str) -> String {
 /// when empty.
 #[must_use]
 pub fn words(args: &str) -> Vec<String> {
-    expect_core(Entry::SlashArgs, words_call(args))
+    Entry::SlashArgs.evaluate(Writer::new().tag(WORDS).str(args), strings)
 }
 
 fn name_tag(name: AutoName) -> u32 {
@@ -97,22 +90,6 @@ fn name_tag(name: AutoName) -> u32 {
         AutoName::Auto => AUTO,
         AutoName::Autonomous => AUTONOMOUS,
     }
-}
-
-fn auto_call(name: AutoName, args: &str) -> Result<AutoArgs, Error> {
-    let reply = ask(name_tag(name), args)?;
-    let mut reader = Reader::reply(&reply)?;
-    let args = answer(&mut reader)?;
-    reader.end()?;
-    Ok(args)
-}
-
-fn goal_pointer_call(args: &str) -> Result<String, Error> {
-    let reply = ask(GOAL, args)?;
-    let mut reader = Reader::reply(&reply)?;
-    let pointer = reader.str()?.to_string();
-    reader.end()?;
-    Ok(pointer)
 }
 
 fn answer(reader: &mut Reader<'_>) -> Result<AutoArgs, WireError> {
@@ -126,14 +103,6 @@ fn answer(reader: &mut Reader<'_>) -> Result<AutoArgs, WireError> {
             text: reader.str()?.to_string(),
         },
     })
-}
-
-fn words_call(args: &str) -> Result<Vec<String>, Error> {
-    let reply = ask(WORDS, args)?;
-    let mut reader = Reader::reply(&reply)?;
-    let words = strings(&mut reader)?;
-    reader.end()?;
-    Ok(words)
 }
 
 fn options(reader: &mut Reader<'_>) -> Result<AutonomousOptions, WireError> {
@@ -159,14 +128,13 @@ fn options(reader: &mut Reader<'_>) -> Result<AutonomousOptions, WireError> {
 }
 
 fn limit(reader: &mut Reader<'_>) -> Result<Option<Limit>, WireError> {
-    if !reader.maybe()? {
-        return Ok(None);
-    }
-    Ok(Some(match reader.tag_of(2, "a limit")? {
-        0 => Limit::Unlimited,
-        // `tag_of` answers a tag below 2: this is 1.
-        _ => Limit::Value(digits(reader.str()?)?),
-    }))
+    reader.optional(|reader| {
+        Ok(match reader.tag_of(2, "a limit")? {
+            0 => Limit::Unlimited,
+            // `tag_of` answers a tag below 2: this is 1.
+            _ => Limit::Value(digits(reader.str()?)?),
+        })
+    })
 }
 
 fn maybe_digits(reader: &mut Reader<'_>) -> Result<Option<u64>, WireError> {

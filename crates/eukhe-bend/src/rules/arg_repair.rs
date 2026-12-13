@@ -238,10 +238,8 @@ fn decide(request: &str, args: Vec<Arg>) -> Result<Verdict, Error> {
             };
             arguments.insert(key, value);
         }
-        let count = reader.count()?;
-        let mut records = Vec::with_capacity(count);
-        for _ in 0..count {
-            records.push(if reader.tag_of(2, "an argument repair record")? == 0 {
+        let records = reader.list(|reader| {
+            Ok(if reader.tag_of(2, "an argument repair record")? == 0 {
                 Record::Alias {
                     from: reader.str()?.to_owned(),
                     to: reader.str()?.to_owned(),
@@ -254,8 +252,8 @@ fn decide(request: &str, args: Vec<Arg>) -> Result<Verdict, Error> {
                     .ok_or_else(|| malformed("the name of a value read"))?;
                 let (key, from, to) = coerced.swap_remove(at);
                 Record::Coercion { key, from, to }
-            });
-        }
+            })
+        })?;
         Verdict::Repaired { arguments, records }
     } else {
         Verdict::Rejected(match reader.tag_of(3, "an argument refusal")? {
@@ -265,11 +263,7 @@ fn decide(request: &str, args: Vec<Arg>) -> Result<Verdict, Error> {
             },
             1 => {
                 let key = reader.str()?.to_owned();
-                let count = reader.count()?;
-                let mut valid = Vec::with_capacity(count);
-                for _ in 0..count {
-                    valid.push(reader.str()?.to_owned());
-                }
+                let valid = reader.list(crate::wire::read_string)?;
                 Refusal::Unknown { key, valid }
             }
             // `tag_of` answers a tag below 3: this is 2.

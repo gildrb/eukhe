@@ -159,10 +159,7 @@ fn put_policy(request: &mut Writer, policy: Policy) {
 }
 
 fn get_policy(reply: &mut Reader<'_>) -> Result<Policy, WireError> {
-    Ok(match reply.tag_of(2, "a policy")? {
-        0 => Policy::FailFast,
-        _ => Policy::AllSettled,
-    })
+    reply.choice("a policy", &[Policy::FailFast, Policy::AllSettled])
 }
 
 fn put_outcome(request: &mut Writer, outcome: Outcome) {
@@ -178,13 +175,16 @@ fn put_outcome(request: &mut Writer, outcome: Outcome) {
 }
 
 fn get_outcome(reply: &mut Reader<'_>) -> Result<Outcome, WireError> {
-    let status = match reply.tag_of(5, "an outcome")? {
-        0 => Status::Completed,
-        1 => Status::Failed,
-        2 => Status::Aborted,
-        3 => Status::Orphaned,
-        _ => Status::Faulted,
-    };
+    let status = reply.choice(
+        "an outcome",
+        &[
+            Status::Completed,
+            Status::Failed,
+            Status::Aborted,
+            Status::Orphaned,
+            Status::Faulted,
+        ],
+    )?;
     Ok(Outcome {
         status,
         payload: reply.nat()?,
@@ -283,11 +283,7 @@ fn put_mark(request: &mut Writer, mark: Mark) {
 }
 
 fn get_mark(reply: &mut Reader<'_>) -> Result<Mark, WireError> {
-    Ok(match reply.tag_of(3, "a mark")? {
-        0 => Mark::Clear,
-        1 => Mark::Restart,
-        _ => Mark::Request,
-    })
+    reply.choice("a mark", &[Mark::Clear, Mark::Restart, Mark::Request])
 }
 
 /// The state after `event`, or why it does not apply (`Tl.step`): a
@@ -308,12 +304,15 @@ pub fn step(state: State, event: Event) -> Result<Result<State, Refusal>, Error>
     put_event(&mut request, event);
     Entry::TaskLife.query(&mut request, |reply| {
         Ok(match reply.tag_of(2, "a step")? {
-            0 => Err(match reply.tag_of(4, "a refusal")? {
-                0 => Refusal::Ended,
-                1 => Refusal::Held,
-                2 => Refusal::NotRunning,
-                _ => Refusal::NotHeld,
-            }),
+            0 => Err(reply.choice(
+                "a refusal",
+                &[
+                    Refusal::Ended,
+                    Refusal::Held,
+                    Refusal::NotRunning,
+                    Refusal::NotHeld,
+                ],
+            )?),
             _ => Ok(get_state(reply)?),
         })
     })

@@ -53,11 +53,7 @@ pub fn verdict(parts: &[StepPart]) -> (ShellEffects, Verdict) {
     }
     Entry::Shell.evaluate(&mut request, |reader| {
         let effects = read_effects(reader)?;
-        let verdict = match reader.tag_of(2, "a step's verdict")? {
-            0 => Verdict::Runs,
-            // `tag_of` answers a tag below 2: this is 1.
-            _ => Verdict::Refused,
-        };
+        let verdict = reader.choice("a step's verdict", &[Verdict::Runs, Verdict::Refused])?;
         Ok((effects, verdict))
     })
 }

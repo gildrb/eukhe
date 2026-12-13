@@ -6,8 +6,8 @@
 
 use eukhe_types::undo::DiffScope;
 
-use crate::wire::{Reader, WireError, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::{WireError, Writer};
+use crate::{Entry, Error};
 
 /// What happens to the snapshots (`U.Ev`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,32 +106,31 @@ pub fn step(state: &Snapshots, event: Event) -> Result<(Snapshots, Act), Error> 
         request.nat(*turn);
     }
     request.nat(maybe_code(state.base)).nat(event_code(event));
-    let reply = call(Entry::Undo, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let act = match reader.tag_of(5, "an undo answer")? {
-        0 => Act::Took,
-        1 => Act::Restore {
-            turn: reader.nat()?,
-        },
-        2 => Act::Refused,
-        3 => Act::Compare {
-            turn: reader.nat()?,
-        },
-        _ => Act::NoSnapshot,
-    };
-    let count = reader.count()?;
-    let live = (0..count)
-        .map(|_| reader.nat())
-        .collect::<Result<Vec<u64>, WireError>>()?;
-    let base = match reader.nat()? {
-        0 => None,
-        code => Some(code - 1),
-    };
-    reader.end()?;
-    Ok((Snapshots { live, base }, act))
+    Entry::Undo.query(&mut request, |reader| {
+        let act = match reader.tag_of(5, "an undo answer")? {
+            0 => Act::Took,
+            1 => Act::Restore {
+                turn: reader.nat()?,
+            },
+            2 => Act::Refused,
+            3 => Act::Compare {
+                turn: reader.nat()?,
+            },
+            _ => Act::NoSnapshot,
+        };
+        let count = reader.count()?;
+        let live = (0..count)
+            .map(|_| reader.nat())
+            .collect::<Result<Vec<u64>, WireError>>()?;
+        let base = match reader.nat()? {
+            0 => None,
+            code => Some(code - 1),
+        };
+        Ok((Snapshots { live, base }, act))
+    })
 }
 
-fn row_request(tag: u32, rows: &[Row]) -> Result<String, WireError> {
+fn row_codes(tag: u32, rows: &[Row]) -> Result<Vec<u64>, Error> {
     let mut request = Writer::new();
     request.tag(tag).count(rows.len().saturating_mul(3));
     for row in rows {
@@ -143,25 +142,9 @@ fn row_request(tag: u32, rows: &[Row]) -> Result<String, WireError> {
                 Reach::Held => 1,
             });
     }
-    request.finish()
-}
-
-fn row_codes(tag: u32, rows: &[Row]) -> Result<Vec<u64>, Error> {
-    let reply = call(Entry::Undo, &row_request(tag, rows)?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let count = reader.count()?;
-    if count != rows.len() {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "one answer per row",
-        }
-        .into());
-    }
-    let codes = (0..count)
-        .map(|_| reader.nat())
-        .collect::<Result<Vec<u64>, WireError>>()?;
-    reader.end()?;
-    Ok(codes)
+    Entry::Undo.query(&mut request, |reader| {
+        reader.one_per(rows.len(), "one answer per row", crate::wire::read_nat)
+    })
 }
 
 /// What `/undo` does to each row, in order.

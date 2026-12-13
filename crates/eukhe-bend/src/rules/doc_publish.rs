@@ -41,12 +41,7 @@ pub fn step(rebases: u32, seen: Seen) -> Step {
         Seen::Moved => 2,
     };
     Entry::DocPublish.evaluate(Writer::new().u32(rebases).tag(tag), |reader| {
-        Ok(match reader.tag_of(3, "a publish step")? {
-            0 => Step::Place,
-            1 => Step::Rebase,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Step::Refuse,
-        })
+        reader.choice("a publish step", &[Step::Place, Step::Rebase, Step::Refuse])
     })
 }
 

@@ -7,7 +7,7 @@
 //! result sends every text block unchanged and each image as one text
 //! line, in order; a successful result sends its blocks unchanged.
 
-use crate::wire::{WireError, Writer};
+use crate::wire::Writer;
 use crate::Entry;
 
 /// What a block of a tool result's content is.
@@ -39,22 +39,14 @@ pub fn sent(is_error: bool, blocks: &[Block]) -> Vec<Sent> {
         });
     }
     Entry::ToolResult.evaluate(&mut request, |reader| {
-        if reader.count()? != blocks.len() {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "one answer per block",
-            });
-        }
-        let mut answers = Vec::with_capacity(blocks.len());
-        for _ in blocks {
+        reader.one_per(blocks.len(), "one answer per block", |reader| {
             // tag_of refuses a tag past 1: 0 keeps the block, 1 holds a line.
-            answers.push(if reader.tag_of(2, "a block's answer")? == 0 {
+            Ok(if reader.tag_of(2, "a block's answer")? == 0 {
                 Sent::Keep
             } else {
                 Sent::Line(reader.str()?.to_owned())
-            });
-        }
-        Ok(answers)
+            })
+        })
     })
 }
 

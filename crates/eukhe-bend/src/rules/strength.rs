@@ -135,19 +135,10 @@ impl Gauge {
     }
 }
 
-fn write_gauges(request: &mut Writer, gauges: &[Gauge]) {
+pub(super) fn write_gauges(request: &mut Writer, gauges: &[Gauge]) {
     request.count(gauges.len());
     for gauge in gauges {
         gauge.write(request);
-    }
-}
-
-fn verify_label_tag(label: VerifyLabel) -> u32 {
-    match label {
-        VerifyLabel::Verified => 0,
-        VerifyLabel::Failed => 1,
-        VerifyLabel::Unverified => 2,
-        VerifyLabel::Passed => 3,
     }
 }
 
@@ -178,14 +169,16 @@ pub enum Label {
 
 impl Label {
     pub(super) fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
-        Ok(match reader.tag_of(5, "a label")? {
-            0 => Label::Verified,
-            1 => Label::Failed,
-            2 => Label::Unverified,
-            3 => Label::Passed,
-            // `tag_of` answers a tag below 5: this is 4.
-            _ => Label::Uncertified,
-        })
+        reader.choice(
+            "a label",
+            &[
+                Self::Verified,
+                Self::Failed,
+                Self::Unverified,
+                Self::Passed,
+                Self::Uncertified,
+            ],
+        )
     }
 }
 
@@ -207,10 +200,7 @@ pub enum Step {
 /// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn settle(ended: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Step, Error> {
     let mut request = Writer::new();
-    request
-        .tag(0)
-        .tag(verify_label_tag(ended))
-        .nat(now.min(NAT_MAX));
+    request.tag(0).tag(ended.tag()).nat(now.min(NAT_MAX));
     write_gauges(&mut request, gauges);
     Entry::Strength.query(&mut request, |reader| {
         Ok(match reader.tag_of(2, "a strength step")? {
@@ -230,10 +220,7 @@ pub fn settle(ended: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Step, Er
 /// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn label(label: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Label, Error> {
     let mut request = Writer::new();
-    request
-        .tag(1)
-        .tag(verify_label_tag(label))
-        .nat(now.min(NAT_MAX));
+    request.tag(1).tag(label.tag()).nat(now.min(NAT_MAX));
     write_gauges(&mut request, gauges);
     Entry::Strength.query(&mut request, Label::read)
 }
@@ -271,11 +258,7 @@ pub fn record(
     write_gauges(&mut request, gauges);
     Entry::Strength.query(&mut request, |reader| {
         let admitted = reader.bool()?;
-        let count = reader.count()?;
-        let mut after = Vec::with_capacity(count);
-        for _ in 0..count {
-            after.push(Gauge::read(reader)?);
-        }
+        let after = reader.list(Gauge::read)?;
         Ok((admitted, after))
     })
 }
@@ -290,13 +273,15 @@ pub fn strength(now: u64, gauge: Gauge) -> Result<Strength, Error> {
     request.tag(4).nat(now.min(NAT_MAX));
     gauge.write(&mut request);
     Entry::Strength.query(&mut request, |reader| {
-        Ok(match reader.tag_of(4, "a strength")? {
-            0 => Strength::Strong,
-            1 => Strength::Weak,
-            2 => Strength::Unshown,
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => Strength::Free,
-        })
+        reader.choice(
+            "a strength",
+            &[
+                Strength::Strong,
+                Strength::Weak,
+                Strength::Unshown,
+                Strength::Free,
+            ],
+        )
     })
 }
 

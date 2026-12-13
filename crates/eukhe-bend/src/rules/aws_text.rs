@@ -66,11 +66,10 @@ pub fn base64(text: &str) -> Base64 {
         request.str(chunk);
     }
     Entry::AwsText.evaluate(&mut request, |reader| {
-        Ok(match reader.tag_of(3, "a base64 verdict")? {
-            0 => Base64::Valid,
-            1 => Base64::BadPadding,
-            _ => Base64::Invalid,
-        })
+        reader.choice(
+            "a base64 verdict",
+            &[Base64::Valid, Base64::BadPadding, Base64::Invalid],
+        )
     })
 }
 
@@ -104,11 +103,7 @@ pub fn without_fips(region: &str) -> String {
 /// A `Maybe` index below `below`.
 fn index_answer(request: &mut Writer, below: u32) -> Option<usize> {
     Entry::AwsText.evaluate(request, |reader| {
-        Ok(if reader.maybe()? {
-            Some(reader.tag_of(below, "an index")? as usize)
-        } else {
-            None
-        })
+        reader.optional(|r| Ok(r.tag_of(below, "an index")? as usize))
     })
 }
 

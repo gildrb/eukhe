@@ -193,26 +193,30 @@ fn read_git(reader: &mut Reader<'_>) -> Result<Git, WireError> {
 }
 
 fn read_flaw(reader: &mut Reader<'_>) -> Result<Flaw, WireError> {
-    let part = match reader.tag_of(6, "a source part")? {
-        0 => Part::GitHost,
-        1 => Part::GitPath,
-        2 => Part::GitRef,
-        3 => Part::CloneUrl,
-        4 => Part::NpmSpec,
-        // `tag_of` answers a tag below 6: this is 5.
-        _ => Part::NpmName,
-    };
-    let defect = match reader.tag_of(8, "a source defect")? {
-        0 => Defect::Empty,
-        1 => Defect::EmptySegment,
-        2 => Defect::DotSegment,
-        3 => Defect::DrivePrefix,
-        4 => Defect::Backslash,
-        5 => Defect::ControlCharacter,
-        6 => Defect::LeadingDash,
-        // `tag_of` answers a tag below 8: this is 7.
-        _ => Defect::Slash,
-    };
+    let part = reader.choice(
+        "a source part",
+        &[
+            Part::GitHost,
+            Part::GitPath,
+            Part::GitRef,
+            Part::CloneUrl,
+            Part::NpmSpec,
+            Part::NpmName,
+        ],
+    )?;
+    let defect = reader.choice(
+        "a source defect",
+        &[
+            Defect::Empty,
+            Defect::EmptySegment,
+            Defect::DotSegment,
+            Defect::DrivePrefix,
+            Defect::Backslash,
+            Defect::ControlCharacter,
+            Defect::LeadingDash,
+            Defect::Slash,
+        ],
+    )?;
     Ok(Flaw { part, defect })
 }
 

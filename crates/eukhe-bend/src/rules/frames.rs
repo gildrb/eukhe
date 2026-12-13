@@ -63,14 +63,16 @@ pub fn admit(max: usize, id: Id, length: Length, typed: Typed) -> Verdict {
         Typed::NotServed => request.tag(1).bool(false),
     };
     Entry::Frames.evaluate(&mut request, |reader| {
-        Ok(match reader.tag_of(5, "a frame's verdict")? {
-            0 => Verdict::Serve,
-            1 => Verdict::Duplicate,
-            2 => Verdict::Oversize,
-            3 => Verdict::Kindless,
-            // `tag_of` answers a tag below 5: this is 4.
-            _ => Verdict::NotServed,
-        })
+        reader.choice(
+            "a frame's verdict",
+            &[
+                Verdict::Serve,
+                Verdict::Duplicate,
+                Verdict::Oversize,
+                Verdict::Kindless,
+                Verdict::NotServed,
+            ],
+        )
     })
 }
 

@@ -170,12 +170,7 @@ pub fn step(wake: Wake, delivery: Delivery, event: Event) -> Stepped {
         });
     Entry::WaitAny.evaluate(&mut request, |reader| {
         let watchers = reader.nat()?;
-        let phase = match reader.tag_of(3, "a delivery phase")? {
-            0 => Phase::Live,
-            1 => Phase::Kept,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Phase::Sent,
-        };
+        let phase = reader.choice("a delivery phase", &[Phase::Live, Phase::Kept, Phase::Sent])?;
         Ok(Stepped {
             delivery: Delivery { watchers, phase },
             delivered: reader.tag_of(2, "a delivery count")? == 1,

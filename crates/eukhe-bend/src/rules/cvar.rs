@@ -90,9 +90,7 @@ impl Opaque {
         let mut r = Reader::reply(reply)?;
         let tag = r.tag_of(3, "an expansion")?;
         let out = if tag == 0 {
-            let count = r.count()?;
-            let mut commands = Vec::with_capacity(count);
-            for _ in 0..count {
+            Ok(r.list(|r| {
                 if r.tag_of(4, "a command")? != 1 {
                     return Err(WireError::Malformed {
                         at: 0,
@@ -100,13 +98,11 @@ impl Opaque {
                     });
                 }
                 let i = r.count()?;
-                let command = self.kept.get(i).ok_or(WireError::Malformed {
+                self.kept.get(i).cloned().ok_or(WireError::Malformed {
                     at: 0,
                     expected: "the place of a command kept aside",
-                })?;
-                commands.push(command.clone());
-            }
-            Ok(commands)
+                })
+            })?)
         } else if tag == 1 {
             Err(ExpandError::Cycle {
                 alias: self.name(r.nat()?)?,

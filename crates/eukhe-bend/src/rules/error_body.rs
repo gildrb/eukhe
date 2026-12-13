@@ -35,14 +35,7 @@ pub struct Shown<'a> {
 }
 
 fn put_text(writer: &mut Writer, text: Option<&str>) {
-    match text {
-        Some(text) => {
-            writer.some().str(wire_text(text));
-        }
-        None => {
-            writer.none();
-        }
-    }
+    writer.optional(text.map(wire_text), Writer::str);
 }
 
 fn put_probe(writer: &mut Writer, probe: Probe<'_>) {

@@ -343,12 +343,10 @@ fn put_event(w: &mut Writer, e: &Event) {
 fn read_answer(reply: &str) -> Result<Result<Outcome, Refusal>, WireError> {
     let mut r = Reader::reply(reply)?;
     let answer = if r.tag_of(2, "an answer: taken or refused")? == 0 {
-        let effect = match r.tag_of(3, "an effect")? {
-            0 => Effect::Nothing,
-            1 => Effect::Commit,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Effect::Reset,
-        };
+        let effect = r.choice(
+            "an effect",
+            &[Effect::Nothing, Effect::Commit, Effect::Reset],
+        )?;
         let stopped = r.bool()?;
         Ok(Outcome { effect, stopped })
     } else {
@@ -370,11 +368,7 @@ fn get_config(r: &mut Reader<'_>) -> Result<Config, WireError> {
     let goal = r.str()?.to_string();
     let metric = r.str()?.to_string();
     let unit = r.str()?.to_string();
-    let direction = if r.tag_of(2, "a direction")? == 0 {
-        Direction::Lower
-    } else {
-        Direction::Higher
-    };
+    let direction = r.choice("a direction", &[Direction::Lower, Direction::Higher])?;
     let secondary = get_strs(r)?;
     let scope = get_strs(r)?;
     let off_limits = get_strs(r)?;
@@ -393,13 +387,15 @@ fn get_config(r: &mut Reader<'_>) -> Result<Config, WireError> {
 }
 
 fn get_status(r: &mut Reader<'_>) -> Result<Status, WireError> {
-    Ok(match r.tag_of(4, "a status")? {
-        0 => Status::Keep,
-        1 => Status::Discard,
-        2 => Status::Crash,
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => Status::ChecksFailed,
-    })
+    r.choice(
+        "a status",
+        &[
+            Status::Keep,
+            Status::Discard,
+            Status::Crash,
+            Status::ChecksFailed,
+        ],
+    )
 }
 
 /// A metric: its sign, its digits (each a `Nat` below 10, at most 15 of
@@ -464,11 +460,7 @@ fn read_snapshot(reply: &str) -> Result<Snapshot, WireError> {
     let mut r = Reader::reply(reply)?;
     let config = r.optional(get_config)?;
     let segment = r.u32()?;
-    let mode = if r.tag_of(2, "a mode")? == 0 {
-        Mode::On
-    } else {
-        Mode::Off
-    };
+    let mode = r.choice("a mode", &[Mode::On, Mode::Off])?;
     let n = r.count()?;
     let runs = (0..n)
         .map(|_| get_row(&mut r))

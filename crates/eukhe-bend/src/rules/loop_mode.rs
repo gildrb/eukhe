@@ -15,7 +15,7 @@ use eukhe_types::loop_mode::{
 };
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// How a turn of the loop settled. The user's interrupt is no outcome: it
 /// is [`LoopEvent::Abort`], the one event that pauses a loop.
@@ -164,31 +164,30 @@ pub fn step(state: &LoopState, event: &LoopEvent) -> Result<(LoopState, LoopAct)
             w.tag(6);
         }
     }
-    let reply = call(Entry::Loop, &w.finish()?)?;
-    let mut r = Reader::reply(&reply)?;
-    let next = read_state(&mut r)?;
-    let act = match r.tag_of(7, "a loop act")? {
-        0 => LoopAct::Rest,
-        1 => LoopAct::Submit {
-            iteration: r.nat()?,
-            text: r.str()?.to_owned(),
-        },
-        2 => LoopAct::Adopt {
-            iteration: r.nat()?,
-        },
-        3 => LoopAct::Judge {
-            iteration: r.nat()?,
-        },
-        4 => LoopAct::Resume {
-            iteration: r.nat()?,
-            text: r.str()?.to_owned(),
-        },
-        5 => LoopAct::Report(read_end(&mut r)?),
-        // `tag_of` answers a tag below 7: this is 6.
-        _ => LoopAct::Defer,
-    };
-    r.end()?;
-    Ok((next, act))
+    Entry::Loop.query(&mut w, |r| {
+        let next = read_state(r)?;
+        let act = match r.tag_of(7, "a loop act")? {
+            0 => LoopAct::Rest,
+            1 => LoopAct::Submit {
+                iteration: r.nat()?,
+                text: r.str()?.to_owned(),
+            },
+            2 => LoopAct::Adopt {
+                iteration: r.nat()?,
+            },
+            3 => LoopAct::Judge {
+                iteration: r.nat()?,
+            },
+            4 => LoopAct::Resume {
+                iteration: r.nat()?,
+                text: r.str()?.to_owned(),
+            },
+            5 => LoopAct::Report(read_end(r)?),
+            // `tag_of` answers a tag below 7: this is 6.
+            _ => LoopAct::Defer,
+        };
+        Ok((next, act))
+    })
 }
 
 /// What `evidence` says of the stop condition of `condition`: a command's
@@ -203,17 +202,17 @@ pub fn verdict(condition: &LoopCondition, evidence: LoopEvidence) -> Result<Loop
     w.tag(if condition.stated { SAID } else { VERDICT })
         .bool(condition.until);
     put_evidence(&mut w, evidence);
-    let reply = call(Entry::Loop, &w.finish()?)?;
-    let mut r = Reader::reply(&reply)?;
-    let verdict = match r.tag_of(4, "a loop verdict")? {
-        0 => LoopVerdict::Confirmed,
-        1 => LoopVerdict::Refuted,
-        2 => LoopVerdict::Broken,
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => LoopVerdict::Unjudged,
-    };
-    r.end()?;
-    Ok(verdict)
+    Entry::Loop.query(&mut w, |r| {
+        r.choice(
+            "a loop verdict",
+            &[
+                LoopVerdict::Confirmed,
+                LoopVerdict::Refuted,
+                LoopVerdict::Broken,
+                LoopVerdict::Unjudged,
+            ],
+        )
+    })
 }
 
 /// How the text after `--until` (`until`) or `--while` reads.
@@ -246,10 +245,7 @@ pub fn classify(text: &ConditionText<'_>) -> Result<LoopCondition, Error> {
         .str(text.raw)
         .bool(text.quoted)
         .bool(text.found);
-    let reply = call(Entry::Loop, &w.finish()?)?;
-    let mut r = Reader::reply(&reply)?;
-    let condition = read_condition(&mut r)?;
-    r.end()?;
+    let condition = Entry::Loop.query(&mut w, read_condition)?;
     Ok(condition.ok_or(WireError::Malformed {
         at: 0,
         expected: "a loop condition",
@@ -340,20 +336,18 @@ fn end_tag(end: LoopEnd) -> u32 {
 }
 
 fn read_end(r: &mut Reader<'_>) -> Result<LoopEnd, WireError> {
-    Ok(match r.tag_of(7, "a loop end")? {
-        0 => LoopEnd::Satisfied,
-        1 => LoopEnd::CheckBroke,
-        2 => LoopEnd::OutOfTurns,
-        3 => LoopEnd::OutOfTime,
-        4 => LoopEnd::TurnsFailed,
-        5 => LoopEnd::OutOfBudget,
-        // `tag_of` answers a tag below 7: this is 6.
-        _ => LoopEnd::Stopped,
-    })
-}
-
-fn read_maybe_nat(r: &mut Reader<'_>) -> Result<Option<u64>, WireError> {
-    Ok(if r.maybe()? { Some(r.nat()?) } else { None })
+    r.choice(
+        "a loop end",
+        &[
+            LoopEnd::Satisfied,
+            LoopEnd::CheckBroke,
+            LoopEnd::OutOfTurns,
+            LoopEnd::OutOfTime,
+            LoopEnd::TurnsFailed,
+            LoopEnd::OutOfBudget,
+            LoopEnd::Stopped,
+        ],
+    )
 }
 
 fn put_state(w: &mut Writer, state: &LoopState) {
@@ -394,8 +388,8 @@ fn read_state(r: &mut Reader<'_>) -> Result<LoopState, WireError> {
         _ => LoopPhase::Ended { end: read_end(r)? },
     };
     let iteration = r.nat()?;
-    let remaining = read_maybe_nat(r)?;
-    let deadline_ms = read_maybe_nat(r)?;
+    let remaining = r.optional(Reader::nat)?;
+    let deadline_ms = r.optional(Reader::nat)?;
     let condition = read_condition(r)?;
     let prompt = r.str()?.to_owned();
     let failures = r.nat()?;

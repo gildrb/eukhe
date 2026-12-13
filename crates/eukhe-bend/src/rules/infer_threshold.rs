@@ -10,7 +10,7 @@
 //! decodes the decision.
 
 use crate::wire::{Reader, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error};
+use crate::Entry;
 
 /// The threshold a request compacts at (`Over`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,10 +98,6 @@ impl Compaction {
     /// (`plan`).
     #[must_use]
     pub fn plan(self, range: &Range<'_>) -> Plan {
-        expect_core(Entry::InferThreshold, self.plan_call(range))
-    }
-
-    fn plan_call(self, range: &Range<'_>) -> Result<Plan, Error> {
         let mut request = Writer::new();
         request
             .bool(self.enabled)
@@ -121,17 +117,14 @@ impl Compaction {
         for cut in range.cuts {
             request.nat((*cut).min(NAT_MAX));
         }
-        let reply = call(Entry::InferThreshold, &request.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let over = match reader.tag_of(3, "a compaction threshold")? {
-            0 => Over::Under,
-            1 => Over::Background,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Over::Blocking,
-        };
-        let cut = reader.optional(Reader::nat)?;
-        reader.end()?;
-        Ok(Plan { over, cut })
+        Entry::InferThreshold.evaluate(&mut request, |reader| {
+            let over = reader.choice(
+                "a compaction threshold",
+                &[Over::Under, Over::Background, Over::Blocking],
+            )?;
+            let cut = reader.optional(Reader::nat)?;
+            Ok(Plan { over, cut })
+        })
     }
 }
 

@@ -64,13 +64,10 @@ pub fn socket_dir(node: Node, owner_uid: u32, own_uid: u32, mode: u32) -> DirVer
             0 => DirVerdict::Create(mode_of(reader)?),
             1 => DirVerdict::Use,
             // `tag_of` answers a tag below 3: this is 2.
-            _ => DirVerdict::Refuse(match reader.tag_of(4, "why a socket dir is refused")? {
-                0 => Why::Link,
-                1 => Why::NotDir,
-                2 => Why::Owner,
-                // `tag_of` answers a tag below 4: this is 3.
-                _ => Why::Mode,
-            }),
+            _ => DirVerdict::Refuse(reader.choice(
+                "why a socket dir is refused",
+                &[Why::Link, Why::NotDir, Why::Owner, Why::Mode],
+            )?),
         })
     })
 }
@@ -155,13 +152,10 @@ pub fn session_cwd(cwd: Option<&str>, stat: Stat) -> Result<Cwd, Error> {
         Stat::Dir => 2,
     });
     Entry::Fsmode.query(&mut request, |reader| {
-        Ok(match reader.tag_of(4, "a working dir verdict")? {
-            0 => Cwd::Opened,
-            1 => Cwd::NeedsCwd,
-            2 => Cwd::Gone,
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => Cwd::NotDir,
-        })
+        reader.choice(
+            "a working dir verdict",
+            &[Cwd::Opened, Cwd::NeedsCwd, Cwd::Gone, Cwd::NotDir],
+        )
     })
 }
 

@@ -65,11 +65,7 @@ pub fn content(loaded: Loaded) -> Result<Content, Error> {
         .nat(loaded.version)
         .bool(loaded.staged);
     Entry::DocPlan.query(&mut request, |reply| {
-        Ok(match reply.tag_of(3, "a content")? {
-            0 => Content::Kept,
-            1 => Content::Base,
-            _ => Content::Delta,
-        })
+        reply.choice("a content", &[Content::Kept, Content::Base, Content::Delta])
     })
 }
 

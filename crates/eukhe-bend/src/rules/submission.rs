@@ -116,10 +116,7 @@ pub fn step(sub: Sub, change: Change) -> Result<Out, Error> {
         Ok(match reply.tag_of(3, "an outcome")? {
             0 => Out::Stays,
             1 => Out::Moves(get_sub(reply)?),
-            _ => Out::Refused(match reply.tag_of(2, "a refusal")? {
-                0 => Why::NotQueued,
-                _ => Why::NotPlacedInput,
-            }),
+            _ => Out::Refused(reply.choice("a refusal", &[Why::NotQueued, Why::NotPlacedInput])?),
         })
     })
 }

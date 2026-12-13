@@ -87,12 +87,9 @@ pub fn admit(message: &Message<'_>) -> Admission {
         if reader.tag_of(2, "a kin verdict")? != 0 {
             return Ok(Admission::Refuse(reader.str()?.to_owned()));
         }
-        Ok(Admission::Admit(
-            match reader.tag_of(2, "a kin relation")? {
-                0 => Relation::Parent,
-                _ => Relation::Child,
-            },
-        ))
+        reader
+            .choice("a kin relation", &[Relation::Parent, Relation::Child])
+            .map(Admission::Admit)
     })
 }
 
@@ -106,11 +103,10 @@ pub fn land(state: TargetState) -> Landing {
         TargetState::Parked => 2,
     };
     Entry::Kin.evaluate(Writer::new().tag(1).tag(code), |reader| {
-        Ok(match reader.tag_of(3, "a kin landing")? {
-            0 => Landing::Queue,
-            1 => Landing::Deliver,
-            _ => Landing::WakeThenDeliver,
-        })
+        reader.choice(
+            "a kin landing",
+            &[Landing::Queue, Landing::Deliver, Landing::WakeThenDeliver],
+        )
     })
 }
 

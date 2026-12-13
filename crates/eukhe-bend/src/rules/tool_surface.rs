@@ -61,12 +61,7 @@ fn question(tag: u32, values: &[u64], last: u64) -> Writer {
 }
 
 fn read_nats(reader: &mut Reader<'_>) -> Result<Vec<u64>, WireError> {
-    let count = reader.count()?;
-    let mut xs = Vec::with_capacity(count);
-    for _ in 0..count {
-        xs.push(reader.nat()?);
-    }
-    Ok(xs)
+    reader.list(Reader::nat)
 }
 
 #[cfg(test)]

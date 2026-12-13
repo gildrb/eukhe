@@ -211,54 +211,36 @@ fn class_of(tag: u64) -> Option<Class> {
 
 fn read_classes(reply: &str) -> Result<Vec<Class>, Error> {
     let mut reader = Reader::reply(reply)?;
-    let count = reader.count()?;
-    let mut classes = Vec::with_capacity(count);
-    for _ in 0..count {
+    let classes = reader.list(|reader| {
         let tag = reader.nat()?;
-        classes.push(class_of(tag).ok_or(crate::wire::WireError::Malformed {
+        class_of(tag).ok_or(crate::wire::WireError::Malformed {
             at: 0,
             expected: "a class tag",
-        })?);
-    }
+        })
+    })?;
     reader.end()?;
     Ok(classes)
 }
 
 fn read_tokens(reply: &str, expected: usize) -> Result<Vec<Token>, Error> {
     let mut reader = Reader::reply(reply)?;
-    let count = reader.count()?;
-    if count != expected {
-        return Err(crate::wire::WireError::Malformed {
-            at: 0,
-            expected: "one token per value",
-        }
-        .into());
-    }
-    let mut tokens = Vec::with_capacity(count);
-    for _ in 0..count {
-        tokens.push(match reader.nat()? {
+    let tokens = reader.one_per(expected, "one token per value", |reader| {
+        Ok(match reader.nat()? {
             0 => Token::OneWay,
             index => Token::Mapped(index),
-        });
-    }
+        })
+    })?;
     reader.end()?;
     Ok(tokens)
 }
 
 fn read_values(reply: &str, expected: usize) -> Result<Vec<Option<String>>, Error> {
     let mut reader = Reader::reply(reply)?;
-    let count = reader.count()?;
-    if count != expected {
-        return Err(crate::wire::WireError::Malformed {
-            at: 0,
-            expected: "one value per token",
-        }
-        .into());
-    }
-    let mut values = Vec::with_capacity(count);
-    for _ in 0..count {
-        values.push(crate::wire::read_optional_string(&mut reader)?);
-    }
+    let values = reader.one_per(
+        expected,
+        "one value per token",
+        crate::wire::read_optional_string,
+    )?;
     reader.end()?;
     Ok(values)
 }

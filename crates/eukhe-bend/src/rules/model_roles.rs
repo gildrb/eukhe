@@ -11,8 +11,8 @@
 
 use eukhe_types::model_roles::ModelRole;
 
-use crate::wire::{Reader, WireError, Writer};
-use crate::{call, Entry, Error};
+use crate::wire::{WireError, Writer};
+use crate::{Entry, Error};
 
 /// The selector id of the all-roles setting (a role's own id is its index
 /// in `ModelRole::ALL` plus 1).
@@ -45,47 +45,38 @@ pub fn role_sources(
 ) -> Result<Vec<(ModelRole, RoleSource)>, Error> {
     let mut request = Writer::new();
     for (id, role) in (1u64..).zip(ModelRole::ALL) {
-        if own(role) {
-            request.some().nat(id);
-        } else {
-            request.none();
+        request.optional(own(role).then_some(id), Writer::nat);
+    }
+    request.optional(all.then_some(ALL_SELECTOR), Writer::nat);
+    Entry::ModelRoles.query(&mut request, |reader| {
+        if reader.count()? != ModelRole::ALL.len() {
+            return Err(malformed("one row per model role"));
         }
-    }
-    if all {
-        request.some().nat(ALL_SELECTOR);
-    } else {
-        request.none();
-    }
-    let reply = call(Entry::ModelRoles, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    if reader.count()? != ModelRole::ALL.len() {
-        return Err(malformed("one row per model role").into());
-    }
-    let mut rows = Vec::with_capacity(ModelRole::ALL.len());
-    for (tag, role) in (0u32..).zip(ModelRole::ALL) {
-        if reader.tag()? != tag {
-            return Err(malformed("the model roles in ModelRole::ALL order").into());
+        let mut rows = Vec::with_capacity(ModelRole::ALL.len());
+        for (tag, role) in (0u32..).zip(ModelRole::ALL) {
+            if reader.tag()? != tag {
+                return Err(malformed("the model roles in ModelRole::ALL order"));
+            }
+            let source = match reader.tag_of(3, "a model role source")? {
+                0 => {
+                    if reader.nat()? != u64::from(tag) + 1 {
+                        return Err(malformed("the role's own selector"));
+                    }
+                    RoleSource::Own
+                }
+                1 => {
+                    if reader.nat()? != ALL_SELECTOR {
+                        return Err(malformed("the all-roles selector"));
+                    }
+                    RoleSource::All
+                }
+                // `tag_of` answers a tag below 3: this is 2.
+                _ => RoleSource::Default,
+            };
+            rows.push((role, source));
         }
-        let source = match reader.tag_of(3, "a model role source")? {
-            0 => {
-                if reader.nat()? != u64::from(tag) + 1 {
-                    return Err(malformed("the role's own selector").into());
-                }
-                RoleSource::Own
-            }
-            1 => {
-                if reader.nat()? != ALL_SELECTOR {
-                    return Err(malformed("the all-roles selector").into());
-                }
-                RoleSource::All
-            }
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => RoleSource::Default,
-        };
-        rows.push((role, source));
-    }
-    reader.end()?;
-    Ok(rows)
+        Ok(rows)
+    })
 }
 
 fn malformed(expected: &'static str) -> WireError {

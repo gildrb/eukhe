@@ -62,11 +62,10 @@ pub fn settle(facts: &SettleFacts) -> Result<Settle, Error> {
         .bool(facts.unknown)
         .bool(facts.limit_hit);
     Entry::HeadlessSettle.query(&mut request, |reader| {
-        Ok(match reader.tag_of(3, "a settle decision")? {
-            0 => Settle::Done,
-            1 => Settle::Wait,
-            _ => Settle::GiveUp,
-        })
+        reader.choice(
+            "a settle decision",
+            &[Settle::Done, Settle::Wait, Settle::GiveUp],
+        )
     })
 }
 
@@ -127,20 +126,22 @@ impl Unanswered {
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
-        Ok(match reader.tag_of(11, "an unanswered reason")? {
-            0 => Unanswered::ModelError,
-            1 => Unanswered::RunLimit,
-            2 => Unanswered::NoModel,
-            3 => Unanswered::ForcedTool,
-            4 => Unanswered::Faulted,
-            5 => Unanswered::Aborted,
-            6 => Unanswered::Reset,
-            7 => Unanswered::Stale,
-            8 => Unanswered::Withdrawn,
-            9 => Unanswered::Other,
-            // `tag_of` answers a tag below 11: this is 10.
-            _ => Unanswered::BudgetRefused,
-        })
+        reader.choice(
+            "an unanswered reason",
+            &[
+                Self::ModelError,
+                Self::RunLimit,
+                Self::NoModel,
+                Self::ForcedTool,
+                Self::Faulted,
+                Self::Aborted,
+                Self::Reset,
+                Self::Stale,
+                Self::Withdrawn,
+                Self::Other,
+                Self::BudgetRefused,
+            ],
+        )
     }
 }
 
@@ -388,13 +389,10 @@ pub fn task(cause: ExitCause, activity: Activity, report: Report) -> Result<Task
         });
     Entry::HeadlessTask.query(&mut request, |reader| {
         let code = exit_code(reader)?;
-        let task = match reader.tag_of(4, "a task")? {
-            0 => Task::Stands,
-            1 => Task::Incomplete,
-            2 => Task::Unjudged,
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => Task::Ask,
-        };
+        let task = reader.choice(
+            "a task",
+            &[Task::Stands, Task::Incomplete, Task::Unjudged, Task::Ask],
+        )?;
         Ok(TaskExit { code, task })
     })
 }

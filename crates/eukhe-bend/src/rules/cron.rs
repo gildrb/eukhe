@@ -237,13 +237,15 @@ fn put_fact(request: &mut Writer, fact: &Fact) {
 }
 
 fn get_status(reader: &mut Reader<'_>) -> Result<Status, WireError> {
-    Ok(match reader.tag_of(4, "a cron job status")? {
-        0 => Status::Active,
-        1 => Status::Paused,
-        2 => Status::Completed,
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => Status::Cancelled,
-    })
+    reader.choice(
+        "a cron job status",
+        &[
+            Status::Active,
+            Status::Paused,
+            Status::Completed,
+            Status::Cancelled,
+        ],
+    )
 }
 
 fn get_next(reader: &mut Reader<'_>) -> Result<Next, WireError> {

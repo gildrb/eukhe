@@ -312,12 +312,15 @@ pub fn next(view: View) -> Action {
         .nat(view.arrived.min(NAT_MAX))
         .bool(view.own_work);
     Entry::AgentTree.evaluate(&mut request, |reader| {
-        Ok(match reader.tag_of(4, "an agent tree action")? {
-            0 => Action::ReadMessage,
-            1 => Action::Integrate,
-            2 => Action::WorkOwn,
-            _ => Action::Wait,
-        })
+        reader.choice(
+            "an agent tree action",
+            &[
+                Action::ReadMessage,
+                Action::Integrate,
+                Action::WorkOwn,
+                Action::Wait,
+            ],
+        )
     })
 }
 
@@ -375,14 +378,7 @@ fn put_scope(w: &mut Writer, scope: &[bool]) {
 fn put_patch(w: &mut Writer, patch: &[Option<u64>]) {
     w.count(patch.len());
     for unit in patch {
-        match unit {
-            None => {
-                w.none();
-            }
-            Some(v) => {
-                w.some().nat((*v).min(NAT_MAX));
-            }
-        }
+        w.optional(*unit, |w, v| w.nat(v.min(NAT_MAX)));
     }
 }
 
@@ -510,19 +506,19 @@ fn get_lim(r: &mut Reader<'_>) -> Result<Lim, WireError> {
 }
 
 fn get_status(r: &mut Reader<'_>) -> Result<Status, WireError> {
-    Ok(match r.tag_of(4, "a node status")? {
-        0 => Status::Running,
-        1 => Status::Finished,
-        2 => Status::Failed,
-        _ => Status::Cancelled,
-    })
+    r.choice(
+        "a node status",
+        &[
+            Status::Running,
+            Status::Finished,
+            Status::Failed,
+            Status::Cancelled,
+        ],
+    )
 }
 
 fn get_dir(r: &mut Reader<'_>) -> Result<Dir, WireError> {
-    Ok(match r.tag_of(2, "a direction")? {
-        0 => Dir::Left,
-        _ => Dir::Right,
-    })
+    r.choice("a direction", &[Dir::Left, Dir::Right])
 }
 
 fn get_path(r: &mut Reader<'_>) -> Result<Vec<Dir>, WireError> {
@@ -580,17 +576,20 @@ fn get_node(r: &mut Reader<'_>) -> Result<Node, WireError> {
 }
 
 fn get_refusal(r: &mut Reader<'_>) -> Result<Refusal, WireError> {
-    Ok(match r.tag_of(9, "an agent tree refusal")? {
-        0 => Refusal::NoNode,
-        1 => Refusal::NotRunning,
-        2 => Refusal::NotLeaf,
-        3 => Refusal::TooDeep,
-        4 => Refusal::TooMany,
-        5 => Refusal::BadScopes,
-        6 => Refusal::NoBudget,
-        7 => Refusal::Unsettled,
-        _ => Refusal::NotRedoable,
-    })
+    r.choice(
+        "an agent tree refusal",
+        &[
+            Refusal::NoNode,
+            Refusal::NotRunning,
+            Refusal::NotLeaf,
+            Refusal::TooDeep,
+            Refusal::TooMany,
+            Refusal::BadScopes,
+            Refusal::NoBudget,
+            Refusal::Unsettled,
+            Refusal::NotRedoable,
+        ],
+    )
 }
 
 #[cfg(test)]

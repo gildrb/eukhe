@@ -249,12 +249,15 @@ pub fn check(table: &[Decl], into: Layer, set: Bind) -> Check {
     w.nat(set.id);
     val(&mut w, set.val);
     Entry::CvarLayers.evaluate(&mut w, |r| {
-        Ok(match r.tag_of(4, "a set verdict")? {
-            0 => Check::Undeclared,
-            1 => Check::Global,
-            2 => Check::BadType,
-            _ => Check::Valid,
-        })
+        r.choice(
+            "a set verdict",
+            &[
+                Check::Undeclared,
+                Check::Global,
+                Check::BadType,
+                Check::Valid,
+            ],
+        )
     })
 }
 

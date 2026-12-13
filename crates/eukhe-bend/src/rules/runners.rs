@@ -55,18 +55,13 @@ pub fn main_roster(chat: ChatMemory) -> Vec<Tool> {
 
 /// The roster a request asks for: tag 2 the registry, tag 3 main's.
 fn read_roster(reader: &mut Reader<'_>) -> Result<Vec<Tool>, WireError> {
-    let count = reader.count()?;
-    let mut tools = Vec::with_capacity(count);
-    for _ in 0..count {
+    reader.list(|reader| {
         let name = reader.str()?.to_owned();
         let caps = read_effects(reader)?;
-        let gate = match reader.tag_of(3, "a gate")? {
-            0 => Covered::Ungated,
-            1 => Covered::EachStep,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Covered::EachCall,
-        };
-        tools.push(Tool { name, caps, gate });
-    }
-    Ok(tools)
+        let gate = reader.choice(
+            "a gate",
+            &[Covered::Ungated, Covered::EachStep, Covered::EachCall],
+        )?;
+        Ok(Tool { name, caps, gate })
+    })
 }

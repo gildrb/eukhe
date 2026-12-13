@@ -82,3 +82,34 @@ pub mod wait_any;
 pub mod work_left;
 pub mod work_list;
 pub mod worker;
+
+impl crate::wire::Reader<'_> {
+    /// Constructors without payloads, in wire order. The same table bounds
+    /// the tag and names its value, including the last constructor.
+    fn choice<T: Copy>(
+        &mut self,
+        expected: &'static str,
+        variants: &[T],
+    ) -> Result<T, crate::WireError> {
+        let count = u32::try_from(variants.len()).expect("rule constructor counts fit in a U32");
+        let tag = self.tag_of(count, expected)?;
+        Ok(variants[tag as usize])
+    }
+
+    /// Check the reply's cardinality against the request before reading any item.
+    fn one_per<T>(
+        &mut self,
+        count: usize,
+        expected: &'static str,
+        mut read: impl FnMut(&mut Self) -> Result<T, crate::WireError>,
+    ) -> Result<Vec<T>, crate::WireError> {
+        if self.count()? != count {
+            return Err(crate::WireError::Malformed { at: 0, expected });
+        }
+        let mut items = Vec::with_capacity(count);
+        for _ in 0..count {
+            items.push(read(self)?);
+        }
+        Ok(items)
+    }
+}

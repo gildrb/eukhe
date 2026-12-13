@@ -221,24 +221,6 @@ fn get_src(r: &mut Reader<'_>) -> Result<Src, WireError> {
     })
 }
 
-fn get_strs(r: &mut Reader<'_>) -> Result<Vec<String>, WireError> {
-    let n = r.count()?;
-    let mut strs = Vec::with_capacity(n);
-    for _ in 0..n {
-        strs.push(r.str()?.to_string());
-    }
-    Ok(strs)
-}
-
-fn get_places(r: &mut Reader<'_>) -> Result<Vec<usize>, WireError> {
-    let n = r.count()?;
-    let mut places = Vec::with_capacity(n);
-    for _ in 0..n {
-        places.push(r.count()?);
-    }
-    Ok(places)
-}
-
 /// The limits of a run of `kind` paid by `auth`: per dimension `set` (the
 /// principal's limits for this run), else the last of `presets` (in the
 /// order typed) that gives it, else with `toggle` on `own` (the
@@ -364,8 +346,8 @@ pub fn plan_notice(
         },
         |r| {
             Ok(Told {
-                now: get_places(r)?,
-                told: get_strs(r)?,
+                now: r.list(Reader::count)?,
+                told: r.list(crate::wire::read_string)?,
             })
         },
     )
@@ -386,19 +368,7 @@ pub fn floor(lims: &Lims, first: Ask, keep: Ask) -> Result<Option<Dim>, Error> {
             put_ask(w, first);
             put_ask(w, keep);
         },
-        |r| {
-            if !r.maybe()? {
-                return Ok(None);
-            }
-            Ok(Some(match r.tag_of(5, "a budget dimension")? {
-                0 => Dim::Cost,
-                1 => Dim::Tokens,
-                2 => Dim::Time,
-                3 => Dim::Calls,
-                // `tag_of` answers a tag below 5: this is 4.
-                _ => Dim::Reqs,
-            }))
-        },
+        |r| r.optional(Dim::read),
     )
 }
 
@@ -442,20 +412,14 @@ pub fn prefix(text: &str, names: &[&str]) -> Result<Prefix, Error> {
                     word: r.str()?.to_string(),
                 });
             }
-            let presets = get_places(r)?;
-            let n = r.count()?;
-            let mut pairs = Vec::with_capacity(n);
-            for _ in 0..n {
-                let key = match r.tag_of(5, "a limit key")? {
-                    0 => Key::Cost,
-                    1 => Key::Tokens,
-                    2 => Key::Time,
-                    3 => Key::Calls,
-                    // `tag_of` answers a tag below 5: this is 4.
-                    _ => Key::Requests,
-                };
-                pairs.push((key, r.str()?.to_string()));
-            }
+            let presets = r.list(Reader::count)?;
+            let pairs = r.list(|r| {
+                let key = r.choice(
+                    "a limit key",
+                    &[Key::Cost, Key::Tokens, Key::Time, Key::Calls, Key::Requests],
+                )?;
+                Ok((key, r.str()?.to_string()))
+            })?;
             Ok(Prefix::Read {
                 presets,
                 pairs,

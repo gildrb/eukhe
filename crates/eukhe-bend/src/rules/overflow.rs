@@ -6,8 +6,8 @@
 //! length stop with no output that fills 99% of it; and whether a length
 //! stop is worth one compact-and-retry.
 
-use crate::wire::{wire_text, Reader, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error};
+use crate::wire::{read_bool, wire_text, Writer, NAT_MAX};
+use crate::Entry;
 
 /// How a reply stopped, as the rule tells the cases apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,10 +47,6 @@ pub struct Reply<'a> {
 /// Whether `reply` is a context overflow.
 #[must_use]
 pub fn is_overflow(reply: &Reply<'_>) -> bool {
-    expect_core(Entry::Overflow, overflow_call(reply))
-}
-
-fn overflow_call(reply: &Reply<'_>) -> Result<bool, Error> {
     let mut request = Writer::new();
     request
         .tag(0)
@@ -61,32 +57,20 @@ fn overflow_call(reply: &Reply<'_>) -> Result<bool, Error> {
         .nat(reply.input.min(NAT_MAX))
         .nat(reply.cache_read.min(NAT_MAX))
         .nat(reply.output.min(NAT_MAX));
-    answer(&request.finish()?)
+    Entry::Overflow.evaluate(&mut request, read_bool)
 }
 
 /// Whether a reply that stopped with `stop` and `output` tokens ended
 /// below the intended output limit `desired` (0: none).
 #[must_use]
 pub fn is_recoverable_length(stop: Stop, desired: u64, output: u64) -> bool {
-    expect_core(Entry::Overflow, recoverable_call(stop, desired, output))
-}
-
-fn recoverable_call(stop: Stop, desired: u64, output: u64) -> Result<bool, Error> {
     let mut request = Writer::new();
     request
         .tag(1)
         .tag(stop.tag())
         .nat(desired.min(NAT_MAX))
         .nat(output.min(NAT_MAX));
-    answer(&request.finish()?)
-}
-
-fn answer(request: &str) -> Result<bool, Error> {
-    let reply = call(Entry::Overflow, request)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = reader.bool()?;
-    reader.end()?;
-    Ok(verdict)
+    Entry::Overflow.evaluate(&mut request, read_bool)
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 
 use crate::rules::verify::Label;
 use crate::rules::work_left::Reading;
-use crate::wire::{Reader, WireError, Writer};
+use crate::wire::Writer;
 use crate::{Entry, Error};
 
 /// Whether the run is autonomous.
@@ -87,31 +87,9 @@ pub enum Step {
     Finish,
 }
 
-fn label_tag(label: Label) -> u32 {
-    match label {
-        Label::Verified => 0,
-        Label::Failed => 1,
-        Label::Unverified => 2,
-        Label::Passed => 3,
-    }
-}
-
-fn read_label(reader: &mut Reader<'_>) -> Result<Label, WireError> {
-    Ok(match reader.tag_of(4, "a label")? {
-        0 => Label::Verified,
-        1 => Label::Failed,
-        2 => Label::Unverified,
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => Label::Passed,
-    })
-}
-
 fn write_facts(facts: Facts, request: &mut Writer) {
     request
-        .bool(match facts.mode {
-            Mode::Autonomous => true,
-            Mode::Attended => false,
-        })
+        .bool(facts.mode == Mode::Autonomous)
         .tag(match facts.answer {
             Answer::Settled => 0,
             Answer::Broken => 1,
@@ -124,7 +102,7 @@ fn write_facts(facts: Facts, request: &mut Writer) {
             request.tag(1);
         }
         Checks::Ended(label) => {
-            request.tag(2).tag(label_tag(label));
+            request.tag(2).tag(label.tag());
         }
     }
     request
@@ -149,7 +127,7 @@ pub fn step(facts: Facts) -> Result<Step, Error> {
             1 => Step::Hold,
             2 => Step::Continue,
             3 => Step::Stop(match reader.tag_of(2, "a stop cause")? {
-                0 => Cause::Checks(read_label(reader)?),
+                0 => Cause::Checks(Label::read(reader)?),
                 // `tag_of` answers a tag below 2: this is 1.
                 _ => Cause::Budget,
             }),

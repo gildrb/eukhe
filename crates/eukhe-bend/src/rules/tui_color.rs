@@ -30,12 +30,7 @@ pub fn ramp(low: Rgb, high: Rgb, rungs: usize) -> Vec<Rgb> {
     }
     request.count(rungs);
     Entry::TuiColor.evaluate(&mut request, |reader| {
-        let count = reader.count()?;
-        let mut colors = Vec::with_capacity(count);
-        for _ in 0..count {
-            colors.push([channel(reader)?, channel(reader)?, channel(reader)?]);
-        }
-        Ok(colors)
+        reader.list(|reader| Ok([channel(reader)?, channel(reader)?, channel(reader)?]))
     })
 }
 
@@ -67,14 +62,7 @@ pub fn band(tokens: u64, window: u64) -> usize {
 /// slots, then the ramp ends, the lift ends and the canvas.
 #[must_use]
 pub fn roles() -> Vec<usize> {
-    Entry::TuiColor.evaluate(Writer::new().tag(2), |reader| {
-        let count = reader.count()?;
-        let mut tokens = Vec::with_capacity(count);
-        for _ in 0..count {
-            tokens.push(reader.count()?);
-        }
-        Ok(tokens)
-    })
+    Entry::TuiColor.evaluate(Writer::new().tag(2), |reader| reader.list(Reader::count))
 }
 
 #[cfg(test)]

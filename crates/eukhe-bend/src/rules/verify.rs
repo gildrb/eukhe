@@ -36,13 +36,10 @@ impl Verdict {
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
-        Ok(match reader.tag_of(4, "a verdict")? {
-            0 => Verdict::Confirmed,
-            1 => Verdict::Refuted,
-            2 => Verdict::Broken,
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => Verdict::Unjudged,
-        })
+        reader.choice(
+            "a verdict",
+            &[Self::Confirmed, Self::Refuted, Self::Broken, Self::Unjudged],
+        )
     }
 }
 
@@ -187,11 +184,7 @@ impl Acceptance {
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
         let revision = reader.nat()?;
-        let count = reader.count()?;
-        let mut slots = Vec::with_capacity(count);
-        for _ in 0..count {
-            slots.push(Slot::read(reader)?);
-        }
+        let slots = reader.list(Slot::read)?;
         Ok(Acceptance {
             revision,
             slots,
@@ -219,14 +212,20 @@ pub enum Label {
 }
 
 impl Label {
-    fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
-        Ok(match reader.tag_of(4, "a label")? {
-            0 => Label::Verified,
-            1 => Label::Failed,
-            2 => Label::Unverified,
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => Label::Passed,
-        })
+    pub(super) fn tag(self) -> u32 {
+        match self {
+            Self::Verified => 0,
+            Self::Failed => 1,
+            Self::Unverified => 2,
+            Self::Passed => 3,
+        }
+    }
+
+    pub(super) fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
+        reader.choice(
+            "a label",
+            &[Self::Verified, Self::Failed, Self::Unverified, Self::Passed],
+        )
     }
 }
 

@@ -41,11 +41,7 @@ pub fn notice(stopped_by: Option<Stopper>, taken: bool) -> Notice {
         Some(Stopper::Interrupt) => 3,
     };
     Entry::JobNotice.evaluate(Writer::new().tag(tag).bool(taken), |reader| {
-        Ok(match reader.tag_of(2, "a job notice")? {
-            0 => Notice::Drop,
-            // `tag_of` answers a tag below 2: this is 1.
-            _ => Notice::Wake,
-        })
+        reader.choice("a job notice", &[Notice::Drop, Notice::Wake])
     })
 }
 

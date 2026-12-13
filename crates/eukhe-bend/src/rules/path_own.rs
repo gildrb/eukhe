@@ -110,13 +110,15 @@ pub fn class(own: &[Rule<'_>], resolved: &RealPath, judged: PathClass, access: A
     request.nat(code(judged)).bool(access == Access::Write);
     Entry::PathOwn.evaluate(&mut request, |reader| {
         Ok(match reader.tag_of(2, "a write class")? {
-            0 => Class::Judged(match reader.tag_of(4, "a path class")? {
-                0 => PathClass::Inside,
-                1 => PathClass::Outside,
-                2 => PathClass::Protected,
-                // `tag_of` answers a tag below 4: this is 3.
-                _ => PathClass::Secret,
-            }),
+            0 => Class::Judged(reader.choice(
+                "a path class",
+                &[
+                    PathClass::Inside,
+                    PathClass::Outside,
+                    PathClass::Protected,
+                    PathClass::Secret,
+                ],
+            )?),
             // `tag_of` answers a tag below 2: this is 1.
             _ => Class::Own(
                 usize::try_from(reader.nat()?).map_err(|_| WireError::Malformed {

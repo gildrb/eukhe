@@ -12,7 +12,7 @@
 //! worker, verbatim, with main's note.
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// Whether the worker tree runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,20 +125,19 @@ pub fn pause_step(
         PauseEvent::Msg { id, wakes } => w.tag(4).nat(id).bool(wakes),
         PauseEvent::End => w.tag(5),
     };
-    let reply = call(Entry::Worker, &w.finish()?)?;
-    let mut r = Reader::reply(&reply)?;
-    let next = read_state(&mut r)?;
-    let verdict = match r.tag_of(6, "a pause verdict")? {
-        0 => PauseVerdict::Go,
-        1 => PauseVerdict::Hold,
-        2 => PauseVerdict::Release(read_nats(&mut r)?),
-        3 => PauseVerdict::Kept,
-        4 => PauseVerdict::Pass,
-        // `tag_of` answers a tag below 6: this is 5.
-        _ => PauseVerdict::Ack,
-    };
-    r.end()?;
-    Ok((next, verdict))
+    Entry::Worker.query(&mut w, |r| {
+        let next = read_state(r)?;
+        let verdict = match r.tag_of(6, "a pause verdict")? {
+            0 => PauseVerdict::Go,
+            1 => PauseVerdict::Hold,
+            2 => PauseVerdict::Release(r.list(Reader::nat)?),
+            3 => PauseVerdict::Kept,
+            4 => PauseVerdict::Pass,
+            // `tag_of` answers a tag below 6: this is 5.
+            _ => PauseVerdict::Ack,
+        };
+        Ok((next, verdict))
+    })
 }
 
 /// Main's user `messages` (seq, text, in transcript order) past `cursor`,
@@ -159,15 +158,13 @@ pub fn forward_pick(
         w.nat(*seq).str(text);
     }
     w.optional(note, Writer::str);
-    let reply = call(Entry::Worker, &w.finish()?)?;
-    let mut r = Reader::reply(&reply)?;
-    let pick = ForwardPick {
-        cursor: r.nat()?,
-        picked: read_nats(&mut r)?,
-        body: r.str()?.to_string(),
-    };
-    r.end()?;
-    Ok(pick)
+    Entry::Worker.query(&mut w, |r| {
+        Ok(ForwardPick {
+            cursor: r.nat()?,
+            picked: r.list(Reader::nat)?,
+            body: r.str()?.to_string(),
+        })
+    })
 }
 
 fn kind_code(kind: GateKind) -> u64 {
@@ -192,13 +189,9 @@ fn put_state(w: &mut Writer, state: &PauseState) {
 }
 
 fn read_state(r: &mut Reader<'_>) -> Result<PauseState, WireError> {
-    let mode = if r.tag_of(2, "a pause mode")? == 0 {
-        PauseMode::Run
-    } else {
-        PauseMode::Paused
-    };
+    let mode = r.choice("a pause mode", &[PauseMode::Run, PauseMode::Paused])?;
     let parked = r.optional(Reader::nat)?;
-    let kept = read_nats(r)?;
+    let kept = r.list(Reader::nat)?;
     let inflight = r.nat()?;
     Ok(PauseState {
         mode,
@@ -206,15 +199,6 @@ fn read_state(r: &mut Reader<'_>) -> Result<PauseState, WireError> {
         kept,
         inflight,
     })
-}
-
-fn read_nats(r: &mut Reader<'_>) -> Result<Vec<u64>, WireError> {
-    let count = r.count()?;
-    let mut xs = Vec::with_capacity(count);
-    for _ in 0..count {
-        xs.push(r.nat()?);
-    }
-    Ok(xs)
 }
 
 #[cfg(test)]

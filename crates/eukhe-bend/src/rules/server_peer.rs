@@ -25,13 +25,15 @@ pub fn server_verdict(uid: u32, own_uid: u32, pid: u32, recorded: u32) -> Server
     let mut request = Writer::new();
     request.u32(uid).u32(own_uid).u32(pid).u32(recorded);
     Entry::ServerPeer.evaluate(&mut request, |reader| {
-        Ok(match reader.tag_of(4, "a server verdict")? {
-            0 => ServerVerdict::Served,
-            1 => ServerVerdict::OtherUid,
-            2 => ServerVerdict::NoRecord,
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => ServerVerdict::OtherPid,
-        })
+        reader.choice(
+            "a server verdict",
+            &[
+                ServerVerdict::Served,
+                ServerVerdict::OtherUid,
+                ServerVerdict::NoRecord,
+                ServerVerdict::OtherPid,
+            ],
+        )
     })
 }
 

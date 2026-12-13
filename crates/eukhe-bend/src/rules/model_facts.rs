@@ -215,15 +215,12 @@ pub fn tier_row(rows: &[TierRow]) -> Option<usize> {
     // This model and this tier are 0.
     request.nat(0).nat(0);
     Entry::ModelFacts.evaluate(&mut request, |reader| {
-        if !reader.maybe()? {
-            return Ok(None);
-        }
-        usize::try_from(reader.nat()?)
-            .map(Some)
-            .map_err(|_| WireError::Malformed {
+        reader.optional(|reader| {
+            usize::try_from(reader.nat()?).map_err(|_| WireError::Malformed {
                 at: 0,
                 expected: "a row index",
             })
+        })
     })
 }
 

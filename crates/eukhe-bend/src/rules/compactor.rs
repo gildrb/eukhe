@@ -6,7 +6,7 @@
 //! [`Entry::Compactor`] and decodes the decision.
 
 use crate::wire::{Reader, Writer, NAT_MAX};
-use crate::{call, expect_core, Entry, Error};
+use crate::{Entry, WireError};
 
 /// A line being written (`Lst`): the calls it may still make, the calls it
 /// made, and the length of the shortest reply so far (each follow-up must
@@ -54,13 +54,7 @@ pub enum Reply {
 /// A line of at most `tries` model calls (`line.open`).
 #[must_use]
 pub fn open(tries: usize) -> Next {
-    expect_core(Entry::Compactor, open_call(tries))
-}
-
-fn open_call(tries: usize) -> Result<Next, Error> {
-    let mut request = Writer::new();
-    request.tag(0).nat(saturate(tries));
-    next_of(&call(Entry::Compactor, &request.finish()?)?)
+    Entry::Compactor.evaluate(Writer::new().tag(0).nat(saturate(tries)), next_of)
 }
 
 impl Line {
@@ -68,10 +62,6 @@ impl Line {
     /// (`line.step`).
     #[must_use]
     pub fn read(self, node: usize, reply: Reply) -> Next {
-        expect_core(Entry::Compactor, self.read_call(node, reply))
-    }
-
-    fn read_call(self, node: usize, reply: Reply) -> Result<Next, Error> {
         let mut request = Writer::new();
         request
             .tag(1)
@@ -83,7 +73,7 @@ impl Line {
             Reply::Erred => request.tag(0),
             Reply::Says(len) => request.tag(1).nat(saturate(len)),
         };
-        next_of(&call(Entry::Compactor, &request.finish()?)?)
+        Entry::Compactor.evaluate(&mut request, next_of)
     }
 }
 
@@ -93,28 +83,27 @@ fn saturate(n: usize) -> u64 {
     u64::try_from(n).map_or(NAT_MAX, |n| n.min(NAT_MAX))
 }
 
-fn next_of(reply: &str) -> Result<Next, Error> {
-    let mut reader = Reader::reply(reply)?;
+fn next_of(reader: &mut Reader<'_>) -> Result<Next, WireError> {
     // `tag_of` answers a tag below 2: 0 the line ends, 1 the next call goes.
-    let next = if reader.tag_of(2, "a line's next step")? == 0 {
+    Ok(if reader.tag_of(2, "a line's next step")? == 0 {
         let calls = reader.nat()?;
-        let fin = match reader.tag_of(5, "how a line ends")? {
-            0 => Fin::Whole,
-            1 => Fin::CutReply,
-            2 => Fin::CutBest,
-            3 => Fin::CutInput,
-            // `tag_of` answers a tag below 5: this is 4.
-            _ => Fin::Lost,
-        };
+        let fin = reader.choice(
+            "how a line ends",
+            &[
+                Fin::Whole,
+                Fin::CutReply,
+                Fin::CutBest,
+                Fin::CutInput,
+                Fin::Lost,
+            ],
+        )?;
         Next::Ends { calls, fin }
     } else {
         let left = reader.nat()?;
         let made = reader.nat()?;
         let best = reader.optional(Reader::nat)?;
         Next::Asks(Line { left, made, best })
-    };
-    reader.end()?;
-    Ok(next)
+    })
 }
 
 /// A node of the view, as the failure cap counts it (`Pend`): built, or
@@ -144,10 +133,6 @@ impl Pend {
     /// The node after one of its calls ended with `outcome` (`Pend.after`).
     #[must_use]
     pub fn after(self, outcome: Outcome) -> Pend {
-        expect_core(Entry::Compactor, self.after_call(outcome))
-    }
-
-    fn after_call(self, outcome: Outcome) -> Result<Pend, Error> {
         let mut request = Writer::new();
         request.tag(2);
         match self {
@@ -160,15 +145,13 @@ impl Pend {
             Outcome::Disk => 2,
             Outcome::Stopped => 3,
         });
-        let reply = call(Entry::Compactor, &request.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let pend = match reader.tag_of(2, "a pending node")? {
-            0 => Pend::Made,
-            // `tag_of` answers a tag below 2: this is 1.
-            _ => Pend::Owed(reader.u32()?),
-        };
-        reader.end()?;
-        Ok(pend)
+        Entry::Compactor.evaluate(&mut request, |reader| {
+            Ok(match reader.tag_of(2, "a pending node")? {
+                0 => Pend::Made,
+                // `tag_of` answers a tag below 2: this is 1.
+                _ => Pend::Owed(reader.u32()?),
+            })
+        })
     }
 }
 

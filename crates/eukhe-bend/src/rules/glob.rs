@@ -9,7 +9,7 @@
 use std::fmt;
 
 use crate::wire::{Reader, WireError, Writer};
-use crate::{call, Entry, Error};
+use crate::{Entry, Error};
 
 /// The builder options a caller sets (globset's `GlobBuilder`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -68,12 +68,12 @@ impl fmt::Display for GlobError {
 
 impl std::error::Error for GlobError {}
 
-fn read_char(reader: &mut Reader<'_>) -> Result<char, Error> {
+fn read_char(reader: &mut Reader<'_>) -> Result<char, WireError> {
     let code = reader.u32()?;
-    char::from_u32(code).ok_or(Error::Wire(WireError::Malformed {
+    char::from_u32(code).ok_or(WireError::Malformed {
         at: 0,
         expected: "a char code",
-    }))
+    })
 }
 
 /// Whether globset accepts `pattern`, else its error.
@@ -82,30 +82,28 @@ fn read_char(reader: &mut Reader<'_>) -> Result<char, Error> {
 ///
 /// A pattern past the wire's string bound, or a compiled-core failure.
 pub fn check(pattern: &str) -> Result<Result<(), GlobError>, Error> {
-    let reply = call(Entry::Glob, &Writer::new().tag(0).str(pattern).finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = if reader.maybe()? {
-        let kind = match reader.tag_of(5, "a glob error")? {
-            0 => GlobErrorKind::UnclosedClass,
-            1 => {
-                let lo = read_char(&mut reader)?;
-                let hi = read_char(&mut reader)?;
-                GlobErrorKind::InvalidRange(lo, hi)
-            }
-            2 => GlobErrorKind::UnopenedAlternates,
-            3 => GlobErrorKind::UnclosedAlternates,
-            // `tag_of` answers a tag below 5: this is 4.
-            _ => GlobErrorKind::DanglingEscape,
-        };
-        Err(GlobError {
-            glob: pattern.to_owned(),
-            kind,
+    Entry::Glob.query(Writer::new().tag(0).str(pattern), |reader| {
+        Ok(if reader.maybe()? {
+            let kind = match reader.tag_of(5, "a glob error")? {
+                0 => GlobErrorKind::UnclosedClass,
+                1 => {
+                    let lo = read_char(reader)?;
+                    let hi = read_char(reader)?;
+                    GlobErrorKind::InvalidRange(lo, hi)
+                }
+                2 => GlobErrorKind::UnopenedAlternates,
+                3 => GlobErrorKind::UnclosedAlternates,
+                // `tag_of` answers a tag below 5: this is 4.
+                _ => GlobErrorKind::DanglingEscape,
+            };
+            Err(GlobError {
+                glob: pattern.to_owned(),
+                kind,
+            })
+        } else {
+            Ok(())
         })
-    } else {
-        Ok(())
-    };
-    reader.end()?;
-    Ok(verdict)
+    })
 }
 
 /// For each group of texts, whether one of `patterns` matches one of its
@@ -167,18 +165,11 @@ fn lists_query<P: AsRef<str>, T: AsRef<str>>(
     for size in sizes {
         writer.count(*size);
     }
-    read_answers(&call(Entry::Glob, &writer.finish()?)?)
+    Entry::Glob.query(&mut writer, read_answers)
 }
 
-fn read_answers(reply: &str) -> Result<Vec<bool>, Error> {
-    let mut reader = Reader::reply(reply)?;
-    let count = reader.count()?;
-    let mut answers = Vec::with_capacity(count);
-    for _ in 0..count {
-        answers.push(reader.bool()?);
-    }
-    reader.end()?;
-    Ok(answers)
+fn read_answers(reader: &mut Reader<'_>) -> Result<Vec<bool>, WireError> {
+    reader.list(Reader::bool)
 }
 
 /// One gitignore-style rule, in the order its ignore file gives it.
@@ -248,7 +239,7 @@ pub fn ignored(rules: &[IgnoreRule], entries: &[IgnoreEntry<'_>]) -> Result<Vec<
             writer.str(path);
         }
     }
-    read_answers(&call(Entry::Glob, &writer.finish()?)?)
+    Entry::Glob.query(&mut writer, read_answers)
 }
 
 /// Whether one of `patterns` matches one of `texts` whole.
@@ -283,11 +274,7 @@ pub fn model_allowed<P: AsRef<str>>(selector: &str, patterns: &[P]) -> Result<bo
     for pattern in patterns {
         writer.str(pattern.as_ref());
     }
-    let reply = call(Entry::Glob, &writer.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let allowed = reader.bool()?;
-    reader.end()?;
-    Ok(allowed)
+    Entry::Glob.query(&mut writer, crate::wire::read_bool)
 }
 
 #[cfg(test)]

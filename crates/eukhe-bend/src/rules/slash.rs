@@ -18,16 +18,15 @@ pub fn suggestion<'a>(typed: &str, candidates: &[&'a str]) -> Option<&'a str> {
         request.str(candidate);
     }
     Entry::SlashSuggest.evaluate(&mut request, |reader| {
-        if !reader.maybe()? {
-            return Ok(None);
-        }
-        let index = reader.count()?;
-        Ok(Some(*candidates.get(index).ok_or(
-            WireError::Malformed {
-                at: 0,
-                expected: "the index of a candidate",
-            },
-        )?))
+        reader.optional(|reader| {
+            candidates
+                .get(reader.count()?)
+                .copied()
+                .ok_or(WireError::Malformed {
+                    at: 0,
+                    expected: "the index of a candidate",
+                })
+        })
     })
 }
 

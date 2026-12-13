@@ -76,18 +76,7 @@ pub fn lift(calls: &[StoredCall<'_>]) -> Vec<Lift> {
         }
     }
     Entry::CallLift.evaluate(&mut request, |reply| {
-        let n = reply.count()?;
-        if n != calls.len() {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "one lift per call",
-            });
-        }
-        let mut lifts = Vec::with_capacity(n);
-        for _ in 0..n {
-            lifts.push(get_lift(reply)?);
-        }
-        Ok(lifts)
+        reply.one_per(calls.len(), "one lift per call", get_lift)
     })
 }
 
@@ -98,10 +87,8 @@ fn get_lift(reply: &mut Reader<'_>) -> Result<Lift, WireError> {
         2 => Lift::Stranded,
         _ => {
             let rev = reply.str()?.to_string();
-            let n = reply.count()?;
-            let mut args = Vec::with_capacity(n);
-            for _ in 0..n {
-                args.push(match reply.tag_of(2, "an argument")? {
+            let args = reply.list(|reply| {
+                Ok(match reply.tag_of(2, "an argument")? {
                     0 => Arg::Kept {
                         index: usize::try_from(reply.nat()?).map_err(|_| WireError::Malformed {
                             at: 0,
@@ -113,12 +100,10 @@ fn get_lift(reply: &mut Reader<'_>) -> Result<Lift, WireError> {
                         key: reply.str()?.to_string(),
                         json: reply.str()?.to_string(),
                     },
-                });
-            }
-            let n = reply.count()?;
-            let mut receipts = Vec::with_capacity(n);
-            for _ in 0..n {
-                receipts.push(match reply.tag_of(3, "a receipt")? {
+                })
+            })?;
+            let receipts = reply.list(|reply| {
+                Ok(match reply.tag_of(3, "a receipt")? {
                     0 => Receipt::Renamed {
                         from: reply.str()?.to_string(),
                         to: reply.str()?.to_string(),
@@ -130,8 +115,8 @@ fn get_lift(reply: &mut Reader<'_>) -> Result<Lift, WireError> {
                     _ => Receipt::Filled {
                         key: reply.str()?.to_string(),
                     },
-                });
-            }
+                })
+            })?;
             Lift::Lifted {
                 rev,
                 args,

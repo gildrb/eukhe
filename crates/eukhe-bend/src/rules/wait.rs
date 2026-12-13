@@ -84,16 +84,7 @@ impl Wait {
 /// The ends of a reply: none, or one.
 fn read_end(reply: &str) -> Result<Option<End>, WireError> {
     let mut r = Reader::reply(reply)?;
-    let end = if r.maybe()? {
-        Some(match r.tag_of(3, "a race's end")? {
-            0 => End::Work,
-            1 => End::Deadline,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => End::Cancel,
-        })
-    } else {
-        None
-    };
+    let end = r.optional(|r| r.choice("a race's end", &[End::Work, End::Deadline, End::Cancel]))?;
     r.end()?;
     Ok(end)
 }

@@ -302,8 +302,7 @@ pub fn merge<N: PartialEq, V>(global: Vec<(N, V)>, project: Vec<(N, V)>) -> Vec<
         let count = reply.count()?;
         let mut found = Vec::with_capacity(count);
         for place in 0..count as u64 {
-            if reply.maybe()? {
-                let fields = read_entries(reply)?;
+            if let Some(fields) = reply.optional(read_entries)? {
                 let name = take(&mut names, place)?;
                 match fields.as_slice() {
                     [(key, value)] if key == value => {

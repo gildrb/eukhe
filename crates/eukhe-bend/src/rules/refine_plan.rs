@@ -203,9 +203,7 @@ pub fn plan(opts: Opts, eds: &[Ed]) -> Plan {
     writer.tag(PLAN).bool(opts.factory).bool(opts.baseline);
     put_eds(&mut writer, eds);
     Entry::RefinePlan.evaluate(&mut writer, |reader| {
-        let n = reader.count()?;
-        let mut rows = Vec::with_capacity(n);
-        for _ in 0..n {
+        let rows = reader.list(|reader| {
             let verb = read_verb(reader)?;
             let comp = read_comp(reader)?;
             let id = reader.str()?.to_string();
@@ -216,14 +214,14 @@ pub fn plan(opts: Opts, eds: &[Ed]) -> Plan {
                 // `tag_of` answers a tag below 4: this is 3.
                 _ => Out::Written,
             };
-            rows.push(Row {
+            Ok(Row {
                 verb,
                 comp,
                 id,
                 out,
-            });
-        }
-        let changes = read_strs(reader)?;
+            })
+        })?;
+        let changes = reader.list(crate::wire::read_string)?;
         Ok(Plan { rows, changes })
     })
 }
@@ -241,9 +239,7 @@ pub fn back(id: &str, was: &[Was]) -> Back {
         let rationale = reader.str()?.to_string();
         let outcome = reader.str()?.to_string();
         let reason = reader.str()?.to_string();
-        let n = reader.count()?;
-        let mut picks = Vec::with_capacity(n);
-        for _ in 0..n {
+        let picks = reader.list(|reader| {
             let at = reader.count()?;
             if at >= was.len() {
                 return Err(WireError::Malformed {
@@ -251,11 +247,11 @@ pub fn back(id: &str, was: &[Was]) -> Back {
                     expected: "a rollback row index below the row count",
                 });
             }
-            picks.push(Pick {
+            Ok(Pick {
                 at,
                 verb: read_verb(reader)?,
-            });
-        }
+            })
+        })?;
         Ok(Back {
             summary,
             rationale,
@@ -337,26 +333,17 @@ fn put_ed(writer: &mut Writer, ed: &Ed) {
     writer.optional(ed.id.as_deref(), Writer::str);
     writer.optional(ed.title.as_deref(), Writer::str);
     writer.bool(ed.content);
-    match &ed.pyref {
-        Some(pyref) => {
-            writer.some();
-            writer.optional(pyref.ty.as_deref(), Writer::str);
-            writer.optional(pyref.import.as_deref(), Writer::str);
-            writer.optional(pyref.python_import.as_deref(), Writer::str);
-            writer.optional(pyref.callable.as_deref(), Writer::str);
-            writer.optional(pyref.call_pattern.as_deref(), Writer::str);
-        }
-        None => {
-            writer.none();
-        }
-    }
-    match ed.args {
-        Some(args) => writer
-            .some()
-            .tag(val_tag(args.dag))
-            .tag(val_tag(args.machine)),
-        None => writer.none(),
-    };
+    writer.optional(ed.pyref.as_ref(), |writer, pyref| {
+        writer
+            .optional(pyref.ty.as_deref(), Writer::str)
+            .optional(pyref.import.as_deref(), Writer::str)
+            .optional(pyref.python_import.as_deref(), Writer::str)
+            .optional(pyref.callable.as_deref(), Writer::str)
+            .optional(pyref.call_pattern.as_deref(), Writer::str)
+    });
+    writer.optional(ed.args, |writer, args| {
+        writer.tag(val_tag(args.dag)).tag(val_tag(args.machine))
+    });
     writer.bool(ed.exists).bool(ed.differs).bool(ed.held);
 }
 
@@ -395,23 +382,23 @@ fn val_tag(val: Val) -> u32 {
 }
 
 fn read_verb(reader: &mut Reader<'_>) -> Result<Verb, WireError> {
-    Ok(match reader.tag_of(3, "an action (0 to 2)")? {
-        0 => Verb::Create,
-        1 => Verb::Update,
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Verb::Delete,
-    })
+    reader.choice(
+        "an action (0 to 2)",
+        &[Verb::Create, Verb::Update, Verb::Delete],
+    )
 }
 
 fn read_comp(reader: &mut Reader<'_>) -> Result<Comp, WireError> {
-    Ok(match reader.tag_of(5, "a kind (0 to 4)")? {
-        0 => Comp::Prompt,
-        1 => Comp::Memory,
-        2 => Comp::Skill,
-        3 => Comp::Subagent,
-        // `tag_of` answers a tag below 5: this is 4.
-        _ => Comp::Factory,
-    })
+    reader.choice(
+        "a kind (0 to 4)",
+        &[
+            Comp::Prompt,
+            Comp::Memory,
+            Comp::Skill,
+            Comp::Subagent,
+            Comp::Factory,
+        ],
+    )
 }
 
 fn read_search(reader: &mut Reader<'_>) -> Result<Search, WireError> {
@@ -425,15 +412,6 @@ fn read_search(reader: &mut Reader<'_>) -> Result<Search, WireError> {
         // `tag_of` answers a tag below 3: this is 2.
         _ => Search::Final,
     })
-}
-
-fn read_strs(reader: &mut Reader<'_>) -> Result<Vec<String>, WireError> {
-    let n = reader.count()?;
-    let mut out = Vec::with_capacity(n);
-    for _ in 0..n {
-        out.push(reader.str()?.to_string());
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 //! ([`outcome`]), the label ([`label`]) and the exit code of a headless run
 //! ([`exit`]), which replace `strength`'s and equal them with no attack.
 
-use super::strength::{Gauge, Label};
+use super::strength::{write_gauges, Gauge, Label};
 use super::verify::{write_slots, Label as VerifyLabel, Slot};
 use crate::wire::{Writer, NAT_MAX};
 use crate::{Entry, Error};
@@ -46,26 +46,10 @@ pub struct Run {
     pub agrees: Option<bool>,
 }
 
-fn write_gauges(request: &mut Writer, gauges: &[Gauge]) {
-    request.count(gauges.len());
-    for gauge in gauges {
-        gauge.write(request);
-    }
-}
-
 fn write_outcomes(request: &mut Writer, outcomes: &[Outcome]) {
     request.count(outcomes.len());
     for outcome in outcomes {
         request.tag(outcome.tag());
-    }
-}
-
-fn verify_label_tag(label: VerifyLabel) -> u32 {
-    match label {
-        VerifyLabel::Verified => 0,
-        VerifyLabel::Failed => 1,
-        VerifyLabel::Unverified => 2,
-        VerifyLabel::Passed => 3,
     }
 }
 
@@ -80,18 +64,13 @@ pub fn outcome(run: Run) -> Result<Outcome, Error> {
         .tag(0)
         .bool(run.ran)
         .bool(run.passes)
-        .bool(run.differs);
-    match run.agrees {
-        None => request.tag(0),
-        Some(yes) => request.tag(1).bool(yes),
-    };
+        .bool(run.differs)
+        .optional(run.agrees, Writer::bool);
     Entry::Attack.query(&mut request, |reader| {
-        Ok(match reader.tag_of(3, "an attack outcome")? {
-            0 => Outcome::Survived,
-            1 => Outcome::Clean,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Outcome::Unrun,
-        })
+        reader.choice(
+            "an attack outcome",
+            &[Outcome::Survived, Outcome::Clean, Outcome::Unrun],
+        )
     })
 }
 
@@ -108,10 +87,7 @@ pub fn label(
     outcomes: &[Outcome],
 ) -> Result<Label, Error> {
     let mut request = Writer::new();
-    request
-        .tag(1)
-        .tag(verify_label_tag(label))
-        .nat(now.min(NAT_MAX));
+    request.tag(1).tag(label.tag()).nat(now.min(NAT_MAX));
     write_gauges(&mut request, gauges);
     write_outcomes(&mut request, outcomes);
     Entry::Attack.query(&mut request, Label::read)

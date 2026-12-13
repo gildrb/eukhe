@@ -84,11 +84,10 @@ pub fn series(workspace: &str, release: &str) -> Result<Series, Error> {
     let mut request = Writer::new();
     request.tag(1).str(workspace).str(release);
     Entry::Semver.query(&mut request, |reply| {
-        Ok(match reply.tag_of(3, "a series reply")? {
-            0 => Series::NoVersion,
-            1 => Series::Other,
-            _ => Series::Of,
-        })
+        reply.choice(
+            "a series reply",
+            &[Series::NoVersion, Series::Other, Series::Of],
+        )
     })
 }
 

@@ -113,11 +113,7 @@ pub fn plan(facts: &PlanFacts<'_>) -> Result<Plan, PlanError> {
             if reader.tag_of(2, "an rlm.query plan")? != 0 {
                 return Ok(Plan::Refuse(reader.str()?.to_owned()));
             }
-            let n = reader.count()?;
-            let mut waves = Vec::with_capacity(n);
-            for _ in 0..n {
-                waves.push(reader.count()?);
-            }
+            let waves = reader.list(crate::wire::read_count)?;
             Ok(Plan::Admit { waves })
         })
         .map_err(PlanError::Core)

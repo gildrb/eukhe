@@ -197,15 +197,7 @@ pub fn resolve(name: &str, sources: &[Source<'_>]) -> Resolution {
     for source in sources {
         w.bool(source.custom);
         w.optional(source.stem, Writer::str);
-        match &source.file {
-            Some(file) => {
-                w.some();
-                put_file(&mut w, file);
-            }
-            None => {
-                w.none();
-            }
-        }
+        w.optional(source.file.as_ref(), put_file);
     }
     // Framing errors take precedence over a mismatch between the pick and its palette.
     let resolution = Entry::Theme.evaluate(&mut w, get_resolution);
@@ -230,14 +222,12 @@ pub fn shipped(index: u32) -> Vec<[u8; 3]> {
 fn get_resolution(r: &mut Reader<'_>) -> Result<Option<Resolution>, WireError> {
     let theme = r.u32()?;
     let warned = r.bool()?;
-    let cause = if r.maybe()? {
-        Some(match r.tag_of(2, "a cause")? {
+    let cause = r.optional(|r| {
+        Ok(match r.tag_of(2, "a cause")? {
             0 => Cause::Failed(r.count()?),
             _ => Cause::NotFound,
         })
-    } else {
-        None
-    };
+    })?;
     let clashes = (0..r.count()?)
         .map(|_| Ok((r.count()?, r.count()?)))
         .collect::<Result<Vec<_>, WireError>>()?;
@@ -273,7 +263,7 @@ fn get_resolution(r: &mut Reader<'_>) -> Result<Option<Resolution>, WireError> {
     }))
 }
 
-fn put_json(w: &mut Writer, json: Json<'_>) {
+fn put_json<'a>(w: &'a mut Writer, json: Json<'_>) -> &'a mut Writer {
     match json {
         Json::Str { text, var } => {
             w.tag(0).str(text);
@@ -286,9 +276,10 @@ fn put_json(w: &mut Writer, json: Json<'_>) {
             w.tag(2).str(text);
         }
     }
+    w
 }
 
-fn put_file(w: &mut Writer, file: &ThemeFile<'_>) {
+fn put_file<'a>(w: &'a mut Writer, file: &ThemeFile<'_>) -> &'a mut Writer {
     w.str(file.name).count(file.vars.len());
     for &(name, value) in &file.vars {
         w.str(name);
@@ -301,16 +292,9 @@ fn put_file(w: &mut Writer, file: &ThemeFile<'_>) {
         put_json(w, value);
     }
     for value in file.export {
-        match value {
-            Some(json) => {
-                w.some();
-                put_json(w, json);
-            }
-            None => {
-                w.none();
-            }
-        }
+        w.optional(value, put_json);
     }
+    w
 }
 
 fn get_mrgb(r: &mut Reader<'_>) -> Result<Option<[u8; 3]>, WireError> {
