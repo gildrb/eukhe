@@ -25,13 +25,12 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-use crate::daemon_client::{client_event_from_json, DaemonClientEvent, Shared};
+use crate::daemon_client::{
+    client_event_from_json, DaemonClientEvent, Shared, DIRECT_REQUEST_PREFIX, HELLO_TIMEOUT_MS,
+};
 
 /// TS `DaemonWorkerClient.connect` budget for the worker socket.
 const CONNECT_TIMEOUT_MS: u64 = 1_000;
-/// TS `waitForHello` / `authenticatePeer` budget, raised from 3s to 15s
-/// so daemons busy loading large sessions can still greet in time.
-const HELLO_TIMEOUT_MS: u64 = 15_000;
 /// TS `get_direct_worker_transport` request budget in
 /// `createDaemonSessionTransport` (with `recoverable: false`).
 pub(crate) const TICKET_TIMEOUT_MS: u64 = 5_000;
@@ -143,12 +142,22 @@ impl DirectState {
     }
 }
 
-/// The authenticated identity of one direct link, echoed by `peer_auth`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DirectPeerClaim {
-    pub(crate) worker_instance_id: String,
-    pub(crate) active_session_id: String,
-    pub(crate) purpose: String,
+/// One command for a session worker: the private frame the worker reads,
+/// with its header naming the request and the command type.
+pub(crate) fn command_frame(
+    request_id: &str,
+    command_type: &str,
+    payload: &[u8],
+) -> Result<Vec<u8>> {
+    framing::encode_private_frame(
+        &json!({
+            "kind": "command",
+            "requestId": request_id,
+            "commandType": command_type,
+        }),
+        payload,
+        framing::DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
 }
 
 /// Port of `readSessionTransportTicket` plus the client-side validation:
@@ -247,14 +256,10 @@ pub(crate) async fn connect_direct(
         purpose,
         rest: Map::default(),
     };
-    let frame = framing::encode_private_frame(
-        &json!({
-            "kind": "command",
-            "requestId": request_id,
-            "commandType": "peer_auth",
-        }),
+    let frame = command_frame(
+        &request_id,
+        "peer_auth",
         &serde_json::to_vec(&presentation)?,
-        framing::DEFAULT_PRIVATE_FRAME_LIMITS,
     )?;
     writer
         .write_all(&frame)
@@ -262,18 +267,18 @@ pub(crate) async fn connect_direct(
         .context("failed to send peer_auth")?;
     writer.flush().await?;
 
-    let claim = timeout(
+    let admitted = timeout(
         Duration::from_millis(HELLO_TIMEOUT_MS),
         read_peer_auth_response(&mut reader, &request_id),
     )
     .await
     .map_err(|_| anyhow!("timed out waiting for the peer_auth response"))??;
-    if claim.active_session_id != active_session_id {
+    if admitted != active_session_id {
         bail!("peer_auth admitted the wrong session");
     }
 
     let request_prefix = format!(
-        "direct_{}_",
+        "{DIRECT_REQUEST_PREFIX}{}_",
         shared.next_direct_link.fetch_add(1, Ordering::SeqCst) + 1
     );
     let alive = Arc::new(AtomicBool::new(true));
@@ -329,11 +334,12 @@ pub(crate) async fn connect_direct(
     })
 }
 
-/// Read frames until the `peer_auth` response lands.
+/// Read frames until the `peer_auth` response lands; answers the session
+/// it admitted.
 async fn read_peer_auth_response<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut framing::PrivateFrameReader<R>,
     request_id: &str,
-) -> Result<DirectPeerClaim> {
+) -> Result<String> {
     loop {
         let Some(frame) = reader
             .read_frame()
@@ -361,24 +367,11 @@ async fn read_peer_auth_response<R: tokio::io::AsyncRead + Unpin>(
             );
         }
         let data = response.data.unwrap_or(Value::Null);
-        let claim = DirectPeerClaim {
-            worker_instance_id: data
-                .get("workerInstanceId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            active_session_id: data
-                .get("activeSessionId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            purpose: data
-                .get("purpose")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-        };
-        return Ok(claim);
+        return Ok(data
+            .get("activeSessionId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string());
     }
 }
 

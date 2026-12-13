@@ -35,12 +35,12 @@ mod errors;
 mod tests;
 mod undo;
 
-use errors::{command_type_debug, response_data_or_error, DaemonConnectFailed};
 pub use errors::{
     is_connect_failure, is_daemon_rejection, is_daemon_timeout, is_daemon_unreachable,
     is_foreign_daemon, is_kernel_not_running, rejected_provider_unauthenticated, CommandFailed,
     ForeignDaemon, ForeignGreeting, RequestRejected,
 };
+use errors::{response_data_or_error, DaemonConnectFailed};
 
 /// Default response timeout (TS `DEFAULT_DAEMON_REQUEST_TIMEOUT_MS`).
 pub const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 30_000;
@@ -66,6 +66,18 @@ const CONNECT_RETRY_BACKOFF_MS: u64 = 1_000;
 /// The reader keeps its line buffer between lines up to this capacity; a
 /// larger one (an attach transcript) is released after its dispatch.
 const KEPT_LINE_BYTES: usize = 64 * 1024;
+
+/// The envelope-id prefix of every supervisor-routed request: the id a
+/// request is minted under and the filter of the supervisor reader's
+/// socket-close failure pass, so a dead supervisor fails exactly the
+/// requests it carried.
+const SUPERVISOR_REQUEST_PREFIX: &str = "daemon_";
+
+/// The stem of a direct link's envelope-id prefix (`direct_<n>_`): each
+/// link mints its ids under it and its reader's EOF sweep fails exactly
+/// those, so a replaced link's late close cannot fail a live link's
+/// requests.
+pub(crate) const DIRECT_REQUEST_PREFIX: &str = "direct_";
 
 /// A non-response frame forwarded to the UI event loop.
 #[derive(Debug, Clone)]
@@ -283,14 +295,7 @@ fn client_event_from_frame(frame: &InboundFrame<'_>) -> Option<DaemonClientEvent
             changed: field(frame.changed),
             removed: field::<Vec<Value>>(frame.removed)
                 .into_iter()
-                .filter_map(|id| match id {
-                    Value::String(id) => Some(id),
-                    Value::Null
-                    | Value::Bool(_)
-                    | Value::Number(_)
-                    | Value::Array(_)
-                    | Value::Object(_) => None,
-                })
+                .filter_map(|id| id.as_str().map(str::to_string))
                 .collect(),
             resync: field(frame.resync),
         }),
@@ -422,6 +427,50 @@ fn request_timeout(command: &DaemonCommand) -> u64 {
         }
         _ => DEFAULT_REQUEST_TIMEOUT_MS,
     }
+}
+
+/// The hello handshake of one supervisor connection (TS `waitForHello`):
+/// the daemon's greeting and the protocol its envelopes carry. A greeting
+/// this build cannot read, or one naming another protocol unless
+/// `keep_foreign` keeps it (a discovery probe), is a [`ForeignDaemon`].
+async fn greet(
+    hello_rx: oneshot::Receiver<std::result::Result<Value, ForeignGreeting>>,
+    hello_timeout_ms: u64,
+    socket_path: &Path,
+    keep_foreign: bool,
+) -> Result<(Value, DaemonProtocolInfo)> {
+    let greeting = tokio::time::timeout(Duration::from_millis(hello_timeout_ms), hello_rx)
+        .await
+        .map_err(|_| {
+            anyhow!(
+                "Timed out after {hello_timeout_ms}ms waiting for the Eukhe daemon handshake. Socket: {}.",
+                socket_path.display()
+            )
+        })?
+        .map_err(|_| anyhow!("the daemon connection closed before the handshake"))?
+        .map_err(|greeting| {
+            anyhow::Error::new(ForeignDaemon {
+                socket_path: socket_path.to_path_buf(),
+                greeting,
+            })
+        })?;
+    let mut protocol = greeting
+        .get("protocol")
+        .and_then(|protocol| DaemonProtocolInfo::deserialize(protocol).ok())
+        .unwrap_or_else(|| DaemonProtocolInfo {
+            name: DAEMON_PROTOCOL_NAME.to_string(),
+            version: DAEMON_PROTOCOL_VERSION,
+        });
+    if protocol.name == DAEMON_PROTOCOL_NAME {
+        // Envelope protocol version: the shared minimum (TS `request`).
+        protocol.version = protocol.version.min(DAEMON_PROTOCOL_VERSION);
+    } else if !keep_foreign {
+        return Err(anyhow::Error::new(ForeignDaemon {
+            socket_path: socket_path.to_path_buf(),
+            greeting: ForeignGreeting::Protocol(protocol.name),
+        }));
+    }
+    Ok((greeting, protocol))
 }
 
 impl DaemonClient {
@@ -575,46 +624,20 @@ impl DaemonClient {
             // in flight fails now instead of riding out its timeout, and
             // the death watch wakes the UI loop's reconnect driver.
             let _ = reader_dead_tx.send(true);
-            reader_shared.fail_pending("daemon_", "the daemon connection closed");
+            reader_shared.fail_pending(SUPERVISOR_REQUEST_PREFIX, "the daemon connection closed");
         });
 
         // Hello handshake: the supervisor sends daemon_hello immediately on
         // connect (TS `waitForHello`). Every failure path aborts the
         // blocked reader task so a failed attempt leaks no socket halves.
-        let foreign = |greeting| {
-            reader_task.abort();
-            anyhow::Error::new(ForeignDaemon {
-                socket_path: socket_path.to_path_buf(),
-                greeting,
-            })
-        };
-        let hello = tokio::time::timeout(Duration::from_millis(hello_timeout_ms), hello_rx)
-            .await
-            .map_err(|_| {
-                reader_task.abort();
-                anyhow!(
-                    "Timed out after {hello_timeout_ms}ms waiting for the Eukhe daemon handshake. Socket: {}.",
-                    socket_path.display()
-                )
-            })?
-            .map_err(|_| {
-                reader_task.abort();
-                anyhow!("the daemon connection closed before the handshake")
-            })?
-            .map_err(foreign)?;
-        let mut protocol = hello
-            .get("protocol")
-            .and_then(|protocol| DaemonProtocolInfo::deserialize(protocol).ok())
-            .unwrap_or_else(|| DaemonProtocolInfo {
-                name: DAEMON_PROTOCOL_NAME.to_string(),
-                version: DAEMON_PROTOCOL_VERSION,
-            });
-        if protocol.name == DAEMON_PROTOCOL_NAME {
-            // Envelope protocol version: the shared minimum (TS `request`).
-            protocol.version = protocol.version.min(DAEMON_PROTOCOL_VERSION);
-        } else if !keep_foreign {
-            return Err(foreign(ForeignGreeting::Protocol(protocol.name)));
-        }
+        let (hello, protocol) =
+            match greet(hello_rx, hello_timeout_ms, socket_path, keep_foreign).await {
+                Ok(greeting) => greeting,
+                Err(error) => {
+                    reader_task.abort();
+                    return Err(error);
+                }
+            };
 
         Ok((
             DaemonClient {
@@ -707,14 +730,15 @@ impl DaemonClient {
     /// version has nothing to compare: it reads as this build.
     #[must_use]
     pub fn daemon_build(&self) -> crate::daemon_build::Build<'_> {
+        let this = crate::daemon_build::Build::THIS;
         let version = self.hello.get("appVersion").and_then(Value::as_str);
         let id = self
             .hello
             .get("runtime")
             .and_then(|runtime| runtime.get("buildId"))
             .and_then(Value::as_str);
-        if id.is_none() && version.is_none_or(|version| version == eukhe_build_info::VERSION) {
-            return crate::daemon_build::Build::THIS;
+        if id.is_none() && version.is_none_or(|version| version == this.version) {
+            return this;
         }
         crate::daemon_build::Build {
             version: version.unwrap_or_default(),
@@ -757,7 +781,7 @@ impl DaemonClient {
     ) -> Result<DaemonResponse> {
         if let Some((link, payload, kind)) = self.direct_route(&command) {
             let id = self.request_id(&link.request_prefix);
-            if let Some(reply) = self.queue_direct(&link, &id, &kind, &payload) {
+            if let Some(reply) = self.queue_direct(&link, &id, kind, &payload) {
                 return self
                     .shared
                     .wait(
@@ -788,11 +812,11 @@ impl DaemonClient {
     /// the response carries `success: false` (the daemon error string
     /// surfaces).
     pub async fn request_ok_via_supervisor(&self, command: DaemonCommand) -> Result<Value> {
-        let name = command_type_debug(&command);
+        let name = command.wire_name();
         let response = self
             .request_supervisor(command, DEFAULT_REQUEST_TIMEOUT_MS)
             .await?;
-        response_data_or_error(&name, response)
+        response_data_or_error(name, response)
     }
 
     fn request_id(&self, prefix: &str) -> String {
@@ -807,7 +831,7 @@ impl DaemonClient {
         command: DaemonCommand,
         timeout_ms: u64,
     ) -> Result<DaemonResponse> {
-        let id = self.request_id("daemon_");
+        let id = self.request_id(SUPERVISOR_REQUEST_PREFIX);
         self.request_supervisor_with_id(command, &id, timeout_ms)
             .await
     }
@@ -828,8 +852,8 @@ impl DaemonClient {
     /// `list_saved_sessions` carry it, so the caller can attribute the
     /// catalog stream to its own fetch (TS's connection routes the
     /// stream to the originating `listDaemonSavedSessions` callbacks).
-    /// The id must start with `daemon_` - the supervisor reader's
-    /// socket-close failure pass filters by that prefix.
+    /// The id must start with [`SUPERVISOR_REQUEST_PREFIX`] - the supervisor
+    /// reader's socket-close failure pass filters by that prefix.
     ///
     /// # Errors
     ///
@@ -912,9 +936,9 @@ impl DaemonClient {
         command: DaemonCommand,
         timeout_ms: u64,
     ) -> Result<Value> {
-        let name = command_type_debug(&command);
+        let name = command.wire_name();
         let response = self.request_with_timeout(command, timeout_ms).await?;
-        response_data_or_error(&name, response)
+        response_data_or_error(name, response)
     }
 
     /// A typed success payload. Refusals and transport errors must
@@ -923,17 +947,20 @@ impl DaemonClient {
         &self,
         command: DaemonCommand,
     ) -> Result<T> {
-        let name = command_type_debug(&command);
-        let data = response_data_or_error(&name, self.request(command).await?)?;
+        let name = command.wire_name();
+        let data = response_data_or_error(name, self.request(command).await?)?;
         serde_json::from_value(data).with_context(|| format!("read the {name} answer"))
     }
 
     /// TS `servesDirect`: check the session on the same payload the
     /// worker receives, before stamping the routed attach fields.
-    fn direct_route(&self, command: &DaemonCommand) -> Option<(Arc<DirectLink>, Value, String)> {
+    fn direct_route(
+        &self,
+        command: &DaemonCommand,
+    ) -> Option<(Arc<DirectLink>, Value, &'static str)> {
         let link = self.direct.live_link()?;
-        let kind = command_type_debug(command);
-        if !is_session_plane_daemon_command(&kind) {
+        let kind = command.wire_name();
+        if !is_session_plane_daemon_command(kind) {
             return None;
         }
         let mut payload = serde_json::to_value(command).ok()?;
@@ -962,14 +989,10 @@ impl DaemonClient {
         kind: &str,
         payload: &Value,
     ) -> Option<Reply> {
-        let frame = eukhe_types::daemon::framing::encode_private_frame(
-            &serde_json::json!({
-                "kind": "command",
-                "requestId": id,
-                "commandType": kind,
-            }),
+        let frame = crate::direct_transport::command_frame(
+            id,
+            kind,
             &serde_json::to_vec(payload).unwrap_or_default(),
-            eukhe_types::daemon::framing::DEFAULT_PRIVATE_FRAME_LIMITS,
         )
         .ok()?;
         let reply = self.shared.register(id.to_owned());

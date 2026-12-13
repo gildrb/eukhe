@@ -26,13 +26,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context as _, Result};
 use eukhe_types::daemon::timing::DAEMON_STARTUP_TIMEOUT_MS;
-use eukhe_types::daemon::{
-    DaemonCommand, DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID, IDLE_SHUTDOWN_CAPABILITY,
-};
+use eukhe_types::daemon::{DaemonCommand, IDLE_SHUTDOWN_CAPABILITY};
 
 use crate::daemon_build::{
     kept_daemon_notice, older_client_notice, replacement_verdict, Build, Caller, Relation,
-    Replacement,
+    Replacement, Wire,
 };
 use crate::daemon_client::{is_foreign_daemon, DaemonClient};
 use crate::saved_sessions::DaemonLauncher;
@@ -209,6 +207,34 @@ impl DaemonClient {
             rest: serde_json::Map::default(),
         })
         .await
+    }
+}
+
+/// What a daemon answered to [`ask_idle_shutdown`].
+pub(crate) enum IdleAnswer {
+    /// The daemon lacks the idle-shutdown capability: it was not asked,
+    /// and a request would stop it whatever its sessions do.
+    NotOffered,
+    /// The daemon agreed to stop when idle.
+    Agreed,
+    /// The daemon refused: a session holds work, or it is already
+    /// stopping for another client.
+    Refused,
+    /// The daemon did not answer: it may have stopped before it answered.
+    Unanswered,
+}
+
+/// Ask `client` to stop only when idle (`shutdown` with `ifIdle`). The
+/// supervisor decides it atomically with the stop, so a run that starts
+/// during the request is never aborted.
+pub(crate) async fn ask_idle_shutdown(client: &DaemonClient) -> IdleAnswer {
+    if !client.supports_server_capability(IDLE_SHUTDOWN_CAPABILITY) {
+        return IdleAnswer::NotOffered;
+    }
+    match client.request_shutdown(/*if_idle*/ Some(true)).await {
+        Ok(response) if response.success => IdleAnswer::Agreed,
+        Ok(_) => IdleAnswer::Refused,
+        Err(_) => IdleAnswer::Unanswered,
     }
 }
 
@@ -731,29 +757,28 @@ impl ProcessLauncher {
         client: &DaemonClient,
         takeover: &impl SocketTakeover,
     ) -> Result<IdleStop> {
-        if !client.supports_server_capability(IDLE_SHUTDOWN_CAPABILITY) {
-            client.close();
-            return Ok(IdleStop::Busy);
-        }
-        let answer = client.request_shutdown(/*if_idle*/ Some(true)).await;
+        let answer = ask_idle_shutdown(client).await;
         client.close();
-        let wait = takeover.shutdown_wait();
         match answer {
-            Ok(response) if response.success => {}
-            // The daemon answered and did not agree (busy, or already
-            // stopping for another client).
-            Ok(_) => return Ok(IdleStop::Busy),
+            // Not asked (it would stop whatever its sessions do), or asked
+            // and it did not agree (busy, or already stopping for another
+            // client): the daemon stays.
+            IdleAnswer::NotOffered | IdleAnswer::Refused => Ok(IdleStop::Busy),
             // No answer: the daemon may stop before it answers, so the
             // socket decides.
-            Err(_) => return Ok(IdleStop::after_wait(socket_path, wait).await),
+            IdleAnswer::Unanswered => {
+                Ok(IdleStop::after_wait(socket_path, takeover.shutdown_wait()).await)
+            }
+            IdleAnswer::Agreed => {
+                self.await_release(
+                    socket_path,
+                    takeover,
+                    "did not stop after it agreed to an idle shutdown",
+                )
+                .await?;
+                Ok(IdleStop::Stopped)
+            }
         }
-        self.await_release(
-            socket_path,
-            takeover,
-            "did not stop after it agreed to an idle shutdown",
-        )
-        .await?;
-        Ok(IdleStop::Stopped)
     }
 
     /// Wait up to [`SocketTakeover::shutdown_wait`] for a daemon that is
@@ -824,9 +849,7 @@ async fn probe_daemon(socket_path: &Path) -> DaemonProbe {
         Err(_) => return DaemonProbe::Absent,
     };
     let hello = client.hello();
-    let compatible = hello.get("protocol").and_then(|p| p.get("version"))
-        == Some(&serde_json::json!(DAEMON_PROTOCOL_VERSION))
-        && hello.get("schemaId") == Some(&serde_json::json!(DAEMON_SCHEMA_ID));
+    let compatible = Wire::THIS.speaks(hello);
     DaemonProbe::Answered {
         client: Box::new(client),
         protocol: if compatible {

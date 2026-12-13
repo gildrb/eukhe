@@ -23,6 +23,8 @@
 
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::Entry;
+use eukhe_types::daemon::{DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID};
+use serde_json::Value;
 
 /// The client that starts the daemon or connects to it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,34 @@ impl Build<'static> {
         version: eukhe_build_info::VERSION,
         id: eukhe_build_info::DAEMON_BUILD_ID,
     };
+}
+
+/// The wire a build speaks: the hello `protocol.version` and `schemaId` a
+/// daemon must report for the build to attach to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Wire<'a> {
+    pub(crate) protocol_version: u64,
+    pub(crate) schema_id: &'a str,
+}
+
+impl Wire<'static> {
+    /// This build's wire.
+    pub(crate) const THIS: Self = Self {
+        protocol_version: DAEMON_PROTOCOL_VERSION,
+        schema_id: DAEMON_SCHEMA_ID,
+    };
+}
+
+impl Wire<'_> {
+    /// Whether a daemon that greeted with `hello` speaks this wire.
+    pub(crate) fn speaks(&self, hello: &Value) -> bool {
+        hello
+            .get("protocol")
+            .and_then(|protocol| protocol.get("version"))
+            .and_then(Value::as_u64)
+            == Some(self.protocol_version)
+            && hello.get("schemaId").and_then(Value::as_str) == Some(self.schema_id)
+    }
 }
 
 /// How the daemon's build relates to the client's build.

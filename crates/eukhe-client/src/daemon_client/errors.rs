@@ -1,7 +1,5 @@
 use anyhow::Result;
-use eukhe_types::daemon::{
-    DaemonCommand, DaemonErrorInfo, DaemonResponse, KERNEL_NOT_RUNNING_MESSAGE,
-};
+use eukhe_types::daemon::{DaemonErrorInfo, DaemonResponse, KERNEL_NOT_RUNNING_MESSAGE};
 use serde_json::Value;
 
 /// The daemon answered with `success: false` for one request: the daemon
@@ -235,21 +233,4 @@ pub fn rejected_provider_unauthenticated(error: &anyhow::Error) -> Option<String
             }
             _ => None,
         })
-}
-
-/// Wire `type` tag of a command, for error messages.
-pub(super) fn command_type_debug(command: &DaemonCommand) -> String {
-    #[derive(serde::Deserialize)]
-    struct CommandTag<'a> {
-        #[serde(rename = "type", borrow)]
-        kind: std::borrow::Cow<'a, str>,
-    }
-    serde_json::to_string(command)
-        .ok()
-        .and_then(|json| {
-            serde_json::from_str::<CommandTag<'_>>(&json)
-                .ok()
-                .map(|tag| tag.kind.into_owned())
-        })
-        .unwrap_or_else(|| "command".to_string())
 }

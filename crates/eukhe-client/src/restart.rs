@@ -11,12 +11,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eukhe_types::daemon::{DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID, IDLE_SHUTDOWN_CAPABILITY};
-use serde_json::Value;
+use eukhe_types::daemon::{DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID};
 
 use crate::daemon_build::{replacement_verdict, Build, Caller, Relation, Replacement};
 use crate::daemon_client::DaemonClient;
-use crate::launcher::{socket_released, IdleStop};
+use crate::launcher::{ask_idle_shutdown, socket_released, IdleAnswer, IdleStop};
 
 /// What a build tells a daemon about itself: the build a daemon's hello
 /// reports and the wire it speaks.
@@ -37,9 +36,10 @@ impl Identity {
     /// This build's identity.
     #[must_use]
     pub fn this() -> Self {
+        let build = Build::THIS;
         Self {
-            build_version: eukhe_build_info::VERSION.to_string(),
-            build_id: eukhe_build_info::DAEMON_BUILD_ID.to_string(),
+            build_version: build.version.to_string(),
+            build_id: build.id.to_string(),
             protocol_version: DAEMON_PROTOCOL_VERSION,
             schema_id: DAEMON_SCHEMA_ID.to_string(),
         }
@@ -52,14 +52,12 @@ impl Identity {
         }
     }
 
-    /// Whether a daemon that greeted with `hello` speaks this build's wire.
-    fn speaks(&self, hello: &Value) -> bool {
-        hello
-            .get("protocol")
-            .and_then(|protocol| protocol.get("version"))
-            .and_then(Value::as_u64)
-            == Some(self.protocol_version)
-            && hello.get("schemaId").and_then(Value::as_str) == Some(self.schema_id.as_str())
+    /// The wire this identity speaks.
+    fn wire(&self) -> crate::daemon_build::Wire<'_> {
+        crate::daemon_build::Wire {
+            protocol_version: self.protocol_version,
+            schema_id: &self.schema_id,
+        }
     }
 }
 
@@ -154,7 +152,7 @@ pub async fn plan(client: &DaemonClient, target: &Target, release_wait: Duration
             .as_ref()
             .map_or((false, Replacement::Replace), |identity| {
                 (
-                    identity.speaks(client.hello()),
+                    identity.wire().speaks(client.hello()),
                     replacement_verdict(identity.build(), daemon, Caller::Interactive),
                 )
             });
@@ -185,28 +183,28 @@ pub async fn plan(client: &DaemonClient, target: &Target, release_wait: Duration
 /// sessions persist. A stop waits up to `release_wait` for the socket to
 /// free.
 async fn stop_if_idle(client: &DaemonClient, release_wait: Duration) -> IdleStop {
-    if !client.supports_server_capability(IDLE_SHUTDOWN_CAPABILITY) {
-        return IdleStop::Busy;
-    }
-    match client.request_shutdown(/*if_idle*/ Some(true)).await {
-        Ok(response) if response.success => {
+    let socket_path = client.socket_path();
+    match ask_idle_shutdown(client).await {
+        IdleAnswer::NotOffered => IdleStop::Busy,
+        IdleAnswer::Agreed => {
             // A socket still held after the wait is the next start's to
             // free (its takeover).
-            socket_released(client.socket_path(), release_wait).await;
-            return IdleStop::Stopped;
+            socket_released(socket_path, release_wait).await;
+            IdleStop::Stopped
         }
-        Ok(_) => {
-            if !crate::daemon_work::in_flight(client).await.is_empty() {
-                return IdleStop::Busy;
+        IdleAnswer::Refused => {
+            if crate::daemon_work::in_flight(client).await.is_empty() {
+                // The daemon may stop before it answers: the socket decides.
+                let _ = client.request_shutdown(/*if_idle*/ None).await;
+                IdleStop::after_wait(socket_path, release_wait).await
+            } else {
+                IdleStop::Busy
             }
-            // The daemon may stop before it answers: the socket decides.
-            let _ = client.request_shutdown(/*if_idle*/ None).await;
         }
         // No answer: the daemon may stop before it answers, so the socket
         // decides.
-        Err(_) => {}
+        IdleAnswer::Unanswered => IdleStop::after_wait(socket_path, release_wait).await,
     }
-    IdleStop::after_wait(client.socket_path(), release_wait).await
 }
 
 #[cfg(test)]
@@ -217,13 +215,14 @@ mod tests {
     #[test]
     fn a_daemon_speaks_a_build_only_with_its_protocol_and_schema() {
         let identity = Identity::this();
+        let wire = identity.wire();
         let hello = |version: u64, schema: &str| json!({"protocol": {"version": version}, "schemaId": schema});
         assert_eq!(
             [
-                identity.speaks(&hello(DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID)),
-                identity.speaks(&hello(DAEMON_PROTOCOL_VERSION, "protocol-7-schema-0-x")),
-                identity.speaks(&hello(DAEMON_PROTOCOL_VERSION + 1, DAEMON_SCHEMA_ID)),
-                identity.speaks(&json!({})),
+                wire.speaks(&hello(DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID)),
+                wire.speaks(&hello(DAEMON_PROTOCOL_VERSION, "protocol-7-schema-0-x")),
+                wire.speaks(&hello(DAEMON_PROTOCOL_VERSION + 1, DAEMON_SCHEMA_ID)),
+                wire.speaks(&json!({})),
             ],
             [true, false, false, false]
         );
