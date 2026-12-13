@@ -2,7 +2,6 @@
 //! publications of what it reports to the live observers (never to
 //! storage), its nested calls, and the settled result.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -11,18 +10,16 @@ use eukhe_ai::utils::validation::check_value;
 use eukhe_bend::rules::tool_call::{CallJournal, Ending};
 use eukhe_chord::context::{await_with_context, Context};
 use eukhe_chord::json::{copy_json, from_json, JsonValue};
-use eukhe_types::pi_ai::{
-    JsonObject as PiJsonObject, JsonValue as PiJsonValue, TextContent, Usage, UserContentBlock,
-};
+use eukhe_types::pi_ai::{JsonObject as PiJsonObject, JsonValue as PiJsonValue, Usage};
 use eukhe_types::platform::kill_point::kill_point;
 use futures::future::{BoxFuture, Shared};
 use futures::FutureExt;
 
 use super::nested::{
-    check_key, fallback_result, output_value, start_nested_call, NestedCallRequest,
+    check_key, commit_task, fallback_result, output_value, start_nested_call, NestedCallRequest,
     NestedResultState, NESTED_RESULT_DOC,
 };
-use super::result::{bound_content, tool_diagnostic, truncated, ToolEnding};
+use super::result::{bound_content, text_output, tool_diagnostic, truncated, ToolEnding};
 use super::{
     effect_of, settle, Repair, Runtime, ToolTaskCheckpoint, ToolTaskInput, ToolTaskResult,
 };
@@ -70,9 +67,30 @@ impl Reported {
     }
 }
 
+/// Keep unreported spend distinct from a reported zero.
+fn combined_usage(reported: Option<Usage>, own: Option<Usage>) -> Option<Usage> {
+    match (reported, own) {
+        (Some(mut total), Some(usage)) => {
+            add_usage(&mut total, &usage);
+            Some(total)
+        }
+        (reported, own) => reported.or(own),
+    }
+}
+
 /// A nested call's admission, shared by its `execute_tool()` and the
 /// cleanup that waits for every admission an invocation started.
 type Admission = Shared<BoxFuture<'static, SessionResult<TaskId>>>;
+
+/// The journal admits and numbers nested calls under the same lock that
+/// ends the invocation. Settlement takes the complete list after the end.
+struct Journal {
+    call: CallJournal,
+    admissions: Vec<Admission>,
+    /// Default keys: the order of this invocation's calls, so a rerun that
+    /// calls in the same order reattaches.
+    sequence: u64,
+}
 
 /// State shared by the api, the progress publications, and the settlement.
 struct Reporting {
@@ -82,29 +100,28 @@ struct Reporting {
     /// The call's journal, a stepper of the compiled core: it decides which
     /// report is stored and when the call settles, for every order the
     /// reports and the end come in (`laws/tool_call.bend`).
-    call: Mutex<CallJournal>,
+    journal: Mutex<Journal>,
     call_id: String,
-    /// Nested call admissions this invocation started; cleanup waits for
-    /// them, so it sees every nested call.
-    admissions: Mutex<Vec<Admission>>,
-    /// Default keys: the order of this invocation's calls, so a rerun that
-    /// calls in the same order reattaches.
-    sequence: AtomicU64,
 }
 
 impl Reporting {
+    fn journal(&self) -> std::sync::MutexGuard<'_, Journal> {
+        self.journal.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn settled_error(&self) -> SessionError {
+        SessionError::error(format!("Tool call {} has settled", self.call_id))
+    }
+
     /// Report to the call: `store` runs when the core takes the report,
     /// under the call's lock, so the end cannot pass between the two; a
     /// settled call refuses it.
-    fn report<T>(&self, store: impl FnOnce() -> T) -> SessionResult<T> {
-        let mut call = self.call.lock().unwrap_or_else(PoisonError::into_inner);
-        if !call.report() {
-            return Err(SessionError::error(format!(
-                "Tool call {} has settled",
-                self.call_id
-            )));
+    fn report<T>(&self, store: impl FnOnce(&mut Journal) -> SessionResult<T>) -> SessionResult<T> {
+        let mut journal = self.journal();
+        if !journal.call.report() {
+            return Err(self.settled_error());
         }
-        Ok(store())
+        store(&mut journal)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Reported> {
@@ -193,7 +210,7 @@ impl ToolExecutionApi for ToolInvocation {
     fn retained_output(&self) -> SessionResult<RetainedOutput> {
         let retained = self
             .reporting
-            .report(|| self.reporting.lock().output.snapshot())?;
+            .report(|_| Ok(self.reporting.lock().output.snapshot()))?;
         Ok(RetainedOutput {
             truncated: retained.dropped_bytes > 0,
             text: retained.text,
@@ -209,10 +226,13 @@ impl ToolExecutionApi for ToolInvocation {
         chunk: ToolOutputChunk<'_>,
         skipped: Option<ShellOutputSkip>,
     ) -> SessionResult<()> {
-        let changed = self
-            .reporting
-            .report(|| self.reporting.lock().output.push(chunk, skipped.as_ref()))?
-            .map_err(SessionError::other)?;
+        let changed = self.reporting.report(|_| {
+            self.reporting
+                .lock()
+                .output
+                .push(chunk, skipped.as_ref())
+                .map_err(SessionError::other)
+        })?;
         if changed {
             self.reporting.progress.mark();
         }
@@ -228,32 +248,31 @@ impl ToolExecutionApi for ToolInvocation {
     }
 
     fn diagnostic(&self, diagnostic: ToolDiagnostic) -> SessionResult<()> {
-        self.reporting
-            .report(|| self.reporting.lock().diagnostics.push(diagnostic))?;
+        self.reporting.report(|_| {
+            self.reporting.lock().diagnostics.push(diagnostic);
+            Ok(())
+        })?;
         self.reporting.progress.mark();
         Ok(())
     }
 
     fn usage(&self, usage: Usage) -> SessionResult<()> {
-        self.reporting.report(|| {
+        self.reporting.report(|_| {
             let mut reported = self.reporting.lock();
-            match &mut reported.usage {
-                Some(total) => add_usage(total, &usage),
-                None => reported.usage = Some(usage),
-            }
-        })?;
-        Ok(())
+            reported.usage = combined_usage(reported.usage, Some(usage));
+            Ok(())
+        })
     }
 
     fn details(&self, value: JsonValue, cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
-        let stored = self.reporting.report(|| {
+        let stored = self.reporting.report(|_| {
             if let Some(signal) = cx.abort_signal() {
                 signal.throw_if_aborted().map_err(SessionError::Aborted)?;
             }
             self.reporting.lock().details = Some(copy_json(&value));
             Ok(())
         });
-        if let Err(error) = stored.and_then(std::convert::identity) {
+        if let Err(error) = stored {
             return futures::future::ready(Err(error)).boxed();
         }
         let committed = self.reporting.progress.mark_and_wait();
@@ -303,30 +322,19 @@ impl ToolExecutionApi for ToolInvocation {
     /// is durable (the `write` kill point `started`), any other recorded
     /// step once it is (the kill point `probed`).
     fn probe(&self, record: JsonValue, cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
-        if let Err(error) = self.reporting.report(|| ()) {
+        if let Err(error) = self.reporting.report(|_| Ok(())) {
             return futures::future::ready(Err(error)).boxed();
         }
         let committed = self.runtime.commit(
             move |_tx, current| async move {
-                let ToolTaskCheckpoint::Execute {
-                    arguments,
-                    repairs,
-                    replay,
-                    probe: _,
-                } = current.checkpoint
-                else {
+                let mut checkpoint = current.checkpoint;
+                let ToolTaskCheckpoint::Execute { probe, .. } = &mut checkpoint else {
                     return Err(SessionError::error(
                         "A tool call records a probe only after its intent",
                     ));
                 };
-                Ok(Some(NextTaskState::Running {
-                    checkpoint: ToolTaskCheckpoint::Execute {
-                        arguments,
-                        repairs,
-                        replay,
-                        probe: Some(record),
-                    },
-                }))
+                *probe = Some(record);
+                Ok(Some(NextTaskState::Running { checkpoint }))
             },
             cx,
         );
@@ -351,38 +359,26 @@ impl ToolExecutionApi for ToolInvocation {
         options: InvocationTaskOptions,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<TaskId>> {
-        let created = Arc::new(Mutex::new(None));
-        let slot = Arc::clone(&created);
         // A child of a tool that is not replay-safe defaults to `abandon_on_restart`.
         let abandon_on_restart = options.abandon_on_restart.or_else(|| {
             (matches!(options.ownership, TaskOwnership::Task { .. }) && !self.resumes)
                 .then_some(true)
         });
-        let committed = self.runtime.commit(
-            move |tx, _current| async move {
+        commit_task(
+            &self.runtime,
+            cx,
+            "Task creation committed without an ID",
+            move |tx| async move {
                 let options = TaskOptions {
                     ownership: options.ownership,
                     conversation_id: None,
                     background: options.background,
                     abandon_on_restart,
                 };
-                let id = tx
-                    .create_task(task.as_definition_ref(), input, options)
-                    .await?;
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
-                Ok(None)
+                tx.create_task(task.as_definition_ref(), input, options)
+                    .await
             },
-            cx,
-        );
-        async move {
-            committed.await?;
-            let id = created
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            id.ok_or_else(|| SessionError::error("Task creation committed without an ID"))
-        }
-        .boxed()
+        )
     }
 
     fn get_task(
@@ -418,13 +414,13 @@ impl ToolExecutionApi for ToolInvocation {
     ) -> BoxFuture<'static, SessionResult<NestedToolExecutionResult>> {
         // A nested call is a report: admitted under the call's lock, so the
         // settle, which waits for every admission, sees each one.
-        let admitted = self.reporting.report(|| {
-            let key = match options.key {
-                Some(key) => {
-                    check_key(&key)?;
-                    key
-                }
-                None => (self.reporting.sequence.fetch_add(1, Ordering::SeqCst) + 1).to_string(),
+        let admitted = self.reporting.report(|journal| {
+            let key = if let Some(key) = options.key {
+                check_key(&key)?;
+                key
+            } else {
+                journal.sequence += 1;
+                journal.sequence.to_string()
             };
             let request = NestedCallRequest {
                 parent_call_id: self.reporting.call_id.clone(),
@@ -435,14 +431,10 @@ impl ToolExecutionApi for ToolInvocation {
                 abandon_on_restart: !self.resumes,
             };
             let admission = start_nested_call(&self.runtime, request, cx).shared();
-            self.reporting
-                .admissions
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(admission.clone());
+            journal.admissions.push(admission.clone());
             Ok(admission)
         });
-        let admission = match admitted.and_then(std::convert::identity) {
+        let admission = match admitted {
             Ok(admission) => admission,
             Err(error) => return futures::future::ready(Err(error)).boxed(),
         };
@@ -507,10 +499,12 @@ fn reporting_for(
         progress: publish_progress(runtime, &reported, publishes),
         reported,
         truncation,
-        call: Mutex::new(journal),
+        journal: Mutex::new(Journal {
+            call: journal,
+            admissions: Vec::new(),
+            sequence: 0,
+        }),
         call_id: call.id.clone(),
-        admissions: Mutex::new(Vec::new()),
-        sequence: AtomicU64::new(0),
     });
     let output_window = match truncation {
         Truncation::On(OutputLimits {
@@ -557,10 +551,10 @@ pub(super) async fn run(
 
     // Execution time of this attempt; a rerun after recovery measures only itself.
     let mut duration_ms = None;
+    let effect = effect_of(tool);
     // Built for this call, so a rerun after recovery gets the conversation's environment at that time.
     let executed = match runtime.env(cx).await {
         Ok(env) => {
-            let effect = effect_of(tool);
             let api = Arc::new(ToolInvocation {
                 runtime: runtime.clone(),
                 reporting: Arc::clone(&reporting),
@@ -581,15 +575,15 @@ pub(super) async fn run(
     };
     let aborted = runtime.signal().aborted();
     let ending = reporting
+        .journal()
         .call
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .end(executed, aborted);
+        .end(executed, aborted)
+        .ok_or_else(|| reporting.settled_error())?;
     let (ending, result) = match ending {
-        Some(Ending::Finished(result)) => (ToolEnding::Completed, result),
+        Ending::Finished(result) => (ToolEnding::Completed, result),
         // A throw, from `execute()` or from building the environment, ends the task `failed`, which cancels what
         // the call owned; it no longer supervises it. The error text is already in the result.
-        Some(Ending::Failed(error)) => (
+        Ending::Failed(error) => (
             ToolEnding::Failed {
                 message: format!("Tool {} threw", call.name),
             },
@@ -599,7 +593,7 @@ pub(super) async fn run(
                 ..ToolExecutionResult::default()
             },
         ),
-        Some(Ending::Cancelled(error)) => {
+        Ending::Cancelled(error) => {
             // The abort handler settles with what the call reported, read from the live board.
             for waiter in reporting.progress.stop().await {
                 // A waiter whose caller stopped waiting has nobody to tell.
@@ -607,21 +601,10 @@ pub(super) async fn run(
             }
             return Err(error);
         }
-        None => {
-            return Err(SessionError::error(format!(
-                "Tool call {} has settled",
-                call.id
-            )))
-        }
     };
     // The core refuses every report after the end, so no admission starts now; let those underway commit, so
     // settlement aborts and lists their calls.
-    let admissions = std::mem::take(
-        &mut *reporting
-            .admissions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner),
-    );
+    let admissions = std::mem::take(&mut reporting.journal().admissions);
     futures::future::join_all(admissions).await;
     let ended = reporting.lock().output.end();
     if let Err(error) = ended {
@@ -649,7 +632,7 @@ pub(super) async fn run(
     }
     .await;
     if settled.is_ok() {
-        kill_point(effect_of(tool).name(), "finished");
+        kill_point(effect.name(), "finished");
     }
     for waiter in pending {
         let _gone = waiter.send(settled.clone());
@@ -675,71 +658,48 @@ fn elapsed_ms(started: Instant) -> u64 {
 /// nested call whose `structured_output` breaks the contract gets an error
 /// result without it; a model-issued call only loses it, and the break is
 /// reported to the host.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one TS function over the invocation's state"
-)]
 async fn final_result(
     runtime: &Runtime,
     input: &ToolTaskInput,
     call: &ToolHookCall,
     tool: &ToolRegistration,
-    result: ToolExecutionResult,
+    mut result: ToolExecutionResult,
     reporting: &Reporting,
     cx: &Context,
 ) -> SessionResult<ToolExecutionResult> {
     let mut harness = Vec::new();
-    let (retained, reported_details, reported_diagnostics, reported_usage) = {
+    let retained = {
         let mut state = reporting.lock();
-        let retained = result.output.is_none().then(|| state.output.snapshot());
-        (
-            retained,
-            state.details.clone(),
-            state.diagnostics.clone(),
-            state.usage,
-        )
+        let retained = result.output.is_none().then(|| {
+            let snapshot = state.output.snapshot();
+            let output = text_output(&snapshot.text);
+            result.output = Some(output.clone());
+            (output, snapshot.dropped_lines, snapshot.dropped_bytes)
+        });
+        result.details = result.details.or_else(|| state.details.clone());
+        let mut diagnostics = state.diagnostics.clone();
+        diagnostics.extend(result.diagnostics.unwrap_or_default());
+        result.diagnostics = Some(diagnostics);
+        // The settle carries all spend: what the call recorded while running and its result's own.
+        result.usage = combined_usage(state.usage, result.usage);
+        retained
     };
-    let output = match (&retained, &result.output) {
-        (Some(retained), _) if retained.text.is_empty() => Vec::new(),
-        (Some(retained), _) => vec![UserContentBlock::Text(TextContent::new(
-            retained.text.clone(),
-        ))],
-        (None, output) => output.clone().unwrap_or_default(),
-    };
-    let mut diagnostics = reported_diagnostics;
-    diagnostics.extend(result.diagnostics.clone().unwrap_or_default());
-    // The settle carries all spend: what the call recorded while running and its result's own.
-    let usage = match (reported_usage, result.usage) {
-        (Some(mut total), Some(own)) => {
-            add_usage(&mut total, &own);
-            Some(total)
-        }
-        (reported, own) => reported.or(own),
-    };
-    let initial = ToolExecutionResult {
-        output: Some(output.clone()),
-        details: result.details.clone().or(reported_details),
-        diagnostics: Some(diagnostics),
-        usage,
-        ..result
-    };
-    let current = Arc::new(Mutex::new(initial));
+    let current = Mutex::new(result);
     let hook_api = runtime.hook_api();
     runtime
         .hooks()
         .each(
             |hooks: &ToolHooks| hooks.after_tool.clone(),
             |hook| {
-                let current = Arc::clone(&current);
-                let hook_api = hook_api.clone();
-                let call = call.clone();
-                let cx = cx.clone();
+                let current = &current;
+                let pending = hook(
+                    call,
+                    &current.lock().unwrap_or_else(PoisonError::into_inner),
+                    &hook_api,
+                    cx,
+                );
                 async move {
-                    let input = current
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .clone();
-                    if let Some(replaced) = hook(&call, &input, &hook_api, &cx).await? {
+                    if let Some(replaced) = pending.await? {
                         *current.lock().unwrap_or_else(PoisonError::into_inner) = replaced;
                     }
                     Ok(())
@@ -747,32 +707,28 @@ async fn final_result(
             },
         )
         .await?;
-    let mut last = current
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    let content = last.output.clone().unwrap_or_default();
-    let content = match reporting.truncation {
-        Truncation::On(limits) => {
-            // The retained output's truncation applies only while afterTool kept that output.
-            if let Some(retained) = &retained {
-                harness.extend(truncated(
-                    retained.dropped_lines as u64,
-                    retained.dropped_bytes as u64,
-                    limits.retain,
-                    last.output.as_ref() == Some(&output),
-                ));
-            }
-            let bounded = bound_content(content, &limits);
+    let mut last = current.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let output = last.output.take();
+    let content = if let Truncation::On(limits) = reporting.truncation {
+        // The retained output's truncation applies only while afterTool kept that output.
+        if let Some((original, lines, bytes)) = retained {
             harness.extend(truncated(
-                bounded.dropped_lines as u64,
-                bounded.dropped_bytes as u64,
+                lines as u64,
+                bytes as u64,
                 limits.retain,
-                true,
+                output.as_ref() == Some(&original),
             ));
-            bounded.content
         }
-        Truncation::Off => content,
+        let bounded = bound_content(output.unwrap_or_default(), &limits);
+        harness.extend(truncated(
+            bounded.dropped_lines as u64,
+            bounded.dropped_bytes as u64,
+            limits.retain,
+            true,
+        ));
+        bounded.content
+    } else {
+        output.unwrap_or_default()
     };
     let nested = matches!(input, ToolTaskInput::Nested { .. });
     if let Some(broken) = structured_output_error(tool, &last)? {
@@ -789,7 +745,7 @@ async fn final_result(
     if nested && tool.structured_output_schema.is_none() {
         last.structured_output = Some(output_value(&content)?);
     }
-    let mut diagnostics = last.diagnostics.clone().unwrap_or_default();
+    let mut diagnostics = last.diagnostics.unwrap_or_default();
     diagnostics.extend(harness);
     Ok(ToolExecutionResult {
         output: Some(content),

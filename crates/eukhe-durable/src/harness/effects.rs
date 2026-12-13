@@ -35,6 +35,7 @@ use std::sync::Arc;
 
 use eukhe_bend::rules::irreversible::{self, Entry, Recorded};
 use eukhe_chord::context::{await_with_context, Context};
+use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -99,6 +100,29 @@ fn index(at: usize) -> SessionResult<i64> {
     i64::try_from(at).map_err(|_| SessionError::error("An effect ledger index past i64"))
 }
 
+/// Read from the same draft the operation will update.
+async fn ledger_draft(
+    tx: &Tx,
+    conversation_id: ConversationId,
+) -> SessionResult<(Draft, EffectsState)> {
+    let ledger = tx.doc(&EFFECTS_DOC, conversation_id).await?;
+    let state = from_json(&ledger.value()?)?;
+    Ok((ledger, state))
+}
+
+/// Reading or correcting an unknown entry only decodes this list.
+async fn unknown_draft(
+    tx: &Tx,
+    conversation_id: ConversationId,
+) -> SessionResult<(Draft, Vec<UnknownEffect>)> {
+    let unknown = tx
+        .doc(&EFFECTS_DOC, conversation_id)
+        .await?
+        .child("unknown")?;
+    let held = from_json(&unknown.value()?)?;
+    Ok((unknown, held))
+}
+
 /// Note that a restart treated `effect` as not run, in the commit that
 /// tells the model, under the run in flight ([`EffectsState::run`]), so
 /// that run's end-of-run report lists it. An effect is noted once: a
@@ -112,24 +136,20 @@ pub async fn note_unknown(
     conversation_id: ConversationId,
     effect: &UnknownEffect,
 ) -> SessionResult<()> {
-    let doc = tx.doc(&EFFECTS_DOC, conversation_id).await?;
-    let state: EffectsState = from_json(&doc.value()?)?;
+    let (doc, state) = ledger_draft(tx, conversation_id).await?;
     if state.unknown.iter().any(|noted| noted.id == effect.id) {
         return Ok(());
     }
     let unknown = doc.child("unknown")?;
     // The oldest corrected entry makes room; an uncorrected one stays.
-    let resolved = state
+    let mut resolved = state
         .unknown
         .iter()
-        .filter(|noted| noted.resolution.is_some())
-        .count();
-    if resolved >= RESOLVED_KEPT {
-        if let Some(oldest) = state
-            .unknown
-            .iter()
-            .position(|noted| noted.resolution.is_some())
-        {
+        .enumerate()
+        .filter(|(_, noted)| noted.resolution.is_some())
+        .take(RESOLVED_KEPT);
+    if let Some((oldest, _)) = resolved.next() {
+        if 1 + resolved.count() == RESOLVED_KEPT {
             unknown.splice(index(oldest)?, 1, Vec::<JsonValue>::new())?;
         }
     }
@@ -154,20 +174,17 @@ pub async fn resolve_unknown(
     id: &str,
     resolution: EffectResolution,
 ) -> SessionResult<Option<UnknownEffect>> {
-    let unknown = tx
-        .doc(&EFFECTS_DOC, conversation_id)
-        .await?
-        .child("unknown")?;
-    let held: Vec<UnknownEffect> = from_json(&unknown.value()?)?;
-    let Some(at) = held
-        .iter()
-        .position(|noted| noted.id == id && noted.resolution.is_none())
+    let (unknown, held) = unknown_draft(tx, conversation_id).await?;
+    let Some((at, entry)) = held
+        .into_iter()
+        .enumerate()
+        .find(|(_, noted)| noted.id == id && noted.resolution.is_none())
     else {
         return Ok(None);
     };
     let resolved = UnknownEffect {
         resolution: Some(resolution),
-        ..held[at].clone()
+        ..entry
     };
     unknown.splice(index(at)?, 1, [to_json(&resolved)?])?;
     Ok(Some(resolved))
@@ -183,11 +200,9 @@ pub async fn unknown_effects(
     tx: &Tx,
     conversation_id: ConversationId,
 ) -> SessionResult<Vec<UnknownEffect>> {
-    let unknown = tx
-        .doc(&EFFECTS_DOC, conversation_id)
-        .await?
-        .child("unknown")?;
-    Ok(from_json(&unknown.value()?)?)
+    unknown_draft(tx, conversation_id)
+        .await
+        .map(|(_, held)| held)
 }
 
 /// The whole ledger as the commit in flight sees it.
@@ -199,8 +214,9 @@ pub async fn effects_state(
     tx: &Tx,
     conversation_id: ConversationId,
 ) -> SessionResult<EffectsState> {
-    let ledger = tx.doc(&EFFECTS_DOC, conversation_id).await?;
-    Ok(from_json(&ledger.value()?)?)
+    ledger_draft(tx, conversation_id)
+        .await
+        .map(|(_, state)| state)
 }
 
 /// Start the root session's run `key` (its first input), in the commit
@@ -212,8 +228,7 @@ pub async fn effects_state(
 ///
 /// Document access or draft failures.
 pub async fn begin_run(tx: &Tx, conversation_id: ConversationId, key: &str) -> SessionResult<u64> {
-    let ledger = tx.doc(&EFFECTS_DOC, conversation_id).await?;
-    let state: EffectsState = from_json(&ledger.value()?)?;
+    let (ledger, state) = ledger_draft(tx, conversation_id).await?;
     if state.run_key.as_deref() == Some(key) {
         return Ok(state.run);
     }
@@ -259,8 +274,7 @@ pub async fn record_ran(
     draft: RanEffectDraft,
     run: u64,
 ) -> SessionResult<RanEffect> {
-    let ledger = tx.doc(&EFFECTS_DOC, conversation_id).await?;
-    let state: EffectsState = from_json(&ledger.value()?)?;
+    let (ledger, state) = ledger_draft(tx, conversation_id).await?;
     let recorded = irreversible::record(&ran_entries(&state.ran), &draft.key)
         .map_err(|error| core_error(&error))?;
     match recorded {
@@ -387,17 +401,23 @@ impl<T> Drop for LedgerUpdates<T> {
 /// Whether `publication` changed the ledger of `conversation_id`.
 fn changes_effects(publication: &CommitPublication, conversation_id: ConversationId) -> bool {
     publication.changes.iter().any(|change| match change {
+        CommitChange::Document(
+            DocumentCommitChange::Document {
+                record,
+                conversation_id: Some(owner),
+                ..
+            }
+            | DocumentCommitChange::Copy {
+                record,
+                conversation_id: owner,
+                ..
+            },
+        ) => record.kind() == EFFECTS_DOC_KIND && *owner == conversation_id,
         CommitChange::Document(DocumentCommitChange::Document {
-            record,
-            conversation_id: owner,
+            conversation_id: None,
             ..
-        }) => record.kind() == EFFECTS_DOC_KIND && *owner == Some(conversation_id),
-        CommitChange::Document(DocumentCommitChange::Copy {
-            record,
-            conversation_id: owner,
-            ..
-        }) => record.kind() == EFFECTS_DOC_KIND && *owner == conversation_id,
-        CommitChange::Conversation(_)
+        })
+        | CommitChange::Conversation(_)
         | CommitChange::Entry(_)
         | CommitChange::Task(_)
         | CommitChange::Submission(_) => false,

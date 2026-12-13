@@ -148,6 +148,15 @@ pub(super) fn truncated(
     })
 }
 
+/// Both a live report and a recovered slot omit an empty output block.
+pub(super) fn text_output(text: &str) -> Vec<UserContentBlock> {
+    if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![UserContentBlock::Text(TextContent::new(text))]
+    }
+}
+
 /// An error result from the call's last progress (its partial output,
 /// details, diagnostics, and spend); `retain` is the tool's retention,
 /// which kept that output.
@@ -157,25 +166,22 @@ pub(super) fn from_slot(
     code: &str,
     message: &str,
 ) -> ToolExecutionResult {
-    let mut diagnostics = slot
-        .and_then(|slot| slot.diagnostics.clone())
-        .unwrap_or_default();
+    let empty = SlotProgress::default();
+    let slot = slot.unwrap_or(&empty);
+    let mut diagnostics = slot.diagnostics.clone().unwrap_or_default();
     diagnostics.extend(truncated(
-        slot.and_then(|slot| slot.dropped_lines).unwrap_or(0),
-        slot.and_then(|slot| slot.dropped_bytes).unwrap_or(0),
+        slot.dropped_lines.unwrap_or(0),
+        slot.dropped_bytes.unwrap_or(0),
         retain,
         true,
     ));
     diagnostics.push(tool_diagnostic(code, message));
-    let output = match slot.and_then(|slot| slot.output.as_deref()) {
-        None | Some("") => Vec::new(),
-        Some(output) => vec![UserContentBlock::Text(TextContent::new(output))],
-    };
+    let output = text_output(slot.output.as_deref().unwrap_or_default());
     ToolExecutionResult {
         output: Some(output),
         is_error: Some(true),
-        details: slot.and_then(|slot| slot.details.clone()),
-        usage: slot.and_then(|slot| slot.usage),
+        details: slot.details.clone(),
+        usage: slot.usage,
         diagnostics: Some(diagnostics),
         ..ToolExecutionResult::default()
     }
@@ -250,10 +256,11 @@ pub async fn append_tool_result(
             render_diagnostics(&diagnostics),
         )));
     }
-    let details = match &result.details {
-        Some(details) => Some(from_json::<PiJsonValue>(details)?),
-        None => None,
-    };
+    let details = result
+        .details
+        .as_ref()
+        .map(from_json::<PiJsonValue>)
+        .transpose()?;
     let message = ToolResultMessage {
         tool_call_id: call.id.clone(),
         tool_name: call.name.clone(),
@@ -305,11 +312,6 @@ pub(super) fn bound_content(
     content: Vec<UserContentBlock>,
     limits: &OutputLimits,
 ) -> BoundedContent {
-    let texts: Vec<usize> = content
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| matches!(item, UserContentBlock::Text(_)).then_some(index))
-        .collect();
     let joined = content.content_text("");
     let bounded = bound_output(&joined, limits);
     if bounded.dropped_bytes == 0 {
@@ -319,11 +321,14 @@ pub(super) fn bound_content(
             dropped_lines: 0,
         };
     }
+    let mut texts = content
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| matches!(item, UserContentBlock::Text(_)).then_some(index));
     let keep = match limits.retain {
-        OutputRetain::Head => texts.first(),
-        OutputRetain::Tail => texts.last(),
-    }
-    .copied();
+        OutputRetain::Head => texts.next(),
+        OutputRetain::Tail => texts.next_back(),
+    };
     let mut result = Vec::new();
     let mut text = Some(bounded.text);
     for (index, item) in content.into_iter().enumerate() {

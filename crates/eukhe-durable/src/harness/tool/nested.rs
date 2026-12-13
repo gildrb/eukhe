@@ -10,9 +10,10 @@ use futures::future::BoxFuture;
 use futures::FutureExt;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::result::harness_error;
+use super::result::tool_diagnostic;
 use super::{Runtime, ToolTaskInput, ToolTaskResult};
 use crate::documents::{DocDefinition, DocFamilyDefinition, TaskDoc, TaskDocFamily};
 use crate::harness::live::{
@@ -93,6 +94,38 @@ pub(super) struct NestedCallRequest {
     pub(super) abandon_on_restart: bool,
 }
 
+/// Creating a child and admitting a nested call both return a task ID only
+/// after its transaction commits. A failed commit wins over any captured ID.
+pub(super) fn commit_task<Fut>(
+    runtime: &Runtime,
+    cx: &Context,
+    missing: &'static str,
+    admit: impl FnOnce(Tx) -> Fut + Send + 'static,
+) -> BoxFuture<'static, SessionResult<TaskId>>
+where
+    Fut: Future<Output = SessionResult<TaskId>> + Send + 'static,
+{
+    let created = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&created);
+    let committed = runtime.commit(
+        move |tx, _current| async move {
+            let id = admit(tx).await?;
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
+            Ok(None)
+        },
+        cx,
+    );
+    async move {
+        committed.await?;
+        let id = created
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        id.ok_or_else(|| SessionError::error(missing))
+    }
+    .boxed()
+}
+
 /// Create nested call `key` of the call `parent_call_id` in one commit,
 /// enqueued now: its tool task, owned by the calling task, its slot, and its
 /// index entry. A key already in the index returns that call's task when it
@@ -119,23 +152,20 @@ pub(super) fn start_nested_call(
     let task_id = runtime.task_id().erase();
     let conversation_id = runtime.conversation_id();
     let tool = runtime.registry().builtins().tool.clone();
-    let created = Arc::new(Mutex::new(None));
-    let slot = Arc::clone(&created);
-    let committed = runtime.commit(
-        move |tx, _current| async move {
+    commit_task(
+        runtime,
+        cx,
+        "Nested call admission committed without a task",
+        move |tx| async move {
             let index = tx.doc(&NESTED_CALLS_DOC, task_id).await?;
             let calls = index.child("calls")?;
             let existing = calls
                 .get(key.as_str())?
-                .and_then(|item| match item {
-                    eukhe_chord::delta::DraftItem::Value(value) => value.as_u64(),
-                    eukhe_chord::delta::DraftItem::Draft(_) => None,
-                })
+                .and_then(|item| item.as_value().and_then(JsonValue::as_u64))
                 .map(TaskId::from_number);
             if let Some(existing) = existing {
                 check_reattach(&tx, existing, task_id, &call).await?;
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(existing);
-                return Ok(None);
+                return Ok(existing);
             }
             let input = ToolTaskInput::Nested {
                 parent: task_id,
@@ -177,20 +207,9 @@ pub(super) fn start_nested_call(
                 summary: None,
             };
             live.child("nestedTools")?.push([to_json(&nested_slot)?])?;
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(created_id);
-            Ok(None)
+            Ok(created_id)
         },
-        cx,
-    );
-    async move {
-        committed.await?;
-        let id = created
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        id.ok_or_else(|| SessionError::error("Nested call admission committed without a task"))
-    }
-    .boxed()
+    )
 }
 
 /// Reattaching to `existing` under the same key requires the same tool and
@@ -202,21 +221,17 @@ async fn check_reattach(
     task_id: TaskId,
     call: &ToolCall,
 ) -> SessionResult<()> {
-    let input = match tx.task(existing).await? {
-        Some(record) => Some(eukhe_chord::json::from_json::<ToolTaskInput>(
-            &record.input,
-        )?),
-        None => None,
-    };
+    let input = tx
+        .task(existing)
+        .await?
+        .map(|record| eukhe_chord::json::from_json::<ToolTaskInput>(&record.input))
+        .transpose()?;
     let same = matches!(
         &input,
         Some(ToolTaskInput::Nested { parent, call: made, .. })
             if *parent == task_id
                 && made.name == call.name
-                && json_equal(
-                    &PiJsonValue::Object(made.arguments.clone()),
-                    &PiJsonValue::Object(call.arguments.clone()),
-                )
+                && objects_equal(&made.arguments, &call.arguments)
     );
     if same {
         return Ok(());
@@ -277,13 +292,12 @@ pub(super) fn fallback_result(
         TaskOutcome::Failed { .. } => ("failed", ended_without_result(name)),
         TaskOutcome::Aborted { .. } => ("aborted", ended_without_result(name)),
     };
-    let error = harness_error(status, &message);
     NestedToolExecutionResult {
         task_id,
         structured_output: None,
         is_error: true,
         details: None,
-        diagnostics: error.diagnostics.unwrap_or_default(),
+        diagnostics: vec![tool_diagnostic(status, &message)],
         usage: None,
         duration_ms: None,
     }
@@ -374,13 +388,15 @@ pub(super) fn json_equal(a: &PiJsonValue, b: &PiJsonValue) -> bool {
         (PiJsonValue::Array(a), PiJsonValue::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| json_equal(a, b))
         }
-        (PiJsonValue::Object(a), PiJsonValue::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(key, value)| b.get(key).is_some_and(|other| json_equal(value, other)))
-        }
+        (PiJsonValue::Object(a), PiJsonValue::Object(b)) => objects_equal(a, b),
         (a, b) => a == b,
     }
+}
+
+fn objects_equal(a: &PiJsonObject, b: &PiJsonObject) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .all(|(key, value)| b.get(key).is_some_and(|other| json_equal(value, other)))
 }
 
 #[cfg(test)]
