@@ -5,7 +5,6 @@
 
 use std::time::Duration;
 
-use anyhow::Result;
 use serde_json::{Map, Value};
 
 use eukhe_types::daemon::DaemonCommand;
@@ -84,49 +83,33 @@ impl super::SessionUi {
     /// One key press while the view is open: the view resolves the key;
     /// stop/resume ride the daemon lane (bounded, with the outcome
     /// reported), and Esc closes.
-    pub(crate) async fn handle_factory_view_key(
+    pub(super) async fn apply_factory_view_action(
         &mut self,
-        key: crossterm::event::KeyEvent,
+        action: FactoryViewAction,
         view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = super::key_event_to_id(&key) else {
-            return Ok(());
-        };
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        let action = view
-            .factory_view
-            .as_mut()
-            .map(|factory_view| factory_view.handle_key(&id, view.editor.keybindings()));
+    ) {
         self.sync_factory_selection(view);
         match action {
-            Some(FactoryViewAction::None) | None => {}
-            Some(FactoryViewAction::Close) => {
+            FactoryViewAction::None => {}
+            FactoryViewAction::Close => {
                 self.factory_selected_run = None;
                 self.factory_view_session = None;
                 view.factory_view = None;
                 self.dirty = true;
             }
-            Some(FactoryViewAction::Stop { run_id }) => {
-                self.factory_control(view, "stop", run_id).await?;
+            FactoryViewAction::Stop { run_id } => {
+                self.factory_control(view, "stop", run_id).await;
             }
-            Some(FactoryViewAction::Resume { run_id }) => {
-                self.factory_control(view, "resume", run_id).await?;
+            FactoryViewAction::Resume { run_id } => {
+                self.factory_control(view, "resume", run_id).await;
             }
         }
-        Ok(())
     }
 
     /// One orchestration action (stop/resume): bounded request, the
     /// outcome reported on the view's error line, then an immediate
     /// refresh (the state change repaints without waiting a full cycle).
-    async fn factory_control(
-        &mut self,
-        view: &mut AgentView,
-        action: &str,
-        run_id: String,
-    ) -> Result<()> {
+    async fn factory_control(&mut self, view: &mut AgentView, action: &str, run_id: String) {
         match self
             .bounded_request(
                 Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
@@ -162,7 +145,6 @@ impl super::SessionUi {
             }
         }
         self.spawn_factory_refresh();
-        Ok(())
     }
 
     /// The session's live factory-run count, the `/factory off` lifecycle

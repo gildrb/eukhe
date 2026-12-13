@@ -3,10 +3,9 @@
 //! retry-episode collapse (TS `activityBar` composition + panel keys).
 
 use super::{
-    key_event_to_id, mpsc, paused_heartbeat_count, tray_loop_label, AgentView, AgentsUpdate,
-    BashActivityUpdate, ChatViewUpdate, CommandCatalogUpdate, DaemonCommand, DockFocusSource,
-    FactoryUpdate, HeartbeatsUpdate, InfoContent, InfoPanelAction, KeyEvent, Map, Result,
-    SessionUi, Value,
+    mpsc, paused_heartbeat_count, tray_loop_label, AgentView, AgentsUpdate, BashActivityUpdate,
+    ChatViewUpdate, CommandCatalogUpdate, DaemonCommand, DockFocusSource, FactoryUpdate,
+    HeartbeatsUpdate, InfoContent, Map, SessionUi, Value,
 };
 
 pub(crate) struct ActivityUpdates {
@@ -348,34 +347,6 @@ impl SessionUi {
     ) {
         view.info_panel = Some(crate::info_panel::InfoPanel::new(title, content));
         self.dirty = true;
-    }
-
-    /// The info panel owns the frame while open: the navigation keys
-    /// scroll its window, the close keys dismiss it, and every other key
-    /// is consumed -- the read-only document never leaks a key back to
-    /// the editor, and the transcript gains nothing while it is open.
-    pub(super) fn handle_info_panel_key(
-        &mut self,
-        key: KeyEvent,
-        view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        // The panel consumes Ctrl+C (close, not exit): report the handled
-        // press so the force-quit guard can disarm once the whole pair was
-        // consumed with TS semantics (the same discipline as the other
-        // modal handlers).
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        if view.info_panel.as_mut().is_some_and(|panel| {
-            panel.handle_key(&id, view.editor.keybindings()) == InfoPanelAction::Close
-        }) {
-            view.info_panel = None;
-        }
-        self.dirty = true;
-        Ok(())
     }
 
     /// The activity dock follows the scoped heartbeat catalog (TS

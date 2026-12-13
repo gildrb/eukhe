@@ -1,9 +1,8 @@
 //! The auth concern: the provider login/logout selectors and the inline
 //! auth panel, the parked model sign-in, and the `/mcp` auth flow.
 use super::{
-    key_event_to_id, picker_viewport_rows, AgentView, AuthSelectorAction, AuthSelectorKind,
-    DaemonCommand, Duration, KeyEvent, Map, ModelSelectionApplied, Result, SessionUi,
-    UI_REQUEST_TIMEOUT_MS,
+    picker_viewport_rows, AgentView, AuthSelectorAction, AuthSelectorKind, DaemonCommand, Duration,
+    Map, ModelSelectionApplied, Result, SessionUi, UI_REQUEST_TIMEOUT_MS,
 };
 
 /// The outcome of one daemon `set_model` attempt: the switch landed, the
@@ -80,29 +79,6 @@ impl SessionUi {
         view.editor.set_text("");
         view.provider_auth = Some(crate::provider_auth::ProviderAuthSelector::new(kind, rows));
         self.dirty = true;
-        Ok(())
-    }
-
-    /// One key press while the provider selector owns the frame (TS
-    /// `OAuthSelectorComponent.handleInput`): Enter closes the panel and
-    /// runs the row's flow; the panel-driven flows mount the inline auth
-    /// panel and spawn.
-    pub(crate) async fn handle_provider_auth_key(
-        &mut self,
-        key: KeyEvent,
-        view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        let action = {
-            let Some(selector) = view.provider_auth.as_mut() else {
-                return Ok(());
-            };
-            let kb = view.editor.keybindings();
-            selector.handle_key(&id, kb)
-        };
-        self.apply_provider_auth_action(action, view).await;
         Ok(())
     }
 
@@ -183,7 +159,7 @@ impl SessionUi {
     /// Run one selector action: close the selector for a flow, store a
     /// prompted key, start a panel login, or remove a logout row's
     /// account.
-    async fn apply_provider_auth_action(
+    pub(super) async fn apply_provider_auth_action(
         &mut self,
         action: AuthSelectorAction,
         view: &mut AgentView,
@@ -302,27 +278,7 @@ impl SessionUi {
         });
     }
 
-    /// One key press while the inline auth panel owns the frame (TS the
-    /// login dialog's `handleInput`): the panel answers its mounted
-    /// input through the request's oneshot.
-    pub(crate) fn handle_auth_panel_key(
-        &mut self,
-        key: KeyEvent,
-        view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        // The panel consumes Ctrl+C (cancel the mounted input, not the
-        // app): report the handled press so the force-quit guard stays in
-        // sync with the reader's observations.
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        let kb = view.editor.keybindings();
-        if let Some(panel) = view.auth_panel.as_mut() {
-            panel.handle_key(&id, kb, &mut self.osc_sink);
-        }
+    pub(super) fn cancel_auth_panel(&mut self, view: &mut AgentView) {
         // A cancel key on the mounted panel ends it (TS `cancel()` closes
         // the dialog): the armed flag marks the blocking body (#2770 -- no
         // credential write after the exit), every flow reads its own
@@ -334,14 +290,10 @@ impl SessionUi {
         // ctrl+c with the binding remapped away is an unhandled
         // key, not a cancel -- unmounting without marking leaves a
         // live flow that can persist credentials (#2845 review).
-        if kb.matches(&id, "tui.select.cancel") {
-            if let Some(cancel) = self.auth_panel_cancel.take() {
-                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            view.auth_panel = None;
+        if let Some(cancel) = self.auth_panel_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        self.dirty = true;
-        Ok(())
+        view.auth_panel = None;
     }
 
     /// One flow outcome (TS `completeProviderAuthentication`'s status vs
@@ -560,69 +512,37 @@ impl SessionUi {
     /// connection by parking `pending_mcp_auth`, which the input loop
     /// mounts the inline auth panel for once the key handler returns;
     /// everything else navigates or edits the search field.
-    pub(crate) fn handle_mcp_view_key(
+    pub(super) fn apply_mcp_view_action(
         &mut self,
-        key: KeyEvent,
+        action: crate::mcp_view::McpViewAction,
         view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
+    ) {
+        use crate::mcp_view::McpViewAction;
+
+        let intent = match action {
+            McpViewAction::None => return,
+            McpViewAction::Cancel => None,
+            McpViewAction::Select { server, label } => Some(McpAuthIntent {
+                args: format!("login {server}"),
+                title: format!("Login to {label}"),
+            }),
+            McpViewAction::Paste { server, label } => Some(McpAuthIntent {
+                args: format!("paste {server}"),
+                title: format!("Connect {label}"),
+            }),
         };
-        // The view consumes Ctrl+C (close, not exit): report the handled
-        // press so the force-quit guard can disarm once the whole pair was
-        // consumed with TS semantics.
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
+        view.mcp_view = None;
+        self.dirty = true;
+        // Tab leaves the typed partial behind. Only resolution consumes it;
+        // cancellation and a restored queue draft both keep the editor.
+        let restored = self.picker_restored_draft;
+        self.picker_restored_draft = false;
+        if let Some(intent) = intent {
+            if !restored {
+                view.editor.set_text("");
+            }
+            self.pending_mcp_auth = Some(intent);
         }
-        let action = view
-            .mcp_view
-            .as_mut()
-            .map(|mcp_view| mcp_view.handle_key(&id, view.editor.keybindings()));
-        match action {
-            Some(crate::mcp_view::McpViewAction::None) | None => {}
-            Some(crate::mcp_view::McpViewAction::Cancel) => {
-                view.mcp_view = None;
-                self.picker_restored_draft = false;
-                self.dirty = true;
-            }
-            Some(crate::mcp_view::McpViewAction::Select { server, label }) => {
-                view.mcp_view = None;
-                self.dirty = true;
-                // The Tab path leaves the typed `/mcp <partial>` behind;
-                // resolving fulfills the command (a Cancel keeps it). The
-                // browse-restore path holds the user's draft instead --
-                // the resolution fulfills the command, the draft stays.
-                if self.picker_restored_draft {
-                    self.picker_restored_draft = false;
-                } else {
-                    view.editor.set_text("");
-                }
-                // TS `authenticate`: Enter runs the connection's login
-                // flow. The typed-command arg path is gone, so the view
-                // resolves through the internal auth seam instead of a
-                // submitted `/mcp login <name>` string.
-                self.pending_mcp_auth = Some(McpAuthIntent {
-                    args: format!("login {server}"),
-                    title: format!("Login to {label}"),
-                });
-            }
-            Some(crate::mcp_view::McpViewAction::Paste { server, label }) => {
-                view.mcp_view = None;
-                self.dirty = true;
-                if self.picker_restored_draft {
-                    self.picker_restored_draft = false;
-                } else {
-                    view.editor.set_text("");
-                }
-                // The inline paste panel's client surface: prompt for the
-                // token, store it bound to the service endpoint, verify.
-                self.pending_mcp_auth = Some(McpAuthIntent {
-                    args: format!("paste {server}"),
-                    title: format!("Connect {label}"),
-                });
-            }
-        }
-        Ok(())
     }
 
     /// Route a picked model whose provider is not signed in to the

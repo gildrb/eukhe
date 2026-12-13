@@ -2,9 +2,9 @@
 //! writes, the model catalog's TTL-gated refresh and landed-catalog fold,
 //! and the model/thinking-level application paths.
 use super::{
-    key_event_to_id, streaming_tray_hint, AgentView, ChatEntry, CurrentModel, CycleDirection,
-    DaemonCommand, Duration, KeyEvent, Map, ModelPicker, ModelPickerOptions, ModelSelectionApplied,
-    Result, SessionUi, SetModelOutcome, StatusKind, SwitchScope, UI_REQUEST_TIMEOUT_MS,
+    streaming_tray_hint, AgentView, ChatEntry, CurrentModel, CycleDirection, DaemonCommand,
+    Duration, Map, ModelPicker, ModelPickerOptions, ModelSelectionApplied, Result, SessionUi,
+    SetModelOutcome, StatusKind, SwitchScope, UI_REQUEST_TIMEOUT_MS,
 };
 use crate::client_settings::{all_roles_note, ModelRoleSource};
 use crate::glyphs::WARN;
@@ -290,24 +290,12 @@ impl SessionUi {
     }
 
     /// One key press while the `/model` hub is open.
-    pub(super) async fn handle_model_hub_key(
+    pub(super) async fn apply_model_hub_action(
         &mut self,
-        key: KeyEvent,
+        action: ModelHubAction,
         view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        // The hub consumes Ctrl+C (back or close, not exit): report the
-        // handled press so the force-quit guard can disarm once the whole
-        // pair was consumed with TS semantics.
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        let Some(hub) = view.model_hub.as_mut() else {
-            return Ok(());
-        };
-        match hub.handle_key(&id, view.editor.keybindings()) {
+    ) {
+        match action {
             ModelHubAction::None => {}
             ModelHubAction::Close => view.model_hub = None,
             ModelHubAction::Choose(target) => self.open_role_models(target, view).await,
@@ -318,7 +306,6 @@ impl SessionUi {
         }
         self.update_model_eligibility_filters(view);
         self.dirty = true;
-        Ok(())
     }
 
     /// Assign a picked model to `target`, then show the rows again. `chat`

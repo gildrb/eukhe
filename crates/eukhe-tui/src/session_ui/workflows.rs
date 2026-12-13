@@ -72,26 +72,16 @@ impl super::SessionUi {
     }
 
     /// One key press while the page is open.
-    pub(crate) async fn handle_workflow_view_key(
+    pub(super) async fn apply_workflow_view_action(
         &mut self,
-        key: crossterm::event::KeyEvent,
+        action: WorkflowViewAction,
         view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = super::key_event_to_id(&key) else {
-            return Ok(());
-        };
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        let action = view
-            .workflow_view
-            .as_mut()
-            .map(|page| page.handle_key(&id, view.editor.keybindings()));
+    ) {
         self.dirty = true;
         match action {
-            Some(WorkflowViewAction::None) | None => {}
-            Some(WorkflowViewAction::Close) => view.workflow_view = None,
-            Some(WorkflowViewAction::OpenAgents) => {
+            WorkflowViewAction::None => {}
+            WorkflowViewAction::Close => view.workflow_view = None,
+            WorkflowViewAction::OpenAgents => {
                 view.workflow_view = None;
                 if self.return_to_agents_view {
                     self.open_scoped_agents_view(view);
@@ -99,7 +89,7 @@ impl super::SessionUi {
                     self.note("The agents view needs a daemon-hosted session", view);
                 }
             }
-            Some(WorkflowViewAction::Cancel { run_id }) => {
+            WorkflowViewAction::Cancel { run_id } => {
                 let cancelled = self
                     .bounded_request(
                         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
@@ -121,7 +111,6 @@ impl super::SessionUi {
                 self.spawn_workflow_refresh();
             }
         }
-        Ok(())
     }
 
     /// Fetch the runs in the background; at most one fetch in flight.

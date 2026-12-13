@@ -28,17 +28,9 @@ impl SessionUi {
     /// The armed double-Escape action, taken once inside the window (TS
     /// `takeEscapeRepeatAction`).
     fn take_escape_repeat_action(&mut self) -> Option<&'static str> {
-        let action = self.escape_repeat_action;
-        if let Some(until) = self.escape_repeat_until {
-            if Instant::now() < until {
-                self.escape_repeat_action = None;
-                self.escape_repeat_until = None;
-                return action;
-            }
-        }
-        self.escape_repeat_action = None;
-        self.escape_repeat_until = None;
-        None
+        let action = self.escape_repeat_action.take();
+        let until = self.escape_repeat_until.take()?;
+        action.filter(|_| Instant::now() < until)
     }
 
     /// Arm the double-Escape action (TS `armEscapeRepeat`) on an idle
@@ -58,8 +50,7 @@ impl SessionUi {
     /// The Ctrl+C exit hint is armed (TS `isCtrlCExitHintVisible`): a
     /// second press inside the window terminates the client.
     pub(super) fn ctrl_c_hint_visible(&self) -> bool {
-        self.ctrl_c_hint_until
-            .is_some_and(|until| Instant::now() < until)
+        self.ctrl_c_hint_expiry().is_some()
     }
 
     /// Arm the Ctrl+C exit hint (TS `showCtrlCExitHint`).
@@ -111,66 +102,6 @@ impl SessionUi {
         let _ = view.editor.handle_paste(text);
     }
 
-    /// One key press while the `/effort` picker is open: Esc/Ctrl+C close
-    /// it without applying; Enter applies the picked level.
-    async fn handle_effort_picker_key(
-        &mut self,
-        key: KeyEvent,
-        view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        // The picker consumes Ctrl+C (close, not exit): report the handled
-        // press so the force-quit guard can disarm once the whole pair was
-        // consumed with TS semantics.
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        let action = view
-            .effort_picker
-            .as_mut()
-            .map(|picker| picker.handle_key(&id, view.editor.keybindings()));
-        match action {
-            Some(EffortPickerAction::None) | None => {}
-            Some(EffortPickerAction::Cancel) => {
-                view.effort_picker = None;
-                self.dirty = true;
-            }
-            Some(EffortPickerAction::Apply { level }) => {
-                view.effort_picker = None;
-                self.apply_thinking_level(&level, view).await;
-            }
-        }
-        Ok(())
-    }
-
-    /// One key press while the `/workflows size` picker is open: Esc or
-    /// Ctrl+C close it; Enter sets `workflow.size`.
-    fn handle_workflow_size_picker_key(&mut self, key: KeyEvent, view: &mut AgentView) {
-        let Some(id) = key_event_to_id(&key) else {
-            return;
-        };
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        let action = view
-            .workflow_size_picker
-            .as_mut()
-            .map(|picker| picker.handle_key(&id, view.editor.keybindings()));
-        match action {
-            Some(WorkflowSizePickerAction::None) | None => {}
-            Some(WorkflowSizePickerAction::Cancel) => {
-                view.workflow_size_picker = None;
-                self.dirty = true;
-            }
-            Some(WorkflowSizePickerAction::Apply(size)) => {
-                view.workflow_size_picker = None;
-                self.apply_workflow_size(size, view);
-            }
-        }
-    }
-
     pub(crate) async fn handle_key(
         &mut self,
         key: KeyEvent,
@@ -183,86 +114,139 @@ impl SessionUi {
         // typing, navigation inside a mounted panel, a command -- starts a
         // fresh chain. Escape itself never resets, so a pure stream of
         // Escape presses converges to the inert empty state.
-        if key_event_to_id(&key).is_some_and(|id| id != "escape") {
-            self.escape_tree_shortcut_spent = false;
-        }
-        // The `/model` picker owns the frame while open: every key goes to
-        // it, before the editor, the viewport keys, or Ctrl+C (which
-        // cancels the picker instead of aborting a turn).
-        if view.model_hub.is_some() {
-            return self.handle_model_hub_key(key, view).await;
-        }
-        // `/scoped-models` owns the frame the same way.
-        if view.scoped_models.is_some() {
-            return self.handle_scoped_models_key(key, view).await;
-        }
-        // The `/effort` picker owns the frame the same way.
-        if view.effort_picker.is_some() {
-            return self.handle_effort_picker_key(key, view).await;
-        }
-        // The `/workflows size` picker owns the frame the same way.
-        if view.workflow_size_picker.is_some() {
-            self.handle_workflow_size_picker_key(key, view);
-            return Ok(());
-        }
-        // The `/mcp` connections view owns the frame the same way.
-        if view.mcp_view.is_some() {
-            return self.handle_mcp_view_key(key, view);
-        }
-        // The factory page owns the frame the same way.
-        if view.factory_view.is_some() {
-            return self.handle_factory_view_key(key, view).await;
-        }
-        // The `/workflows` page owns the frame the same way.
-        if view.workflow_view.is_some() {
-            return self.handle_workflow_view_key(key, view).await;
-        }
-        // The `/heartbeats` view owns the frame the same way.
-        if view.heartbeats_picker.is_some() {
-            return self.handle_heartbeats_picker_key(key, view).await;
-        }
-        // The bash view owns the frame the same way.
-        if view.bash_view.is_some() {
-            return self.handle_bash_view_key(key, view);
-        }
-        // The read-only info panel owns the frame the same way.
-        if view.info_panel.is_some() {
-            return self.handle_info_panel_key(key, view);
-        }
-        // The `/memory` tree owns the frame the same way.
-        if view.memory_tree.is_some() {
-            return self.handle_memory_tree_key(key, view);
-        }
-        // The `/tree` and `/fork` selectors own the frame the same way.
-        if view.tree_selector.is_some() {
-            return self.handle_tree_selector_key(key, view).await;
-        }
-        if view.fork_selector.is_some() {
-            return self.handle_fork_selector_key(key, view).await;
-        }
-        // A pending confirm owns the frame the same way (TS mounts its
-        // selector over the prompt).
-        if view.confirm.is_some() {
-            return self.handle_confirm_key(key, view).await;
-        }
-        // The `/login` / `/logout` provider selector owns the frame the
-        // same way (TS's auth panel mounts over the prompt).
-        if view.provider_auth.is_some() {
-            return self.handle_provider_auth_key(key, view).await;
-        }
-        // The inline auth panel owns the frame the same way (TS the login
-        // dialog mounts over the prompt).
-        if view.auth_panel.is_some() {
-            return self.handle_auth_panel_key(key, view);
-        }
-        // The `/settings` menu owns the frame the same way (TS
-        // `showSelector`).
-        if view.settings_menu.is_some() {
-            return self.handle_settings_menu_key(key, view).await;
-        }
         let Some(id) = key_event_to_id(&key) else {
             return Ok(());
         };
+        if id != "escape" {
+            self.escape_tree_shortcut_spent = false;
+        }
+
+        // The first mounted overlay owns the whole frame. Report Ctrl+C
+        // before dispatch only for panels that consume it as back/close:
+        // the force-quit guard disarms once both presses were handled.
+        let note_panel_ctrl_c = || {
+            if id == "ctrl+c" {
+                self.exit_guard.note_ctrl_c_handled();
+            }
+        };
+        let kb = view.editor.keybindings();
+        if let Some(hub) = &mut view.model_hub {
+            note_panel_ctrl_c();
+            let action = hub.handle_key(&id, kb);
+            self.apply_model_hub_action(action, view).await;
+            return Ok(());
+        }
+        if let Some(selector) = &mut view.scoped_models {
+            note_panel_ctrl_c();
+            let action = selector.handle_key(&id, kb);
+            self.apply_scoped_models_action(action, view).await;
+            return Ok(());
+        }
+        if let Some(picker) = &mut view.effort_picker {
+            note_panel_ctrl_c();
+            match picker.handle_key(&id, kb) {
+                EffortPickerAction::None => {}
+                EffortPickerAction::Cancel => {
+                    view.effort_picker = None;
+                    self.dirty = true;
+                }
+                EffortPickerAction::Apply { level } => {
+                    view.effort_picker = None;
+                    self.apply_thinking_level(&level, view).await;
+                }
+            }
+            return Ok(());
+        }
+        if let Some(picker) = &mut view.workflow_size_picker {
+            note_panel_ctrl_c();
+            match picker.handle_key(&id, kb) {
+                WorkflowSizePickerAction::None => {}
+                WorkflowSizePickerAction::Cancel => {
+                    view.workflow_size_picker = None;
+                    self.dirty = true;
+                }
+                WorkflowSizePickerAction::Apply(size) => {
+                    view.workflow_size_picker = None;
+                    self.apply_workflow_size(size, view);
+                }
+            }
+            return Ok(());
+        }
+        if let Some(panel) = &mut view.mcp_view {
+            note_panel_ctrl_c();
+            let action = panel.handle_key(&id, kb);
+            self.apply_mcp_view_action(action, view);
+            return Ok(());
+        }
+        if let Some(page) = &mut view.factory_view {
+            note_panel_ctrl_c();
+            let action = page.handle_key(&id, kb);
+            self.apply_factory_view_action(action, view).await;
+            return Ok(());
+        }
+        if let Some(page) = &mut view.workflow_view {
+            note_panel_ctrl_c();
+            let action = page.handle_key(&id, kb);
+            self.apply_workflow_view_action(action, view).await;
+            return Ok(());
+        }
+        if let Some(picker) = &mut view.heartbeats_picker {
+            note_panel_ctrl_c();
+            let action = picker.handle_key(&id, kb);
+            self.apply_heartbeats_picker_action(action, view).await;
+            return Ok(());
+        }
+        if let Some(panel) = &mut view.bash_view {
+            note_panel_ctrl_c();
+            let action = panel.handle_key(&id, kb);
+            self.apply_bash_view_action(action, view);
+            return Ok(());
+        }
+        if let Some(panel) = &mut view.info_panel {
+            note_panel_ctrl_c();
+            if panel.handle_key(&id, kb) == super::InfoPanelAction::Close {
+                view.info_panel = None;
+            }
+            self.dirty = true;
+            return Ok(());
+        }
+        if let Some(tree) = &mut view.memory_tree {
+            note_panel_ctrl_c();
+            let action = tree.handle_key(&id, kb);
+            self.apply_memory_tree_action(action, view);
+            return Ok(());
+        }
+        if let Some(selector) = &mut view.tree_selector {
+            let action = selector.handle_key(kb, &id);
+            return self.apply_tree_selector_action(action, view).await;
+        }
+        if let Some(selector) = &mut view.fork_selector {
+            let action = selector.handle_key(kb, &id);
+            return self.apply_fork_selector_action(action, view).await;
+        }
+        if let Some(confirm) = &mut view.confirm {
+            let action = confirm.handle_key(kb, &id);
+            return self.apply_confirm_action(action, view).await;
+        }
+        if let Some(selector) = &mut view.provider_auth {
+            let action = selector.handle_key(&id, kb);
+            self.apply_provider_auth_action(action, view).await;
+            return Ok(());
+        }
+        if let Some(panel) = &mut view.auth_panel {
+            note_panel_ctrl_c();
+            panel.handle_key(&id, kb, &mut self.osc_sink);
+            if kb.matches(&id, "tui.select.cancel") {
+                self.cancel_auth_panel(view);
+            }
+            self.dirty = true;
+            return Ok(());
+        }
+        if let Some(menu) = &mut view.settings_menu {
+            let action = menu.handle_key(&id, kb);
+            self.apply_settings_menu_action(action, view).await;
+            return Ok(());
+        }
         // The key's bind (`binds.cfg` over the defaults,
         // `KeybindingsManager::press`): its `set`/`toggle`/`alias`
         // commands go to the session's daemon; its `action` commands run
@@ -270,31 +254,24 @@ impl SessionUi {
         // `matches` reads the same bind), and a bind of cvar commands
         // only ends here. A bind that fails to expand (an alias cycle or
         // an unknown alias) runs nothing and says why.
-        match view.editor.keybindings().press(&id) {
-            Err(error) => {
-                self.error_row(&format!("key {id}: {error}"), view);
-                return Ok(());
-            }
-            Ok(commands) => {
-                let mut cvar_commands = Vec::new();
-                let mut runs_action = false;
-                for command in commands {
-                    match command {
-                        Command::Action { .. } => runs_action = true,
-                        Command::Set { .. } | Command::Toggle { .. } | Command::Alias { .. } => {
-                            cvar_commands.push(command);
-                        }
-                        // A press runs no bind; an expansion leaves no run
-                        // of an alias.
-                        Command::Bind { .. } | Command::Run { .. } => {}
-                    }
+        {
+            let mut commands = match kb.press(&id) {
+                Ok(commands) => commands,
+                Err(error) => {
+                    self.error_row(&format!("key {id}: {error}"), view);
+                    return Ok(());
                 }
-                if !cvar_commands.is_empty() {
-                    self.run_cvar_line(&render_list(&cvar_commands), CvarLineTarget::Session, view)
-                        .await;
-                    if !runs_action {
-                        return Ok(());
-                    }
+            };
+            let mut runs_action = false;
+            commands.retain(|command| {
+                runs_action |= matches!(command, Command::Action { .. });
+                is_cvar_command(command)
+            });
+            if !commands.is_empty() {
+                self.run_cvar_line(&render_list(&commands), CvarLineTarget::Session, view)
+                    .await;
+                if !runs_action {
+                    return Ok(());
                 }
             }
         }
@@ -304,14 +281,14 @@ impl SessionUi {
         if view.screen_mode == crate::screen_mode::ScreenMode::Fullscreen
             && !view.editor.is_showing_autocomplete()
         {
-            let kb = view.editor.keybindings();
-            let request = if kb.matches(&id, "tui.viewport.pageUp") {
+            let bound = view.editor.keybindings().matcher(&id);
+            let request = if bound("tui.viewport.pageUp") {
                 Some(ScrollRequest::Up(ScrollAmount::Page))
-            } else if kb.matches(&id, "tui.viewport.pageDown") {
+            } else if bound("tui.viewport.pageDown") {
                 Some(ScrollRequest::Down(ScrollAmount::Page))
-            } else if kb.matches(&id, "tui.viewport.top") {
+            } else if bound("tui.viewport.top") {
                 Some(ScrollRequest::Top)
-            } else if kb.matches(&id, "tui.viewport.bottom") {
+            } else if bound("tui.viewport.bottom") {
                 Some(ScrollRequest::Bottom)
             } else {
                 None
@@ -341,32 +318,18 @@ impl SessionUi {
         // falls through after releasing the focus (TS `onChatAction` ->
         // `focusEditor` -> the editor handles it).
         if self.subagents_focused {
-            let kb = view.editor.keybindings();
-            if kb.matches(&id, "tui.select.confirm")
-                && self.activity_group == crate::chrome::ActivityGroup::Subagents
-                && self.worker_paused()
-            {
+            let bound = view.editor.keybindings().matcher(&id);
+            let confirm = bound("tui.select.confirm");
+            let agents = self.activity_group == crate::chrome::ActivityGroup::Subagents;
+            if confirm && agents && self.worker_paused() {
                 // Enter on the agents block while the worker is paused
                 // wakes it where it paused (`resume_workers`).
                 self.control_workers(super::workers::WorkerAction::Resume, view);
                 return Ok(());
             }
-            if kb.matches(&id, "tui.select.confirm") || kb.matches(&id, "app.subagents.focus") {
-                // The dock is the direct launcher: Enter opens the
-                // focused group's own view (the operator's redesign --
-                // the grouped activity panel is gone).
-                self.open_dock_group_view(view);
-                return Ok(());
-            }
-            if id == "left" && self.activity_group == crate::chrome::ActivityGroup::Subagents {
-                // Left from the subagents selection opens the agents
-                // view (the operator's 2026-09-28 muscle-memory ask --
-                // the same route as Enter and clicking the group): the
-                // dock's subagents item is the row's own entry into
-                // the scoped agents view, and left reads as `agents
-                // back` everywhere else on this surface (the empty
-                // editor's `app.agents.back` hands the pane to the
-                // agents view the same way).
+            // The dock is the direct launcher. Left from Subagents is
+            // also agents-back, just like Left from the empty prompt.
+            if confirm || bound("app.subagents.focus") || (id == "left" && agents) {
                 self.open_dock_group_view(view);
                 return Ok(());
             }
@@ -389,21 +352,18 @@ impl SessionUi {
                 self.dirty = true;
                 return Ok(());
             }
-            if kb.matches(&id, "tui.select.up")
-                || kb.matches(&id, "tui.select.cancel")
-                || kb.matches(&id, "app.agents.back")
-            {
+            if bound("tui.select.up") || bound("tui.select.cancel") || bound("app.agents.back") {
                 self.subagents_focused = false;
                 self.update_subagent_summary(view);
                 self.dirty = true;
                 return Ok(());
             }
-            if kb.matches(&id, "app.subagents.pinned") {
+            if bound("app.subagents.pinned") {
                 view.pinned_agents = view.pinned_agents.toggled();
                 self.dirty = true;
                 return Ok(());
             }
-            if kb.matches(&id, "app.tools.expand") {
+            if bound("app.tools.expand") {
                 self.cycle_detail(view);
                 return Ok(());
             }
@@ -419,15 +379,12 @@ impl SessionUi {
         // reads the clipboard image and inserts its marker into the
         // editor. The editor's own ctrl+v is unbound otherwise, so the
         // match is exact before any editor motion.
-        if view
-            .editor
-            .keybindings()
-            .matches(&id, "app.clipboard.pasteImage")
-        {
+        let bound = view.editor.keybindings().matcher(&id);
+        if bound("app.clipboard.pasteImage") {
             self.handle_clipboard_image_paste(view).await;
             return Ok(());
         }
-        if view.editor.keybindings().matches(&id, "app.input.clear") {
+        if bound("app.input.clear") {
             // The completion surface consumes Esc: the open dropdown
             // closes, and a parked request (Tab before the input-idle
             // tick materializes it) cancels before it can open the menu --
@@ -542,14 +499,14 @@ impl SessionUi {
             self.arm_escape_repeat(action);
             return Ok(());
         }
-        if view.editor.keybindings().matches(&id, "app.exit") && view.editor.get_text().is_empty() {
+        if bound("app.exit") && view.editor.get_text().is_empty() {
             *running = false;
             return Ok(());
         }
         // TS routes `app.interrupt` through the `app.clear` handlers; only the
         // second-press exit is ctrl+c's alone.
-        let interrupt = view.editor.keybindings().matches(&id, "app.interrupt");
-        if interrupt || view.editor.keybindings().matches(&id, "app.clear") {
+        let interrupt = bound("app.interrupt");
+        if interrupt || bound("app.clear") {
             // One handled Ctrl+C press: the force-quit guard disarms once
             // every observed press of the pair was handled without an exit
             // (abort / autocomplete cancel, TS `handleCtrlC`); an exit keeps
@@ -568,27 +525,13 @@ impl SessionUi {
             // interrupts on the same press.
             if !view.editor.get_text().is_empty() {
                 view.editor.set_text("");
-                self.interrupt_running_work(view, super::ParkedOnInterrupt::Deliver);
-                self.show_ctrl_c_hint();
-                self.dirty = true;
-                return Ok(());
-            }
-            // TS `handleCtrlC`: the first press interrupts (aborting an
-            // active turn, showing the exit hint); a second press inside
-            // the hint window shuts down unconditionally -- no turn wait,
-            // no abort wait -- so the client always exits promptly. The
-            // interrupt action shows the same hint but never exits on the
-            // second press (TS `handleInterruptKey` has no exit branch).
-            if self.ctrl_c_hint_visible() && !interrupt {
+            } else if self.ctrl_c_hint_visible() && !interrupt {
+                // Only a second clear on an empty editor exits immediately.
                 *running = false;
                 return Ok(());
-            }
-            // TS `interruptOrClearInput`: a running side question is
-            // aborted first (its failure reported through the note
-            // channel, unlike the silent pane-close abort); the pane stays
-            // mounted and renders the cancelled turn when the run's
-            // terminal event streams back.
-            if let Some(side_question_id) = self.active_side_question_id.clone() {
+            } else if let Some(side_question_id) = self.active_side_question_id.clone() {
+                // Abort an active side question first, reporting failure through
+                // the note channel. Its pane stays mounted for the terminal event.
                 let client = self.client.clone();
                 let active_session_id = self.active_session_id.clone();
                 let notes = self.notes.clone();
@@ -618,7 +561,7 @@ impl SessionUi {
         // performs the cycle right after dispatch, and the SIGCONT
         // continuation re-applies raw mode and the key modes and starts
         // a new live area (TS `ui.start()`).
-        if view.editor.keybindings().matches(&id, "app.suspend") {
+        if bound("app.suspend") {
             self.suspend_requested = true;
             return Ok(());
         }
@@ -626,7 +569,7 @@ impl SessionUi {
         // the hub `/model` opens (TS registers it between the suspend and
         // the detail actions). The hub never touches the editor, so a
         // draft stays.
-        if view.editor.keybindings().matches(&id, "app.model.select") {
+        if bound("app.model.select") {
             // The hub takes the frame: a completion request parked by
             // this same press must not materialize a dropdown over the
             // hub on the next idle tick.
@@ -639,20 +582,12 @@ impl SessionUi {
         // ctrl+p / shift+ctrl+p and alt+m / shift+alt+m): cycle
         // within the session's scoped list when one is set, else the
         // available catalog.
-        if view
-            .editor
-            .keybindings()
-            .matches(&id, "app.model.cycleForward")
-        {
+        if bound("app.model.cycleForward") {
             self.cycle_model(eukhe_types::daemon::CycleDirection::Forward, view)
                 .await;
             return Ok(());
         }
-        if view
-            .editor
-            .keybindings()
-            .matches(&id, "app.model.cycleBackward")
-        {
+        if bound("app.model.cycleBackward") {
             self.cycle_model(eukhe_types::daemon::CycleDirection::Backward, view)
                 .await;
             return Ok(());
@@ -662,25 +597,17 @@ impl SessionUi {
         // thinking level through the ladder the model offers. An open
         // overlay (the settings menu's tab switch, every picker) took
         // the key above, so this arm sees it only at the prompt.
-        if view
-            .editor
-            .keybindings()
-            .matches(&id, "app.thinking.cycleForward")
-        {
+        if bound("app.thinking.cycleForward") {
             self.cycle_thinking_level(eukhe_types::daemon::CycleDirection::Forward, view)
                 .await;
             return Ok(());
         }
-        if view
-            .editor
-            .keybindings()
-            .matches(&id, "app.thinking.cycleBackward")
-        {
+        if bound("app.thinking.cycleBackward") {
             self.cycle_thinking_level(eukhe_types::daemon::CycleDirection::Backward, view)
                 .await;
             return Ok(());
         }
-        if view.editor.keybindings().matches(&id, "app.tools.expand") {
+        if bound("app.tools.expand") {
             // TS `app.tools.expand` (default ctrl+o) cycles conversation
             // detail: overview -> details -> all -> overview.
             self.cycle_detail(view);
@@ -688,25 +615,18 @@ impl SessionUi {
         }
         // TS `app.subagents.focus` (default alt+a): the dock takes focus
         // (it renders in every session).
-        if view
-            .editor
-            .keybindings()
-            .matches(&id, "app.subagents.focus")
-        {
+        if bound("app.subagents.focus") {
             self.focus_subagents_summary(&DockFocusSource::Shortcut, view);
             self.dirty = true;
             return Ok(());
         }
         // The worker pane: show or hide it, or its full view.
-        let pane_key = {
-            let kb = view.editor.keybindings();
-            if kb.matches(&id, "app.worker.toggle") {
-                Some(super::workers::PaneKey::Toggle)
-            } else if kb.matches(&id, "app.worker.full") {
-                Some(super::workers::PaneKey::Full)
-            } else {
-                None
-            }
+        let pane_key = if bound("app.worker.toggle") {
+            Some(super::workers::PaneKey::Toggle)
+        } else if bound("app.worker.full") {
+            Some(super::workers::PaneKey::Full)
+        } else {
+            None
         };
         if let Some(key) = pane_key {
             self.worker_pane_key(key, view);
@@ -716,11 +636,7 @@ impl SessionUi {
         // `openExternalEditor`): a configured editor hands off through the
         // loop (the terminal belongs to the renderer); without one, TS
         // shows the warning row (an appended row, not a status rewrite).
-        if view
-            .editor
-            .keybindings()
-            .matches(&id, "app.editor.external")
-        {
+        if bound("app.editor.external") {
             match crate::external_editor::editor_command() {
                 None => {
                     view.push_entry(ChatEntry::Status {
@@ -744,7 +660,7 @@ impl SessionUi {
         // restore-on-open head: it returns only on this key, never on a
         // chat open or a switch landing (TS `restoreOnOpen`), so the
         // agents-view and `/switch` auto paths keep their own semantics.
-        if view.editor.keybindings().matches(&id, "app.prompt.stash") {
+        if bound("app.prompt.stash") {
             // A queue browse parks the real draft in `queue_selection` and
             // shows the selected queued message's text in the editor, so
             // the stash must never take the browsed text: leaving the
@@ -769,7 +685,7 @@ impl SessionUi {
         // `handleClearCommand`): the `/new` flow -- TS registers it
         // without an editor-text gate, so it fires with a draft too. The
         // interactive loop starts the session after this key's frame.
-        if view.editor.keybindings().matches(&id, "app.session.new") {
+        if bound("app.session.new") {
             self.new_session_request = Some(super::commands::NewSessionRequest::default());
             self.dirty = true;
             return Ok(());
@@ -778,27 +694,14 @@ impl SessionUi {
         // agents view. Unlike agents-back it fires with a draft in the
         // editor -- the draft is stashed for the session on the exit path
         // and returns when the session's chat reopens.
-        if view.editor.keybindings().matches(&id, "app.session.resume") {
-            if self.return_to_agents_view {
-                self.open_agents_view = true;
-                self.exit_requested = true;
-            } else {
-                self.note(
-                    "The agents view needs a daemon-hosted session; start normally (without --no-session) to browse sessions",
-                    view,
-                );
-            }
-            self.dirty = true;
-            return Ok(());
-        }
         // Agents-back (TS `custom-editor.ts` onAgentsBack): with an empty
         // editor the bound key (default left) hands the terminal to the
         // agents view instead of moving the cursor; with text in the editor
         // the key stays an editor cursor motion. A `--no-session` run has
         // no daemon fleet to browse, so the key stays consumed but only
         // reports that (TS `requestAgentsView` status).
-        if view.editor.keybindings().matches(&id, "app.agents.back")
-            && view.editor.get_text().trim().is_empty()
+        if bound("app.session.resume")
+            || (bound("app.agents.back") && view.editor.get_text().trim().is_empty())
         {
             if self.return_to_agents_view {
                 self.open_agents_view = true;
@@ -815,13 +718,12 @@ impl SessionUi {
         // `app.session.tree` / `app.session.fork` (TS editor actions): the
         // bound keys open the surfaces when the editor is empty.
         if view.editor.get_text().trim().is_empty() {
-            let kb = view.editor.keybindings();
-            if kb.matches(&id, "app.session.tree") {
+            if bound("app.session.tree") {
                 self.open_tree_selector(view, None).await?;
                 self.dirty = true;
                 return Ok(());
             }
-            if kb.matches(&id, "app.session.fork") {
+            if bound("app.session.fork") {
                 self.open_fork_selector(view).await?;
                 self.dirty = true;
                 return Ok(());
@@ -831,34 +733,23 @@ impl SessionUi {
         // defaults alt+up/alt+down) walk the parked messages newest-first,
         // stashing the editor draft; while a message is selected, the
         // reorder keys (TS `app.message.moveEarlier/Later`) move it.
-        {
-            let (older, newer, earlier, later) = {
-                let kb = view.editor.keybindings();
-                (
-                    kb.matches(&id, "app.message.navigateOlder"),
-                    kb.matches(&id, "app.message.navigateNewer"),
-                    kb.matches(&id, "app.message.moveEarlier"),
-                    kb.matches(&id, "app.message.moveLater"),
-                )
-            };
-            if older {
-                self.browse_queue_selection(QueueBrowseDirection::Older, view);
-                self.dirty = true;
-                return Ok(());
-            }
-            if newer {
-                self.browse_queue_selection(QueueBrowseDirection::Newer, view);
-                self.dirty = true;
-                return Ok(());
-            }
-            if earlier {
-                self.move_queue_selection(-1, view).await?;
-                return Ok(());
-            }
-            if later {
-                self.move_queue_selection(1, view).await?;
-                return Ok(());
-            }
+        if bound("app.message.navigateOlder") {
+            self.browse_queue_selection(QueueBrowseDirection::Older, view);
+            self.dirty = true;
+            return Ok(());
+        }
+        if bound("app.message.navigateNewer") {
+            self.browse_queue_selection(QueueBrowseDirection::Newer, view);
+            self.dirty = true;
+            return Ok(());
+        }
+        if bound("app.message.moveEarlier") {
+            self.move_queue_selection(-1, view).await?;
+            return Ok(());
+        }
+        if bound("app.message.moveLater") {
+            self.move_queue_selection(1, view).await?;
+            return Ok(());
         }
         // The follow-up key (TS `app.message.followUp`, default alt+enter):
         // the same submit ladder as Enter, but the message parks on the
@@ -867,11 +758,7 @@ impl SessionUi {
         // (TS `handleFollowUp`'s browsing branch). An empty follow-up is
         // TS `handleFollowUp`'s silent no-op: never submitted, never
         // dispatched to the daemon.
-        if view
-            .editor
-            .keybindings()
-            .matches(&id, "app.message.followUp")
-        {
+        if bound("app.message.followUp") {
             if self.queue_selection.is_browsing() || !view.editor.get_text().trim().is_empty() {
                 view.editor.submit();
                 for event in view.editor.take_events() {
@@ -896,9 +783,7 @@ impl SessionUi {
         // typed-arg execution, so the partial's only destination is the
         // menu's filter. An open completion dropdown keeps its own Tab
         // (apply the selection); the interception is the no-menu path.
-        if view.editor.keybindings().matches(&id, "tui.input.tab")
-            && !view.editor.is_showing_autocomplete()
-        {
+        if bound("tui.input.tab") && !view.editor.is_showing_autocomplete() {
             if let Some((command, partial)) = view.editor.picker_argument_context() {
                 // The menu takes the Tab: a completion request parked by
                 // this same press (before the idle tick) must not
@@ -1008,6 +893,14 @@ impl SessionUi {
     }
 }
 
+// A press runs no bind; an expansion leaves no run of an alias.
+fn is_cvar_command(command: &Command) -> bool {
+    match command {
+        Command::Set { .. } | Command::Toggle { .. } | Command::Alias { .. } => true,
+        Command::Action { .. } | Command::Bind { .. } | Command::Run { .. } => false,
+    }
+}
+
 /// The opening phase's echo gate: whether the post-open key dispatch
 /// ([`SessionUi::handle_key`]'s ladder) would consume this key BEFORE its
 /// editor fallback, in the state a fresh session's opening can be in -- no
@@ -1031,10 +924,7 @@ pub(crate) fn opening_echo_key_claimed(
     // expand, is the ladder's before any arm.
     let bind_hook = match kb.press(id) {
         Err(_) => true,
-        Ok(commands) => commands.iter().any(|command| match command {
-            Command::Set { .. } | Command::Toggle { .. } | Command::Alias { .. } => true,
-            Command::Action { .. } | Command::Bind { .. } | Command::Run { .. } => false,
-        }),
+        Ok(commands) => commands.iter().any(is_cvar_command),
     };
     if bind_hook {
         return true;
@@ -1043,52 +933,51 @@ pub(crate) fn opening_echo_key_claimed(
     // cycles, the thinking-level cycles, the detail cycle, the dock focus, the external editor, the
     // stash, the session-level commands, the queue browse, the
     // follow-up key, and the dictation keys.
-    if kb.matches(id, "app.clipboard.pasteImage")
-        || kb.matches(id, "app.input.clear")
-        || kb.matches(id, "app.interrupt")
-        || kb.matches(id, "app.clear")
-        || kb.matches(id, "app.suspend")
-        || kb.matches(id, "app.model.select")
-        || kb.matches(id, "app.model.cycleForward")
-        || kb.matches(id, "app.model.cycleBackward")
-        || kb.matches(id, "app.thinking.cycleForward")
-        || kb.matches(id, "app.thinking.cycleBackward")
-        || kb.matches(id, "app.tools.expand")
-        || kb.matches(id, "app.subagents.focus")
-        || kb.matches(id, "app.worker.toggle")
-        || kb.matches(id, "app.worker.full")
-        || kb.matches(id, "app.editor.external")
-        || kb.matches(id, "app.prompt.stash")
-        || kb.matches(id, "app.session.new")
-        || kb.matches(id, "app.session.resume")
-        || kb.matches(id, "app.message.navigateOlder")
-        || kb.matches(id, "app.message.navigateNewer")
-        || kb.matches(id, "app.message.moveEarlier")
-        || kb.matches(id, "app.message.moveLater")
-        || kb.matches(id, "app.message.followUp")
-        || kb.matches(id, "app.stt.pushToTalk")
-        || kb.matches(id, "app.stt.toggle")
+    let bound = kb.matcher(id);
+    if bound("app.clipboard.pasteImage")
+        || bound("app.input.clear")
+        || bound("app.interrupt")
+        || bound("app.clear")
+        || bound("app.suspend")
+        || bound("app.model.select")
+        || bound("app.model.cycleForward")
+        || bound("app.model.cycleBackward")
+        || bound("app.thinking.cycleForward")
+        || bound("app.thinking.cycleBackward")
+        || bound("app.tools.expand")
+        || bound("app.subagents.focus")
+        || bound("app.worker.toggle")
+        || bound("app.worker.full")
+        || bound("app.editor.external")
+        || bound("app.prompt.stash")
+        || bound("app.session.new")
+        || bound("app.session.resume")
+        || bound("app.message.navigateOlder")
+        || bound("app.message.navigateNewer")
+        || bound("app.message.moveEarlier")
+        || bound("app.message.moveLater")
+        || bound("app.message.followUp")
+        || bound("app.stt.pushToTalk")
+        || bound("app.stt.toggle")
     {
         return true;
     }
     // The empty-editor arms (`app.exit` is the opening loop's own immediate
     // exit and never reaches the queue).
     if editor.get_text().trim().is_empty()
-        && (kb.matches(id, "app.agents.back")
-            || kb.matches(id, "app.session.tree")
-            || kb.matches(id, "app.session.fork"))
+        && (bound("app.agents.back") || bound("app.session.tree") || bound("app.session.fork"))
     {
         return true;
     }
     // The editor-context arms: Tab into a picker-command argument (the
     // `/model`/`/mcp` partial), and Down's move-below-prompt dock handoff.
-    if kb.matches(id, "tui.input.tab")
+    if bound("tui.input.tab")
         && !editor.is_showing_autocomplete()
         && editor.picker_argument_context().is_some()
     {
         return true;
     }
-    kb.matches(id, "tui.editor.cursorDown")
+    bound("tui.editor.cursorDown")
         && !editor.is_showing_autocomplete()
         && !editor.is_history_navigation_active()
         && editor.is_cursor_at_end()

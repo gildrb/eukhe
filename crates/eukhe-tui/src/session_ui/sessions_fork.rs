@@ -1,10 +1,10 @@
 //! The sessions concern: the `/tree` and `/fork` selectors and the tree
 //! navigation, `/clone`, and the session resume/list/switch surfaces.
 use super::{
-    anyhow, info_commands, key_event_to_id, AgentView, DaemonClient, DaemonCommand, DockFold,
-    Duration, InfoContent, InteractiveOptions, KeyEvent, Map, RebuildKind, Result,
-    SessionSelection, SessionUi, TreeSelector, TreeSelectorAction, UserMessageSelector,
-    UserMessageSelectorAction, Value, UI_REQUEST_TIMEOUT_MS,
+    anyhow, info_commands, AgentView, DaemonClient, DaemonCommand, DockFold, Duration, InfoContent,
+    InteractiveOptions, Map, RebuildKind, Result, SessionSelection, SessionUi, TreeSelector,
+    TreeSelectorAction, UserMessageSelector, UserMessageSelectorAction, Value,
+    UI_REQUEST_TIMEOUT_MS,
 };
 use eukhe_types::daemon::DaemonSessionLifecycle;
 
@@ -61,21 +61,11 @@ impl SessionUi {
     }
 
     /// One key press while the tree selector is open.
-    pub(super) async fn handle_tree_selector_key(
+    pub(super) async fn apply_tree_selector_action(
         &mut self,
-        key: KeyEvent,
+        action: TreeSelectorAction,
         view: &mut AgentView,
     ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        let action = {
-            let Some(selector) = view.tree_selector.as_mut() else {
-                return Ok(());
-            };
-            let kb = view.editor.keybindings();
-            selector.handle_key(kb, &id)
-        };
         match action {
             TreeSelectorAction::None => {}
             TreeSelectorAction::Cancel => {
@@ -216,21 +206,11 @@ impl SessionUi {
     }
 
     /// One key press while the fork selector is open.
-    pub(super) async fn handle_fork_selector_key(
+    pub(super) async fn apply_fork_selector_action(
         &mut self,
-        key: KeyEvent,
+        action: UserMessageSelectorAction,
         view: &mut AgentView,
     ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        let action = {
-            let Some(selector) = view.fork_selector.as_mut() else {
-                return Ok(());
-            };
-            let kb = view.editor.keybindings();
-            selector.handle_key(kb, &id)
-        };
         match action {
             UserMessageSelectorAction::Select(entry_id) => {
                 view.fork_selector = None;

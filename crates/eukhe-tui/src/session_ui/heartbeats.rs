@@ -4,9 +4,9 @@
 use eukhe_types::heartbeat_command::{parse_heartbeat_command, ParsedHeartbeatCommand};
 
 use super::{
-    key_event_to_id, parse_heartbeats, picker_viewport_rows, scope_heartbeats, sort_heartbeats,
-    AgentView, DaemonCommand, Duration, HeartbeatAction, HeartbeatEntry, HeartbeatsPicker,
-    HeartbeatsPickerAction, KeyEvent, Map, Result, SessionUi, Value, UI_REQUEST_TIMEOUT_MS,
+    parse_heartbeats, picker_viewport_rows, scope_heartbeats, sort_heartbeats, AgentView,
+    DaemonCommand, Duration, HeartbeatAction, HeartbeatEntry, HeartbeatsPicker,
+    HeartbeatsPickerAction, Map, SessionUi, Value, UI_REQUEST_TIMEOUT_MS,
 };
 
 /// TS `DEFAULT_HEARTBEAT_DELIVERY_MODE`: the delivery a heartbeat without
@@ -131,29 +131,16 @@ impl SessionUi {
     /// One key press while the `/heartbeats` view is open: Esc/Ctrl+C/close
     /// binding close it; Enter on the list opens the selected heartbeat's
     /// action pane; Enter on an action runs the management request.
-    pub(crate) async fn handle_heartbeats_picker_key(
+    pub(super) async fn apply_heartbeats_picker_action(
         &mut self,
-        key: KeyEvent,
+        action: HeartbeatsPickerAction,
         view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        // The view consumes Ctrl+C (close, not exit): report the handled
-        // press so the force-quit guard can disarm once the whole pair was
-        // consumed with TS semantics.
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        let action = view
-            .heartbeats_picker
-            .as_mut()
-            .map(|picker| picker.handle_key(&id, view.editor.keybindings()));
+    ) {
         match action {
-            Some(HeartbeatsPickerAction::None) => {
+            HeartbeatsPickerAction::None => {
                 self.dirty = true;
             }
-            Some(HeartbeatsPickerAction::Close) => {
+            HeartbeatsPickerAction::Close => {
                 view.heartbeats_picker = None;
                 // The exit restores the dock's own group (the operator's
                 // 2026-09-26 panel-exit ruling): ESC/left lands back on
@@ -162,17 +149,15 @@ impl SessionUi {
                 self.focus_activity_dock(view);
                 self.dirty = true;
             }
-            Some(HeartbeatsPickerAction::Manage {
+            HeartbeatsPickerAction::Manage {
                 active_session_id,
                 job_id,
                 action,
-            }) => {
+            } => {
                 self.run_heartbeat_manage(active_session_id, job_id, action, view)
                     .await;
             }
-            None => {}
         }
-        Ok(())
     }
 
     /// Run one heartbeat management request (TS `manageHeartbeat` ->

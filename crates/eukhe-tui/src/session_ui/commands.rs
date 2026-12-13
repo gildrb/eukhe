@@ -92,10 +92,7 @@ impl SessionUi {
                 );
                 return Ok(());
             }
-            "list" => {
-                self.refresh_list(view).await?;
-                return Ok(());
-            }
+            "list" => return self.refresh_list(view).await,
             "switch" => {
                 if args.is_empty() {
                     self.note("usage: /switch <n|id> (run /list first)", view);
@@ -114,36 +111,40 @@ impl SessionUi {
         // The command paths (`command_paths`, the Bend model): the path the
         // line names, never its parent. An unknown word below a command
         // runs nothing; a bare path with no default waits for its choice.
-        let resolution = view
-            .editor
-            .command_table()
-            .map(|table| (table.resolve(&text[1..]), table.clone()));
-        let path = match resolution {
-            Some((Resolution::Unknown { path, word }, table)) => {
-                let names: Vec<&str> = table.children(&path).map(PathRow::name).collect();
-                let at = path.join(" ");
-                let message =
-                    match eukhe_bend::rules::slash::suggestion(&word.to_lowercase(), &names) {
-                        Some(suggestion) => {
-                            format!("Unknown: /{at} {word}. Did you mean /{at} {suggestion}?")
-                        }
-                        None => {
-                            format!("Unknown: /{at} {word}. Choose one of: {}", names.join(", "))
-                        }
-                    };
-                view.editor.set_text(text);
-                self.error_row(&message, view);
-                return Ok(());
+        let path = if let Some(table) = view.editor.command_table() {
+            match table.resolve(&text[1..]) {
+                Resolution::Unknown { path, word } => {
+                    let names: Vec<&str> = table.children(&path).map(PathRow::name).collect();
+                    let at = path.join(" ");
+                    let message =
+                        match eukhe_bend::rules::slash::suggestion(&word.to_lowercase(), &names) {
+                            Some(suggestion) => {
+                                format!("Unknown: /{at} {word}. Did you mean /{at} {suggestion}?")
+                            }
+                            None => {
+                                format!(
+                                    "Unknown: /{at} {word}. Choose one of: {}",
+                                    names.join(", ")
+                                )
+                            }
+                        };
+                    view.editor.set_text(text);
+                    self.error_row(&message, view);
+                    return Ok(());
+                }
+                Resolution::Opens { path } => {
+                    let at = path.join(" ");
+                    let names: Vec<&str> = table.children(&path).map(PathRow::name).collect();
+                    let note = format!("/{at}: choose one of {}", names.join(", "));
+                    view.editor.set_text(&format!("/{at} "));
+                    self.note(&note, view);
+                    return Ok(());
+                }
+                Resolution::Runs { path, args } => Some((path, args)),
+                Resolution::NoCommand => None,
             }
-            Some((Resolution::Opens { path }, table)) => {
-                let at = path.join(" ");
-                let names: Vec<&str> = table.children(&path).map(PathRow::name).collect();
-                view.editor.set_text(&format!("/{at} "));
-                self.note(&format!("/{at}: choose one of {}", names.join(", ")), view);
-                return Ok(());
-            }
-            Some((Resolution::Runs { path, args }, _)) => Some((path, args.trim().to_string())),
-            Some((Resolution::NoCommand, _)) | None => None,
+        } else {
+            None
         };
 
         // The command the path starts with (the model matched the typed
@@ -186,27 +187,25 @@ impl SessionUi {
             .expect("resolved name is builtin");
         // The path below the command: a registry subcommand is the arm's
         // to read; an argument value (`/tier flex`) is the handler's text.
-        let sub: Vec<String> = match path {
-            Some((path, args)) => {
-                let below = path.get(1..).unwrap_or_default().to_vec();
-                if command.subcommands.is_empty() {
-                    let mut words = below;
-                    if !args.is_empty() {
-                        words.push(args);
-                    }
-                    resolved.args = words.join(" ");
-                    Vec::new()
-                } else {
-                    resolved.args = args;
-                    below
+        let mut sub = &[][..];
+        if let Some((path, args)) = &path {
+            let below = path.get(1..).unwrap_or_default();
+            let args = args.trim();
+            if command.subcommands.is_empty() && !below.is_empty() {
+                resolved.args = below.join(" ");
+                if !args.is_empty() {
+                    resolved.args.push(' ');
+                    resolved.args.push_str(args);
                 }
+            } else {
+                resolved.args = args.to_owned();
+                sub = below;
             }
-            None => Vec::new(),
-        };
+        }
         match command.execution {
             SlashCommandExecution::Session => self.send_prompt(text, behavior, view).await,
             SlashCommandExecution::Client => {
-                self.dispatch_client_command(&resolved, &sub, text, view)
+                self.dispatch_client_command(&resolved, sub, text, view)
                     .await
             }
         }
@@ -256,7 +255,24 @@ impl SessionUi {
         text: &str,
         view: &mut AgentView,
     ) -> Result<()> {
+        let has_args = !resolved.args.is_empty();
         match resolved.name {
+            // These commands take no arguments. Preserve the three distinct
+            // recovery paths: a note, the typed draft, or the normalized alias.
+            name @ ("tree" | "fork" | "clone") if has_args => {
+                self.note(&format!("Usage: /{name}"), view);
+            }
+            name @ ("pause" | "session" | "system-prompt" | "logs" | "changelog") if has_args => {
+                view.editor.set_text(text);
+                self.error_row(&format!("Usage: /{name}"), view);
+            }
+            name @ ("copy" | "accounts" | "hotkeys" | "settings" | "reload" | "heartbeats")
+                if has_args =>
+            {
+                view.editor
+                    .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
+                self.error_row(&format!("Usage: /{name}"), view);
+            }
             // `/clear` stays the no-argument compatibility alias of `/new`
             // (TS refuses arguments to it).
             "new" if resolved.original_name == "clear" && !resolved.args.is_empty() => {
@@ -289,14 +305,7 @@ impl SessionUi {
             "restart" => self.restart(view).await,
             // `/pause`: the worker tree pauses (its running model request
             // and tool calls finish, nothing new starts).
-            "pause" => {
-                if resolved.args.is_empty() {
-                    self.control_workers(super::workers::WorkerAction::Pause, view);
-                } else {
-                    view.editor.set_text(text);
-                    self.error_row("Usage: /pause", view);
-                }
-            }
+            "pause" => self.control_workers(super::workers::WorkerAction::Pause, view),
             // `/resume`: a paused worker resumes where it paused. Without
             // one (TS: open the agents view, or resume a session by id or
             // path), both paths detach this session first; the CLI loop
@@ -475,44 +484,18 @@ impl SessionUi {
                 }
             }
             // `/tree` (TS `showTreeSelector`): the session-tree navigator.
-            "tree" => {
-                if resolved.args.is_empty() {
-                    self.open_tree_selector(view, None).await?;
-                } else {
-                    self.note("Usage: /tree", view);
-                }
-            }
+            "tree" => self.open_tree_selector(view, None).await?,
             // `/fork` (TS `showUserMessageSelector`): fork from a user
             // message into a new session.
-            "fork" => {
-                if resolved.args.is_empty() {
-                    self.open_fork_selector(view).await?;
-                } else {
-                    self.note("Usage: /fork", view);
-                }
-            }
+            "fork" => self.open_fork_selector(view).await?,
             // `/clone` (TS `handleCloneCommand`): duplicate the session at
             // the current position.
-            "clone" => {
-                if resolved.args.is_empty() {
-                    self.handle_clone_command(view).await?;
-                } else {
-                    self.note("Usage: /clone", view);
-                }
-            }
+            "clone" => self.handle_clone_command(view).await?,
             // TS `handleCopyCommand`: the last assistant text (the
             // daemon `get_last_assistant_text` lookup) copied to the
             // clipboard (platform tools, OSC 52 fallback). An argument is
             // the usage error with the text kept in the editor.
-            "copy" => {
-                if resolved.args.is_empty() {
-                    self.handle_copy_command(view).await?;
-                } else {
-                    view.editor
-                        .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
-                    self.error_row("Usage: /copy", view);
-                }
-            }
+            "copy" => self.handle_copy_command(view).await?,
             // `/login` (TS `showConfigurationMenu("providers")`): the
             // providers selector this build ports of that tab (the full
             // configuration menu stays unported; the panel is the same
@@ -544,15 +527,7 @@ impl SessionUi {
             }
             // `/accounts`: each provider's stored accounts, the one this
             // session uses, and their usage limits.
-            "accounts" => {
-                if resolved.args.is_empty() {
-                    self.show_accounts(view).await;
-                } else {
-                    view.editor
-                        .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
-                    self.error_row("Usage: /accounts", view);
-                }
-            }
+            "accounts" => self.show_accounts(view).await,
             // `/import <path.jsonl>` (TS `handleImportCommand`): the
             // path parses like `/export`'s, then the confirm guards the
             // replacement.
@@ -574,21 +549,11 @@ impl SessionUi {
             // with).
             "factory" => {
                 let arg = resolved.args.trim().to_lowercase();
-                match arg.as_str() {
-                    "on" => {
-                        let Some(settings) = &self.client_settings else {
-                            self.note("/factory is not available in this client yet", view);
-                            return Ok(());
-                        };
-                        if let Err(error) = settings.set_factory_enabled(true) {
-                            self.error_row(&format!("{error:#}"), view);
-                            return Ok(());
-                        }
-                        self.note(
-                            "The factory is enabled. Restart the client to surface the factory group (the factory page and the agent-side factory API follow the same gate).",
-                            view,
-                        );
-                    }
+                let change = match arg.as_str() {
+                    "on" => Some((
+                        true,
+                        "The factory is enabled. Restart the client to surface the factory group (the factory page and the agent-side factory API follow the same gate).",
+                    )),
                     "off" => {
                         // The lifecycle guard (the review round's finding):
                         // the kernel's control loop is not gated by the
@@ -622,8 +587,11 @@ impl SessionUi {
                         let lane_advertised = self.factory_activity_supported();
                         match self.live_factory_runs().await {
                             Some(live) if live > 0 => {
-                                let runs = if live == 1 { "run is" } else { "runs are" };
-                                let them = if live == 1 { "it" } else { "them" };
+                                let (runs, them) = if live == 1 {
+                                    ("run is", "it")
+                                } else {
+                                    ("runs are", "them")
+                                };
                                 self.error_row(
                                     &format!(
                                         "Cannot disable the factory while {live} {runs} still live -- stop {them} first (the factory page's stop action or rlm.factory.stop), then /factory off."
@@ -641,37 +609,36 @@ impl SessionUi {
                             }
                             Some(_) | None => {}
                         }
-                        let Some(settings) = &self.client_settings else {
-                            self.note("/factory is not available in this client yet", view);
-                            return Ok(());
-                        };
-                        if let Err(error) = settings.set_factory_enabled(false) {
-                            self.error_row(&format!("{error:#}"), view);
-                            return Ok(());
-                        }
-                        self.note(
+                        Some((
+                            false,
                             "The factory is disabled. The factory group and page disappear on the next client start.",
-                            view,
-                        );
+                        ))
                     }
-                    "" | "status" => {
-                        let Some(settings) = &self.client_settings else {
-                            self.note("/factory is not available in this client yet", view);
-                            return Ok(());
-                        };
-                        if settings.factory_enabled() {
-                            self.note(
-                                "The factory is enabled. Run /factory off to disable it.",
-                                view,
-                            );
-                        } else {
-                            self.note(
+                    "" | "status" => None,
+                    _ => {
+                        self.error_row("Usage: /factory [on|off|status]", view);
+                        return Ok(());
+                    }
+                };
+                let Some(settings) = &self.client_settings else {
+                    self.note("/factory is not available in this client yet", view);
+                    return Ok(());
+                };
+                if let Some((enabled, message)) = change {
+                    match settings.set_factory_enabled(enabled) {
+                        Ok(()) => self.note(message, view),
+                        Err(error) => self.error_row(&format!("{error:#}"), view),
+                    }
+                } else if settings.factory_enabled() {
+                    self.note(
+                        "The factory is enabled. Run /factory off to disable it.",
+                        view,
+                    );
+                } else {
+                    self.note(
                                 "The factory is disabled (off by default). Run /factory on to enable it (takes effect on the next client start).",
-                                view,
-                            );
-                        }
-                    }
-                    _ => self.error_row("Usage: /factory [on|off|status]", view),
+                        view,
+                    );
                 }
             }
             // TS `handleMcpCommand`'s login/logout branches: the auth
@@ -707,13 +674,6 @@ impl SessionUi {
             // `keybindings.json` overrides show their keys. Client-side
             // rows only, never durable session entries.
             "hotkeys" => {
-                if !resolved.args.is_empty() {
-                    // TS keeps the text in the editor on the usage error.
-                    view.editor
-                        .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
-                    self.error_row("Usage: /hotkeys", view);
-                    return Ok(());
-                }
                 // The operator's 2026-09-26 directive: the full guide
                 // renders as the read-only info panel instead of the
                 // multi-screen markdown flood in the transcript (the
@@ -730,39 +690,21 @@ impl SessionUi {
             // read-only info panel (the operator's 2026-09-26
             // directive), not as transcript rows.
             "session" => {
-                if !resolved.args.is_empty() {
-                    view.editor.set_text(text);
-                    self.error_row("Usage: /session", view);
-                    return Ok(());
-                }
-                let stats = self
-                    .bounded_request(
-                        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                        DaemonCommand::GetSessionStats {
-                            id: None,
-                            active_session_id: self.active_session_id.clone(),
-                            rest: Map::default(),
-                        },
-                    )
-                    .await;
-                match stats {
-                    Ok(stats) => {
-                        let name = self.session_name.clone();
-                        // The content's own `Session Info` header row is
-                        // the panel's head (no title duplication).
-                        self.open_info_panel(
-                            view,
-                            None,
-                            InfoContent::Rows(info_commands::session_info_rows(
-                                &stats,
-                                name.as_deref(),
-                            )),
-                        );
-                    }
-                    Err(error) => {
-                        self.error_row(&format!("{error:#}"), view);
-                    }
-                }
+                self.request_info_panel(
+                    DaemonCommand::GetSessionStats {
+                        id: None,
+                        active_session_id: self.active_session_id.clone(),
+                        rest: Map::default(),
+                    },
+                    view,
+                    |session, stats| {
+                        InfoContent::Rows(info_commands::session_info_rows(
+                            stats,
+                            session.session_name.as_deref(),
+                        ))
+                    },
+                )
+                .await;
             }
             // `/context` and its `/usage` alias (TS
             // `handleContextCommand` over `formatContextTree`): the agent
@@ -783,34 +725,20 @@ impl SessionUi {
                         return Ok(());
                     }
                 };
-                let tree = self
-                    .bounded_request(
-                        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                        DaemonCommand::GetContextTree {
-                            id: None,
-                            active_session_id: self.active_session_id.clone(),
-                            rest: Map::default(),
-                        },
-                    )
-                    .await;
-                match tree {
-                    Ok(tree) => {
+                self.request_info_panel(
+                    DaemonCommand::GetContextTree {
+                        id: None,
+                        active_session_id: self.active_session_id.clone(),
+                        rest: Map::default(),
+                    },
+                    view,
+                    |_, tree| {
                         // TS render width: clamp(columns - 2, 60, 120).
                         let width = terminal_columns().saturating_sub(2).clamp(60, 120);
-                        // The content's own `Context` header row is the
-                        // panel's head (no title duplication).
-                        self.open_info_panel(
-                            view,
-                            None,
-                            InfoContent::Rows(info_commands::context_tree_rows(
-                                &tree, width, scope,
-                            )),
-                        );
-                    }
-                    Err(error) => {
-                        self.error_row(&format!("{error:#}"), view);
-                    }
-                }
+                        InfoContent::Rows(info_commands::context_tree_rows(tree, width, scope))
+                    },
+                )
+                .await;
             }
             // `/system-prompt` (TS `handleSystemPromptCommand`): the header
             // with the char count, then the exact assembled prompt -- a
@@ -818,23 +746,14 @@ impl SessionUi {
             // scrollable read-only info panel (the operator's 2026-09-26
             // directive) instead of flooding the transcript.
             "system-prompt" => {
-                if !resolved.args.is_empty() {
-                    view.editor.set_text(text);
-                    self.error_row("Usage: /system-prompt", view);
-                    return Ok(());
-                }
-                let prompt = self
-                    .bounded_request(
-                        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                        DaemonCommand::GetSystemPrompt {
-                            id: None,
-                            active_session_id: self.active_session_id.clone(),
-                            rest: Map::default(),
-                        },
-                    )
-                    .await;
-                match prompt {
-                    Ok(data) => {
+                self.request_info_panel(
+                    DaemonCommand::GetSystemPrompt {
+                        id: None,
+                        active_session_id: self.active_session_id.clone(),
+                        rest: Map::default(),
+                    },
+                    view,
+                    |_, data| {
                         let prompt = data
                             .get("systemPrompt")
                             .and_then(Value::as_str)
@@ -842,14 +761,10 @@ impl SessionUi {
                         let mut rows = info_commands::system_prompt_header_rows(prompt);
                         rows.push(Vec::new());
                         rows.extend(info_commands::system_prompt_body_rows(prompt));
-                        // The header row (`System Prompt (N chars)`) is
-                        // the panel's head.
-                        self.open_info_panel(view, None, InfoContent::Rows(rows));
-                    }
-                    Err(error) => {
-                        self.error_row(&format!("{error:#}"), view);
-                    }
-                }
+                        InfoContent::Rows(rows)
+                    },
+                )
+                .await;
             }
             // `/memory`: the chat memory as a navigable tree of dated,
             // labelled, expandable lines, docked over the editor.
@@ -878,11 +793,6 @@ impl SessionUi {
             // it), rendered in the read-only info panel (the operator's
             // 2026-09-26 directive).
             "logs" => {
-                if !resolved.args.is_empty() {
-                    view.editor.set_text(text);
-                    self.error_row("Usage: /logs", view);
-                    return Ok(());
-                }
                 let Some(agent_dir) = eukhe_types::platform::agent_dir() else {
                     self.error_row("home directory not found: set HOME", view);
                     return Ok(());
@@ -900,11 +810,6 @@ impl SessionUi {
             // panel (the operator's 2026-09-26 directive; the TS accent
             // `What's New` title is the panel's title).
             "changelog" => {
-                if !resolved.args.is_empty() {
-                    view.editor.set_text(text);
-                    self.error_row("Usage: /changelog", view);
-                    return Ok(());
-                }
                 self.open_info_panel(
                     view,
                     Some("What's New".to_string()),
@@ -916,12 +821,6 @@ impl SessionUi {
             // `/settings` (TS `showSettingsSelector`): the inline settings
             // menu; the rows read the daemon state and the settings seam.
             "settings" => {
-                if !resolved.args.is_empty() {
-                    view.editor
-                        .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
-                    self.error_row("Usage: /settings", view);
-                    return Ok(());
-                }
                 self.open_settings_menu(view).await;
             }
             // `/btw` (TS `handleSideQuestion` via the submit ladder; `/side`
@@ -982,14 +881,14 @@ impl SessionUi {
             // latest response's rate and the session average.
             "speed" => {
                 let arg = resolved.args.trim().to_lowercase();
-                if !arg.is_empty() && arg != "on" && arg != "off" {
-                    self.error_row("Usage: /speed [on|off]", view);
-                    return Ok(());
-                }
                 let enable = match arg.as_str() {
                     "on" => true,
                     "off" => false,
-                    _ => !self.speed_display_enabled,
+                    "" => !self.speed_display_enabled,
+                    _ => {
+                        self.error_row("Usage: /speed [on|off]", view);
+                        return Ok(());
+                    }
                 };
                 self.set_speed_display(enable, view);
             }
@@ -998,12 +897,6 @@ impl SessionUi {
             // bordered loader replaces the editor while the daemon and the
             // client re-read their inputs.
             "reload" => {
-                if !resolved.args.is_empty() {
-                    view.editor
-                        .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
-                    self.error_row("Usage: /reload", view);
-                    return Ok(());
-                }
                 if self.turn_active || view.working.is_some() || self.work_in_flight() {
                     self.note_as(
                         "Wait for the current response to finish before reloading.",
@@ -1033,12 +926,6 @@ impl SessionUi {
             // heartbeats. An argument is the TS usage error (the text
             // stays in the editor).
             "heartbeats" => {
-                if !resolved.args.is_empty() {
-                    view.editor
-                        .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
-                    self.error_row("Usage: /heartbeats", view);
-                    return Ok(());
-                }
                 self.open_heartbeats_view(view);
             }
             // `/effects [ran|not-run <id>]`: the session's steps a crash
@@ -1069,6 +956,23 @@ impl SessionUi {
             }
         }
         Ok(())
+    }
+
+    /// A daemon document supplies its own header. Keep failures in the
+    /// transcript instead of mounting an empty panel.
+    async fn request_info_panel(
+        &mut self,
+        request: DaemonCommand,
+        view: &mut AgentView,
+        content: impl FnOnce(&Self, &Value) -> InfoContent,
+    ) {
+        match self
+            .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request)
+            .await
+        {
+            Ok(data) => self.open_info_panel(view, None, content(self, &data)),
+            Err(error) => self.error_row(&format!("{error:#}"), view),
+        }
     }
 
     /// Fetch the session's slash-command catalog in the background (TS
@@ -1225,7 +1129,7 @@ pub(crate) fn parse_new_args(args: &str) -> Option<NewSessionRequest> {
             return Some(NewSessionRequest {
                 name: None,
                 prompt: (!args.is_empty()).then(|| args.to_string()),
-            })
+            });
         }
     };
     let (name, rest) = if let quote @ ('"' | '\'') = rest.chars().next()? {

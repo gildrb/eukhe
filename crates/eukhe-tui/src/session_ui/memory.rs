@@ -5,7 +5,7 @@
 use eukhe_types::daemon::{MemoryTreeReply, MemoryUpdate, MemoryZoom, MEMORY_TREE_CAPABILITY};
 
 use super::chat_view::fetch;
-use super::{key_event_to_id, AgentView, DaemonCommand, KeyEvent, Map, Result, SessionUi};
+use super::{AgentView, DaemonCommand, Map, SessionUi};
 use crate::memory_block::MemoryGauge;
 use crate::memory_tree::{MemoryTreeAction, MemoryTreeFetch, MemoryTreeView};
 
@@ -87,34 +87,21 @@ impl SessionUi {
 
     /// One key press while the tree is open: navigation stays in the
     /// tree, an opened line fetches its level, the close keys dismiss it.
-    pub(super) fn handle_memory_tree_key(
+    pub(super) fn apply_memory_tree_action(
         &mut self,
-        key: KeyEvent,
+        action: MemoryTreeAction,
         view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        // The tree consumes Ctrl+C (close, not exit): report the handled
-        // press so the force-quit guard can disarm.
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        let action = view
-            .memory_tree
-            .as_mut()
-            .map(|tree| tree.handle_key(&id, view.editor.keybindings()));
+    ) {
         match action {
-            Some(MemoryTreeAction::None) | None => {}
-            Some(MemoryTreeAction::Close) => {
+            MemoryTreeAction::None => {}
+            MemoryTreeAction::Close => {
                 view.memory_tree = None;
                 // Levels still in flight belong to the closed tree.
                 self.memory_tree_epoch += 1;
             }
-            Some(MemoryTreeAction::Fetch(node)) => self.spawn_memory_tree_fetch(Some(node)),
+            MemoryTreeAction::Fetch(node) => self.spawn_memory_tree_fetch(Some(node)),
         }
         self.dirty = true;
-        Ok(())
     }
 
     /// Keep background memory activity out of scrollback.

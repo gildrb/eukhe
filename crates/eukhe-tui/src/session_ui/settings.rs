@@ -3,8 +3,8 @@
 //! command surface, plus the parked `ReloadNote` and `PendingConfirm`
 //! types.
 use super::{
-    key_event_to_id, AgentView, DaemonCommand, Duration, KeyEvent, Map, PathBuf, Result, SessionUi,
-    StatusKind, Value, UI_REQUEST_TIMEOUT_MS,
+    AgentView, DaemonCommand, Duration, Map, PathBuf, Result, SessionUi, StatusKind, Value,
+    UI_REQUEST_TIMEOUT_MS,
 };
 
 /// The `/reload` task's report: the daemon reloaded the session's live
@@ -59,21 +59,11 @@ impl SessionUi {
     }
 
     /// One key press while the confirm panel owns the frame.
-    pub(super) async fn handle_confirm_key(
+    pub(super) async fn apply_confirm_action(
         &mut self,
-        key: KeyEvent,
+        action: crate::confirm::ConfirmAction,
         view: &mut AgentView,
     ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        let action = {
-            let Some(confirm) = view.confirm.as_mut() else {
-                return Ok(());
-            };
-            let kb = view.editor.keybindings();
-            confirm.handle_key(kb, &id)
-        };
         // Escape and ctrl+c answer like `No`.
         let yes = match action {
             crate::confirm::ConfirmAction::None => {
@@ -288,20 +278,11 @@ impl SessionUi {
 
     /// One key press while the settings menu is open (TS `SettingsList`
     /// callbacks reduced to actions the session applies).
-    pub(super) async fn handle_settings_menu_key(
+    pub(super) async fn apply_settings_menu_action(
         &mut self,
-        key: KeyEvent,
+        action: crate::settings_menu::SettingsMenuAction,
         view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        let action = {
-            let Some(menu) = view.settings_menu.as_mut() else {
-                return Ok(());
-            };
-            menu.handle_key(&id, view.editor.keybindings())
-        };
+    ) {
         match action {
             // No-op closes: a bare None and Esc inside a submenu (TS
             // `onCancel`) keep the menu itself open.
@@ -310,13 +291,10 @@ impl SessionUi {
             crate::settings_menu::SettingsMenuAction::Cancel => {
                 view.settings_menu = None;
             }
-            crate::settings_menu::SettingsMenuAction::PreviewTheme { name } => {
-                // TS `onThemePreview`: switch live without persisting; a
-                // failure reports when the choice is committed.
-                view.theme = self.resolve_theme(&name).theme;
-            }
-            crate::settings_menu::SettingsMenuAction::RestoreTheme { name } => {
-                // TS theme submenu cancel: preview the row's theme back.
+            // Preview the selected theme, or restore the original on cancel.
+            // Failures report only when the choice is committed.
+            crate::settings_menu::SettingsMenuAction::PreviewTheme { name }
+            | crate::settings_menu::SettingsMenuAction::RestoreTheme { name } => {
                 view.theme = self.resolve_theme(&name).theme;
             }
             crate::settings_menu::SettingsMenuAction::Change { id, value } => {
@@ -324,7 +302,6 @@ impl SessionUi {
             }
         }
         self.dirty = true;
-        Ok(())
     }
 
     /// One settings row's change (the TS `SettingsSelectorComponent`

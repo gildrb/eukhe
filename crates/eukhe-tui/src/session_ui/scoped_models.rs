@@ -9,9 +9,7 @@ use std::pin::Pin;
 
 use super::model_picker::picker_viewport_rows;
 use super::UI_REQUEST_TIMEOUT_MS;
-use super::{
-    key_event_to_id, AgentView, DaemonCommand, Duration, KeyEvent, Map, Result, SessionUi,
-};
+use super::{AgentView, DaemonCommand, Duration, Map, SessionUi};
 use crate::scoped_models::{Scope, ScopedModelsAction, ScopedModelsSelector};
 use eukhe_types::ai::{CatalogModel, Model};
 use serde_json::{json, Value};
@@ -134,30 +132,19 @@ impl SessionUi {
 
     /// One key press while `/scoped-models` is open (boxed like
     /// [`Self::open_scoped_models`]).
-    pub(super) fn handle_scoped_models_key<'a>(
+    pub(super) fn apply_scoped_models_action<'a>(
         &'a mut self,
-        key: KeyEvent,
+        action: ScopedModelsAction,
         view: &'a mut AgentView,
-    ) -> Pin<Box<impl Future<Output = Result<()>> + 'a>> {
+    ) -> Pin<Box<impl Future<Output = ()> + 'a>> {
         Box::pin(async move {
-            let Some(id) = key_event_to_id(&key) else {
-                return Ok(());
-            };
-            if id == "ctrl+c" {
-                self.exit_guard.note_ctrl_c_handled();
-            }
-            let action = view
-                .scoped_models
-                .as_mut()
-                .map(|selector| selector.handle_key(&id, view.editor.keybindings()));
             match action {
-                Some(ScopedModelsAction::None) | None => {}
-                Some(ScopedModelsAction::Close) => view.scoped_models = None,
-                Some(ScopedModelsAction::Changed(scope)) => self.apply_scope(&scope, view).await,
-                Some(ScopedModelsAction::Save(scope)) => self.save_scope(&scope, view),
+                ScopedModelsAction::None => {}
+                ScopedModelsAction::Close => view.scoped_models = None,
+                ScopedModelsAction::Changed(scope) => self.apply_scope(&scope, view).await,
+                ScopedModelsAction::Save(scope) => self.save_scope(&scope, view),
             }
             self.dirty = true;
-            Ok(())
         })
     }
 

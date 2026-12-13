@@ -1,9 +1,8 @@
 //! The bash concern: `!`/`!!` user-bash runs with their start/output/end
 //! application and flush, the kernel-bash registry, and the bash view.
 use super::{
-    already_running_warning, key_event_to_id, picker_viewport_rows, AgentView, BashView,
-    BashViewAction, ChatEntry, DaemonCommand, Duration, KeyEvent, Map, Result, SessionUi,
-    StatusKind, Value, UI_REQUEST_TIMEOUT_MS,
+    already_running_warning, picker_viewport_rows, AgentView, BashView, BashViewAction, ChatEntry,
+    DaemonCommand, Duration, Map, Result, SessionUi, StatusKind, Value, UI_REQUEST_TIMEOUT_MS,
 };
 use crate::glyphs::WARN;
 
@@ -417,23 +416,9 @@ impl SessionUi {
     /// One key press while the bash view is open: the view owns the frame
     /// the same way as the heartbeats view; its actions run the kernel
     /// bash requests off the key loop.
-    pub(super) fn handle_bash_view_key(
-        &mut self,
-        key: KeyEvent,
-        view: &mut AgentView,
-    ) -> Result<()> {
-        let Some(id) = key_event_to_id(&key) else {
-            return Ok(());
-        };
-        if id == "ctrl+c" {
-            self.exit_guard.note_ctrl_c_handled();
-        }
-        let action = view
-            .bash_view
-            .as_mut()
-            .map(|bash_view| bash_view.handle_key(&id, view.editor.keybindings()));
+    pub(super) fn apply_bash_view_action(&mut self, action: BashViewAction, view: &mut AgentView) {
         match action {
-            Some(BashViewAction::Close) => {
+            BashViewAction::Close => {
                 view.bash_view = None;
                 // The exit restores the dock's own group (the operator's
                 // 2026-09-26 panel-exit ruling): ESC/left lands back on
@@ -441,7 +426,7 @@ impl SessionUi {
                 // bar.
                 self.focus_activity_dock(view);
             }
-            Some(BashViewAction::OpenDetail { id, generation }) => {
+            BashViewAction::OpenDetail { id, generation } => {
                 // The lazy tail: the open asks for the first window only
                 // (FIRST_TAIL_LINES); the detail's upward scroll grows
                 // the window on demand (LoadMore below). The request runs
@@ -452,17 +437,17 @@ impl SessionUi {
                 // open never overwrites it.
                 self.spawn_bash_tail_fetch(id, generation, crate::bash_view::FIRST_TAIL_LINES);
             }
-            Some(BashViewAction::LoadMore {
+            BashViewAction::LoadMore {
                 id,
                 generation,
                 lines,
-            }) => {
+            } => {
                 // The detail scrolled to the top of its loaded window:
                 // re-fetch the row's output with the grown window (the
                 // view owns the growth policy, capped by the wire).
                 self.spawn_bash_tail_fetch(id, generation, lines);
             }
-            Some(BashViewAction::Kill { id }) => {
+            BashViewAction::Kill { id } => {
                 let client = self.client.clone();
                 let session = self.active_session_id.clone();
                 let tx = self.bash_updates.clone();
@@ -494,10 +479,9 @@ impl SessionUi {
                     }
                 });
             }
-            Some(BashViewAction::None) | None => {}
+            BashViewAction::None => {}
         }
         self.dirty = true;
-        Ok(())
     }
 
     /// `bash_start` (TS the interactive `bash_start` case): a user-bash run
