@@ -3076,8 +3076,7 @@ import ./proof/mcp_url/mcp_url_v4_table/second.bend as LMcpUrlV4Second
 import ./proof/mcp_url/mcp_url_v4_table/table.bend as LMcpUrlV4Table
 import ./proof/mcp_url/mcp_url_v4_table.bend as PMcpUrlV4Table
 import ./proof/mcp_url/mcp_url_v6_link_local.bend as PMcpUrlV6LinkLocal
-import ./proof/mcp_url/mcp_url_v6_unique_local/fc.bend as LMcpUrlV6Fc
-import ./proof/mcp_url/mcp_url_v6_unique_local/fd.bend as LMcpUrlV6Fd
+import ./proof/mcp_url/mcp_url_v6_unique_local/prefixes.bend as LMcpUrlV6Prefixes
 import ./proof/mcp_url/mcp_url_v6_unique_local.bend as PMcpUrlV6UniqueLocal
 import ./proof/mcp_url/mcp_url_name_passes.bend as PMcpUrlNamePasses
 import ./proof/mcp_url/mcp_url_refuses_example.bend as PMcpUrlRefusesExample
