@@ -110,7 +110,7 @@ fn the_list_renders_columned_rows_and_one_hint() {
         .iter()
         .any(|row| row.contains("up/down move - Enter open - left/Esc close")));
     for line in &frame {
-        assert!(crate::width::spans_width(line) <= 70);
+        assert!(crate::width::line_width(line) <= 70);
     }
 }
 
@@ -148,7 +148,7 @@ fn the_columns_distribute_across_the_full_width() {
                 .any(|span| span.style.bg.is_some() && span.content.contains("cargo"))
         })
         .expect("the selected row carries the wash");
-    let used = crate::width::spans_width(selected);
+    let used = crate::width::line_width(selected);
     assert_eq!(
         used, 120,
         "the selected row's wash spans the whole terminal width: {used}"
@@ -158,7 +158,7 @@ fn the_columns_distribute_across_the_full_width() {
         .find(|line| line.iter().any(|span| span.content.contains("Duration")))
         .expect("the column header");
     assert_eq!(
-        crate::width::spans_width(header),
+        crate::width::line_width(header),
         120,
         "the columns span the terminal edge to edge"
     );
@@ -167,7 +167,7 @@ fn the_columns_distribute_across_the_full_width() {
         .find(|line| line.iter().any(|span| span.content.contains("echo hi")))
         .expect("the other row");
     assert_eq!(
-        crate::width::spans_width(plain),
+        crate::width::line_width(plain),
         120,
         "every row spans the distributed width"
     );
@@ -189,7 +189,7 @@ fn the_selection_wash_spans_the_whole_width() {
             })
             .expect("the selected row carries the wash");
         assert_eq!(
-            crate::width::spans_width(selected),
+            crate::width::line_width(selected),
             width,
             "the wash fills {width}"
         );

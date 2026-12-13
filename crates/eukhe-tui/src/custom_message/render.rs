@@ -10,9 +10,8 @@ use super::{
     AgentMessageDirection, AgentMessageRow, CustomPanelRow, ShellCompletionRow, AGENT_MESSAGE_LABEL,
 };
 use crate::chat::Detail;
-use crate::style::Style;
 use crate::theme::{Theme, ThemeColor};
-use crate::width::{pad_line, str_width, truncate_line, wrap_line, wrap_text};
+use crate::width::{pad_line, truncate_line, wrap_line, wrap_text};
 use crate::{Line, Span};
 use eukhe_types::job::BashStopper;
 
@@ -282,16 +281,6 @@ fn exit_name(code: i64) -> String {
     }
 }
 
-/// Pad a rendered line to the full width with a base style (TS
-/// `theme.bg` over `padToWidth`).
-pub(crate) fn pad_with(mut line: Line, width: usize, base: Style) -> Line {
-    let used: usize = line.iter().map(|s| str_width(&s.content)).sum();
-    if used < width {
-        line.push(Span::styled(" ".repeat(width - used), base));
-    }
-    line
-}
-
 /// One generic custom row (TS `CustomMessageComponent`, after #2779's one
 /// shared layout): a leading blank, the bold `[<customType>]` label in
 /// `customMessageLabel`, then the always-shown markdown body in
@@ -311,6 +300,7 @@ pub(crate) fn render_custom_panel(row: &CustomPanelRow, theme: &Theme, width: us
 mod tests {
     use super::*;
     use crate::chat::Detail;
+    use crate::style::Style;
     use crate::theme::{ColorMode, Theme};
     use crate::Span;
 

@@ -216,7 +216,7 @@ pub(crate) fn overlay(editor: &Editor, theme: &Theme, width: usize) -> Vec<Line>
                 span.style = span.style.patch(bg);
             }
         }
-        let used: usize = line.iter().map(|s| str_width(&s.content)).sum();
+        let used = crate::width::line_width(&line);
         let edge = if selected { bg.patch(selection) } else { bg };
         let mut row: Line = vec![Span::styled(" ".repeat(prompt_width), edge)];
         row.extend(line);

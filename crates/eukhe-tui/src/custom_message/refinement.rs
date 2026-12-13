@@ -6,7 +6,7 @@
 //! Split from the module root so the dispatch stays small; the shared row
 //! types live in `super`.
 
-use super::render::{pad_with, spacer, text_rows};
+use super::render::{spacer, text_rows};
 use super::{EditField, LabelPart, RefinementEditRow, RefinementOutcomeRow};
 use crate::chat::{ChatEntry, Detail, StatusKind};
 use crate::theme::{ColorMode, Theme, ThemeBg, ThemeColor};

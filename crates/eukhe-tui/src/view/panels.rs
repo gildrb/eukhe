@@ -35,7 +35,7 @@ impl AgentView {
             crate::studio::Layout::Terminal => width,
             crate::studio::Layout::Studio => crate::studio::composer_inner(width),
         };
-        let mut overlay = self.render_autocomplete_overlay(overlay_width);
+        let mut overlay = editor_surface::overlay(&self.editor, &self.theme, overlay_width);
         if self.layout == crate::studio::Layout::Studio {
             for row in &mut overlay {
                 row.insert(0, Span::raw(" ".to_string()));
@@ -72,14 +72,16 @@ impl AgentView {
         }
         // The `/speed` footer (TS `footerSlot`, the main container's last
         // child): a dim row only while the display is on with a sample.
-        if let Some(speed) = &self.chrome.speed_text {
-            lines.push(crate::chrome::render_speed_footer(
-                speed,
-                &self.theme,
-                width,
-            ));
-        }
+        lines.extend(self.speed_footer(width));
         lines
+    }
+
+    /// The `/speed` footer row, when the display is on with a sample.
+    pub(super) fn speed_footer(&self, width: usize) -> Option<Line> {
+        self.chrome
+            .speed_text
+            .as_ref()
+            .map(|speed| crate::chrome::render_speed_footer(speed, &self.theme, width))
     }
 
     /// Whether the pinned agents block shows (something runs and the
@@ -128,11 +130,6 @@ impl AgentView {
             &self.theme,
             width,
         )
-    }
-
-    /// The autocomplete dropdown, mounted just above the prompt.
-    fn render_autocomplete_overlay(&self, width: usize) -> Vec<Line> {
-        editor_surface::overlay(&self.editor, &self.theme, width)
     }
 
     /// The composer (omp `composer.shape: borderless`): the `> ` prompt

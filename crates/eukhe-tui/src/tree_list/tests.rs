@@ -464,7 +464,7 @@ fn zero_and_tiny_widths_render_wide_glyphs() {
     for width in [0, 1, 3] {
         let rows = tree.render(&theme, width);
         for (row_index, row) in rows.iter().enumerate() {
-            let rendered: usize = row.iter().map(|span| str_width(&span.content)).sum();
+            let rendered = crate::width::line_width(row);
             assert!(
                 rendered <= width,
                 "row {row_index} wider than {width}: {rendered}"

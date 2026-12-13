@@ -67,17 +67,11 @@ impl AgentView {
         self.render_entry(index, width, Some(rows))
     }
 
-    fn refresh_working_time(&mut self) {
-        if let (Some(working), Some(since)) = (&mut self.working, self.working_since) {
-            working.elapsed_secs = since.elapsed().as_secs();
-        }
-    }
-
     /// The whole transcript as rows: splash, every entry, the tail (the
     /// test and replay-dump form; the surface composes through
     /// `compose`).
     pub fn render_transcript(&mut self, width: usize) -> Vec<Line> {
-        self.refresh_working_time();
+        self.refresh_loader();
         let mut rows = self.render_history(width);
         rows.extend(self.render_transcript_tail(width));
         rows
@@ -87,7 +81,7 @@ impl AgentView {
     /// tail), rendering only the entries those rows reach: the worker
     /// pane shows another session's tail this way (`crate::worker_pane`).
     pub(crate) fn render_last_rows(&mut self, width: usize, rows: usize) -> Vec<Line> {
-        self.refresh_working_time();
+        self.refresh_loader();
         let tail = self.render_transcript_tail(width);
         let mut count = tail.len();
         let mut blocks = vec![tail];

@@ -412,7 +412,7 @@ pub fn render_splash(state: &ChromeState, theme: &Theme, width: usize) -> Vec<Li
         let mut spans: Line = Vec::with_capacity(meta_line.len() + 2);
         spans.push(Span::styled(pad.to_string(), Style::default()));
         spans.extend(meta_line);
-        let used: usize = spans.iter().map(|s| str_width(&s.content)).sum();
+        let used = crate::width::line_width(&spans);
         spans.push(Span::styled(
             " ".repeat(safe_width.saturating_sub(used + padding_x)),
             Style::default(),

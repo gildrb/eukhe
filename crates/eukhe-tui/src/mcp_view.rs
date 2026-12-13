@@ -465,7 +465,7 @@ impl McpView {
                             .map_or_else(|| row.status_text().1, Cow::Borrowed),
                     );
                     let line = vec![theme.fg_span(ThemeColor::Muted, format!(" {text}"))];
-                    lines.push(crate::menu_panel::detail_row(theme, width, &line));
+                    lines.push(crate::menu_panel::detail_row(width, &line));
                 }
             }
         }
@@ -604,7 +604,7 @@ fn trailing_menu_row(
         trailing_spans =
             crate::width::truncate_line(&trailing_spans, budget, crate::glyphs::ELLIPSIS);
     }
-    let trailing_width = crate::width::spans_width(&trailing_spans);
+    let trailing_width = crate::width::line_width(&trailing_spans);
     let gap = if trailing_width > 0 { 2 } else { 0 };
     let primary_width = inner_width.saturating_sub(trailing_width + gap).max(1);
     let mut primary = primary;
@@ -619,7 +619,7 @@ fn trailing_menu_row(
     }
     let primary = crate::width::truncate_line(&primary, primary_width, crate::glyphs::ELLIPSIS);
     let filler_width = inner_width
-        .saturating_sub(crate::width::spans_width(&primary))
+        .saturating_sub(crate::width::line_width(&primary))
         .saturating_sub(trailing_width);
     let mut row: Line = Vec::with_capacity(primary.len() + trailing_spans.len() + 4);
     row.push(Span::raw(if selected {
@@ -634,7 +634,7 @@ fn trailing_menu_row(
     }
     row.extend(trailing_spans);
     let mut row = crate::width::truncate_line(&row, width, "");
-    let used = crate::width::spans_width(&row);
+    let used = crate::width::line_width(&row);
     if used < width {
         row.push(Span::raw(" ".repeat(width - used)));
     }

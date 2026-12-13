@@ -543,7 +543,7 @@ pub fn wrap_spans(spans: &[Span], width: usize, base: Style, out: &mut Vec<Line>
 fn wrap_spans_into(spans: &[Span], width: usize, out: &mut geometry::WrapOutput<'_>) {
     // TS `wrapSingleLine` returns a fitting line UNCHANGED (`visibleLength
     // <= width`), so its spacing never re-tokenizes.
-    if width == 0 || spans.iter().map(|s| str_width(&s.content)).sum::<usize>() <= width {
+    if width == 0 || crate::width::line_width(spans) <= width {
         for span in spans {
             out.push(&span.content, span.style);
         }

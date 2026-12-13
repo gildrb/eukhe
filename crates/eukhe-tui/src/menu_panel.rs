@@ -121,7 +121,7 @@ pub(crate) fn menu_row(
     // two-column gap after the primary cell.
     let inner_width = width.saturating_sub(2).max(1);
     let trailing = trailing_spans(theme, trailing, inner_width);
-    let trailing_width = crate::width::spans_width(&trailing);
+    let trailing_width = crate::width::line_width(&trailing);
     let gap = if trailing_width > 0 { 2 } else { 0 };
     let primary_width = inner_width.saturating_sub(trailing_width + gap).max(1);
     let mut primary = primary;
@@ -137,7 +137,7 @@ pub(crate) fn menu_row(
     let primary = truncate_line(&primary, primary_width, crate::glyphs::ELLIPSIS);
     // The filler centers the trailing cluster against the right edge.
     let filler_width = inner_width
-        .saturating_sub(crate::width::spans_width(&primary))
+        .saturating_sub(crate::width::line_width(&primary))
         .saturating_sub(trailing_width);
     let mut row: Line = Vec::with_capacity(primary.len() + trailing.len() + 4);
     row.push(Span::raw(if selected {
@@ -159,7 +159,7 @@ pub(crate) fn menu_row(
 fn finish_menu_row(theme: &Theme, row: &Line, width: usize, selected: bool) -> Line {
     let mut row = truncate_line(row, width, "");
     // Pad to the full width so the selection band spans the row.
-    let used = crate::width::spans_width(&row);
+    let used = crate::width::line_width(&row);
     if used < width {
         row.push(Span::raw(" ".repeat(width - used)));
     }
@@ -241,7 +241,7 @@ pub(crate) fn hug_row(
     if !selected {
         return row;
     }
-    let used = crate::width::spans_width(&row);
+    let used = crate::width::line_width(&row);
     let hug = hug_width(content_width, width);
     if used < hug {
         row.push(Span::raw(" ".repeat(hug - used)));
@@ -268,7 +268,7 @@ pub(crate) fn fill_row(row: &Line, selected: bool, width: usize, style: Style) -
     if !selected {
         return row;
     }
-    let used = crate::width::spans_width(&row);
+    let used = crate::width::line_width(&row);
     if used < width {
         row.push(Span::raw(" ".repeat(width - used)));
     }
@@ -334,7 +334,7 @@ fn render_input_field(
         line.extend(input_render(theme, input_width, value, cursor, focused));
     }
     let mut line = truncate_line(&line, width, "");
-    let used = crate::width::spans_width(&line);
+    let used = crate::width::line_width(&line);
     if used < width {
         line.push(Span::raw(" ".repeat(width - used)));
     }
@@ -388,7 +388,7 @@ pub(crate) fn search_field_plain_row(
         line.extend(input_render(theme, input_width, value, cursor, focused));
     }
     let mut line = truncate_line(&line, width, "");
-    let used = crate::width::spans_width(&line);
+    let used = crate::width::line_width(&line);
     if used < width {
         line.push(Span::raw(" ".repeat(width - used)));
     }
@@ -570,14 +570,11 @@ pub(crate) fn key_hint(
 /// One detail-block row: the selected item's metadata under the list,
 /// truncated to the frame width (marked) and padded to the full row; the
 /// content's own spans carry the color and leading indent.
-pub(crate) fn detail_row(theme: &Theme, width: usize, content: &Line) -> Line {
-    let _ = theme;
-    let mut line = truncate_line(content, width, crate::glyphs::ELLIPSIS);
-    let used = crate::width::spans_width(&line);
-    if used < width {
-        line.push(Span::raw(" ".repeat(width - used)));
-    }
-    line
+pub(crate) fn detail_row(width: usize, content: &Line) -> Line {
+    crate::width::pad_line(
+        truncate_line(content, width, crate::glyphs::ELLIPSIS),
+        width,
+    )
 }
 
 pub(crate) fn action_row(
@@ -871,7 +868,7 @@ mod tests {
             no_match_row(&theme, 6, "No matching commands"),
         ] {
             assert!(
-                crate::width::spans_width(&row) <= 6,
+                crate::width::line_width(&row) <= 6,
                 "the row clamps to the frame width: {row:?}"
             );
         }

@@ -40,14 +40,7 @@ impl super::SessionUi {
     /// see the command): the open and every refresh tick key on the same
     /// gate, so an unsupported daemon spends no wakeups.
     pub(crate) fn factory_activity_supported(&self) -> bool {
-        self.client
-            .hello()
-            .get("serverCapabilities")
-            .and_then(Value::as_array)
-            .is_some_and(|caps| {
-                caps.iter()
-                    .any(|cap| cap.as_str() == Some("factory_activity"))
-            })
+        self.advertises("factory_activity")
     }
 
     /// Open the factory page: the activity dock's factory group's
@@ -264,30 +257,20 @@ impl super::SessionUi {
                     .await
             };
             let fetched =
-                tokio::time::timeout(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), cycle).await;
-            match fetched {
-                Ok(Ok(data)) => {
-                    let _ = tx.send(FactoryUpdate::Snapshot {
-                        session: active_session_id,
-                        epoch,
-                        data,
-                    });
-                }
-                Ok(Err(error)) => {
-                    let _ = tx.send(FactoryUpdate::Error {
-                        session: active_session_id,
-                        epoch,
-                        error: super::RefreshError::Daemon(error),
-                    });
-                }
-                Err(_) => {
-                    let _ = tx.send(FactoryUpdate::Error {
-                        session: active_session_id,
-                        epoch,
-                        error: super::RefreshError::Timeout,
-                    });
-                }
-            }
+                super::bounded_refresh(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), cycle).await;
+            let update = match fetched {
+                Ok(data) => FactoryUpdate::Snapshot {
+                    session: active_session_id,
+                    epoch,
+                    data,
+                },
+                Err(error) => FactoryUpdate::Error {
+                    session: active_session_id,
+                    epoch,
+                    error,
+                },
+            };
+            let _ = tx.send(update);
         });
     }
 

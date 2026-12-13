@@ -6,7 +6,7 @@
 use crate::glyphs::{TABLE_CROSS, TABLE_H, TABLE_V};
 use crate::markdown::{render_inline, wrap_spans, MarkdownStyle};
 use crate::style::Style;
-use crate::width::str_width;
+use crate::width::{line_width, str_width};
 use crate::{Line, Span};
 
 /// A parsed pipe table: header cells, data rows (normalized to the header
@@ -139,7 +139,7 @@ fn table_layout(
     let mut min_word = vec![1; num_cols];
     for row in &rows {
         for (col, spans) in row.iter().enumerate() {
-            natural[col] = natural[col].max(spans_width(spans));
+            natural[col] = natural[col].max(line_width(spans));
             min_word[col] = min_word[col].max(longest_word_width(spans, max_unbroken_word_width));
         }
     }
@@ -260,7 +260,7 @@ pub(crate) fn render_table(
                     row_line.push(Span::raw(cell_sep.clone()));
                 }
                 let text = cell.next().unwrap_or_default();
-                let pad = column_widths[col].saturating_sub(spans_width(&text));
+                let pad = column_widths[col].saturating_sub(line_width(&text));
                 row_line.extend(text);
                 if pad > 0 {
                     row_line.push(Span::raw(" ".repeat(pad)));
@@ -283,11 +283,6 @@ fn wrap_cell(spans: &Line, width: usize) -> Vec<Line> {
     let mut wrapped: Vec<Line> = Vec::new();
     wrap_spans(spans, width.max(1), Style::default(), &mut wrapped);
     wrapped
-}
-
-/// The visible width of one line of spans.
-fn spans_width(spans: &Line) -> usize {
-    spans.iter().map(|s| str_width(&s.content)).sum()
 }
 
 /// The longest word width in rendered spans, capped (TS `getLongestWordWidth`:

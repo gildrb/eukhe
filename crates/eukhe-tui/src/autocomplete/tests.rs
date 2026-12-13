@@ -427,7 +427,7 @@ fn narrow_renders_never_exceed_the_frame_width() {
         );
         for line in &state.render(&theme(), width) {
             assert!(
-                crate::width::spans_width(line) <= width,
+                crate::width::line_width(line) <= width,
                 "every row clamps to the frame width {width}: {line:?}"
             );
         }
@@ -435,7 +435,7 @@ fn narrow_renders_never_exceed_the_frame_width() {
     let empty = AutocompleteState::new(Vec::new(), 5, String::new(), None);
     for line in &empty.render(&theme(), 6) {
         assert!(
-            crate::width::spans_width(line) <= 6,
+            crate::width::line_width(line) <= 6,
             "the no-match row clamps to the frame width: {line:?}"
         );
     }

@@ -1,7 +1,7 @@
 //! Refinement-outcome rendering traversal.
 use super::{
-    line_diff, pad_with, spacer, str_width, text_rows, truncate_line, wrap_text, ColorMode, Detail,
-    DiffOp, Line, RefinementEditRow, RefinementOutcomeRow, Span, Theme, ThemeBg, ThemeColor,
+    line_diff, spacer, str_width, text_rows, truncate_line, wrap_text, ColorMode, Detail, DiffOp,
+    Line, RefinementEditRow, RefinementOutcomeRow, Span, Theme, ThemeBg, ThemeColor,
 };
 
 /// The painted rows of one refinement outcome.
@@ -277,9 +277,9 @@ fn rich_change_rows(
             // branch continuation prefix (chat margin + gutter depth)
             // carries the whole block at the branch depth.
             let mut inset = vec![Span::raw(crate::branch::BRANCH_INDENT)];
-            inset.extend(pad_with(row, block_width, theme.bg_style(bg)));
+            inset.extend(crate::chat::pad_to(row, block_width, theme.bg_style(bg)));
             // At tiny widths the branch prefix alone outgrows the
-            // viewport, so clip before paint: `pad_with` only pads, never
+            // viewport, so clip before paint: `pad_to` only pads, never
             // truncates.
             let inset = crate::width::truncate_line(&inset, width, "");
             out.0.push(inset);
@@ -357,7 +357,7 @@ mod tests {
             );
             let rows = out.0;
             for row in &rows {
-                let total: usize = row.iter().map(|s| str_width(&s.content)).sum();
+                let total = crate::width::line_width(row);
                 assert!(total <= width, "width {width} painted {total}");
             }
         }

@@ -155,7 +155,7 @@ fn the_list_renders_columned_rows_and_one_hint() {
         .any(|row| row.contains("up/down move - Enter/right open - left/Esc close")));
     for line in &frame {
         assert!(
-            crate::width::spans_width(line) <= 70,
+            crate::width::line_width(line) <= 70,
             "every row fits the width"
         );
     }
@@ -205,7 +205,7 @@ fn the_table_fills_the_full_width() {
                 .any(|span| span.style.bg.is_some() && span.content.contains("tick user-1"))
         })
         .expect("the selected row carries the wash");
-    let used = crate::width::spans_width(selected);
+    let used = crate::width::line_width(selected);
     assert_eq!(
         used, 90,
         "the selected row's wash spans the whole terminal width: {used}"
@@ -219,7 +219,7 @@ fn the_table_fills_the_full_width() {
                 .any(|span| span.content.contains("tick agent-1"))
         })
         .expect("the other row");
-    assert!(crate::width::spans_width(plain) < 90);
+    assert!(crate::width::line_width(plain) < 90);
     assert!(plain.iter().all(|span| span.style.bg.is_none()));
 }
 

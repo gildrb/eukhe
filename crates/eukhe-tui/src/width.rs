@@ -129,31 +129,10 @@ pub fn truncate_middle(text: &str, max_width: usize, ellipsis: &str) -> String {
 pub fn char_width(c: char) -> usize {
     match c {
         '\t' => 3,
-        // Conjoining jamo + a few letters that EastAsianWidth rates 1 but
-        // unicode-width rates 0 (its Grapheme_Extend view of the jamo
-        // vowels/trails). TS measures the EAW value (an exhaustive
-        // unicode-width vs get-east-asian-width scan found exactly this
-        // set plus the FF9E/FF9F halves below; verified against the TS
-        // dist).
-        // TS `graphemeWidth` counts the halfwidth katakana sound marks
-        // (EastAsianWidth H) as one column each, both standalone and as
-        // the trailing half of a cluster; `unicode-width` counts them zero
-        // as Grapheme_Extend. The prompt-token mask pads its placeholders
-        // with `FF9E` per extra column, so the layout wrap must count it.
-        '\u{1161}'..='\u{11ff}'
-        | '\u{d7b0}'..='\u{d7c6}'
-        | '\u{d7cb}'..='\u{d7fb}'
-        | '\u{111c2}'..='\u{111c3}'
-        | '\u{11a84}'..='\u{11a89}'
-        | '\u{0d4e}'
-        | '\u{a8fa}'
-        | '\u{1193f}'
-        | '\u{11941}'
-        | '\u{11a3a}'
-        | '\u{11d46}'
-        | '\u{11f02}'
-        | '\u{FF9E}'
-        | '\u{FF9F}' => 1,
+        // The chars unicode-width rates 0 but TS's EastAsianWidth rates 1
+        // (the conjoining jamo and the halfwidth sound marks): the one set
+        // `is_eaw_one_wide_zero` owns.
+        c if is_eaw_one_wide_zero(c) => 1,
         c if c.is_control() => 0,
         c => c.width().unwrap_or(0),
     }
@@ -290,7 +269,13 @@ fn is_mark(c: char) -> bool {
 /// True for a char that unicode-width reports zero but TS measures 1 (its
 /// EastAsianWidth): the conjoining jamo, the halfwidth voicing marks, and
 /// a few letters (the exhaustive unicode-width vs get-east-asian-width
-/// scan; the `char_width` match carries the same set).
+/// scan). [`char_width`] measures exactly this set as one column and
+/// [`is_invisible`] keeps it out of the zero-width classes, so both read
+/// the one list. TS `graphemeWidth` counts the halfwidth katakana sound
+/// marks (`EastAsianWidth` H) as one column each, both standalone and as
+/// the trailing half of a cluster; `unicode-width` counts them zero as
+/// `Grapheme_Extend`. The prompt-token mask pads its placeholders with
+/// `FF9E` per extra column, so the layout wrap must count it.
 fn is_eaw_one_wide_zero(c: char) -> bool {
     matches!(
         c,
@@ -425,13 +410,8 @@ fn is_rgi_emoji_cluster(first: char, g: &str) -> bool {
     first.is_emoji_char() && g.chars().skip(1).all(|c| skin_tone(c) || is_invisible(c))
 }
 #[must_use]
-pub fn spans_width(spans: &[Span]) -> usize {
-    spans.iter().map(|s| str_width(&s.content)).sum()
-}
-
-#[must_use]
 pub fn line_width(line: &[Span]) -> usize {
-    spans_width(line)
+    line.iter().map(|s| str_width(&s.content)).sum()
 }
 
 #[must_use]

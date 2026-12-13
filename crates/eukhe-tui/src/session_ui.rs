@@ -107,6 +107,7 @@ use crate::view::AgentView;
 use eukhe_client::daemon_client::{DaemonClient, DaemonClientEvent};
 
 use crossterm::event::KeyEvent;
+use std::future::Future;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -711,6 +712,21 @@ pub(crate) enum RefreshError {
     Timeout,
 }
 
+/// One background lane request with a hard await cap, its failure
+/// classified: the factory, heartbeat and workflow polls all ride this one
+/// rule, so a hung daemon frees the lane's refresh slot the same way in
+/// each.
+pub(crate) async fn bounded_refresh(
+    timeout: Duration,
+    request: impl Future<Output = Result<Value>>,
+) -> std::result::Result<Value, RefreshError> {
+    match tokio::time::timeout(timeout, request).await {
+        Ok(Ok(data)) => Ok(data),
+        Ok(Err(error)) => Err(RefreshError::Daemon(error)),
+        Err(_) => Err(RefreshError::Timeout),
+    }
+}
+
 pub(crate) enum RebuildKind {
     /// A new session took the view's place (`/new`, `/switch`, startup):
     /// the previous session's held cards die with its transcript.
@@ -754,6 +770,17 @@ pub(crate) enum DockFold {
 }
 
 impl SessionUi {
+    /// Whether the daemon's hello advertises `capability`: the one read of
+    /// `serverCapabilities`, shared by every lane gate (a lane's open, its
+    /// refresh cadence, and its dock group all key on the same answer).
+    pub(crate) fn advertises(&self, capability: &str) -> bool {
+        self.client
+            .hello()
+            .get("serverCapabilities")
+            .and_then(Value::as_array)
+            .is_some_and(|caps| caps.iter().any(|cap| cap.as_str() == Some(capability)))
+    }
+
     /// Hand the keyboard focus to the compact dock on its selected group:
     /// the `app.subagents.focus` shortcut and every dock panel's close
     /// restore (the operator's 2026-09-26 ruling: leaving a panel lands

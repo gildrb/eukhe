@@ -224,6 +224,34 @@ pub fn dispatch_events(editor: &mut Editor, on_submit: &mut dyn FnMut(&str)) {
     }
 }
 
+/// Write one composed frame through the inline terminal: the terminal's
+/// size and the view's cursor visibility sync first, then the frame's
+/// history rows and live area. Both surfaces paint through here, so the
+/// order (size, cursor, paint) is stated once.
+fn paint_frame(
+    term: &mut InlineTerminal,
+    view: &AgentView,
+    width: u16,
+    height: u16,
+    history: &[crate::Line],
+    live: &[crate::Line],
+    cursor: Option<crate::inline_term::LiveCursor>,
+) -> Result<()> {
+    term.set_height(height);
+    term.set_width(width);
+    term.set_cursor_visible(view.show_hardware_cursor);
+    let mut out = stdout().lock();
+    let _painted = term.paint(
+        &mut out,
+        InlineFrame {
+            history,
+            live,
+            cursor,
+        },
+    )?;
+    Ok(())
+}
+
 /// Paint one chat frame through the inline terminal. No frame clears the
 /// screen or the scrollback: a width change redraws only the live area,
 /// and a new transcript starts below a separator row.
@@ -233,20 +261,16 @@ pub fn dispatch_events(editor: &mut Editor, on_submit: &mut dyn FnMut(&str)) {
 /// written; the rejection waits in `inline_term::take_rejection`.
 pub(crate) fn draw(term: &mut InlineTerminal, view: &mut AgentView) -> Result<()> {
     let (width, height) = terminal::size()?;
-    term.set_height(height);
-    term.set_width(width);
-    term.set_cursor_visible(view.show_hardware_cursor);
     let frame = view.compose(usize::from(width), usize::from(height));
-    let mut out = stdout().lock();
-    let _painted = term.paint(
-        &mut out,
-        InlineFrame {
-            history: &frame.history,
-            live: &frame.live,
-            cursor: frame.cursor,
-        },
-    )?;
-    Ok(())
+    paint_frame(
+        term,
+        view,
+        width,
+        height,
+        &frame.history,
+        &frame.live,
+        frame.cursor,
+    )
 }
 
 /// Take the frame the off-screen check last rejected (any surface; the
@@ -282,23 +306,12 @@ pub(crate) fn draw_fullscreen(
 ) -> Result<()> {
     let (width, height) = terminal::size()?;
     let frame = view.compose_fullscreen(usize::from(width), usize::from(height));
-    let mut out = stdout().lock();
     if paint == Paint::Full || frame.start != FrameStart::Continue {
+        let mut out = stdout().lock();
         crate::screen_mode::clear_for_repaint(&mut out)?;
         *term = InlineTerminal::new(width, height);
     }
-    term.set_height(height);
-    term.set_width(width);
-    term.set_cursor_visible(view.show_hardware_cursor);
-    let _painted = term.paint(
-        &mut out,
-        InlineFrame {
-            history: &[],
-            live: &frame.live,
-            cursor: frame.cursor,
-        },
-    )?;
-    Ok(())
+    paint_frame(term, view, width, height, &[], &frame.live, frame.cursor)
 }
 
 /// One row as plain text: styling, the soft-wrap marker, OSC 133 zone

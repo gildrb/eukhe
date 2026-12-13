@@ -262,7 +262,7 @@ impl AgentsViewMode {
                 theme.fg_style(ThemeColor::Dim),
             )];
             row.extend(line);
-            let used: usize = row.iter().map(|s| str_width(&s.content)).sum();
+            let used = crate::width::line_width(&row);
             row.push(crate::Span::raw(" ".repeat(width.saturating_sub(used + 2))));
             row.push(crate::Span::styled(
                 format!(" {}", glyphs::TABLE_V),

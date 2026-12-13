@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Result;
 use eukhe_types::daemon::DaemonCommand;
 use eukhe_types::workflow::WorkflowRunSnapshot;
-use serde_json::{Map, Value};
+use serde_json::Map;
 
 use super::AgentView;
 use crate::session_ui::{picker_viewport_rows, UI_REQUEST_TIMEOUT_MS};
@@ -43,14 +43,7 @@ pub(crate) struct WorkflowLane {
 impl super::SessionUi {
     /// Whether the daemon advertises the `workflow_activity` lane.
     pub(crate) fn workflow_activity_supported(&self) -> bool {
-        self.client
-            .hello()
-            .get("serverCapabilities")
-            .and_then(Value::as_array)
-            .is_some_and(|caps| {
-                caps.iter()
-                    .any(|cap| cap.as_str() == Some("workflow_activity"))
-            })
+        self.advertises("workflow_activity")
     }
 
     /// Open the `/workflows` page from the cached runs, then refresh.
@@ -131,13 +124,12 @@ impl super::SessionUi {
                 rest: Map::default(),
             });
             let runs =
-                match tokio::time::timeout(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request)
+                super::bounded_refresh(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request)
                     .await
-                {
-                    Ok(Ok(data)) => parse_workflow_runs(&data).ok_or(WorkflowFetchError::Malformed),
-                    Ok(Err(error)) => Err(super::RefreshError::Daemon(error).into()),
-                    Err(_) => Err(super::RefreshError::Timeout.into()),
-                };
+                    .map_err(WorkflowFetchError::from)
+                    .and_then(|data| {
+                        parse_workflow_runs(&data).ok_or(WorkflowFetchError::Malformed)
+                    });
             let _ = tx.send(WorkflowUpdate {
                 session,
                 epoch,

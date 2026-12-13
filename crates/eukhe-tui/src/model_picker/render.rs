@@ -271,7 +271,7 @@ fn effort_square_spans(
             spans.push(theme.fg_span(ThemeColor::Dim, crate::glyphs::METER_OFF));
         }
     }
-    let used: usize = spans.iter().map(|span| str_width(&span.content)).sum();
+    let used = crate::width::line_width(&spans);
     if used < square_slots {
         spans.push(Span::raw(" ".repeat(square_slots - used)));
     }
@@ -334,7 +334,7 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
         .into_iter()
         .map(|line| {
             let mut line = line;
-            let used: usize = line.iter().map(|span| str_width(&span.content)).sum();
+            let used = crate::width::line_width(&line);
             if used < width {
                 line.push(Span::raw(" ".repeat(width - used)));
             }

@@ -263,8 +263,8 @@ impl AgentView {
         // The read-only info panel's CURRENT row budget (a terminal resize
         // re-budgets an open panel every frame, never a stale open-time
         // value): read before the panel borrow below.
-        let info_viewport_rows = crate::session_ui::picker_viewport_rows(self.terminal_rows());
         let dock_height = self.terminal_rows();
+        let info_viewport_rows = crate::session_ui::picker_viewport_rows(dock_height);
         let kb = self.editor.keybindings();
         let picker_dock: Option<Vec<Line>> = if let Some(hub) = self.model_hub.as_mut() {
             Some(hub.render(&self.theme, width, kb))
@@ -323,13 +323,7 @@ impl AgentView {
             // them (TS `footerSlot` renders while `showSelector`/the
             // pickers own the frame).
             Some(mut dock) => {
-                if let Some(speed) = &self.chrome.speed_text {
-                    dock.push(crate::chrome::render_speed_footer(
-                        speed,
-                        &self.theme,
-                        width,
-                    ));
-                }
+                dock.extend(self.speed_footer(width));
                 (dock, false)
             }
             None => (self.render_dock(width), true),

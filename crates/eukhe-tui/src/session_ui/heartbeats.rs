@@ -299,34 +299,20 @@ impl SessionUi {
                 active_session_id: None,
                 rest: Map::default(),
             };
-            let fetched = tokio::time::timeout(
+            let (heartbeats, fetch_error) = match super::bounded_refresh(
                 Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
                 client.request_ok(request),
             )
-            .await;
-            match fetched {
-                Ok(Ok(data)) => {
-                    let _ = updates.send(HeartbeatsUpdate {
-                        epoch,
-                        heartbeats: parse_heartbeats(&data),
-                        fetch_error: None,
-                    });
-                }
-                Ok(Err(error)) => {
-                    let _ = updates.send(HeartbeatsUpdate {
-                        epoch,
-                        heartbeats: Vec::new(),
-                        fetch_error: Some(super::RefreshError::Daemon(error)),
-                    });
-                }
-                Err(_) => {
-                    let _ = updates.send(HeartbeatsUpdate {
-                        epoch,
-                        heartbeats: Vec::new(),
-                        fetch_error: Some(super::RefreshError::Timeout),
-                    });
-                }
-            }
+            .await
+            {
+                Ok(data) => (parse_heartbeats(&data), None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
+            let _ = updates.send(HeartbeatsUpdate {
+                epoch,
+                heartbeats,
+                fetch_error,
+            });
         });
     }
 

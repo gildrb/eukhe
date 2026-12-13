@@ -11,8 +11,6 @@ use eukhe_types::session::FileEntry;
 
 mod render;
 
-#[cfg(test)]
-use crate::width::str_width;
 use render::{toggle, Direction, FlattenItem};
 
 /// Tree filter modes (TS `FilterMode`).

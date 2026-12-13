@@ -4,7 +4,7 @@
 //! detail is below `all`, and expand to the full text in `all` mode.
 
 use crate::theme::{Theme, ThemeColor};
-use crate::width::{str_width, wrap_line};
+use crate::width::wrap_line;
 use crate::{Line, Span};
 
 /// `normalizeErrorDetails`: strip ANSI, normalize newlines, trim the end.
@@ -205,11 +205,11 @@ pub fn render_collapsible_error(
         for mut line in wrap_line(&styled, content_width) {
             let mut row: Line = vec![Span::raw(" ")];
             row.append(&mut line);
-            let used: usize = row.iter().map(|s| str_width(&s.content)).sum();
-            if used < width {
-                row.push(Span::raw(" ".repeat(width - used)));
-            }
-            out.push(row);
+            out.push(crate::chat::pad_to(
+                row,
+                width,
+                crate::style::Style::default(),
+            ));
         }
     }
     out

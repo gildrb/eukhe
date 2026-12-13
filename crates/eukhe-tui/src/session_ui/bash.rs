@@ -224,14 +224,7 @@ impl SessionUi {
     /// applies -- without it every fire is a no-op, so the arm parks and
     /// an idle surface spends no wakeups on it.
     pub(crate) fn kernel_bash_supported(&self) -> bool {
-        self.client
-            .hello()
-            .get("serverCapabilities")
-            .and_then(Value::as_array)
-            .is_some_and(|caps| {
-                caps.iter()
-                    .any(|cap| cap.as_str() == Some("kernel_bash_activity"))
-            })
+        self.advertises("kernel_bash_activity")
     }
 
     pub(crate) fn spawn_bash_activity_refresh(&mut self) {

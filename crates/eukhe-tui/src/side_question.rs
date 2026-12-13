@@ -6,7 +6,7 @@
 //! never reach the daemon and never seed follow-ups.
 
 use crate::theme::{Theme, ThemeBg, ThemeColor};
-use crate::width::{str_width, wrap_text};
+use crate::width::wrap_text;
 
 /// One pane turn (TS `AgentConnectionSideQuestionEvent`, plus the local
 /// notices the interactive mode adds the same way).
@@ -206,7 +206,7 @@ impl SideQuestionPane {
         let error = theme.fg_style(ThemeColor::Error);
         let blank = || vec![crate::Span::styled(" ".repeat(width.max(1)), bg)];
         let surface = |line: crate::Line| -> crate::Line {
-            let used: usize = line.iter().map(|span| str_width(&span.content)).sum();
+            let used = crate::width::line_width(&line);
             let mut line = line;
             for span in &mut line {
                 span.style = span.style.patch(bg);
@@ -320,7 +320,7 @@ impl SideQuestionPane {
 /// (the markdown renderer wraps its own lines; this re-wraps the padded
 /// row when the terminal is narrower than the rendered content).
 fn wrap_row(line: &crate::Line, width: usize) -> Vec<crate::Line> {
-    let used: usize = line.iter().map(|span| str_width(&span.content)).sum();
+    let used = crate::width::line_width(line);
     if used <= width || width == 0 {
         return vec![line.clone()];
     }
@@ -364,7 +364,7 @@ fn render_bubble(text: &str, theme: &Theme, width: usize) -> Vec<crate::Line> {
             span.style = span.style.patch(text_style);
         }
         row.extend(segments);
-        let used: usize = row.iter().map(|span| str_width(&span.content)).sum();
+        let used = crate::width::line_width(&row);
         row.push(crate::Span::styled(
             " ".repeat(width.saturating_sub(used)),
             bg,

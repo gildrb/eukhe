@@ -12,7 +12,6 @@ mod geometry;
 use crate::snapshot::RetryStartReason;
 use crate::style::{Modifier, Style};
 use crate::theme::{Theme, ThemeBg, ThemeColor};
-use crate::width::str_width;
 use crate::{Line, Span};
 
 /// How much the transcript shows (TS `setChatDetail` levels).
@@ -283,7 +282,7 @@ fn spacer() -> Line {
 
 /// Pad a rendered line to the full width with a base style.
 pub(crate) fn pad_to(line: Line, width: usize, base: Style) -> Line {
-    let used: usize = line.iter().map(|s| str_width(&s.content)).sum();
+    let used = crate::width::line_width(&line);
     let mut out = line;
     if used < width {
         out.push(Span::styled(" ".repeat(width - used), base));

@@ -26,7 +26,7 @@ use crate::memory_block::{memory_status_header, one_line, wrapped};
 use crate::menu_panel::{fill_row, hint_row, key_hint, menu_list_layout, rule_row, scroll_row};
 use crate::session_ui::UiFetchError;
 use crate::theme::{Theme, ThemeColor};
-use crate::width::{spans_width, truncate_line};
+use crate::width::{line_width, truncate_line};
 use crate::{Line, Span};
 
 /// The frame's rows outside the header and the content window: the rule,
@@ -479,7 +479,7 @@ impl MemoryTreeView {
             Some(summary) => theme.fg_span(ThemeColor::Text, summary_line(summary)),
             None => theme.fg_span(ThemeColor::Dim, "(not summarized yet)"),
         });
-        let clipped = spans_width(&row) > width;
+        let clipped = line_width(&row) > width;
         let row = truncate_line(&row, width, crate::glyphs::ELLIPSIS);
         (
             fill_row(&row, selected, width, theme.selection_row_style()),

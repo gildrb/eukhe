@@ -7,7 +7,7 @@
 
 use crate::info_commands::grouped;
 use crate::theme::{Theme, ThemeColor};
-use crate::width::{str_width, truncate_line, wrap_text};
+use crate::width::{truncate_line, wrap_text};
 use crate::{Line, Span};
 
 pub use eukhe_types::daemon::CompactionReason;
@@ -88,14 +88,10 @@ pub fn render_compaction_loader(
     // merge into one SGR run and change the emitted frame.
     row.push(Span::raw(" ".to_string()));
     row.push(Span::styled(label, muted));
-    let used: usize = row.iter().map(|span| str_width(&span.content)).sum();
-    if used < width {
-        row.push(Span::styled(
-            " ".repeat(width - used),
-            crate::style::Style::default(),
-        ));
-    }
-    vec![Vec::new(), row]
+    vec![
+        Vec::new(),
+        crate::chat::pad_to(row, width, crate::style::Style::default()),
+    ]
 }
 
 /// The most wrapped rows the live streamed block renders: the block
@@ -302,6 +298,7 @@ fn collapsed_summary_rows(summary: &str, style: crate::style::Style, width: usiz
 mod tests {
     use super::*;
     use crate::theme::{ColorMode, Theme};
+    use crate::width::str_width;
 
     fn theme() -> Theme {
         Theme::builtin("forge", ColorMode::TrueColor)

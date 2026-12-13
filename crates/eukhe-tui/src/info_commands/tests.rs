@@ -32,7 +32,7 @@ fn client_text_rows_wrap_and_pad_to_the_width() {
         assert!(rendered[0].is_empty(), "the leading spacer is the TS blank");
         for row in &rendered[1..] {
             assert_eq!(
-                crate::width::spans_width(row),
+                crate::width::line_width(row),
                 width,
                 "rows pad to the width: {row:?}"
             );
