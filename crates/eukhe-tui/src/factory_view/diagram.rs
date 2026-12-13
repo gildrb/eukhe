@@ -55,7 +55,9 @@ impl FactoryState {
     }
 }
 
-/// One declared transition: a join carries every source in `from`.
+/// One declared or last-fired transition: a join carries every source in
+/// `from`. The optional `when` identifies which guard fired when two
+/// transitions share one from+to pair.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FactoryTransition {
     pub from: Vec<String>,
@@ -92,55 +94,13 @@ impl FactoryTransition {
     pub fn edge_label(&self) -> String {
         self.from.join(" + ")
     }
-}
-
-/// One last-fired edge from the snapshot's trailing window. The optional
-/// `when` carries the guard that fired -- two guarded transitions may
-/// share one from+to pair, so the guard is the identity that tells the
-/// diagram WHICH of them fired.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FactoryEdge {
-    pub from: Vec<String>,
-    pub to: String,
-    pub when: Option<String>,
-}
-
-impl FactoryEdge {
-    pub fn parse(value: &Value) -> Option<Self> {
-        let from = match value.get("from") {
-            Some(Value::Array(sources)) => sources
-                .iter()
-                .filter_map(|source| source.as_str())
-                .map(scrubbed)
-                .collect::<Vec<_>>(),
-            Some(Value::String(source)) => vec![scrubbed(source)],
-            _ => return None,
-        };
-        if from.is_empty() {
-            return None;
-        }
-        Some(Self {
-            from,
-            to: scrubbed(value.get("to")?.as_str()?),
-            when: value
-                .get("when")
-                .and_then(format_guard)
-                .map(|guard| scrubbed(&guard))
-                .filter(|guard| !guard.is_empty()),
-        })
-    }
-
-    /// The compact edge label, matching the transition's form.
-    pub fn edge_label(&self) -> String {
-        self.from.join(" + ")
-    }
 
     /// Whether this fired edge is the given transition (the same
     /// sources, the same target, and the same guard -- the snapshot's
     /// `from` may arrive in either order for a join, so the source
     /// comparison is order-free; a shared from+to pair with different
     /// guards never cross-marks).
-    pub fn matches(&self, transition: &FactoryTransition) -> bool {
+    pub fn matches(&self, transition: &Self) -> bool {
         self.to == transition.to
             && self.from.len() == transition.from.len()
             && self

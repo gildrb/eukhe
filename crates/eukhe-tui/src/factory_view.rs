@@ -35,8 +35,8 @@ mod diagram;
 mod tests;
 
 use diagram::{
-    edge_marker, node_glyph, run_state_color, FactoryEdge, FactoryNodeState, FactoryState,
-    FactoryTransition, FactoryUsage,
+    edge_marker, node_glyph, run_state_color, FactoryNodeState, FactoryState, FactoryTransition,
+    FactoryUsage,
 };
 
 /// The refresh cadence's watch bound (ms): the kernel's own collect poll
@@ -58,7 +58,7 @@ pub struct FactoryRunSnapshot {
     pub usage: Option<FactoryUsage>,
     pub states: Vec<FactoryState>,
     pub transitions: Vec<FactoryTransition>,
-    pub last_fired: Vec<FactoryEdge>,
+    pub last_fired: Vec<FactoryTransition>,
     pub milestones: Vec<String>,
     pub nodes: std::collections::HashMap<String, FactoryNodeState>,
 }
@@ -244,13 +244,10 @@ fn parse_run(run: &Value) -> Option<FactoryRunSnapshot> {
         .get("states")
         .and_then(Value::as_array)
         .map_or_default(|states| states.iter().filter_map(FactoryState::parse).collect());
-    let transitions = machine
-        .get("transitions")
-        .and_then(Value::as_array)
-        .map_or_default(|rows| rows.iter().filter_map(FactoryTransition::parse).collect());
-    let last_fired = get_either(run, "last_fired", "lastFired")
-        .and_then(Value::as_array)
-        .map_or_default(|rows| rows.iter().filter_map(FactoryEdge::parse).collect());
+    let parse_transitions = |rows: Option<&Value>| {
+        rows.and_then(Value::as_array)
+            .map_or_default(|rows| rows.iter().filter_map(FactoryTransition::parse).collect())
+    };
     let mut nodes = std::collections::HashMap::new();
     for node in run
         .get("nodes")
@@ -287,8 +284,8 @@ fn parse_run(run: &Value) -> Option<FactoryRunSnapshot> {
             .and_then(Value::as_u64),
         usage: FactoryUsage::parse(run.get("usage")),
         states,
-        transitions,
-        last_fired,
+        transitions: parse_transitions(machine.get("transitions")),
+        last_fired: parse_transitions(get_either(run, "last_fired", "lastFired")),
         milestones,
         nodes,
     })
@@ -880,16 +877,11 @@ impl FactoryView {
             // The outgoing edges under the source: single-source transitions
             // render once; a join (a multi-source from list) renders once
             // under its last source with the join label.
-            let mut edges: Vec<FactoryTransition> = Vec::new();
-            edges.extend(
-                run.transitions
-                    .iter()
-                    .filter(|transition| {
-                        transition.from.last().is_some_and(|from| from == &state.id)
-                    })
-                    .cloned(),
-            );
-            for edge in &edges {
+            for edge in run
+                .transitions
+                .iter()
+                .filter(|edge| edge.from.last() == Some(&state.id))
+            {
                 let fired = run
                     .last_fired
                     .iter()
