@@ -12,25 +12,11 @@
 
 mod tabs;
 
+use crate::effort_picker::level_description;
 use crate::keybindings::{format_key_text, KeybindingsManager};
 use crate::search_input::SearchInput;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::wrap_text;
-
-/// The reasoning-level descriptions the TS thinking submenu lists (TS
-/// `THINKING_DESCRIPTIONS`).
-fn thinking_description(level: &str) -> &'static str {
-    match level {
-        "off" => "No reasoning",
-        "minimal" => "Very brief reasoning",
-        "low" => "Light reasoning",
-        "medium" => "Moderate reasoning",
-        "high" => "Deep reasoning",
-        "xhigh" => "Very deep reasoning",
-        "max" => "Maximum reasoning",
-        _ => "",
-    }
-}
 
 /// A submenu a row opens with Enter (TS `SettingItem.submenu`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -878,7 +864,7 @@ impl SettingsMenu {
                     "Select reasoning depth for thinking-capable models",
                     levels
                         .iter()
-                        .map(|level| (level.as_str(), Some(thinking_description(level))))
+                        .map(|level| (level.as_str(), Some(level_description(level))))
                         .collect(),
                 ),
                 SettingsSubmenu::Theme { themes } => (
